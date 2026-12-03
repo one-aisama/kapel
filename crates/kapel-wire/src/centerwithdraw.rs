@@ -57,7 +57,8 @@ pub fn apply_center_withdraw(
             _ => ApplyError::Failed(format!("{e:?}")),
         })?;
         let parent = std::slice::from_ref(&item.id);
-        let changed = record_plan_change(core, project, "removed", unit, parent, Role::Center);
+        let affects = kapel_plan::affects(plan, unit);
+        let changed = record_plan_change(core, project, "removed", unit, parent, Role::Center, reason, &affects);
         changed.map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
         Ok(())
     })
@@ -93,8 +94,13 @@ mod tests {
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-    /// The result, the new event kinds and the status after.
-    type Ran = (Result<(), ApplyError>, Vec<String>, Option<UnitStatus>);
+    /// The result, the new event kinds, the status after and the data of the last event.
+    type Ran = (
+        Result<(), ApplyError>,
+        Vec<String>,
+        Option<UnitStatus>,
+        Option<serde_json::Value>,
+    );
 
     /// A withdraw word for the item, with the verdict.
     fn word(target: &str, verdict: Verdict) -> OwnerWord {
@@ -156,12 +162,13 @@ mod tests {
         let new = core.events_after(0).iter().skip(before);
         let kinds = new.map(|r| r.event().kind.clone()).collect();
         let status = State::from_events(core.events_after(0)).status_in("web", "U-1");
-        Ok((result, kinds, status))
+        let last = core.events_after(0).last().and_then(|r| r.event().data.clone());
+        Ok((result, kinds, status, last))
     }
 
     #[test]
     fn a_stuck_technical_unit_is_dropped_with_its_records() -> R {
-        let (result, kinds, status) = run("technical", false, vec![])?;
+        let (result, kinds, status, last) = run("technical", false, vec![])?;
         assert_eq!(result, Ok(()));
         let want = [
             "center_decision",
@@ -173,13 +180,15 @@ mod tests {
         ];
         assert_eq!(kinds, want);
         assert_eq!(status, Some(UnitStatus::Dropped));
+        let want = json!({"change": "removed", "item": "U-1", "parent": ["P"], "why": "no need", "affects": ["P"]});
+        assert_eq!(last, Some(want));
         Ok(())
     }
 
     #[test]
     fn a_waits_slot_unit_is_dropped_with_no_branch_closed() -> R {
         let moves = [UnitStatus::InList, UnitStatus::WaitsSlot];
-        let (result, kinds, status) = run_after("slot", false, &moves, vec![])?;
+        let (result, kinds, status, _) = run_after("slot", false, &moves, vec![])?;
         assert_eq!(result, Ok(()));
         assert!(kinds.iter().any(|k| k == "unit_withdrawn"));
         assert!(!kinds.iter().any(|k| k == "branch_closed"));
@@ -189,7 +198,7 @@ mod tests {
 
     #[test]
     fn a_view_item_is_refused_and_nothing_is_recorded() -> R {
-        let (result, kinds, status) = run("view", true, vec![])?;
+        let (result, kinds, status, _) = run("view", true, vec![])?;
         let told = |reason: &str| reason.contains("owner's word") && reason.contains("withdraw_item true");
         assert!(matches!(result, Err(ApplyError::Refused(r)) if told(&r)));
         assert!(kinds.is_empty());
@@ -201,7 +210,7 @@ mod tests {
     fn an_owner_word_yes_lets_a_view_item_go() -> R {
         for inbox in [false, true] {
             let before = vec![event(&word("P", Verdict::Yes), inbox)];
-            let (result, _, status) = run(&format!("yes{inbox}"), true, before)?;
+            let (result, _, status, _) = run(&format!("yes{inbox}"), true, before)?;
             assert_eq!(result, Ok(()));
             assert_eq!(status, Some(UnitStatus::Dropped));
         }
@@ -215,7 +224,7 @@ mod tests {
                 event(&word(target, verdict), false),
                 event(&word(target, verdict), true),
             ];
-            let (result, kinds, status) = run(&format!("no{target}"), true, before)?;
+            let (result, kinds, status, _) = run(&format!("no{target}"), true, before)?;
             assert!(matches!(result, Err(ApplyError::Refused(_))));
             assert!(kinds.is_empty());
             assert_eq!(status, Some(UnitStatus::Stuck));
