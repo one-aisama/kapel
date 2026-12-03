@@ -18722,7 +18722,7 @@ what = """Requirement R-051. New module editfork.rs: apply the center's mark on 
 id = "U-1649"
 item = "P-051"
 title = "R-051: a small edit unit is in the plan view and is given out"
-deps = ["U-1648"]
+deps = ["U-1792"]
 files = ["crates/kapel-wire/src/centerplan.rs"]
 size = 70
 check = "cargo test -p kapel-wire"
@@ -20205,3 +20205,25 @@ files = ["crates/kapel/tests/unit_cleanup.rs"]
 size = 90
 check = "cargo test -p kapel"
 what = """R-015, R-063: extend crates/kapel/tests/unit_cleanup.rs with the ssh device case through serve::build_driver and a stand-in ssh: while the stand-in blocks, turns go on and the core folders are removed; while the device is unreachable nothing is journaled for it; after it answers and the retry time passed (setting unit_folder_retry_secs set low in the test) the unit folder and its judge repository on the device are removed and journaled. Every wait has a time limit. Product code changes only if the test shows a gap."""
+
+# ---------- cut of U-1648 by the center: over size (169 added lines, limit 150). U-1648 dropped; its draft is on unit/U-1648.
+
+[[unit]]
+id = "U-1791"
+item = "P-051"
+title = "R-051: the small-edit fork sends an edit back to the project"
+deps = ["U-1647"]
+files = ["crates/kapel-wire/src/editfork.rs", "crates/kapel-wire/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """Requirement R-051. New module editfork.rs: the center's mark on a proposal ({small, title, what, files, size, check}) and apply_mark: the program finds the open 'edit_proposed' event (an unknown or already closed proposal is refused), checks the numbers with kapel_gate::fork::small_fork (setting small_edit_lines from the journaled settings, one file, a non-blank check, from_spec false). When the answer is the project: record 'edit_to_project' with the reason and a 'center_decision' event (unit = proposal id, cause = the proposal event) that closes the proposal, in one batch. When the fork says run at once, answer so and record nothing yet. Tests: 31 lines, two files, no check and a missing small mark go to the project with a journal record; a second apply is refused. Draft: the dropped unit's code is on branch unit/U-1648 (`git show unit/U-1648:crates/kapel-wire/src/editfork.rs`); take only this part."""
+
+[[unit]]
+id = "U-1792"
+item = "P-051"
+title = "R-051: a small and obvious edit is recorded as a unit by the center"
+deps = ["U-1791"]
+files = ["crates/kapel-wire/src/editfork.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """Requirement R-051. In editfork.rs, when small_fork says run at once: record 'edit_unit_added' (id = proposal id, item of the origin unit from the plan view, title, what, files, size, check), the plan change 'added' by the center and the closing 'center_decision', in one batch. Tests: 30 lines, one file and a check make the unit with these records; a second apply is refused and records nothing. Draft: the dropped unit's code is on branch unit/U-1648 (`git show unit/U-1648:crates/kapel-wire/src/editfork.rs`); take only this part."""
