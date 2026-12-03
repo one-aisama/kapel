@@ -2,6 +2,9 @@
 
 use std::fmt;
 
+use kapel_env::change::Change;
+use kapel_env::class::Element;
+
 use crate::edit::{Edit, Section};
 use crate::system::System;
 
@@ -9,27 +12,33 @@ use crate::system::System;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
     Edit(Edit),
+    Guard { id: String, change: Change },
+    AddGuard(Element),
 }
 
-/// Why a rewrite is refused.
+/// Why a rewrite is refused; element variants carry the element id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiffError {
     OtherName,
     ChangedDocs,
-    ChangedElements,
+    RemovedElement(String),
+    ChangedTopic(String),
+    ChangedKind(String),
 }
 
 impl fmt::Display for DiffError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::OtherName => "the name of a system cannot be changed",
-            Self::ChangedDocs => "the docs of a system cannot be changed here",
-            Self::ChangedElements => "the package elements of a system cannot be changed here",
-        })
+        match self {
+            Self::OtherName => write!(f, "the name of a system cannot be changed"),
+            Self::ChangedDocs => write!(f, "the docs of a system cannot be changed here"),
+            Self::RemovedElement(id) => write!(f, "element {id} cannot be removed"),
+            Self::ChangedTopic(id) => write!(f, "the topic of element {id} cannot be changed"),
+            Self::ChangedKind(id) => write!(f, "the kind of element {id} cannot be changed"),
+        }
     }
 }
 
-/// The steps from `was` to `became`; the package version of `became` and the order of kept items are ignored.
+/// The steps from `was` to `became`, element steps after the edit steps; the package version of `became` and the order of kept items are ignored.
 /// The order of the steps is their sequence, so a new order of them is a change.
 /// Removals of parts come first and puts last, so an id may move between sections.
 pub fn steps(was: &System, became: &System) -> Result<Vec<Step>, DiffError> {
@@ -39,9 +48,7 @@ pub fn steps(was: &System, became: &System) -> Result<Vec<Step>, DiffError> {
     if !same_items(&was.package.docs, &became.package.docs) {
         return Err(DiffError::ChangedDocs);
     }
-    if !same_items(&was.package.elements, &became.package.elements) {
-        return Err(DiffError::ChangedElements);
-    }
+    let guards = element_steps(&was.package.elements, &became.package.elements)?;
     let (mut edits, mut puts) = (Vec::new(), Vec::new());
     for (section, old, new) in [
         (Section::Rules, &was.rules, &became.rules),
@@ -73,7 +80,43 @@ pub fn steps(was: &System, became: &System) -> Result<Vec<Step>, DiffError> {
     if was.steps != became.steps {
         edits.push(Edit::SetSteps(became.steps.clone()));
     }
-    Ok(edits.into_iter().chain(puts).map(Step::Edit).collect())
+    let edits = edits.into_iter().chain(puts).map(Step::Edit);
+    Ok(edits.chain(guards).collect())
+}
+
+/// The steps for the package elements, matched by id; an element is never removed.
+fn element_steps(was: &[Element], became: &[Element]) -> Result<Vec<Step>, DiffError> {
+    if let Some(old) = was.iter().find(|o| became.iter().all(|n| n.id != o.id)) {
+        return Err(DiffError::RemovedElement(old.id.clone()));
+    }
+    let mut steps = Vec::new();
+    for new in became {
+        let Some(old) = was.iter().find(|o| o.id == new.id) else {
+            steps.push(Step::AddGuard(new.clone()));
+            continue;
+        };
+        if old.topic != new.topic {
+            return Err(DiffError::ChangedTopic(new.id.clone()));
+        }
+        if old.kind != new.kind {
+            return Err(DiffError::ChangedKind(new.id.clone()));
+        }
+        let text = (old.text != new.text).then(|| Change::Edit {
+            new_text: new.text.clone(),
+        });
+        let switched = (old.enabled != new.enabled).then_some(if new.enabled {
+            Change::SwitchOn
+        } else {
+            Change::SwitchOff
+        });
+        let class = (old.class != new.class).then_some(Change::SetClass(new.class));
+        let changes = [text, switched, class].into_iter().flatten();
+        steps.extend(changes.map(|change| Step::Guard {
+            id: new.id.clone(),
+            change,
+        }));
+    }
+    Ok(steps)
 }
 
 /// Equal up to order; the items of `was` have unique ids.
@@ -85,6 +128,7 @@ fn same_items<T: PartialEq>(was: &[T], became: &[T]) -> bool {
 mod tests {
     use super::*;
     use crate::edit::apply;
+    use kapel_env::class::{Class, ElementKind, Topic};
     use kapel_env::package::{DocEntry, Version};
     use serde_json::json;
 
@@ -123,7 +167,8 @@ mod tests {
         became.counters.push(became.watchers[0].clone());
         became.counters[1].id = "added".into();
         let mut result = system();
-        for Step::Edit(edit) in steps(&result, &became).unwrap_or_default() {
+        for step in steps(&result, &became).unwrap_or_default() {
+            let Step::Edit(edit) = step else { unreachable!() };
             result = apply(&result, &edit).unwrap_or_else(|e| unreachable!("{e:?}"));
         }
         assert_eq!(result, became);
@@ -139,7 +184,8 @@ mod tests {
         format.part.id = "added".into();
         became.hooks.insert(0, format);
         let mut result = system();
-        for Step::Edit(edit) in steps(&result, &became).unwrap_or_default() {
+        for step in steps(&result, &became).unwrap_or_default() {
+            let Step::Edit(edit) = step else { unreachable!() };
             result = apply(&result, &edit).unwrap_or_else(|e| unreachable!("{e:?}"));
         }
         became.hooks.reverse();
@@ -172,7 +218,41 @@ mod tests {
             });
         };
         refused(docs, DiffError::ChangedDocs, "docs");
-        let elements = |s: &mut System| s.package.elements[0].text = "new".into();
-        refused(elements, DiffError::ChangedElements, "elements");
+        let id = || "guard".to_string();
+        let removed = |s: &mut System| {
+            s.package.elements.remove(0);
+        };
+        refused(removed, DiffError::RemovedElement(id()), "removed");
+        let topic = |s: &mut System| s.package.elements[0].topic = Topic::Secrets;
+        refused(topic, DiffError::ChangedTopic(id()), "topic");
+        let kind = |s: &mut System| s.package.elements[0].kind = ElementKind::Check;
+        refused(kind, DiffError::ChangedKind(id()), "kind");
+    }
+
+    #[test]
+    fn element_steps_follow_the_edit_steps() {
+        let mut became = system();
+        became.logic = "new logic".into();
+        let changed = &mut became.package.elements[0];
+        (changed.text, changed.enabled, changed.class) = ("new".into(), false, Class::Security);
+        let mut added = changed.clone();
+        added.id = "added".into();
+        became.package.elements.push(added.clone());
+        let guard = |change| Step::Guard {
+            id: "guard".into(),
+            change,
+        };
+        let new_text = "new".into();
+        let expected = vec![
+            Step::Edit(Edit::SetLogic("new logic".into())),
+            guard(Change::Edit { new_text }),
+            guard(Change::SwitchOff),
+            guard(Change::SetClass(Class::Security)),
+            Step::AddGuard(added),
+        ];
+        assert_eq!(steps(&system(), &became), Ok(expected));
+        let mut off = system();
+        off.package.elements[0].enabled = false;
+        assert_eq!(steps(&off, &system()), Ok(vec![guard(Change::SwitchOn)]));
     }
 }
