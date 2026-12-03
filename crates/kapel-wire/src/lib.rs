@@ -65,6 +65,7 @@ pub mod mergeapply;
 pub mod mergerun;
 #[cfg(test)]
 pub mod mergetestmap;
+pub mod mergewindow;
 pub mod metricsreport;
 pub mod newprojectrecord;
 pub mod owneritems;

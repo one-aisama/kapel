@@ -13,6 +13,10 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("short_run_seconds", 120),
     // Initial size of the merge check window (placeholder, refinable by metrics).
     ("merge_window", 4),
+    // Merge check window after a failed merge: 0 halves it, N jumps to N (R-074).
+    ("merge_window_shrink", 0),
+    // Items added to the merge check window after a merged change (R-074).
+    ("merge_window_grow", 1),
     // Red attempts after which a unit is cut finer (placeholder, refinable by metrics).
     ("stuck_red_attempts", 3),
     // Cuts of a unit in a row after which it is stuck (R-048).
@@ -299,6 +303,8 @@ mod tests {
             ("small_edit_lines", 30),
             ("short_run_seconds", 120),
             ("merge_window", 4),
+            ("merge_window_shrink", 0),
+            ("merge_window_grow", 1),
             ("stuck_red_attempts", 3),
             ("cuts_before_stuck", 2),
             ("no_movement_attempts", 3),
