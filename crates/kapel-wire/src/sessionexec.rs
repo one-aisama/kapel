@@ -6,6 +6,7 @@ use crate::linestart::{Executor, ExecutorStart, Rejected};
 use crate::rolemodel::system_role_models;
 use crate::sessionconn::on_connection;
 use crate::subcenterhandoff::{center_number, handover};
+use crate::subcenterlines::{line_owner, review_owner};
 use crate::systemgift::system_gift;
 use kapel_env::codeprompt::prompt_section;
 use kapel_env::coderules::CodeRules;
@@ -156,7 +157,9 @@ impl<H: Harness> SessionExecutor<H> {
     fn start_review(&mut self, unit: &str, events: &[Recorded], extra: &str) -> Result<SessionRecord, Rejected> {
         let parents = self.harness.parents(unit);
         self.tell_system(ModelRole::Reviewer, unit, events);
-        let request = self.requested(Role::Reviewer, unit)?;
+        let mut request = self.requested(Role::Reviewer, unit)?;
+        let owner = review_owner(events, &self.project, &self.plan, unit);
+        request.session.started_by = owner.or(request.session.started_by);
         self.under_unit_system(&request, unit, events)?;
         let unrecorded = |reason| Rejected { reason, event: None };
         let handed_in = events
@@ -254,7 +257,9 @@ impl<H: Harness> Executor for SessionExecutor<H> {
     fn admit(&mut self, unit: &str, events: &[Recorded]) -> Result<Option<String>, Rejected> {
         self.admitted = None;
         self.tell_system(ModelRole::Executor, unit, events);
-        let request = self.requested(Role::Executor, unit)?;
+        let mut request = self.requested(Role::Executor, unit)?;
+        let owner = line_owner(events, &self.project, &self.plan, unit);
+        request.session.started_by = owner.or(request.session.started_by);
         self.under_unit_system(&request, unit, events)?;
         self.hand_gift(&request, Some(unit), events)?;
         let status = State::from_events(events).status_in(&self.project, unit);

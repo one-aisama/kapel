@@ -16508,7 +16508,7 @@ what = """In crates/kapel-tui/tests/paths.rs: key path home to the Structure tab
 id = "U-1439"
 item = "P-038"
 title = "TUI terminal run loop"
-deps = ["U-1438"]
+deps = []
 files = ["crates/kapel-tui/src/run.rs", "crates/kapel-tui/src/lib.rs", "docs/code-map.md"]
 size = 90
 check = "cargo test -p kapel-tui"
@@ -18341,7 +18341,7 @@ what = """R-106: the owner has no way to see or change a numeric setting from th
 id = "U-1612"
 item = "P-054"
 title = "Served core shows and changes numeric settings with their history"
-deps = ["U-1611", "U-1609"]
+deps = ["U-1810", "U-1609"]
 files = ["crates/kapel-pages/src/limits.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-pages"
@@ -18361,7 +18361,7 @@ what = """R-106 through the real program: new test crates/kapel/tests/page_limit
 id = "U-1614"
 item = "P-054"
 title = "Client link: the Merge and Environment sections of a project"
-deps = ["U-1611"]
+deps = ["U-1810"]
 files = ["crates/kapel-link/src/sections.rs", "crates/kapel-link/src/query.rs", "crates/kapel-link/src/page.rs", "crates/kapel-link/src/lib.rs", "docs/code-map.md"]
 size = 95
 check = "cargo test -p kapel-link"
@@ -18680,7 +18680,7 @@ what = """R-043: when a wave ends the center rebuilds the near plan. New module 
 id = "U-1645"
 item = "P-055"
 title = "The answer of a wave review is checked and recorded"
-deps = ["U-1644", "U-1641", "U-1628"]
+deps = ["U-1814", "U-1641", "U-1628"]
 files = ["crates/kapel-wire/src/waveanswer.rs", "crates/kapel-wire/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -20178,7 +20178,7 @@ what = """Requirements R-050, R-052. New module fastjob.rs using stepoutput: the
 id = "U-1788"
 item = "P-051"
 title = "R-050/R-053: the fast job runs the selected tests and rebuilds the code reference"
-deps = ["U-1787"]
+deps = ["U-1812"]
 files = ["crates/kapel/src/fastjob.rs", "crates/kapel/Cargo.toml"]
 size = 95
 check = "cargo test -p kapel"
@@ -20409,3 +20409,163 @@ files = ["crates/kapel/src/suite.rs", "crates/kapel/src/runparts.rs", "crates/ka
 size = 100
 check = "cargo test -p kapel"
 what = """R-071: new module suite.rs on top of runparts, suitelist and suitetimes: part_steps reads the names, estimates each, splits them with runparts::parts_of and gives one Step per part named '<step> part <i>/<n>' whose run is the step's run with {tests} replaced by the names and which, when green, appends its duration line to the durations file in the gate folder. A suite that cannot be told leaves one never-run step so the gate is not green. The setting run_part_secs (default 120) becomes a built-in setting and runparts takes that default. Test: a stand-in suite longer than the limit gives parts that each fit it, and after the times are folded the next split follows them."""
+
+# ---------- cut of U-1611 by the center: the new owner action breaks an exhaustive match in a file outside the unit's list. U-1611 dropped; its draft is on unit/U-1611.
+
+[[unit]]
+id = "U-1810"
+item = "P-054"
+title = "Client link: numeric settings of a project and their change, match arm included"
+deps = ["U-1608"]
+files = ["crates/kapel-link/src/limits.rs", "crates/kapel-link/src/action.rs", "crates/kapel-link/src/query.rs", "crates/kapel-link/src/page.rs", "crates/kapel-link/src/lib.rs", "crates/kapel-pages/src/backend.rs", "docs/code-map.md"]
+size = 85
+check = "cargo test -p kapel-link && cargo test -p kapel-pages"
+what = """R-106: the owner has no way to see or change a numeric setting from the client. New module crates/kapel-link/src/limits.rs: LimitChange {was, became, who, why, at_ms}, LimitRow {name, value: u64, history: Vec<LimitChange>}; Query::ProjectLimits {project}, Page::ProjectLimits(Vec<LimitRow>), Action::SetLimit {project, name, value, why}. In crates/kapel-pages/src/backend.rs only add Action::SetLimit to the arm that answers not served yet (the next unit serves it). Round trip tests. Draft: the dropped unit's code is on branch unit/U-1611 (`git show unit/U-1611:<path>`); apply it on top of the current main, whose query and page lists have grown."""
+
+# ---------- cut of U-1787 by the center: over size (183 added lines, limit 150). U-1787 dropped; its draft is on unit/U-1787.
+
+[[unit]]
+id = "U-1811"
+item = "P-051"
+title = "R-050: what the fast checks of a commit are asked and which steps they list"
+deps = ["U-1786"]
+files = ["crates/kapel/src/fastjob.rs", "crates/kapel/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """Requirements R-050, R-052. New module fastjob.rs: the types FastAsk (repo, units folder, unit, base, commit, the project's fast checks, unit check, code_map, default timeout, limiter, project) and FastRun (the steps as a gate, the output of the first red step, limiter busy), and the function that lists the steps in order: after_edit steps, declared fast steps, then the unit's own check from the plan when not blank (its time limit is the longest declared one, else the default). No thread yet. Tests of the list and its order. Draft: the dropped unit's code is on branch unit/U-1787 (`git show unit/U-1787:crates/kapel/src/fastjob.rs`); take only this part."""
+
+[[unit]]
+id = "U-1812"
+item = "P-051"
+title = "R-050: the fast job runs the listed steps on a fresh clone"
+deps = ["U-1811"]
+files = ["crates/kapel/src/fastjob.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Requirements R-050, R-052. In fastjob.rs add spawn_fast, a thread like gatejob::spawn_gate on a fresh clone of exactly the commit under the units folder, never in the agent's folder, running the listed steps through stepoutput and stopping after the first that is not green: steps not run have no exit code, the output of the first red step is kept, a busy limiter or no clone is no result; the clone is removed. Tests with a temp repository: green, a red after-edit step stops the rest, a red unit check is red, an unknown commit is no result. Draft: the dropped unit's code is on branch unit/U-1787 (`git show unit/U-1787:crates/kapel/src/fastjob.rs`); take only this part."""
+
+# ---------- cut of U-1644 by the center: over size (152 lines, limit 150). U-1644 dropped; its draft is on unit/U-1644.
+
+[[unit]]
+id = "U-1813"
+item = "P-055"
+title = "Which ended wave waits for the center's review"
+deps = ["U-1521"]
+files = ["crates/kapel-wire/src/wavereview.rs", "crates/kapel-wire/src/lib.rs"]
+size = 85
+check = "cargo test -p kapel-wire"
+what = """R-043: new module wavereview.rs: pending(events, project) -> Option<{wave, seq, items}>: the latest wave_ended of the project with a non-empty data.open_items that has no wave_reviewed or wave_review_gave_up event with that cause; pub stalled(events, project, plan, review): open items with an item_stalled record for that wave, or whose count of ended waves listing them reaches settings.no_movement_waves of the plan. Tests on a real journal (no prompt yet). The draft of the dropped unit is on branch unit/U-1644 (`git show unit/U-1644:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1814"
+item = "P-055"
+title = "The task text of a wave review"
+deps = ["U-1813"]
+files = ["crates/kapel-wire/src/wavereview.rs"]
+size = 75
+check = "cargo test -p kapel-wire"
+what = """R-043: in wavereview.rs: prompt(events, project, plan, review) -> the task text for the center: each open item with title, owner's view, units and statuses, which ones are stalled and need an analysis, and the answer format `DECISION: wave` followed by {"items":[{"item","outcome": continue|cut_finer|override|withdraw|defer,"reason","analysis","title"}]}; state that withdraw, override and defer of an item with the owner's view need the owner's word. A test of the text. The draft of the dropped unit is on branch unit/U-1644 (`git show unit/U-1644:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-047: SC-81c: non-blocking review notes (R-051)
+
+[[unit]]
+id = "U-1815"
+item = "P-047"
+title = "A removal whose journal record fails is recorded on a later tick"
+deps = []
+files = ["crates/kapel/src/remover.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """R-015, R-077: review note. In crates/kapel/src/remover.rs, when writing the unit_folders_removed event fails after a successful removal, the removed names must not be lost: today the track is dropped or the next attempt finds nothing, so the removal is never journaled. Keep the result and record it on a later tick (no new removal job for that entry meanwhile); the error is still returned to the caller. Test it with a journal that refuses a write if the crate's tests have a way to make one; otherwise test the kept result directly. Keep the edit within about 30 lines."""
+
+[[unit]]
+id = "U-1816"
+item = "P-047"
+title = "Tests of the keyed background jobs wait with a time limit"
+deps = ["U-1815"]
+files = ["crates/kapel/src/offturn.rs"]
+size = 25
+check = "cargo test -p kapel"
+what = """R-072: review note. The tests of crates/kapel/src/offturn.rs wait in unbounded yield loops; give every wait a time limit that fails the test with a message. Test code only."""
+
+[[unit]]
+id = "U-1817"
+item = "P-047"
+title = "Test: a load measurement that fails off the turn counts as full load"
+deps = []
+files = ["crates/kapel/src/devload.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """R-067: review note. Add to the tests of crates/kapel/src/devload.rs one test: a stand-in Meter whose job gives None leaves the device fully loaded and not good after a later tick takes the result. Wait with a time limit. Test code only, at most 30 lines."""
+
+[[unit]]
+id = "U-1818"
+item = "P-047"
+title = "Test of the off-turn probe tells an answer from a timed out wait"
+deps = ["U-1817"]
+files = ["crates/kapel/src/devbeat.rs"]
+size = 15
+check = "cargo test -p kapel"
+what = """R-062: review note. In crates/kapel/src/devbeat.rs the final assertion of the off-turn probe test would also pass if its wait loop timed out with the probe still running; assert that the probe is no longer running (or that the wait did not time out) before the last sign of life is checked. Test code only, at most 30 lines."""
+
+# ---------- units added by a sub-center for item P-051: SC-100: R-052 type signs from the project's data, R-077 no direct write to the main branch on the real path
+
+[[unit]]
+id = "U-1819"
+item = "P-051"
+title = "R-052: the project file declares its type weakening signs"
+deps = []
+files = ["crates/kapel-project/src/localproject.rs"]
+size = 60
+check = "cargo test -p kapel-project"
+what = """Requirement R-052; recorded decision: the signs of a weakened type are data of the project, the default covers `any` of TypeScript, other languages and forms are added as data. In crates/kapel-project/src/localproject.rs add to LocalProject the optional key type_signs: a list of tables {extension, pattern} (new struct DeclaredSign with deny_unknown_fields; serde default: empty list). Value checks like the other keys: a blank extension or a pattern that is empty after trim is refused (ProjectFileError::Value, field type_signs). Update every struct literal of LocalProject that no longer compiles. Tests: a project file with two signs is read in order; without the key the list is empty; a blank pattern and a blank extension are refused. Another unit may add a different key to the same struct: touch only what this key needs."""
+
+[[unit]]
+id = "U-1820"
+item = "P-051"
+title = "R-052: the unit gate judges weakened types by the project's signs"
+deps = ["U-1819"]
+files = ["crates/kapel-wire/src/codegate.rs", "crates/kapel-wire/src/gatepath.rs", "crates/kapel-wire/Cargo.toml", "Cargo.lock", "crates/kapel/src/wire_weakening.rs"]
+size = 100
+check = "cargo test -p kapel-wire -p kapel"
+what = """Requirement R-052. Today crates/kapel-wire/src/codegate.rs find_weakenings passes only kapel_code::types::default_signs(). Make find_weakenings(change, signs) take the signs. New function in codegate.rs project_signs(repo, base) that returns default_signs() followed by the signs of the key type_signs of .kapel/project.toml as committed at the commit `base` (git show base:.kapel/project.toml, no working tree, so a unit cannot drop the signs it is judged by). A repository without that file at base gives the defaults alone; read only the type_signs key (parse the text as a toml table or with a small serde struct that ignores other keys); a malformed type_signs or a failing git for another reason is an error and the gate settles nothing (like an unreadable diff). gatepath.rs settle_unit_gate uses project_signs(input.repo, input.base). crates/kapel/src/wire_weakening.rs only reads the weakened tests, so it passes no type signs (or uses the tests check alone). Add the toml dependency to kapel-wire if needed. Tests through settle_unit_gate on a real repository and journal (see the existing tests of gatepath.rs): the base commit declares the sign {extension rs, pattern Box<dyn Any>}, the unit commit adds such a line: the code_check event 'weakened types' is red and names it; the same unit commit also removing the declaration is still red; without a declaration the same line is green."""
+
+[[unit]]
+id = "U-1821"
+item = "P-051"
+title = "R-052: a declared type sign turns the gate red through kapel serve"
+deps = ["U-1820"]
+files = ["crates/kapel/tests/type_signs.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel --test type_signs"
+what = """Requirement R-052. New end-to-end test crates/kapel/tests/type_signs.rs (Linux only), built like crates/kapel/tests/weakening.rs: the served driver, a stand-in claude program, a project file whose type_signs declares {extension rs, pattern Box<dyn Any>} and a unit whose executor commits a line with that type. Drive turns until the journal holds the code_check event of step 'weakened types'; assert its exit is 1, its findings name the file and the pattern, and the unit is not merged (no 'merged' event, main unchanged). Keep the test small: copy only the helpers it needs. No product code change."""
+
+[[unit]]
+id = "U-1822"
+item = "P-051"
+title = "R-077: the session rule refuses a git push that writes the main branch"
+deps = []
+files = ["crates/kapel-sessions/src/pushguard.rs", "crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """Requirement R-077: direct writes to the main branch by an agent are forbidden. Under the Bash sandbox the write guard has no objection to Bash commands, and a lexical check does not know a remote name. New module crates/kapel-sessions/src/pushguard.rs with pub fn guard_main(main_branch: String, rule: kapel_claude::session::Rule) -> Rule: for a permission request of the tool Bash it answers Deny, and for a PreToolUse hook callback of Bash it answers HookDeny, when the command holds a git push that may write the main branch; every other incoming message goes to the wrapped rule unchanged. The decision uses kapel_merge::protect::check_update(main_branch, Writer::Agent, update) (add kapel-merge as a path dependency) and the answer text is the DirectWriteRefused text. Reading the command (lexical, no shell parser, say so in the doc comment): split it into simple commands at ; | & and line ends, drop quotes; a push is a word git (or a path ending in /git) followed, after global options (-C and -c take one more word), by the word push. Of the words after push, the first non-option is the remote and the others are refspecs: the destination is the part after ':' or the whole refspec, a leading '+' means force, an empty source or --delete means delete. Refused: a destination that check_update refuses; --all or --mirror; no refspec at all or the destination HEAD (the destination cannot be told). A push that names only other branches passes. Tests: push origin HEAD:main, +x:refs/heads/main, :main, --delete origin main, git -C d push origin main, --all, bare push are refused; push origin unit/U-1 and a command without push (git log main) pass to the wrapped rule; hook callback gets HookDeny."""
+
+[[unit]]
+id = "U-1823"
+item = "P-051"
+title = "R-077: every served agent session runs under the main branch push guard"
+deps = ["U-1822"]
+files = ["crates/kapel/src/harness.rs", "crates/kapel/src/remoteharness.rs", "crates/kapel/src/centerlaunch.rs", "crates/kapel/tests/main_write.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel --test main_write"
+what = """Requirement R-077. Wrap the rule of the launched session with kapel_sessions::guard_main(project main_branch, launch.rule) where kapel serve launches agent sessions of a project: crates/kapel/src/harness.rs (start_in: executors, reviewers, sub-centers), crates/kapel/src/remoteharness.rs (launch_remote) and crates/kapel/src/centerlaunch.rs (the center session). New end-to-end test crates/kapel/tests/main_write.rs (Linux only), built like crates/kapel/tests/local_run.rs: the executor stand-in sends a control_request can_use_tool for Bash with the command 'git push origin HEAD:main' (see the stand-in of crates/kapel/tests/owner_answer.rs), appends the control_response line it receives to a file beside the script, then commits its work and answers; assert the response is a deny whose message holds 'merging goes through the Kapel queue', the journal has a guard_trigger of that session and the unit still reaches main through the queue merge."""
+
+[[unit]]
+id = "U-1824"
+item = "P-051"
+title = "R-077: the unit folder of an agent cannot push to its origin"
+deps = []
+files = ["crates/kapel-wire/src/unitclone.rs", "crates/kapel/src/remoteclone.rs"]
+size = 60
+check = "cargo test -p kapel-wire -p kapel"
+what = """Requirement R-077: an executor that tries to push a change directly to the main branch is refused. A unit folder is a clone whose origin is the repository of the main branch, so a plain git push from it writes there. Set at clone time (git clone -c, so the key is in the config of the clone) remote.origin.pushurl to a value git cannot push to, for example kapel-queue-only://push-refused, in crates/kapel-wire/src/unitclone.rs (clone_and_checkout) and in the clone of a remote unit folder in crates/kapel/src/remoteclone.rs. Fetching from origin stays as it is. This is a second layer: an agent can edit its own clone config, the sandbox and the session push guard hold that case; say so in a comment. Tests: in unitclone.rs, a commit in the made folder and git push origin HEAD:main fail, the main branch of the repository is unchanged and git fetch origin still works; in remoteclone.rs extend the existing clone test to check the key (and its expected command line). Keep existing tests as strict as they are."""
