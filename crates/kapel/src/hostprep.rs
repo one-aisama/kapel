@@ -61,8 +61,7 @@ pub(crate) async fn run_prepared(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::host::Host;
-    use crate::sessiontask::tests::launching;
+    use crate::{host::Host, sessiontask::tests::launching};
     use std::time::{Duration, Instant};
 
     const LIMIT: Duration = Duration::from_secs(10);
