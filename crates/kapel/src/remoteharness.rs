@@ -15,6 +15,7 @@ use kapel_plan::PlanFile;
 use kapel_runs::run::Requirements;
 use kapel_sessions::{Started, WorkerRequest, executor_rules, guard_main};
 use kapel_wire::sessionexec::Harness;
+use std::path::Path;
 use std::sync::Arc;
 
 /// Asks for the sessions of a run on one ssh device; the core's own folders keep the bases.
@@ -78,61 +79,91 @@ impl Harness for RemoteHarness {
 }
 
 /// An executor's folder is made on the device, or reused for a rework; a reviewer starts in a clone on the core.
-pub(crate) fn launch_remote(local: &mut LocalHarness, remote: &RemoteRepo, started: &Started) -> Result<(), String> {
+/// The turn does the local work only: the ssh work prepares the session off it, and its failure ends the session
+/// before its result (R-010, R-064).
+pub(crate) fn launch_remote(
+    local: &mut LocalHarness,
+    remote: &Arc<RemoteRepo>,
+    started: &Started,
+) -> Result<(), String> {
     let record = &started.record;
     let unit = local.take_asked(&record.number)?;
     let parts = local.parts();
-    let based = unitdirs::base_of(&parts.units, &unit);
-    let rules = match (record.role, based) {
+    // The tip an executor's unit starts from; None for a unit that has its base.
+    let tip = match (record.role, unitdirs::base_of(&parts.units, &unit)) {
+        (Role::Executor, Some(_)) => None,
         (Role::Executor, None) => {
-            let tip = unitdirs::main_tip(&parts.repo, &parts.project.main_branch).ok_or("no tip of the main branch")?;
-            create(remote, &parts.repo, &unit, &tip)?;
-            let file = parts.units.join(format!("{unit}.base"));
-            std::fs::create_dir_all(&parts.units).map_err(|e| e.to_string())?;
-            std::fs::write(&file, tip).map_err(|e| format!("cannot write {}: {e}", file.display()))?;
-            executor_rules()
-        }
-        (Role::Executor, Some(base)) => {
-            // A line retried on another device has the base but no folder there.
-            let probe = ["-C", &remote.folder(&unit), "rev-parse", "--git-dir"];
-            if remote.git(&probe, &[], b"")?.code != 0 {
-                create(remote, &parts.repo, &unit, &base)?;
-            }
-            executor_rules()
+            let tip = unitdirs::main_tip(&parts.repo, &parts.project.main_branch);
+            Some(tip.ok_or("no tip of the main branch")?)
         }
         (Role::Reviewer, Some(_)) => return launch_review(local, started, unit),
         (Role::Reviewer, None) => return Err(format!("there is no base of unit {unit}")),
         _ => return Err("a remote run starts executors and reviewers only".into()),
     };
-    let launch = started.launch(remote.os, rules).map_err(|e| e.to_string())?;
-    let (flags, folder, target) = (
-        claude_flags(record, launch.args),
-        remote.folder(&unit),
-        &remote.device.target,
-    );
-    let (program, args) = if remote.os == Os::Windows {
+    let launch = started.launch(remote.os, executor_rules()).map_err(|e| e.to_string())?;
+    let (flags, folder) = (claude_flags(record, launch.args), remote.folder(&unit));
+    // The path and the text of the launcher a Windows device gets.
+    let launcher = if remote.os == Os::Windows {
         let text = launcher_text(&folder, "claude", &flags)?;
         let path = format!("{}/{}/{unit}.{}.cmd", remote.device.root, remote.project, record.number);
-        windows_launch(target, &path, &text)?
+        Some((path, text))
     } else {
-        linux_launch(target, &folder, &parts.claude, &flags)
+        None
     };
+    let (job_remote, job_unit) = (Arc::clone(remote), unit.clone());
+    let (repo, units, claude) = (parts.repo.clone(), parts.units.clone(), parts.claude.clone());
+    let prepare = Box::new(move || {
+        prepare_folder(&job_remote, &repo, &units, &job_unit, tip)?;
+        let target = &job_remote.device.target;
+        match launcher {
+            Some((path, text)) => windows_launch(target, &path, &text),
+            None => Ok(linux_launch(target, &folder, &claude, &flags)),
+        }
+    });
     let tag = Tag {
         record: record.clone(),
         unit,
     };
     let rule = guard_main(parts.project.main_branch.clone(), launch.rule);
     let (hooks, prompt, pin) = (launch.hooks, started.prompt.clone(), parts.pin.clone());
-    parts.host.launch(Launching {
+    let launching = Launching {
         tag,
-        program,
-        args,
+        // The preparation gives both.
+        program: String::new(),
+        args: Vec::new(),
         hooks,
         rule,
         prompt,
         pin,
         notes: Default::default(),
-    })
+    };
+    parts
+        .host
+        .launch_prepared(launching, remote.device.id.as_str(), prepare)
+}
+
+/// Makes the unit folder on the device and records its base; a based unit keeps the folder it has there.
+fn prepare_folder(
+    remote: &RemoteRepo,
+    repo: &Path,
+    units: &Path,
+    unit: &str,
+    tip: Option<String>,
+) -> Result<(), String> {
+    // Read here: an earlier preparation on this device may have recorded the base since the turn.
+    let Some(base) = unitdirs::base_of(units, unit) else {
+        let tip = tip.ok_or_else(|| format!("the base of unit {unit} is gone"))?;
+        create(remote, repo, unit, &tip)?;
+        let file = units.join(format!("{unit}.base"));
+        std::fs::create_dir_all(units).map_err(|e| e.to_string())?;
+        return std::fs::write(&file, tip).map_err(|e| format!("cannot write {}: {e}", file.display()));
+    };
+    // A line retried on another device has the base but no folder there.
+    let probe = ["-C", &remote.folder(unit), "rev-parse", "--git-dir"];
+    if remote.git(&probe, &[], b"")?.code != 0 {
+        create(remote, repo, unit, &base)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -150,7 +181,12 @@ mod tests {
 
     /// A harness over the stand-in ssh; the stand-in claude writes where it ran and its words.
     fn setup(name: &str) -> Result<(Fixture, RemoteHarness), Box<dyn std::error::Error>> {
-        let fixture = Fixture::new(name, LOCAL_SH);
+        setup_over(name, LOCAL_SH)
+    }
+
+    /// [`setup`] with this body of the stand-in ssh.
+    fn setup_over(name: &str, ssh: &str) -> Result<(Fixture, RemoteHarness), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new(name, ssh);
         fixture.commit();
         core_git(&fixture.0.join("repo"), &["branch", "-M", "main"])?;
         let claude = fixture.0.join("claude");
@@ -211,6 +247,18 @@ mod tests {
         Ok(())
     }
 
+    /// What the stand-in claude wrote, once the prepared session has started it; the next call waits anew.
+    fn seen(fixture: &Fixture) -> Result<String, std::io::Error> {
+        let seen_file = fixture.0.join("claude.seen");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !seen_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let seen = std::fs::read_to_string(&seen_file)?;
+        std::fs::remove_file(&seen_file)?;
+        Ok(seen)
+    }
+
     /// The next executor session of U-1, as the sessions layer starts it.
     fn executor(harness: &mut RemoteHarness) -> Result<Started, Box<dyn std::error::Error>> {
         let request = harness.request(Role::Executor, "U-1")?;
@@ -227,12 +275,7 @@ mod tests {
         let (fixture, mut harness) = setup("launch")?;
         let started = executor(&mut harness)?;
         harness.launch(&started)?;
-        let seen_file = fixture.0.join("claude.seen");
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !seen_file.exists() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let seen = std::fs::read_to_string(&seen_file)?;
+        let seen = seen(&fixture)?;
         let folder = harness.remote.folder("U-1");
         assert_eq!(seen.lines().next(), Some(folder.as_str()));
         assert!(std::path::Path::new(&folder).join(".git").exists());
@@ -240,6 +283,23 @@ mod tests {
             assert!(seen.lines().any(|line| line == flag), "{flag}: {seen}");
         }
         assert_eq!(harness.base("U-1").map(|base| base.len()), Some(40));
+        Ok(())
+    }
+
+    #[test]
+    fn a_launch_returns_while_the_ssh_of_the_device_is_blocked() -> Outcome {
+        // Blocked while the file `block` lies beside it; after about ten seconds it gives up as unreachable.
+        let blocked =
+            r#"n=0; while [ -e "${0%/*}/block" ]; do n=$((n+1)); [ $n -gt 1000 ] && exit 255; sleep 0.01; done"#;
+        let (fixture, mut harness) = setup_over("blocked", &format!("{blocked}; {LOCAL_SH}"))?;
+        std::fs::write(fixture.0.join("block"), "")?;
+        let started = executor(&mut harness)?;
+        harness.launch(&started)?;
+        assert_eq!(harness.base("U-1"), None);
+        std::fs::remove_file(fixture.0.join("block"))?;
+        let folder = harness.remote.folder("U-1");
+        assert_eq!(seen(&fixture)?.lines().next(), Some(folder.as_str()));
+        assert!(harness.base("U-1").is_some());
         Ok(())
     }
 
@@ -268,6 +328,7 @@ mod tests {
         assert!(!folder.exists());
         let started = executor(&mut harness)?;
         harness.launch(&started)?;
+        seen(&fixture)?;
         let head = core_git(&folder, &["rev-parse", "HEAD"])?;
         assert_eq!(String::from_utf8(head)?.trim(), base);
         core_git(&folder, &[&identity[..], &commit[..]].concat())?;
@@ -275,6 +336,7 @@ mod tests {
         let worked = core_git(&folder, &["rev-parse", "HEAD"])?;
         let started = executor(&mut harness)?;
         harness.launch(&started)?;
+        seen(&fixture)?;
         assert_eq!(core_git(&folder, &["rev-parse", "HEAD"])?, worked);
         assert_eq!(std::fs::read_to_string(folder.join("work.txt"))?, "unfinished");
         assert_eq!(harness.base("U-1"), Some(base));
@@ -318,12 +380,7 @@ mod tests {
         let started = kapel_sessions::start_reviewer(request, "demo", "U-1", &plan, &parents, &base, &tip)
             .map_err(|refused| refused.error)?;
         harness.launch(&started)?;
-        let seen_file = fixture.0.join("claude.seen");
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !seen_file.exists() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let seen = std::fs::read_to_string(&seen_file)?;
+        let seen = seen(&fixture)?;
         assert_eq!(seen.lines().next(), Some(clone.to_string_lossy().as_ref()));
         let head = core_git(&clone, &["rev-parse", "HEAD"])?;
         assert_eq!(String::from_utf8(head)?.trim(), tip);
