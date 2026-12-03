@@ -16,6 +16,7 @@ pub mod projects;
 pub mod stepword;
 pub mod structure;
 pub mod systemactions;
+pub mod systempage;
 pub mod tree;
 pub mod tuisettings;
 pub mod usageaction;
