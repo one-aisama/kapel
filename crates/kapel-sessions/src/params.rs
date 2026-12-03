@@ -23,6 +23,18 @@ pub enum Permissions {
     Bypass,
 }
 
+impl Permissions {
+    /// The value of the harness's permission mode flag.
+    pub fn flag(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::AcceptEdits => "acceptEdits",
+            Self::Plan => "plan",
+            Self::Bypass => "bypassPermissions",
+        }
+    }
+}
+
 /// Role variant of the system text (R-013); closed list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -106,6 +118,18 @@ mod tests {
             round_trip(v, t)?;
         }
         Ok(())
+    }
+
+    #[test]
+    fn each_permission_mode_has_its_flag() {
+        for (mode, flag) in [
+            (Permissions::Default, "default"),
+            (Permissions::AcceptEdits, "acceptEdits"),
+            (Permissions::Plan, "plan"),
+            (Permissions::Bypass, "bypassPermissions"),
+        ] {
+            assert_eq!(mode.flag(), flag);
+        }
     }
 
     #[test]
