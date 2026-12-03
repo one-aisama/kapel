@@ -80,6 +80,7 @@ pub mod runplace;
 pub mod runwait;
 pub mod serve;
 pub mod sessiontask;
+pub mod stepoutput;
 pub mod stop;
 pub mod systemsgate;
 mod systemwait;

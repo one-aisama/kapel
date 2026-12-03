@@ -4,6 +4,7 @@ use crate::active::{ActiveKind, record_active_ended};
 use crate::base::draft_in;
 use crate::buildloop::{LoopError, StepOutcome, is_running};
 use crate::counteract::counteract;
+use crate::findings::record_findings;
 use crate::gatepath::{GateInput, settle_unit_gate};
 use crate::linestart::open_run;
 use crate::pick::LoopContext;
@@ -61,7 +62,7 @@ pub(crate) fn unclear(core: &mut Core, project: &str, unit: String, question: &s
 }
 
 /// Ends the run of a running unit with the gate of `system`, records that system's mark and settles the unit by the
-/// journalled marks over the required systems. A unit left waiting for a further system goes to the center: its run
+/// journalled marks over the required systems; the review's findings become edit proposals (R-051). A unit left waiting for a further system goes to the center: its run
 /// is over and the loop has no other source of that result. The caller batches the step (R-099).
 pub(crate) fn gated(
     core: &mut Core,
@@ -76,6 +77,7 @@ pub(crate) fn gated(
     let mut store = system_store(core.events_after(0))?;
     record_system_mark(core, ctx.project, &mut store, input.unit, system, mark)?;
     let settled = settle_unit_gate(core, input, &store, ctx.settings, &ctx.plan.settings, verdict)?;
+    record_findings(core, ctx.project, input.unit, input.commit, verdict.text())?;
     let unit = input.unit.to_string();
     if settled == CommitSettled::Settled(UnitStatus::InMergeQueue) {
         return Ok(StepOutcome::Queued { unit });
@@ -160,7 +162,7 @@ mod tests {
     }
 
     /// The verdict of a fresh reviewer on `tip`.
-    fn reviewed(tip: &str, accepted: bool) -> Result<Verdict, Box<dyn Error>> {
+    fn reviewed(tip: &str, accepted: bool, text: &str) -> Result<Verdict, Box<dyn Error>> {
         let facts = ReviewerFacts {
             reviewer_session: "r".into(),
             executor_session: "e".into(),
@@ -168,7 +170,7 @@ mod tests {
             commit_at: 1,
             history_items: 0,
         };
-        let verdict = Verdict::record(&facts, Fingerprint::of(tip, "1"), accepted, "text");
+        let verdict = Verdict::record(&facts, Fingerprint::of(tip, "1"), accepted, text);
         Ok(verdict.map_err(|e| format!("{e:?}"))?)
     }
 
@@ -186,7 +188,7 @@ mod tests {
             env_version: "1".into(),
             system: Os::Linux,
             gate: Gate { steps: vec![passed] },
-            verdict: reviewed(tip, true)?,
+            verdict: reviewed(tip, true, "text")?,
         })
     }
 
@@ -385,7 +387,7 @@ mod tests {
                 // The gate without a result has its own fingerprint: the red marks of the others do not cover it.
                 if exit.is_none() {
                     *env_version = "2".into();
-                    *verdict = reviewed(&tip, true)?;
+                    *verdict = reviewed(&tip, true, "text")?;
                 }
             }
             run.send(signal).map_err(|e| format!("{e:?}"))?;
@@ -403,6 +405,60 @@ mod tests {
         assert_eq!(case.kind, CaseKind::Stuck);
         let task = case_prompt(events, "demo", &run.plan, case, &[], "/code");
         assert!(task.contains("\ncut_finer_due ") && task.contains("\nunit_stuck "));
+        Ok(())
+    }
+
+    #[test]
+    fn review_findings_become_edit_proposals_once_per_commit() -> Result<(), Box<dyn Error>> {
+        let repo = repository("gated-findings")?;
+        std::fs::write(repo.join("lib.rs"), "//! A unit.\n")?;
+        let base = commit(&repo)?;
+        std::fs::write(repo.join("lib.rs"), "//! A unit.\npub fn added() {}\n")?;
+        let first = commit(&repo)?;
+        std::fs::write(repo.join("lib.rs"), "//! A unit.\npub fn more() {}\n")?;
+        let second = commit(&repo)?;
+        let mut settings = Settings::default();
+        settings.change_list("required_systems", &["linux".to_string()], "owner", "start", 1)?;
+        let mut run = GatedLoop::new("findings", settings)?;
+        run.send(Signal::Next).map_err(|e| format!("{e:?}"))?;
+        let review = [
+            "small enough",
+            "FINDING: src/a.rs | 5 | rename the field | cargo test -p a | grep x",
+            "FINDING: src/b.rs | few | not a number | -",
+            "FINDING: src/b.rs | 3 | no check field",
+            "FINDING:  | 3 | no file | -",
+            "FINDING: src/b.rs | 3 |  | -",
+            "FINDING: src/b.rs | 3 | blank check | ",
+            "FINDING: src/c.rs | 40 | split the module | -",
+        ]
+        .join("\n");
+        // A red gate, the same commit again, then a new commit.
+        for (tip, exit, total) in [(&first, 1, 2), (&first, 1, 2), (&second, 0, 4)] {
+            if !data_of(&run, "gate_result").is_empty() {
+                let rework = Signal::Rework { unit: "U-1".into() };
+                run.send(rework).map_err(|e| format!("{e:?}"))?;
+            }
+            let mut signal = green_linux(&repo, &base, tip)?;
+            if let Signal::Gated { gate, verdict, .. } = &mut signal {
+                gate.steps[0].exit = Some(exit);
+                *verdict = reviewed(tip, true, &review)?;
+            }
+            run.send(signal).map_err(|e| format!("{e:?}"))?;
+            assert_eq!(data_of(&run, "edit_proposed").len(), total);
+        }
+        let proposed = data_of(&run, "edit_proposed");
+        let ids: Vec<_> = proposed.iter().map(|d| d["id"].clone()).collect();
+        assert_eq!(ids, ["U-1-F1", "U-1-F2", "U-1-F3", "U-1-F4"]);
+        let want = json!({"id": "U-1-F1", "source": "review", "origin_unit": "U-1", "origin_commit": first,
+            "file": "src/a.rs", "lines": 5, "what": "rename the field", "check": "cargo test -p a | grep x"});
+        assert_eq!(proposed[0], want);
+        assert_eq!(
+            (&proposed[3]["origin_commit"], &proposed[3]["check"]),
+            (&json!(second), &json!(null))
+        );
+        let events = run.core.events_after(0).iter().map(|r| r.event());
+        let mut own = events.filter(|e| e.kind == "edit_proposed");
+        assert!(own.all(|e| e.who.role == Role::Program && e.unit.as_deref() == Some("U-1")));
         Ok(())
     }
 
@@ -427,7 +483,7 @@ mod tests {
             let mut signal = green_linux(&repo, &base, &tip)?;
             if let Signal::Gated { gate, verdict, .. } = &mut signal {
                 gate.steps[0].exit = exit;
-                *verdict = reviewed(&tip, accepted)?;
+                *verdict = reviewed(&tip, accepted, "text")?;
             }
             let done = run.send(signal).map_err(|e| format!("{e:?}"))?;
             assert_eq!(done, [StepOutcome::NeedsCenter { unit: "U-1".into() }], "{name}");

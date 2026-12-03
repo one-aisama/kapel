@@ -20,6 +20,7 @@ use crate::projectfiles::{ProjectFiles, known_requirements, load_project};
 use crate::recheck::Rechecker;
 use crate::remoteclone::RemoteRepo;
 use crate::remoteserve::{Places, desk_alive, wire};
+use crate::remover::Remover;
 use crate::wire_devices::local_device_added;
 use crate::wire_register::register_event;
 use kapel_core::core::Core;
@@ -257,10 +258,14 @@ pub fn build_with(
         Some(remote) => crate::remoteenv::driver_check(remote.clone(), file.clone())?,
         None => crate::envcheck::driver_check(units.clone(), file.clone())?,
     };
+    // The unit folders of every admitted ssh device are removed, a pinned one's too (R-015, R-063).
+    let mut admitted = crate::fleet::fleet(&config_text, core.events_after(0), &name)?;
     let fleet = match &remote {
         Some(_) => Default::default(),
-        None => crate::fleet::fleet(&config_text, core.events_after(0), &name)?,
+        None => admitted.clone(),
     };
+    admitted.extend(remote.iter().map(|r| (r.device.id.as_str().to_string(), r.clone())));
+    let remover = Remover::new(units.clone(), admitted);
     let mut feed = LocalFeed::new(FeedParts {
         repo,
         units,
@@ -292,7 +297,7 @@ pub fn build_with(
     if let Some(placer) = placer {
         driver = driver.with_placer(placer);
     }
-    let driver = driver.with_stops(stops).with_creation(creation);
+    let driver = driver.with_stops(stops).with_creation(creation).with_remover(remover);
     let driver = driver.with_env_check(&env_device, env_check).with_folder(project);
     Ok(driver.with_ssh_devices(ssh_devices))
 }

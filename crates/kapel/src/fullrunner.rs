@@ -285,12 +285,13 @@ fn retry(core: &mut Core, parts: &FeedParts, number: u64, done: u64) -> bool {
     written.is_ok()
 }
 
-/// Marks the snapshot green; each of its units then gets its green full run.
+/// Marks the snapshot green and publishes the version of its head; each of its units then gets its green full run.
 fn green(core: &mut Core, project: &str, number: u64, head: &str, units: Vec<String>, reused: bool) -> Vec<Signal> {
     if let Err(error) = snapshot_green(core, project, number, head, &units, reused) {
         eprintln!("kapel: an event is not recorded: {error}");
         return Vec::new();
     }
+    crate::wire_versions::published(core, project, head);
     units
         .into_iter()
         .map(|unit| Signal::FullRun { unit, green: true })

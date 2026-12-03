@@ -2,12 +2,36 @@
 
 use kapel_gate::steps::{Gate, StepResult};
 use kapel_journal::{Event, Recorded};
+use kapel_metrics::settings::Settings;
 use kapel_model::RunOutcome;
 use kapel_wire::gatefp::gate_env_key;
+use kapel_wire::settingslog::settings_from_events;
 use kapel_wire::systemchecks::system_checks;
 use serde_json::{Value, json};
 
 const KIND: &str = "unit_gate_ran";
+
+/// The kind of the event that starts a unit gate without a result again.
+pub const RETRIED: &str = "gate_retried";
+
+/// The number of the next further try of a gate of `commit` that gave no result; None once the
+/// setting device_loss_retries allows no more (R-064).
+pub fn next_try(events: &[Recorded], project: &str, unit: &str, commit: &str) -> Option<u64> {
+    let name = "device_loss_retries";
+    let limit = settings_from_events(events, project)
+        .ok()
+        .and_then(|settings| settings.get(name))
+        .or_else(|| Settings::default_of(name))
+        .unwrap_or_default();
+    let same = |e: &&Event| {
+        e.kind == RETRIED
+            && e.project == project
+            && e.unit.as_deref() == Some(unit)
+            && e.commit.as_deref() == Some(commit)
+    };
+    let done = events.iter().map(Recorded::event).filter(same).count() as u64;
+    (done < limit).then_some(done + 1)
+}
 
 /// What a unit gate runs on besides the commit.
 pub struct GateInput {

@@ -1,12 +1,13 @@
 //! The gate of a handed-in commit, run in its own thread on a fresh clone (R-053, R-058).
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 
 use kapel_gate::steps::Gate;
 use kapel_project::localproject::LocalProject;
-use kapel_runs::local::{GateRun, Limiter, Step, run_gate_report};
+use kapel_runs::local::{GateRun, Limiter, Step, run_gate_cancellable};
 use kapel_runs::sandbox::Sandbox;
 use kapel_wire::systemchecks::{SystemCheck, SystemChecksError};
 use kapel_wire::unitclone::create_unit_folder;
@@ -77,7 +78,8 @@ pub fn with_system_checks(
 /// Runs the gate on a fresh clone of exactly `commit` under `units`, and removes the clone.
 /// Never in the agent's folder: the reviewer works there at the same time, and its ignored
 /// files must not count. A clone that cannot be made gives no result. `project` picks the
-/// project store of the gate (R-077).
+/// project store of the gate (R-077). Setting `cancel` stops the gate with no result (R-055).
+#[allow(clippy::too_many_arguments, reason = "each is one input of the gate thread")]
 pub fn spawn_gate(
     repo: PathBuf,
     units: PathBuf,
@@ -86,6 +88,7 @@ pub fn spawn_gate(
     steps: Vec<Step>,
     limiter: Limiter,
     project: String,
+    cancel: Arc<AtomicBool>,
 ) -> JoinHandle<GateRun> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     std::thread::spawn(move || {
@@ -104,7 +107,7 @@ pub fn spawn_gate(
             project: Some(project),
             ..Sandbox::default()
         };
-        let run = run_gate_report(&folder, &steps, &limiter, &sandbox);
+        let run = run_gate_cancellable(&folder, &steps, &limiter, &sandbox, Some(&cancel));
         // A failed removal must not change the result of the gate.
         drop(std::fs::remove_dir_all(&folder));
         run
@@ -272,7 +275,8 @@ mod tests {
             let (repo, units) = (self.0.join("repo"), self.0.join("units"));
             let limiter = Limiter::default();
             let (unit, project) = ("U-1".to_owned(), "demo".to_owned());
-            let thread = spawn_gate(repo, units, unit, commit.to_owned(), steps, limiter, project);
+            let (commit, cancel) = (commit.to_owned(), Arc::default());
+            let thread = spawn_gate(repo, units, unit, commit, steps, limiter, project, cancel);
             thread.join().map(|run| run.gate)
         }
     }

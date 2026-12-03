@@ -14,8 +14,11 @@ def write(kind, commit, record):
     """A new result for the same commit does not erase the old one: earlier results stay in "earlier"."""
     old = read(kind, commit)
     earlier = (old.pop("earlier", []) + [old]) if old else []
-    with open(_path(kind, commit), "w", encoding="utf-8") as f:
+    # Written to a temporary file and renamed: a full disk once left empty result files that broke every merge.
+    path = _path(kind, commit)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
         json.dump({"commit": commit, **record, "earlier": earlier}, f, ensure_ascii=False, indent=1)
+    os.replace(path + ".tmp", path)
 
 
 def read(kind, commit):

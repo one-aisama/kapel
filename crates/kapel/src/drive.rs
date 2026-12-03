@@ -8,6 +8,7 @@ use crate::journalgate::JournalGate;
 use crate::ownerstops::OwnerStops;
 use crate::pagescreation::CreationParts;
 use crate::placer::Placer;
+use crate::remover::Remover;
 use crate::wire_health::{HealthWatch, health_tick};
 use kapel_core::core::Core;
 use kapel_core::pages::Pages;
@@ -201,6 +202,8 @@ pub struct Driver {
     unchanged: Option<(u64, UsageReading, Option<String>)>,
     /// Set only by [`Driver::with_cleaning`]; without it the driver never touches the stores.
     cleaner: Option<Cleaner>,
+    /// Set only by [`Driver::with_remover`]; without it no unit folder is removed.
+    remover: Option<Remover>,
     /// Set only by [`Driver::with_env_check`]; without it `inputs.env_version_checked` stays as built.
     env: Option<EnvGate>,
     /// The session host the executor and the feed run on, if they run on one.
@@ -245,6 +248,7 @@ impl Driver {
             journal: JournalGate::default(),
             unchanged: None,
             cleaner: None,
+            remover: None,
             env: None,
             host: None,
             stops: None,
@@ -266,6 +270,12 @@ impl Driver {
     /// Switches on the cleaning of the stores under `data_home`, ticked at the start of each turn (R-077).
     pub fn with_cleaning(mut self, data_home: PathBuf) -> Self {
         self.cleaner = Some(Cleaner::new(data_home));
+        self
+    }
+
+    /// Has the folders of merged and dropped units removed, ticked once each turn (R-015, R-063, R-077).
+    pub fn with_remover(mut self, remover: Remover) -> Self {
+        self.remover = Some(remover);
         self
     }
 
@@ -384,6 +394,13 @@ impl Driver {
         }
         if let Some(cleaner) = &mut self.cleaner {
             cleaner.tick(core.events_after(0), &self.project, &self.settings, SystemTime::now());
+        }
+        if let Some(remover) = &mut self.remover {
+            let since = SystemTime::now().duration_since(UNIX_EPOCH);
+            let now = since.map_or(0, |since| since.as_secs());
+            if let Err(e) = remover.tick(core, &self.project, &self.settings, now) {
+                eprintln!("kapel serve: a removal of unit folders is not recorded: {e}");
+            }
         }
         let held = self.held_by_desk(core);
         let Some(reading) = self.feed.reading(core) else {
