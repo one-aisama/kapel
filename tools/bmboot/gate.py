@@ -159,25 +159,27 @@ def steps(unit_check):
     return s
 
 
-def run(unit, who="program", allow_test_removal=False, tries=15):
+def run(unit, who="program", allow_test_removal=False, tries=15, check=None, size=True):
+    """`check` replaces the unit's own check (a merge batch joins the checks of its units); size=False skips the unit
+    size steps (a merge batch adds several units at once, each already passed its own size check)."""
     commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
     res = []
     if subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True).stdout.strip():
         res.append({"name": "all committed", "code": 1, "outcome": "red", "tail": "there are uncommitted changes"})
     u = plan.unit(unit)
-    for name, cmd, heavy in steps(u.get("check")):
+    for name, cmd, heavy in steps(u.get("check") if check is None else check):
         code, tail = cmd() if callable(cmd) else sh(cmd, heavy, tries=tries)
         out = "green" if code == 0 else "no_result" if heavy and code in no_result_codes() else "red"
         res.append({"name": name, "code": code, "outcome": out, "tail": tail})
     base = subprocess.run(["git", "merge-base", "HEAD", "main"], capture_output=True, text=True).stdout.strip()
     changed = subprocess.run(["git", "diff", "--name-only", base, "HEAD", "--", "*.rs"], capture_output=True,
                              text=True).stdout.split()
-    added = code_lines_added(base) if base else 0
+    added = code_lines_added(base) if base and size else 0
     limit = size_limit_of(unit, u)
     if added > limit:
         res.append({"name": "unit size", "code": 1, "outcome": "red",
                     "tail": f"{added} .rs lines added, limit {limit} (R-035): the center splits the unit"})
-    skips = format_skips_added(base) if base else 0
+    skips = format_skips_added(base) if base and size else 0
     if skips:
         res.append({"name": "unit size", "code": 1, "outcome": "red",
                     "tail": f"{skips} formatting skip(s) added (rustfmt::skip): the size is counted on formatted code"})

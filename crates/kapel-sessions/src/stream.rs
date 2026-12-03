@@ -124,7 +124,7 @@ pub(crate) fn new_event(rec: &SessionRecord, project: &str, kind: &str, data: Va
         who: Who {
             role: rec.role,
             session: Some(rec.number.clone()),
-            env: None,
+            env: Some(EnvValue::Value(crate::HARNESS.into())),
             model: Some(EnvValue::Value(rec.model.clone())),
         },
         device: rec.device.clone(),
@@ -211,6 +211,7 @@ pub(crate) mod tests {
             assert_eq!(events.len(), 2);
             for e in &events {
                 assert_eq!(e.data.get("connection").and_then(Value::as_str), connection);
+                assert_eq!(e.who.env, Some(EnvValue::Value("claude-code".into())));
             }
         }
     }
@@ -315,7 +316,7 @@ pub(crate) mod tests {
             (9, "proj", "session_result")
         );
         assert_eq!(e.package_version.as_deref(), Some("1.2"));
-        assert_eq!(e.who.env, None);
+        assert_eq!(e.who.env, Some(EnvValue::Value("claude-code".into())));
         assert_eq!(e.data.as_ref().map(|d| d["subtype"].clone()), Some(json!("success")));
         assert_eq!(e.data.as_ref().map(|d| d["session"].clone()), Some(json!("S-1")));
         assert_eq!(e.device.as_deref(), Some("dev-a"));

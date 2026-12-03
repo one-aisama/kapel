@@ -40,6 +40,8 @@ pub struct LocalHarness {
     asked: HashMap<String, String>,
     /// The system of the next worker request's unit; None means the project name.
     unit_system: Option<String>,
+    /// The system's model for the next worker request; None means the project file's model.
+    role_model: Option<String>,
 }
 
 impl LocalHarness {
@@ -49,6 +51,7 @@ impl LocalHarness {
             next_number,
             asked: HashMap::new(),
             unit_system: None,
+            role_model: None,
         }
     }
 
@@ -67,6 +70,7 @@ impl LocalHarness {
     pub(crate) fn worker_request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String> {
         // Taken first: whatever this request ends in, the next one does not see it.
         let system = self.unit_system.take();
+        let model = self.role_model.take();
         let project = &self.parts.project;
         let setting = match role {
             Role::Executor => &project.roles.executor,
@@ -81,7 +85,7 @@ impl LocalHarness {
                 device: "local".into(),
                 folder: self.parts.units.join(unit).to_string_lossy().into_owned(),
                 role,
-                model: setting.model.clone(),
+                model: model.unwrap_or_else(|| setting.model.clone()),
                 effort: setting.effort,
                 permissions: Permissions::Default,
                 started_by: None,
@@ -100,6 +104,10 @@ impl LocalHarness {
 impl Harness for LocalHarness {
     fn unit_system(&mut self, system: Option<String>) {
         self.unit_system = system;
+    }
+
+    fn role_model(&mut self, model: Option<String>) {
+        self.role_model = model;
     }
 
     fn replan(&mut self, plan: &PlanFile) {
@@ -261,6 +269,16 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
         assert_eq!((got.name.as_str(), got.package_version.as_str()), ("web", "3"));
         harness.unit_system(None);
         assert_eq!(harness.request(Role::Executor, "U-2")?.system.name, "demo");
+        Ok(())
+    }
+
+    #[test]
+    fn a_request_carries_the_system_model_once_and_else_the_project_files() -> Outcome {
+        let dir = temp("model");
+        let mut harness = harness(&dir, "claude")?;
+        harness.role_model(Some("model-s".into()));
+        assert_eq!(harness.request(Role::Executor, "U-1")?.session.model, "model-s");
+        assert_eq!(harness.request(Role::Executor, "U-2")?.session.model, "model-a");
         Ok(())
     }
 

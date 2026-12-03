@@ -3,10 +3,12 @@
 use crate::base::draft_in;
 use crate::buildloop::Signal;
 use crate::centercase::Case;
+use crate::centercutapply::cuts_in_a_row;
 use crate::status::record_move_in;
+use crate::unitcounter::{counter_settings, unit_counter};
 use kapel_core::core::{Core, CoreError};
 use kapel_core::failures::stuck_analysis;
-use kapel_gate::counter::CounterSettings;
+use kapel_gate::counter::CounterAction;
 use kapel_journal::{Recorded, State};
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::MoveProof;
@@ -47,15 +49,22 @@ pub fn apply_rework(
     core.batch(|core| {
         let unit = case.unit.as_str();
         let events = core.events_after(0);
-        let reworks = events.iter().map(Recorded::event).filter(|e| {
-            e.kind == "center_decision"
-                && e.project == project
-                && e.unit.as_deref() == Some(unit)
-                && e.data.as_ref().is_some_and(|data| data["outcome"] == "rework")
-        });
-        let limit = CounterSettings::default().threshold;
-        if reworks.count() >= limit as usize {
-            let reason = format!("unit {unit} had {limit} reworks: cut it finer, withdraw it or ask");
+        let failed = |e| ApplyError::Failed(format!("{e:?}"));
+        let limits = counter_settings(events, project).map_err(failed)?;
+        let found = unit_counter(events, project, unit).map_err(failed)?;
+        let due = match found.action {
+            CounterAction::Continue => None,
+            // The counter starts afresh when a cut falls due, so the failures are the threshold.
+            CounterAction::CutFiner => Some(("due for a finer cut", limits.threshold)),
+            CounterAction::Stuck { .. } => Some(("stuck", found.counter.failures)),
+        };
+        if let Some((state, failures)) = due {
+            let (threshold, limit) = (limits.threshold, limits.cuts_before_stuck);
+            let cuts = cuts_in_a_row(events, project, unit);
+            let reason = format!(
+                "unit {unit} is {state}: {failures} failures (threshold {threshold}), \
+                 {cuts} cuts in a row (limit {limit}): cut it finer, withdraw it or ask"
+            );
             return Err(ApplyError::Refused(reason));
         }
         let status = State::from_events(events).status_in(project, unit);
@@ -126,10 +135,12 @@ pub fn give_up(core: &mut Core, project: &str, session: &str, case: &Case, reaso
 mod tests {
     use super::*;
     use crate::centercase::open_cases;
+    use crate::settingslog::change_setting;
     use crate::status;
     use crate::testdir::TestDir;
     use UnitStatus::{AtGate, InList, InMergeQueue, Merged, RolledBack, Running, Stuck, WaitsAnswer};
     use kapel_journal::Event;
+    use kapel_metrics::settings::Settings;
     use kapel_plan::parse_plan;
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -317,15 +328,33 @@ mod tests {
     }
 
     #[test]
-    fn the_limit_refuses_the_next_rework_and_records_nothing() -> R {
+    fn the_counter_with_the_journaled_threshold_refuses_a_rework() -> R {
         let (_dir, mut core, case) = with_case("limit", &[InList, Running, Stuck])?;
         moves(&mut core, &[InList, Running])?;
-        for _ in 0..CounterSettings::default().threshold {
+        for _ in 0..2 {
+            let red = json!({"outcome": "red", "failed_steps": ["test"]});
+            core.record(draft_in("web", "run_finished", Role::Program, Some("U-1"), json!({})))?;
+            core.record(draft_in("web", "gate_result", Role::Program, Some("U-1"), red))?;
+        }
+        // Two failures are below the default threshold, however many reworks came before.
+        for _ in 0..4 {
             apply_rework(&mut core, "web", "s-1", &case, "n").map_err(|e| format!("{e:?}"))?;
         }
+        let mut settings = Settings::default();
+        change_setting(
+            &mut core,
+            &mut settings,
+            "web",
+            "stuck_red_attempts",
+            2,
+            "owner",
+            "w",
+            1,
+        )?;
         let before = core.events_after(0).len();
         let refused = apply_rework(&mut core, "web", "s-1", &case, "n");
-        assert!(matches!(refused, Err(ApplyError::Refused(reason)) if reason.contains("cut it finer")));
+        let numbers = "2 failures (threshold 2), 0 cuts in a row (limit 2)";
+        assert!(matches!(refused, Err(ApplyError::Refused(reason)) if reason.contains(numbers)));
         assert_eq!(core.events_after(0).len(), before);
         Ok(())
     }

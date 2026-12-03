@@ -4,6 +4,8 @@ use crate::codec::{decode_request, encode_line};
 use crate::core::{Core, CoreError};
 use crate::pages::{ActLater, Finish, Later, NoPages, Pages, Refusal};
 use crate::protocol::{ErrorCode, PROTOCOL_VERSION, Request, Response};
+use kapel_journal::Secrets;
+use std::sync::Arc;
 
 /// Per-connection state.
 #[derive(Debug, Default)]
@@ -107,28 +109,53 @@ pub fn respond_line(core: &mut Core, session: &mut Session, line: &str) -> Vec<S
 
 /// Like `respond_line`, with `pages` answering pages and actions.
 pub fn respond_line_with(core: &mut Core, session: &mut Session, line: &str, pages: &mut dyn Pages) -> Vec<String> {
-    let responses = match decode_request(line) {
-        Ok(request) => handle_with(core, session, request, pages),
-        Err(e) => error(ErrorCode::BadRequest, &e.to_string()),
+    let request = match decode_request(line) {
+        Ok(request) => request,
+        Err(e) => return encoded(&error(ErrorCode::BadRequest, &e.to_string())),
     };
-    encoded(&responses)
+    let is_page = matches!(request, Request::Page { .. });
+    let responses = handle_with(core, session, request, pages);
+    if is_page {
+        scrubbed(&responses, &core.secrets())
+    } else {
+        encoded(&responses)
+    }
 }
 
 fn encoded(responses: &[Response]) -> Vec<String> {
     responses.iter().filter_map(|r| encode_line(r).ok()).collect()
 }
 
+/// Like `encoded`, with the secret values replaced in the JSON of each response (R-102).
+fn scrubbed(responses: &[Response], secrets: &Secrets) -> Vec<String> {
+    let json = responses.iter().filter_map(|r| serde_json::to_value(r).ok());
+    json.filter_map(|mut value| {
+        secrets.scrub(&mut value);
+        encode_line(&value).ok()
+    })
+    .collect()
+}
+
+/// A slow page still to be run, with what its answer is scrubbed of.
+pub struct PageLater {
+    later: Later,
+    secrets: Arc<Secrets>,
+}
+
 /// The answer to a line: its encoded responses, or a slow page or action that is still to be run.
 pub enum Answer {
     Now(Vec<String>),
-    Later(Later),
+    Later(PageLater),
     ActLater(ActLater),
 }
 
 /// The slow answer to a line, if `pages` gives one for its request.
 fn slow_answer(core: &mut Core, line: &str, pages: &mut dyn Pages) -> Option<Answer> {
     match decode_request(line).ok()? {
-        Request::Page { query } => pages.page_later(core, &query).map(Answer::Later),
+        Request::Page { query } => pages.page_later(core, &query).map(|later| {
+            let secrets = core.secrets();
+            Answer::Later(PageLater { later, secrets })
+        }),
         Request::Act { action } => pages.act_later(core, &action).map(Answer::ActLater),
         _ => None,
     }
@@ -145,8 +172,8 @@ pub fn answer_line(core: &mut Core, session: &mut Session, line: &str, pages: &m
 }
 
 /// Runs a slow page and encodes its response.
-pub fn later_lines(later: Later) -> Vec<String> {
-    encoded(&paged(later()))
+pub fn later_lines(page: PageLater) -> Vec<String> {
+    scrubbed(&paged((page.later)()), &page.secrets)
 }
 
 /// Ends a slow action on the core and encodes its response.
@@ -365,6 +392,60 @@ mod tests {
         let out = respond_line(&mut core, &mut s, STOP);
         assert_eq!(out, vec![encode_line(&Response::Ack { seq: 3 })?]);
         assert!(s.stop_requested);
+        Ok(())
+    }
+
+    /// Serves one project whose name holds a secret value, at once or as a slow page.
+    struct Leaky {
+        slow: bool,
+    }
+
+    fn leaky_page() -> Result<kapel_link::Page, Refusal> {
+        Ok(kapel_link::Page::Projects(vec![kapel_link::ProjectRow {
+            name: "dir-s3cr3t-value".to_string(),
+            number: 1,
+            system: None,
+            archived: false,
+            active_sessions: 0,
+            needs_owner: 0,
+            running_units: 0,
+        }]))
+    }
+
+    impl Pages for Leaky {
+        fn page(&mut self, _core: &mut Core, _query: &kapel_link::Query) -> Result<kapel_link::Page, Refusal> {
+            leaky_page()
+        }
+
+        fn act(&mut self, _core: &mut Core, _action: &kapel_link::Action) -> Result<kapel_link::Done, Refusal> {
+            Err(Refusal::Refused("no actions".to_string()))
+        }
+
+        fn page_later(&mut self, _core: &mut Core, _query: &kapel_link::Query) -> Option<Later> {
+            self.slow.then(|| Box::new(leaky_page) as Later)
+        }
+    }
+
+    #[test]
+    fn immediate_and_slow_page_answers_hold_no_secret_value() -> R {
+        let dir = TmpDir::new("handler", "leaky")?;
+        let pairs = vec![("api_key".into(), "s3cr3t-value".into())];
+        let mut core = Core::open_with_secrets(&dir.join("j.jsonl"), pairs)?;
+        let mut s = Session::default();
+        respond_line(&mut core, &mut s, HELLO);
+        let line = encode_line(&Request::Page {
+            query: kapel_link::Query::Projects,
+        })?;
+        for slow in [false, true] {
+            let out = match answer_line(&mut core, &mut s, &line, &mut Leaky { slow }) {
+                Answer::Now(lines) if !slow => lines,
+                Answer::Later(later) if slow => later_lines(later),
+                _ => return Err(format!("wrong answer form, slow: {slow}").into()),
+            };
+            assert_eq!(out.len(), 1);
+            assert!(out[0].contains("dir-secret:api_key"), "{out:?}");
+            assert!(!out[0].contains("s3cr3t-value"), "{out:?}");
+        }
         Ok(())
     }
 

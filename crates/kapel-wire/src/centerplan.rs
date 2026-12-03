@@ -1,20 +1,43 @@
-//! The plan with the center's cuts applied: a view of the plan from the journal (R-031).
+//! The plan with the center's cuts and the journalled items: a view of the plan from the journal (R-031, R-014).
 
 use crate::centeranswer::Part;
 use kapel_journal::{Event, Recorded};
-use kapel_plan::{CutKind, PlanFile, Unit};
+use kapel_plan::{CutKind, Item, PlanFile, Unit};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-/// The plan as it stands after the project's recorded cuts, applied in journal order.
+/// The plan as it stands after the project's recorded cuts and added items, applied in journal order.
 pub fn with_cuts(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFile {
     let mut view = plan.clone();
-    for event in events.iter().map(Recorded::event) {
-        if event.kind == "center_decision" && event.project == project {
-            apply(&mut view.units, event);
+    for event in events.iter().map(Recorded::event).filter(|e| e.project == project) {
+        match event.kind.as_str() {
+            "center_decision" => apply(&mut view.units, event),
+            "plan_item_added" => add_item(&mut view, event),
+            _ => {}
         }
     }
     view
+}
+
+/// Adds a journalled item whose id is new to the plan, to wait in the next wave until it is composed.
+fn add_item(plan: &mut PlanFile, event: &Event) {
+    let Some(data) = event.data.as_ref() else {
+        return;
+    };
+    let (Some(id), Some(title)) = (field::<String>(data, "id"), field(data, "title")) else {
+        return;
+    };
+    if plan.items.iter().any(|i| i.id == id) {
+        return;
+    }
+    plan.items.push(Item {
+        id,
+        title,
+        parent: field(data, "parent").unwrap_or_default(),
+        wave: plan.wave.saturating_add(1),
+        unclear: false,
+        view: false,
+    });
 }
 
 /// Puts the parts of one cut in the place of the cut unit; any other decision changes nothing.
@@ -68,6 +91,8 @@ fn field<T: DeserializeOwned>(data: &Value, key: &str) -> Option<T> {
 mod tests {
     use super::*;
     use crate::base::draft_in;
+    use crate::centergap::{Gap, record_gaps};
+    use crate::fixplan::with_fixes;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
     use kapel_model::Role;
@@ -149,6 +174,53 @@ mod tests {
         let cuts: [(&str, &str, &[&str]); 2] = [("kapel", "A", &["A1", "A2"]), ("kapel", "A1", &["A3", "A4"])];
         let view = viewed("again", &cuts)?;
         assert_eq!(shape(&view), ["A3:", "A4:A3", "A2:A4", "B:A2", "C:B,A2"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_journalled_item_waits_in_the_next_wave_once_and_replays_equal() -> R {
+        let dir = TestDir::new("centerplan", "items")?;
+        let path = dir.join("j.jsonl");
+        let mut core = Core::open(&path)?;
+        let gap = |title: &str| Gap {
+            title: title.to_string(),
+            rule: "R-014".to_string(),
+        };
+        record_gaps(&mut core, "other", "s-1", &[gap("theirs")]).map_err(|e| format!("{e:?}"))?;
+        record_gaps(&mut core, "kapel", "s-1", &[gap("ours")]).map_err(|e| format!("{e:?}"))?;
+        let added = core.events_after(0).iter().map(Recorded::event);
+        let ours = added.filter(|e| e.kind == "plan_item_added" && e.project == "kapel");
+        let data = ours.filter_map(|e| e.data.clone()).next().ok_or("no item")?;
+        let id: String = field(&data, "id").ok_or("no id")?;
+        let in_file = json!({"id": "P", "title": "again", "parent": ["R-031"]});
+        for data in [data, in_file, json!({"title": "no id"})] {
+            core.record(draft_in("kapel", "plan_item_added", Role::Center, None, data))?;
+        }
+        let mut base = plan()?;
+        base.items.push(Item {
+            id: "P".to_string(),
+            title: "t".to_string(),
+            parent: vec!["R-031".to_string()],
+            wave: 1,
+            unclear: false,
+            view: false,
+        });
+        let view = with_cuts(&base, core.events_after(0), "kapel");
+        let made = Item {
+            id,
+            title: "ours".to_string(),
+            parent: vec!["R-014".to_string()],
+            wave: 2,
+            unclear: false,
+            view: false,
+        };
+        assert_eq!(view.items, [base.items[0].clone(), made]);
+        assert_eq!(view.units, base.units);
+        assert_eq!(with_fixes(&base, core.events_after(0), "kapel"), view);
+        assert_eq!(with_cuts(&view, core.events_after(0), "kapel"), view, "applying twice");
+        drop(core);
+        let replayed = Core::open(&path)?;
+        assert_eq!(with_cuts(&base, replayed.events_after(0), "kapel"), view);
         Ok(())
     }
 }
