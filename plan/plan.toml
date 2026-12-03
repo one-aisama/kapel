@@ -22182,3 +22182,45 @@ files = ["crates/kapel/tests/run_needs.rs"]
 size = 20
 check = "cargo test -p kapel --test run_needs"
 what = """R-055, R-065, R-067. Test a_unit_needing_windows_waits_and_starts_when_a_windows_device_is_connected (crates/kapel/tests/run_needs.rs) failed once in a gate on a loaded machine at the assert, after the windows device is connected, that U-1 started on it; the stored record cuts the printed journal off. Candidate, not proven: the 60 s limit of turn_until_started is too short. Reproduce (for example with a temporary delay in the stand-in ssh, reverted) and read the printed journal: find whether the run was only late or the unit got stuck (a wait reason, a device lost or not confirmed again, a start that failed). If only late: the loop already ends on the state, raise the upper limit generously (180 s). If stuck: fix the cause, in the test or, for a real race, in product code (name the file in the summary). Keep every assert; never mark a test ignored, no retry that accepts a failure. PROOF: after the fix run the changed test file at least 20 times in a row, all green, through the run limiter, one run at a time."""
+
+# ---------- units added by a sub-center for item P-048: SC-104: remaining merge and full run gaps of SC-87
+
+[[unit]]
+id = "U-1978"
+item = "P-048"
+title = "A bisection that waits for a busy limiter journals the wait"
+deps = []
+files = ["crates/kapel/src/redbisect.rs", "crates/kapel/src/fullrunner.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-072, R-064: the probes of a bisection wait for a busy limiter inside spawn_full_run but redbisect.rs hands it a flag nobody reads, so the wait is not in the journal. spawn_bisect takes an Arc<AtomicBool> from the caller and hands it to every probe; fullrunner.rs keeps it beside the bisecting thread, polls it on each turn while the bisection is going or just finished (ask is_finished before reading the flag, as for the full run) and journals one run_waits event per bisection (program event of the project, no unit, data: reason limiter busy, snapshot number, gate bisection). Test through FullRunner in the style of the existing busy-limiter test of the full run: an open red with a stand-in limiter that answers busy first gives exactly one bisection run_waits event."""
+
+[[unit]]
+id = "U-1979"
+item = "P-048"
+title = "A version publish that failed is tried again"
+deps = ["U-1978"]
+files = ["crates/kapel/src/wire_versions.rs", "crates/kapel/src/fullrunner.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-080: snapshot_green and the version publish are two separate journal writes; when the publish fails the green snapshot never gets its version, because nothing tries again. In wire_versions.rs add a function that gives the commit of the newest snapshot_green event of the project when no version_published or version_restored event of the project holds that commit, and make published() tell whether the commit now has a version. In fullrunner.rs advance, on a turn with no journal fault (Core::journal_fault is none), publish the missing version; a commit whose publish fails without setting a journal fault is not tried again by this process (a restart tries it again), so the error is not printed every turn. Only the newest green snapshot is repaired. Test: a journal with a snapshot_green and no version gets exactly one version on the next advance, and further advances add none."""
+
+[[unit]]
+id = "U-1980"
+item = "P-048"
+title = "The center's record end of wave"
+deps = []
+files = ["crates/kapel-wire/src/waveend.rs", "crates/kapel-wire/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-049: wavekeeper ends a wave on a center record wave_end_asked but no product code writes it. New module crates/kapel-wire/src/waveend.rs: ask(core, project, session, reason): when the last wave event of the project (wave::last_wave) is a start, records wave_end_asked authored by the center (who session set) with data wave and reason; a second ask for the same wave records nothing; a blank reason or no started wave is refused with ApplyError::Refused and a plain message. Tests on a real journal for each of these cases."""
+
+[[unit]]
+id = "U-1981"
+item = "P-048"
+title = "A center answer can ask to end the wave"
+deps = ["U-1980"]
+files = ["crates/kapel-wire/src/centergap.rs", "crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/centeranswer.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-049: the center asks for the end of the started wave with a leading line of its answer, END_WAVE: {"reason":"..."} (one JSON object, unknown fields refused), beside the GAP and RESEARCH lines. centergap.rs split_lines reads it (at most one; split_gaps refuses it like a RESEARCH line); centerreply.rs handle_answer passes the reason to waveend::ask where gaps and researches are recorded, so a refusal of it is a refused answer; ANSWER_FORMAT in centeranswer.rs names the line in one sentence. Test through handle_answer: with a started wave an answer with the line and a decision records wave_end_asked with the wave number and applies the decision; without a started wave the answer is refused."""
