@@ -3,6 +3,8 @@
 use crate::centeranswer::ANSWER_FORMAT;
 use crate::centercase::{Case, CaseKind};
 use crate::centerplan::with_cuts;
+use crate::outlinecheck;
+use crate::subcentercase::escalation;
 use kapel_gate::reviewtask::ParentText;
 use kapel_journal::{Event, Recorded};
 use kapel_plan::PlanFile;
@@ -118,6 +120,7 @@ pub fn case_prompt(
         text += &format!("Files: {}\nSize: {}\n", unit.files.join(", "), unit.size);
         text += &format!("Check: {}\n", unit.check);
         text += &format!("Cut target: {}\n", plan.settings.cut_target_lines);
+        text += &outlinecheck::lines(events, project, &unit.item);
         if let Some(item) = plan.items.iter().find(|i| i.id == unit.item) {
             let view = if item.view { "yes" } else { "no" };
             text += &format!("Plan item {}: {}\nOwner's view: {view}\n", item.id, item.title);
@@ -141,6 +144,9 @@ pub fn case_prompt(
     }
     text += &question_part(events, case);
     text += &no_rule_part(events, case);
+    if let Some(said) = escalation(events, project, case) {
+        text += &format!("A sub-center could not decide this case and escalated it:\n{said}\n");
+    }
     let journal = journal_lines(events, project, &case.unit);
     text + &format!("Code: {folder}\n\n## What the journal says\n{journal}\n## Answer\n{ANSWER_FORMAT}")
 }

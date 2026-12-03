@@ -126,6 +126,11 @@ impl LocalHarness {
         &self.parts
     }
 
+    /// The gift of the next launch, forgotten here; an empty one if there is none.
+    pub(crate) fn take_gift(&self) -> SessionGift {
+        self.gift.take().unwrap_or_default()
+    }
+
     /// The own folder of the sub-center session `number`.
     fn sub_folder(&self, number: &str) -> PathBuf {
         self.parts.units.join(format!("sub-{number}"))
@@ -274,7 +279,7 @@ impl LocalHarness {
         rules: Vec<PermRule>,
     ) -> Result<(), String> {
         let (parts, record) = (&self.parts, &started.record);
-        let gift = self.gift.take().unwrap_or_default();
+        let gift = self.take_gift();
         let given = Some(unit.as_str()).filter(|unit| !unit.is_empty());
         let plan = brief_of(&parts.plan, given);
         let task = match record.role {
@@ -323,7 +328,7 @@ impl LocalHarness {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use kapel_sessions::{Effort, SessionHook};
+    use kapel_sessions::Effort;
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
@@ -495,6 +500,7 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
     #[cfg(unix)]
     #[test]
     fn an_executor_launch_makes_the_unit_folder_and_a_reviewer_runs_in_it() -> Outcome {
+        use kapel_sessions::SessionHook;
         use std::process::Command;
         use std::time::{Duration, Instant};
         let dir = temp("launch");

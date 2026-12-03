@@ -2,23 +2,27 @@
 
 use crate::live::{Job, Live};
 use crate::{
-    answer, card, connect, connectionactions, create, deviceactions, jobs, journalpage, lifecycle, limits, mergepage,
-    metrics, notices, ownerword, projects, sessionactions, stepword, structure, systemactions, systempage, tree,
-    tuisettings, usageaction,
+    answer, card, connect, connectionactions, create, deviceactions, envpage, jobs, journalpage, lifecycle, limits,
+    mergepage, metrics, notices, ownerword, projects, sessionactions, stepword, structure, systemactions, systempage,
+    tree, tuisettings, usageaction, withdrawunit,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{ActLater, Later, Pages, Refusal};
 use kapel_device::DeviceId;
 use kapel_journal::Recorded;
 use kapel_link::{
-    Action, DeviceRow, Done, Health, Machine, NewProject, NotificationKind, Page, Processes, ProjectSessions,
-    ProjectSettings, Query,
+    Action, DeviceRow, Done, Health, Machine, NewProject, NotificationKind, Page, Processes, ProjectInfo,
+    ProjectSessions, ProjectSettings, Query,
 };
+use kapel_plan::PlanFile;
 use kapel_project::{archive, projectsystem, registry::registry};
 use kapel_runs::list::RunList;
 use kapel_system::connection::Connection;
+use kapel_wire::centerplan::with_cuts;
 use kapel_wire::deviceplaces::places_set;
+use kapel_wire::outcomeview::with_outcomes;
 use kapel_wire::planrebuild::from_journal;
+use kapel_wire::planview;
 use kapel_wire::systemword::systems_from_journal;
 
 /// Answers the page queries of the client link.
@@ -39,6 +43,16 @@ fn machine(row: DeviceRow, events: &[Recorded]) -> Machine {
         memory_total_mb: None,
         cpu_percent: None,
     }
+}
+
+/// The plan as the journal changes it (R-031). The pages have no requirements document: a parent the plan
+/// names that is no item, version or remark counts as a known requirement.
+fn viewed(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFile {
+    let all = with_cuts(&with_outcomes(plan, events, project), events, project).items;
+    let named = all.iter().flat_map(|item| &item.parent);
+    let named = named.filter(|id| !id.contains(':') && !all.iter().any(|item| item.id == **id));
+    let requirements: Vec<String> = named.cloned().collect();
+    planview::view(plan, events, project, &requirements).plan
 }
 
 pub(crate) fn registered(events: &[Recorded], project: &str) -> bool {
@@ -122,7 +136,8 @@ impl<L: Live> Backend<L> {
             | Query::ProjectSettings { project }
             | Query::ProjectMetrics { project }
             | Query::ProjectLimits { project }
-            | Query::ProjectMerge { project } => Some(project.as_str()),
+            | Query::ProjectMerge { project }
+            | Query::ProjectEnvironment { project } => Some(project.as_str()),
             Query::Journal { project, .. } => project.as_deref(),
             _ => None,
         };
@@ -141,10 +156,13 @@ impl<L: Live> Backend<L> {
                 // Without a live plan the journal's own records of it are the plan (R-031).
                 let plan = self.live.plan(p).or_else(|| from_journal(events, p));
                 let plan = plan.ok_or_else(|| Refusal::Unavailable("no plan for this project".to_string()))?;
-                Page::ProjectStructure(structure::structure(&plan, p, events))
+                Page::ProjectStructure(structure::structure(&viewed(&plan, events, p), p, events))
             }
             (Query::ProjectJobs { .. }, Some(p)) => Page::ProjectJobs(jobs::jobs(events, Some(p))),
-            (Query::ProjectInfo { .. }, Some(p)) => Page::ProjectInfo(card::project_info(events, p, now_ms)),
+            (Query::ProjectInfo { .. }, Some(p)) => Page::ProjectInfo(ProjectInfo {
+                repository: self.live.repository(p),
+                ..card::project_info(events, p, now_ms)
+            }),
             (Query::ProjectSettings { .. }, Some(p)) => {
                 let systems = connect::systems(events).map_err(Refusal::Refused)?;
                 Page::ProjectSettings(ProjectSettings {
@@ -160,6 +178,9 @@ impl<L: Live> Backend<L> {
             }
             (Query::ProjectLimits { .. }, Some(p)) => Page::ProjectLimits(limits::rows(events, p)?),
             (Query::ProjectMerge { .. }, Some(p)) => Page::ProjectMerge(mergepage::section(core, p)),
+            (Query::ProjectEnvironment { .. }, Some(p)) => {
+                Page::ProjectEnvironment(envpage::section(events, p, &mut self.live).map_err(Refusal::Refused)?)
+            }
             (Query::Journal { unit, before_seq, .. }, p) => {
                 Page::Journal(journalpage::page(events, p, unit.as_deref(), *before_seq))
             }
@@ -320,7 +341,28 @@ impl<L: Live> Pages for Backend<L> {
                 value,
                 why,
             } => limits::change(core, project, name, *value, why, now_ms()),
-            Action::NewSession { .. } => Err(Refusal::Unavailable("not served yet".to_string())),
+            Action::NewSession {
+                project,
+                device,
+                folder,
+                role,
+                model,
+                effort,
+                permissions,
+                message,
+            } => {
+                let texts = sessionactions::Texts {
+                    project,
+                    device,
+                    folder,
+                    role,
+                    model,
+                    effort,
+                    permissions,
+                    message,
+                };
+                sessionactions::start(core, live, texts)
+            }
             Action::ContinueSession { number, message } => sessionactions::resume(core, live, number, message),
             Action::GiveWord {
                 project,
@@ -328,6 +370,15 @@ impl<L: Live> Pages for Backend<L> {
                 target,
                 reply,
             } => ownerword::give(core, project, kind, target, reply, now_ms()),
+            Action::WithdrawUnit { project, unit, reason } => {
+                let plan = live.plan(project);
+                let plan = plan.ok_or_else(|| Refusal::Unavailable("no plan for this project".to_string()))?;
+                let plan = with_cuts(&plan, core.events_after(0), project);
+                let done = withdrawunit::withdraw(core, &plan, project, unit, reason)?;
+                live.left_queue(std::slice::from_ref(unit));
+                withdrawunit::close_open_sessions(live, core.events_after(0), project, unit);
+                Ok(done)
+            }
         }
     }
 }
@@ -339,6 +390,10 @@ mod tests {
     use kapel_journal::KAPEL_WIDE;
     use kapel_link::{Folders, MetricFigure, MetricLine};
     use kapel_metrics::MetricId;
+    use kapel_model::Role;
+    use kapel_plan::ItemOutcome;
+    use kapel_wire::itemoutcome::{OutcomeAsk, record};
+    use kapel_wire::planjournal::record_plan_file;
     use kapel_wire::settingslog::settings_from_events;
     use kapel_wire::word::words_from_events;
     use serde_json::json;
@@ -462,6 +517,57 @@ mod tests {
             matches!(&page, Ok(Page::Processes(p)) if p.machines.len() == 1 && p.machines[0].places == Some(3)),
             "{page:?}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn withdrawn_and_deferred_items_show_their_reason_and_an_overridden_one_its_new_title() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-held-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        let mut text = "wave = 1\n".to_string();
+        for id in ["P-1", "P-2", "P-3"] {
+            text += &format!("[[item]]\nid = '{id}'\ntitle = 'Old {id}'\nparent = ['R-1']\nwave = 1\n");
+        }
+        text += "[[unit]]\nid = 'U-1'\nitem = 'P-1'\ntitle = 'T'\nfiles = []\nsize = 1\nwhat = 'w'\n";
+        let plan = kapel_plan::parse_plan(&text).map_err(|e| format!("{e:?}"))?;
+        record_plan_file(&mut core, "p", &plan)?;
+        for (item, outcome, reason) in [
+            ("P-1", ItemOutcome::Withdraw, "not needed"),
+            ("P-2", ItemOutcome::Defer, "later"),
+            ("P-3", ItemOutcome::Override, "reworded"),
+        ] {
+            let new_title = Some("New P-3");
+            let ask = OutcomeAsk {
+                item,
+                outcome,
+                reason,
+                new_title,
+            };
+            record(&mut core, "p", &plan, &ask, Role::Center, "s-1").map_err(|e| format!("{e:?}"))?;
+        }
+        // The withdrawn item leaves the plan and is still shown.
+        let mut left = plan.clone();
+        left.items.remove(0);
+        left.units.clear();
+        record_plan_file(&mut core, "p", &left)?;
+        let query = Query::ProjectStructure { project: "p".into() };
+        let page = Backend::new(NoLive).page_at(&core, &query, 0);
+        let Ok(Page::ProjectStructure(structure)) = page else {
+            return Err(format!("{page:?}").into());
+        };
+        let parts = structure.parts.iter().map(|part| {
+            let works = part.works.iter();
+            let works: Vec<String> = works.map(|w| format!("{} {} {}", w.id, w.title, w.status)).collect();
+            format!("{}: {}", part.name, works.join(", "))
+        });
+        let expected = [
+            "Old P-2: P-2 Old P-2: later postponed",
+            "New P-3: ",
+            "Old P-1: P-1 Old P-1: not needed dropped",
+        ];
+        assert_eq!(parts.collect::<Vec<_>>(), expected);
         Ok(())
     }
 

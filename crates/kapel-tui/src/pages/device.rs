@@ -17,17 +17,22 @@ fn detail_rows(device: &DeviceInfo) -> Vec<Row> {
     } else {
         ("connect.state_online", theme::bright())
     };
-    let (used, total) = (device.mem_used_gb.to_string(), device.mem_total_gb.to_string());
-    let memory = fill("connect.memory", &[("used", &used), ("total", &total)]);
+    let places = device.busy.zip(device.slots);
+    let places = places.map(|(busy, slots)| format!("{busy} / {slots}"));
+    let memory = device.mem_used_gb.zip(device.mem_total_gb).map(|(used, total)| {
+        let (used, total) = (used.to_string(), total.to_string());
+        fill("connect.memory", &[("used", &used), ("total", &total)])
+    });
+    let processor = device.cpu_percent.map(|percent| format!("{percent}%"));
     let mut rows = vec![kv_styled(&t("connect.device_state"), t(state), style)];
     let values = [
         ("connect.device_address", device.address.clone()),
         ("connect.device_user", device.user.clone()),
         ("connect.device_key", device.key_path.clone()),
         ("connect.device_os", device.os.clone()),
-        ("connect.device_places", format!("{} / {}", device.busy, device.slots)),
-        ("connect.device_memory", memory),
-        ("connect.device_processor", format!("{}%", device.cpu_percent)),
+        ("connect.device_places", places.unwrap_or_default()),
+        ("connect.device_memory", memory.unwrap_or_default()),
+        ("connect.device_processor", processor.unwrap_or_default()),
         ("connect.device_programs", device.programs.join(", ")),
         ("connect.device_projects", device.projects.join(", ")),
     ];
@@ -57,7 +62,15 @@ fn job_rows(jobs: &[Job], device: &str) -> Vec<Row> {
     rows
 }
 
-/// Withdraws the device on the second press and says how many jobs moved.
+/// The text after a withdrawal, with the number of moved jobs only when it is known.
+fn withdrawn_text(moved: Option<usize>) -> String {
+    match moved {
+        Some(count) => fill("connect.withdrawn", &[("count", &count.to_string())]),
+        None => t("connect.withdrawn_uncounted"),
+    }
+}
+
+/// Withdraws the device on the second press and says how many jobs moved, if known.
 fn withdraw(app: &mut App, name: &str) {
     if is_withdrawn(app, name) {
         app.say(t("connect.already_withdrawn"));
@@ -67,7 +80,7 @@ fn withdraw(app: &mut App, name: &str) {
         return;
     }
     match app.source.withdraw_device(name) {
-        Ok(moved) => app.say(fill("connect.withdrawn", &[("count", &moved.to_string())])),
+        Ok(moved) => app.say(withdrawn_text(moved)),
         Err(Refusal::Already) => app.say(t("connect.already_withdrawn")),
         Err(_) => app.say(t("connect.withdraw_refused")),
     }
@@ -169,6 +182,17 @@ mod tests {
     }
 
     #[test]
+    fn unknown_figures_stay_empty() {
+        let mut device = sample_app().source.devices().remove(0);
+        (device.busy, device.mem_used_gb, device.cpu_percent) = (None, None, None);
+        let rows = detail_rows(&device);
+        assert!(rows[5..8].iter().all(|row| row.cells[1].text.is_empty()));
+        let uncounted = t("connect.withdrawn_uncounted");
+        assert_ne!(uncounted, "connect.withdrawn_uncounted");
+        assert_eq!(withdrawn_text(None), uncounted);
+    }
+
+    #[test]
     fn withdraw_needs_two_presses() {
         let mut app = sample_app();
         app.go(Page::Device("desk-linux".to_owned()));
@@ -187,7 +211,7 @@ mod tests {
     #[test]
     fn r_reconnects_a_withdrawn_device() {
         let mut app = sample_app();
-        assert_eq!(app.source.withdraw_device("laptop-windows"), Ok(1));
+        assert_eq!(app.source.withdraw_device("laptop-windows"), Ok(Some(1)));
         app.go(Page::Device("laptop-windows".to_owned()));
         let hinted = |app: &App| {
             let win = Win::new(Page::Device("laptop-windows".to_owned()));
@@ -212,7 +236,7 @@ mod tests {
     #[test]
     fn a_device_without_jobs_says_so() {
         let mut app = sample_app();
-        assert_eq!(app.source.withdraw_device("laptop-windows"), Ok(1));
+        assert_eq!(app.source.withdraw_device("laptop-windows"), Ok(Some(1)));
         let rows = texts(&app, "laptop-windows");
         assert_eq!(rows[0], [t("connect.device_state"), t("connect.state_withdrawn")]);
         assert_eq!(rows.last(), Some(&vec![t("connect.no_device_jobs")]));

@@ -10,7 +10,7 @@ use kapel_gate::reviewtask::ParentText;
 use kapel_model::Role;
 use kapel_plan::PlanFile;
 use kapel_runs::run::Requirements;
-use kapel_sessions::{Started, WorkerRequest, reviewer_rules};
+use kapel_sessions::{SessionGift, Started, WorkerRequest, reviewer_rules};
 use kapel_wire::sessionexec::Harness;
 use kapel_wire::unitclone::create_unit_folder;
 use std::collections::{BTreeMap, HashMap};
@@ -81,7 +81,7 @@ impl FleetHarness {
     }
 
     /// Starts an executor on the ssh device it was placed on, or on this one.
-    fn launch_placed(&mut self, started: &Started, remote: Option<&RemoteRepo>) -> Result<(), String> {
+    fn launch_placed(&mut self, started: &Started, remote: Option<&Arc<RemoteRepo>>) -> Result<(), String> {
         let Some(remote) = remote else {
             return self.local.launch(started);
         };
@@ -111,6 +111,10 @@ impl Harness for FleetHarness {
 
     fn role_model(&mut self, model: Option<String>) {
         self.local.role_model(model);
+    }
+
+    fn gift(&mut self, gift: SessionGift) {
+        self.local.gift(gift);
     }
 
     fn replan(&mut self, plan: &PlanFile) {
@@ -146,6 +150,16 @@ impl Harness for FleetHarness {
     }
 
     fn launch(&mut self, started: &Started) -> Result<(), String> {
+        let launched = self.launch_routed(started);
+        // A gift serves one launch: a refused one forgets it too.
+        self.local.take_gift();
+        launched
+    }
+}
+
+impl FleetHarness {
+    /// Starts the session where its request sent it.
+    fn launch_routed(&mut self, started: &Started) -> Result<(), String> {
         let number = &started.record.number;
         if let Some(unit) = self.reviews.remove(number) {
             // A number is launched once, also when the launch fails.
@@ -155,7 +169,7 @@ impl Harness for FleetHarness {
         let Some((unit, remote)) = self.placed.remove(number) else {
             return self.local.launch(started);
         };
-        self.launch_placed(started, remote.as_deref())?;
+        self.launch_placed(started, remote.as_ref())?;
         self.on_ssh.insert(unit, remote.is_some());
         Ok(())
     }
@@ -184,7 +198,8 @@ mod tests {
         fixture.commit();
         core_git(&fixture.0.join("repo"), &["branch", "-M", "main"])?;
         let claude = fixture.0.join("claude");
-        let script = "#!/bin/sh\npwd > \"$0.part\" && mv \"$0.part\" \"$0.seen\"\ncat > /dev/null\n";
+        let script =
+            "#!/bin/sh\n{ pwd; printf '%s\\n' \"$@\"; } > \"$0.part\" && mv \"$0.part\" \"$0.seen\"\ncat > /dev/null\n";
         // A child writes the script, so it is never busy when run.
         let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
         let mut sh = Command::new("sh");
@@ -231,21 +246,27 @@ mod tests {
         Ok(())
     }
 
-    /// The folder the stand-in claude ran in, once it has written it.
+    /// The folder the stand-in claude ran in, once the prepared session has started it and it has written it.
     fn seen(fixture: &Fixture) -> Result<String, std::io::Error> {
         let seen_file = fixture.0.join("claude.seen");
         let deadline = Instant::now() + Duration::from_secs(10);
         while !seen_file.exists() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
-        Ok(std::fs::read_to_string(seen_file)?.trim().to_string())
+        let words = std::fs::read_to_string(seen_file)?;
+        Ok(words.lines().next().unwrap_or_default().to_string())
     }
 
     #[test]
     fn a_pick_of_the_ssh_device_installs_the_package_and_launches_there() -> Outcome {
         let (fixture, mut harness) = setup("fleet-ssh", Some("dev-a"))?;
         let remote = fixture.remote();
+        harness.gift(SessionGift::default());
         runs_on(&fixture, &mut harness, "dev-a", &remote.folder("U-1"))?;
+        let words = std::fs::read_to_string(fixture.0.join("claude.seen"))?;
+        for flag in ["--append-system-prompt", "--mcp-config"] {
+            assert!(words.lines().any(|line| line == flag), "{flag}: {words}");
+        }
         assert!(remoteenv::installed(&remote)?.is_some());
         Ok(())
     }

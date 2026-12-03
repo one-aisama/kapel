@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod action;
+pub mod attempt;
 pub mod health;
 pub mod journal;
 pub mod limits;
@@ -17,6 +18,7 @@ pub mod system;
 pub mod work;
 
 pub use action::{Action, NewProject, Reply};
+pub use attempt::{AttemptPage, AttemptStepRow, RunPage, RunRef, StepState, TestRow, TestState};
 pub use health::Health;
 pub use journal::{JournalLine, JournalPage};
 pub use limits::{LimitChange, LimitRow};
