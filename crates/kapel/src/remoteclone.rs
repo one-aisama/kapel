@@ -8,6 +8,8 @@ use kapel_device::sshconfig::SshDevice;
 use kapel_device::sshrun::{self, SshOutput};
 use kapel_device::{Os, command_line};
 
+use crate::remotefile;
+
 /// The longest one git command on the device may take.
 const LIMIT: Duration = Duration::from_secs(600);
 
@@ -90,7 +92,12 @@ pub fn create(remote: &RemoteRepo, repo: &Path, unit: &str, base: &str) -> Resul
     let (folder, judge) = (remote.folder(unit), remote.judge(unit));
     let branch = format!("unit/{unit}");
     remote.checked(&["init", "-q", "--bare", &judge], b"")?;
-    remote.checked(&["-C", &judge, "bundle", "unbundle", "-"], &bundle)?;
+    // Git on Windows cannot read a bundle from stdin, so it goes through a file.
+    let file = format!("{judge}/kapel-base.bundle");
+    let unbundled = remotefile::put(remote, &file, &bundle)
+        .and_then(|()| remote.checked(&["-C", &judge, "bundle", "unbundle", &file], b""));
+    let removed = remotefile::remove(remote, &file);
+    unbundled.and(removed)?;
     remote.checked(
         &["-C", &judge, "update-ref", &format!("refs/heads/{branch}"), base],
         b"",
@@ -250,6 +257,38 @@ pub(crate) mod tests {
         assert!(again.starts_with("git clone -c core.autocrlf=false"), "{again}");
         assert!(again.contains("already exists"), "{again}");
         assert!(folder.join("crlf.txt").exists());
+    }
+
+    #[test]
+    fn a_git_that_cannot_read_stdin_gets_the_folder_and_no_bundle_file_is_left() {
+        // Refuses stdin as git on Windows does; with the file `broken` beside it, every unbundle.
+        let shim = Fixture::new(
+            "stdin-git",
+            r#"case "$*" in
+*"bundle unbundle -") echo "could not open '-'" >&2; exit 1;;
+*"bundle unbundle "*) [ ! -e "${0%/*}/broken" ] || { echo broken >&2; exit 1; };;
+esac
+PATH=${PATH#*:} exec git "$@""#,
+        );
+        std::fs::rename(shim.0.join("ssh"), shim.0.join("git")).unwrap();
+        let path = format!(r#"PATH="{}:$PATH"; {LOCAL_SH}"#, shim.0.display());
+        let fixture = Fixture::new("stdin", &path);
+        let base = fixture.commit();
+        let (remote, repo) = (fixture.remote(), fixture.0.join("repo"));
+        let refused = remote.git(&["bundle", "unbundle", "-"], &[], b"").unwrap();
+        assert_eq!((refused.code, refused.stderr.trim()), (1, "could not open '-'"));
+        create(&remote, &repo, "U-1", &base).unwrap();
+        let head = core_git(Path::new(&remote.folder("U-1")), &["rev-parse", "HEAD"]).unwrap();
+        assert_eq!(head, format!("{base}\n").into_bytes());
+        assert!(!Path::new(&remote.judge("U-1")).join("kapel-base.bundle").exists());
+        std::fs::write(shim.0.join("broken"), "").unwrap();
+        let error = create(&remote, &repo, "U-2", &base).unwrap_err();
+        assert!(
+            error.contains("kapel-base.bundle failed with exit code 1: broken"),
+            "{error}"
+        );
+        assert!(Path::new(&remote.judge("U-2")).exists());
+        assert!(!Path::new(&remote.judge("U-2")).join("kapel-base.bundle").exists());
     }
 
     #[test]
