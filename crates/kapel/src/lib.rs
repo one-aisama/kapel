@@ -36,6 +36,7 @@ mod guardseen;
 pub mod handinjobs;
 pub mod harness;
 pub mod host;
+pub mod hostprep;
 pub mod journalgate;
 pub mod limiterwait;
 pub mod localconfig;

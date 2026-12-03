@@ -21702,3 +21702,25 @@ files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/devices.rs",
 size = 80
 check = "cargo test -p kapel-tui"
 what = """R-120: in src/live/devices.rs: the DeviceSource of Live (move the empty impl out of src/live.rs): devices from Query::Devices and withdraw_device sending Action::WithdrawDevice; tests of both and of a failed link. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+# ---------- cut of U-1517 by the center: over size (215 added lines, limit 150). U-1517 dropped; its draft is on unit/U-1517.
+
+[[unit]]
+id = "U-1933"
+item = "P-048"
+title = "The running merges of a project move into a merge stack"
+deps = ["U-1516"]
+files = ["crates/kapel/src/mergestack.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/feed.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel merge"
+what = """Requirement R-074, R-041. New module crates/kapel/src/mergestack.rs with Running and MergeStack (a queue of running merges, the first one next to move the main branch) as in the draft: step settles the first finished merge, journals run_waits, holds or retries, and clears the stack when the first one does not move main; fill starts one queued unit only while the stack is empty (the check window comes in the next part, so no window_size and no base here, base stays None). crates/kapel/src/feed.rs uses it in merges() and drops the fields and code that moved, as in the draft. Adapt the existing feed.rs tests that read the old fields; keep them as strict. Not in this part: the window and the new stack test."""
+
+[[unit]]
+id = "U-1934"
+item = "P-048"
+title = "The merge queue checks a window of changes together"
+deps = ["U-1933"]
+files = ["crates/kapel/src/mergestack.rs"]
+size = 100
+check = "cargo test -p kapel merge"
+what = """Requirements R-074, R-075, R-041. In crates/kapel/src/mergestack.rs fill starts queued units while fewer than window_size(...) (kapel_wire::mergewindow; free capacity = the available parallelism of the machine) run and a further queued unit is not held and not running; the next one starts on top of the prepared commit of the previous one (MergeAsk base and prepared), only after that commit is set. They settle strictly in order; when one does not move main, every merge on top of it is dropped without any record and those units are merged again without it. A red open snapshot starts nothing. Test in mergestack.rs on a real repository, as in the draft: three queued units whose second is red: the first and third merge, only the second gets merge_failed; with a slow step two merges are seen running at once."""
