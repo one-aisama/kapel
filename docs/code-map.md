@@ -639,6 +639,7 @@
 | `crates/kapel/src/stop.rs` | `kapel stop`: asks the running core to stop and waits until it is gone (R-116, R-010). |
 | `crates/kapel/src/subdesk.rs` | The sub-center desk: starts sub-centers from the queue of scopes, sends them their cases and stops the ended ones (R-016, R-039). |
 | `crates/kapel/src/substop.rs` | Stops the idle sub-centers once the usage reading reaches the threshold (R-016, R-039). |
+| `crates/kapel/src/subwake.rs` | The wake of a waiting sub-center before its prompt cache expires, or its end for a fresh one (R-091). |
 | `crates/kapel/src/suite.rs` | A listed suite as gate steps, one per part within the limit of the settings (R-071). |
 | `crates/kapel/src/suitelist.rs` | The test names that the list command of a gate step prints (R-071). |
 | `crates/kapel/src/suitetimes.rs` | The times of tests, kept in the units folder and fed by the parts of a listed suite (R-071). |
