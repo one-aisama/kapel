@@ -21144,3 +21144,15 @@ files = ["crates/kapel/src/feed.rs"]
 size = 40
 check = "cargo test -p kapel"
 what = """Requirements R-050, R-052. Hook FastDesk into LocalFeed in feed.rs: a field; in turn_ended of an executor forget the session's old job first, and when fast.start accepts the read commit, return and keep the session open; call advance in signals() before reviews.advance. Without [fast] nothing changes. Keep the edit small. Draft: the dropped unit's code is on branch unit/U-1566 (`git diff main...unit/U-1566 -- crates/kapel/src/feed.rs`); take only this part."""
+
+# ---------- units added by a sub-center for item P-052: Windows main red: unused mut in a sessions test
+
+[[unit]]
+id = "U-1879"
+item = "P-052"
+title = "kapel-sessions tests: no unused mut on Windows in the code tools path test"
+deps = []
+files = ["crates/kapel-sessions/src/codetools.rs"]
+size = 10
+check = "cargo test -p kapel-sessions"
+what = """R-133. Main does not compile on Windows: in crates/kapel-sessions/src/codetools.rs the test paths_leaving_the_folder_are_refused (brought by U-1801) declares `let mut paths` that is changed only inside a cfg(unix) block, so other systems report an unused mut, an error with warnings denied. Restructure so the variable needs no mut where nothing is added, for example by binding the list without mut and shadowing it with the extended list inside the cfg(unix) part, or use cfg_attr(not(unix), allow(unused_mut, reason = ...)). The test keeps checking the same paths on every system, the symbolic link included on unix. Read the rest of that test module for other code that would warn or not compile on Windows. Nothing else changes."""
