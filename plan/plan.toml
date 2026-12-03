@@ -19970,7 +19970,7 @@ what = """R-071: new module suite.rs on top of runparts: for a gate step with a 
 id = "U-1769"
 item = "P-053"
 title = "The unit gate runs a listed suite in its parts"
-deps = ["U-1768"]
+deps = ["U-1809"]
 files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/suite.rs"]
 size = 90
 check = "cargo test -p kapel"
@@ -20377,3 +20377,35 @@ files = ["crates/kapel/src/systemsession.rs"]
 size = 75
 check = "cargo test -p kapel"
 what = """R-136, R-099. In systemsession.rs launch_system_session with Some(name): an unknown name is refused before anything is recorded; the stored system is written as pretty JSON into <folder>/system.json before the launch, the system ref is its name and version, the prompt is the change one. Any failure after the request was recorded records `system_session_failed` {session, reason} (project KAPEL_WIDE, who program) and returns the error. Tests: a change writes the current system into the folder; a failed launch is recorded. Draft: branch unit/U-1531 (`git show unit/U-1531:crates/kapel/src/systemsession.rs`); take only this part."""
+
+# ---------- cut of U-1768 by the center: over the size limit: 170 lines. U-1768 dropped; its draft is on unit/U-1768.
+
+[[unit]]
+id = "U-1807"
+item = "P-053"
+title = "The test names of a listed gate step are read"
+deps = ["U-1767"]
+files = ["crates/kapel/src/suitelist.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-071: new module suitelist.rs: a pub(crate) function that runs the list command of a gate step as a gate of one step in the sandbox through the limiter (run_gate_report, output redirected to a file in the gate folder, old files of that name removed first, a link there never followed) and returns the test names. A list command that fails, gives no name, or gives a name with a character other than letters, digits and . _ : / - is an error. Tests: good list; failing, empty and refused lists."""
+
+[[unit]]
+id = "U-1808"
+item = "P-053"
+title = "The times of tests are kept in the units folder"
+deps = ["U-1807"]
+files = ["crates/kapel/src/suitetimes.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-071: new module suitetimes.rs: reading the times file of the units folder (a line per test: name and seconds; none yet is empty), the estimate of a test never timed (10 seconds), and a function that folds the durations file of a gate folder (a line per green part: milliseconds and the test names; a regular file only) into the times file, a part's time shared equally by its tests, rounded up to whole seconds and never zero. Tests of folding and reading back."""
+
+[[unit]]
+id = "U-1809"
+item = "P-053"
+title = "A listed suite is split into parts within the limit of the settings"
+deps = ["U-1808"]
+files = ["crates/kapel/src/suite.rs", "crates/kapel/src/runparts.rs", "crates/kapel/src/lib.rs", "crates/kapel-metrics/src/settings.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-071: new module suite.rs on top of runparts, suitelist and suitetimes: part_steps reads the names, estimates each, splits them with runparts::parts_of and gives one Step per part named '<step> part <i>/<n>' whose run is the step's run with {tests} replaced by the names and which, when green, appends its duration line to the durations file in the gate folder. A suite that cannot be told leaves one never-run step so the gate is not green. The setting run_part_secs (default 120) becomes a built-in setting and runparts takes that default. Test: a stand-in suite longer than the limit gives parts that each fit it, and after the times are folded the next split follows them."""
