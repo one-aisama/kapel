@@ -16931,3 +16931,15 @@ files = ["crates/kapel-tui/src/live/sessions.rs", "locales/tui/sessions.ru.toml"
 size = 85
 check = "cargo test -p kapel-tui"
 what = """R-126: in src/live/sessions.rs: the finished sessions of Query::Sessions with how they ended (the link's words finished, error and dropped shown as locale texts, another word as it is) and the outside sessions. Test with a stand-in Link. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values)."""
+
+# ---------- units added by a sub-center for item P-047: SC-81b: the desk serve opens without --device has no end-to-end test
+
+[[unit]]
+id = "U-1479"
+item = "P-047"
+title = "end to end: the desk that serve opens for a fleet loses a silent device and takes it back"
+deps = ["U-1476"]
+files = ["crates/kapel/src/serve.rs", "crates/kapel/tests/serve_fleet.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-062, R-063, R-067. The end-to-end device tests assemble the desk themselves, so nothing runs the desk that kapel serve --project opens without --device (its sign of life, its meter and its recheck). serve.rs: move that opening (desk_alive and with_device_desk with the session device local) into `pub fn with_local_desk(core, driver, name, config_text) -> Result<Driver, String>` that local_driver calls; behaviour unchanged. New Linux test crates/kapel/tests/serve_fleet.rs in the style of tests/device_retry.rs (stand-in ssh that exits 255 while its marker file exists, one connected ssh device, small device_probe_secs and device_silent_secs): serve::build_driver, device_confirmed recorded by hand for local, then with_local_desk; over driver turns the marker makes the journal hold device_vanished of the ssh device, and after the marker is removed device_added and then device_confirmed of it follow; `local` never vanishes. Deadline on every wait, no real agent session; assert nothing about the real load of the machine."""
