@@ -47,7 +47,7 @@ impl FullRunner {
                 self.going = Some(going);
                 return Vec::new();
             }
-            return self.finish(core, going);
+            return self.finish(core, &parts.project.name, going);
         }
         let runs = fold(core, &parts.project.name);
         if runs.open_red.is_some() {
@@ -64,11 +64,11 @@ impl FullRunner {
         let steps = full_steps(&parts.project, &parts.plan, &units, core.events_after(0));
         let commands: Vec<String> = steps.iter().map(|step| step.run.clone()).collect();
         let reuse = reused(core.events_after(0), &head, &parts.project.env_version, &commands);
-        let Ok(number) = snapshot_taken(core, &head, &units) else {
+        let Ok(number) = snapshot_taken(core, &parts.project.name, &head, &units) else {
             return Vec::new();
         };
         if reuse {
-            return green(core, number, &head, units, true);
+            return green(core, &parts.project.name, number, &head, units, true);
         }
         let folder = parts.units.join(format!("full-{number}-{}", std::process::id()));
         let (repo, limiter) = (parts.repo.clone(), parts.limiter.clone());
@@ -164,7 +164,7 @@ impl FullRunner {
         self.rolling = Some((unit, thread));
     }
 
-    fn finish(&mut self, core: &mut Core, going: Going) -> Vec<Signal> {
+    fn finish(&mut self, core: &mut Core, project: &str, going: Going) -> Vec<Signal> {
         let Going {
             number,
             head,
@@ -173,9 +173,9 @@ impl FullRunner {
         } = going;
         let outcome = thread.join().map_or(RunOutcome::NoResult, |run| run.gate.outcome());
         let written = match outcome {
-            RunOutcome::Green => return green(core, number, &head, units, false),
-            RunOutcome::Red => snapshot_red(core, number, &head, &units),
-            RunOutcome::NoResult => full_run_no_result(core, number, &head, &units),
+            RunOutcome::Green => return green(core, project, number, &head, units, false),
+            RunOutcome::Red => snapshot_red(core, project, number, &head, &units),
+            RunOutcome::NoResult => full_run_no_result(core, project, number, &head, &units),
         };
         if let Err(error) = written {
             eprintln!("kapel: an event is not recorded: {error}");
@@ -188,8 +188,8 @@ impl FullRunner {
 }
 
 /// Marks the snapshot green; each of its units then gets its green full run.
-fn green(core: &mut Core, number: u64, head: &str, units: Vec<String>, reused: bool) -> Vec<Signal> {
-    if let Err(error) = snapshot_green(core, number, head, &units, reused) {
+fn green(core: &mut Core, project: &str, number: u64, head: &str, units: Vec<String>, reused: bool) -> Vec<Signal> {
+    if let Err(error) = snapshot_green(core, project, number, head, &units, reused) {
         eprintln!("kapel: an event is not recorded: {error}");
         return Vec::new();
     }
@@ -257,7 +257,7 @@ mod tests {
         record(&mut core, program_event(&parts, "main_move_started", "U-1", moved));
         let merged = json!({"status": kapel_model::UnitStatus::Merged});
         record(&mut core, program_event(&parts, STATUS_KIND, "U-1", merged));
-        snapshot_red(&mut core, 1, &head, &["U-1".to_owned()])?;
+        snapshot_red(&mut core, &parts.project.name, 1, &head, &["U-1".to_owned()])?;
         let mut runner = FullRunner::default();
         let deadline = Instant::now() + Duration::from_secs(60);
         while !core.events_after(0).iter().any(|r| r.event().kind == last) && Instant::now() < deadline {
