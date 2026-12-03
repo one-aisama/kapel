@@ -287,6 +287,19 @@ mod tests {
     }
 
     #[test]
+    fn a_sub_center_stays_on_this_device_without_a_pick() -> Outcome {
+        let (fixture, mut harness) = setup("fleet-center", None)?;
+        let request = harness.request(Role::Center, "")?;
+        assert_eq!(request.session.device, "local");
+        let folder = request.session.folder.clone();
+        let started =
+            kapel_sessions::start_center(request, "demo", "", "lead".into()).map_err(|refused| refused.error)?;
+        harness.launch(&started)?;
+        assert_eq!(seen(&fixture)?, folder);
+        Ok(())
+    }
+
+    #[test]
     fn no_pick_and_a_pick_outside_the_fleet_are_errors() -> Outcome {
         for (name, offered, error) in [
             ("fleet-none", None, "no device can take the line of unit U-1 of demo"),
