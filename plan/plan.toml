@@ -18431,7 +18431,7 @@ what = """R-104 (the Attempt page shows the current step; data match the journal
 id = "U-1621"
 item = "P-054"
 title = "Served core answers the Run page"
-deps = ["U-1620"]
+deps = ["U-1993"]
 files = ["crates/kapel-pages/src/runpage.rs", "crates/kapel-pages/src/attemptpage.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
 size = 85
 check = "cargo test -p kapel-pages"
@@ -22333,3 +22333,25 @@ files = ["crates/kapel/src/findingsjournal.rs", "crates/kapel/src/gatejob.rs", "
 size = 100
 check = "cargo test -p kapel"
 what = """R-145. When a system check step of the gate of a handed-in unit is red, the program reads the end of its output (stepoutput.rs keeps it) and journals an event check_findings with the check id and the findings with their places (kapel_gate place), with secrets replaced as the journal already does; a red check without finding lines journals nothing more. Read how the weakened tests and rules steps report from their output and follow it. Test: a failing check printing a finding line gives the event with file and line."""
+
+# ---------- cut of U-1620 by the center: over the size limit: the whole page with its test was about 200 lines. U-1620 dropped; its draft is on unit/U-1620.
+
+[[unit]]
+id = "U-1992"
+item = "P-054"
+title = "The steps and tests of an attempt are folded from journal events"
+deps = ["U-1619", "U-1616"]
+files = ["crates/kapel-pages/src/attemptfold.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-pages attemptfold"
+what = """R-104: new module crates/kapel-pages/src/attemptfold.rs with a public Attempt: apply(event) over the events of a unit since its latest run_queued (attempt number, hand-in, verdict, gate_tests_planned, gate_test_started, gate_tests_finished), its tests, and steps(status) over the attempt path of kapel-gate with done, current and pending. Unit test over the stages. Draft: the dropped unit's code is on branch unit/U-1620 (`git show unit/U-1620:crates/kapel-pages/src/attemptpage.rs`); take only the fold and the tests of it (Cargo.toml and Cargo.lock gain kapel-gate)."""
+
+[[unit]]
+id = "U-1993"
+item = "P-054"
+title = "Served core answers the Attempt page"
+deps = ["U-1992"]
+files = ["crates/kapel-pages/src/attemptpage.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """R-104: new module crates/kapel-pages/src/attemptpage.rs: the Attempt page of a unit from attemptfold plus the unit's runs (queued, running, finished, cancelled, with outcome) and status; an unknown unit or project is refused. Hook Query::ProjectAttempt into crates/kapel-pages/src/backend.rs with the project check. Test through the backend. Draft: branch unit/U-1620, crates/kapel-pages/src/attemptpage.rs and backend.rs; take only this part."""
