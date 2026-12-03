@@ -77,7 +77,14 @@ impl ProjectsSource for Live {
 }
 
 impl SessionsSource for Live {}
-impl WorkSource for Live {}
+impl WorkSource for Live {
+    fn journal_fault(&self) -> Option<String> {
+        match self.page(&Query::Health) {
+            Some(Page::Health(health)) => health.journal_fault,
+            _ => None,
+        }
+    }
+}
 impl NoticeSource for Live {}
 impl CardSource for Live {}
 impl NewProjectSource for Live {}
@@ -104,7 +111,9 @@ mod tests {
 
     impl Link for StandIn {
         fn page(&mut self, q: &Query) -> Result<Page, LinkError> {
-            assert_eq!(*q, Query::Projects);
+            if matches!(self.page, Ok(Page::Health(_))) {
+                assert_eq!(*q, Query::Health);
+            }
             self.page.clone()
         }
 
@@ -159,6 +168,17 @@ mod tests {
     }
 
     #[test]
+    fn the_health_page_gives_the_journal_fault() {
+        for journal_fault in [Some("disk full".to_owned()), None] {
+            let health = kapel_link::Health {
+                journal_fault: journal_fault.clone(),
+            };
+            let (source, _) = live(Ok(Page::Health(health)), Ok(Done { seq: None }));
+            assert_eq!(source.journal_fault(), journal_fault);
+        }
+    }
+
+    #[test]
     fn a_refused_action_gives_a_refusal() {
         let reason = "no".to_owned();
         let (mut source, _) = live(Ok(Page::Projects(Vec::new())), Err(LinkError::Refused { reason }));
@@ -172,6 +192,7 @@ mod tests {
         };
         let (mut source, _) = live(Err(error.clone()), Err(error));
         assert!(source.projects().is_empty());
+        assert_eq!(source.journal_fault(), None);
         assert_eq!(source.archive_project("a"), Err(Refusal::Unavailable));
     }
 }

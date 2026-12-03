@@ -44,6 +44,11 @@ pub trait WorkSource {
         Background::default()
     }
 
+    /// Why the journal cannot be written (R-103); `None` while it is written.
+    fn journal_fault(&self) -> Option<String> {
+        None
+    }
+
     /// Sends the owner's message to a session.
     fn send(&mut self, _id: &str, _text: &str) -> Result<(), Refusal> {
         Err(Refusal::Unavailable)
