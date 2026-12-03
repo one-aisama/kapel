@@ -28,6 +28,7 @@ mod counteract;
 pub mod creationstart;
 pub mod device;
 pub mod deviceplaces;
+pub mod deviceroom;
 pub mod devicewithdraw;
 pub mod diffcheck;
 pub mod duplicate;
