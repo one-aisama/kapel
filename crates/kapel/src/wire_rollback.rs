@@ -15,6 +15,7 @@ use kapel_wire::versions::{fail_rollback, pending_rollbacks, restore_version};
 use serde_json::{Value, json};
 
 use crate::mergejob::{MergeAsk, Ran, Settled, settle, spawn_merge};
+use crate::suite::Suites;
 
 /// The running rollback merge with the bad version it takes back; at most one runs.
 #[derive(Default)]
@@ -95,6 +96,7 @@ impl Rollbacks {
             code_map: project.code_map.as_ref().map(Into::into),
             base: None,
             prepared: Default::default(),
+            suites: Suites::of(project, core.events_after(0)),
         };
         self.running = Some((of, bad, spawn_merge(ask, steps.to_vec(), limiter.clone())));
     }

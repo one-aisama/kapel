@@ -82,7 +82,7 @@ fn connection(row: ConnectionRow) -> Link {
         model: String::new(),
         effort: String::new(),
         state,
-        limit_percent: 0,
+        limit_percent: None,
     }
 }
 
@@ -117,8 +117,8 @@ impl CardSource for Live {
             links: own.map(connection).collect(),
             system: settings.system.unwrap_or_default(),
             // The link does not carry the totals of all time.
-            sessions_total: 0,
-            jobs_total: 0,
+            sessions_total: None,
+            jobs_total: None,
         })
     }
 
@@ -237,8 +237,13 @@ mod tests {
             let tokens: Vec<_> = card.tokens.into_iter().map(|u| (u.percent, u.amount)).collect();
             let expected = [(75, "3k"), (24, "999"), (0, "")];
             assert_eq!(tokens, expected.map(|(p, a)| (p, a.to_owned())));
-            let links: Vec<_> = card.links.into_iter().map(|l| (l.id, l.state, l.model)).collect();
-            assert_eq!(links, [("own".to_owned(), LinkState::Connected, String::new())]);
+            let links: Vec<_> = card
+                .links
+                .into_iter()
+                .map(|l| (l.id, l.state, l.model, l.limit_percent))
+                .collect();
+            assert_eq!(links, [("own".to_owned(), LinkState::Connected, String::new(), None)]);
+            assert_eq!((card.sessions_total, card.jobs_total), (None, None));
             (card.repository, card.system)
         });
         assert_eq!(shown, Some((String::new(), "s".to_owned())));

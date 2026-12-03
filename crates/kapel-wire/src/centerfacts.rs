@@ -4,6 +4,7 @@ use crate::centeranswer::ANSWER_FORMAT;
 use crate::centercase::{Case, CaseKind};
 use crate::centerplan::with_cuts;
 use crate::outlinecheck;
+use crate::subcentercase::escalation;
 use kapel_gate::reviewtask::ParentText;
 use kapel_journal::{Event, Recorded};
 use kapel_plan::PlanFile;
@@ -143,6 +144,9 @@ pub fn case_prompt(
     }
     text += &question_part(events, case);
     text += &no_rule_part(events, case);
+    if let Some(said) = escalation(events, project, case) {
+        text += &format!("A sub-center could not decide this case and escalated it:\n{said}\n");
+    }
     let journal = journal_lines(events, project, &case.unit);
     text + &format!("Code: {folder}\n\n## What the journal says\n{journal}\n## Answer\n{ANSWER_FORMAT}")
 }
