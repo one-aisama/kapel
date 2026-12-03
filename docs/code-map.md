@@ -90,6 +90,7 @@
 | `crates/kapel-journal/src/lib.rs` | Kapel event journal: the event envelope (R-100). |
 | `crates/kapel-journal/src/read.rs` | Journal reading: all events in order; a truncated last line is skipped. |
 | `crates/kapel-journal/src/secrets.rs` | Secrets never reach the journal (R-102): a value is replaced by a reference "secret:<name>". |
+| `crates/kapel-journal/src/stamp.rs` | The attempt number of a unit event: how many times the unit's run was queued so far (R-100). |
 | `crates/kapel-journal/src/state.rs` | Unit state from the journal: status and time of the last move (R-099, R-101). |
 | `crates/kapel-journal/src/testdir.rs` | Test-only temp folder guard that removes the folder when dropped. |
 | `crates/kapel-journal/src/write.rs` | Journal writing: JSONL, append only, time set by the journal, flush to disk after every line. |
@@ -156,6 +157,8 @@
 | `crates/kapel-pages/src/systemactions.rs` | The owner's archive of a system (R-136). |
 | `crates/kapel-pages/src/tree.rs` | The sessions of each project: the tree of active ones and the journal of finished ones (R-126, R-139). |
 | `crates/kapel-pages/src/tuisettings.rs` | The TUI's own settings: the page rows and the owner's change, journaled (R-120, R-106). |
+| `crates/kapel-pages/src/usageaction.rs` | The owner's choice of what a system does at the usage threshold (R-039). |
+| `crates/kapel-plan/src/affects.rs` | What a change of a plan item or unit affects (R-031). |
 | `crates/kapel-plan/src/cutcheck.rs` | Cut check: refuses a cut when a part is estimated above the cut target. |
 | `crates/kapel-plan/src/giveout.rs` | Give-out check: the conditions a unit must meet before it is given out (R-037). |
 | `crates/kapel-plan/src/lib.rs` | Kapel plan as a file: types for items and units, and parsing from TOML text. |
@@ -247,12 +250,13 @@
 | `crates/kapel-sessions/src/startreview.rs` | Reviewer start: the review task and the range under review are the starting prompt (R-005, R-057, R-058). |
 | `crates/kapel-sessions/src/startset.rs` | Session start set: a session receives the project's system and nothing else (R-005). |
 | `crates/kapel-sessions/src/startsub.rs` | Sub-center start: a guarded session started by the center's session, with absolute write roots (R-016). |
+| `crates/kapel-sessions/src/startsystem.rs` | System author start: a center session that writes a system, only inside its own folder (R-011, R-014, R-006). |
 | `crates/kapel-sessions/src/state.rs` | Session states, triggers and the pure transition function (R-004, R-006). |
 | `crates/kapel-sessions/src/stategroup.rs` | The overview group of a session: needs the owner, working, waiting, finished (R-139). |
 | `crates/kapel-sessions/src/stream.rs` | Map the session stream into journal events (R-007); no text and no tool input values are copied. |
 | `crates/kapel-sessions/src/wake.rs` | Decision for a waiting session: wake before the cache expires, or end and start fresh (R-091). |
 | `crates/kapel-sessions/src/workerinput.rs` | Worker start input: an executor or reviewer gets the task and not the owner's conversation (R-005). |
-| `crates/kapel-sessions/src/workrules.rs` | Built-in permission rules of executor, reviewer and center sessions (R-006, R-057, R-088). |
+| `crates/kapel-sessions/src/workrules.rs` | Built-in permission rules of executor, reviewer, center and system author sessions (R-006, R-057, R-088). |
 | `crates/kapel-sessions/src/workway.rs` | Way of work chosen per model: how prepare tasks are cut and how big a unit may be (R-013). |
 | `crates/kapel-sessions/src/writeguard.rs` | Write guard: a sub-center writes only inside its worktrees (R-016). |
 | `crates/kapel-system/src/archive.rs` | Archiving a system, refused while a project outside the archive is built by it (R-136). |
@@ -304,6 +308,7 @@
 | `crates/kapel-tui/src/lib.rs` | Crate kapel-tui: the terminal interface of Kapel (R-120). |
 | `crates/kapel-tui/src/live.rs` | The live source of the pages: reads and acts over the client link (R-125). |
 | `crates/kapel-tui/src/live/notices.rs` | The live Notifications window: the items of the link as items of the window (R-124). |
+| `crates/kapel-tui/src/live/sessions.rs` | The live Sessions page: the active sessions of the link as session rows (R-126). |
 | `crates/kapel-tui/src/mouse.rs` | The mouse: a click on a drawn place and the wheel (R-121, R-123). |
 | `crates/kapel-tui/src/pages/card.rs` | Project card: the page dispatches by tab to one module per tab (R-127). |
 | `crates/kapel-tui/src/pages/card/info.rs` | The Information tab of the project card: folders, repository, connections, use and totals (R-127). |
@@ -389,6 +394,7 @@
 | `crates/kapel-wire/src/envlife.rs` | Connect and disconnect of an environment, written to the journal (R-138, R-130, R-099). |
 | `crates/kapel-wire/src/envsessions.rs` | Open sessions of the journal, as holders of an environment (R-138, R-130). |
 | `crates/kapel-wire/src/failure.rs` | Wiring of failure records to the journal. |
+| `crates/kapel-wire/src/fixplan.rs` | The plan with the fix units of rolled-back units added: a view of the plan from the journal (R-079, R-041). |
 | `crates/kapel-wire/src/freshtree.rs` | The checked tree on disk, with its code map rebuilt by kapel-code (R-076). |
 | `crates/kapel-wire/src/fullrun.rs` | Snapshots of the main branch and the results of full runs in the journal (R-078, R-049, R-079, R-099). |
 | `crates/kapel-wire/src/gated.rs` | Build loop: how a run ends: a gate result with the review verdict, no hand-in or an unclear view (R-050, R-133, R-058, R-015, R-019). |
@@ -416,12 +422,14 @@
 | `crates/kapel-wire/src/newprojectrecord.rs` | A finished new-project draft recorded in one batch, for now only its registration by the owner (R-142). |
 | `crates/kapel-wire/src/pick.rs` | Build loop: enters plan units in the list and gives out the next ready one (R-091, R-039). |
 | `crates/kapel-wire/src/plan.rs` | Plan changes recorded in the journal with the center as author (R-014, R-099, R-105). |
+| `crates/kapel-wire/src/planintake.rs` | Plan intake: an item without a known parent is rejected with a record (R-032). |
 | `crates/kapel-wire/src/planjournal.rs` | Changes of the plan file recorded in the journal as program events (R-098). |
 | `crates/kapel-wire/src/projectlife.rs` | A project's switch of system, archive and return, recorded in the journal (R-134, R-135, R-099). |
 | `crates/kapel-wire/src/reconcile.rs` | The gate keeps the program's facts against the agent's report and records each mismatch (R-058). |
+| `crates/kapel-wire/src/refusals.rs` | Journal record of a unit rejected by the give-out check, with the conditions named (R-037). |
 | `crates/kapel-wire/src/release.rs` | A version moving to stable is recorded in the journal (R-042). |
 | `crates/kapel-wire/src/reviewfacts.rs` | The reviewer facts of a unit's commit, taken only from the journal, make the review verdict (R-057). |
-| `crates/kapel-wire/src/rolemodel.rs` | Role model changes recorded in the journal (R-013). |
+| `crates/kapel-wire/src/rolemodel.rs` | Role model changes recorded in the journal, also per system (R-013, R-106). |
 | `crates/kapel-wire/src/rollbackbranch.rs` | The revert branch of a rolled-back version: one commit on the main tip that takes the bad change back (R-082). |
 | `crates/kapel-wire/src/rulereport.rs` | A reviewer's violation lines become violation records and conversion items (R-087). |
 | `crates/kapel-wire/src/rulescheck.rs` | The re-check of a stored rules core is journaled (R-085, R-106, R-099). |
@@ -442,12 +450,15 @@
 | `crates/kapel-wire/src/systemword.rs` | A cited owner word must be an owner word record in the journal, used once (R-021, R-088). |
 | `crates/kapel-wire/src/testdir.rs` | Test-only temp folder guard that removes the folder when dropped. |
 | `crates/kapel-wire/src/unitclone.rs` | The unit folder of an agent: a local clone on the unit branch (R-015, R-077). |
+| `crates/kapel-wire/src/unitcounter.rs` | The one failure counter of a unit across all gates, rebuilt from the journal with its settings (R-048, R-059, R-119). |
 | `crates/kapel-wire/src/unitdiff.rs` | The real diff of a unit, read from git (R-052, R-054). |
 | `crates/kapel-wire/src/unpinreplay.rs` | Journaled unpins are replayed onto a run list the caller built (R-137, R-099). |
+| `crates/kapel-wire/src/usageaction.rs` | What a system does at the usage threshold, set by the owner and folded from the journal (R-039). |
 | `crates/kapel-wire/src/usageguard.rs` | Wiring of the usage threshold decision to give-out and the journal (R-039). |
 | `crates/kapel-wire/src/versionanswer.rs` | The owner's answer on a version releases it or adds a correction plan item (R-081). |
 | `crates/kapel-wire/src/versions.rs` | A green snapshot gets a version number, and a restored one returns to stable (R-080, R-082). |
 | `crates/kapel-wire/src/violation.rs` | Violations of text rules recorded in the journal (R-087). |
+| `crates/kapel-wire/src/waitslot.rs` | Records in the journal which listed units wait for a slot (R-040). |
 | `crates/kapel-wire/src/waker.rs` | Wiring of the wake decision for a waiting session to the journal (R-091). |
 | `crates/kapel-wire/src/wave.rs` | Wave progress recorded in the journal. |
 | `crates/kapel-wire/src/weakreview.rs` | The step that starts the separate review of weakened tests of a change (R-054, R-057). |
@@ -467,6 +478,7 @@
 | `crates/kapel/src/centerlaunch.rs` | The launch of a center session on this device (R-014, R-091, R-005, R-016). |
 | `crates/kapel/src/claudeargs.rs` | The command line of a Claude Code session: its flags and the local launch (R-005, R-013, R-057). |
 | `crates/kapel/src/cleaning.rs` | Cleans the project stores of the build folder at most once an hour while `kapel serve` runs (R-077). |
+| `crates/kapel/src/coreremove.rs` | Removal of the folders of a unit on the core, review clones included (R-015, R-057, R-077). |
 | `crates/kapel/src/detach.rs` | Starts a process that does not belong to its caller, so a client never owns the core (R-010). |
 | `crates/kapel/src/devbeat.rs` | Sign of life of the devices: probes them and feeds the pool heartbeats (R-062, R-063, R-137). |
 | `crates/kapel/src/devcard.rs` | Device cards rebuilt from the `device_added` events of the journal (R-060, R-061, R-073). |
@@ -508,6 +520,7 @@
 | `crates/kapel/src/pagesoutside.rs` | The sessions started outside Kapel as the pages show them, read from the harness listing (R-009). |
 | `crates/kapel/src/pagessshfolders.rs` | The folder browser of an ssh device as the pages ask for it: list and create folders over ssh (R-142). |
 | `crates/kapel/src/placer.rs` | The pick of the device of a new line: the desk offers, the harness picks (R-063, R-064, R-067, R-115). |
+| `crates/kapel/src/poolcheck.rs` | Devices that stay in the pool are checked again on a cadence (R-062). |
 | `crates/kapel/src/projectfiles.rs` | The files of a project folder as `kapel serve` reads them (R-013, R-106, R-133). |
 | `crates/kapel/src/queued.rs` | The queued unit one project merges next: the first in plan order (R-041, R-091). |
 | `crates/kapel/src/recheck.rs` | The check a returned device has to pass on itself before it is back in the pool (R-062, R-063). |
@@ -541,6 +554,7 @@
 | `crates/kapel/src/unitdirs.rs` | The unit folders of a local run and the base each one was made from (R-015, R-077). |
 | `crates/kapel/src/unitgone.rs` | Which unit folders are due for removal, folded from the journal (R-015, R-077). |
 | `crates/kapel/src/usage.rs` | The usage reading of a local run: a rejected rate limit, else the percent assumed by the local config (R-039). |
+| `crates/kapel/src/verdictfile.rs` | The verdict file of a unit, written by the program with the tip fingerprint (R-057). |
 | `crates/kapel/src/wire_basereview.rs` | The project review of the requirements by a reviewer with no tools (R-028, R-109, R-057). |
 | `crates/kapel/src/wire_devices.rs` | The local device joins the event journal as a device_added event (R-098). |
 | `crates/kapel/src/wire_guard.rs` | A crashed gate step is recorded; a crashed system check also returns its system's package (R-096, R-117). |

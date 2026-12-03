@@ -1,6 +1,6 @@
 //! Plan file types (settings, items, units) and `parse_plan` from TOML text.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanError {
@@ -8,7 +8,7 @@ pub enum PlanError {
 }
 
 /// How a unit was cut out of its item (R-036).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CutKind {
     #[default]
@@ -18,7 +18,7 @@ pub enum CutKind {
 }
 
 /// Numeric build settings (R-106).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub unit_size_limit: u32,
@@ -43,7 +43,7 @@ impl Default for Settings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
     pub id: String,
     pub title: String,
@@ -56,7 +56,7 @@ pub struct Item {
     pub view: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unit {
     pub id: String,
     pub item: String,
@@ -73,9 +73,12 @@ pub struct Unit {
     pub contract: Option<String>,
     #[serde(default)]
     pub size_limit: Option<u32>,
+    /// What a run of the unit needs, as a JSON object text; not validated here (R-065).
+    #[serde(default)]
+    pub needs: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanFile {
     pub wave: u32,
     #[serde(default)]
@@ -134,6 +137,17 @@ unit = [
     }
 
     #[test]
+    fn serialized_plan_parses_back() {
+        let p = parse_plan(PLAN).unwrap_or_else(|e| panic!("{e:?}"));
+        let text = toml::to_string(&p).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(parse_plan(&text), Ok(p.clone()));
+        let json = serde_json::to_string(&p).unwrap_or_else(|e| panic!("{e}"));
+        let back: PlanFile = serde_json::from_str(&json).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(back, p);
+        assert!(json.contains("\"item\":[") && json.contains("\"unit\":["));
+    }
+
+    #[test]
     fn defaults_apply() {
         let p = parse_plan(PLAN).unwrap_or_else(|e| panic!("{e:?}"));
         assert_eq!(p.units[0].cut, CutKind::Vertical);
@@ -173,6 +187,14 @@ unit = [
             (s.review_fix_tolerance, s.cut_target_lines, s.small_review_lines),
             (5, 80, 25)
         );
+    }
+
+    #[test]
+    fn unit_needs_field() {
+        let text = PLAN.replace("size = 50,", r#"size = 50, needs = '{"os":"windows"}',"#);
+        let p = parse_plan(&text).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(p.units[0].needs.as_deref(), Some(r#"{"os":"windows"}"#));
+        assert_eq!(p.units[1].needs, None);
     }
 
     #[test]

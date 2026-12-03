@@ -28,8 +28,15 @@ pub mod kind {
     pub const RUN_RETURNED: &str = "run_returned";
     /// Data field `state`: green, red or unknown (unknown means not checked).
     pub const MAIN_STATE: &str = "main_state";
-    /// Data field `result`: ok or failed; another value is skipped.
-    pub const RELEASE: &str = "release";
+    /// A full run of the main branch passed: the branch is green.
+    pub const SNAPSHOT_GREEN: &str = "snapshot_green";
+    /// A full run of the main branch failed: the branch is red.
+    pub const SNAPSHOT_RED: &str = "snapshot_red";
+    /// A merge moves the main branch; merges with no state at all mean the branch was not checked.
+    pub const MAIN_MOVE_STARTED: &str = "main_move_started";
+    pub const VERSION_RELEASED: &str = "version_released";
+    /// A release judged bad and rolled back.
+    pub const VERSION_RESTORED: &str = "version_restored";
     /// One 'did not help' mark set by the center; data `check` (check name) and `reason` (text, required).
     pub const CHECK_MARKED: &str = "check_marked";
     /// One trigger of a check; data `check`.

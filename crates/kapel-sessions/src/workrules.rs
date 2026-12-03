@@ -1,4 +1,4 @@
-//! Built-in permission rules of executor, reviewer and center sessions (R-006, R-057, R-088).
+//! Built-in permission rules of executor, reviewer, center and system author sessions (R-006, R-057, R-088).
 
 use crate::decision::{Class, Effect, PermRule};
 
@@ -31,6 +31,12 @@ pub fn reviewer_rules() -> Vec<PermRule> {
 /// Rules of a center session of the product: it only reads, so no Bash and no file writing tool (R-014).
 pub fn center_rules() -> Vec<PermRule> {
     worker_rules(&["Read", "Glob", "Grep"])
+}
+
+/// Rules of a session that writes a system: it reads and writes files, with no Bash; the write guard
+/// keeps the writes inside its folder (R-011, R-014).
+pub fn author_rules() -> Vec<PermRule> {
+    worker_rules(&["Read", "Glob", "Grep", "Write", "Edit", "MultiEdit"])
 }
 
 #[cfg(test)]
@@ -87,6 +93,18 @@ mod tests {
             .collect();
         let network = |tool: &str| (tool.to_string(), Effect::Deny, Some(Class::Security));
         assert_eq!(denied, [network("WebFetch"), network("WebSearch")]);
+    }
+
+    #[test]
+    fn author_allow_set_is_exact_and_the_network_is_denied_as_security() {
+        let expected = ["Read", "Glob", "Grep", "Write", "Edit", "MultiEdit"];
+        assert_eq!(allowed(&author_rules()), expected);
+        for tool in ["WebFetch", "WebSearch"] {
+            assert!(matches!(run(&author_rules(), tool), Decision::Deny { .. }), "{tool}");
+        }
+        assert_eq!(run(&author_rules(), "Bash"), no_rule("Bash"));
+        let denied = author_rules().into_iter().filter(|r| r.effect == Effect::Deny);
+        assert!(denied.into_iter().all(|r| r.class == Some(Class::Security)));
     }
 
     #[test]

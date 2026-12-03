@@ -1,8 +1,9 @@
 //! Catalogue of the 20 metrics of R-105 (name, definition, source event kinds) and the metric value type.
 
 use crate::kind::{
-    CHECK_MARKED, CHECK_TRIGGERED, CODEMAP_BUILT, GUARD_TRIGGER, MAIN_STATE, MERGE_FINISHED, OWNER_APPEAL, PLAN_CHANGE,
-    RELEASE, RULE_VIOLATED, RULES_LOADED, RUN_FINISHED, RUN_QUEUED, RUN_RETURNED, RUN_STARTED, SESSION_STARTED, STATUS,
+    CHECK_MARKED, CHECK_TRIGGERED, CODEMAP_BUILT, GUARD_TRIGGER, MAIN_MOVE_STARTED, MAIN_STATE, MERGE_FINISHED,
+    OWNER_APPEAL, PLAN_CHANGE, RULE_VIOLATED, RULES_LOADED, RUN_FINISHED, RUN_QUEUED, RUN_RETURNED, RUN_STARTED,
+    SESSION_STARTED, SNAPSHOT_GREEN, SNAPSHOT_RED, STATUS, VERSION_RELEASED, VERSION_RESTORED,
 };
 use serde::{Deserialize, Serialize};
 
@@ -39,10 +40,10 @@ macro_rules! metrics {
 metrics! {
     UnitWaiting, "unit_waiting", "Time a unit spends in the waits_slot or waits_answer status.", [STATUS];
     ShortRunWaiting, "short_run_waiting", "Time short runs wait for a free place before they start.", [RUN_QUEUED, RUN_STARTED, RUN_FINISHED];
-    MainGreenShare, "main_green_share", "Share of time the main branch is green, with a third state not checked.", [MAIN_STATE];
+    MainGreenShare, "main_green_share", "Share of time the main branch is green, with a third state not checked.", [SNAPSHOT_GREEN, SNAPSHOT_RED, MAIN_STATE, MAIN_MOVE_STARTED];
     Repeats, "repeats", "Number of repeated attempts of the same unit.", [RUN_FINISHED];
-    FailedReleaseShare, "failed_release_share", "Share of releases that failed.", [RELEASE];
-    RecoveryTime, "recovery_time", "Time from a red main branch to the next green one.", [MAIN_STATE];
+    FailedReleaseShare, "failed_release_share", "Share of releases judged bad and rolled back.", [VERSION_RELEASED, VERSION_RESTORED];
+    RecoveryTime, "recovery_time", "Time from a red main branch to the next green one.", [SNAPSHOT_GREEN, SNAPSHOT_RED, MAIN_STATE];
     ReworkShare, "rework_share", "Share of units that returned to running after at_gate or in_merge_queue, among units that ever ran.", [STATUS];
     DeviceLoad, "device_load", "Share of time each device is busy with runs.", [RUN_STARTED, RUN_FINISHED, RUN_RETURNED];
     ProjectShare, "project_share", "Share of all work that belongs to each project.", [RUN_FINISHED];
@@ -152,7 +153,11 @@ mod tests {
         assert_eq!(crate::kind::RUN_STARTED, "run_started");
         assert_eq!(crate::kind::RUN_RETURNED, "run_returned");
         assert_eq!(crate::kind::MAIN_STATE, "main_state");
-        assert_eq!(crate::kind::RELEASE, "release");
+        assert_eq!(crate::kind::SNAPSHOT_GREEN, "snapshot_green");
+        assert_eq!(crate::kind::SNAPSHOT_RED, "snapshot_red");
+        assert_eq!(crate::kind::MAIN_MOVE_STARTED, "main_move_started");
+        assert_eq!(crate::kind::VERSION_RELEASED, "version_released");
+        assert_eq!(crate::kind::VERSION_RESTORED, "version_restored");
         assert_eq!(crate::kind::CHECK_MARKED, "check_marked");
         assert_eq!(crate::kind::CHECK_TRIGGERED, "check_triggered");
         assert_eq!(crate::kind::PLAN_CHANGE, "plan_change");

@@ -22,7 +22,7 @@ pub enum SessionError {
     RuleMismatch(Incoming),
 }
 
-/// A rule's answer to a `can_use_tool` or `hook_callback` request.
+/// A rule's answer to a `can_use_tool`, `hook_callback` or `mcp_message` request.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Answer {
     Allow,
@@ -34,6 +34,8 @@ pub enum Answer {
     HookAllow(String),
     /// Deny the tool call of a `PreToolUse` hook callback, with a reason.
     HookDeny(String),
+    /// The JSON-RPC reply to an `mcp_message`.
+    Mcp(serde_json::Value),
 }
 
 /// The outside rule: request in, answer out; `None` means "no answer yet".
@@ -69,7 +71,7 @@ impl Session {
         })
     }
 
-    /// Next line (`init` without a required capability, or a read error, closes the process and gives the error; after that only `None`; a rule answer that does not fit gives `RuleMismatch` with the request); only `can_use_tool` and `hook_callback` go to the rule, and is answered only if the rule answers.
+    /// Next line (`init` without a required capability, or a read error, closes the process and gives the error; after that only `None`; a rule answer that does not fit gives `RuleMismatch` with the request); only `can_use_tool`, `hook_callback` and `mcp_message` go to the rule, and is answered only if the rule answers.
     pub async fn next(&mut self) -> Option<Result<Incoming, SessionError>> {
         if self.closed {
             return None;
@@ -94,8 +96,10 @@ impl Session {
                 return Some(Err(SessionError::MissingCapabilities(lacking)));
             }
         }
-        if matches!(req, Incoming::CanUseTool { .. } | Incoming::HookCallback { .. })
-            && let Some(answer) = (self.rule)(&req)
+        if matches!(
+            req,
+            Incoming::CanUseTool { .. } | Incoming::HookCallback { .. } | Incoming::McpMessage { .. }
+        ) && let Some(answer) = (self.rule)(&req)
             && let Err(e) = self.answer(&req, answer).await
         {
             return Some(Err(match e {
@@ -123,6 +127,7 @@ impl Session {
             {
                 outgoing::hook_deny(request_id, &m)
             }
+            (Incoming::McpMessage { request_id, .. }, Answer::Mcp(v)) => outgoing::mcp_response(request_id, &v),
             _ => return Err(SessionError::Mismatch),
         };
         Ok(self.process.send(&line).await?)
@@ -143,5 +148,39 @@ impl Session {
     /// Kill the process.
     pub async fn close(self) -> Result<(), ProcessError> {
         self.process.close().await
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+    use std::time::Duration;
+    use tokio::time::timeout;
+
+    /// A stand-in that sends one `mcp_message` after `initialize` and echoes the answer.
+    const SERVING: &str = r#"read -r line
+        echo '{"type":"control_request","request_id":"q3","request":{"subtype":"mcp_message","server_name":"kapel","message":{"id":0}}}'
+        read -r line && printf '{"type":"echo","got":%s}\n' "$line""#;
+
+    #[tokio::test]
+    async fn the_rule_answers_an_mcp_message_and_only_mcp_fits_it() -> Result<(), Box<dyn std::error::Error>> {
+        let reply = json!({"jsonrpc":"2.0","id":0,"result":{}});
+        let answer = Answer::Mcp(reply.clone());
+        let rule: Rule = Box::new(move |r| matches!(r, Incoming::McpMessage { .. }).then(|| answer.clone()));
+        let args = ["-c".into(), SERVING.into()];
+        let mut s = Session::start("sh", &args, &[], &[], rule).await?;
+        let limit = Duration::from_secs(5);
+        let asked = timeout(limit, s.next()).await?.ok_or("closed")??;
+        assert!(matches!(&asked, Incoming::McpMessage { server_name, .. } if server_name == "kapel"));
+        let echo = timeout(limit, s.next()).await?.ok_or("closed")??;
+        let want: Value = serde_json::from_str(&outgoing::mcp_response("q3", &reply))?;
+        assert!(matches!(&echo, Incoming::Other(v) if v["got"] == want));
+        let wrong = s.answer(&asked, Answer::Allow).await;
+        assert!(matches!(wrong, Err(SessionError::Mismatch)));
+        let wrong = s.answer(&echo, Answer::Mcp(reply)).await;
+        assert!(matches!(wrong, Err(SessionError::Mismatch)));
+        s.close().await?;
+        Ok(())
     }
 }

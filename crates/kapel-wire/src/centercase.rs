@@ -86,7 +86,8 @@ fn case_of(events: &[Recorded], project: &str, unit: &str, status: UnitStatus) -
     let moved = latest(STATUS_KIND)?;
     match status {
         UnitStatus::Stuck => case(CaseKind::Stuck, moved),
-        UnitStatus::RolledBack => case(CaseKind::RolledBack, moved),
+        // The repair of a rolled-back unit with a fix is the new unit, not a case (R-079).
+        UnitStatus::RolledBack if latest("fix_unit_needed") < Some(moved) => case(CaseKind::RolledBack, moved),
         UnitStatus::Running | UnitStatus::AtGate if open_run(events, project, unit).is_none() => {
             case(CaseKind::RunFailed, moved.max(latest(RUN_FINISHED)?))
         }
@@ -172,6 +173,8 @@ mod tests {
         let back = moves(&mut core, "U-2", &path)?;
         let want = [format!("U-2 rolled_back {back}"), format!("U-1 stuck {stuck}")];
         assert_eq!(cases(&core, "kapel")?, want);
+        note(&mut core, "fix_unit_needed", "kapel", "U-2", json!({"fix": "U-2-fix"}))?;
+        assert_eq!(cases(&core, "kapel")?, want[1..]);
         Ok(())
     }
 

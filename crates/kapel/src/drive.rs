@@ -376,11 +376,15 @@ impl Driver {
         crate::wire_settings::refresh(core, &self.project, &mut self.settings, &mut self.settings_error);
         let signals = self.feed.signals(core);
         let cut = kapel_wire::centerplan::with_cuts(&self.plan, core.events_after(0), &self.project);
+        let cut = kapel_wire::fixplan::with_fixes(&cut, core.events_after(0), &self.project);
         if cut != self.plan {
             self.executor.replan(&cut);
             self.feed.replan(&cut);
             self.plan = cut;
             self.unchanged = None;
+        }
+        if let Err(e) = kapel_wire::fixplan::record_fixes(core, &self.project, &self.plan) {
+            eprintln!("kapel serve: a fix unit is not recorded in the plan changes: {e:?}");
         }
         self.inputs.base_tip = self.feed.base_tip();
         let next_due = !held && self.unchanged != Some((last_seq(core), reading, self.inputs.base_tip.clone()));
