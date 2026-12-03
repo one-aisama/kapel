@@ -28,6 +28,9 @@ pub enum Query {
     ProjectMetrics {
         project: String,
     },
+    ProjectVersions {
+        project: String,
+    },
     ProjectLimits {
         project: String,
     },
@@ -84,6 +87,7 @@ mod tests {
             Query::ProjectInfo { project: project() },
             Query::ProjectSettings { project: project() },
             Query::ProjectMetrics { project: project() },
+            Query::ProjectVersions { project: project() },
             Query::ProjectLimits { project: project() },
             Query::ProjectMerge { project: project() },
             Query::ProjectEnvironment { project: project() },
