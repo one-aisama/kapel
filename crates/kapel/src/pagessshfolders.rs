@@ -65,6 +65,9 @@ pub fn list(device: &SshDevice, path: &str) -> Result<Folders, Refusal> {
 
 /// Creates the folder named by the full path `path`; its parent must exist.
 pub fn create(device: &SshDevice, path: &str) -> Result<(), Refusal> {
+    if pagessshfolderswin::drive_absolute(&device.root) {
+        return pagessshfolderswin::create(device, path);
+    }
     if !path.starts_with('/') {
         return Err(refused(FolderError::NotAbsolute));
     }
