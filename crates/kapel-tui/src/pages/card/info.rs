@@ -1,7 +1,7 @@
-//! The Information tab of the project card: folders, repository, connections and totals (R-127).
+//! The Information tab of the project card: folders, repository, connections, use and totals (R-127).
 
 use crate::app::App;
-use crate::data::card::{CardInfo, Folder, Link};
+use crate::data::card::{CardInfo, Folder, Link, TokenUse};
 use crate::draw::rows::{Align, Row, Table, blank, c, cols, cs, head, info, kv, text};
 use crate::draw::view::{View, bar};
 use crate::pages::{Page, PageImpl, Win};
@@ -44,12 +44,20 @@ fn link_rows(links: &[Link]) -> Vec<Row> {
     rows
 }
 
-/// The folders, the repository, the connections and the totals of a project.
+/// One line per model with the amount of tokens it used.
+fn token_rows(tokens: &[TokenUse]) -> Vec<Row> {
+    let mut rows = vec![blank(), head(t("card.head_tokens"))];
+    rows.extend(tokens.iter().map(|used| kv(&used.model, &used.amount)));
+    rows
+}
+
+/// The folders, the repository, the connections, the token use and the totals of a project.
 fn info_rows(card: &CardInfo) -> Vec<Row> {
     let mut rows = folder_rows(&card.folders);
     rows.extend([blank(), head(t("card.head_repository"))]);
     rows.push(kv(&t("card.repository_address"), &card.repository));
     rows.extend(link_rows(&card.links));
+    rows.extend(token_rows(&card.tokens));
     rows.extend([blank(), head(t("card.head_totals"))]);
     rows.push(kv(&t("card.project_system"), &card.system));
     rows.push(kv(&t("card.sessions_total"), card.sessions_total.to_string()));
@@ -80,12 +88,38 @@ mod tests {
     use crate::draw::rows::row_text;
     use crate::shot::sample_app;
 
+    fn lines_of(app: &App) -> Vec<String> {
+        let view = app.win().map(|w| Info.view(app, w)).unwrap_or_default();
+        view.rows.iter().map(row_text).collect()
+    }
+
+    #[test]
+    fn the_totals_follow_the_sample_source() {
+        let mut app = sample_app();
+        app.project_page("shop-bot", 4);
+        for system in ["Standard build", "Light build"] {
+            assert_eq!(app.source.set_project_system("shop-bot", system), Ok(()));
+            let card = app.source.card_info("shop-bot");
+            let totals = card.map(|i| (i.sessions_total, i.jobs_total));
+            assert_eq!(totals, Some((12, 40)));
+            let expected = [
+                t("card.head_totals"),
+                format!("{} {system}", t("card.project_system")),
+                format!("{} 12", t("card.sessions_total")),
+                format!("{} 40", t("card.jobs_total")),
+            ];
+            let lines = lines_of(&app);
+            assert!(lines.ends_with(&expected), "{lines:?}");
+            let used = [t("card.head_tokens"), "opus 1300k".to_owned()];
+            assert!(lines.windows(2).any(|pair| pair == used), "{lines:?}");
+        }
+    }
+
     #[test]
     fn info_names_folders_repository_and_connections() {
         let mut app = sample_app();
         app.project_page("shop-bot", 4);
-        let view = app.win().map(|w| Info.view(&app, w)).unwrap_or_default();
-        let lines: Vec<String> = view.rows.iter().map(row_text).collect();
+        let lines = lines_of(&app);
         let primary = fill("card.primary_folder", &[("device", "desk-linux")]);
         for expected in [
             format!("{primary} /work/shop-bot"),
