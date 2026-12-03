@@ -10,6 +10,7 @@ use serde_json::{Value, from_value, to_value};
 const KIND: &str = "setting_changed";
 pub(crate) const CORE_LIMIT: &str = "rules_core_limit";
 const LIST_KIND: &str = "list_setting_changed";
+const SILENT: &str = "device_silent_secs";
 
 /// Why a setting change was not made or the settings were not rebuilt.
 #[derive(Debug, thiserror::Error)]
@@ -24,6 +25,9 @@ pub enum SettingsLogError {
     /// The limit of the rules core changes only through `rulescheck::change_core_limit` (R-085).
     #[error("rules_core_limit is changed only together with a re-check of the rules core")]
     NeedsRecheck,
+    /// With a silent time of zero every turn of the device desk faults (R-063).
+    #[error("device_silent_secs must not be zero")]
+    ZeroSilentTime,
 }
 
 fn append(core: &mut Core, project: &str, kind: &str, data: Value) -> Result<(), CoreError> {
@@ -33,6 +37,7 @@ fn append(core: &mut Core, project: &str, kind: &str, data: Value) -> Result<(),
 
 /// Changes one value and journals it; the caller's settings change only after the write succeeded.
 /// `rules_core_limit` is refused: its change must re-check the rules core.
+/// Zero is refused for `device_silent_secs`.
 #[allow(clippy::too_many_arguments, reason = "the five fields of a change and where it goes")]
 pub fn change_setting(
     core: &mut Core,
@@ -46,6 +51,9 @@ pub fn change_setting(
 ) -> Result<(), SettingsLogError> {
     if name == CORE_LIMIT {
         return Err(SettingsLogError::NeedsRecheck);
+    }
+    if name == SILENT && new == 0 {
+        return Err(SettingsLogError::ZeroSilentTime);
     }
     write_setting(core, settings, project, name, new, who, why, at_ms)
 }
@@ -161,6 +169,28 @@ mod tests {
         let refused = change_setting(&mut core, &mut s, "p", CORE_LIMIT, 150, "center", "shorter", 1);
         assert!(matches!(refused, Err(SettingsLogError::NeedsRecheck)));
         assert_eq!((s, core.events_after(0).len()), (Settings::default(), before));
+        Ok(())
+    }
+
+    #[test]
+    fn change_setting_refuses_a_zero_silent_time() -> R {
+        let (_dir, mut core) = open("silentzero")?;
+        let mut s = Settings::default();
+        let before = core.events_after(0).len();
+        let refused = change_setting(&mut core, &mut s, "p", SILENT, 0, "owner", "off", 1);
+        assert!(matches!(&refused, Err(e @ SettingsLogError::ZeroSilentTime) if e.to_string().contains(SILENT)));
+        assert_eq!((s, core.events_after(0).len()), (Settings::default(), before));
+        Ok(())
+    }
+
+    #[test]
+    fn a_silent_time_of_one_and_zero_elsewhere_are_taken() -> R {
+        let (_dir, mut core) = open("silentone")?;
+        let mut s = Settings::default();
+        change_setting(&mut core, &mut s, "p", SILENT, 1, "owner", "short", 1)?;
+        change_setting(&mut core, &mut s, "p", "merge_window", 0, "owner", "none", 2)?;
+        assert_eq!((s.get(SILENT), s.get("merge_window")), (Some(1), Some(0)));
+        assert_eq!(settings_from_events(core.events_after(0), "p")?, s);
         Ok(())
     }
 
