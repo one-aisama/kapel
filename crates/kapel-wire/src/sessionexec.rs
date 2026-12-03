@@ -3,6 +3,7 @@
 use crate::buildloop::SubcenterAsk;
 use crate::centerapply::rework_note;
 use crate::linestart::{Executor, ExecutorStart, Rejected};
+use crate::rolemodel::system_role_models;
 use crate::sessionconn::on_connection;
 use kapel_env::codeprompt::prompt_section;
 use kapel_env::coderules::CodeRules;
@@ -11,6 +12,7 @@ use kapel_journal::{Recorded, State};
 use kapel_model::Role;
 use kapel_plan::PlanFile;
 use kapel_project::systemuse::system_of_unit;
+use kapel_sessions::rolemodel::ModelRole;
 use kapel_sessions::{
     NewEvent, RunCap, Scope, SessionRecord, Started, WorkerRequest, created_event, start_executor, start_reviewer,
     start_subcenter,
@@ -22,6 +24,9 @@ use std::collections::HashMap;
 pub trait Harness {
     /// The system the unit of the next worker request was given out under, if recorded (R-135).
     fn unit_system(&mut self, _system: Option<String>) {}
+
+    /// The model the unit's system holds for the role of the next worker request, if it holds one (R-013).
+    fn role_model(&mut self, _model: Option<String>) {}
 
     /// The plan was replaced: later requests are about units of this one (R-031).
     fn replan(&mut self, _plan: &PlanFile) {}
@@ -72,6 +77,15 @@ impl<H: Harness> SessionExecutor<H> {
         Ok(request)
     }
 
+    /// Tells the harness the unit's system and that system's model of the role, for the next request.
+    fn tell_system(&mut self, role: ModelRole, unit: &str, events: &[Recorded]) {
+        let system = system_of_unit(&self.project, unit, events);
+        let models = system.as_deref().map(|name| system_role_models(events, name));
+        let model = models.and_then(|models| models.get(role).map(str::to_string));
+        self.harness.unit_system(system);
+        self.harness.role_model(model);
+    }
+
     /// Refuses a start under a system other than the one the unit was given out under (R-135).
     #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
     fn under_unit_system(&self, request: &WorkerRequest, unit: &str, events: &[Recorded]) -> Result<(), Rejected> {
@@ -116,7 +130,7 @@ impl<H: Harness> SessionExecutor<H> {
     #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
     fn start_review(&mut self, unit: &str, events: &[Recorded], extra: &str) -> Result<SessionRecord, Rejected> {
         let parents = self.harness.parents(unit);
-        self.harness.unit_system(system_of_unit(&self.project, unit, events));
+        self.tell_system(ModelRole::Reviewer, unit, events);
         let request = self.requested(Role::Reviewer, unit)?;
         self.under_unit_system(&request, unit, events)?;
         let unrecorded = |reason| Rejected { reason, event: None };
@@ -188,7 +202,7 @@ impl<H: Harness> SessionExecutor<H> {
 impl<H: Harness> Executor for SessionExecutor<H> {
     fn admit(&mut self, unit: &str, events: &[Recorded]) -> Result<Option<String>, Rejected> {
         self.admitted = None;
-        self.harness.unit_system(system_of_unit(&self.project, unit, events));
+        self.tell_system(ModelRole::Executor, unit, events);
         let request = self.requested(Role::Executor, unit)?;
         self.under_unit_system(&request, unit, events)?;
         let status = State::from_events(events).status_in(&self.project, unit);
@@ -739,11 +753,15 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
     }
 
     /// A stand-in that asks for the next worker under the system it was told and keeps the plan it was given.
-    struct Following(StandIn, Option<String>, Option<PlanFile>);
+    struct Following(StandIn, Option<String>, Option<PlanFile>, Option<String>);
 
     impl Harness for Following {
         fn unit_system(&mut self, system: Option<String>) {
             self.1 = system;
+        }
+
+        fn role_model(&mut self, model: Option<String>) {
+            self.3 = model;
         }
 
         fn replan(&mut self, plan: &PlanFile) {
@@ -754,6 +772,9 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             let mut request = self.0.request(role, unit)?;
             if let Some(system) = self.1.take() {
                 request.system.name = system;
+            }
+            if let Some(model) = self.3.take() {
+                request.session.model = model;
             }
             Ok(request)
         }
@@ -830,12 +851,42 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             launched: Vec::new(),
             write_roots: 0,
         };
-        let mut executor = SessionExecutor::new(Following(stand_in, None, None), "p".into(), plan, rules, None);
+        let mut executor = SessionExecutor::new(Following(stand_in, None, None, None), "p".into(), plan, rules, None);
         let admitted = executor.admit("U-001", core.events_after(0));
         admitted.map_err(|refused| refused.reason)?;
         assert_eq!(executor.start("U-001")?.session.system.name, "old");
         let reviewed = executor.review("U-001", core.events_after(0)).ok_or("no reviews")?;
         assert_eq!(reviewed.map_err(|refused| refused.reason)?.system.name, "old");
+        for (system, role, model) in [
+            ("old", "executor", "e-old"),
+            ("new", "executor", "e-new"),
+            ("new", "reviewer", "r-new"),
+        ] {
+            let data = json!({"system": system, "role": role, "became": model, "who": "owner", "why": "w", "at_ms": 1});
+            core.record(crate::base::draft_in(
+                "kapel",
+                "role_model_changed",
+                Role::Program,
+                None,
+                data,
+            ))?;
+        }
+        // Still under "old": its executor model; it has no reviewer model.
+        executor
+            .admit("U-001", core.events_after(0))
+            .map_err(|refused| refused.reason)?;
+        assert_eq!(executor.start("U-001")?.session.model, "e-old");
+        let reviewed = executor.review("U-001", core.events_after(0)).ok_or("no reviews")?;
+        let unset = reviewed.map_err(|refused| refused.reason)?.model;
+        assert!(!["e-old", "e-new", "r-new"].contains(&unset.as_str()), "{unset}");
+        let given = given_out_event("p", "U-001", core.events_after(0)).ok_or("no give-out")?;
+        core.record(given)?;
+        executor
+            .admit("U-001", core.events_after(0))
+            .map_err(|refused| refused.reason)?;
+        assert_eq!(executor.start("U-001")?.session.model, "e-new");
+        let reviewed = executor.review("U-001", core.events_after(0)).ok_or("no reviews")?;
+        assert_eq!(reviewed.map_err(|refused| refused.reason)?.model, "r-new");
         Ok(())
     }
 
@@ -862,7 +913,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         for to in [UnitStatus::InList, UnitStatus::Running] {
             record_move_in(&mut core, "p", "U-002", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
-        let mut executor = SessionExecutor::new(Following(stand_in, None, None), "p".into(), plan, rules, None);
+        let mut executor = SessionExecutor::new(Following(stand_in, None, None, None), "p".into(), plan, rules, None);
         assert!(executor.admit("U-002", core.events_after(0)).is_err());
         executor.replan(&next);
         let admitted = executor.admit("U-002", core.events_after(0));
