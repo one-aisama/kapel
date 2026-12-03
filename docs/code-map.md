@@ -326,7 +326,7 @@
 | `crates/kapel-tui/src/lib.rs` | Crate kapel-tui: the terminal interface of Kapel (R-120). |
 | `crates/kapel-tui/src/live.rs` | The live source of the pages: reads and acts over the client link (R-125). |
 | `crates/kapel-tui/src/live/notices.rs` | The live Notifications window: the items of the link as items of the window (R-124). |
-| `crates/kapel-tui/src/live/sessions.rs` | The live Sessions page: the active sessions of the link as session rows (R-126). |
+| `crates/kapel-tui/src/live/sessions.rs` | The live Sessions page: the sessions of the link as session rows (R-126). |
 | `crates/kapel-tui/src/mouse.rs` | The mouse: a click on a drawn place and the wheel (R-121, R-123). |
 | `crates/kapel-tui/src/pages/card.rs` | Project card: the page dispatches by tab to one module per tab (R-127). |
 | `crates/kapel-tui/src/pages/card/info.rs` | The Information tab of the project card: folders, repository, connections, use and totals (R-127). |
@@ -344,7 +344,7 @@
 | `crates/kapel-tui/src/pages/harness.rs` | The harness page: the details of a connection and the capabilities checked at connect (R-125). |
 | `crates/kapel-tui/src/pages/harness_new.rs` | The new connection page: the harnesses with their account counts; Enter adds an account (R-125). |
 | `crates/kapel-tui/src/pages/mod.rs` | The page and window types of the interface (R-120, R-129). |
-| `crates/kapel-tui/src/pages/newproject.rs` | The state of the new project draft. |
+| `crates/kapel-tui/src/pages/newproject.rs` | The new project form: the draft of its steps and their view (R-142). |
 | `crates/kapel-tui/src/pages/notices.rs` | The Notifications window: every item that waits for the owner, answered in place (R-124). |
 | `crates/kapel-tui/src/pages/pick.rs` | Stub of the link and device pick pages; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/processes.rs` | The processes page: the machines with their load, the live jobs and merges, the journal (R-120). |
@@ -476,6 +476,7 @@
 | `crates/kapel-wire/src/subcenter.rs` | What each sub-center of a center leads: the active items its session started (R-016). |
 | `crates/kapel-wire/src/subcenterhandoff.rs` | What a sub-center starts with: the main center session it hangs under and its hand-over text (R-014, R-016). |
 | `crates/kapel-wire/src/subcenterlines.rs` | Lines of a sub-center's item: the live sub-center a unit's line and its sessions are bound to, up to its cap (R-016). |
+| `crates/kapel-wire/src/subcenterreport.rs` | The end of a sub-center: which live ones ended and why, and which already have a report (R-016). |
 | `crates/kapel-wire/src/subcenterstart.rs` | The loop's start of a sub-center: its scope is checked against the journalled ones and recorded (R-016). |
 | `crates/kapel-wire/src/systemauthored.rs` | A system file written by a session is applied to the journal with that session as author (R-011, R-136). |
 | `crates/kapel-wire/src/systemchecks.rs` | The checks of the system a unit works under, for the gate to run (R-135, R-084, R-053). |
@@ -498,7 +499,7 @@
 | `crates/kapel-wire/src/waitslot.rs` | Records in the journal which listed units wait for a slot (R-040). |
 | `crates/kapel-wire/src/waker.rs` | Wiring of the wake decision for a waiting session to the journal (R-091). |
 | `crates/kapel-wire/src/wave.rs` | Wave progress recorded in the journal. |
-| `crates/kapel-wire/src/wavereview.rs` | Which ended wave waits for the center's review, and which of its open items need an analysis (R-043). |
+| `crates/kapel-wire/src/wavereview.rs` | Which ended wave waits for the center's review, which of its open items need an analysis, and the task text (R-043). |
 | `crates/kapel-wire/src/weakreview.rs` | The step that starts the separate review of weakened tests of a change (R-054, R-057). |
 | `crates/kapel-wire/src/withdraw.rs` | Withdraws a unit: cancels its runs, leaves the merge queue, records the branch close and the move to Dropped (R-047, R-044, R-099). |
 | `crates/kapel-wire/src/withdrawfacts.rs` | Reads what a withdrawal takes from the journal: the unit's open runs, queue place and branch (R-047). |
@@ -531,7 +532,7 @@
 | `crates/kapel/src/devreturn.rs` | A vanished device that answers again: checked on itself and journaled back into the pool (R-062, R-063). |
 | `crates/kapel/src/drive.rs` | Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091). |
 | `crates/kapel/src/envcheck.rs` | The environment package held on this device and the version check before work is given out. |
-| `crates/kapel/src/fastjob.rs` | What the fast checks of a commit are asked, how they end and which steps they list (R-050, R-052). |
+| `crates/kapel/src/fastjob.rs` | The fast checks of a commit: the ask, the listed steps, their run on a fresh clone (R-050, R-052). |
 | `crates/kapel/src/fastselect.rs` | Runs the project's test selection on a change and names the test step to run (R-053). |
 | `crates/kapel/src/feed.rs` | The feed of a local run: session lines become journal events and loop signals (R-007, R-015, R-039, R-058). |
 | `crates/kapel/src/fleet.rs` | The fleet of a project: its connected ssh devices and their sign of life (R-060, R-061, R-063). |
@@ -542,6 +543,7 @@
 | `crates/kapel/src/gatecache.rs` | A unit gate result journaled and reused for the same commit, environment and commands (R-055). |
 | `crates/kapel/src/gatejob.rs` | The gate of a handed-in commit, run in its own thread on a fresh clone (R-053, R-058). |
 | `crates/kapel/src/gaterun.rs` | The unit gate of a handed-in commit as an entry of the common run list (R-065). |
+| `crates/kapel/src/gatetests.rs` | The journal entries on the tests of a unit gate: which are planned and how they ended (R-104). |
 | `crates/kapel/src/guardseen.rs` | A denial by a session's rule is journaled as a guard trigger of that session (R-105, R-098). |
 | `crates/kapel/src/harness.rs` | The harness of a local run: workers are sessions of the session host on this device (R-005, R-013). |
 | `crates/kapel/src/host.rs` | The session host: one thread runs every hosted session for the synchronous build loop (R-005, R-010). |

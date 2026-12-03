@@ -16704,7 +16704,7 @@ what = """R-127: new src/live/card.rs: CardSource of Live: structure from Query:
 id = "U-1457"
 item = "P-038"
 title = "TUI live processes and devices"
-deps = ["U-1456", "U-1403"]
+deps = ["U-1868", "U-1403"]
 files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/devices.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -16734,7 +16734,7 @@ what = """R-142: new src/live/newproject.rs: NewProjectSource of Live: folders f
 id = "U-1460"
 item = "P-038"
 title = "kapel tui uses the running core"
-deps = ["U-1459", "U-973"]
+deps = ["U-973"]
 files = ["crates/kapel/src/main.rs", "crates/kapel/tests/tui_live.rs", "crates/kapel-tui/src/cli.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -17725,7 +17725,7 @@ what = """R-033, R-081, R-031. New module owneritems.rs: (1) a function that rec
 id = "U-1554"
 item = "P-050"
 title = "A declined version adds a correction item that is really in the plan"
-deps = ["U-1553"]
+deps = ["U-1857"]
 files = ["crates/kapel-wire/src/versionanswer.rs", "crates/kapel/src/wire_versions.rs"]
 size = 70
 check = "cargo test -p kapel-wire"
@@ -20554,7 +20554,7 @@ what = """Requirement R-077: direct writes to the main branch by an agent are fo
 id = "U-1823"
 item = "P-051"
 title = "R-077: every served agent session runs under the main branch push guard"
-deps = ["U-1822"]
+deps = ["U-1855"]
 files = ["crates/kapel/src/harness.rs", "crates/kapel/src/remoteharness.rs", "crates/kapel/src/centerlaunch.rs", "crates/kapel/tests/main_write.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel --test main_write"
@@ -20829,3 +20829,205 @@ files = ["crates/kapel/src/main.rs", "crates/kapel/src/serve.rs", "crates/kapel/
 size = 90
 check = "cargo test -p kapel"
 what = """R-077, R-133. The kapel program gets a hidden subcommand 'gate-runner <request path>' that calls the runner of kapel-runs winrunner and exits 0 only when it wrote a result. Where the core builds the sandbox of its gates (serve and the jobs it hands it to), on Windows fill Sandbox.windows from the table windows_gate of the local config, with the own executable and 'gate-runner' as the runner; an invalid table is a named start error, a missing one leaves None (every gate step then has no result). Linux is unchanged. Also run the center's Windows check tool wincheck.sh (next to kcargo.sh): 'wincheck.sh clippy -p kapel --all-targets -- -D warnings'. Tests on all systems: the subcommand is parsed; the settings are read into the sandbox."""
+
+# ---------- units added by a sub-center for item P-055: SC-94: gap noted while building U-1631
+
+[[unit]]
+id = "U-1850"
+item = "P-055"
+title = "serve with a pinned device also builds from the journal plan"
+deps = ["U-1631"]
+files = ["crates/kapel/src/remoteserve.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-031: the plan has no separate source of state. remoteserve.rs (remote_driver) still calls load_project, so kapel serve with a pinned device fails when the plan file is gone. Use the same fallback to the plan rebuilt from the journal as serve.rs build_with does. Test it without a real device (the existing tests of remoteserve.rs show how)."""
+
+# ---------- cut of U-1610 by the center: over the size limit: the one end-to-end test with its fixtures was about 217 lines. U-1610 dropped; its draft is on unit/U-1610.
+
+[[unit]]
+id = "U-1851"
+item = "P-054"
+title = "Served program: the journal page test rig"
+deps = ["U-1609", "U-1597", "U-1605"]
+files = ["crates/kapel/tests/page_journal.rs"]
+size = 100
+check = "cargo test -p kapel --test page_journal"
+what = """R-098 through the real program: new test crates/kapel/tests/page_journal.rs: project and plan fixtures, a stand-in claude on PATH, a temp folder with the served `kapel serve --project` stopped on drop, and a first test that Query::Journal for the unit over the socket lists run_queued before the executor's session_created, in seq order. Draft: the dropped unit's whole test is on branch unit/U-1610 (`git show unit/U-1610:crates/kapel/tests/page_journal.rs`); take only the fixtures, the serving and this first assertion; the next two units add the rest to the same file."""
+
+[[unit]]
+id = "U-1852"
+item = "P-054"
+title = "Served program: the journal page shows a unit's path to the merge in order"
+deps = ["U-1851"]
+files = ["crates/kapel/tests/page_journal.rs"]
+size = 70
+check = "cargo test -p kapel --test page_journal"
+what = """R-098 check: in crates/kapel/tests/page_journal.rs let the stand-in harness edit, hand in and review, wait until the unit is merged and assert that the page lists the run, session, hand-in, review, gate and merge entries in path order with times set by the program. Draft: branch unit/U-1610, same file; take only this part."""
+
+[[unit]]
+id = "U-1853"
+item = "P-054"
+title = "Served program: journal entries carry their fields and no secret"
+deps = ["U-1852"]
+files = ["crates/kapel/tests/page_journal.rs"]
+size = 80
+check = "cargo test -p kapel --test page_journal"
+what = """R-100, R-102 check: in crates/kapel/tests/page_journal.rs assert that session entries name the harness (with its version after init), model, device and package version, that unit entries from run_queued on carry attempt 1 and run entries the run and outcome, and that a secret of the serving environment is found nowhere in the journal file or the page answers while its reference is in the journal. Draft: branch unit/U-1610, same file; take only this part."""
+
+# ---------- cut of U-1822 by the center: over size (168 added lines, limit 150). U-1822 dropped; its draft is on unit/U-1822.
+
+[[unit]]
+id = "U-1854"
+item = "P-051"
+title = "R-077: read from a command whether a git push may write the main branch"
+deps = []
+files = ["crates/kapel-sessions/src/pushguard.rs", "crates/kapel-sessions/src/lib.rs", "crates/kapel-sessions/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """Requirement R-077. New module crates/kapel-sessions/src/pushguard.rs with pub fn push_refusal(main_branch: &str, command: &str) -> Option<String>: the DirectWriteRefused text when the command holds a git push that may write the main branch, decided by kapel_merge::protect::check_update with Writer::Agent (add kapel-merge as a path dependency). Lexical reading, no shell parser (say so in the doc comment), as in the draft: its functions pushed and push_updates and the text clean-up of its function refusal. Tests: the draft's list of refused commands and the commands that pass, asserted on push_refusal with the exact refusal text. Not in this part: the session rule wrapper guard_main and its tests."""
+
+[[unit]]
+id = "U-1855"
+item = "P-051"
+title = "R-077: the session rule refuses a git push that writes the main branch"
+deps = ["U-1854"]
+files = ["crates/kapel-sessions/src/pushguard.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-sessions"
+what = """Requirement R-077. In crates/kapel-sessions/src/pushguard.rs add pub fn guard_main(main_branch: String, rule: kapel_claude::session::Rule) -> Rule over push_refusal, exported from lib.rs: a permission request of the tool Bash with a refused command is answered Deny, a PreToolUse hook callback of Bash is answered HookDeny, every other message goes to the wrapped rule unchanged. Tests as in the draft: other tools, other events and allowed commands reach the wrapped rule; a refused permission request and a refused hook callback are denied with the refusal text."""
+
+# ---------- cut of U-1553 by the center: over the size limit (about 169 added lines). U-1553 dropped; its draft is on unit/U-1553.
+
+[[unit]]
+id = "U-1856"
+item = "P-050"
+title = "Plan items recorded as plan changes appear in the effective plan"
+deps = ["U-1552"]
+files = ["crates/kapel-wire/src/owneritems.rs", "crates/kapel-wire/src/centerplan.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """Draft: the dropped unit's code is on branch unit/U-1553 (`git show unit/U-1553:crates/kapel-wire/src/owneritems.rs`); take only this part. R-033, R-081, R-031. New module owneritems.rs, reading side only: a function with_items(plan, events, project) that returns the plan with the journalled owner items appended: only plan_change events of this project that carry a title (data: item, parent, title, wave, view), added and not later removed, never an id the plan file already has, applying twice changes nothing. centerplan::with_cuts applies it too, so every user of the effective plan sees the items. Tests record events with plan_change_event (plan.rs) plus the title, wave and view fields: an added item shows up in with_cuts with its title, wave and view; a removed one does not; a change without a title and another project's item do not appear."""
+
+[[unit]]
+id = "U-1857"
+item = "P-050"
+title = "A plan item from the owner's input is built, checked and recorded"
+deps = ["U-1856"]
+files = ["crates/kapel-wire/src/owneritems.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-033, R-081. In owneritems.rs add the recording side: record_owner_item(core, plan, project, OwnerItem {base id, title, view flag, parent, remarks}, who) builds and checks the item with kapel_reqs::remark::place_item (as the center) in the wave of the plan, with the published versions from the journal (versions::channels_from_journal), and records one plan_change event (change added) whose data also holds title, wave and view, authored by the given role; the id is the first free one of base, base-2, ... that neither the plan file nor an earlier added plan change of the project has. A refusal records nothing. Tests: a recorded item with parent version:0.1.0 shows up in the effective plan; the id gets a suffix when taken; another project's changes do not take an id; a missing parent version is refused and records nothing. Draft: the dropped unit's code is on branch unit/U-1553 (`git show unit/U-1553:crates/kapel-wire/src/owneritems.rs`); take only this part."""
+
+# ---------- units added by a sub-center for item P-038: SC-73d: link actions wired from their places, and a review note
+
+[[unit]]
+id = "U-1858"
+item = "P-038"
+title = "TUI card of an archived project returns it"
+deps = []
+files = ["crates/kapel-tui/src/data/projects.rs", "crates/kapel-tui/src/sample/projects.rs", "crates/kapel-tui/src/pages/card.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """R-125, R-127: ProjectsSource gains return_project (the default refuses as unavailable); the sample source returns an archived project to active; on the card of an archived project the key 'a' returns the project (no second press needed) and the hint says so, on another card it archives as before. Tests: an archived sample project comes back; the hint differs. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+[[unit]]
+id = "U-1859"
+item = "P-038"
+title = "TUI live return of an archived project"
+deps = ["U-1858", "U-1459"]
+files = ["crates/kapel-tui/src/live.rs"]
+size = 40
+check = "cargo test -p kapel-tui"
+what = """R-125: in src/live.rs return_project sends the link action ReturnProject. A refused link action returns a Refusal as in src/live.rs. Test with a stand-in Link: the action sent.  Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+[[unit]]
+id = "U-1860"
+item = "P-038"
+title = "TUI device page reconnects a withdrawn device"
+deps = []
+files = ["crates/kapel-tui/src/data/devices.rs", "crates/kapel-tui/src/sample/devices.rs", "crates/kapel-tui/src/pages/device.rs", "locales/tui/connect.ru.toml", "locales/tui/connect.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """R-125: DeviceSource gains reconnect_device (the default refuses as unavailable); the sample source brings a withdrawn device back; on the page of a withdrawn device the key 'r' reconnects it and says so, the hint shows only there; on a connected device the key does nothing. Tests for both. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+[[unit]]
+id = "U-1861"
+item = "P-038"
+title = "TUI live reconnect of a device"
+deps = ["U-1860", "U-1457"]
+files = ["crates/kapel-tui/src/live/devices.rs"]
+size = 40
+check = "cargo test -p kapel-tui"
+what = """R-125: in src/live/devices.rs reconnect_device sends the link action ReconnectDevice. A refused link action returns a Refusal as in src/live.rs. Test with a stand-in Link: the action sent.  Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+[[unit]]
+id = "U-1862"
+item = "P-038"
+title = "TUI source of the interface settings"
+deps = ["U-1459"]
+files = ["crates/kapel-tui/src/data/settings.rs", "crates/kapel-tui/src/data/mod.rs", "crates/kapel-tui/src/sample/settings.rs", "crates/kapel-tui/src/sample/mod.rs", "crates/kapel-tui/src/source.rs", "crates/kapel-tui/src/live.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """R-120, R-125: new area SettingsSource in src/data/settings.rs: settings() gives rows of key, value and choices; set_setting(key, value) (defaults: no rows, refused as unavailable). Register it in the areas list of src/source.rs, implement it for Live as the empty default in src/live.rs, and in the sample source with the settings language (ru, en) and notifications (on, off). Tests: the sample changes a value and refuses an unknown key or value. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+[[unit]]
+id = "U-1863"
+item = "P-038"
+title = "TUI settings window shows and changes the settings of the source"
+deps = ["U-1862"]
+files = ["crates/kapel-tui/src/pages/settings.rs", "locales/tui/settings.ru.toml", "locales/tui/settings.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """R-120, R-125: in src/pages/settings.rs below the look section the rows of the source's settings (label by the setting key, value in the same choice form); left, right and Enter step to the next or previous choice and call set_setting; a refusal is said; a changed language also changes the interface language (src/text.rs). With no rows only the look section shows. Tests with the sample source. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+[[unit]]
+id = "U-1864"
+item = "P-038"
+title = "TUI live interface settings"
+deps = ["U-1862"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/settings.rs", "docs/code-map.md"]
+size = 75
+check = "cargo test -p kapel-tui"
+what = """R-125: new src/live/settings.rs: Live reads settings() from Query::Settings and set_setting sends the link action SetSetting; move the empty impl out of src/live.rs. A refused link action returns a Refusal as in src/live.rs. Test with a stand-in Link: the action sent.  Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+[[unit]]
+id = "U-1865"
+item = "P-038"
+title = "TUI neutral kind for other yes or no notices"
+deps = []
+files = ["crates/kapel-tui/src/data/notices.rs", "crates/kapel-tui/src/pages/notices.rs", "crates/kapel-tui/src/live/notices.rs", "locales/tui/notices.ru.toml", "locales/tui/notices.en.toml"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """R-124: a review note: in src/live/notices.rs an item of kind other without options is shown with the security kind label and done message. Give it a neutral kind of its own in the notices data and page, still answered yes or no with the same fixed replies. Test. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names, English generic sample names."""
+
+# ---------- cut of U-1456 by the center: over the size limit (about 234 lines, limit 150). U-1456 dropped; its draft is on unit/U-1456.
+
+[[unit]]
+id = "U-1866"
+item = "P-038"
+title = "TUI live project card: structure"
+deps = ["U-1478"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/card.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """R-127: new src/live/card.rs with the CardSource of Live (move the empty impl out of src/live.rs): only structure from Query::ProjectStructure with works, parts and the dated journal, and its test with a stand-in Link. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal."""
+
+[[unit]]
+id = "U-1867"
+item = "P-038"
+title = "TUI live project card: system choice"
+deps = ["U-1866"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/card.rs", "docs/code-map.md"]
+size = 55
+check = "cargo test -p kapel-tui"
+what = """R-127: in src/live/card.rs: systems_to_choose from Query::Systems (not archived) and set_project_system sends Action::SwitchSystem; tests of both and of a failed link. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal."""
+
+[[unit]]
+id = "U-1868"
+item = "P-038"
+title = "TUI live project card: information and connections"
+deps = ["U-1867"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/card.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-127: in src/live/card.rs: card_info from Query::ProjectInfo and Query::ProjectSettings (folders, repository, token use, the connections of the project, system) with one compact test with a stand-in Link; methods the link has no action for keep the Unavailable default. Keep the added lines under 140. Rules for kapel-tui as in the earlier units of P-038: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal."""

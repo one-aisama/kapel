@@ -417,7 +417,6 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kapel_core::channel::is_socket;
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -631,7 +630,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let (j, s, flag) = (journal.clone(), socket.clone(), stop.clone());
         let server = std::thread::spawn(move || serve_core(&j, &s, flag, None));
-        while !is_socket(&socket).unwrap_or(false) && !server.is_finished() {
+        while UnixStream::connect(&socket).is_err() && !server.is_finished() {
             std::thread::sleep(Duration::from_millis(10));
         }
         let mut out = Vec::new();
@@ -650,7 +649,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let (j, s, flag) = (journal.clone(), socket.clone(), stop.clone());
         let server = std::thread::spawn(move || serve_core(&j, &s, flag, None));
-        while !is_socket(&socket).unwrap_or(false) && !server.is_finished() {
+        while UnixStream::connect(&socket).is_err() && !server.is_finished() {
             std::thread::sleep(Duration::from_millis(10));
         }
         let query = r#"{"type":"page","query":{"query":"projects"}}"#;
@@ -671,7 +670,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let (j, s, flag) = (journal.clone(), socket.clone(), stop.clone());
         let server = std::thread::spawn(move || serve_core(&j, &s, flag, None));
-        while !is_socket(&socket).unwrap_or(false) && !server.is_finished() {
+        while UnixStream::connect(&socket).is_err() && !server.is_finished() {
             std::thread::sleep(Duration::from_millis(10));
         }
         let second = serve_core(&journal, &socket, Arc::new(AtomicBool::new(false)), None);

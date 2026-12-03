@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use kapel_claude::Incoming;
 use kapel_core::core::Core;
@@ -300,6 +301,12 @@ impl Feed for LocalFeed {
     fn reading(&mut self, core: &mut Core) -> Option<UsageReading> {
         let reading = usage_reading(core, &self.parts.project.name, self.parts.assumed).ok();
         self.resume.reading(reading.as_ref());
+        if let Some(UsageReading { percent }) = reading {
+            let now_secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            if let Err(e) = kapel_wire::usagenotice::sync(core, &self.parts.project.name, now_secs, percent) {
+                eprintln!("kapel serve: the usage notification is not recorded: {e}");
+            }
+        }
         self.reading = reading;
         reading
     }
@@ -382,8 +389,10 @@ impl Feed for LocalFeed {
             }
         }
         let (parts, ctx) = (&self.parts, context(&self.parts));
-        let commands =
-            |events: &[Recorded], unit: &str| steps(parts, unit, events).into_iter().map(|s| s.run).collect();
+        let commands = |events: &[Recorded], unit: &str| {
+            let steps = steps(parts, unit, events).into_iter();
+            steps.map(|s| (s.name, s.run)).collect()
+        };
         let elsewhere =
             |system, unit: &str, checks| steps_for(system, &parts.project, check_of(parts, unit), Ok(checks));
         signals.extend(self.reviews.advance_reusing(
