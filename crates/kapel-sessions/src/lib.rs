@@ -31,6 +31,9 @@ pub mod workrules;
 pub mod workway;
 pub mod writeguard;
 
+/// Name of the harness wrapper that session events name: the one connected harness (R-130, R-131).
+pub(crate) const HARNESS: &str = "claude-code";
+
 pub use assigned::{HandIn, HandInRefusal, TaskRefusal, given_out, hand_in};
 pub use bashguard::{BashRefused, check_command_on};
 pub use capcheck::{DeviceCaps, RejectReason, StartCheck, check_start, rejected_event, required_for};

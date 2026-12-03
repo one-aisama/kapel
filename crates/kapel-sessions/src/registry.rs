@@ -201,7 +201,7 @@ pub fn created_event(rec: &SessionRecord, project: &str) -> NewEvent {
         who: Who {
             role: rec.role,
             session: Some(rec.number.clone()),
-            env: None,
+            env: Some(EnvValue::Value(crate::HARNESS.into())),
             model: Some(EnvValue::Value(rec.model.clone())),
         },
         device: rec.device.clone(),
