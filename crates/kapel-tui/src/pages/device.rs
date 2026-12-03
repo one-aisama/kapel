@@ -59,8 +59,7 @@ fn job_rows(jobs: &[Job], device: &str) -> Vec<Row> {
 
 /// Withdraws the device on the second press and says how many jobs moved.
 fn withdraw(app: &mut App, name: &str) {
-    let devices = app.source.devices();
-    if devices.iter().any(|d| d.name == name && d.withdrawn) {
+    if is_withdrawn(app, name) {
         app.say(t("connect.already_withdrawn"));
         return;
     }
@@ -71,6 +70,23 @@ fn withdraw(app: &mut App, name: &str) {
         Ok(moved) => app.say(fill("connect.withdrawn", &[("count", &moved.to_string())])),
         Err(Refusal::Already) => app.say(t("connect.already_withdrawn")),
         Err(_) => app.say(t("connect.withdraw_refused")),
+    }
+}
+
+/// Whether the device with this name is withdrawn.
+fn is_withdrawn(app: &App, name: &str) -> bool {
+    let devices = app.source.devices();
+    devices.iter().any(|d| d.name == name && d.withdrawn)
+}
+
+/// Brings a withdrawn device back and says so; a connected device is left alone.
+fn reconnect(app: &mut App, name: &str) {
+    if !is_withdrawn(app, name) {
+        return;
+    }
+    match app.source.reconnect_device(name) {
+        Ok(()) => app.say(t("connect.reconnected")),
+        Err(_) => app.say(t("connect.reconnect_refused")),
     }
 }
 
@@ -94,13 +110,18 @@ impl PageImpl for Device {
         };
         let mut rows = detail_rows(&device);
         rows.extend(job_rows(&app.source.jobs(), name));
+        let scroll = t("connect.hint_scroll");
+        let withdraw = t("connect.hint_withdraw");
+        let reconnect = t("connect.hint_reconnect");
+        let back = t("connect.hint_back");
+        let mut keys: Vec<(&str, &str)> = vec![("↑↓", &scroll), ("v", &withdraw)];
+        if device.withdrawn {
+            keys.push(("r", &reconnect));
+        }
+        keys.push(("Esc", &back));
         View {
             rows,
-            hints: hints(&[
-                ("↑↓", &t("connect.hint_scroll")),
-                ("v", &t("connect.hint_withdraw")),
-                ("Esc", &t("connect.hint_back")),
-            ]),
+            hints: hints(&keys),
             ..View::default()
         }
     }
@@ -108,6 +129,7 @@ impl PageImpl for Device {
     fn action(&self, app: &mut App, win: &Win, key: char) {
         match &win.page {
             Page::Device(name) if key == 'v' => withdraw(app, name),
+            Page::Device(name) if key == 'r' => reconnect(app, name),
             _ => {}
         }
     }
@@ -160,6 +182,31 @@ mod tests {
         press(&mut app, &[KeyCode::Char('v')]);
         assert_eq!(app.confirm, None);
         assert_eq!(app.toast, Some(t("connect.already_withdrawn")));
+    }
+
+    #[test]
+    fn r_reconnects_a_withdrawn_device() {
+        let mut app = sample_app();
+        assert_eq!(app.source.withdraw_device("laptop-windows"), Ok(1));
+        app.go(Page::Device("laptop-windows".to_owned()));
+        let hinted = |app: &App| {
+            let win = Win::new(Page::Device("laptop-windows".to_owned()));
+            let hint = t("connect.hint_reconnect");
+            format!("{:?}", Device.view(app, &win).hints).contains(&*hint)
+        };
+        assert!(hinted(&app));
+        press(&mut app, &[KeyCode::Char('r')]);
+        assert!(!is_withdrawn(&app, "laptop-windows"));
+        assert_eq!(app.toast, Some(t("connect.reconnected")));
+        assert!(!hinted(&app));
+    }
+
+    #[test]
+    fn r_does_nothing_on_a_connected_device() {
+        let mut app = sample_app();
+        app.go(Page::Device("desk-linux".to_owned()));
+        press(&mut app, &[KeyCode::Char('r')]);
+        assert_eq!((app.toast, app.confirm), (None, None));
     }
 
     #[test]
