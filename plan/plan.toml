@@ -17355,7 +17355,7 @@ what = """R-079, R-041: a rollback records fix_unit_needed (data.fix = <unit>-fi
 id = "U-1519"
 item = "P-048"
 title = "A failed merge raises the counter of its unit"
-deps = ["U-1518"]
+deps = ["U-1668"]
 files = ["crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/counter.rs", "crates/kapel-wire/src/centerfacts.rs"]
 size = 90
 check = "cargo test -p kapel-wire"
@@ -18899,3 +18899,25 @@ files = ["crates/kapel/tests/view_change.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """R-046. New integration test (Unix) through the real binary, following tests/local_center.rs: a project with a center role, two plan items with different parent requirements and one running unit under each (their stand-in executors keep the turn open). Send Action::ChangeView over the socket; the stand-in center answers DECISION: view with a retelling and the requirement of the first item; confirm with the first option of the notification. Check: view_impact names only the first unit; it waits for answer and the center is called for it with the new view in its task; the second unit stays running and its session is alive. Test only; if the program does not do this, report it and do not weaken the test."""
+
+# ---------- cut of U-1518 by the center: over the size limit: the end-to-end test was about 120 lines. U-1518 dropped; its draft is on unit/U-1518.
+
+[[unit]]
+id = "U-1667"
+item = "P-048"
+title = "The fix unit of a rolled-back unit reaches the plan"
+deps = []
+files = ["crates/kapel-wire/src/fixplan.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/centercase.rs", "crates/kapel/src/drive.rs"]
+size = 90
+check = "cargo test -p kapel -p kapel-wire"
+what = """R-079, R-041: a rollback records fix_unit_needed (data.fix = <unit>-fix) but nothing reads it, so the plan never gets the repair. Module crates/kapel-wire/src/fixplan.rs: with_fixes(plan, events, project) adds for each fix_unit_needed of the project one unit with that id after the rolled-back unit (same item, files, check, size; title 'Fix: <title>'; what = the old what plus a sentence that the change was rolled back after a red full run and must be redone without breaking it; deps of the old unit; units that depended on the old unit depend on the fix; applying twice changes nothing). crates/kapel/src/drive.rs applies it where with_cuts is applied and records a plan change added once. centercase: a rolled-back unit with a fix_unit_needed raises no case. Unit tests in kapel-wire only; do not take the end-to-end test file of the draft."""
+
+[[unit]]
+id = "U-1668"
+item = "P-048"
+title = "End to end: the served program gives out the fix unit after a rollback"
+deps = ["U-1667"]
+files = ["crates/kapel/tests/red_full_run.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-079: extend the existing end-to-end test crates/kapel/tests/red_full_run.rs (no new test file, no copied setup): after fix_unit_needed the driver keeps turning until the fix unit (id <rolled back unit>-fix) has a status beyond the list (it is given out) and no center case is open for the rolled-back unit. Adjust the stand-in claude only as far as needed. Fix product code only if the test shows the real path does not give it out."""
