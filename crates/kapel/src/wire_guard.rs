@@ -31,6 +31,7 @@ pub fn record_crashes(core: &mut Core, project: &str, unit: &str, version: Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
     use kapel_env::change::Actor;
     use kapel_env::package::{Package, Version};
     use kapel_journal::Who;
@@ -41,8 +42,7 @@ mod tests {
 
     #[test]
     fn a_crashed_check_is_recorded_and_its_system_rolls_back() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-guard-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let dir = TestDir::new("kapel-guard", "crash")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let who = Who {
             role: Role::Center,

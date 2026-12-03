@@ -58,7 +58,7 @@ pub fn pages(driver: Option<&Driver>) -> Box<dyn Pages> {
         live = live.with_stops(stops);
     }
     if let Some(parts) = driver.creation() {
-        live = live.with_creation(parts);
+        live = live.with_outside(PathBuf::from(&parts.claude)).with_creation(parts);
     }
     match driver.served() {
         Some((name, folder)) => Box::new(Backend::new(live.with_project(name, folder))),
@@ -73,8 +73,7 @@ pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -
         let name = load_project(&project)?.file.name;
         let driver = crate::remoteserve::remote_driver(core, project, &device)?;
         let config = local_config_text(&|name| std::env::var(name).ok())?;
-        let devices = parse_ssh_devices(&config).map_err(named("the ssh devices of the local config"))?;
-        return with_device_desk(core, driver, &name, Box::new(SshAlive { devices }), None);
+        return with_ssh_desk(core, driver, &name, &config, &device);
     }
     if cfg!(windows) {
         return Err("serve --project is refused on Windows: the local run needs Linux or macOS".to_string());
@@ -86,14 +85,34 @@ pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -
     let check = check_local_device(claude, &name, &file.env_version, &config_text)?;
     let options = ServeOptions {
         project,
-        config_text,
+        config_text: config_text.clone(),
         claude: claude.to_string(),
     };
     let driver = build_with(core, options, check.claude_version.clone(), None)?;
     record_local_check(core, &check.card, &check.verdict).map_err(named("the record of the local device check"))?;
     check.accepted()?;
     let driver = driver.with_cleaning(kapel_runs::sandbox::Sandbox::default().host.data_home);
-    with_device_desk(core, driver, &name, Box::new(LocalAlive), Some("local"))
+    with_device_desk(core, driver, &name, &config_text, Box::new(LocalAlive), Some("local"))
+}
+
+/// The desk of `serve --device`: it probes the ssh devices of `config_text` and holds every line
+/// while the session device `device` is not in the pool (R-062).
+pub fn with_ssh_desk(
+    core: &mut Core,
+    driver: Driver,
+    name: &str,
+    config_text: &str,
+    device: &str,
+) -> Result<Driver, String> {
+    let devices = parse_ssh_devices(config_text).map_err(named("the ssh devices of the local config"))?;
+    with_device_desk(
+        core,
+        driver,
+        name,
+        config_text,
+        Box::new(SshAlive { devices }),
+        Some(device),
+    )
 }
 
 /// Opens the device desk of the project, after the build journaled the local device, and gives it to the driver.
@@ -103,6 +122,7 @@ fn with_device_desk(
     core: &mut Core,
     driver: Driver,
     name: &str,
+    config_text: &str,
     alive: Box<dyn Alive + Send>,
     sessions: Option<&str>,
 ) -> Result<Driver, String> {
@@ -112,6 +132,7 @@ fn with_device_desk(
         devices: devices.clone(),
         claude: "claude".to_string(),
         project: name.to_owned(),
+        config: config_text.to_owned(),
     };
     let mut desk = desk
         .with_meter(Box::new(Meters { devices }))
@@ -210,6 +231,7 @@ pub fn build_with(
     let rules = loaded.rules;
     let harness = LocalHarness::new(parts, next);
     let remote = remote.map(Arc::new);
+    let env_device = remote.as_ref().map_or("local", |r| r.device.id.as_str()).to_string();
     let env_check = match &remote {
         Some(remote) => crate::remoteenv::driver_check(remote.clone(), file.clone())?,
         None => crate::envcheck::driver_check(units.clone(), file.clone())?,
@@ -242,7 +264,7 @@ pub fn build_with(
     let (executor, feed) = (executor, Box::new(feed));
     let driver = Driver::new(plan, name, inputs, settings, Vec::new(), executor, feed).with_host(host);
     let driver = driver.with_stops(stops).with_creation(creation);
-    let driver = driver.with_env_check(env_check).with_folder(project);
+    let driver = driver.with_env_check(&env_device, env_check).with_folder(project);
     Ok(driver.with_ssh_devices(ssh_devices))
 }
 

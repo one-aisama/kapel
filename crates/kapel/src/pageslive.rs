@@ -5,6 +5,7 @@ use crate::ownerstops::OwnerStops;
 use crate::pagescreation::{CreationParts, launch_creation};
 use crate::pagesdevices;
 use crate::pagesfolders;
+use crate::pagesoutside::OutsideListing;
 use crate::pagessshfolders;
 use crate::projectfiles::load_project;
 use crate::wire_rules::load_rules;
@@ -41,6 +42,8 @@ pub struct HostLive {
     stops: Option<OwnerStops>,
     /// What a creation session starts with; without it a new project gets none.
     creation: Option<Arc<CreationParts>>,
+    /// The harness listing of the outside sessions; without it none are known.
+    outside: Option<OutsideListing>,
 }
 
 impl HostLive {
@@ -51,6 +54,7 @@ impl HostLive {
             ssh_devices: Vec::new(),
             stops: None,
             creation: None,
+            outside: None,
         }
     }
 
@@ -69,6 +73,12 @@ impl HostLive {
     /// Has a new project get its creation session (R-142).
     pub fn with_creation(mut self, parts: Arc<CreationParts>) -> HostLive {
         self.creation = Some(parts);
+        self
+    }
+
+    /// Has the sessions outside Kapel listed by the program `claude` (R-009).
+    pub fn with_outside(mut self, claude: PathBuf) -> HostLive {
+        self.outside = Some(OutsideListing::new(claude));
         self
     }
 
@@ -96,6 +106,13 @@ impl HostLive {
 impl Live for HostLive {
     fn plan(&mut self, project: &str) -> Option<PlanFile> {
         load_project(self.folder(project)?).ok().map(|files| files.plan)
+    }
+
+    fn outside(&mut self, events: &[Recorded], project: &str) -> Vec<String> {
+        let (Some(listing), Some(folder)) = (&self.outside, self.folder(project)) else {
+            return Vec::new();
+        };
+        listing.lines(folder, events)
     }
 
     fn rules(&mut self, project: &str) -> Vec<String> {

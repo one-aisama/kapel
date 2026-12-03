@@ -1,9 +1,12 @@
-//! The pick of the device of a new line: the desk offers, the harness picks (R-063, R-067, R-115).
+//! The pick of the device of a new line: the desk offers, the harness picks (R-063, R-064, R-067, R-115).
 
 use kapel_device::DeviceCard;
 use kapel_device::fit::admits;
+use kapel_journal::Recorded;
+use kapel_metrics::kind;
 use kapel_runs::device::{DeviceView, Fit, fit};
 use kapel_runs::run::Requirements;
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -15,6 +18,17 @@ pub struct Offer {
     pub running: BTreeMap<String, usize>,
     pub avoid: BTreeMap<String, Vec<String>>,
     pub min_free_cpu: u8,
+}
+
+impl Offer {
+    /// R-067: the devices that admit the project and can take a run right now.
+    fn fitting<'a>(&'a self, project: &'a str) -> impl Iterator<Item = &'a String> {
+        let views = self.views.iter().filter(move |view| {
+            self.cards.get(&view.name).is_some_and(|card| admits(card, project))
+                && fit(&Requirements::default(), view, self.min_free_cpu) == Fit::Fits
+        });
+        views.map(|view| &view.name)
+    }
 }
 
 /// The latest offer, shared between the desk and the harness.
@@ -35,11 +49,7 @@ impl Placer {
     pub fn pick(&self, project: &str, unit: &str) -> Result<String, String> {
         let mut offer = self.offer();
         let avoid = offer.avoid.get(unit);
-        let fitting = offer.views.iter().filter(|view| {
-            offer.cards.get(&view.name).is_some_and(|card| admits(card, project))
-                && fit(&Requirements::default(), view, offer.min_free_cpu) == Fit::Fits
-        });
-        let best = fitting.map(|view| &view.name).min_by_key(|&name| {
+        let best = offer.fitting(project).min_by_key(|&name| {
             let avoided = avoid.is_some_and(|devices| devices.contains(name));
             (avoided, offer.running.get(name).copied().unwrap_or(0), name)
         });
@@ -49,13 +59,57 @@ impl Placer {
         *offer.running.entry(name.clone()).or_default() += 1;
         Ok(name)
     }
+
+    /// R-067, R-068: whether some device of the offer would be picked for the project.
+    pub fn can_take(&self, project: &str) -> bool {
+        self.offer().fitting(project).next().is_some()
+    }
+}
+
+/// R-064, R-115: per unit of the project the devices that returned its runs and were not confirmed since.
+pub fn avoided(events: &[Recorded], project: &str) -> BTreeMap<String, Vec<String>> {
+    let mut units: BTreeMap<u64, &str> = BTreeMap::new();
+    let mut avoid: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for event in events.iter().map(Recorded::event) {
+        match event.kind.as_str() {
+            kind::RUN_QUEUED if event.project == project => {
+                let run = event.run.as_deref().and_then(|r| r.parse().ok());
+                if let (Some(run), Some(unit)) = (run, event.unit.as_deref()) {
+                    units.insert(run, unit);
+                }
+            }
+            kind::RUN_RETURNED => {
+                let run = event.data.as_ref().and_then(|d| d.get("run")).and_then(Value::as_u64);
+                let unit = run.and_then(|r| units.get(&r));
+                let (Some(unit), Some(device)) = (unit, event.device.as_ref()) else {
+                    continue;
+                };
+                let devices = avoid.entry((*unit).to_owned()).or_default();
+                if !devices.contains(device) {
+                    devices.push(device.clone());
+                }
+            }
+            "device_confirmed" => {
+                for devices in avoid.values_mut() {
+                    devices.retain(|d| Some(d) != event.device.as_ref());
+                }
+                avoid.retain(|_, devices| !devices.is_empty());
+            }
+            _ => {}
+        }
+    }
+    avoid
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kapel_device::parse_devices;
-    use kapel_runs::run::Os;
+    use kapel_core::core::Core;
+    use kapel_device::{DeviceId, parse_devices};
+    use kapel_runs::run::{Os, RunId};
+    use kapel_wire::device::device_event;
+    use kapel_wire::runevents::record_run_queued;
+    use serde_json::json;
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -83,6 +137,40 @@ mod tests {
     }
 
     #[test]
+    fn only_an_admitting_device_with_free_processor_takes_a_line() -> R {
+        let placer = Placer::default();
+        assert!(!placer.can_take("p"));
+        let mut busy = offer(&["a", "b"])?;
+        busy.min_free_cpu = 10;
+        busy.views[0].free_cpu_percent = 5;
+        placer.publish(busy);
+        assert_eq!(placer.pick("p", "U-1")?, "b");
+        assert!(placer.can_take("p") && !placer.can_take("other"));
+        let refused = placer.pick("other", "U-1").err().ok_or("picked")?;
+        assert!(refused.contains("no device can take the line"));
+        let mut full = offer(&["a"])?;
+        full.min_free_cpu = 90;
+        placer.publish(full);
+        assert!(!placer.can_take("p") && placer.pick("p", "U-1").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_poisoned_lock_is_taken_over() -> R {
+        let placer = Placer::default();
+        let other = placer.clone();
+        let broken = std::thread::spawn(move || {
+            let _held = other.offer();
+            std::panic::resume_unwind(Box::new("poison"));
+        });
+        assert!(broken.join().is_err() && placer.0.is_poisoned());
+        placer.publish(offer(&["a"])?);
+        assert!(placer.can_take("p"));
+        assert_eq!(placer.pick("p", "U-1")?, "a");
+        Ok(())
+    }
+
+    #[test]
     fn the_fewest_runs_then_the_name_and_picks_spread() -> R {
         let placer = Placer::default();
         let mut loaded = offer(&["c", "b", "a"])?;
@@ -107,6 +195,31 @@ mod tests {
             placer.publish(next);
             assert_eq!(placer.pick("p", "U-1")?, expected);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn returns_are_avoided_per_unit_until_the_device_is_confirmed_again() -> R {
+        let path = std::env::temp_dir().join(format!("kapel-placer-{}.jsonl", std::process::id()));
+        let _gone = std::fs::remove_file(&path);
+        let mut core = Core::open(&path)?;
+        record_run_queued(&mut core, "p", RunId(1), "U-1")?;
+        record_run_queued(&mut core, "other", RunId(2), "U-2")?;
+        let a = DeviceId::new("a").map_err(|e| e.to_string())?;
+        let b = DeviceId::new("b").map_err(|e| e.to_string())?;
+        for (device, run) in [(&a, 1), (&b, 1), (&a, 2)] {
+            core.record(device_event(kind::RUN_RETURNED, device, json!({"run": run})))?;
+        }
+        let unit = |devices: &[&str]| {
+            let devices = devices.iter().map(|d| (*d).to_owned()).collect();
+            BTreeMap::from([("U-1".to_owned(), devices)])
+        };
+        assert_eq!(avoided(core.events_after(0), "p"), unit(&["a", "b"]));
+        core.record(device_event("device_confirmed", &a, json!({})))?;
+        assert_eq!(avoided(core.events_after(0), "p"), unit(&["b"]));
+        core.record(device_event(kind::RUN_RETURNED, &a, json!({"run": 1})))?;
+        assert_eq!(avoided(core.events_after(0), "p"), unit(&["b", "a"]));
+        std::fs::remove_file(&path)?;
         Ok(())
     }
 }

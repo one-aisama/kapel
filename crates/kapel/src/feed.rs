@@ -1,6 +1,6 @@
 //! The feed of a local run: session lines become journal events and loop signals (R-007, R-015, R-039, R-058).
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -34,7 +34,7 @@ use crate::mergejob::{MergeAsk, Ran, Settled, settle, spawn_merge};
 use crate::ownerstops::OwnerStops;
 use crate::queued::next_queued;
 use crate::remoteclone::RemoteRepo;
-use crate::remotefeed::read_unit;
+use crate::remotefeed::{read_unit, source};
 use crate::resume::Resume;
 use crate::reviews::{ReviewCtx, Reviews};
 use crate::turns::{TurnEnd, executor_turn};
@@ -77,6 +77,7 @@ pub struct LocalFeed {
     /// Each code rule's id and optional check, for the violations a reviewer reports.
     rules: Vec<(String, Option<String>)>,
     remote: Option<Arc<RemoteRepo>>,
+    fleet: BTreeMap<String, Arc<RemoteRepo>>,
     /// Tells whether the device of a session that ended early still answers.
     alive: Option<Box<dyn Alive + Send>>,
 }
@@ -99,13 +100,20 @@ impl LocalFeed {
             reading: None,
             rules: Vec::new(),
             remote: None,
+            fleet: BTreeMap::new(),
             alive: None,
         }
     }
 
-    /// Reads the hand-in of an executor from the remote unit folder.
+    /// Reads the hand-in of every executor from the remote unit folder of one pinned device.
     pub fn with_remote(mut self, remote: Arc<RemoteRepo>) -> Self {
         self.remote = Some(remote);
+        self
+    }
+
+    /// Reads the hand-in of an executor from the repository of its session's device, by device id.
+    pub fn with_fleet(mut self, fleet: BTreeMap<String, Arc<RemoteRepo>>) -> Self {
+        self.fleet = fleet;
         self
     }
 
@@ -145,7 +153,10 @@ impl LocalFeed {
             let parts = &self.parts;
             let base = base_of(&parts.units, unit);
             let read = base.as_deref().ok_or_else(|| format!("unit {unit} has no base"));
-            let read = read.and_then(|base| read_unit(self.remote.as_ref(), &parts.repo, &parts.units, unit, base));
+            let read = read.and_then(|base| {
+                let remote = source(self.remote.as_ref(), &self.fleet, &tag.record.device)?;
+                read_unit(remote, &parts.repo, &parts.units, unit, base)
+            });
             match executor_turn(read, self.nudged.contains(number)) {
                 TurnEnd::HandIn(commit) => {
                     self.reviews.handed_in(unit, &commit, &base.unwrap_or_default());
