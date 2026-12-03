@@ -19787,3 +19787,95 @@ files = ["crates/kapel/src/remover.rs"]
 size = 65
 check = "cargo test -p kapel"
 what = """R-063, R-015: the Remover of crates/kapel/src/remover.rs also takes the RemoteRepo of each configured ssh device of the project (by device id, new takes it) and starts a remoteremove job for a due entry of such a device; an entry of a device that is not configured is left alone. Test with a stand-in ssh: an unreachable device is retried only after the setting unit_folder_retry_secs and then journaled once."""
+
+# ---------- units added by a sub-center for item P-052: SC-90: wire what a session gets into the served program
+
+[[unit]]
+id = "U-1752"
+item = "P-052"
+title = "serve: a local worker session gets the system, the plan and Kapel's tools"
+deps = ["U-1722", "U-1584", "U-1574"]
+files = ["crates/kapel/src/harness.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-005, R-002, R-015. In crates/kapel harness.rs: LocalHarness implements Harness::gift (keeps the gift for the next launch, taken once, also when the launch fails). start_in: the flags of the session are kapel_sessions startflags gift_args(gift, plan text, launch args) and the launch is Started::launch_with with SessionExtras holding PlanTools (SessionBrief: the unit, brief_of(plan, unit), the task text = the start prompt for an executor and reviewer) and the session's Notes, which also go into Launching.notes. An error of gift_args fails the launch. --setting-sources= stays. Tests with the stand-in claude of the module: an executor launch with a gift that has a rule text and a PreToolUse hook shows --append-system-prompt holding the rule and the unit's plan item, a --settings with the hook and autoMemoryEnabled false (exactly one --settings), and --mcp-config with the kapel server."""
+
+[[unit]]
+id = "U-1753"
+item = "P-052"
+title = "serve: local sessions get the narrow code tools and the read limit"
+deps = ["U-1752", "U-1581", "U-1582", "U-1583"]
+files = ["crates/kapel/src/harness.rs", "crates/kapel/src/serve.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-093. In crates/kapel: the local launch (harness.rs start_in) adds CodeTools rooted at the session folder to the SessionExtras tools and sets the ReadGuard (limit_lines from the setting read_limit_lines, folder = session folder). LocalHarness gets the limit from the served settings (builder with_read_limit, default from the kapel-metrics DEFAULTS; serve.rs passes settings.get("read_limit_lines")). Test with a stand-in claude that sends a PreToolUse hook callback for Read of a long file in the unit folder: the journal gets read_refused through the feed or the notes of the launch hold it, and the answer is a deny; and a tools/list over mcp_message names code_map, file_skeleton, code_window and code_search."""
+
+[[unit]]
+id = "U-1754"
+item = "P-052"
+title = "serve: remote and fleet sessions get the system and the plan tools"
+deps = ["U-1753"]
+files = ["crates/kapel/src/remoteharness.rs", "crates/kapel/src/fleetharness.rs", "crates/kapel/src/harness.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-005, R-002, R-003. FleetHarness and RemoteHarness implement Harness::gift by passing it to the LocalHarness. launch_remote (remoteharness.rs): on a device whose OS is not Windows the flags are gift_args(gift, brief_of(plan, unit), launch.args) and the rule gets PlanTools and Notes (no code tools and no read guard: the files are not on this device); on Windows no flags are added (the cmd launcher takes no quoted JSON) and a program event session_gift_skipped {session, reason} is noted through the Notes of the launch. Tests with the stand-in ssh: the remote claude sees --append-system-prompt and --mcp-config."""
+
+[[unit]]
+id = "U-1755"
+item = "P-052"
+title = "serve: center and creation sessions get the system, plan tools and code tools"
+deps = ["U-1753", "U-1722"]
+files = ["crates/kapel/src/centerlaunch.rs", "crates/kapel/src/pagescreation.rs", "crates/kapel/src/pagescreationssh.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-005, R-093. centerlaunch.rs: the center launch computes systemgift::system_gift(events, system name, Role::Center), flags gift_args with brief_of(plan, None), the extras hold PlanTools (no unit), CodeTools of the folder, the read guard (limit from DEFAULTS read_limit_lines) and Notes. pagescreation.rs (local creation) and pagescreationssh.rs (not on Windows): gift of the new project's system and the plan tool with an empty plan; code tools and read guard only for the local one. Test: a launched center with a system that has a rule shows it in --append-system-prompt and has --mcp-config."""
+
+[[unit]]
+id = "U-1756"
+item = "P-052"
+title = "wire: an executor's question is a case for the center"
+deps = ["U-1574"]
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerfacts.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-006 (a question from an executor agent goes to the center). In kapel-wire: centercase.rs gets CaseKind::Question (name question): a unit of the plan with a journal event executor_question (data session, questions) of the project that has no later center_decision or center_gave_up with cause = its seq, whose session has no later session end, comes before the status cases (one case per unit). centerfacts.rs: the case prompt shows the questions and says to answer with DECISION: answer. executor_question and executor_question_answered are among the event kinds the center reads. Tests."""
+
+[[unit]]
+id = "U-1757"
+item = "P-052"
+title = "wire: the center's answer to a question"
+deps = ["U-1756"]
+files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/centerapply.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-006. In kapel-wire centeranswer.rs add the variant DECISION: answer with {"text": non-blank} to Decision and ANSWER_FORMAT. centerreply.rs: for a case of kind Question only answer or ask is accepted (any other decision is refused with the usual one retry), and answer is accepted for no other kind; an accepted answer records the program event executor_question_answered {session: the asking session's number, answer} for the unit and the center_decision (outcome answer, cause = case seq). A given-up question case records executor_question_answered with the answer 'the center gave no answer; decide within your unit or end the turn'. Tests."""
+
+[[unit]]
+id = "U-1758"
+item = "P-052"
+title = "wire: a request without a rule signals the center to add one"
+deps = ["U-1757"]
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerfacts.rs", "crates/kapel-wire/src/centerreply.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-006 (a request under no rule gets no, a journal record and a signal to the center). In kapel-wire: centercase.rs gets CaseKind::NoRule (name no_rule): the first journal event permission_no_rule {tool} of each tool of the project whose unit is in the plan and that has no center_decision or center_gave_up with cause = its seq; it comes after the other cases of the unit. centerfacts.rs: the prompt says which tool had no rule and asks for DECISION: answer with the rule the center proposes (allow or deny, why). centerreply.rs: for this kind only answer is accepted; it records the program event rule_proposed {tool, proposal}. Tests."""
+
+[[unit]]
+id = "U-1759"
+item = "P-052"
+title = "serve: the center's answer reaches the asking executor"
+deps = ["U-1757", "U-1584"]
+files = ["crates/kapel/src/centerdesk.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/sessionnotes.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-006. In crates/kapel: after the center's turn (centerdesk.rs turn_ended and dropped) every new executor_question_answered event is delivered to its live session with host.answer(session, OwnerReply::Deny("The center answers: <answer>")), after which the permission_answered record of that session is written as for other answered requests. When the project has no center role, the feed answers an executor_question at once with Deny("there is no center; decide within your unit or end the turn"). A session that has ended is left alone. Test with a stand-in executor that asks AskUserQuestion and a stand-in center: the executor gets the center's answer, no owner inbox or notification names the executor's question."""
+
+[[unit]]
+id = "U-1760"
+item = "P-052"
+title = "serve: end-to-end test of what a session gets and may do"
+deps = ["U-1753", "U-1759"]
+files = ["crates/kapel/tests/session_gift.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-005, R-006, R-015. A new integration test crates/kapel/tests/session_gift.rs running kapel serve --project with a stand-in claude (like the other tests there): the executor stand-in (1) calls the mcp tool task for a unit that is not its own: the answer is an error and the journal has task_refused; (2) asks can_use_tool for a tool with no rule: it is denied and the journal has permission_no_rule; (3) asks can_use_tool WebFetch: no answer is sent and the notifications page of the served core shows a permission item for the session; after the owner's allow through the client link the stand-in gets the allow. Keep it one test file; share helpers of tests that exist where possible."""
