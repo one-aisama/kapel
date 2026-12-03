@@ -19145,7 +19145,7 @@ what = """R-004: the owner specifies the device. New module crates/kapel/src/own
 id = "U-1690"
 item = "P-056"
 title = "kapel serve runs a session under the login of its connection"
-deps = ["U-1689"]
+deps = ["U-1974"]
 files = ["crates/kapel/src/localconfig.rs", "crates/kapel/src/host.rs", "crates/kapel/src/serve.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -22116,3 +22116,35 @@ files = ["crates/kapel/tests/session_code_calls.rs"]
 size = 70
 check = "cargo test -p kapel"
 what = """R-093 (check: the event journal shows calls to these tools). A test in crates/kapel with a stand-in claude whose turn has a tool_use of mcp__kapel__code_map: the served journal has a tool_call event with that name. If it does not, make it so."""
+
+# ---------- cut of U-1689 by the center: over the size limit. U-1689 dropped; its draft is on unit/U-1689.
+
+[[unit]]
+id = "U-1972"
+item = "P-056"
+title = "kapel: an owner session starts on an ssh device"
+deps = ["U-1688"]
+files = ["crates/kapel/src/ownersessionssh.rs", "crates/kapel/src/ownersession.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-004: the owner specifies the device. New module crates/kapel/src/ownersessionssh.rs following pagescreationssh.rs: for a device that is an ssh device of the local config, check the folder on the device (pagessshfolders) and launch a new owner session over ssh (launch_owner_ssh); the shared launch of ownersession.rs takes the optional far device. One test of a new session with the stand-in ssh: the command goes to the device and the record is journaled; a missing folder is refused and journals nothing. Continuation and the pages routing are the next units. Keep module and test within the size limit."""
+
+[[unit]]
+id = "U-1973"
+item = "P-056"
+title = "kapel: an owner session is continued on an ssh device"
+deps = ["U-1972"]
+files = ["crates/kapel/src/ownersessionssh.rs", "crates/kapel/src/ownersession.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-004: in ownersessionssh.rs add continue_owner_ssh (the closed session's harness session id as --resume, same parameters) and the tests of the continuation and of the Windows form of the command."""
+
+[[unit]]
+id = "U-1974"
+item = "P-056"
+title = "kapel serve routes an owner session to its device"
+deps = ["U-1973"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/ownersessionssh.rs"]
+size = 65
+check = "cargo test -p kapel"
+what = """R-004: pageslive.rs routes a new and a continued owner session by device: local through ownersession, an ssh device of the local config through ownersessionssh, any other device refused. The slow part must not run while the core is locked if pagescreationssh shows how; otherwise run it in place and say so in the module header. Test: the three routes."""
