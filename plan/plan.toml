@@ -18690,7 +18690,7 @@ what = """R-043: new module crates/kapel-wire/src/waveanswer.rs: apply(core, pro
 id = "U-1646"
 item = "P-055"
 title = "The center desk holds the wave review"
-deps = ["U-1645"]
+deps = ["U-1950"]
 files = ["crates/kapel/src/centerdesk.rs", "crates/kapel/src/centerlaunch.rs", "crates/kapel/tests/wave_review.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -21874,3 +21874,25 @@ files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/other.rs", "
 size = 100
 check = "cargo test -p kapel-tui"
 what = """R-136: in src/live/other.rs: the SystemsSource of Live (move the empty impl out of src/live.rs) from the system pages of the link with the actions it has, with tests of the mapping, the actions and a failed link. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+# ---------- cut of U-1645 by the center: over size (201 lines, limit 150). U-1645 dropped; its draft is on unit/U-1645.
+
+[[unit]]
+id = "U-1949"
+item = "P-055"
+title = "The answer of a wave review is parsed and checked"
+deps = ["U-1814", "U-1882", "U-1628"]
+files = ["crates/kapel-wire/src/waveanswer.rs", "crates/kapel-wire/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """R-043: new module waveanswer.rs with a pure parse of the `DECISION: wave` answer of wavereview: the header, a JSON object, exactly one outcome per open item, no other item named, a non-blank analysis for each stalled item (the stalled list is passed in). No journal writes yet. Tests: a good answer, a missing item, another item, a missing analysis. The draft of the dropped unit is on branch unit/U-1645 (`git show unit/U-1645:<path>`); take only this part."""
+
+[[unit]]
+id = "U-1950"
+item = "P-055"
+title = "A wave review answer is recorded"
+deps = ["U-1949"]
+files = ["crates/kapel-wire/src/waveanswer.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-043: in waveanswer.rs: apply(core, project, plan, session, review, text): uses the parse; a stalled item records stalled_analysis {item, wave, analysis}; each outcome goes through itemoutcome::record as center; withdraw also drops the item's units that are not done (withdraw::apply_withdraw as in centerwithdraw.rs; a running unit is left to its run's own end if it can not be dropped) and records the plan change with its reason. All in one batch with wave_reviewed {wave} caused by review.seq; any refusal records nothing and returns the reason. Tests, compact: the outcomes are recorded; a view item without the owner's word is refused with nothing recorded. Keep within the size limit. The draft of the dropped unit is on branch unit/U-1645 (`git show unit/U-1645:<path>`); take only this part."""
