@@ -8,6 +8,7 @@ pub mod connectionactions;
 pub mod create;
 pub mod deviceactions;
 pub mod jobs;
+pub mod journalpage;
 pub mod lifecycle;
 pub mod live;
 pub mod metrics;
