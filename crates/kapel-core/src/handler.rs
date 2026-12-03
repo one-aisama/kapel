@@ -545,7 +545,7 @@ mod tests {
             ErrorCode::Refused,
             "owner actions come only from the owner's interface",
         ));
-        assert_eq!((out, calls), (refused.repeat(3), 0));
+        assert_eq!((out, calls), (std::iter::repeat_n(refused, 3).flatten().collect(), 0));
         let recorded: Vec<_> = core
             .events_after(2)
             .iter()
