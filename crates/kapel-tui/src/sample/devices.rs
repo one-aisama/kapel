@@ -2,7 +2,7 @@
 
 use super::Sample;
 use crate::data::Refusal;
-use crate::data::devices::{DeviceInfo, DeviceSource};
+use crate::data::devices::{DeviceCheck, DeviceDraft, DeviceInfo, DeviceSource};
 use crate::data::processes::JobState;
 
 /// Name, system, slots, memory used and total in GB, processor percent, programs, projects.
@@ -49,6 +49,12 @@ const ROWS: [Row; 3] = [
         "crm-sync",
     ),
 ];
+
+/// The programs a check looks for, and whether the sample device has each.
+const CHECKED: [(&str, bool); 4] = [("claude", true), ("git", true), ("bwrap", true), ("socat", false)];
+
+/// The system every checked sample device runs.
+const CHECKED_OS: &str = "Linux";
 
 /// The parts of a comma separated list.
 fn list(text: &str) -> Vec<String> {
@@ -116,6 +122,45 @@ impl DeviceSource for Sample {
         }
         Ok(moved)
     }
+
+    /// The sample finds the same on every draft, with one program missing.
+    fn check_device(&self, _draft: &DeviceDraft) -> Result<DeviceCheck, Refusal> {
+        Ok(DeviceCheck {
+            os: CHECKED_OS.to_owned(),
+            memory: "32 GB".to_owned(),
+            processor: "8 cores".to_owned(),
+            programs: CHECKED.map(|(name, found)| (name.to_owned(), found)).into(),
+        })
+    }
+
+    /// An empty name or key path gets a default; a name already listed is refused.
+    fn connect_device(&mut self, draft: &DeviceDraft) -> Result<(), Refusal> {
+        let or = |text: &str, default: &str| match text.trim() {
+            "" => default.to_owned(),
+            text => text.to_owned(),
+        };
+        let name = or(&draft.name, "new-device");
+        if self.devices.devices.iter().any(|d| d.name == name) {
+            return Err(Refusal::Already);
+        }
+        let found = CHECKED.iter().filter(|(_, found)| *found);
+        self.devices.devices.push(DeviceInfo {
+            name,
+            os: CHECKED_OS.to_owned(),
+            address: draft.address.trim().to_owned(),
+            user: draft.user.trim().to_owned(),
+            key_path: or(&draft.key, "~/.ssh/id_ed25519"),
+            busy: 0,
+            slots: 2,
+            mem_used_gb: 0,
+            mem_total_gb: 32,
+            cpu_percent: 0,
+            programs: found.map(|(program, _)| (*program).to_owned()).collect(),
+            projects: Vec::new(),
+            withdrawn: false,
+        });
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -140,5 +185,22 @@ mod tests {
         assert_eq!(sample.withdraw_device("laptop-windows"), Ok(1));
         assert_eq!(sample.withdraw_device("laptop-windows"), Err(Refusal::Already));
         assert_eq!(sample.withdraw_device("unknown"), Err(Refusal::NotFound));
+    }
+
+    #[test]
+    fn connect_adds_a_device_with_the_found_programs() {
+        let mut sample = Sample::default();
+        let draft = DeviceDraft {
+            name: "build-box".to_owned(),
+            ..DeviceDraft::default()
+        };
+        let check = sample.check_device(&draft);
+        let missing = check.map(|c| c.programs.iter().filter(|(_, found)| !found).count());
+        assert_eq!(missing, Ok(1));
+        assert_eq!(sample.connect_device(&draft), Ok(()));
+        let devices = sample.devices();
+        let added = devices.last().map(|d| (d.name.as_str(), d.programs.join(", ")));
+        assert_eq!(added, Some(("build-box", "claude, git, bwrap".to_owned())));
+        assert_eq!(sample.connect_device(&draft), Err(Refusal::Already));
     }
 }
