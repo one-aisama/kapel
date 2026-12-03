@@ -3,7 +3,7 @@
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_journal::Recorded;
-use kapel_link::{Ask, Folders, Machine, NewProject};
+use kapel_link::{Ask, Document, Folders, Machine, NewProject};
 use kapel_plan::PlanFile;
 use kapel_sessions::SessionRecord;
 
@@ -79,6 +79,14 @@ pub trait Live: Send {
     /// The ids of the code rules of the project.
     fn rules(&mut self, _project: &str) -> Vec<String> {
         Vec::new()
+    }
+    /// The documents connected to the project.
+    fn documents(&mut self, _project: &str) -> Vec<Document> {
+        Vec::new()
+    }
+    /// The repository of the project.
+    fn repository(&mut self, _project: &str) -> Option<String> {
+        None
     }
     /// Stops the processes of the sessions an archive closed.
     fn close_sessions(&mut self, _numbers: &[String]) {}

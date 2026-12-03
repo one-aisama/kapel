@@ -7,6 +7,7 @@ pub mod connect;
 pub mod connectionactions;
 pub mod create;
 pub mod deviceactions;
+pub mod envpage;
 pub mod jobs;
 pub mod journalpage;
 pub mod lifecycle;
