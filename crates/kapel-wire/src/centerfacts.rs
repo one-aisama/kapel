@@ -2,6 +2,7 @@
 
 use crate::centeranswer::ANSWER_FORMAT;
 use crate::centercase::{Case, CaseKind};
+use crate::centerplan::with_cuts;
 use kapel_gate::reviewtask::ParentText;
 use kapel_journal::{Event, Recorded};
 use kapel_plan::PlanFile;
@@ -95,8 +96,10 @@ pub fn case_prompt(
             text += &format!("Plan item {}: {}\nOwner's view: {view}\n", item.id, item.title);
         }
     }
-    let empty = plan.items.iter().filter(|_| case.kind == CaseKind::Uncomposed);
-    for item in empty.filter(|i| i.id == case.unit) {
+    // A gap or script item is only in the journal, so the item is looked up in the view.
+    let view = (case.kind == CaseKind::Uncomposed).then(|| with_cuts(plan, events, project));
+    let items = view.iter().flat_map(|v| &v.items);
+    for item in items.filter(|i| i.id == case.unit) {
         text += &format!("Plan item {}: {}\n", item.id, item.title);
         text += &format!("Parent requirements: {}\n", item.parent.join(", "));
         text += &format!("Cut target: {}\n", plan.settings.cut_target_lines);
@@ -160,10 +163,22 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
             kind: CaseKind::Uncomposed,
             seq: 0,
         };
-        let text = case_prompt(&[], "mine", &plan, &case, &[], "/code");
-        let want = "Case: uncomposed\nPlan item P-2: empty\nParent requirements: R-1, R-2\nCut target: 77\n\
-            This item has no units: you must compose its units (DECISION: compose)";
-        assert!(text.contains(want), "{text}");
+        let dir = TestDir::new("centerfacts", "uncomposed")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let data = json!({"id": "G", "title": "gap", "parent": ["R-3"]});
+        core.record(draft_in("mine", "plan_item_added", Role::Center, None, data))?;
+        for (id, title, parents) in [("P-2", "empty", "R-1, R-2"), ("G", "gap", "R-3")] {
+            let case = Case {
+                unit: id.to_string(),
+                ..case.clone()
+            };
+            let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+            let want = format!(
+                "Case: uncomposed\nPlan item {id}: {title}\nParent requirements: {parents}\nCut target: 77\n\
+                This item has no units: you must compose its units (DECISION: compose)"
+            );
+            assert!(text.contains(&want), "{text}");
+        }
         Ok(())
     }
 
