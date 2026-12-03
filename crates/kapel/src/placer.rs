@@ -1,11 +1,11 @@
 //! The pick of the device of a new line: the desk offers, the harness picks (R-063, R-064, R-067, R-115).
 
-use kapel_device::DeviceCard;
 use kapel_device::fit::admits;
+use kapel_device::{DeviceCard, Os};
 use kapel_journal::Recorded;
 use kapel_metrics::kind;
 use kapel_runs::device::{DeviceView, Fit, fit};
-use kapel_runs::run::Requirements;
+use kapel_runs::run::{Os as RunOs, Requirements};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -40,7 +40,7 @@ impl Offer {
 pub struct Placer(Arc<Mutex<Offer>>);
 
 impl Placer {
-    fn offer(&self) -> MutexGuard<'_, Offer> {
+    pub(crate) fn offer(&self) -> MutexGuard<'_, Offer> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -68,6 +68,24 @@ impl Placer {
     pub fn can_take(&self, project: &str, needs: &Requirements) -> bool {
         self.offer().fitting(project, needs).next().is_some()
     }
+}
+
+/// R-067, R-068: whether the only device of a harness can never take such a run; its load is not asked.
+/// An unknown fact is passed as one that satisfies the needs.
+pub(crate) fn lacks(needs: &Requirements, name: &str, os: Os, programs: BTreeSet<String>, memory_mb: u64) -> bool {
+    let view = DeviceView {
+        name: name.to_owned(),
+        os: match os {
+            Os::Linux => RunOs::Linux,
+            Os::Windows => RunOs::Windows,
+            Os::Macos => RunOs::Macos,
+        },
+        programs,
+        total_memory_mb: memory_mb,
+        free_memory_mb: memory_mb,
+        free_cpu_percent: 100,
+    };
+    fit(needs, &view, 0) == Fit::Lacks
 }
 
 /// R-064, R-115: per unit of the project the devices that returned its runs and were not confirmed since.

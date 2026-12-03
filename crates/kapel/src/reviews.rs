@@ -5,6 +5,7 @@ use std::mem::take;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -26,6 +27,7 @@ use kapel_wire::systemgate::required_systems;
 
 use crate::gatecache::{self, GateInput};
 use crate::gaterun;
+use crate::gatetests;
 use crate::limiterwait::{SlotDesk, is_busy};
 use crate::othersystems::OtherSystems;
 use crate::remoteclone::RemoteRepo;
@@ -45,11 +47,16 @@ pub struct ReviewCtx<'a> {
 }
 
 /// Starts the gate of a unit's commit; gets the journal, as the core is borrowed during the call,
-/// and the flag that cancels the gate.
-pub type SpawnGate<'a> = dyn FnMut(&[Recorded], &str, &str, Arc<AtomicBool>) -> JoinHandle<GateRun> + 'a;
+/// the flag that cancels the gate, and where the gate sends the name of each step it starts.
+pub type SpawnGate<'a> =
+    dyn FnMut(&[Recorded], &str, &str, Arc<AtomicBool>, Sender<String>) -> JoinHandle<GateRun> + 'a;
 
-/// The commands of the steps the gate of a unit would run now.
-pub type GateCommands<'a> = dyn Fn(&[Recorded], &str) -> Vec<String> + 'a;
+/// A [`SpawnGate`] of a test whose gate tells no step names.
+#[cfg(test)]
+type SilentSpawnGate<'a> = dyn FnMut(&[Recorded], &str, &str, Arc<AtomicBool>) -> JoinHandle<GateRun> + 'a;
+
+/// The name and command of each step the gate of a unit would run now.
+pub type GateCommands<'a> = dyn Fn(&[Recorded], &str) -> Vec<(String, String)> + 'a;
 
 /// The gate steps of a unit on another required system, given the checks of the unit's system.
 pub type SystemSteps<'a> = dyn Fn(Os, &str, Vec<SystemCheck>) -> Vec<(Step, bool)> + 'a;
@@ -60,6 +67,8 @@ struct Pending {
     thread: Option<JoinHandle<GateRun>>,
     /// Set to stop the running gate.
     cancel: Arc<AtomicBool>,
+    /// The names of the steps the running gate has started and that are not journaled yet.
+    started: Option<Receiver<String>>,
     /// The open entry of the running gate in the run list.
     run: Option<RunId>,
     /// The wait for the limiter, kept from the first busy answer until an attempt that is not busy.
@@ -104,6 +113,7 @@ impl Reviews {
             base: base.to_owned(),
             thread: None,
             cancel: Arc::default(),
+            started: None,
             run: None,
             wait: None,
             gate: None,
@@ -159,8 +169,9 @@ impl Reviews {
     }
 
     #[cfg(test)]
-    pub(crate) fn advance(&mut self, core: &mut Core, ctx: &ReviewCtx, spawn: &mut SpawnGate<'_>) -> Vec<Signal> {
-        self.advance_reusing(core, ctx, &|_, _| Vec::new(), &|_, _, _| Vec::new(), spawn)
+    pub(crate) fn advance(&mut self, core: &mut Core, ctx: &ReviewCtx, spawn: &mut SilentSpawnGate<'_>) -> Vec<Signal> {
+        let mut spawn = |events: &[Recorded], unit: &str, commit: &str, cancel, _| spawn(events, unit, commit, cancel);
+        self.advance_reusing(core, ctx, &|_, _| Vec::new(), &|_, _, _| Vec::new(), &mut spawn)
     }
 
     /// Moves every pending review as far as the journal and its gate thread allow.
@@ -220,6 +231,12 @@ impl Pending {
         }
     }
 
+    fn journal_started(&self, core: &mut Core, ctx: &ReviewCtx, unit: &str) {
+        if let Some(names) = &self.started {
+            gatetests::started(core, ctx, unit, &self.commit, names);
+        }
+    }
+
     /// The Gated signal once gate and answer are both there; an error ends the review without one.
     fn step(
         &mut self,
@@ -239,21 +256,26 @@ impl Pending {
                 None => {
                     self.version = crate::wire_guard::package_version(ctx.project, unit, core.events_after(0));
                     let events = core.events_after(0);
-                    let commands = commands(events, unit);
+                    let (names, commands): (Vec<_>, Vec<_>) = commands(events, unit).into_iter().unzip();
                     self.input = GateInput::of(ctx.project, ctx.env_version, unit, events, commands);
                     let find = |input: &GateInput| input.find(events, ctx.project, &self.commit);
                     self.gate = self.input.as_ref().and_then(find);
                     if self.gate.is_none() {
-                        self.thread = Some(spawn(events, unit, &self.commit, self.cancel.clone()));
+                        let (sender, started) = channel();
+                        self.thread = Some(spawn(events, unit, &self.commit, self.cancel.clone(), sender));
+                        self.started = Some(started);
                         self.run = noted(gaterun::begin(core, ctx.project, unit));
+                        gatetests::planned(core, ctx, unit, &self.commit, &names);
                     }
                 }
                 Some(thread) if thread.is_finished() => {
                     let joined = thread.join();
+                    self.journal_started(core, ctx, unit);
                     let ended = joined.as_ref().ok().filter(|run| !is_busy(run));
                     let outcome = ended.map_or(RunOutcome::NoResult, |run| run.gate.outcome());
                     self.end_run(core, ctx.project, outcome);
                     let run = joined.map_err(|_| "the gate thread panicked")?;
+                    gatetests::finished(core, ctx, unit, &self.commit, &run.gate);
                     if is_busy(&run) {
                         self.slot_busy(core, ctx, unit);
                         return Ok(None);
@@ -277,7 +299,10 @@ impl Pending {
                     }
                     self.gate = Some(run.gate);
                 }
-                running => self.thread = running,
+                running => {
+                    self.thread = running;
+                    self.journal_started(core, ctx, unit);
+                }
             }
         }
         let (Some(gate), Some((reviewer, passed, reasons))) = (&self.gate, &self.answer) else {
@@ -386,7 +411,7 @@ fn failed(core: &mut Core, ctx: &ReviewCtx, unit: &str, reason: &str) -> Signal 
     Signal::NoHandIn { unit: unit.to_owned() }
 }
 
-fn program_event(ctx: &ReviewCtx, kind: &str, unit: &str, data: serde_json::Value) -> Event {
+pub(crate) fn program_event(ctx: &ReviewCtx, kind: &str, unit: &str, data: serde_json::Value) -> Event {
     Event {
         seq: 0,
         kind: kind.to_owned(),
@@ -417,7 +442,7 @@ fn noted<T>(written: Result<T, CoreError>) -> Option<T> {
 }
 
 /// A journal fault stays set in the core; the review goes on. False when the event is not recorded.
-fn record(core: &mut Core, event: Event) -> bool {
+pub(crate) fn record(core: &mut Core, event: Event) -> bool {
     let (kind, unit) = (event.kind.clone(), event.unit.clone());
     let written = core.record(event);
     if let Err(error) = &written {
@@ -1046,7 +1071,7 @@ mod tests {
             json!({"number": "2", "role": "reviewer"}),
         )?;
         let mut spawned = 0;
-        let mut spawn = |_: &[Recorded], _: &str, _: &str, _: Arc<AtomicBool>| {
+        let mut spawn = |_: &[Recorded], _: &str, _: &str, _: Arc<AtomicBool>, _| {
             spawned += 1;
             std::thread::spawn(green_run)
         };
@@ -1059,7 +1084,7 @@ mod tests {
                 signals = reviews.advance_reusing(
                     &mut temp.1,
                     &ctx,
-                    &|_, _| vec!["run test".into()],
+                    &|_, _| vec![("test".into(), "run test".into())],
                     &|_, _, _| Vec::new(),
                     &mut spawn,
                 );

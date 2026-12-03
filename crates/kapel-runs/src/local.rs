@@ -7,6 +7,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::Duration;
 
@@ -142,6 +143,20 @@ pub fn run_gate_cancellable(
     sandbox: &Sandbox,
     cancel: Option<&AtomicBool>,
 ) -> GateRun {
+    run_gate_telling(folder, steps, limiter, sandbox, cancel, None)
+}
+
+/// [`run_gate_cancellable`] that sends the name of each step to `started` just before the step
+/// starts (R-104). A step with no time limit, or one after a cancel, is not told. A receiver
+/// that is gone changes nothing.
+pub fn run_gate_telling(
+    folder: &Path,
+    steps: &[Step],
+    limiter: &Limiter,
+    sandbox: &Sandbox,
+    cancel: Option<&AtomicBool>,
+    started: Option<&Sender<String>>,
+) -> GateRun {
     let mut run = GateRun {
         gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
         prepare_output: None,
@@ -166,6 +181,9 @@ pub fn run_gate_cancellable(
     }
     for (step, result) in steps.iter().zip(&mut run.gate.steps) {
         let (crashed, busy) = (&mut run.crashed, &mut run.limiter_busy);
+        if let Some(started) = started.filter(|_| step.timeout_secs != 0 && !is_set(cancel)) {
+            drop(started.send(step.name.clone()));
+        }
         result.exit = exit_of(folder, step, limiter, sandbox, cancel, crashed, busy);
         if result.exit != Some(0) {
             break;
@@ -536,6 +554,18 @@ mod tests {
         let got = exits(&folder, &steps, &Limiter::default());
         assert_eq!(got, [Some(3), None]);
         assert!(!folder.0.join("late").exists());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn step_names_arrive_in_order_and_stop_after_a_red_step() -> std::io::Result<()> {
+        let folder = Folder::new("told")?;
+        let steps = ["true", "exit 3", "touch late"].map(|run| step(run, false));
+        let (started, names) = std::sync::mpsc::channel();
+        let (limiter, sandbox) = (Limiter::default(), Sandbox::default());
+        run_gate_telling(&folder.0, &steps, &limiter, &sandbox, None, Some(&started));
+        assert_eq!(names.try_iter().collect::<Vec<_>>(), ["true", "exit 3"]);
         Ok(())
     }
 

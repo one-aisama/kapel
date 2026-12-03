@@ -2,6 +2,7 @@
 
 use crate::buildloop::SubcenterAsk;
 use crate::pick::statuses;
+use crate::subcenterreport::reported;
 use crate::subcenterstart::live_scopes;
 use kapel_core::core::Core;
 use kapel_metrics::settings::Settings;
@@ -17,7 +18,7 @@ pub fn live_subcenters(core: &Core, project: &str) -> Vec<String> {
 }
 
 /// The next scope to deploy: the first item of the current wave, in plan order, that has an unfinished unit and no live
-/// sub-center; `None` also at `max_subcenters` live ones or at the usage threshold (R-016, R-039).
+/// sub-center without a report; `None` also at `max_subcenters` live ones or at the usage threshold (R-016, R-039).
 pub fn next_scope(
     core: &Core,
     project: &str,
@@ -26,7 +27,10 @@ pub fn next_scope(
     reading: UsageReading,
 ) -> Option<SubcenterAsk> {
     let number = |name: &str| settings.get(name).and_then(|value| u32::try_from(value).ok());
-    let live = live_scopes(core, project);
+    let mut live = live_scopes(core, project);
+    // A sub-center with a report has ended: it holds neither a place nor its items.
+    let reported = reported(core.events_after(0), project);
+    live.retain(|scope| !reported.contains(&scope.owner.as_str()));
     let full = live.len() >= number("max_subcenters")? as usize;
     if full || decide(reading, number("usage_stop_percent")?) == UsageDecision::Stop {
         return None;

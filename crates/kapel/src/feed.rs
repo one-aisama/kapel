@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use kapel_claude::Incoming;
 use kapel_core::core::Core;
@@ -26,7 +27,7 @@ use crate::centerdesk::CenterDesk;
 use crate::devbeat::Alive;
 use crate::drive::Feed;
 use crate::fullrunner::FullRunner;
-use crate::gatejob::{gate_steps, spawn_gate, with_system_checks};
+use crate::gatejob::{gate_steps, spawn_gate_telling, with_system_checks};
 use crate::host::{Host, HostEvent, Seen, Tag};
 use crate::localos::local_os;
 use crate::lostfeed;
@@ -276,6 +277,8 @@ impl LocalFeed {
             unit: unit.clone(),
             change,
             code_map: parts.project.code_map.as_ref().map(PathBuf::from),
+            base: None,
+            prepared: Default::default(),
         };
         let waited = Arc::new(AtomicBool::new(false));
         self.merge_waited = Some(Arc::clone(&waited));
@@ -300,6 +303,12 @@ impl Feed for LocalFeed {
     fn reading(&mut self, core: &mut Core) -> Option<UsageReading> {
         let reading = usage_reading(core, &self.parts.project.name, self.parts.assumed).ok();
         self.resume.reading(reading.as_ref());
+        if let Some(UsageReading { percent }) = reading {
+            let now_secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            if let Err(e) = kapel_wire::usagenotice::sync(core, &self.parts.project.name, now_secs, percent) {
+                eprintln!("kapel serve: the usage notification is not recorded: {e}");
+            }
+        }
         self.reading = reading;
         reading
     }
@@ -360,6 +369,7 @@ impl Feed for LocalFeed {
                     }
                 }
                 Seen::Denied(reason) => crate::guardseen::denied(core, &tag, &self.parts.project.name, &reason),
+                Seen::Note(note) => crate::sessionnotes::journal(core, &tag, &self.parts.project.name, note),
                 // An archive that stopped a session of no unit has recorded its end (R-134).
                 Seen::Closed(why) if tag.unit.is_empty() => {
                     if !self.stopped.contains(&tag.record.number) && !self.finished.contains(&tag.record.number) {
@@ -382,8 +392,10 @@ impl Feed for LocalFeed {
             }
         }
         let (parts, ctx) = (&self.parts, context(&self.parts));
-        let commands =
-            |events: &[Recorded], unit: &str| steps(parts, unit, events).into_iter().map(|s| s.run).collect();
+        let commands = |events: &[Recorded], unit: &str| {
+            let steps = steps(parts, unit, events).into_iter();
+            steps.map(|s| (s.name, s.run)).collect()
+        };
         let elsewhere =
             |system, unit: &str, checks| steps_for(system, &parts.project, check_of(parts, unit), Ok(checks));
         signals.extend(self.reviews.advance_reusing(
@@ -391,12 +403,13 @@ impl Feed for LocalFeed {
             &ctx,
             &commands,
             &elsewhere,
-            &mut |events, unit, commit, cancel| {
+            &mut |events, unit, commit, cancel, started| {
                 let (repo, units) = (parts.repo.clone(), parts.units.clone());
                 let (steps, limiter) = (steps(parts, unit, events), parts.limiter.clone());
                 let (unit, commit) = (unit.to_owned(), commit.to_owned());
                 let project = parts.project.name.clone();
-                spawn_gate(repo, units, unit, commit, steps, limiter, project, cancel)
+                let started = Some(started);
+                spawn_gate_telling(repo, units, unit, commit, steps, limiter, project, cancel, started)
             },
         ));
         signals.extend(self.merges(core));
@@ -409,6 +422,11 @@ impl Feed for LocalFeed {
             desk.advance(core, reading);
         }
         if let Some(reading) = self.reading {
+            let (parts, finished) = (&self.parts, &mut self.finished);
+            let (name, host) = (&parts.project.name, &parts.host);
+            if let Err(e) = crate::subdesk::stop_ended(core, name, &parts.plan, host, reading, finished) {
+                eprintln!("kapel: the ended sub-centers are not stopped: {e}");
+            }
             signals.extend(crate::subdesk::next_start(
                 core,
                 &self.parts.project,
