@@ -310,7 +310,7 @@
 | `crates/kapel-tui/src/pages/card/state.rs` | The State tab of the project card: sessions by state, token use by model and the project block (R-127). |
 | `crates/kapel-tui/src/pages/card/structure.rs` | The Structure tab of the project card: the tree of parts and works, then the journal of finished works (R-127). |
 | `crates/kapel-tui/src/pages/connect.rs` | Connect page: the page dispatches by tab to devices and harnesses (R-120). |
-| `crates/kapel-tui/src/pages/connect/devices.rs` | Stub of the devices tab of the connect page; its content comes in a later unit. |
+| `crates/kapel-tui/src/pages/connect/devices.rs` | The Devices tab of the connect page: the devices and the row to connect one (R-120, R-122). |
 | `crates/kapel-tui/src/pages/connect/harnesses.rs` | Stub of the harnesses tab of the connect page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/device.rs` | Stub of the device page; its content comes in a later unit. |
 | `crates/kapel-tui/src/pages/device_new.rs` | The state of the new device form. |
