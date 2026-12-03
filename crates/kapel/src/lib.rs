@@ -29,6 +29,7 @@ pub mod fullrunner;
 pub mod gatecache;
 pub mod gatejob;
 pub mod gaterun;
+mod gatetests;
 mod guardseen;
 pub mod harness;
 pub mod host;

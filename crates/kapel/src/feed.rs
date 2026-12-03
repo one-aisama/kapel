@@ -382,8 +382,10 @@ impl Feed for LocalFeed {
             }
         }
         let (parts, ctx) = (&self.parts, context(&self.parts));
-        let commands =
-            |events: &[Recorded], unit: &str| steps(parts, unit, events).into_iter().map(|s| s.run).collect();
+        let commands = |events: &[Recorded], unit: &str| {
+            let steps = steps(parts, unit, events).into_iter();
+            steps.map(|s| (s.name, s.run)).collect()
+        };
         let elsewhere =
             |system, unit: &str, checks| steps_for(system, &parts.project, check_of(parts, unit), Ok(checks));
         signals.extend(self.reviews.advance_reusing(
