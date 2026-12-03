@@ -16714,7 +16714,7 @@ what = """R-120: new src/live/devices.rs: ProcessSource of Live from Query::Proc
 id = "U-1458"
 item = "P-038"
 title = "TUI live connections and systems"
-deps = ["U-1457", "U-1412", "U-1418"]
+deps = ["U-1932", "U-1412", "U-1418"]
 files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/other.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -20954,7 +20954,7 @@ what = """R-125: DeviceSource gains reconnect_device (the default refuses as una
 id = "U-1861"
 item = "P-038"
 title = "TUI live reconnect of a device"
-deps = ["U-1860", "U-1457"]
+deps = ["U-1860", "U-1932"]
 files = ["crates/kapel-tui/src/live/devices.rs"]
 size = 40
 check = "cargo test -p kapel-tui"
@@ -21670,3 +21670,35 @@ files = ["crates/kapel-pages/src/withdrawunit.rs"]
 size = 60
 check = "cargo test -p kapel-pages"
 what = """R-047. After the owner's withdrawal call live.close_sessions with the numbers of the sessions of this unit that are still open (session registry, kapel_sessions::Registry, and the session_created events of this project and unit). Test: the open session of the withdrawn unit is closed, the session of another unit is not, a refused action closes nothing. Draft: the dropped unit's code is on branch unit/U-1656 (`git show unit/U-1656:crates/kapel-pages/src/withdrawunit.rs`); take only this part."""
+
+# ---------- cut of U-1457 by the center: over the size limit (about 191 lines, limit 150). U-1457 dropped; its draft is on unit/U-1457.
+
+[[unit]]
+id = "U-1930"
+item = "P-038"
+title = "TUI live machines of the processes page"
+deps = ["U-1868", "U-1403"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/devices.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """R-120: new src/live/devices.rs with the ProcessSource of Live (move the empty impl out of src/live.rs): only the machines from Query::Processes; one test of the mapping and of a failed query with a stand-in Link. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+[[unit]]
+id = "U-1931"
+item = "P-038"
+title = "TUI live jobs and their journal"
+deps = ["U-1930"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/devices.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-120: in src/live/devices.rs: the jobs of ProcessSource: running and waiting jobs and the journal of finished ones from Query::Processes, with one compact test and the failed query. Keep the added lines under 140. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+[[unit]]
+id = "U-1932"
+item = "P-038"
+title = "TUI live devices"
+deps = ["U-1931"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/devices.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """R-120: in src/live/devices.rs: the DeviceSource of Live (move the empty impl out of src/live.rs): devices from Query::Devices and withdraw_device sending Action::WithdrawDevice; tests of both and of a failed link. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
