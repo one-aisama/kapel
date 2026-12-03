@@ -1,0 +1,9 @@
+//! Crate kapel-winsandbox: the one place of the workspace that calls Win32; a stub on other systems (R-077, R-133).
+
+#[cfg(windows)]
+pub mod sid;
+
+/// Whether this system has the Windows sandbox; `false` means 'no sandbox'.
+pub fn supported() -> bool {
+    cfg!(windows)
+}
