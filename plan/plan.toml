@@ -21100,3 +21100,15 @@ files = ["crates/kapel/tests/page_slow_actions.rs", "crates/kapel/tests/page_slo
 size = 30
 check = "cargo test -p kapel --test page_slow_actions --test page_slow"
 what = """R-055, flaky test: another_page_is_answered_while_a_slow_ssh_action_waits (crates/kapel/tests/page_slow_actions.rs) failed at the assert that the second slow action ended Ok. Suspected cause, to confirm: the client of the slow action has a 20 s timeout and the other client 5 s, too short on a loaded machine; the waits for the socket and for the stand-in are 10 s. Fix in page_slow_actions.rs and crates/kapel/tests/page_slow.rs: generous upper limits (120 s) for client timeouts and for loops that end on the event. A check that an answer comes while the slow action is still pending must keep its meaning: pending is asserted by the release file, not by time. PROOF: first try to reproduce on the unchanged code and note the failure text (the panic message and the printed journal; the stored gate record cuts them off). After the fix run the changed test file at least 20 times in a row, all green, every run through the run limiter on a loaded machine, one run at a time, in batches short enough for the command time limit. Never weaken or delete a check, never mark a test ignored, no retry that accepts a failure. In the summary name the cause you confirmed (or say that you could not reproduce it) and the counts."""
+
+# ---------- units added by a sub-center for item P-017: Windows main red: the test helper alive does not compile on Windows
+
+[[unit]]
+id = "U-1875"
+item = "P-017"
+title = "kapel-claude tests: the Windows alive helper compiles again"
+deps = []
+files = ["crates/kapel-claude/tests/common/mod.rs"]
+size = 10
+check = "cargo test -p kapel-claude"
+what = """R-133. Main does not compile on Windows: in crates/kapel-claude/tests/common/mod.rs the Windows version of alive (brought by U-1827) uses System::new() as a System, but in the locked sysinfo version it returns Result<System, sysinfo::Error>. Fix only that function. When the system cannot be created the helper must fail loudly, never answer true or false (either answer would let some assertion pass without a check): use expect with a short message and a function-level allow of clippy::expect_used with a reason (this helper is not itself a test function, so the test allowance of clippy.toml may not cover it). The version for other systems stays unchanged; no test removed or weakened; no new dependency. Linux never compiles this function, so prove it before the gate: temporarily change its cfg and the cfg of the sysinfo dev-dependency so that this Linux machine compiles the Windows body, run clippy for the tests of kapel-claude with warnings denied, then revert those temporary changes completely (Cargo.toml and Cargo.lock end unchanged). Also read crates/kapel-claude/tests/process.rs for anything else that cannot compile on Windows."""
