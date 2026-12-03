@@ -21,6 +21,7 @@ pub mod envcheck;
 pub mod feed;
 pub mod fleet;
 pub mod fleetharness;
+pub mod fleetpackages;
 pub mod fullrunjob;
 pub mod fullrunner;
 pub mod gatejob;
