@@ -3,10 +3,11 @@
 use crate::buildloop::{StepOutcome, SubcenterAsk};
 use crate::linestart::{Executor, Rejected};
 use crate::session::{record_created, registry_of};
+use crate::subcenterhandoff::record_missing_center;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::Recorded;
 use kapel_model::Role;
-use kapel_sessions::{Scope, SessionState};
+use kapel_sessions::{Scope, SessionState, created_event};
 use serde_json::{Value, json};
 
 const SCOPE_KIND: &str = "subcenter_scope";
@@ -31,8 +32,13 @@ pub(crate) fn start_subcenter_step(
                 "line_cap": ask.line_cap, "worktree_roots": roots,
             });
             let event = crate::base::draft_in(project, SCOPE_KIND, Role::Program, None, data);
+            let mut relies = created_event(&record, project);
+            relies.kind = "session_started".into();
+            relies.data = json!({"session": record.number, "items": scope.items});
             core.batch(|core| {
+                record_missing_center(core, project, &record)?;
                 record_created(core, &record, project)?;
+                core.record(relies.into_event(0))?;
                 core.record(event)?;
                 Ok::<_, CoreError>(())
             })?;
@@ -85,10 +91,12 @@ mod tests {
     use crate::session::record_incoming;
     use crate::sessionexec::SessionExecutor;
     use crate::sessionexec::tests::StandIn;
+    use crate::subcenterhandoff::center_number;
     use crate::testdir::TestDir;
     use kapel_env::coderules::CodeRules;
     use kapel_metrics::settings::Settings;
     use kapel_plan::{UsageReading, parse_plan};
+    use kapel_sessions::SessionRecord;
 
     #[test]
     fn a_subcenter_is_recorded_with_its_scope_which_refuses_another_until_its_session_ends()
@@ -147,7 +155,23 @@ mod tests {
         let (outcomes, kinds) = start(&mut core, "S-1")?;
         let started = StepOutcome::SubcenterStarted { session: "S-1".into() };
         assert_eq!(outcomes, [started]);
-        assert_eq!(kinds, ["session_created", "subcenter_scope"]);
+        let all = [
+            "session_created",
+            "session_created",
+            "session_started",
+            "subcenter_scope",
+        ];
+        assert_eq!(kinds, all);
+        assert_eq!(registry_of(&core).started_by("S-1"), Some("main-p"));
+        let standing = core.events_after(0).iter().rev().nth(3).ok_or("no center")?;
+        assert_eq!(standing.event().who.role, Role::Program);
+        let relies = core
+            .events_after(0)
+            .iter()
+            .rev()
+            .nth(1)
+            .and_then(|r| r.event().data.clone());
+        assert_eq!(relies, Some(json!({"session": "S-1", "items": ["P-001"]})));
         let data = core.events_after(0).last().and_then(|r| r.event().data.clone());
         let expected = json!({
             "owner": "S-1", "items": ["P-001"], "areas": [],
@@ -161,19 +185,30 @@ mod tests {
         assert_eq!(kinds, ["session_start_rejected"]);
 
         let first = registry_of(&core).get("S-1").ok_or("no session S-1")?.record.clone();
+        // A later center without a starter becomes the main one until it ends; its number is then taken.
+        let later = SessionRecord {
+            number: "main-q".into(),
+            started_by: None,
+            ..first.clone()
+        };
+        record_created(&mut core, &later, "p")?;
+        assert_eq!(center_number(core.events_after(0), "p"), "main-q");
         for line in [
             r#"{"type": "system", "subtype": "init", "model": "m1"}"#,
             r#"{"type": "result", "subtype": "success", "is_error": false}"#,
         ] {
             let incoming = kapel_claude::parse_line(line).map_err(|e| format!("{e:?}"))?;
             record_incoming(&mut core, &first, "p", &incoming)?;
+            record_incoming(&mut core, &later, "p", &incoming)?;
         }
+        assert_eq!(center_number(core.events_after(0), "p"), "main-p");
+        assert_eq!(center_number(core.events_after(0), "q"), "main-q-2");
         let state = registry_of(&core).get("S-1").and_then(|entry| entry.state);
         assert_eq!(state, Some(SessionState::Finished));
         let (outcomes, kinds) = start(&mut core, "S-3")?;
         let started = StepOutcome::SubcenterStarted { session: "S-3".into() };
         assert_eq!(outcomes, [started]);
-        assert_eq!(kinds, ["session_created", "subcenter_scope"]);
+        assert_eq!(kinds, ["session_created", "session_started", "subcenter_scope"]);
         Ok(())
     }
 }
