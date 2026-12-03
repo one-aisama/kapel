@@ -419,6 +419,11 @@ impl Feed for LocalFeed {
             desk.advance(core, reading);
         }
         if let Some(reading) = self.reading {
+            let (parts, finished) = (&self.parts, &mut self.finished);
+            let (name, host) = (&parts.project.name, &parts.host);
+            if let Err(e) = crate::subdesk::stop_ended(core, name, &parts.plan, host, reading, finished) {
+                eprintln!("kapel: the ended sub-centers are not stopped: {e}");
+            }
             signals.extend(crate::subdesk::next_start(
                 core,
                 &self.parts.project,

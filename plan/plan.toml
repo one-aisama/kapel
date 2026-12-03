@@ -17864,7 +17864,7 @@ what = """Requirements R-050, R-052. New module fastdesk.rs holding the pending 
 id = "U-1567"
 item = "P-051"
 title = "R-050/R-052/R-053: fast checks proven through kapel serve"
-deps = ["U-1566"]
+deps = ["U-1878"]
 files = ["crates/kapel/tests/fast_checks.rs"]
 size = 95
 check = "cargo test -p kapel"
@@ -21100,3 +21100,47 @@ files = ["crates/kapel/tests/page_slow_actions.rs", "crates/kapel/tests/page_slo
 size = 30
 check = "cargo test -p kapel --test page_slow_actions --test page_slow"
 what = """R-055, flaky test: another_page_is_answered_while_a_slow_ssh_action_waits (crates/kapel/tests/page_slow_actions.rs) failed at the assert that the second slow action ended Ok. Suspected cause, to confirm: the client of the slow action has a 20 s timeout and the other client 5 s, too short on a loaded machine; the waits for the socket and for the stand-in are 10 s. Fix in page_slow_actions.rs and crates/kapel/tests/page_slow.rs: generous upper limits (120 s) for client timeouts and for loops that end on the event. A check that an answer comes while the slow action is still pending must keep its meaning: pending is asserted by the release file, not by time. PROOF: first try to reproduce on the unchanged code and note the failure text (the panic message and the printed journal; the stored gate record cuts them off). After the fix run the changed test file at least 20 times in a row, all green, every run through the run limiter on a loaded machine, one run at a time, in batches short enough for the command time limit. Never weaken or delete a check, never mark a test ignored, no retry that accepts a failure. In the summary name the cause you confirmed (or say that you could not reproduce it) and the counts."""
+
+# ---------- units added by a sub-center for item P-017: Windows main red: the test helper alive does not compile on Windows
+
+[[unit]]
+id = "U-1875"
+item = "P-017"
+title = "kapel-claude tests: the Windows alive helper compiles again"
+deps = []
+files = ["crates/kapel-claude/tests/common/mod.rs"]
+size = 10
+check = "cargo test -p kapel-claude"
+what = """R-133. Main does not compile on Windows: in crates/kapel-claude/tests/common/mod.rs the Windows version of alive (brought by U-1827) uses System::new() as a System, but in the locked sysinfo version it returns Result<System, sysinfo::Error>. Fix only that function. When the system cannot be created the helper must fail loudly, never answer true or false (either answer would let some assertion pass without a check): use expect with a short message and a function-level allow of clippy::expect_used with a reason (this helper is not itself a test function, so the test allowance of clippy.toml may not cover it). The version for other systems stays unchanged; no test removed or weakened; no new dependency. Linux never compiles this function, so prove it before the gate: temporarily change its cfg and the cfg of the sysinfo dev-dependency so that this Linux machine compiles the Windows body, run clippy for the tests of kapel-claude with warnings denied, then revert those temporary changes completely (Cargo.toml and Cargo.lock end unchanged). Also read crates/kapel-claude/tests/process.rs for anything else that cannot compile on Windows."""
+
+# ---------- cut of U-1566 by the center: over size (about 221 added lines, limit 150). U-1566 dropped; its draft is on unit/U-1566.
+
+[[unit]]
+id = "U-1876"
+item = "P-051"
+title = "R-050/R-052: the record of ended fast checks and what follows them"
+deps = ["U-1788"]
+files = ["crates/kapel/src/fastverdict.rs", "crates/kapel/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """Requirements R-050, R-052. New public module fastverdict.rs (public items, so nothing is dead code before the hook): the events of ended fast checks ('after_edit_check' with step and exit code for each after-edit step that ran; 'fast_checks' with commit, steps with exits and outcome), the message that returns a red step and its output to the executor, and the decision: green or no result = hand in; the first red of a session = send back; the second red = hand in anyway, so the gate and the counter judge it. Tests on a real journal and plain values. Draft: the dropped unit's code is on branch unit/U-1566 (`git show unit/U-1566:crates/kapel/src/fastdesk.rs`); take only this part."""
+
+[[unit]]
+id = "U-1877"
+item = "P-051"
+title = "R-050: the desk of pending fast checks by session"
+deps = ["U-1876"]
+files = ["crates/kapel/src/fastdesk.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Requirement R-050. New public module fastdesk.rs using fastverdict: FastDesk with start (false when the project declares no [fast]), forget, and advance (drops jobs of finished or stopped sessions; for each ended job records it, then sends the red back to its session or hands the commit in through reviews.handed_in and the HandedIn signal, closing the session). In feed.rs only factor out check_timeout from steps() and make check_of and write visible to the crate. Tests: green hands in; the first red goes back and the second hands in. Draft: the dropped unit's code is on branch unit/U-1566 (`git show unit/U-1566:crates/kapel/src/fastdesk.rs`); take only this part."""
+
+[[unit]]
+id = "U-1878"
+item = "P-051"
+title = "R-050/R-052: kapel serve runs the fast checks at hand-in, before the review"
+deps = ["U-1877"]
+files = ["crates/kapel/src/feed.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """Requirements R-050, R-052. Hook FastDesk into LocalFeed in feed.rs: a field; in turn_ended of an executor forget the session's old job first, and when fast.start accepts the read commit, return and keep the session open; call advance in signals() before reviews.advance. Without [fast] nothing changes. Keep the edit small. Draft: the dropped unit's code is on branch unit/U-1566 (`git diff main...unit/U-1566 -- crates/kapel/src/feed.rs`); take only this part."""
