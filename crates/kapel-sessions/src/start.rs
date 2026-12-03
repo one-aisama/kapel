@@ -151,7 +151,9 @@ pub fn start_executor(
 const HAND_IN: &str = "## Hand-in\n\n\
 Work in the current folder. When the check of the unit passes, commit all the work on the current branch; \
 do not create or switch branches. Leave the working tree clean, then end the turn. \
-The program reads the commit itself, so you do not need to report a hash.";
+The program reads the commit itself, so you do not need to report a hash. \
+If the owner's view needed for the unit is unclear or not described, do not guess; \
+end the turn with a final text whose first line is UNCLEAR: followed by the question.";
 
 /// The starting prompt of an executor: its unit, how to hand in, then the code rules of the project, if any.
 fn prompt(unit: &Unit, rules: &CodeRules) -> String {
@@ -237,7 +239,9 @@ unit = [
     const TASK: &str = "Unit U-001: One\ndo one\nFiles: a.rs, b.rs\nCheck: run it\n\n## Hand-in\n\n\
 Work in the current folder. When the check of the unit passes, commit all the work on the current branch; \
 do not create or switch branches. Leave the working tree clean, then end the turn. \
-The program reads the commit itself, so you do not need to report a hash.";
+The program reads the commit itself, so you do not need to report a hash. \
+If the owner's view needed for the unit is unclear or not described, do not guess; \
+end the turn with a final text whose first line is UNCLEAR: followed by the question.";
 
     fn rules(ids: &[&str]) -> CodeRules {
         let rule = |id: &&str| CodeRule {
