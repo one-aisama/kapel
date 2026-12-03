@@ -111,6 +111,7 @@ pub mod unpinreplay;
 pub mod usageaction;
 pub mod usageguard;
 pub mod usagemeter;
+pub mod usagenotice;
 pub mod versionanswer;
 pub mod versions;
 pub mod violation;
