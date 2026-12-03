@@ -269,7 +269,8 @@ impl LocalFeed {
         let waited = Arc::new(AtomicBool::new(false));
         self.merge_waited = Some(Arc::clone(&waited));
         let steps = steps(parts, &unit, core.events_after(0));
-        let thread = spawn_merge_flagged(ask, steps, parts.limiter.clone(), waited);
+        let version = crate::wire_guard::package_version(&parts.project.name, &unit, core.events_after(0));
+        let thread = spawn_merge_flagged(ask, steps, parts.limiter.clone(), version, waited);
         self.merge = Some((unit, thread));
         Vec::new()
     }

@@ -14,7 +14,7 @@ use kapel_journal::{Event, Recorded, Who};
 use kapel_merge::queue::{Check, Entry, Queue};
 use kapel_metrics::settings::Settings;
 use kapel_model::{Role, RunOutcome};
-use kapel_runs::local::{GateRun, Limiter, Step, run_gate_report};
+use kapel_runs::local::{Crashed, GateRun, Limiter, Step, run_gate_report};
 use kapel_runs::sandbox::{BuildDir, Sandbox};
 use kapel_runs::store::ProjectStore;
 use kapel_wire::buildloop::Signal;
@@ -51,6 +51,10 @@ pub enum Checked {
         steps: Vec<String>,
         /// The end of the output of a failed prepare of the gate.
         prepare_output: Option<String>,
+        /// The crashed steps of the gate (R-117).
+        crashed: Vec<Crashed>,
+        /// The package version of the unit's system when the merge started.
+        version: Option<u32>,
     },
 }
 
@@ -74,31 +78,34 @@ pub enum Settled {
 /// Merges and runs `steps` on the merged tree in a new thread. The queue, the journal and the
 /// main branch are left to the caller: the core cannot be sent into a thread.
 pub fn spawn_merge(ask: MergeAsk, steps: Vec<Step>, limiter: Limiter) -> JoinHandle<Ran> {
-    spawn_merge_flagged(ask, steps, limiter, Arc::default())
+    spawn_merge_flagged(ask, steps, limiter, None, Arc::default())
 }
 
-/// [`spawn_merge`], where the thread sets `waited` when the limiter is busy (R-072).
+/// [`spawn_merge`] with the package `version` of the unit's system as it is now, where the thread
+/// sets `waited` when the limiter is busy (R-072).
 pub(crate) fn spawn_merge_flagged(
     ask: MergeAsk,
     steps: Vec<Step>,
     limiter: Limiter,
+    version: Option<u32>,
     waited: Arc<AtomicBool>,
 ) -> JoinHandle<Ran> {
     std::thread::spawn(move || {
-        let result = check_flagged(&ask, &steps, &limiter, &waited).map_err(|error| error.to_string());
+        let result = check_flagged(&ask, &steps, &limiter, version, &waited).map_err(|error| error.to_string());
         Ran { ask, result }
     })
 }
 
 /// Prepares and checks the merge, and removes the merge folder if this run made it.
 pub(crate) fn check(ask: &MergeAsk, steps: &[Step], limiter: &Limiter) -> Result<Checked, MergeRunError> {
-    check_flagged(ask, steps, limiter, &AtomicBool::new(false))
+    check_flagged(ask, steps, limiter, None, &AtomicBool::new(false))
 }
 
 fn check_flagged(
     ask: &MergeAsk,
     steps: &[Step],
     limiter: &Limiter,
+    version: Option<u32>,
     waited: &AtomicBool,
 ) -> Result<Checked, MergeRunError> {
     let prepared = prepare_merge(&ask.repo, &ask.folder, &ask.main_branch, &ask.unit);
@@ -124,7 +131,10 @@ fn check_flagged(
                     },
                 };
                 let GateRun {
-                    gate, prepare_output, ..
+                    gate,
+                    prepare_output,
+                    crashed,
+                    ..
                 } = run;
                 Ok(Checked::Merged {
                     old,
@@ -133,6 +143,8 @@ fn check_flagged(
                     gate,
                     steps: steps.iter().map(|step| step.run.clone()).collect(),
                     prepare_output,
+                    crashed,
+                    version,
                 })
             }
         }),
@@ -185,6 +197,9 @@ fn settled(core: &mut Core, ran: Ran) -> Result<Settled, String> {
         if let Err(error) = record(core, &ask, "prepare_failed", data) {
             eprintln!("kapel: an event is not recorded: {error}");
         }
+    }
+    if let Checked::Merged { crashed, version, .. } = &checked {
+        crate::wire_guard::record_crashes(core, &ask.project, &ask.unit, *version, crashed);
     }
     let branch = format!("refs/heads/unit/{}", ask.unit);
     if rev_parse(&ask.repo, &branch)? != ask.change {
@@ -360,6 +375,11 @@ pub(crate) mod tests {
 
         /// Merges `U-1` in the folder `merge` with one step that needs both sides of the merge.
         pub(crate) fn merge(&self, timeout_secs: u64) -> Result<Ran, Box<dyn Error>> {
+            self.merge_running("test -f unit.rs && test -f shared", timeout_secs)
+        }
+
+        /// [`Temp::merge`] with the step `run`.
+        fn merge_running(&self, run: &str, timeout_secs: u64) -> Result<Ran, Box<dyn Error>> {
             let ask = MergeAsk {
                 project: "demo".to_owned(),
                 repo: self.0.join("repo"),
@@ -372,7 +392,7 @@ pub(crate) mod tests {
             };
             let step = Step {
                 name: "both".to_owned(),
-                run: "test -f unit.rs && test -f shared".to_owned(),
+                run: run.to_owned(),
                 heavy: false,
                 timeout_secs,
             };
@@ -572,6 +592,17 @@ pub(crate) mod tests {
         assert_eq!(event.unit.as_deref(), Some("U-1"));
         let data = serde_json::json!({"output": "no network", "gate": "merge"});
         assert_eq!(event.data, Some(data));
+        Ok(())
+    }
+
+    #[test]
+    fn a_merge_gate_step_killed_by_sigkill_is_recorded_as_a_crashed_guard() -> Outcome {
+        let temp = Temp::forked("settle-crash", "unit.rs")?;
+        let ran = temp.merge_running("kill -KILL $$", 30)?;
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        settle(&mut core, ran);
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        assert!(events.any(|event| event.kind == "guard_crashed" && event.project == "demo"));
         Ok(())
     }
 

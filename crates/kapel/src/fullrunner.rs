@@ -23,6 +23,7 @@ use crate::fullrunjob::{full_steps, reused, spawn_full_run};
 use crate::mergejob::{MergeAsk, Ran, Settled};
 use crate::redbisect::spawn_bisect;
 use crate::rollbackjob::{settle_rollback, spawn_rollback};
+use crate::wire_guard::record_full_crashes;
 
 /// A snapshot whose full run is going.
 struct Going {
@@ -32,6 +33,8 @@ struct Going {
     /// The further tries of this snapshot that were made.
     tries: u64,
     thread: JoinHandle<GateRun>,
+    /// The length of the journal when the steps of this try were read from it.
+    seen: usize,
     /// Set by the thread when the limiter is busy; gone once the wait is journaled.
     waited: Option<Arc<AtomicBool>>,
 }
@@ -96,7 +99,8 @@ impl FullRunner {
         if reuse {
             return green(core, &parts.project.name, number, &head, units, true);
         }
-        self.going = Some(start(parts, number, head, units, 0, steps));
+        let seen = core.events_after(0).len();
+        self.going = Some(start(parts, number, head, units, 0, steps, seen));
         Vec::new()
     }
 
@@ -204,9 +208,13 @@ impl FullRunner {
             units,
             tries,
             thread,
+            seen,
             ..
         } = going;
-        let outcome = thread.join().map_or(RunOutcome::NoResult, |run| run.gate.outcome());
+        let outcome = thread.join().map_or(RunOutcome::NoResult, |run| {
+            record_full_crashes(core, project, &units, seen, &run.crashed);
+            run.gate.outcome()
+        });
         let written = match outcome {
             RunOutcome::Green => return green(core, project, number, &head, units, false),
             RunOutcome::Red => snapshot_red(core, project, number, &head, &units),
@@ -218,7 +226,8 @@ impl FullRunner {
         if outcome == RunOutcome::NoResult {
             if retry(core, parts, number, tries) {
                 let steps = full_steps(&parts.project, &parts.plan, &units, core.events_after(0));
-                self.going = Some(start(parts, number, head, units, tries + 1, steps));
+                let seen = core.events_after(0).len();
+                self.going = Some(start(parts, number, head, units, tries + 1, steps, seen));
             } else {
                 self.no_result = Some(head);
             }
@@ -228,7 +237,15 @@ impl FullRunner {
 }
 
 /// Starts the thread of one try of the full run of a snapshot.
-fn start(parts: &FeedParts, number: u64, head: String, units: Vec<String>, tries: u64, steps: Vec<Step>) -> Going {
+fn start(
+    parts: &FeedParts,
+    number: u64,
+    head: String,
+    units: Vec<String>,
+    tries: u64,
+    steps: Vec<Step>,
+    seen: usize,
+) -> Going {
     let name = format!("full-{number}-{}-{tries}", std::process::id());
     let (repo, folder, limiter) = (parts.repo.clone(), parts.units.join(name), parts.limiter.clone());
     let project = parts.project.name.clone();
@@ -241,6 +258,7 @@ fn start(parts: &FeedParts, number: u64, head: String, units: Vec<String>, tries
         units,
         tries,
         thread,
+        seen,
         waited: Some(waited),
     }
 }
@@ -466,6 +484,20 @@ mod tests {
         until(&mut core, "snapshot_bisect_failed", 3);
         assert_eq!(of_kind(&core, "full_run_retried")[2..], tries(2));
         assert_eq!(of_kind(&core, "snapshot_bisect_failed")[2]["reason"], "Inconclusive");
+        Ok(())
+    }
+
+    #[test]
+    fn a_full_run_step_killed_by_sigkill_is_recorded_as_a_crashed_guard() -> Outcome {
+        let killed = PROJECT.replace("test -f shared", "kill -KILL $$");
+        let (_temp, parts, mut core) = merged("fullrun-crash", &killed, "exit 1")?;
+        let mut runner = FullRunner::default();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while of_kind(&core, "guard_crashed").is_empty() && Instant::now() < deadline {
+            assert!(runner.advance(&mut core, &parts).is_empty());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!of_kind(&core, "guard_crashed").is_empty());
         Ok(())
     }
 
