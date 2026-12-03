@@ -82,6 +82,7 @@ pub mod serve;
 pub mod sessiontask;
 pub mod stepoutput;
 pub mod stop;
+mod subdesk;
 pub mod systemsgate;
 mod systemwait;
 #[cfg(test)]
