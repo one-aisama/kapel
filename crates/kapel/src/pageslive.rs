@@ -16,9 +16,9 @@ use kapel_core::pages::Refusal;
 use kapel_device::{DeviceCard, SshDevice};
 use kapel_journal::Recorded;
 use kapel_link::{Ask, Folders, Machine, NewProject};
-use kapel_pages::live::Live;
+use kapel_pages::live::{Job, Live};
 use kapel_plan::PlanFile;
-use kapel_sessions::OwnerReply;
+use kapel_sessions::{OwnerReply, Registry};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -44,7 +44,7 @@ pub struct HostLive {
     /// What a creation session starts with; without it a new project gets none.
     creation: Option<Arc<CreationParts>>,
     /// The harness listing of the outside sessions; without it none are known.
-    outside: Option<OutsideListing>,
+    outside: Option<Arc<OutsideListing>>,
     /// The loads the device desk measures; without them no device shows a load.
     loads: MeasuredLoads,
 }
@@ -82,7 +82,7 @@ impl HostLive {
 
     /// Has the sessions outside Kapel listed by the program `claude` (R-009).
     pub fn with_outside(mut self, claude: PathBuf) -> HostLive {
-        self.outside = Some(OutsideListing::new(claude));
+        self.outside = Some(Arc::new(OutsideListing::new(claude)));
         self
     }
 
@@ -94,6 +94,26 @@ impl HostLive {
 
     fn ssh_device(&self, id: &str) -> Option<&SshDevice> {
         self.ssh_devices.iter().find(|device| device.id.as_str() == id)
+    }
+
+    /// The listing of the folders of `path` on `device`, owning all it needs.
+    fn browse(&self, device: &str, path: &str) -> Job<Result<Folders, Refusal>> {
+        let path = path.to_string();
+        if let Some(far) = self.ssh_device(device).cloned() {
+            return Box::new(move || pagessshfolders::list(&far, &path));
+        }
+        let here = this_device(device);
+        Box::new(move || here.and_then(|()| pagesfolders::list(&path)))
+    }
+
+    /// The listing of the outside sessions of `project`, filtered by the sessions of `events` as they are now.
+    fn list_outside(&self, events: &[Recorded], project: &str) -> Job<Vec<String>> {
+        let (Some(listing), Some(folder)) = (&self.outside, self.folder(project)) else {
+            return Box::new(Vec::new);
+        };
+        let (listing, folder) = (listing.clone(), folder.to_path_buf());
+        let registry = Registry::from_events(events);
+        Box::new(move || listing.lines(&folder, &registry))
     }
 
     /// Names the project the core serves and its folder, read anew at each use (R-127).
@@ -119,10 +139,11 @@ impl Live for HostLive {
     }
 
     fn outside(&mut self, events: &[Recorded], project: &str) -> Vec<String> {
-        let (Some(listing), Some(folder)) = (&self.outside, self.folder(project)) else {
-            return Vec::new();
-        };
-        listing.lines(folder, events)
+        self.list_outside(events, project)()
+    }
+
+    fn outside_job(&mut self, events: &[Recorded], project: &str) -> Option<Job<Vec<String>>> {
+        Some(self.list_outside(events, project))
     }
 
     fn rules(&mut self, project: &str) -> Vec<String> {
@@ -147,11 +168,11 @@ impl Live for HostLive {
     }
 
     fn folders(&mut self, device: &str, path: &str) -> Result<Folders, Refusal> {
-        if let Some(far) = self.ssh_device(device) {
-            return pagessshfolders::list(far, path);
-        }
-        this_device(device)?;
-        pagesfolders::list(path)
+        self.browse(device, path)()
+    }
+
+    fn folders_job(&mut self, device: &str, path: &str) -> Option<Job<Result<Folders, Refusal>>> {
+        Some(self.browse(device, path))
     }
 
     fn create_folder(&mut self, device: &str, path: &str) -> Result<(), Refusal> {
