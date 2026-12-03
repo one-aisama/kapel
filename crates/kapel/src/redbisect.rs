@@ -51,6 +51,7 @@ pub fn spawn_bisect(
                 steps[prefix.len() - 1].clone(),
                 limiter.clone(),
                 name.clone(),
+                Default::default(),
             );
             match run.join().map(|run| run.gate.outcome()) {
                 Ok(RunOutcome::Green) => Verdict::Green,
