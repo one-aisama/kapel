@@ -17581,3 +17581,152 @@ files = ["crates/kapel/src/unitgone.rs"]
 size = 55
 check = "cargo test -p kapel"
 what = """R-015, R-077: in crates/kapel/src/unitgone.rs add the journal event kind unit_folders_removed: a builder removed_event(project, unit, device, folders: &[String]) (who program, device set, data {folders: plain names, no paths}); due() leaves out an entry when the journal holds this event of that unit and device later than the unit's latest status event. Test: a journaled removal drops only its entry, and a unit merged again after removals is due again."""
+
+# Item added by a sub-center for the center: SC-89 scope E of the requirements audit: owner's word and notifications on the real path
+[[item]]
+id = "P-050"
+title = "Owner's word and notifications reach the real program"
+parent = ["R-017", "R-019", "R-020", "R-021", "R-022", "R-124", "R-033", "R-045", "R-046", "R-047", "R-081"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-050: SC-89 scope E of the requirements audit: owner's word and notifications on the real path
+
+[[unit]]
+id = "U-1541"
+item = "P-050"
+title = "Answer a plan item change item from the notifications window"
+deps = []
+files = ["crates/kapel-wire/src/inbox.rs", "crates/kapel-pages/src/answer.rs", "crates/kapel-pages/src/notices.rs"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """R-022, R-124. Today a plan_change_item inbox item cannot be answered: the journal record of the item drops the proposed change and the pages backend refuses it. (1) item_added_event in wire inbox.rs also records plan_change (null or the serde name of PlanChange). (2) pages answer.rs: for kind plan_item_change rebuild the item with InboxItem::plan_item from the recorded subject and change (keep waits_unit); accept Reply::Yes and Reply::No, and Reply::Choice with index 0 as yes and 1 as no (the choice text is the word text; a no uses it as reason); the recorded owner word is a plan item word with the verdict and the change. A record without a change is refused. Any other reply is refused. (3) notices.rs: a plan_item_change item is a notification of kind Question with the options Yes and No. Tests through answer(): record a plan item item with record_item, list it with notifications(), answer it with Choice 0, check the owner_word event (kind plan_item, verdict yes, plan_change withdraw, subject the plan item) and that the item no longer waits; the same with No."""
+
+[[unit]]
+id = "U-1542"
+item = "P-050"
+title = "Notifications: every inbox kind can be answered in the window"
+deps = ["U-1541"]
+files = ["crates/kapel-pages/src/answer.rs", "crates/kapel-pages/src/notices.rs"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """R-017, R-124. An inbox item without options of the kinds center_question, stack_choice, device_needed and rollback_message is listed with nothing to press, so the window cannot answer it. (1) notices.rs: an item of these kinds that has no recorded options is a notification of kind Question with the single option Seen. (2) pages answer.rs: Reply::Choice on an item without options is taken as an acknowledgement: no choice, the choice text as the word text, no verdict; only for index 0. Test: record one inbox item of each of the nine InboxKind values, alternating between two projects (use the constructors the kinds need); notifications() lists all nine with their project names, each has a way to be answered (options, or kind VersionRelease or Security), and answering each one removes it."""
+
+[[unit]]
+id = "U-1543"
+item = "P-050"
+title = "A session permission answer and a center question answer are recorded as the owner's word"
+deps = ["U-1542"]
+files = ["crates/kapel-pages/src/answer.rs"]
+size = 70
+check = "cargo test -p kapel-pages"
+what = """R-020, R-006. When the owner answers a session notification in pages answer.rs only permission_answered is recorded, no owner word. Record, in the same journal batch as permission_answered: for a permission request (the tool of the latest permission_request of the session is not the question tool) answered with allow or deny: a word of kind permission_answer, verdict yes or no (a deny keeps its reason), subject: the project and session/<number>, text: the tool name and the decision verbatim (a deny reason is the text); for a question (the question tool) asked by a center session: a word of kind center_answer, no verdict, text: the answer verbatim. A question of any other role records no word. Use WordRecorder with Origin::OwnerPanel as the inbox path does; a word that cannot be built refuses before the session gets the reply. Tests: a permission allow, a permission deny, a center question, an executor question; check the owner_word events and their three fields."""
+
+[[unit]]
+id = "U-1544"
+item = "P-050"
+title = "Owner action for the words on device admission, security element and project weight"
+deps = ["U-1543"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/ownerword.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-020. Four word kinds have no owner action. Add Action::GiveWord { project, kind, target, reply } to the link (add it to the round-trip test of actions) and handle it in a new pages module ownerword.rs called from backend.rs act. kind is the machine name of a WordKind; only device_admission, security_ban, security_class_change and project_weight are accepted, any other kind is refused. The reply must be Reply::Yes or Reply::No (reason required); target must not be blank; the project must be registered (as other project pages check). The program records the OwnerWord through WordRecorder with Origin::OwnerPanel. For project_weight the target is a whole number of 1 or more and the verdict must be yes: in the same journal batch the setting project_weight_<project> is changed with kapel_wire::settingslog::change_setting on the settings read from the journal, by owner, with the word text as the reason, and the word's target is the number. Tests through the backend act: one word of each of the four kinds with the three fields; a version kind is refused and records nothing; a bad weight records nothing; the weight setting is read back from the journal."""
+
+[[unit]]
+id = "U-1545"
+item = "P-050"
+title = "The core tells a client started by one of its sessions from the owner's interface"
+deps = ["U-1544"]
+files = ["crates/kapel-core/src/peer.rs", "crates/kapel-core/src/lib.rs", "crates/kapel-core/Cargo.toml"]
+size = 90
+check = "cargo test -p kapel-core"
+what = """R-021, R-100. Any process that reaches the socket is taken as the owner. New module peer.rs: a public function that, for an accepted UnixStream, says whether the client is an agent process of this core. On Linux read the peer process id with the socket peer credentials (crate rustix, already in the lock file; add it as a Linux-only dependency with its net feature; no unsafe code). The client is an agent process when (a) its parent chain, read from /proc/<pid>/stat, reaches the own process id (the own process itself is not an agent: only proper descendants), or (b) its environment, read from /proc/<pid>/environ, holds KAPEL_CORE=<own process id> (the marker keeps working after a process detaches from the tree). A peer process id or a /proc entry that cannot be read counts as an agent. On other systems the function answers false and the module says so in its docs. Keep the walk testable: a pure function over a process lookup (parent id and environment) for a given own id. Tests: the pure function (direct child, grandchild, unrelated, detached with the marker, marker of another core, unreadable); on Linux a real child process (a shell connecting through a tool of the test, or checking its own pid with the function that takes a pid) is seen as an agent and the test process itself is not."""
+
+[[unit]]
+id = "U-1546"
+item = "P-050"
+title = "Owner actions and commands from an agent process are refused and journaled"
+deps = ["U-1545"]
+files = ["crates/kapel-core/src/handler.rs", "crates/kapel-core/src/server.rs"]
+size = 80
+check = "cargo test -p kapel-core"
+what = """R-021. Use peer.rs: server.rs serve_client sets a new field of handler::Session (agent) after admission. In handler.rs, for a greeted agent session, Request::Command and Request::Act are answered with the error code refused and the text that owner actions come only from the owner's interface; nothing of the request is carried out, no owner_command and no owner word is written; instead one event owner_action_refused (role program) is recorded with the request kind (the command name or the action name, no arguments). Also in the slow path (answer_line must not hand an agent's action to act_later). Hello, state, pages and subscribe keep working. Tests in handler.rs with Session { greeted, agent: true }: a command, an action and a slow action are refused, the journal holds only the refusal events; the same requests with agent false behave as before."""
+
+[[unit]]
+id = "U-1547"
+item = "P-050"
+title = "kapel serve marks its session processes, and a session cannot act as the owner"
+deps = ["U-1546"]
+files = ["crates/kapel/src/main.rs", "crates/kapel/tests/owner_authority.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-021. serve sets the environment variable KAPEL_CORE to its own process id for every process it starts later (set it where serve is set up, before any thread starts, without unsafe code; if the language edition makes setting the own environment unsafe, add the variable instead at the one place that starts session processes). New integration test (Unix) through the real binary, following the pattern of tests/owner_answer.rs and tests/local_run.rs: serve a project with a stand-in claude whose session script runs the kapel binary stop command on the core's socket and writes the output to a file; the command is refused, the core keeps running, the journal holds owner_action_refused and no owner_command from the session; then the test process itself sends the stop command and it is accepted."""
+
+[[unit]]
+id = "U-1548"
+item = "P-050"
+title = "The center asks about a view, a stack, money, risk or a security loosening, and proposes defer or override"
+deps = []
+files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centerask.rs", "crates/kapel-wire/src/centerreply.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-017, R-045. Today every ask of the center is a view question and the only plan item change it can propose is withdraw. Extend the ask decision with two optional fields (existing answers stay valid): about, one of view (default), stack, money, risk, security_loosening; and change, one of withdraw, defer, override (withdraw_item true keeps meaning change withdraw; both given and different is refused). apply_ask builds the inbox item: with a change a plan_item_change item carrying that change; else view gives a view question as today, stack gives a stack_choice item, money and risk give a center_question item (both keep the options, the recommendation and the waiting unit: build with InboxItem::question and set the kind), security_loosening gives a security_loosening item without options (the owner answers yes or no) that still waits for the unit. The recorded center_decision names about and change. Describe both fields in ANSWER_FORMAT. Tests: each about value gives its inbox kind in the journal; each change gives a plan item change item with that change; an old answer without the new fields works as before."""
+
+[[unit]]
+id = "U-1549"
+item = "P-050"
+title = "The build loop parks a unit with an unclear view to wait for an answer"
+deps = ["U-1548"]
+files = ["crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/gated.rs", "crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerfacts.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-019. New signal Signal::Unclear { unit, question } handled by the loop next to NoHandIn: in one batch record the event executor_unclear (data question), end the unit's run with outcome no result and move the unit to waits for answer (end_run takes the target status); the outcome of the step is that the unit needs the center. A blank question is refused and records nothing. centercase.rs: a new case kind Unclear (name unclear) for a unit in waits for answer that has an executor_unclear event after its latest status move before the wait and no center decision after that event; once the center asked, the existing Answered path applies. centerfacts.rs: executor_unclear is among the kinds the center reads. Tests: the signal leaves the unit waiting with no open run and one open case Unclear; other units of the plan can still be given out; after an ask decision the case closes and after the answer the Answered case appears; a rework from this state starts the unit again."""
+
+[[unit]]
+id = "U-1550"
+item = "P-050"
+title = "An executor that meets an unclear view reports it, and kapel serve passes it to the center"
+deps = ["U-1549"]
+files = ["crates/kapel-sessions/src/start.rs", "crates/kapel/src/turns.rs", "crates/kapel/src/feed.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-019, R-058. The executor prompt (HAND_IN section of sessions start.rs) also says: if the owner's view needed for the unit is unclear or not described, do not guess; end the turn with a final text whose first line is UNCLEAR: followed by the question. turns.rs: executor_turn also gets the final text; when its first line starts with UNCLEAR: and the rest of that line is not blank, the end of the turn is TurnEnd::Unclear(question) whatever the folder read says (never a hand-in). feed.rs turn_ended turns it into Signal::Unclear for the unit and closes the session as for a hand-in; a turn that ended in an error is not read as unclear. Tests: turns.rs cases (unclear, blank question is not unclear, a mention further down is not unclear), the prompt test."""
+
+[[unit]]
+id = "U-1551"
+item = "P-050"
+title = "Live test: an unclear unit becomes a question and its answer reaches the center while other units go on"
+deps = ["U-1550"]
+files = ["crates/kapel/tests/unclear_view.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-019, R-022. New integration test (Unix) through the real binary, following tests/local_center.rs and tests/owner_answer.rs: a project with a center role and two independent units; the stand-in claude answers the first unit's executor with a first line UNCLEAR: and a question, hands in a commit for the second unit, and as the center answers DECISION: ask with two options and a recommendation. Check over the socket: the notifications page lists the question with two options; the second unit advances meanwhile; answering with the second option records an owner word of kind view, and the center is called again for the first unit with that answer in its task. Test only; if the program does not do this, report it and do not weaken the test."""
+
+[[unit]]
+id = "U-1552"
+item = "P-050"
+title = "Withdrawing a unit takes its real runs, queue place and branch from the journal"
+deps = ["U-1551"]
+files = ["crates/kapel-wire/src/withdrawfacts.rs", "crates/kapel-wire/src/centerwithdraw.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-047. The center withdraw passes an empty run list and an empty queue, so no run is cancelled. New module withdrawfacts.rs: from the journal of a project and a unit, build the WithdrawFacts (status; ids of the unit's runs that were queued or started and are neither finished nor cancelled, read from the run events, see runevents.rs and linestart open_run; in the merge queue per the status and queue_left; branch open unless the unit never left the list) and a public function that applies the withdrawal with them (apply_withdraw with a run list and queue built to hold exactly those runs and entries, so nothing else is needed from the caller), for a given author role and reason. Make centerwithdraw.rs use it. Tests: a running unit with two open runs and one finished run, in the merge queue: after the call two run_cancelled events with those ids, queue_left, branch_closed, unit_withdrawn and the status dropped; the finished run is not cancelled; another project with the same unit id is not touched."""
+
+[[unit]]
+id = "U-1553"
+item = "P-050"
+title = "Plan items added by the program from the journal appear in the plan"
+deps = ["U-1552"]
+files = ["crates/kapel-wire/src/owneritems.rs", "crates/kapel-wire/src/centerplan.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-033, R-081, R-031. New module owneritems.rs: (1) a function that records a plan item added from the owner's input: one plan_change event (change added, the item id, its parents) whose data also holds title, wave and view; the author is the role the caller gives. The item is built and checked with kapel_reqs::remark::place_item (as the center), with the wave of the plan; the id is the first free one of a given base (base, base-2, ...) not in the plan file and not added by an earlier plan change of the project. (2) a function that returns the plan with these items appended (only plan_change events that carry a title, of this project, added and not later removed; never an id the plan file already has). centerplan::with_cuts applies it too, so every user of the effective plan sees the items. Tests: a recorded item with parent version:0.1.0 shows up in the effective plan with its title, wave and view; a removed one does not; the id gets a suffix when taken; another project's items do not appear."""
+
+[[unit]]
+id = "U-1554"
+item = "P-050"
+title = "A declined version adds a correction item that is really in the plan"
+deps = ["U-1553"]
+files = ["crates/kapel-wire/src/versionanswer.rs", "crates/kapel/src/wire_versions.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-081, R-033. Today a no on a version records only a bare plan change, so the plan has no item. In versionanswer.rs record the correction with the function of owneritems.rs: base id fix-<version>, title: Correct version <version>: <the owner's reason>, parent the version in the written form of kapel_reqs::remark (version:<number>), view true, wave: the current wave of the plan, which answer_version now gets from its caller (wire_versions.rs passes the loaded project's plan). Tests: after a no with a reason the version stays in fast and the effective plan (centerplan::with_cuts) has the item whose parent is the version, with the reason in its title; a second no on another version adds a second item."""
