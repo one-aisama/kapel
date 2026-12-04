@@ -24752,3 +24752,15 @@ files = ["crates/kapel-wire/src/versions.rs", "crates/kapel-wire/src/release.rs"
 size = 40
 check = "cargo test -p kapel-wire"
 what = """R-082, review note: that a version_restored event removes its bad version from the stable list is written twice, in channels_from_journal of crates/kapel-wire/src/versions.rs and in replay_releases of crates/kapel-wire/src/release.rs, where the event kind is also a literal instead of the constant of versions.rs. Keep one function for the rule and use the constant. No behaviour change."""
+
+# ---------- units added by a sub-center for item P-047: scw-1204-143910: main is red on Windows, a kapel status test hangs
+
+[[unit]]
+id = "U-2212"
+item = "P-047"
+title = "Windows: the stand-in of the status reply test writes the access key and cannot wait for ever"
+deps = []
+files = ["crates/kapel/src/main.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """The Windows run of main is cut off by time: the test tests::status_tells_an_error_reply_from_a_close_without_an_answer in crates/kapel/src/main.rs (brought by U-2079) never ends. Cause: on Windows kapel_core::channel::connect reads the access key file next to the socket; the stand-in only binds a listener and writes no key, so the probe of status fails, status returns after one connection and the stand-in blocks in its second accept. The product is right; fix only the test, as the stand-in in the tests of crates/kapel/src/stop.rs does: kapel_core::channel::owner_only right after the bind, a non-blocking listener whose accept gives up after a deadline of tens of seconds, the accepted stream set back to blocking with a read timeout. Keep the three cases and their assertions. Do not switch the test off on any system. U-2199 makes the same fix: first look at main, then at branch unit/U-2199 (`git show unit/U-2199:crates/kapel/src/main.rs`), and take the same lines for this test so that both merge cleanly. If main already holds the fix when you start, add nothing that repeats it and say so in your result."""
