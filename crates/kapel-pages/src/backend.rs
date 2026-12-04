@@ -170,6 +170,7 @@ impl<L: Live> Backend<L> {
             | Query::ProjectAttempt { project, .. }
             | Query::ProjectRun { project, .. }
             | Query::Norms { project }
+            | Query::ConnectionRecords { project }
             | Query::NewSessionDefaults { project } => Some(project.as_str()),
             Query::Journal { project, .. } => project.as_deref(),
             _ => None,
@@ -247,6 +248,9 @@ impl<L: Live> Backend<L> {
             }
             (Query::Devices, _) => Page::Devices(connect::devices(events)),
             (Query::Connections, _) => Page::Connections(connect::connections(events)),
+            (Query::ConnectionRecords { .. }, Some(p)) => {
+                Page::ConnectionRecords(connect::connection_records(events, p))
+            }
             (Query::Systems, _) => Page::Systems(connect::systems(events).map_err(Refusal::Refused)?),
             (Query::System { name }, _) => Page::System(systempage::page(events, name).map_err(Refusal::Refused)?),
             (Query::NewSessionDefaults { .. }, Some(p)) => {
