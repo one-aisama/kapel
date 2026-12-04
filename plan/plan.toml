@@ -23673,3 +23673,25 @@ files = ["crates/kapel/tests/page_project_connections.rs"]
 size = 80
 check = "cargo test -p kapel"
 what = """R-140. Extend the test of page_project_connections.rs: with connection_dirs for the logins and a stand-in claude, a unit given out after the change gets a session whose events name the new primary connection and whose program saw that connection's config folder."""
+
+# ---------- units added by a sub-center for item P-053: SC-106: review notes of the Windows device fixes
+
+[[unit]]
+id = "U-2110"
+item = "P-053"
+title = "A Windows folder name that Windows would trim is refused"
+deps = []
+files = ["crates/kapel/src/pagessshfolderswin.rs"]
+size = 25
+check = "cargo test -p kapel"
+what = """R-142. Review note of the Windows folder browser: Windows strips trailing dots and spaces from a folder name, so creating a path whose last part ends in a dot or a space (for example C:/work/new.) can answer Ok while another folder exists or a differently named one is made. In crates/kapel/src/pagessshfolderswin.rs create refuses such a last part as a bad name before any ssh call. Test that fails today."""
+
+[[unit]]
+id = "U-2111"
+item = "P-053"
+title = "A reviewer refused for its version also names the missing capabilities"
+deps = []
+files = ["crates/kapel/src/reviews.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """R-008, R-057. Review note of the refused reviewer reason: for a version mismatch that also lacks required capabilities the failure text of the review names only the versions. In crates/kapel/src/reviews.rs add the missing capabilities to that text when the list is not empty. Test that fails today."""
