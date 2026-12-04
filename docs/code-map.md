@@ -672,6 +672,7 @@
 | `crates/kapel/src/mergejob.rs` | The merge of a queued unit, prepared and checked in its own thread (R-041, R-076, R-077). |
 | `crates/kapel/src/mergestack.rs` | The running merges of one project, in queue order: the first one is next to move main (R-074, R-041). |
 | `crates/kapel/src/mutantlist.rs` | The list commands of the mutants, run in a clone, and the mutants selected from their lines (R-056). |
+| `crates/kapel/src/mutantrun.rs` | The mutants of a commit run in a clone, their judgments kept by fingerprint (R-056, R-055). |
 | `crates/kapel/src/mutantstore.rs` | The judgment store of the mutants as a JSON file, loaded and replaced whole (R-056, R-055). |
 | `crates/kapel/src/newcomer.rs` | The hook of `kapel serve` that has a new project of this device served without a restart (R-142, R-004). |
 | `crates/kapel/src/offturn.rs` | Keyed background jobs for work that must not run in the core's turn (R-010, R-072). |
