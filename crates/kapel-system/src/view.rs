@@ -283,11 +283,12 @@ mod tests {
     }
 
     #[test]
-    fn setting_elements_are_listed_in_no_section() {
+    fn setting_and_norm_elements_are_listed_in_no_section() {
         let mut web = packaged();
         let listed = |web: &System| ViewSection::ALL.map(|s| items(web, s));
         let before = listed(&web);
         web.package.elements.push(element("tls", ElementKind::Setting, true));
+        web.package.elements.push(element("asvs", ElementKind::Norm, true));
         assert_eq!(listed(&web), before);
     }
 
