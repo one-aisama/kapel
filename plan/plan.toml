@@ -22523,7 +22523,7 @@ what = """R-144. New module declaredvalue in kapel-wire: the declared settings o
 id = "U-2009"
 item = "P-060"
 title = "wire: the history of a declared setting at both levels"
-deps = ["U-2008"]
+deps = ["U-2202"]
 files = ["crates/kapel-wire/src/declaredhistory.rs", "crates/kapel-wire/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -22533,7 +22533,7 @@ what = """R-144, R-106. New module declaredhistory in kapel-wire: for one settin
 id = "U-2010"
 item = "P-060"
 title = "wire: a setting switches a check of the system"
-deps = ["U-2190", "U-2008"]
+deps = ["U-2190", "U-2202"]
 files = ["crates/kapel-wire/src/systemchecks.rs", "crates/kapel-wire/src/skeletonchecks.rs"]
 size = 80
 check = "cargo test -p kapel-wire"
@@ -24626,3 +24626,35 @@ files = ["crates/kapel/src/main.rs"]
 size = 50
 check = "cargo test -p kapel"
 what = """The test tests::status_tells_an_error_reply_from_a_close_without_an_answer in crates/kapel/src/main.rs hangs for ever on Windows. Cause: on Windows kapel_core::channel::connect reads the access key file next to the socket, the stand-in only binds a listener and writes no key, so the probe of status fails after the key wait, status returns not running after one connection and the stand-in waits in its second accept with no limit. status itself returns, so the product is not changed. Fix the test: call kapel_core::channel::owner_only on the socket right after the bind (as the stand-in in crates/kapel/src/stop.rs does), and give the stand-in time limits so that it can never hang a whole run: a non-blocking listener whose accept gives up after a deadline of tens of seconds, the accepted stream set back to blocking with a read timeout (see accept in the tests of stop.rs). Keep the same three cases and assertions. Look at the other tests of main.rs and of crates/kapel/src/tuicore.rs that bind a stand-in listener and give them the same two protections if they lack them."""
+
+# ---------- cut of U-2008 by the center: over the size limit (about 190 added lines, limit 150). U-2008 dropped; its draft is on unit/U-2008.
+
+[[unit]]
+id = "U-2200"
+item = "P-060"
+title = "wire: the recorded facts of a project"
+deps = ["U-2162"]
+files = ["crates/kapel-wire/src/declaredfacts.rs", "crates/kapel-wire/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-144. New module declaredfacts in kapel-wire: a function that records whether a project serves a network or stores user data (event project_fact with fact networked and the value), and the facts of a project for the defaults of declared settings: new or existing from its registration, networked from the latest such fact. Test with a journal. Take only this part of the draft."""
+
+[[unit]]
+id = "U-2201"
+item = "P-060"
+title = "wire: the effective values of the declared settings of a project"
+deps = ["U-2200"]
+files = ["crates/kapel-wire/src/declaredvalue.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-144. New module declaredvalue in kapel-wire: the declared settings of the project's current system, in package order, with their effective values: the project override (declaredlog replay) when it fits the declaration, else the system's default for the project's facts (module declaredfacts), with the mark whether the value is the default and the default's reason; a project without a system has none; unreadable history or declaration is an error. One compact test with a journal. The mark of a stale override comes in the next unit. Take only this part of the draft."""
+
+[[unit]]
+id = "U-2202"
+item = "P-060"
+title = "wire: a stale override is marked and stays replayable"
+deps = ["U-2201"]
+files = ["crates/kapel-wire/src/declaredvalue.rs", "crates/kapel-wire/src/declaredlog.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-144, R-106. In kapel-wire declaredvalue an override whose value no longer fits the declaration is ignored and the setting is marked stale. Fix in declaredlog: a new override over a stale one records 'was' as the effective default while the replay demands the 'became' of the previous record, so the project's overrides would fail with a mismatch; make the recorded 'was' of a new override the value of the previous override of that name when there is one (the check of an equal value stays against the effective value). Test: a stale override, then a new one, and the replay and the effective values both work."""
