@@ -22308,7 +22308,7 @@ what = """R-145, R-110. New module skeletonchecks: the enabled checks with scope
 id = "U-1989"
 item = "P-059"
 title = "serve: a red skeleton check of the system keeps the Skeleton step unpassed"
-deps = ["U-1988"]
+deps = ["U-2190"]
 files = ["crates/kapel/src/skeletonrun.rs", "crates/kapel/src/wire_skeleton.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -22533,7 +22533,7 @@ what = """R-144, R-106. New module declaredhistory in kapel-wire: for one settin
 id = "U-2010"
 item = "P-060"
 title = "wire: a setting switches a check of the system"
-deps = ["U-1988", "U-2008"]
+deps = ["U-2190", "U-2008"]
 files = ["crates/kapel-wire/src/systemchecks.rs", "crates/kapel-wire/src/skeletonchecks.rs"]
 size = 80
 check = "cargo test -p kapel-wire"
@@ -24498,3 +24498,35 @@ files = ["crates/kapel/tests/view_change.rs"]
 size = 90
 check = "cargo test -p kapel --test view_change"
 what = """R-046. Extend crates/kapel/tests/view_change.rs, the second half of the draft: confirm the retelling with the first option of the notification; the stand-in center keeps the task of the redirected case. Check: view_impact names only the first unit and its item; only it is redirected; it waits for answer and the center is called for it with the new view in its task; the second unit stays running, its executor process is alive and its job is running. Test only; if the program does not do this, report it and do not weaken the test."""
+
+# ---------- cut of U-1988 by the center: over the size limit (about 179 added lines, limit 150). U-1988 dropped; its draft is on unit/U-1988.
+
+[[unit]]
+id = "U-2188"
+item = "P-059"
+title = "wire: the checks of the skeleton step of a project's system"
+deps = ["U-1986"]
+files = ["crates/kapel-wire/src/skeletonchecks.rs", "crates/kapel-wire/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-145, R-110. New module skeletonchecks in kapel-wire: the enabled checks with scope step skeleton of the content of the project's current system (the system the owner chose, as the journal tells it), in package order, as id and script; a project without a system gives none; an unreadable system history, an unknown system or an unreadable scope is an error naming it. In this part only a short test that a project without a system gives none; the tests with systems come in the next units. Take only this part of the draft."""
+
+[[unit]]
+id = "U-2189"
+item = "P-059"
+title = "wire: test that the current system gives its skeleton checks"
+deps = ["U-2188"]
+files = ["crates/kapel-wire/src/skeletonchecks.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-145. In the test module of kapel-wire skeletonchecks: a journal with systems and a registered project; after the owner chooses a system the enabled skeleton checks come in package order, gate and release checks, switched-off checks and rules do not; another chosen system gives its own. Keep the fixture as small as the test needs. Take only this part of the draft."""
+
+[[unit]]
+id = "U-2190"
+item = "P-059"
+title = "wire: test the refusals of the skeleton checks"
+deps = ["U-2189"]
+files = ["crates/kapel-wire/src/skeletonchecks.rs"]
+size = 55
+check = "cargo test -p kapel-wire"
+what = """R-145. In the test module of kapel-wire skeletonchecks: a check with an unreadable scope, a chosen system that is not known and a system history the replay refuses each give their error. Take only this part of the draft."""
