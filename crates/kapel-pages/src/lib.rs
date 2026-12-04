@@ -1,6 +1,7 @@
 //! Crate kapel-pages: the core's answers to the pages and actions of the TUI (R-120, R-125).
 
 pub mod answer;
+pub mod attemptfold;
 pub mod backend;
 pub mod card;
 pub mod connect;
