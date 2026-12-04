@@ -158,6 +158,7 @@
 | `crates/kapel-pages/src/card.rs` | The State and Information tabs of a project card, folded from the journal (R-127). |
 | `crates/kapel-pages/src/connect.rs` | The rows of the connect and systems pages, folded from the journal (R-120, R-136, R-137, R-138). |
 | `crates/kapel-pages/src/connectionactions.rs` | The owner's new connection record (R-140, R-099, R-125). |
+| `crates/kapel-pages/src/conversationpage.rs` | The conversation page of a session: a window of its kept entries and the session that continues it (R-125). |
 | `crates/kapel-pages/src/create.rs` | The owner's creation of a project step by step, and what it can be created with (R-142). |
 | `crates/kapel-pages/src/deviceactions.rs` | The owner's withdraw, reconnect and places of a device, connect and disconnect of an environment (R-120, R-137, R-138). |
 | `crates/kapel-pages/src/envpage.rs` | The Environment section of a project: its system, package version, rules and documents (R-107, R-084). |
