@@ -22573,7 +22573,7 @@ what = """R-144, R-143. The core answers the query Norms {project} from the decl
 id = "U-2014"
 item = "P-060"
 title = "pages: the owner changes a declared setting of a project"
-deps = ["U-2013"]
+deps = ["U-2261"]
 files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/declared.rs", "crates/kapel-pages/src/backend.rs"]
 size = 90
 check = "cargo test -p kapel-pages"
@@ -25263,3 +25263,25 @@ files = ["crates/kapel/src/tuicore.rs", "crates/kapel/src/main.rs", "crates/kape
 size = 70
 check = "cargo test -p kapel"
 what = """In crates/kapel/src/tuicore.rs TuiCore::busy opens a fresh connection to the socket when asked, so a core that starts or stops between connect and busy is told wrongly, a busy core gets one more connection, and a core that answers the health request with an error counts as busy. Keep a field in TuiCore that connect sets: true only when the socket connected and the health request got no answer (a timeout or a close without a reply); false when nothing could be connected to, when the core answered with an error, and after a success. busy returns that field. Adapt the places that build TuiCore (crates/kapel/src/main.rs and crates/kapel/tests/tui_core_start.rs). Tests: a stand-in listener (with kapel_core::channel::owner_only on the socket and a time limit on every wait) that never answers gives busy after connect; no socket gives not busy."""
+
+# ---------- cut of U-2013 by the center: over the size limit (180 added lines, limit 150). U-2013 dropped; its draft is on unit/U-2013.
+
+[[unit]]
+id = "U-2260"
+item = "P-060"
+title = "pages: the core answers the Norms page with the declared settings"
+deps = ["U-2250", "U-2012"]
+files = ["crates/kapel-pages/src/declared.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-144, R-143. The core answers the query Norms {project} from the declared settings of the project's system and their effective values (kapel_wire declaredvalue), grouped by group in the order of the first setting of each, rows in package order, with class, value, choices, the mark of the default and its reason, norm and clause; histories, norms and clause counts stay empty for now; an unknown project is refused as the other project queries refuse it. A compact test through the backend: group order, value, default reason, choices, unknown project. Take only this part of the draft and keep the test fixture small."""
+
+[[unit]]
+id = "U-2261"
+item = "P-060"
+title = "pages: the history of each setting on the Norms page"
+deps = ["U-2260"]
+files = ["crates/kapel-pages/src/declared.rs"]
+size = 80
+check = "cargo test -p kapel-pages"
+what = """R-144, R-106. In kapel-pages declared fill the history of each setting row from kapel_wire declaredhistory (was, became, who, time, why, level). Test: a change of the system default and a project override both show with level, values, who and why. Take only this part of the draft."""
