@@ -24997,3 +24997,125 @@ files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_projectcli.rs"
 size = 80
 check = "cargo test -p kapel"
 what = """R-031: the commands of a stopped core read the project through load_project, which requires the plan file. record_step and waits_for_word (wire_steps.rs) and raise_item (wire_projectcli.rs) use projectfiles::load_project_or with kapel_wire::planrebuild::from_journal over the events they already have. device_connect (main.rs) loads the project inside the on_stopped_core closure the same way. register stays as it is (an unregistered project has no plan record). Without a plan record the error stays as today. Tests: with the plan file deleted and the plan record in the journal (record_plan_file) the Plan step is recorded with the journal's item count; without the record it is refused with the file error."""
+
+# ---------- units added by a sub-center for item P-054: sc93b: run times in the journal, scrubbed core log, review notes of journal and pages
+
+[[unit]]
+id = "U-2235"
+item = "P-054"
+title = "Journal sets queued, started and finished times on the entry that ends a run"
+deps = []
+files = ["crates/kapel-journal/src/times.rs", "crates/kapel-journal/src/event.rs", "crates/kapel-journal/src/stamp.rs", "crates/kapel-journal/src/write.rs", "crates/kapel-journal/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-journal"
+what = """R-100 (three times, set by the program). In crates/kapel-journal: event.rs gets `pub struct Times { queued_ms: Option<u64>, started_ms: Option<u64>, finished_ms: u64 }` (public fields, serde, empty options omitted) and `Recorded` an optional `times` (serialized only when present, read back from the file, accessor `times()`; `Event` gets no such field, so a writer cannot set it). New module times.rs: a memory of open runs keyed by (project, envelope run): `run_queued` remembers its journal time, `run_started` too; `run_finished` gets Times from them with finished_ms = its own time, and the run is forgotten. Hook it into write.rs through the existing Stamps (stamp.rs): rebuilt from the file on open, taken back when a batch is rolled back. Tests: all three times; a run never started has no started time; survives a reopen and reads back; a rolled back batch leaves no trace; an input JSON event with a times field is rejected."""
+
+[[unit]]
+id = "U-2236"
+item = "P-054"
+title = "Journal times of cancelled and returned runs"
+deps = ["U-2235"]
+files = ["crates/kapel-journal/src/times.rs"]
+size = 70
+check = "cargo test -p kapel-journal"
+what = """R-100: in crates/kapel-journal/src/times.rs: `run_cancelled` also ends a run: the run number is the envelope run, else the number `data.run`; it gets queued and started as far as known and finished_ms; with no run number known it gets finished_ms only. `run_returned` (it may be written for no project and carry `data.run`) puts the run back to the queue: its started time is forgotten for that run number in every project. Tests for each."""
+
+[[unit]]
+id = "U-2237"
+item = "P-054"
+title = "Journal times of ended active items and ended gate tests"
+deps = ["U-2236"]
+files = ["crates/kapel-journal/src/times.rs"]
+size = 80
+check = "cargo test -p kapel-journal"
+what = """R-100 (an ended entry of another kind carries the times that apply): extend crates/kapel-journal/src/times.rs: `active_ended` gets started_ms from the `active_started` with the same (project, data.kind, data.id) and finished_ms; `gate_tests_finished` gets queued_ms from `gate_tests_planned` and started_ms from the first `gate_test_started` of the same (project, unit, commit), and finished_ms. Ended keys are forgotten; reopen and batch rollback behave as for runs. Tests for both."""
+
+[[unit]]
+id = "U-2238"
+item = "P-054"
+title = "Journal times of ended sessions and merges"
+deps = ["U-2237"]
+files = ["crates/kapel-journal/src/times.rs"]
+size = 90
+check = "cargo test -p kapel-journal"
+what = """R-100 (an ended entry of another kind carries the times that apply): extend crates/kapel-journal/src/times.rs: `session_broke_off` and `session_dropped` get started_ms from the `session_created` of the same project and session (read where those events keep the session number: who.session or data.session; look at the writers) and finished_ms. `merge_finished` gets queued_ms from the latest `status` event of the unit with data.status in_merge_queue, started_ms from a later `main_move_started` whose data.units lists the unit, and finished_ms. Tests for both, also with nothing known (finished only)."""
+
+[[unit]]
+id = "U-2239"
+item = "P-054"
+title = "A log line writer that scrubs secret values"
+deps = []
+files = ["crates/kapel-journal/src/corelog.rs", "crates/kapel-journal/src/secrets.rs", "crates/kapel-journal/src/lib.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-journal"
+what = """R-102: the log of the core on stderr must not hold secret values. New module crates/kapel-journal/src/corelog.rs (public): `set_secrets(pairs: Vec<(String, String)>)` keeps the process-wide secrets once and installs a panic hook that writes the panic report through `line`; `scrubbed(text: &str) -> String`; `line(args: std::fmt::Arguments)` writes the scrubbed text to stderr with std::eprintln (before set_secrets the text is unchanged). secrets.rs: make a public way to scrub a plain text. Tests of the pure scrubbing and of line before and after (one test function sets the global, no other test relies on it being unset)."""
+
+[[unit]]
+id = "U-2240"
+item = "P-054"
+title = "The stderr log of the kapel program is scrubbed like the journal"
+deps = ["U-2239"]
+files = ["crates/kapel/src/logline.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/main.rs", "crates/kapel/src/wire_projectcli.rs", "crates/kapel/tests/log_secrets.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel"
+what = """R-102: every message the program writes to stderr goes through kapel_journal::corelog::line. In the kapel crate add module logline.rs with a macro_rules named `eprintln` forwarding format_args to corelog::line, declared in lib.rs as the very first module with #[macro_use], so it shadows the std macro in all modules after it without editing their call sites; main.rs (a separate crate) defines or includes the same. Call corelog::set_secrets with the same pairs the journal gets, in serve_core (main.rs) and on_stopped_core (wire_projectcli.rs). Tests in tests/log_secrets.rs (cfg unix or linux as the neighbours): run the built binary with an environment variable named like a token holding a test value and a serve project path that contains that value and does not exist, config and journal in a temp folder: stderr names secret:<name> and never the value; a second test reads lib.rs and asserts the macro module is the first `mod` item."""
+
+[[unit]]
+id = "U-2241"
+item = "P-054"
+title = "Messages of the wire crate on stderr are scrubbed"
+deps = ["U-2239"]
+files = ["crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/subcentercase.rs"]
+size = 25
+check = "cargo test -p kapel-wire"
+what = """R-102: the eprintln calls in product code of crates/kapel-wire/src/centerreply.rs and subcentercase.rs run in the core process: write them through kapel_journal::corelog::line(format_args!(..)). No other change."""
+
+[[unit]]
+id = "U-2242"
+item = "P-054"
+title = "A panicked gate thread still gets a finished entry for its tests"
+deps = []
+files = ["crates/kapel/src/gatetests.rs", "crates/kapel/src/reviews.rs"]
+size = 75
+check = "cargo test -p kapel gatetests"
+what = """R-104, R-101: when the gate thread of a unit review panics (crates/kapel/src/reviews.rs, `the gate thread panicked`), gate_tests_planned stays without an end. Before the error is returned write gate_tests_finished for the unit and commit: its data.tests lists the names of the latest gate_tests_planned of that unit and commit, each with exit null. Put the writing into crates/kapel/src/gatetests.rs. Test with a gate thread that panics."""
+
+[[unit]]
+id = "U-2243"
+item = "P-054"
+title = "A rolled back unit leaves the merged list of the Merge section"
+deps = []
+files = ["crates/kapel-pages/src/mergepage.rs"]
+size = 40
+check = "cargo test -p kapel-pages mergepage"
+what = """R-107: in crates/kapel-pages/src/mergepage.rs a unit whose status becomes rolled_back is removed from the merged list; if it is merged again later it is listed again. Test both."""
+
+[[unit]]
+id = "U-2244"
+item = "P-054"
+title = "The Environment page shows its rest when systems cannot be read from the journal"
+deps = []
+files = ["crates/kapel-pages/src/envpage.rs", "crates/kapel-pages/src/backend.rs"]
+size = 45
+check = "cargo test -p kapel-pages envpage"
+what = """R-107: crates/kapel-pages/src/envpage.rs: when systems_from_journal fails (a broken system record), the section is still answered with the system name, rules and documents; only package_version is None. section() then cannot fail: change its signature and the one call in backend.rs. Test with a broken system record in the journal."""
+
+[[unit]]
+id = "U-2245"
+item = "P-054"
+title = "A corrupt setting record answers Unavailable"
+deps = []
+files = ["crates/kapel-pages/src/limits.rs"]
+size = 45
+check = "cargo test -p kapel-pages limits"
+what = """R-106: crates/kapel-pages/src/limits.rs: when the settings of a project cannot be rebuilt from the journal (a corrupt setting record), the limits page and the owner's change answer Refusal::Unavailable, not Refused; refusals of the owner's own input stay Refused. Test both the page and the change."""
+
+[[unit]]
+id = "U-2246"
+item = "P-054"
+title = "Names in the metrics source: owner appeals comment and the context use kind"
+deps = []
+files = ["crates/kapel-metrics/src/plan.rs", "crates/kapel-metrics/src/lib.rs", "crates/kapel-sessions/src/stream.rs", "crates/kapel-pages/src/tree.rs"]
+size = 20
+check = "cargo test -p kapel-metrics -p kapel-sessions -p kapel-pages"
+what = """R-105, review notes: crates/kapel-metrics/src/plan.rs: the doc comment of owner_appeals still names the old event owner_appeal; it counts appeals to the owner, which are inbox items added. Add the constant kind::CONTEXT_USE = "context_use" with a short doc comment in crates/kapel-metrics/src/lib.rs next to TOKENS_USED and use it where product code writes or reads that kind: crates/kapel-sessions/src/stream.rs and crates/kapel-pages/src/tree.rs. No behaviour change, no new tests."""
