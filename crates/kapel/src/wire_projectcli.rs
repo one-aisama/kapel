@@ -198,6 +198,17 @@ mod tests {
             .collect())
     }
 
+    /// The journal holds exactly one raised inbox item, and its subject is the retelling target.
+    fn assert_one_item_on_the_target(project: &Path, journal: &Path) -> Outcome {
+        let events = read_all(journal)?.events;
+        let added: Vec<_> = events.iter().filter(|r| r.event().kind == "inbox_item_added").collect();
+        assert_eq!(added.len(), 1);
+        let data = added[0].event().data.clone().ok_or("no data")?;
+        let text = std::fs::read_to_string(project.join(".kapel/template/retelling.toml"))?;
+        assert_eq!(data["subject"], toml::from_str::<Retelling>(&text)?.target());
+        Ok(())
+    }
+
     #[test]
     fn register_then_a_repeat_is_refused_and_steps_follow() -> Outcome {
         let dir = Dir::new("cli-register")?;
@@ -236,13 +247,7 @@ mod tests {
             let refused = step(&journal, &socket, &dir.0, "view_confirmation", &env());
             assert!(refused.is_err_and(|e| e.contains("refused")));
         }
-        let events = read_all(&journal)?.events;
-        let added: Vec<_> = events.iter().filter(|r| r.event().kind == "inbox_item_added").collect();
-        assert_eq!(added.len(), 1);
-        let data = added[0].event().data.clone().ok_or("no data")?;
-        let text = std::fs::read_to_string(dir.0.join(".kapel/template/retelling.toml"))?;
-        assert_eq!(data["subject"], toml::from_str::<Retelling>(&text)?.target());
-        Ok(())
+        assert_one_item_on_the_target(&dir.0, &journal)
     }
 
     #[test]
@@ -262,13 +267,7 @@ mod tests {
         }
         let refused = step(&journal, &socket, &dir.0, "view_confirmation", &env());
         assert!(refused.is_err_and(|e| e.contains("refused") && !e.contains("no inbox item")));
-        let events = read_all(&journal)?.events;
-        let added: Vec<_> = events.iter().filter(|r| r.event().kind == "inbox_item_added").collect();
-        assert_eq!(added.len(), 1);
-        let data = added[0].event().data.clone().ok_or("no data")?;
-        let text = std::fs::read_to_string(dir.0.join(".kapel/template/retelling.toml"))?;
-        assert_eq!(data["subject"], toml::from_str::<Retelling>(&text)?.target());
-        Ok(())
+        assert_one_item_on_the_target(&dir.0, &journal)
     }
 
     #[test]
