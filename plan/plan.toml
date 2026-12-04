@@ -20814,7 +20814,7 @@ what = """R-077, R-133, R-053. winowner.rs: for one step make a new run folder u
 id = "U-1848"
 item = "P-017"
 title = "kapel-runs: a gate on Windows runs its steps as the gate user, else no result"
-deps = ["U-1847"]
+deps = ["U-2086"]
 files = ["crates/kapel-runs/src/winstep.rs", "crates/kapel-runs/src/local.rs", "crates/kapel-runs/src/sandbox.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-runs"
@@ -23389,3 +23389,67 @@ files = ["crates/kapel/tests/system_switch.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """R-135, R-005, test only: new file crates/kapel/tests/system_switch.rs (cfg linux), through the built serve driver and the client socket, in the style of local_run.rs and session_gift.rs. The journal is seeded before serving with two systems old and new (system_created, each with its own rule body) and with the registration of project sample switched to old by the owner (kapel::wire_register::register_event, kapel_project::projectsystem::switch_system). The plan has U-1 and U-2, U-2 depending on U-1. The stand-in claude writes the arguments it got to a file named by its folder and by whether it is the reviewer; the U-1 executor waits for a marker file before it does the work. While U-1 is at work the owner sends Action::SwitchSystem to new; then the marker is written, U-1 is gated, reviewed and merged, U-2 is given out. Check: the executor and the reviewer of U-1 got the rule of old and not of new; the U-2 executor got the rule of new; the journal has project_system_switched. If a check cannot pass, report the product defect; do not weaken it."""
+
+# ---------- cut of U-1847 by the center: SC-101: about 217 added lines, over the size limit. U-1847 dropped; its draft is on unit/U-1847.
+
+[[unit]]
+id = "U-2084"
+item = "P-017"
+title = "kapel-runs: the pieces of the owner side of a Windows gate step"
+deps = ["U-2069", "U-1842"]
+files = ["crates/kapel-runs/src/winparts.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-053. New module winparts.rs: decode_base64 (padding, an optional byte order mark and outer white space; other texts are refused) with its test on all systems; on Windows the SID of a local account asked through PowerShell of the system folder by absolute path, without a window, the name passed in an environment variable and qualified with the computer name; a run folder guard that creates a new run folder under the work root with the folders temp, profile and result and the copy of the runner program, and removes it on Drop (retrying for a moment); the wait for a started runner (kapel-winsandbox logon) with a backstop of the step limit plus 60 seconds and a cancel flag, which terminates a runner still there and says whether it ended by itself. Draft: the dropped unit's code is on branch unit/U-1847 (git show unit/U-1847:crates/kapel-runs/src/winowner.rs); take only these pieces and make the wait its own function. Windows test: the SID of the current user is found. Run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh test -p kapel-runs'; it must pass (exit 78 means busy: try again)."""
+
+[[unit]]
+id = "U-2085"
+item = "P-017"
+title = "kapel-runs: preparing the run folder, rights, desktop and request of a Windows gate step"
+deps = ["U-2084"]
+files = ["crates/kapel-runs/src/winprepare.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-053. New module winprepare.rs on top of winparts: the OwnerStep (settings, runner program and its arguments, command line, working folder, build variable, cargo home, declared variables, time limit, file for a copy of the output) on all systems; on Windows one function that makes the run folder with the runner copy, takes the rights (wingrant; a step with no build folder gets the run's temp folder in its place), makes the private desktop for the owner, the gate user, the logon SID and the run SID, builds the environment (winenv), and writes the request with the output and the result file inside the result folder of the run folder, which the step cannot write; it returns a value that holds the rights, the desktop and the run folder, declared in that order so the rights are removed before the folder, together with the words of the runner command. Any failure is an error and leaves nothing behind. Draft: branch unit/U-1847 (git show unit/U-1847:crates/kapel-runs/src/winowner.rs); take only this part. Windows test: with the current user as the gate user a preparation writes a request that reads back, and dropping it removes the run folder. Run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh test -p kapel-runs'; it must pass (exit 78 means busy: try again)."""
+
+[[unit]]
+id = "U-2086"
+item = "P-017"
+title = "kapel-runs: the owner side starts the runner as the gate user"
+deps = ["U-2085"]
+files = ["crates/kapel-runs/src/winowner.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-053. New module winowner.rs on top of winparts and winprepare: run_step(step, cancel) -> Option<i32>. On Windows: prepare, read the credential file (base64), decrypt the password (kapel-winsandbox secret, with the configured entropy), start the copied runner as the gate user without a window, wait (backstop and cancel), copy the output of the step to the asked file, and read the result. Every failure, a time out and a cancel are no result; no error text holds the password or the text of the credential file. On other systems there is no result. No decision about network name lookup, ping or the shared logon session belongs here. Draft: branch unit/U-1847 (git show unit/U-1847:crates/kapel-runs/src/winowner.rs); take only run_step, the end of the attempt and the test that a missing credential file gives no result and leaves no run folder. Run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh test -p kapel-runs'; it must pass (exit 78 means busy: try again)."""
+
+# ---------- units added by a sub-center for item P-058: SC-103 flaky tests seen red in gates this morning
+
+[[unit]]
+id = "U-2087"
+item = "P-058"
+title = "kapel tests: the centerlaunch switched-system stand-in reads its input before it ends"
+deps = []
+files = ["crates/kapel/src/centerlaunch.rs"]
+size = 30
+check = "cargo test -p kapel --lib centerlaunch"
+what = """R-055, urgent flaky test centerlaunch::tests::a_center_starts_under_the_switched_system_and_its_center_model (crates/kapel/src/centerlaunch.rs): red in many gates, also red and green on one commit. Suspected cause, the same race as fixed in lostfeed and pageslive, to confirm: its stand-in claude is the program `true`, which ends at once while the host still writes initialize and the first prompt (a delay before send_user_message in sessiontask::start should make it fail every time). Fix in the test module only: a stand-in script that ignores its arguments and reads its input (both lines) before it ends, written by a child process, as the other test of this module does. Raise short waits of the module to a generous limit (120 s). Keep every assert; never mark a test ignored, no retry that accepts a failure. PROOF: reproduce first (a temporary delay, reverted, is fine) and name the cause; after the fix run the changed tests at least 20 times in a row, all green, through the run limiter, one run at a time, in the foreground."""
+
+[[unit]]
+id = "U-2088"
+item = "P-058"
+title = "kapel tests: page_slow_actions gives the stand-in device its own claude"
+deps = []
+files = ["crates/kapel/tests/page_slow_actions.rs"]
+size = 30
+check = "cargo test -p kapel --test page_slow_actions"
+what = """R-055, flaky test another_page_is_answered_while_a_slow_ssh_action_waits (crates/kapel/tests/page_slow_actions.rs): after the limits were raised it failed once at the assert that the project `fresh` has one session_created event. Suspected cause, to confirm by reading the command the stand-in ssh gets and by printing the journal: the stand-in runs the device command on this machine with the inherited PATH, so the creation session starts whatever program named claude is found there, or none, and a program that ends before the host has written both lines gives a broken pipe. A test must never depend on or start an installed claude: put a stand-in `claude` that reads its input until it is closed into a folder that the stand-in ssh puts first in PATH (as crates/kapel/tests/device_retry.rs does), written by a child process. Check page_create.rs, page_ssh.rs and page_connection.rs for the same fault and name any in the summary. Keep every assert; never mark a test ignored, no retry that accepts a failure. PROOF: reproduce first (a temporary delay, reverted, is fine) and name the cause; after the fix run the changed tests at least 20 times in a row, all green, through the run limiter, one run at a time, in the foreground."""
+
+[[unit]]
+id = "U-2089"
+item = "P-058"
+title = "kapel tests: the per-turn bound of the slow ssh tests allows a loaded machine"
+deps = []
+files = ["crates/kapel/tests/line_slow.rs", "crates/kapel/tests/package_slow.rs", "crates/kapel/tests/device_slow.rs"]
+size = 30
+check = "cargo test -p kapel --test line_slow --test package_slow --test device_slow"
+what = """R-055, R-010, flaky: crates/kapel/tests/line_slow.rs (the assert that a turn did not wait for ssh, red in the gates of two units) and crates/kapel/tests/package_slow.rs (the same assert, red once) fail on a loaded machine because one turn, which runs git and starts processes, can take more than 10 s. The check must keep its meaning, to tell a turn that waits for the blocked stand-in from one that does not: raise BOTH together, the time the blocked stand-in holds before it gives up (about 600 s, counted so that a slow machine only makes it longer) and the bound of a turn (60 s), so the bound stays far below the blocking time; the stand-in must still end when the temp folder is removed. Same change in crates/kapel/tests/device_slow.rs. Show with a temporary change (reverted) that a turn that does wait for the blocked stand-in still fails the test. Keep every assert; never mark a test ignored, no retry that accepts a failure. PROOF: reproduce first (a temporary delay, reverted, is fine) and name the cause; after the fix run the changed tests at least 20 times in a row, all green, through the run limiter, one run at a time, in the foreground."""
