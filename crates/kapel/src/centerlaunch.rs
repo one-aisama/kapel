@@ -51,25 +51,38 @@ pub fn launch_center(
     connection: Option<String>,
     extra: Option<&str>,
 ) -> Result<SessionRecord, String> {
-    let project = &parts.project;
-    let setting = project.roles.center.as_ref().unwrap_or(&project.roles.executor);
     let number = next_name(&format!("center-{}", case.seq), events);
-    let mut folder = parts.units.join(&case.unit);
     let uncomposed = case.kind == CaseKind::Uncomposed;
-    if uncomposed || !folder.is_dir() {
-        folder = parts.units.join(&number);
-        std::fs::create_dir_all(&folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
-    }
-    let shown = folder.to_string_lossy().into_owned();
+    let own = uncomposed || !parts.units.join(&case.unit).is_dir();
+    let name = if own { number.clone() } else { case.unit.clone() };
+    let shown = parts.units.join(&name).to_string_lossy().into_owned();
     let parents = if uncomposed {
         item_parents(parts, events, &case.unit)
     } else {
         unitdirs::parent_texts(&parts.plan, &parts.requirements, &case.unit)
     };
-    let mut prompt = case_prompt(events, &project.name, &parts.plan, case, &parents, &shown);
+    let mut prompt = case_prompt(events, &parts.project.name, &parts.plan, case, &parents, &shown);
     if let Some(extra) = extra {
         prompt = format!("{prompt}\n{extra}");
     }
+    launch_session(parts, events, number, &name, &case.unit, prompt, connection)
+}
+
+/// Starts a fresh center session `number` about `unit` with `prompt` on `connection`, in the folder `name`
+/// of the units, which is made if absent.
+pub(crate) fn launch_session(
+    parts: &CenterParts,
+    events: &[Recorded],
+    number: String,
+    name: &str,
+    unit: &str,
+    prompt: String,
+    connection: Option<String>,
+) -> Result<SessionRecord, String> {
+    let project = &parts.project;
+    let setting = project.roles.center.as_ref().unwrap_or(&project.roles.executor);
+    let folder = parts.units.join(name);
+    std::fs::create_dir_all(&folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
     let system = current_system(&project.name, events).unwrap_or_else(|| project.name.clone());
     let models = system_role_models(events, &system);
     let version = started_version(events, &system)?.unwrap_or_else(|| project.env_version.clone());
@@ -77,7 +90,7 @@ pub fn launch_center(
     let request = WorkerRequest {
         session: NewSession {
             device: "local".into(),
-            folder: shown,
+            folder: folder.to_string_lossy().into_owned(),
             role: Role::Center,
             model,
             effort: setting.effort,
@@ -93,7 +106,7 @@ pub fn launch_center(
         items: vec![StartItem::Rules],
     };
     let mut started =
-        start_center(request, &project.name, &case.unit, prompt).map_err(|refused| refused.error.to_string())?;
+        start_center(request, &project.name, unit, prompt).map_err(|refused| refused.error.to_string())?;
     started.record.connection = connection;
     let plan = brief_of(&parts.plan, None);
     let (launch, notes) = gifted_launch(&started, events, local_os(), center_rules(), plan, Some(&folder))?;
@@ -101,7 +114,7 @@ pub fn launch_center(
     parts.host.launch(Launching {
         tag: Tag {
             record: record.clone(),
-            unit: case.unit.clone(),
+            unit: unit.into(),
         },
         program: "sh".into(),
         args: claude_args(&record, &parts.claude, &folder, launch.args),
