@@ -279,6 +279,8 @@ impl LocalHarness {
         let unknown = || format!("session {} was not asked for", record.number);
         let unit = self.asked.remove(&record.number).ok_or_else(unknown)?;
         let (folder, rules) = match record.role {
+            // A batch reviewer reads the commits of several units: only the project repository holds all (R-057).
+            Role::Reviewer if started.prompt.starts_with("## UNIT ") => (parts.repo.clone(), reviewer_rules()),
             Role::Executor => {
                 let main = &parts.project.main_branch;
                 let folder = unitdirs::ensure_unit_folder(&parts.repo, &parts.units, &unit, main)?;

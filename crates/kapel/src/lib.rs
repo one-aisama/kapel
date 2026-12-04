@@ -3,6 +3,7 @@
 #[macro_use]
 mod logline;
 
+mod batchanswer;
 pub mod cardversions;
 pub mod centerdesk;
 pub mod centerlaunch;
