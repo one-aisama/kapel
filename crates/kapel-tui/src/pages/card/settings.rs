@@ -107,8 +107,7 @@ mod tests {
         let links = [
             "Claude Code · account 3",
             "Claude Code · account 1",
-            "Codex · account 2",
-            "Grok Build · account 1",
+            "Claude Code · account 2",
         ];
         assert_eq!(labels[..2], [system, t("card.norms_row")]);
         assert_eq!(labels[2..], links);
@@ -120,10 +119,10 @@ mod tests {
     fn m_changes_the_model_of_the_third_connection() {
         let mut app = sample_app();
         app.project_page("shop-bot", 5);
-        press(&mut app, &[KeyCode::End, KeyCode::Up, KeyCode::Char('m')]);
+        press(&mut app, &[KeyCode::End, KeyCode::Char('m')]);
         let card = app.source.card_info("shop-bot");
         let models = card.map(|i| i.links.into_iter().map(|l| l.model).collect::<Vec<_>>());
-        let expected = ["opus", "opus", "sonnet", "opus"].map(str::to_owned);
+        let expected = ["opus", "opus", "sonnet"].map(str::to_owned);
         assert_eq!(models, Some(expected.to_vec()));
     }
 

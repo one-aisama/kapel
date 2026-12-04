@@ -226,7 +226,7 @@ mod tests {
     fn a_sample_project_holds_links_and_an_unknown_one_none() {
         let sample = Sample::default();
         let info = sample.card_info("shop-bot");
-        assert_eq!(info.map(|i| i.links.len()), Some(4));
+        assert_eq!(info.map(|i| i.links.len()), Some(3));
         assert_eq!(sample.card_info("nope"), None);
         assert_eq!(sample.systems_to_choose().len(), 2);
     }
