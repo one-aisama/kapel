@@ -24454,3 +24454,25 @@ files = ["crates/kapel-tui/src/live/work.rs", "crates/kapel-tui/src/data/mod.rs"
 size = 65
 check = "cargo test -p kapel-tui"
 what = """R-125. crates/kapel-tui/src/live/work.rs: WorkSource::send(id, text): read the conversation page of id; when its ask holds a question, send Action::Answer{notification, reply: Reply::Text{text}}, else Action::SendMessage{session: id, text}; a refused action of a session whose page is not open gives the new Refusal::Finished (data/mod.rs; its text work.refused_finished in both locale files, shown by screen/input.rs refused). Tests with the stand-in link: send gives SendMessage or Answer; a refused send gives Finished when the session is not open and Invalid when it is. Draft: branch unit/U-2041 (`git show unit/U-2041:crates/kapel-tui/src/live/work.rs` and its diff of data/mod.rs, screen/input.rs and the locale files); this part completes the draft."""
+
+# ---------- units added by a sub-center for item P-038: SC-107: non-blocking review findings (R-051)
+
+[[unit]]
+id = "U-2184"
+item = "P-038"
+title = "kapel: a cut conversation text shows that it was cut"
+deps = []
+files = ["crates/kapel/src/transcript.rs"]
+size = 25
+check = "cargo test -p kapel"
+what = """R-051, R-125 (review finding). crates/kapel/src/transcript.rs: when push cuts a text longer than the kept length, the kept text ends with the mark U+2026 (the horizontal ellipsis), the whole kept text still within the length limit. Test: a long text ends with the mark and has the limit's number of characters; a text of exactly the limit is unchanged."""
+
+[[unit]]
+id = "U-2185"
+item = "P-038"
+title = "kapel serve: the served settings fill the new session defaults of the served project only"
+deps = []
+files = ["crates/kapel/src/pageslive.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """R-051, R-004 (review finding). crates/kapel/src/pageslive.rs: HostLive session_defaults replaces model and effort by the creation parts only when the asked project is the served one; for another project the defaults stay as found. Test in the same file or beside the existing tests of HostLive: the defaults of another project are unchanged."""
