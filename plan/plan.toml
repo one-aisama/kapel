@@ -22814,7 +22814,7 @@ what = """R-125. New module crates/kapel/src/transcript.rs (declared in lib.rs; 
 id = "U-2036"
 item = "P-038"
 title = "kapel: the session host records each session's conversation"
-deps = ["U-2035"]
+deps = ["U-2095"]
 files = ["crates/kapel/src/sessiontask.rs", "crates/kapel/src/host.rs", "crates/kapel/src/hostprep.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -23421,3 +23421,101 @@ files = ["crates/kapel-runs/src/winowner.rs", "crates/kapel-runs/src/lib.rs", "d
 size = 90
 check = "cargo test -p kapel-runs"
 what = """R-077, R-133, R-053. New module winowner.rs on top of winparts and winprepare: run_step(step, cancel) -> Option<i32>. On Windows: prepare, read the credential file (base64), decrypt the password (kapel-winsandbox secret, with the configured entropy), start the copied runner as the gate user without a window, wait (backstop and cancel), copy the output of the step to the asked file, and read the result. Every failure, a time out and a cancel are no result; no error text holds the password or the text of the credential file. On other systems there is no result. No decision about network name lookup, ping or the shared logon session belongs here. Draft: branch unit/U-1847 (git show unit/U-1847:crates/kapel-runs/src/winowner.rs); take only run_step, the end of the attempt and the test that a missing credential file gives no result and leaves no run folder. Run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh test -p kapel-runs'; it must pass (exit 78 means busy: try again)."""
+
+# ---------- units added by a sub-center for item P-058: SC-103 flaky tests seen red in gates this morning
+
+[[unit]]
+id = "U-2087"
+item = "P-058"
+title = "kapel tests: the centerlaunch switched-system stand-in reads its input before it ends"
+deps = []
+files = ["crates/kapel/src/centerlaunch.rs"]
+size = 30
+check = "cargo test -p kapel --lib centerlaunch"
+what = """R-055, urgent flaky test centerlaunch::tests::a_center_starts_under_the_switched_system_and_its_center_model (crates/kapel/src/centerlaunch.rs): red in many gates, also red and green on one commit. Suspected cause, the same race as fixed in lostfeed and pageslive, to confirm: its stand-in claude is the program `true`, which ends at once while the host still writes initialize and the first prompt (a delay before send_user_message in sessiontask::start should make it fail every time). Fix in the test module only: a stand-in script that ignores its arguments and reads its input (both lines) before it ends, written by a child process, as the other test of this module does. Raise short waits of the module to a generous limit (120 s). Keep every assert; never mark a test ignored, no retry that accepts a failure. PROOF: reproduce first (a temporary delay, reverted, is fine) and name the cause; after the fix run the changed tests at least 20 times in a row, all green, through the run limiter, one run at a time, in the foreground."""
+
+[[unit]]
+id = "U-2088"
+item = "P-058"
+title = "kapel tests: page_slow_actions gives the stand-in device its own claude"
+deps = []
+files = ["crates/kapel/tests/page_slow_actions.rs"]
+size = 30
+check = "cargo test -p kapel --test page_slow_actions"
+what = """R-055, flaky test another_page_is_answered_while_a_slow_ssh_action_waits (crates/kapel/tests/page_slow_actions.rs): after the limits were raised it failed once at the assert that the project `fresh` has one session_created event. Suspected cause, to confirm by reading the command the stand-in ssh gets and by printing the journal: the stand-in runs the device command on this machine with the inherited PATH, so the creation session starts whatever program named claude is found there, or none, and a program that ends before the host has written both lines gives a broken pipe. A test must never depend on or start an installed claude: put a stand-in `claude` that reads its input until it is closed into a folder that the stand-in ssh puts first in PATH (as crates/kapel/tests/device_retry.rs does), written by a child process. Check page_create.rs, page_ssh.rs and page_connection.rs for the same fault and name any in the summary. Keep every assert; never mark a test ignored, no retry that accepts a failure. PROOF: reproduce first (a temporary delay, reverted, is fine) and name the cause; after the fix run the changed tests at least 20 times in a row, all green, through the run limiter, one run at a time, in the foreground."""
+
+[[unit]]
+id = "U-2089"
+item = "P-058"
+title = "kapel tests: the per-turn bound of the slow ssh tests allows a loaded machine"
+deps = []
+files = ["crates/kapel/tests/line_slow.rs", "crates/kapel/tests/package_slow.rs", "crates/kapel/tests/device_slow.rs"]
+size = 30
+check = "cargo test -p kapel --test line_slow --test package_slow --test device_slow"
+what = """R-055, R-010, flaky: crates/kapel/tests/line_slow.rs (the assert that a turn did not wait for ssh, red in the gates of two units) and crates/kapel/tests/package_slow.rs (the same assert, red once) fail on a loaded machine because one turn, which runs git and starts processes, can take more than 10 s. The check must keep its meaning, to tell a turn that waits for the blocked stand-in from one that does not: raise BOTH together, the time the blocked stand-in holds before it gives up (about 600 s, counted so that a slow machine only makes it longer) and the bound of a turn (60 s), so the bound stays far below the blocking time; the stand-in must still end when the temp folder is removed. Same change in crates/kapel/tests/device_slow.rs. Show with a temporary change (reverted) that a turn that does wait for the blocked stand-in still fails the test. Keep every assert; never mark a test ignored, no retry that accepts a failure. PROOF: reproduce first (a temporary delay, reverted, is fine) and name the cause; after the fix run the changed tests at least 20 times in a row, all green, through the run limiter, one run at a time, in the foreground."""
+
+# ---------- units added by a sub-center for item P-049: SC-105: R-142 checked with a system a session wrote
+
+[[unit]]
+id = "U-2090"
+item = "P-049"
+title = "Served program test: a project is created with a system a session wrote"
+deps = ["U-2077"]
+files = ["crates/kapel/tests/system_session.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-142, R-011, test only: extend crates/kapel/tests/system_session.rs. A connection is seeded in the journal before serving (kapel_system::connection::added_event, as in page_create.rs). After the new system is saved by its session, Query::NewProjectChoices offers it; the owner sends Action::CreateProject naming it, with this device and a chosen existing folder. Check: the creation session starts in the chosen folder (the stand-in claude's working directory leaves its file there), the journal's session_created of the new project has that folder and the written system's name, and there is no creation_session_failed. Keep it compact; the existing checks stay. If a check cannot pass, report the product defect; do not weaken it."""
+
+# ---------- cut of U-1624 by the center: over the size limit, and its served run ended with no result before the gate. U-1624 dropped; its draft is on unit/U-1624.
+
+[[unit]]
+id = "U-2091"
+item = "P-054"
+title = "Served program: a unit in progress reaches its gate step on the Attempt page"
+deps = ["U-1621", "U-1623"]
+files = ["crates/kapel/tests/page_attempt.rs"]
+size = 100
+check = "cargo test -p kapel --test page_attempt"
+what = """R-104 through the real program: new test crates/kapel/tests/page_attempt.rs: fixtures, a stand-in claude on PATH and the served `kapel serve --project` as in tests/page_journal.rs, a gate step of the unit that waits for a file, and the assertion that the Attempt page over the socket shows the Gate step as current while it waits; then let it go and stop the program. Draft: the dropped unit's test is on branch unit/U-1624 (`git show unit/U-1624:crates/kapel/tests/page_attempt.rs`). In its one completed run the executor run ended with no result and never handed in; the cause is not known: find it (print the core log and journal on failure) and fix the test setup; if the cause is in product code, report it and stop."""
+
+[[unit]]
+id = "U-2092"
+item = "P-054"
+title = "Served program: the running test shows on the Attempt and Run pages"
+deps = ["U-2091"]
+files = ["crates/kapel/tests/page_attempt.rs"]
+size = 50
+check = "cargo test -p kapel --test page_attempt"
+what = """R-104 check: in crates/kapel/tests/page_attempt.rs assert, while the gate step waits, that the Attempt page and the Run page of the run show the running test and that they match the journal's gate_tests_planned and gate_test_started entries. Draft: branch unit/U-1624, same file; take only this part."""
+
+[[unit]]
+id = "U-2093"
+item = "P-054"
+title = "Served program: the outcome shows on the Attempt and Run pages"
+deps = ["U-2092"]
+files = ["crates/kapel/tests/page_attempt.rs"]
+size = 45
+check = "cargo test -p kapel --test page_attempt"
+what = """R-104 check: in crates/kapel/tests/page_attempt.rs create the awaited file and assert that both pages then show the test results and the run outcome, matching gate_tests_finished, run_finished and the unit status. Draft: branch unit/U-1624, same file; take only this part."""
+
+# ---------- cut of U-2035 by the center: over the size limit (170 added lines). U-2035 dropped; its draft is on unit/U-2035.
+
+[[unit]]
+id = "U-2094"
+item = "P-038"
+title = "kapel: the store of the kept conversations of hosted sessions"
+deps = ["U-2033", "U-2034"]
+files = ["crates/kapel/src/transcript.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-125. New module crates/kapel/src/transcript.rs (declared in lib.rs): pub struct Transcripts (Clone, Default; an Arc<Mutex<..>> map by session number, kept in memory only, never written anywhere). Per session: entries (kapel_link::ConversationEntry), the count of entries already dropped (at most 500 entries are kept, the oldest are dropped), busy, live (false once ended), ask: Option<kapel_link::OpenAsk>. Methods: begin(number, resumes: Option<&str>) creates the log, live and not busy, copying the kept entries of the resumed session when there are some; push(number, entry) cuts a text longer than 20000 characters on a char boundary; set_busy(number); set_ask(number, Option<OpenAsk>); end(number): live false, busy false, ask None; get(number) -> Option<kapel_link::Conversation> with all kept entries, first = dropped count, total = first + entries, open false and continued_as None (the caller decides open), busy and ask from the log; live(number) -> bool. Tests: the limit drops the oldest and moves first; a resumed log starts with the old entries. The reading of stream lines is the next unit. Draft: the dropped unit's code is on branch unit/U-2035 (`git show unit/U-2035:crates/kapel/src/transcript.rs`); take only this part."""
+
+[[unit]]
+id = "U-2095"
+item = "P-038"
+title = "kapel: stream lines of a session become conversation entries"
+deps = ["U-2094"]
+files = ["crates/kapel/src/transcript.rs"]
+size = 65
+check = "cargo test -p kapel"
+what = """R-125. crates/kapel/src/transcript.rs: Transcripts::line(number, &kapel_claude::Incoming): an assistant Turn::Message without parent_tool_use_id gives one Model entry for its non-blank texts joined by a newline, then one Tool entry per tool call (name from tool_uses, line from tool_lines); an Incoming::Result sets busy false, and an error result adds a Note entry with its subtype; all other lines give nothing. Test: assistant text and tool calls become entries and a subagent message none. Draft: the dropped unit's code is on branch unit/U-2035 (`git show unit/U-2035:crates/kapel/src/transcript.rs`); take only this part."""
