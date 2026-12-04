@@ -1245,7 +1245,7 @@ mod tests {
             feed.signals(&mut core);
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        let retried = json!({"system": "windows", "try": 1});
+        let retried = json!({"system": "windows", "try": 1, "device": "dev-a"});
         assert_eq!(found(&core), Some(("system_gate_retried".to_owned(), Some(retried))));
         Ok(())
     }
