@@ -21,6 +21,7 @@ pub mod unpin;
 pub mod winconfig;
 pub mod winenv;
 pub mod wingrant;
+pub mod winowner;
 pub mod winparts;
 pub mod winprepare;
 pub mod winrunner;

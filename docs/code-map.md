@@ -256,6 +256,7 @@
 | `crates/kapel-runs/src/winconfig.rs` | Windows gate settings of the local config and the synthetic SID of one run (R-077, R-133, R-053). |
 | `crates/kapel-runs/src/winenv.rs` | The explicit environment of a Windows gate step: nothing is taken from the caller (R-077, R-133, R-053). |
 | `crates/kapel-runs/src/wingrant.rs` | Rights of one Windows gate run on its folders, given with icacls and removed by a guard (R-077, R-133, R-053). |
+| `crates/kapel-runs/src/winowner.rs` | The owner side of one Windows gate step: the runner started as the gate user and its result (R-077, R-133, R-053). |
 | `crates/kapel-runs/src/winparts.rs` | The pieces of the owner side of a Windows gate step: credential text, account SID, run folder, runner wait (R-077, R-133, R-053). |
 | `crates/kapel-runs/src/winprepare.rs` | Preparation of one Windows gate step by its owner: run folder, rights, desktop and request (R-077, R-133, R-053). |
 | `crates/kapel-runs/src/winrunner.rs` | The runner of one Windows gate step inside the gate user: its request, its run and its result (R-077, R-133, R-053). |
