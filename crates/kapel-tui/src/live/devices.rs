@@ -1,6 +1,7 @@
 //! The live devices and Processes page: the devices and machines of the link, its jobs and their journal (R-120).
 
 mod attempt;
+mod journal;
 mod run;
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -11,6 +12,7 @@ use super::Live;
 use crate::data::Refusal;
 use crate::data::devices::{DeviceInfo, DeviceSource, Presence};
 use crate::data::processes::attempt::AttemptDetails;
+use crate::data::processes::journal::UnitJournal;
 use crate::data::processes::run::RunDetails;
 use crate::data::processes::{Job, JobState, Machine, ProcessSource};
 use crate::text::fill;
@@ -157,6 +159,18 @@ impl ProcessSource for Live {
         };
         match self.page(&query) {
             Some(Page::ProjectAttempt(page)) => Some(attempt::details(page)),
+            _ => None,
+        }
+    }
+
+    fn unit_journal(&self, project: &str, unit: &str) -> Option<UnitJournal> {
+        let query = Query::Journal {
+            project: Some(project.to_owned()),
+            unit: Some(unit.to_owned()),
+            before_seq: None,
+        };
+        match self.page(&query) {
+            Some(Page::Journal(page)) => Some(journal::unit_journal(page)),
             _ => None,
         }
     }
