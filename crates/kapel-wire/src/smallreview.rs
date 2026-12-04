@@ -51,7 +51,8 @@ fn from_finding(events: &[Recorded], project: &str, unit: &str) -> bool {
 
 /// The `unit` of the viewed plan at `commit` as the batch check sees it, refused when it is above the
 /// setting small_review_lines or neither tests only nor from a review finding. `diff` reads the real
-/// diff of a unit's commit; its size and touched files count, not the planned ones.
+/// diff of a unit's commit. The module comes from the planned files; the size and the tests-only mark come
+/// from the touched ones.
 pub fn batch_unit(
     plan: &PlanFile,
     events: &[Recorded],
@@ -106,6 +107,7 @@ fn standing_hand_in<'a>(events: &'a [Recorded], project: &str, unit: &str) -> Op
 
 /// Whether the handed-in `unit` waits for another small unit of its module, or which units, in plan
 /// order, one reviewer takes now. A running unit not yet handed in is judged by its planned size and files.
+/// Another handed-in unit that is refused or whose diff cannot be read is left out of the group.
 pub fn small_review(
     plan: &PlanFile,
     events: &[Recorded],
@@ -128,11 +130,7 @@ pub fn small_review(
             continue;
         }
         match standing_hand_in(events, project, &other.id) {
-            Some((commit, false)) => match batch_unit(plan, events, project, &other.id, commit, diff) {
-                Ok(offered) => group.push(offered),
-                Err(BatchUnitError::Refused(_)) => {}
-                Err(error) => return Err(error),
-            },
+            Some((commit, false)) => group.extend(batch_unit(plan, events, project, &other.id, commit, diff).ok()),
             Some((_, true)) => {}
             None => {
                 let planned = BatchUnit {
@@ -219,13 +217,18 @@ mod tests {
     }
 
     fn handed_in(core: &mut Core, unit: &str) -> R {
+        handed_in_at(core, unit, &format!("c-{unit}"))
+    }
+
+    fn handed_in_at(core: &mut Core, unit: &str, commit: &str) -> R {
         let mut event = draft_in("p", "result_handed_in", Role::Executor, Some(unit), json!({}));
-        event.commit = Some(format!("c-{unit}"));
+        event.commit = Some(commit.into());
         core.record(event)?;
         Ok(())
     }
 
-    /// The answer for `unit` as `wait` or the ids of the group; every commit adds one line under tests.
+    /// The answer for `unit` as `wait` or the ids of the group; every commit adds one line under tests, but
+    /// the commit `large` adds 41 and the commit `gone` cannot be read.
     fn review(core: &Core, unit: &str) -> Result<String, String> {
         let mut text = String::from("wave = 1\n");
         // C is planned above the setting, D is of another module; the plan order is B, A.
@@ -235,9 +238,17 @@ mod tests {
         }
         let plan = parse_plan(&text).map_err(|e| format!("{e:?}"))?;
         let diff = |id: &str, commit: &str| {
-            assert_eq!(commit, format!("c-{id}"));
+            let lines = match commit {
+                "gone" => return Err(UnitDiffError::BadRevision(commit.into())),
+                "large" => 41,
+                _ => {
+                    assert_eq!(commit, format!("c-{id}"));
+                    1
+                }
+            };
+            let added = "+fn f() {}\n".repeat(lines);
             Ok(format!(
-                "--- /dev/null\n+++ b/m/tests/{id}.rs\n@@ -0,0 +1 @@\n+fn f() {{}}\n"
+                "--- /dev/null\n+++ b/m/tests/{id}.rs\n@@ -0,0 +1,{lines} @@\n{added}"
             ))
         };
         match small_review(&plan, core.events_after(0), "p", unit, &diff).map_err(|e| e.to_string())? {
@@ -289,6 +300,28 @@ mod tests {
         let moved = record_move_in(&mut core, "p", "A", UnitStatus::AtGate, Role::Program, &proof);
         moved.map_err(|e| format!("{e:?}"))?;
         assert!(none(review(&core, "A")));
+        Ok(())
+    }
+
+    #[test]
+    fn another_unit_that_is_unreadable_or_above_the_setting_is_left_out() -> R {
+        let dir = TestDir::new("smallreview", "left-out")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        handed_in(&mut core, "A")?;
+        handed_in_at(&mut core, "B", "gone")?;
+        assert_eq!(review(&core, "A")?, "A");
+        assert!(review(&core, "B").is_err_and(|why| why.contains("bad revision")));
+        handed_in_at(&mut core, "B", "large")?;
+        assert_eq!(review(&core, "A")?, "A");
+        Ok(())
+    }
+
+    #[test]
+    fn an_unknown_unit_is_an_error() -> R {
+        let dir = TestDir::new("smallreview", "unknown")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        handed_in(&mut core, "Z")?;
+        assert!(review(&core, "Z").is_err_and(|why| why.contains("unit Z is not in the plan")));
         Ok(())
     }
 }
