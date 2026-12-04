@@ -1,6 +1,7 @@
 //! The device desk: the pool, the run list, upkeep and the next start decision of the loop (R-060, R-062, R-063, R-067, R-068, R-072).
 
 use crate::devbeat::{Alive, Beater};
+use crate::devcard::admit_to_local;
 use crate::devload::{LoadBeat, MeasuredLoads, Meter};
 use crate::devloss::sweep;
 use crate::devpool::DevicePool;
@@ -19,6 +20,7 @@ use kapel_device::waitreason::WaitReason;
 use kapel_device::{DeviceCard, DeviceId, PoolState};
 use kapel_metrics::settings::Settings;
 use kapel_runs::device::DeviceView;
+use kapel_runs::list::{Run, RunList};
 use kapel_runs::run::{Requirements, RunId};
 use kapel_wire::deviceroom::{places, running_runs};
 use kapel_wire::inbox::{record_withdrawal, waiting_from_events};
@@ -211,8 +213,9 @@ impl DeviceDesk {
         let Some(placer) = &self.placer else {
             return;
         };
-        let (views, cards) = self.offered(settings);
+        let (views, mut cards) = self.offered(settings);
         let events = core.events_after(0);
+        admit_waiting(&mut cards, &RunMirror::of_all_projects(events).list);
         let ids: Vec<DeviceId> = views
             .iter()
             .filter_map(|v| DeviceId::new(v.name.as_str()).ok())
@@ -258,33 +261,28 @@ impl DeviceDesk {
         })
     }
 
-    /// R-066: the waiting runs of the list in the order they should start.
-    fn order(&self, settings: &Settings, now: u64) -> Result<Vec<RunId>, CoreError> {
-        let projects = std::slice::from_ref(&self.project);
-        let rule = rule_from_settings(settings, projects).map_err(CoreError::JournalFault)?;
-        Ok(next_waiting(&self.mirror.list, now, &rule))
-    }
-
-    /// R-066, R-067: the waiting runs of this project that have a unit and that a device offered now fits, in the
-    /// order they should start. With a placer it must be able to take the run; without one only the session device,
-    /// if named, runs sessions. The caller has the mirror follow the journal first.
+    /// R-060, R-066, R-067: the waiting runs of this project that have a unit, in the order they should start, as
+    /// long as each is the first run of all projects that a device offered now fits. With a placer it must be able
+    /// to take the run; without one only the session device, if named, runs sessions.
     pub fn startable(&self, core: &Core, settings: &Settings, now: u64) -> Result<Vec<(RunId, String)>, CoreError> {
-        let (mut views, cards) = self.offered(settings);
+        let all = RunMirror::of_all_projects(core.events_after(0)).list;
+        let (mut views, mut cards) = self.offered(settings);
+        admit_waiting(&mut cards, &all);
         views.retain(|view| self.sessions.as_ref().is_none_or(|device| *device == view.name));
         let views = Self::with_full_busy(core, views);
-        let fits = |id: &RunId| {
-            let list = &self.mirror.list;
-            let run = list.runs().iter().find(|run| run.id == *id);
-            match &self.placer {
-                Some(placer) => run.is_some_and(|run| placer.can_take(&self.project, &run.requirements)),
-                None => matches!(
-                    first_to_start(list, &views, &cards, &[*id], MIN_FREE_CPU),
-                    Some((_, Decision::Go(_)))
-                ),
-            }
+        let fits = |run: &&Run| match &self.placer {
+            Some(placer) => placer.can_take(&run.project.0, &run.requirements),
+            None => matches!(
+                first_to_start(&all, &views, &cards, &[run.id], MIN_FREE_CPU),
+                Some((_, Decision::Go(_)))
+            ),
         };
-        let ready = self.order(settings, now)?.into_iter().filter(fits);
-        Ok(ready.filter_map(|id| Some((id, self.unit_of(core, id)?))).collect())
+        let ordered = order(&all, settings, now)?.into_iter();
+        let waiting = ordered.filter_map(|id| all.runs().iter().find(|run| run.id == id));
+        let ours = waiting.filter(fits).take_while(|run| run.project.0 == self.project);
+        Ok(ours
+            .filter_map(|run| Some((run.id, self.unit_of(core, run.id)?)))
+            .collect())
     }
 
     /// R-068: the run has started: its wait is forgotten and a question about a device for it is withdrawn.
@@ -324,7 +322,7 @@ impl DeviceDesk {
     /// that only finds its devices full holds nothing back; one that waits for a busy device holds the next start.
     /// Starts nothing.
     fn decide(&mut self, core: &mut Core, settings: &Settings, now: u64) -> Result<Verdict, CoreError> {
-        let mut order = self.order(settings, now)?;
+        let mut order = order(&self.mirror.list, settings, now)?;
         let (open, cards) = self.offered(settings);
         let views = Self::with_full_busy(core, open.clone());
         while let Some((run, Decision::Wait(reason, need))) =
@@ -382,6 +380,22 @@ impl DeviceDesk {
     }
 }
 
+/// R-066: the waiting runs of the list in the order they should start, with the weights of their projects.
+fn order(list: &RunList, settings: &Settings, now: u64) -> Result<Vec<RunId>, CoreError> {
+    let projects: Vec<String> = list.runs().iter().map(|run| run.project.0.clone()).collect();
+    let rule = rule_from_settings(settings, &projects).map_err(CoreError::JournalFault)?;
+    Ok(next_waiting(list, now, &rule))
+}
+
+/// R-060: the local device admits the project of every waiting run.
+fn admit_waiting(cards: &mut BTreeMap<String, DeviceCard>, list: &RunList) {
+    if let Some(card) = cards.get_mut("local") {
+        for run in list.runs() {
+            admit_to_local(card, &run.project.0);
+        }
+    }
+}
+
 /// The value of a setting; one the settings do not hold has the built-in default.
 fn setting(settings: &Settings, name: &str) -> u64 {
     let value = settings.get(name).or_else(|| Settings::default_of(name));
@@ -393,9 +407,9 @@ mod tests {
     use super::*;
     use crate::devjournal::card_data;
     use kapel_model::RunOutcome;
-    use kapel_runs::run::RunId;
+    use kapel_runs::run::{RunId, RunKind};
     use kapel_wire::device::device_event;
-    use kapel_wire::runevents::{record_run_finished, record_run_queued, record_run_started};
+    use kapel_wire::runevents::{record_run_finished, record_run_queued, record_run_queued_with, record_run_started};
     use serde_json::json;
 
     type R = Result<(), Box<dyn std::error::Error>>;
@@ -526,6 +540,54 @@ mod tests {
         desk.tick(&mut core, &Settings::default(), 5)?;
         assert_eq!(placer.offer().places, BTreeMap::from([("a".to_owned(), 4)]));
         assert_eq!(placer.offer().running, BTreeMap::from([("a".to_owned(), 2)]));
+        Ok(())
+    }
+
+    #[test]
+    fn a_desk_starts_its_run_only_when_it_is_the_first_of_all_projects_that_fits() -> R {
+        for placed in [false, true] {
+            let mut core = journal(&format!("everyone-{placed}"))?;
+            // The latest check of the local device was made by the project q.
+            join(&mut core, "local", "q")?;
+            record_run_queued(&mut core, "q", RunId(2), "U-2")?;
+            record_run_queued(&mut core, "p", RunId(3), "U-3")?;
+            let mut desks = Vec::new();
+            for project in ["p", "q"] {
+                let mut desk = DeviceDesk::open(&mut core, project, Box::new(Answers(true)))?;
+                if placed {
+                    desk = desk.with_placer(Placer::default());
+                }
+                desk.tick(&mut core, &Settings::default(), 5)?;
+                desks.push(desk);
+            }
+            let started = |core: &Core, settings: &Settings| -> Result<Vec<Vec<RunId>>, CoreError> {
+                let each = desks.iter().map(|desk| desk.startable(core, settings, 5));
+                each.map(|ready| Ok(ready?.into_iter().map(|(run, _)| run).collect()))
+                    .collect()
+            };
+            let mut settings = Settings::default();
+            assert_eq!(started(&core, &settings)?, [vec![RunId(3)], vec![]]);
+            settings
+                .change("project_weight_q", 3, "owner", "more for q", 1)
+                .map_err(|e| e.to_string())?;
+            assert_eq!(started(&core, &settings)?, [vec![], vec![RunId(2)]]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_run_of_another_project_that_fits_no_device_holds_nothing_back() -> R {
+        let mut core = journal("unfit-other")?;
+        let windows = Requirements {
+            os: Some(kapel_runs::run::Os::Windows),
+            ..Requirements::default()
+        };
+        record_run_queued_with(&mut core, "q", RunId(2), "U-2", RunKind::HoldsOtherWork, &windows)?;
+        record_run_queued(&mut core, "p", RunId(3), "U-3")?;
+        let mut desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
+        desk.tick(&mut core, &Settings::default(), 5)?;
+        let ready = desk.startable(&core, &Settings::default(), 5)?;
+        assert_eq!(ready, [(RunId(3), "U-3".to_owned())]);
         Ok(())
     }
 
