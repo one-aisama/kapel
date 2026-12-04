@@ -157,6 +157,22 @@ impl PageImpl for NewSession {
         }
     }
 
+    fn enter(&self, app: &mut App, _win: &Win) {
+        let form = &app.pages.new_session;
+        let done = if form.number.is_empty() {
+            app.source.start_session(&form.draft)
+        } else {
+            app.source.continue_session(&form.number, &form.draft.message)
+        };
+        match done {
+            Ok(id) => {
+                app.pages.new_session = NewSessionForm::default();
+                app.open_session(&id);
+            }
+            Err(_) => app.say(t("work.new_refused")),
+        }
+    }
+
     fn form_key(&self, app: &mut App, win: &Win, key: KeyEvent) -> bool {
         let command = key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         match key.code {
@@ -185,7 +201,10 @@ impl PageImpl for NewSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::Refusal;
     use crate::data::projects::{ProjectRow, ProjectState};
+    use crate::data::sessions::tests::session;
+    use crate::data::sessions::{Place, SessionInfo};
     use crate::data::work::WorkSource;
     use crate::shot::{ctrl, press, render_text, sample_app, typed};
 
@@ -237,7 +256,8 @@ mod tests {
         assert_eq!(app.pages.new_session.draft, expected);
     }
 
-    /// A stand-in source with two projects, each with its own defaults.
+    /// A stand-in source with two projects, each with its own defaults. It starts only the
+    /// defaults of project "one" and continues only session "7" with the message "go".
     struct Standing;
 
     impl crate::data::work::WorkSource for Standing {
@@ -250,6 +270,17 @@ mod tests {
                 permissions: "default".to_owned(),
                 ..SessionDraft::default()
             })
+        }
+
+        fn start_session(&mut self, draft: &SessionDraft) -> Result<String, Refusal> {
+            let known = self.session_defaults("one");
+            let taken = known.as_ref() == Some(draft);
+            taken.then(|| "started".to_owned()).ok_or(Refusal::Invalid)
+        }
+
+        fn continue_session(&mut self, id: &str, text: &str) -> Result<String, Refusal> {
+            let taken = (id, text) == ("7", "go");
+            taken.then(|| "continued".to_owned()).ok_or(Refusal::NotFound)
         }
     }
 
@@ -266,7 +297,12 @@ mod tests {
         }
     }
 
-    impl crate::data::sessions::SessionsSource for Standing {}
+    impl crate::data::sessions::SessionsSource for Standing {
+        fn sessions(&self) -> Vec<SessionInfo> {
+            let one = |id| session(id, Place::Central, None);
+            vec![one("started"), one("continued")]
+        }
+    }
     impl crate::data::notices::NoticeSource for Standing {}
     impl crate::data::card::CardSource for Standing {}
     impl crate::data::newproject::NewProjectSource for Standing {}
@@ -320,5 +356,42 @@ mod tests {
         assert_eq!(app.pages.new_session.draft, expected);
         press(&mut app, &[KeyCode::Right]);
         assert_eq!(app.pages.new_session.draft.permissions, "plan");
+    }
+
+    #[test]
+    fn one_enter_after_open_starts_with_the_defaults_and_opens_the_session() {
+        let mut app = App::new(Box::new(Standing));
+        open(&mut app, "one");
+        press(&mut app, &[KeyCode::Enter]);
+        assert_eq!(app.session.as_deref(), Some("started"));
+        assert!(app.win().is_none() && !app.home);
+        assert_eq!(app.pages.new_session.draft, SessionDraft::default());
+    }
+
+    #[test]
+    fn a_continue_number_continues_that_session() {
+        let mut app = App::new(Box::new(Standing));
+        open(&mut app, "one");
+        app.pages.new_session.draft.message = "go".to_owned();
+        press(&mut app, &[KeyCode::End, KeyCode::Up]);
+        typed(&mut app, "7");
+        press(&mut app, &[KeyCode::Enter]);
+        assert_eq!(app.session.as_deref(), Some("continued"));
+        assert!(app.win().is_none());
+        assert_eq!(app.pages.new_session.number, "");
+    }
+
+    #[test]
+    fn a_refusal_keeps_the_page_and_says_so() {
+        let mut app = App::new(Box::new(Standing));
+        open(&mut app, "two");
+        let draft = app.pages.new_session.draft.clone();
+        // From the first row: Enter starts on any row.
+        press(&mut app, &[KeyCode::Home, KeyCode::Enter]);
+        assert_eq!(app.toast, Some(t("work.new_refused")));
+        assert_ne!(t("work.new_refused"), "work.new_refused");
+        assert_eq!(app.win().map(|w| &w.page), Some(&Page::NewSession));
+        assert_eq!(app.pages.new_session.draft, draft);
+        assert_eq!(app.session, None);
     }
 }
