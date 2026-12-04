@@ -4,7 +4,7 @@ use kapel::detach::{RELAY, relay};
 use kapel::drive::{Driver, TURN, serve_loop};
 use kapel::localconfig::local_config_text;
 use kapel::localdevices::{connect_device, list_devices};
-use kapel::projectfiles::load_project;
+use kapel::projectfiles::load_project_or;
 use kapel::serve::{local_drivers, pages};
 use kapel::stop::stop;
 use kapel::tuicore::{TuiCore, launch};
@@ -21,6 +21,7 @@ use kapel_core::server::request;
 use kapel_project::card::ProjectKind;
 use kapel_tui::nocore::CoreAccess;
 use kapel_tui::source::Offline;
+use kapel_wire::planrebuild::from_journal;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -191,9 +192,11 @@ fn device_list(env: &dyn Fn(&str) -> Option<String>, out: &mut impl Write) -> i3
 
 /// Connects the device for the project of `project` on the journal of a stopped core, as `register` does.
 fn device_connect(journal: &Path, socket: &Path, id: &str, project: &Path) -> Result<String, String> {
-    let name = load_project(project)?.file.name;
     let config = local_config_text(&|k| std::env::var(k).ok())?;
-    on_stopped_core(journal, socket, |core| connect_device(core, &config, id, &name))
+    on_stopped_core(journal, socket, |core| {
+        let files = load_project_or(project, |name| from_journal(core.events_after(0), name))?;
+        connect_device(core, &config, id, &files.file.name)
+    })
 }
 
 /// Journal and socket paths by the rules of this system; `None` without a home directory.
