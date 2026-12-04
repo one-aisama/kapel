@@ -88,6 +88,7 @@ fn session_hook(hook: &Hook) -> SessionHook {
 }
 
 /// The role of a utility under `AGENTS` is named by the last segment of its location.
+/// The location `AGENTS` itself gives no role; any other one ending in a slash is an error.
 fn agents(system: &System) -> Result<Vec<SubRole>, String> {
     let mut names = BTreeSet::new();
     let mut roles = Vec::new();
@@ -95,9 +96,13 @@ fn agents(system: &System) -> Result<Vec<SubRole>, String> {
         let Some(path) = utility.location.strip_prefix(AGENTS) else {
             continue;
         };
+        if path.is_empty() {
+            continue;
+        }
         let name = path.rsplit_once('/').map_or(path, |(_, last)| last);
         if name.is_empty() {
-            continue;
+            let location = &utility.location;
+            return Err(format!("the subagent role location {location:?} ends in a slash"));
         }
         if !names.insert(name) {
             return Err(format!("two subagent roles are named {name:?}"));
@@ -263,7 +268,7 @@ mod tests {
     }
 
     #[test]
-    fn a_role_name_is_the_last_segment_and_an_empty_one_gives_no_role() -> Result<(), String> {
+    fn a_role_name_is_the_last_segment_and_the_bare_prefix_gives_no_role() -> Result<(), String> {
         let mut system = system();
         system.utilities = vec![
             part("bare", "agents/", "none"),
@@ -274,6 +279,14 @@ mod tests {
         let names: Vec<_> = roles.iter().map(|r| (&*r.name, &*r.prompt)).collect();
         assert_eq!(names, [("scout", "read")]);
         Ok(())
+    }
+
+    #[test]
+    fn a_role_location_ending_in_a_slash_is_refused() {
+        let mut system = system();
+        system.utilities = vec![part("team", "agents/team/", "lead")];
+        let refused = Err("the subagent role location \"agents/team/\" ends in a slash".to_string());
+        assert_eq!(agents(&system), refused);
     }
 
     #[test]
