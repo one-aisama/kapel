@@ -1,5 +1,6 @@
 //! Pending reviews: the gate and the review of a handed-in commit join into the Gated signal (R-050, R-057, R-058).
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::mem::take;
 use std::path::Path;
@@ -33,6 +34,7 @@ use crate::limiterwait::{SlotDesk, is_busy};
 use crate::othersystems::OtherSystems;
 use crate::remoteclone::RemoteRepo;
 use crate::reviewjournal::accepted_hand_in;
+use crate::touched;
 use crate::verdictfile;
 use crate::wire_weakening::{Next, next, second_reviewer};
 
@@ -68,6 +70,8 @@ pub type SystemSteps<'a> = dyn Fn(Os, &str, Vec<SystemCheck>) -> Vec<(Step, bool
 struct Pending {
     commit: String,
     base: String,
+    /// The paths the commit changes against the base, read once; `None` inside when they cannot be told.
+    changed: OnceCell<Option<Vec<String>>>,
     thread: Option<JoinHandle<GateRun>>,
     /// Set to stop the running gate.
     cancel: Arc<AtomicBool>,
@@ -115,6 +119,7 @@ impl Reviews {
         let review = Pending {
             commit: commit.to_owned(),
             base: base.to_owned(),
+            changed: OnceCell::new(),
             thread: None,
             cancel: Arc::default(),
             started: None,
@@ -136,6 +141,12 @@ impl Reviews {
             old.cancel.store(true, Ordering::Relaxed);
             self.cancelled.push((unit.to_owned(), old.commit));
         }
+    }
+
+    /// The changed paths of each pending unit whose paths can be told, for the checks of its gate (R-145).
+    pub fn changed(&self, repo: &Path) -> BTreeMap<String, Vec<String>> {
+        let known = |(unit, review): (&String, &Pending)| Some((unit.clone(), review.paths(repo)?.to_vec()));
+        self.pending.iter().filter_map(known).collect()
     }
 
     pub fn waits_for_review(&self, unit: &str) -> bool {
@@ -255,6 +266,11 @@ impl Reviews {
 }
 
 impl Pending {
+    fn paths(&self, repo: &Path) -> Option<&[String]> {
+        let read = || touched::changed(repo, &self.base, &self.commit);
+        self.changed.get_or_init(read).as_deref()
+    }
+
     /// Stops the gate of a review that is dropped, and ends its run.
     fn abandon(mut self, core: &mut Core, project: &str) {
         self.cancel.store(true, Ordering::Relaxed);
@@ -372,7 +388,8 @@ impl Pending {
         // A list that cannot be read is refused where the unit is settled.
         let settings = settings_from_events(core.events_after(0), project).ok();
         if let Some(required) = settings.and_then(|settings| required_systems(&settings).ok()) {
-            let steps = |system| steps(system, unit, checks.clone());
+            let changed = self.paths(ctx.repo);
+            let steps = |system| steps(system, unit, touched::applying(checks.clone(), changed));
             let required = required.systems();
             if !others.ready(core, ctx, unit, &self.commit, required, ctx.system, &steps) {
                 return Ok(None);

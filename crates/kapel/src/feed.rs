@@ -40,6 +40,7 @@ use crate::subdesk::SubDesk;
 use crate::suite::Suites;
 use crate::systemsgate::steps_for;
 use crate::systemturn::Settled;
+use crate::touched;
 use crate::turns::{TurnEnd, executor_turn};
 use crate::unitdirs::{base_of, main_tip};
 use crate::usage::usage_reading;
@@ -434,8 +435,13 @@ impl Feed for LocalFeed {
         lines.flush(core);
         self.remote_ends(core, &mut signals);
         let (parts, ctx) = (&self.parts, context(&self.parts));
+        let changed = self.reviews.changed(&parts.repo);
+        let handed_steps = |events: &[Recorded], unit: &str| {
+            let changed = changed.get(unit).map(Vec::as_slice);
+            steps_of_change(parts, unit, events, changed)
+        };
         let commands = |events: &[Recorded], unit: &str| {
-            let steps = steps(parts, unit, events).into_iter();
+            let steps = handed_steps(events, unit).into_iter();
             steps.map(|s| (s.name, s.run)).collect()
         };
         let elsewhere =
@@ -447,7 +453,7 @@ impl Feed for LocalFeed {
             &elsewhere,
             &mut |events, unit, commit, cancel, started| {
                 let (repo, units) = (parts.repo.clone(), parts.units.clone());
-                let (steps, limiter) = (steps(parts, unit, events), parts.limiter.clone());
+                let (steps, limiter) = (handed_steps(events, unit), parts.limiter.clone());
                 let (unit, commit) = (unit.to_owned(), commit.to_owned());
                 let project = parts.project.name.clone();
                 let (started, suites) = (Some(started), Suites::of(&parts.project, events));
@@ -523,8 +529,13 @@ pub(crate) fn check_timeout(parts: &FeedParts, events: &[Recorded]) -> u64 {
 
 /// The gate steps of the project, the checks of the unit's system and the unit's check from the plan.
 pub(crate) fn steps(parts: &FeedParts, unit: &str, events: &[Recorded]) -> Vec<Step> {
+    steps_of_change(parts, unit, events, None)
+}
+
+/// [`steps`] without the system checks limited to paths that are not among the `changed` ones (R-145).
+fn steps_of_change(parts: &FeedParts, unit: &str, events: &[Recorded], changed: Option<&[String]>) -> Vec<Step> {
     let check = check_of(parts, unit);
-    let system = system_checks(&parts.project.name, unit, events);
+    let system = system_checks(&parts.project.name, unit, events).map(|checks| touched::applying(checks, changed));
     let limit = check_timeout(parts, events);
     let mut all = rules_steps(&parts.project.name, events);
     let project_steps = gate_steps(&parts.project, check, limit);
