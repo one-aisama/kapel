@@ -4,11 +4,12 @@
 mod logline;
 
 use kapel::detach::{RELAY, relay};
-use kapel::drive::{Driver, TURN, serve_loop};
+use kapel::drive::{Driver, TURN, serve_loop_serving};
 use kapel::localconfig::local_config_text;
 use kapel::localdevices::{connect_device, list_devices};
 use kapel::projectfiles::load_project;
-use kapel::serve::{local_drivers, pages};
+use kapel::serve::{local_drivers, serving_pages};
+use kapel::serving::Serving;
 use kapel::stop::stop;
 use kapel::tuicore::{TuiCore, launch};
 use kapel::wingate::RUNNER;
@@ -251,8 +252,9 @@ fn serve_core(
     }
     kapel::firststart::prepare(&mut core)?;
     let drivers = build.map(|build| build(&mut core)).transpose()?.unwrap_or_default();
-    let pages = pages(&drivers);
-    serve_loop(core, socket, stop, TURN, drivers, pages).map_err(|e| e.to_string())
+    let serving = Serving::default();
+    let pages = serving_pages(&drivers, &serving, &config)?;
+    serve_loop_serving(core, socket, stop, TURN, drivers, pages, serving).map_err(|e| e.to_string())
 }
 
 /// Gives this process `KAPEL_CORE=<own process id>`, so every process it starts later carries the mark (R-021).
