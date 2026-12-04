@@ -87,7 +87,8 @@ pub enum SmallReview {
     Group(Vec<BatchUnit>),
 }
 
-/// The commit of the unit's hand-in that no status move follows, and whether a later reviewer session took it.
+/// The commit of the unit's hand-in that no status move follows, and whether a later reviewer session or
+/// batch review took it.
 fn standing_hand_in<'a>(events: &'a [Recorded], project: &str, unit: &str) -> Option<(&'a str, bool)> {
     let mut found = None;
     let ours = events.iter().map(Recorded::event);
@@ -96,6 +97,7 @@ fn standing_hand_in<'a>(events: &'a [Recorded], project: &str, unit: &str) -> Op
             "result_handed_in" => found = e.commit.as_deref().map(|commit| (commit, false)),
             STATUS_KIND => found = None,
             "session_created" if e.who.role == Role::Reviewer => found = found.map(|(commit, _)| (commit, true)),
+            "batch_review_started" => found = found.map(|(commit, _)| (commit, true)),
             _ => {}
         }
     }
@@ -271,6 +273,15 @@ mod tests {
         core.record(draft_in("p", "session_created", Role::Reviewer, Some("B"), json!({})))?;
         assert!(none(review(&core, "B")));
         assert_eq!(review(&core, "A")?, "A");
+        handed_in(&mut core, "B")?;
+        core.record(draft_in(
+            "p",
+            "batch_review_started",
+            Role::Program,
+            Some("B"),
+            json!({}),
+        ))?;
+        assert!(none(review(&core, "B")));
         let proof = MoveProof {
             merged: false,
             full_run_green: false,
