@@ -24943,3 +24943,25 @@ files = ["crates/kapel-tui/src/live/sessions.rs", "crates/kapel-tui/src/pages/se
 size = 70
 check = "cargo test -p kapel-tui"
 what = """R-139, R-126, R-011. A session that writes a system is recorded for no project (the empty project name, kapel_journal::KAPEL_WIDE). crates/kapel-tui/src/live/sessions.rs gives it place Central with that empty project, and pages/sessions.rs draws active sessions only in the trees of registered projects or by place System or Outside, so a live system session is on no list. In the live source a session of the empty project gets place System (with all under it) and, in the journal list, the project text of system sessions (the existing key sessions.system_project). Test: an active and a finished session of the empty project both appear on the page, the active one under the systems heading."""
+
+# ---------- units added by a sub-center for item P-050: SC-89b: non-blocking review notes (R-051)
+
+[[unit]]
+id = "U-2230"
+item = "P-050"
+title = "A remark for an unregistered project is refused as no such project"
+deps = []
+files = ["crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/remarkaction.rs"]
+size = 30
+check = "cargo test -p kapel-pages"
+what = """R-033, R-051. Review note of the Remark action: in backend.rs act the plan is looked up before the registration check, so a remark for an unregistered project with no plan answers Unavailable (no plan for this project) instead of the refusal that names the missing project. Check the registration first (backend::registered), as other actions do. One short test through Backend::act: an unregistered project is Refused with a text naming the project and records nothing."""
+
+[[unit]]
+id = "U-2231"
+item = "P-050"
+title = "kapel tests: a view call that cannot launch or hits a limited connection"
+deps = []
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 80
+check = "cargo test -p kapel --lib centerdesk"
+what = """R-046, R-051. Review note of the center desk: two paths of a view call have no test. In the test module of crates/kapel/src/centerdesk.rs, following the existing desk tests: (1) a view call whose launch fails records view_gave_up and is not tried again; (2) a view call whose connection gets limited is ended and its request stays pending (no view_gave_up). Tests only; if the program does not do this, report it and do not weaken a test."""
