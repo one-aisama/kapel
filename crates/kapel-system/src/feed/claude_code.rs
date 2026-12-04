@@ -44,7 +44,7 @@ fn text(system: &System) -> String {
             ElementKind::Guard => "guard",
             ElementKind::Check => "check",
             ElementKind::Rule => "rule",
-            ElementKind::Setting => return None,
+            ElementKind::Setting | ElementKind::Norm => return None,
         };
         Some(format!("- {kind}: {}", e.text))
     });
@@ -167,6 +167,15 @@ mod tests {
         let element = &mut given.package.elements[0];
         element.kind = ElementKind::Setting;
         element.text = "name = 'secrets'\ngroup = 'net'\ndomain = 'number'\ndefault = 1\nreason = 'safe'".into();
+        let text = ClaudeCode.feed(&given).unwrap().text;
+        assert_eq!(text, "## Logic\nlogic of web");
+    }
+
+    #[test]
+    fn a_norm_element_is_not_fed() {
+        let mut given = system("web");
+        given.package.elements[0].kind = ElementKind::Norm;
+        given.package.elements[0].text = "name = 'n'\nversion = '1'".into();
         let text = ClaudeCode.feed(&given).unwrap().text;
         assert_eq!(text, "## Logic\nlogic of web");
     }
