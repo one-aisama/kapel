@@ -698,6 +698,7 @@ dependencies = [
  "kapel-model",
  "kapel-plan",
  "kapel-project",
+ "kapel-reqs",
  "kapel-runs",
  "kapel-sessions",
  "kapel-system",
