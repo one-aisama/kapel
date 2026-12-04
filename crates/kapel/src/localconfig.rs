@@ -1,6 +1,7 @@
 //! The local machine config of `kapel serve`: its text and the Claude Code pin (R-008, R-053, R-106).
 
 use crate::sessiontask::Pin;
+use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 
@@ -34,6 +35,20 @@ pub fn local_pin(config_text: &str, probed: Option<String>) -> Result<Option<Pin
             .ok_or("required_capabilities must be a list of strings")?,
     };
     Ok((version.is_some() || !required.is_empty()).then_some(Pin { version, required }))
+}
+
+/// The `connection_dirs` table of the local config text: connection name to the Claude Code config folder of
+/// that login on this device (R-140). Empty without the table, a wrong type is an error.
+pub fn connection_dirs(config_text: &str) -> Result<HashMap<String, String>, String> {
+    let table: toml::Table = toml::from_str(config_text).map_err(|e| format!("cannot read the local config: {e}"))?;
+    let Some(value) = table.get("connection_dirs") else {
+        return Ok(HashMap::new());
+    };
+    let folder = |(name, dir): (&String, &toml::Value)| Some((name.clone(), dir.as_str()?.to_string()));
+    value
+        .as_table()
+        .and_then(|dirs| dirs.iter().map(folder).collect::<Option<HashMap<_, _>>>())
+        .ok_or_else(|| "connection_dirs must be a table of strings".to_string())
 }
 
 #[cfg(test)]
@@ -97,6 +112,20 @@ mod tests {
         assert_eq!(configured, Some((Some("1.2.3".to_string()), Vec::new())));
         let probed = pin_of("", Some("2.0.0"))?;
         assert_eq!(probed, Some((Some("2.0.0".to_string()), Vec::new())));
+        Ok(())
+    }
+
+    #[test]
+    fn the_connection_folders_are_parsed_and_a_wrong_type_is_an_error() -> Outcome {
+        let dirs = connection_dirs("[connection_dirs]\nfirst = \"/logins/first\"")?;
+        assert_eq!(
+            dirs,
+            HashMap::from([("first".to_string(), "/logins/first".to_string())])
+        );
+        assert!(connection_dirs("limiter = []")?.is_empty());
+        for bad in ["connection_dirs = \"a\"", "connection_dirs = { first = 1 }", "not toml"] {
+            assert!(connection_dirs(bad).is_err(), "{bad}");
+        }
         Ok(())
     }
 

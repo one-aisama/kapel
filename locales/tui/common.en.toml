@@ -20,3 +20,7 @@ cli_no_shot = "a screen is needed after --shot (list: --shot list)"
 cli_bad_size = "bad size: {size} (WxH, from 1 to 1000)"
 cli_bad_shot = "unknown screen: {id} (list: --shot list)"
 cli_terminal = "terminal error: {error}"
+# Words no visible text holds: addresses to the owner, replaced old names, roles in session trees.
+words_address = ["you", "waiting their turn"]
+words_old = ["Plan", "Runs"]
+words_role = ["center", "centre", "executor", "reviewer"]

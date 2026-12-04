@@ -4,6 +4,7 @@ use crate::app::App;
 use crate::data::sessions::{Place, SessionInfo, SessionState};
 use crate::draw::rows::{Align, Cell, Row, Table, blank, c, cols, cs, head, item, keys, matches, text, text_cells};
 use crate::draw::view::{View, hints};
+use crate::draw::widgets::trunc;
 use crate::pages::{PageImpl, Win};
 use crate::text::{fill, t};
 use crate::theme;
@@ -24,6 +25,16 @@ fn state_cell(state: SessionState) -> Cell {
         SessionState::Done => theme::dim(),
     };
     cs(state.label(), style)
+}
+
+/// The state cell of a journal row: how the session ended, cut to the state column; the
+/// generic state when the source does not tell it.
+fn ending_cell(session: &SessionInfo) -> Cell {
+    let mut cell = state_cell(session.state);
+    if let Some(ended) = session.ended.as_deref().filter(|text| !text.is_empty()) {
+        cell.text = trunc(ended, usize::from(table().state));
+    }
+    cell
 }
 
 /// One session; a name without a tree prefix stands out.
@@ -117,7 +128,7 @@ fn build(sessions: &[SessionInfo], projects: &[String], query: &str) -> (Vec<Row
     let before = ids.len();
     for s in sessions.iter().filter(|s| s.state == SessionState::Done && found(s)) {
         let project = c(s.project.clone().unwrap_or_default());
-        let cells = vec![c(&s.name), project, c(&s.age), state_cell(s.state)];
+        let cells = vec![c(&s.name), project, c(&s.age), ending_cell(s)];
         rows.push(item(cells).t(&table()));
         ids.push(s.id.clone());
     }
@@ -311,6 +322,34 @@ mod tests {
             ]
         );
         assert_eq!(ids, ["center", "line", "system", "outside"]);
+    }
+
+    #[test]
+    fn the_journal_says_how_a_session_ended() {
+        let long = "stopped by an unknown reason";
+        let endings = [
+            Some(t("sessions.ended_error")),
+            Some(long.to_owned()),
+            Some(String::new()),
+            None,
+        ];
+        let sessions: Vec<_> = endings
+            .into_iter()
+            .enumerate()
+            .map(|(number, ended)| {
+                let mut finished = session(&number.to_string(), Place::Line, None);
+                finished.state = SessionState::Done;
+                finished.ended = ended;
+                finished
+            })
+            .collect();
+        let (rows, _) = build(&sessions, &[], "");
+        let items = rows.iter().filter(|r| r.kind == Kind::Item);
+        let states: Vec<_> = items.filter_map(|r| r.state().map(|c| c.text.clone())).collect();
+        let done = SessionState::Done.label();
+        let cut = trunc(long, usize::from(table().state));
+        assert_ne!(cut, long);
+        assert_eq!(states, [t("sessions.ended_error"), cut, done.clone(), done]);
     }
 
     /// The texts of the page: the first cell of every row that has one.

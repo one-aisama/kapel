@@ -155,6 +155,7 @@ mod tests {
         };
         let part = |name: &str, works, parts| Part {
             name: name.to_owned(),
+            view: false,
             state: PartState::Idle,
             works,
             parts,
