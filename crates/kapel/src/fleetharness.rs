@@ -438,6 +438,22 @@ mod tests {
     }
 
     #[test]
+    fn a_unit_waits_once_the_picks_filled_the_places_of_the_only_device() -> Outcome {
+        let (_fixture, mut harness) = setup("fleet-full", Some("dev-a"))?;
+        harness.placer.offer().places.insert("dev-a".into(), 1);
+        let needs = Requirements::default();
+        assert!(!harness.must_wait("U-1", &needs));
+        assert_eq!(harness.request(Role::Executor, "U-1")?.session.device, "dev-a");
+        assert!(harness.must_wait("U-2", &needs));
+        let refused = harness.request(Role::Executor, "U-1").err();
+        assert_eq!(
+            refused,
+            Some("no device can take the line of unit U-1 of demo".to_string())
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_sub_center_stays_on_this_device_without_a_pick() -> Outcome {
         let (fixture, mut harness) = setup("fleet-center", None)?;
         let request = harness.request(Role::Center, "")?;
