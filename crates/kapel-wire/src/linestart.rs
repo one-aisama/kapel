@@ -321,7 +321,7 @@ fn start_failed(
 }
 
 /// The failed starts of the unit plus its runs returned because their device was lost.
-fn failures(events: &[Recorded], project: &str, unit: &str) -> usize {
+pub fn failures(events: &[Recorded], project: &str, unit: &str) -> usize {
     let all = || events.iter().map(Recorded::event);
     let own = || all().filter(|e| e.project == project && e.unit.as_deref() == Some(unit));
     let queued = |run: u64| own().any(|e| e.kind == kind::RUN_QUEUED && e.run == Some(run.to_string()));
