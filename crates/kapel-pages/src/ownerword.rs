@@ -64,9 +64,13 @@ pub fn give(
     let word = WordRecorder::new()
         .record(origin, kind, text, subject, now_ms, Some(verdict), reason, None)
         .map_err(|e| refused(format!("{e:?}")))?;
+    // A journal whose setting records do not rebuild is not the owner's fault: `Unavailable`, as on the limits page.
+    let weight = weight
+        .map(|number| settings_from_events(core.events_after(0), project).map(|settings| (number, settings)))
+        .transpose()
+        .map_err(|e| Refusal::Unavailable(e.to_string()))?;
     core.batch(|core| {
-        if let Some(number) = weight {
-            let mut settings = settings_from_events(core.events_after(0), project)?;
+        if let Some((number, mut settings)) = weight {
             let name = format!("{PROJECT_WEIGHT_PREFIX}{project}");
             change_setting(core, &mut settings, project, &name, number, "owner", &word.text, now_ms)?;
         }
@@ -75,4 +79,40 @@ pub fn give(
     .map_err(settings_refusal)?;
     let seq = core.events_after(0).last().map(|r| r.event().seq);
     Ok(Done { seq })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    type R = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn a_corrupt_setting_record_makes_a_weight_word_unavailable() -> R {
+        let unparsed = json!({"name": "merge_window"});
+        let unknown = json!({"name": "nope", "was": 1, "became": 2, "who": "owner", "why": "x", "at_ms": 1});
+        for (name, data) in [("unparsed", unparsed), ("unreplayed", unknown)] {
+            let dir = std::env::temp_dir().join(format!("kapel-pages-ownerword-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir)?;
+            let mut core = Core::open(&dir.join("j.jsonl"))?;
+            let package = json!({"version": 1, "elements": [], "docs": []});
+            let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
+            let registration = json!({"card": card, "package": package});
+            for (kind, data) in [("project_registered", registration), ("setting_changed", data)] {
+                let who = json!({"role": "program"});
+                let event = json!({"seq": 0, "kind": kind, "project": "p", "who": who, "data": data});
+                core.record(serde_json::from_value(event)?)?;
+            }
+            let before = core.events_after(0).len();
+            let yes = Reply::Yes { text: "yes".into() };
+            let answer = give(&mut core, "p", "project_weight", "3", &yes, 1);
+            assert!(matches!(answer, Err(Refusal::Unavailable(_))), "{answer:?}");
+            let bad = give(&mut core, "p", "project_weight", "0", &yes, 1);
+            assert!(matches!(bad, Err(Refusal::Refused(_))), "{bad:?}");
+            assert_eq!(core.events_after(0).len(), before);
+            std::fs::remove_dir_all(&dir)?;
+        }
+        Ok(())
+    }
 }
