@@ -5,6 +5,7 @@ pub mod centerlaunch;
 mod claudeargs;
 pub mod cleaning;
 pub mod coreremove;
+pub mod deadruns;
 pub mod detach;
 pub mod devbeat;
 pub mod devcard;
