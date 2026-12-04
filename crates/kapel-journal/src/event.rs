@@ -97,6 +97,11 @@ impl Recorded {
         }
     }
 
+    pub(crate) fn timed(mut self, times: Option<Times>) -> Self {
+        self.times = times;
+        self
+    }
+
     pub fn at_ms(&self) -> u64 {
         self.at_ms
     }
