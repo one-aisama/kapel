@@ -15,13 +15,14 @@ use kapel_wire::mergewindow::window_size;
 use kapel_wire::settingslog::settings_from_events;
 use serde_json::{Value, json};
 
-use crate::feed::{FeedParts, program_event, steps, write};
+use crate::feed::{FeedParts, program_event, steps_of_change, write};
 use crate::localos::local_os;
 use crate::mergejob::{MergeAsk, Ran, Settled, retries, settle_on, spawn_merge_flagged};
 use crate::queued::next_queued;
-use crate::remoteclone::RemoteRepo;
+use crate::remoteclone::{RemoteRepo, core_git};
 use crate::retryplace;
 use crate::suite::Suites;
+use crate::touched;
 
 /// One running merge.
 pub(crate) struct Running {
@@ -134,6 +135,7 @@ fn start(
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
     let prepared = Arc::<OnceLock<Option<String>>>::default();
+    let changed = touched_by(parts, base.as_deref(), &change);
     let ask = MergeAsk {
         project: parts.project.name.clone(),
         repo: parts.repo.clone(),
@@ -150,7 +152,7 @@ fn start(
         suites: Suites::of(&parts.project, events),
     };
     let waited = Arc::new(AtomicBool::new(false));
-    let steps = steps(parts, &unit, events);
+    let steps = steps_of_change(parts, &unit, events, changed.as_deref());
     let version = crate::wire_guard::package_version(&parts.project.name, &unit, events);
     let flag = Arc::clone(&waited);
     let thread = spawn_merge_flagged(ask, steps, parts.limiter.clone(), version, flag, place);
@@ -162,6 +164,16 @@ fn start(
     }
 }
 
+/// The paths `change` touches since it left `base`, or without one the main branch; `None` when
+/// they cannot be told.
+fn touched_by(parts: &FeedParts, base: Option<&str>, change: &str) -> Option<Vec<String>> {
+    let main = || format!("refs/heads/{}", parts.project.main_branch);
+    let start = base.map_or_else(main, str::to_owned);
+    let args = ["merge-base", "--end-of-options", &start, change];
+    let fork = String::from_utf8(core_git(&parts.repo, &args).ok()?).ok()?;
+    touched::changed(&parts.repo, fork.trim(), change)
+}
+
 fn note(core: &mut Core, parts: &FeedParts, kind: &str, unit: &str, data: Value) {
     write(core, program_event(parts, kind, unit, data));
 }
@@ -170,10 +182,17 @@ fn note(core: &mut Core, parts: &FeedParts, kind: &str, unit: &str, data: Value)
 mod tests {
     use super::*;
     use crate::host::Host;
+    use crate::mergejob::Checked;
     use crate::mergejob::tests::Temp;
+    use kapel_env::change::Actor;
+    use kapel_env::class::{Class, Element, ElementKind, Topic};
+    use kapel_env::package::{Package, Version};
+    use kapel_journal::Who;
     use kapel_journal::state::STATUS_KIND;
-    use kapel_model::UnitStatus;
+    use kapel_model::{Role, UnitStatus};
+    use kapel_system::{record::Author, system::System};
     use kapel_wire::mergeapply::{apply_merge, apply_merge_failure};
+    use kapel_wire::systemword::{Asked, create_system};
     use std::collections::HashMap;
     use std::error::Error;
     use std::time::{Duration, Instant};
@@ -260,6 +279,85 @@ mod tests {
         let files = temp.git(&["ls-tree", "--name-only", "main"])?;
         assert_eq!(files, "shared\nstart\nthird.rs\nunit.rs");
         assert!(held.is_empty() && stack.running.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn the_merge_gate_leaves_out_a_check_whose_paths_the_change_does_not_touch() -> Result<(), Box<dyn Error>> {
+        // `unit/U-1` adds `unit.rs`; `shared` is added on main only, after the branch left it.
+        let temp = Temp::forked("stack-paths", "unit.rs")?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let parts = FeedParts {
+            repo: temp.0.join("repo"),
+            units: temp.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        };
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let who = Who {
+            role: Role::Center,
+            session: Some("s1".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who).map_err(|error| format!("{error:?}"))?;
+        let asked = Asked {
+            project: "demo",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let scripts = ["#kapel paths: unit.rs\ntrue", "#kapel paths: shared\ntrue"];
+        let check = |script: &&str| Element {
+            id: script.len().to_string(),
+            kind: ElementKind::Check,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled: true,
+            text: (*script).to_owned(),
+        };
+        let web = System {
+            name: "web".into(),
+            logic: "build in steps".into(),
+            steps: vec![],
+            rules: vec![],
+            utilities: vec![],
+            hooks: vec![],
+            watchers: vec![],
+            counters: vec![],
+            plan_template: "template".into(),
+            package: Package {
+                version: Version(1),
+                elements: scripts.iter().map(check).collect(),
+                docs: vec![],
+            },
+        };
+        create_system(&mut core, asked, web).map_err(|error| format!("{error:?}"))?;
+        write(
+            &mut core,
+            program_event(&parts, "unit_given_out", "U-1", json!({"system": "web"})),
+        );
+        let change = temp.git(&["rev-parse", "unit/U-1"])?;
+        for (change, want) in [(change.as_str(), &scripts[..1]), ("no-such-commit", &scripts[..])] {
+            let run = start(&parts, core.events_after(0), ("U-1".into(), change.into()), None, None);
+            let ran = run.thread.join().map_err(|_| "the merge thread panicked")?;
+            let Checked::Merged { steps, .. } = ran.result? else {
+                return Err("no merge".into());
+            };
+            assert_eq!(steps, want, "{change}");
+        }
         Ok(())
     }
 }
