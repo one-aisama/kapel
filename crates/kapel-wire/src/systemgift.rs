@@ -1,5 +1,6 @@
 //! What the project's system gives a session at start: rules, hooks and subagent roles (R-005, R-006, R-011).
 
+use kapel_env::class::{Element, ElementKind};
 use kapel_journal::Recorded;
 use kapel_model::Role;
 use kapel_sessions::{SessionGift, SessionHook, SubRole};
@@ -38,10 +39,11 @@ fn prompt(system: &System) -> String {
     let rules = system.rules.iter();
     blocks.extend(rules.map(|p| format!("### {}: {}\n{}", p.id, p.description, p.body)));
     let elements = system.package.elements.iter().filter(|e| e.enabled);
-    let texts: Vec<&str> = elements.map(|e| e.text.as_str()).collect();
-    if !texts.is_empty() {
+    let (rules, others): (Vec<&Element>, Vec<&Element>) = elements.partition(|e| e.kind == ElementKind::Rule);
+    blocks.extend(rules.iter().map(|e| format!("### {}\n{}", e.id, e.text)));
+    if !others.is_empty() {
         blocks.push("## Guards and checks of the system".into());
-        blocks.extend(texts.into_iter().map(String::from));
+        blocks.extend(others.iter().map(|e| e.text.clone()));
     }
     blocks.retain(|block| !block.trim().is_empty());
     blocks.join("\n\n")
@@ -85,7 +87,7 @@ mod tests {
     use super::*;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
-    use kapel_env::class::{Class, Element, ElementKind, Topic};
+    use kapel_env::class::{Class, Topic};
     use kapel_env::package::{Package, Version};
     use kapel_journal::Who;
     use kapel_system::content::Part;
@@ -113,10 +115,10 @@ mod tests {
         }
     }
 
-    fn element(id: &str, enabled: bool) -> Element {
+    fn element(id: &str, kind: ElementKind, enabled: bool) -> Element {
         Element {
             id: id.into(),
-            kind: ElementKind::Guard,
+            kind,
             class: Class::Quality,
             topic: Topic::Other,
             enabled,
@@ -146,7 +148,12 @@ mod tests {
             plan_template: "template".into(),
             package: Package {
                 version: Version(1),
-                elements: vec![element("on", true), element("gone", false)],
+                elements: vec![
+                    element("on", ElementKind::Guard, true),
+                    element("tone", ElementKind::Rule, true),
+                    element("lint", ElementKind::Check, true),
+                    element("gone", ElementKind::Rule, false),
+                ],
                 docs: vec![],
             },
         }
@@ -178,7 +185,7 @@ mod tests {
         assert_eq!(
             executor.prompt,
             "## Rules of the system web\n\nbuild in steps\n\n### english: about english\nwrite English\n\n\
-             ## Guards and checks of the system\n\ntext of on"
+             ### tone\ntext of tone\n\n## Guards and checks of the system\n\ntext of on\n\ntext of lint"
         );
         let hooks = executor.hooks.iter();
         let hooks: Vec<_> = hooks.map(|h| (&*h.event, &*h.matcher, &*h.command)).collect();
