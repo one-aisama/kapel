@@ -216,6 +216,7 @@ pub fn build_with(
         .clone();
     let limiter = kapel_runs::local::parse_limiter(&config_text).map_err(named("the limiter of the local config"))?;
     let assumed = crate::usage::assumed_percent(&config_text)?;
+    crate::wingate::load(&config_text)?;
     let pin = local_pin(&config_text, probed)?;
     let ssh_devices = parse_ssh_devices(&config_text).map_err(named("the ssh devices of the local config"))?;
     let name = file.name.clone();

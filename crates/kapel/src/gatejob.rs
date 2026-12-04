@@ -128,7 +128,7 @@ pub(crate) fn spawn_gate_telling(
         }
         let sandbox = Sandbox {
             project: Some(project),
-            ..Sandbox::default()
+            ..crate::wingate::sandbox()
         };
         let steps = suites.expand(steps, &folder, &units, &limiter, &sandbox, &mut false);
         let (cancel, started) = (Some(&*cancel), started.as_ref());
