@@ -1,4 +1,4 @@
-//! Access entries of one Windows gate run, as pure data and icacls arguments (R-077, R-133, R-053).
+//! Rights of one Windows gate run on its folders, given with icacls and removed by a guard (R-077, R-133, R-053).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 pub struct RunFolders<'a> {
     pub step: &'a Path,
     pub build: &'a Path,
-    /// Holds the runner copy and the folders `temp` and `profile`.
+    /// Holds the runner copy and the folders `temp`, `profile` and `result`.
     pub run_folder: &'a Path,
     pub cargo_home: &'a Path,
 }
@@ -36,6 +36,9 @@ pub fn entries(run: &RunFolders<'_>, user: &str, run_sid: &str) -> Vec<Entry> {
     for folder in [run.step, run.build, &temp, &profile] {
         all.extend([entry(folder, user, true), entry(folder, &sid, true)]);
     }
+    // The result file of a request lies here. The runner writes it as the gate user; the step runs under a
+    // write-restricted token that needs the run SID too, so without that entry it cannot write its own result.
+    all.push(entry(&run.run_folder.join("result"), user, true));
     all
 }
 
@@ -78,6 +81,97 @@ pub fn edit_list(saved: &str, sid: &str, add: bool) -> Option<String> {
     Some(format!("{name}\r\n{head}{added}{kept}\r\n"))
 }
 
+/// The entries added for one run; dropping it removes them.
+///
+/// Runs of one device can share folders (the project cargo home, a build folder), and removing the entries of one run
+/// would take them from another. So the guard holds an exclusive lock on `grants.lock` in the parent folder of the run
+/// folder from before the first grant until after the last removal: only one run at a time holds rights.
+#[cfg(windows)]
+#[derive(Debug)]
+pub struct Grants {
+    added: Vec<Entry>,
+    /// A field is dropped after `drop` has run, so the lock outlives the removals.
+    _lock: std::fs::File,
+}
+
+#[cfg(windows)]
+impl Grants {
+    /// Waits for the lock, then grants every entry of the run. A failure is an error, and what was already added is
+    /// removed.
+    pub fn new(run: &RunFolders<'_>, user: &str, run_sid: &str) -> std::io::Result<Self> {
+        let no_parent = || std::io::Error::other("the run folder has no parent folder");
+        let parent = run.run_folder.parent().ok_or_else(no_parent)?;
+        let mut options = std::fs::File::options();
+        options.read(true).write(true).create(true).truncate(false);
+        let lock = options.open(parent.join("grants.lock"))?;
+        lock.lock()?;
+        let mut grants = Self {
+            added: Vec::new(),
+            _lock: lock,
+        };
+        for entry in entries(run, user, run_sid) {
+            change(&entry, true)?;
+            grants.added.push(entry);
+        }
+        Ok(grants)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Grants {
+    fn drop(&mut self) {
+        for entry in self.added.iter().rev() {
+            if let Err(error) = change(entry, false) {
+                eprintln!("rights not removed from {}: {error}", entry.folder.display());
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn change(entry: &Entry, add: bool) -> std::io::Result<()> {
+    let Some(sid) = entry.trustee.strip_prefix('*') else {
+        return icacls(&if add { grant_args(entry) } else { remove_args(entry) });
+    };
+    let list = std::env::temp_dir().join(format!("kapel-grant-{sid}.sddl"));
+    let changed = replace(&entry.folder, &list, sid, add);
+    // The list may not exist when saving failed.
+    let _ = std::fs::remove_file(&list);
+    changed
+}
+
+#[cfg(windows)]
+fn replace(folder: &Path, list: &Path, sid: &str, add: bool) -> std::io::Result<()> {
+    let bad = || std::io::Error::other("the access list cannot be edited");
+    icacls(&save_args(folder, list))?;
+    let units: Vec<u16> = std::fs::read(list)?
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .collect();
+    let saved = String::from_utf16(&units).map_err(|_| bad())?;
+    let edited = edit_list(&saved, sid, add).ok_or_else(bad)?;
+    let bytes: Vec<u8> = edited.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    std::fs::write(list, bytes)?;
+    icacls(&restore_args(folder, list).ok_or_else(bad)?)
+}
+
+/// Runs `icacls.exe` of the system folder by its absolute path; any failure is an error.
+#[cfg(windows)]
+fn icacls(args: &[OsString]) -> std::io::Result<()> {
+    let root = std::env::var_os("SystemRoot").map(PathBuf::from);
+    let root = root
+        .filter(|root| root.is_absolute())
+        .ok_or_else(|| std::io::Error::other("SystemRoot is not set"))?;
+    let tool = root.join("System32").join("icacls.exe");
+    let out = std::process::Command::new(tool).args(args).output()?;
+    if !out.status.success() {
+        return Err(std::io::Error::other(format!("icacls.exe failed: {}", out.status)));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,10 +201,11 @@ mod tests {
         };
         let temp = paths[2].join("temp");
         let written = vec![paths[0].clone(), paths[1].clone(), temp, paths[2].join("profile")];
-        assert_eq!(of("gate", true), written);
         assert_eq!(of(&format!("*{SID}"), true), written);
+        let result = paths[2].join("result");
+        assert_eq!(of("gate", true), [written, vec![result]].concat());
         assert_eq!(of("gate", false), vec![paths[2].clone(), paths[3].clone()]);
-        assert_eq!(all.len(), 10);
+        assert_eq!(all.len(), 11);
     }
 
     #[test]
@@ -137,5 +232,53 @@ mod tests {
         assert_eq!(edit_list(saved, SID, true), Some(with.clone()));
         assert_eq!(edit_list(&with, SID, false).as_deref(), Some(&saved[3..]));
         assert_eq!(edit_list("step", SID, true), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rights_are_granted_removed_and_rolled_back() -> std::io::Result<()> {
+        let root = std::env::temp_dir().join(format!("kapel-wingrant-{}", std::process::id()));
+        let paths = run(&root);
+        for folder in &paths {
+            std::fs::create_dir_all(folder)?;
+        }
+        for name in ["temp", "profile", "result"] {
+            std::fs::create_dir_all(paths[2].join(name))?;
+        }
+        let file = paths[0].join("file");
+        std::fs::write(&file, "x")?;
+        let list = root.join("list");
+        // The saved list is UTF-16 of ASCII text. Only its entries are returned: icacls may add the flag `AI` before them.
+        let saved = |path: &Path| -> std::io::Result<String> {
+            icacls(&save_args(path, &list))?;
+            let ascii = std::fs::read(&list)?.into_iter().filter(|byte| *byte != 0);
+            let text: String = ascii.map(char::from).collect();
+            Ok(text
+                .split_once('(')
+                .map_or_else(String::new, |(_, aces)| aces.to_string()))
+        };
+        let holds = |path: &Path| saved(path).map(|aces| aces.contains(SID));
+        // Any account that exists serves as the gate user: the one that runs the test.
+        let user = std::env::var("USERNAME").map_err(std::io::Error::other)?;
+        // Only the user gets an entry on the cargo home, so its list shows that entry.
+        let before = saved(&paths[3])?;
+        let lock = root.join("grants.lock");
+        let grants = Grants::new(&folders(&paths), &user, SID)?;
+        assert!(std::fs::File::open(&lock)?.try_lock().is_err());
+        assert_ne!(saved(&paths[3])?, before);
+        assert!(holds(&paths[0])? && holds(&file)? && !holds(&paths[3])?);
+        drop(grants);
+        assert!(std::fs::File::open(&lock)?.try_lock().is_ok());
+        assert!(!holds(&paths[0])? && !holds(&file)?);
+        assert_eq!(saved(&paths[3])?, before);
+        let missing = root.join("missing");
+        let broken = RunFolders {
+            build: &missing,
+            ..folders(&paths)
+        };
+        assert!(Grants::new(&broken, &user, SID).is_err());
+        assert!(!holds(&paths[0])? && !holds(&file)?);
+        assert_eq!(saved(&paths[3])?, before);
+        std::fs::remove_dir_all(&root)
     }
 }

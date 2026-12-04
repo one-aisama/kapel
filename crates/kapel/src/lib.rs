@@ -97,6 +97,7 @@ pub mod serve;
 mod sessionnotes;
 pub mod sessionnumbers;
 pub mod sessiontask;
+mod silent;
 pub mod stepoutput;
 pub mod stop;
 mod subdesk;
@@ -108,6 +109,7 @@ mod suitetimes;
 pub mod systemprompt;
 pub mod systemsession;
 pub mod systemsgate;
+pub mod systemturn;
 mod systemwait;
 #[cfg(test)]
 mod testdir;

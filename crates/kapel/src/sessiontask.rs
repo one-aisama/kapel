@@ -260,7 +260,8 @@ pub(crate) mod tests {
     use std::time::Duration;
     use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
-    const LIMIT: Duration = Duration::from_secs(10);
+    /// The upper limit of a wait for a session event; generous for a loaded machine.
+    const LIMIT: Duration = Duration::from_secs(120);
 
     const STAND_IN: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
         echo '{"type":"system","subtype":"init","session_id":"s","model":"m","claude_code_version":"2.0","capabilities":["a"]}'

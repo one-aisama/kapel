@@ -1,6 +1,7 @@
 //! Kapel environment elements: guards and checks with a security or quality class.
 
 pub mod change;
+pub mod checkscope;
 pub mod class;
 pub mod codeprompt;
 pub mod coderules;

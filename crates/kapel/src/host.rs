@@ -156,9 +156,12 @@ mod tests {
     use serde_json::{Value, json};
     use std::time::{Duration, Instant};
 
+    /// The upper limit of a wait for session events; generous for a loaded machine.
+    const LIMIT: Duration = Duration::from_secs(120);
+
     /// Polls the host until it has shown `count` events of session 7.
     fn polled(host: &Host, count: usize) -> Vec<Seen> {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + LIMIT;
         let mut seen = Vec::new();
         while seen.len() < count && Instant::now() < deadline {
             for event in host.drain() {
