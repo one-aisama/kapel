@@ -125,7 +125,9 @@ pub fn set(core: &mut Core, project: &str, name: &str, value: &str, why: &str, a
             let seq = core.events_after(0).last().map(|r| r.event().seq);
             reference = format!("J-{}", seq.unwrap_or_default());
         }
-        let actor = Actor::owner_word(&reference).unwrap_or(Actor::Center);
+        // A blank reference is refused, never recorded as the center's change.
+        let missing = DeclaredLogError::Refused(kapel_env::declaredchange::Refusal::OwnerWordRequired);
+        let actor = Actor::owner_word(&reference).ok_or(missing)?;
         override_setting(core, project, &settings, name, typed, &actor, why)
     })
     .map_err(|error| match error {
