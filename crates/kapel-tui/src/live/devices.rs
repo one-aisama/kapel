@@ -159,6 +159,7 @@ mod tests {
             state: kapel_link::JobState::Running,
             device: Some("d".to_owned()),
             since_ms: 0,
+            waits: None,
         };
         let waiting = kapel_link::Job {
             id: "2".to_owned(),
