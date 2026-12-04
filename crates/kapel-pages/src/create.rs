@@ -41,6 +41,9 @@ fn connected_records(events: &[Recorded]) -> Vec<ConnectionRow> {
                 .cloned()
                 .collect(),
             open_sessions: open.map(|_| 1).sum(),
+            harness: c.harness.clone(),
+            device: c.device.clone(),
+            login: c.login.clone(),
         }
     });
     row.collect()
@@ -216,6 +219,35 @@ mod tests {
         assert_eq!(
             (chosen.connections.len(), chosen.devices.len(), chosen.systems),
             (0, 1, listed)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn choices_of_two_accounts_of_one_harness_give_their_devices_and_labels() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-accounts-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        for (name, login, device) in [("conn-a", "work", "d1"), ("conn-b", "home", "d2")] {
+            core.record(added_event(&Connection {
+                name: name.into(),
+                harness: "claude_code".into(),
+                login: login.into(),
+                device: device.into(),
+            }))?;
+        }
+        core.record(link_event(LinkKind::Connected, "claude_code"))?;
+        let rows = choices(core.events_after(0)).connections;
+        let got: Vec<[&str; 4]> = rows
+            .iter()
+            .map(|c| [&*c.name, &*c.harness, &*c.device, &*c.login])
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ["conn-a", "claude_code", "d1", "work"],
+                ["conn-b", "claude_code", "d2", "home"],
+            ]
         );
         Ok(())
     }

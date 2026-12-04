@@ -18,7 +18,7 @@ use kapel_link::{
 use kapel_plan::PlanFile;
 use kapel_project::{archive, connections::project_connections, projectsystem, registry::registry};
 use kapel_runs::list::RunList;
-use kapel_system::connection::Connection;
+use kapel_system::connection::{Connection, Connections};
 use kapel_wire::centerplan::with_cuts;
 use kapel_wire::deviceplaces::places_set;
 use kapel_wire::outcomeview::with_outcomes;
@@ -52,14 +52,22 @@ fn settings_connections(events: &[Recorded], project: &str) -> Vec<ConnectionRow
         return connect::connections(events);
     };
     let usable = create::choices(events).connections;
+    let added = Connections::from_events(events);
     let row = |name: &str| {
         let found = usable.iter().find(|row| row.name == name).cloned();
         // The choices leave out a connection only while its harness is not connected.
-        found.unwrap_or_else(|| ConnectionRow {
-            name: name.to_string(),
-            connected: false,
-            projects: vec![project.to_string()],
-            open_sessions: 0,
+        found.unwrap_or_else(|| {
+            let record = added.list().iter().find(|c| c.name == name);
+            let of = |field: fn(&Connection) -> &String| record.map(field).cloned().unwrap_or_default();
+            ConnectionRow {
+                name: name.to_string(),
+                connected: false,
+                projects: vec![project.to_string()],
+                open_sessions: 0,
+                harness: of(|c| &c.harness),
+                device: of(|c| &c.device),
+                login: of(|c| &c.login),
+            }
         })
     };
     listing.order().into_iter().map(row).collect()
