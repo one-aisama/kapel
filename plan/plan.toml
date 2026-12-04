@@ -25924,3 +25924,55 @@ files = ["crates/kapel-pages/src/connect.rs", "crates/kapel-pages/src/backend.rs
 size = 100
 check = "cargo test -p kapel-pages"
 what = """R-140. kapel-pages answers the query ConnectionRecords { project } (kapel-link): one row for every connection the project lists (kapel_project::connections::project_connections), the primary first and then the others in listed order, filled from the added connection records (kapel_system::connection::Connections): harness, login label, device, connected (its harness environment is connected), primary true only for the primary, open_sessions counted from the registry as create.rs connected_records counts them. A listed name with no record keeps empty harness, login and device and connected false. A project without a listing gives an empty list; an unregistered project is refused like the other project queries (add it to the project match in backend.rs). Put the rows in connect.rs. Test through Backend: three connections added, a project lists two with the second as primary; the page shows exactly those two, the primary first and marked."""
+
+# ---------- units added by a sub-center for item P-054: sc93b: review notes of the run time, log and page units
+
+[[unit]]
+id = "U-2322"
+item = "P-054"
+title = "The sub-center wake reads the context use kind through the shared constant"
+deps = []
+files = ["crates/kapel/src/subwake.rs"]
+size = 5
+check = "cargo test -p kapel subwake"
+what = """Review note: crates/kapel/src/subwake.rs still reads the literal "context_use" in product code: use kapel_metrics::kind::CONTEXT_USE. No behaviour change, no new tests."""
+
+[[unit]]
+id = "U-2323"
+item = "P-054"
+title = "An owner word on a project weight answers Unavailable for a corrupt setting record"
+deps = []
+files = ["crates/kapel-pages/src/ownerword.rs"]
+size = 45
+check = "cargo test -p kapel-pages ownerword"
+what = """R-106, review note: in crates/kapel-pages/src/ownerword.rs a corrupt setting record (the settings of the project cannot be rebuilt from the journal) is answered Refused. Answer Refusal::Unavailable then, as the limits page does, and write nothing; a bad weight given by the owner stays Refused. Test."""
+
+[[unit]]
+id = "U-2324"
+item = "P-054"
+title = "A unit that left the merge queue keeps no merge times"
+deps = []
+files = ["crates/kapel-journal/src/times.rs"]
+size = 35
+check = "cargo test -p kapel-journal"
+what = """R-100, review note: in crates/kapel-journal/src/times.rs a `queue_left` event of a unit forgets its open merge entry, so a later main_move_started that lists the unit sets nothing and a later merge_finished carries finished_ms only unless the unit entered the queue again. The removal is taken back with a rolled back batch like the others. Test."""
+
+[[unit]]
+id = "U-2325"
+item = "P-054"
+title = "Stored times refuse unknown fields"
+deps = []
+files = ["crates/kapel-journal/src/event.rs"]
+size = 20
+check = "cargo test -p kapel-journal"
+what = """R-100, review note: in crates/kapel-journal/src/event.rs `Times` gets serde deny_unknown_fields like `Who` and `Event`. Test: a stored line whose times object holds an unknown field is not read."""
+
+[[unit]]
+id = "U-2326"
+item = "P-054"
+title = "The panicked gate test cannot wait for ever"
+deps = []
+files = ["crates/kapel/src/gatetests.rs"]
+size = 10
+check = "cargo test -p kapel gatetests"
+what = """Review note: in crates/kapel/src/gatetests.rs the test of the panicked gate thread loops until an event appears with no limit: give the loop a deadline and fail with a clear message when it passes. Test code only."""
