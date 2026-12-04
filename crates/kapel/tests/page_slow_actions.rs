@@ -164,7 +164,10 @@ fn another_page_is_answered_while_a_slow_ssh_action_waits() -> R {
     assert!(matches!(done[1], Ok(Done { seq: Some(_) })), "{done:?}");
     assert_eq!(of("fresh", "session_created").len(), 1);
     assert!(of("fresh", "creation_session_failed").is_empty());
-    assert!(matches!(lost, Ok(Done { seq: Some(_) })), "{lost:?}");
+    assert!(
+        matches!(&lost, Err(LinkError::Unavailable { reason }) if reason.contains("the project was created")),
+        "{lost:?}"
+    );
     assert_eq!(of("lost", "project_created").len(), 1);
     assert!(of("lost", "session_created").is_empty());
     let failed = of("lost", "creation_session_failed");

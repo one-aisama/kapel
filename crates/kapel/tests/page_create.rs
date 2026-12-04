@@ -6,7 +6,7 @@ use kapel::serve::{ServeOptions, build_driver, pages};
 use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 use kapel_journal::Event;
-use kapel_link::{Action, Link, NewProject, Query};
+use kapel_link::{Action, Link, LinkError, NewProject, Query};
 use kapel_project::connections::project_connections;
 use kapel_project::projectfolders::project_folders;
 use kapel_system::connection::{Connection, added_event};
@@ -133,7 +133,11 @@ fn a_project_created_through_the_socket_gets_its_creation_session() -> R {
         Path::new(std::fs::read_to_string(&seen)?.trim_end()),
         chosen.canonicalize()?
     );
-    link.act(&create("lost", &missing)).map_err(|e| format!("{e:?}"))?;
+    let lost = link.act(&create("lost", &missing));
+    assert!(
+        matches!(&lost, Err(LinkError::Refused { reason }) if reason.contains("the project was created")),
+        "{lost:?}"
+    );
 
     stop.store(true, SeqCst);
     served.join().map_err(|_| "server thread panicked")??;

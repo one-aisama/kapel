@@ -123,16 +123,24 @@ pub fn record(core: &mut Core, new: &NewProject) -> Result<u64, Refusal> {
     seq.map_err(|e| Refusal::Unavailable(e.to_string()))
 }
 
-/// Answers the creation with its seq; a refused session start is journaled and the project stays created.
+/// Answers the creation with its seq; a session that did not start is journaled and answered as a refusal of the same
+/// kind with its reason, and the project stays created.
 pub fn finish(core: &mut Core, project: &str, seq: u64, started: Result<(), Refusal>) -> Result<Done, Refusal> {
-    if let Err(Refusal::Refused(reason) | Refusal::Unavailable(reason)) = started {
-        let failed = json!({"seq": 0, "kind": "creation_session_failed", "project": project,
-            "who": {"role": "program"}, "data": {"reason": reason}});
-        let failed = serde_json::from_value::<Event>(failed).map_err(|e| Refusal::Unavailable(e.to_string()))?;
-        // The project is created; a failed append sets the journal fault, which the core keeps.
-        drop(core.record(failed));
-    }
-    Ok(Done { seq: Some(seq) })
+    let Err(refusal) = started else {
+        return Ok(Done { seq: Some(seq) });
+    };
+    let (kind, reason): (fn(String) -> Refusal, String) = match refusal {
+        Refusal::Refused(reason) => (Refusal::Refused, reason),
+        Refusal::Unavailable(reason) => (Refusal::Unavailable, reason),
+    };
+    let failed = json!({"seq": 0, "kind": "creation_session_failed", "project": project,
+        "who": {"role": "program"}, "data": {"reason": reason}});
+    let failed = serde_json::from_value::<Event>(failed).map_err(|e| Refusal::Unavailable(e.to_string()))?;
+    // The project is created; a failed append sets the journal fault, which the core keeps.
+    drop(core.record(failed));
+    Err(kind(format!(
+        "the project was created, but its creation session did not start: {reason}"
+    )))
 }
 
 #[cfg(test)]
@@ -263,7 +271,9 @@ mod tests {
         let seq = registered.ok_or("not registered")?.event().seq;
         let last = events.last().ok_or("empty journal")?.event();
         assert_eq!(last.kind, "project_created");
-        assert_eq!(slow()(&mut core), Ok(Done { seq: Some(seq) }));
+        let why = "the project was created, but its creation session did not start: no start";
+        assert_eq!(slow()(&mut core), Err(Refusal::Refused(why.to_string())));
+        assert!(core.events_after(0).iter().any(|r| r.event().seq == seq));
         let last = core.events_after(0).last().ok_or("empty journal")?.event();
         assert_eq!(
             (last.kind.as_str(), &last.data),
@@ -290,7 +300,8 @@ mod tests {
                 &Some(json!({"reason": "no live session host"}))
             )
         );
-        assert!(matches!(at_once()(&mut core), Ok(Done { seq: Some(_) })));
+        let why = "the project was created, but its creation session did not start: no live session host";
+        assert_eq!(at_once()(&mut core), Err(Refusal::Unavailable(why.to_string())));
         Ok(())
     }
 
@@ -396,8 +407,8 @@ mod tests {
             name: "q".into(),
             ..new
         };
-        let done = create(&mut core, &mut NoLive, &unhosted).map_err(|e| format!("{e:?}"))?;
-        assert!(done.seq.is_some());
+        let done = create(&mut core, &mut NoLive, &unhosted);
+        assert!(matches!(done, Err(Refusal::Unavailable(_))), "{done:?}");
         let last = core.events_after(0).last().ok_or("empty journal")?.event();
         assert_eq!(
             (last.kind.as_str(), last.project.as_str(), &last.data),
