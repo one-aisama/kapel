@@ -26132,3 +26132,15 @@ files = ["crates/kapel-pages/src/declared.rs"]
 size = 60
 check = "cargo test -p kapel-pages"
 what = """R-106, R-144, R-088. In kapel-pages declared the owner's change of a security setting records the owner's word and cites it, but a change of a quality setting cites a made-up reference that points to no journal entry. Record the owner's word for both and cite it; the refusal of a value outside the choices reads as a sentence, not as a debug form. Test: an owner change of a quality setting, with the cited entry in the journal."""
+
+# ---------- units added by a sub-center for item P-061: non-blocking review notes
+
+[[unit]]
+id = "U-2341"
+item = "P-061"
+title = "env: a switched-off setting element gives a norm clause no group"
+deps = []
+files = ["crates/kapel-env/src/normmark.rs"]
+size = 30
+check = "cargo test -p kapel-env"
+what = """R-143, R-144. In kapel-env normmark the group of a clause is taken from the setting named by a holder even when that setting element is disabled and so declares nothing. Skip disabled setting elements there. Test."""
