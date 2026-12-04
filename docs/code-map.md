@@ -394,6 +394,7 @@
 | `crates/kapel-tui/src/pages/notices.rs` | The Notifications window: every item that waits for the owner, answered in place (R-124). |
 | `crates/kapel-tui/src/pages/pick.rs` | The pickers of additional connections and devices of a new project (R-142). |
 | `crates/kapel-tui/src/pages/processes.rs` | The processes page: the machines with their load, the live jobs and merges, the journal (R-120). |
+| `crates/kapel-tui/src/pages/processes/run.rs` | The lines under a job opened in place: where its run stands and its tests (R-104, R-129). |
 | `crates/kapel-tui/src/pages/projects.rs` | The projects page: the list of projects with search and filter (R-120, R-122). |
 | `crates/kapel-tui/src/pages/quit.rs` | The quit window: closing the interface takes two presses of Enter (R-124). |
 | `crates/kapel-tui/src/pages/sessions.rs` | The sessions page: live sessions by project, system and outside ones, the journal, a peek (R-124, R-126). |
