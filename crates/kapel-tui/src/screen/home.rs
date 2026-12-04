@@ -49,7 +49,12 @@ pub fn draw(buf: &mut Buffer, l: &Lay, app: &mut App) {
     put(buf, end + 2, r.y + 2, env!("CARGO_PKG_VERSION"), theme::dim(), 10);
     let count = app.source.notices().len();
     if app.waiting.is_some() {
-        put(buf, tx, r.y + 4, &t("shell.no_core"), theme::accent(), room);
+        let key = if app.core_busy {
+            "shell.core_busy"
+        } else {
+            "shell.no_core"
+        };
+        put(buf, tx, r.y + 4, &t(key), theme::accent(), room);
         // No window is open here, so the home box itself shows why the core did not start.
         if let Some(error) = &app.toast {
             put(buf, tx, r.y + 5, error, theme::bright(), room);

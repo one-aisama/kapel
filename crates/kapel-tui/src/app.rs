@@ -63,6 +63,8 @@ pub struct App {
     pub pages: PageStates,
     /// Set while no core is linked and one is awaited.
     pub waiting: Option<Box<dyn CoreAccess>>,
+    /// The awaited core accepted the last try to connect but did not answer it.
+    pub(crate) core_busy: bool,
     /// The time of the last try to connect to the awaited core.
     pub(crate) tried: Option<Instant>,
 }
@@ -91,6 +93,7 @@ impl App {
             marks: Marks::default(),
             pages: PageStates::default(),
             waiting: None,
+            core_busy: false,
             tried: None,
         }
     }
