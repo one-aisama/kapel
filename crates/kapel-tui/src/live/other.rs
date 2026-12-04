@@ -7,6 +7,7 @@ use crate::data::Refusal;
 use crate::data::card::LinkState;
 use crate::data::harness::{HarnessLink, HarnessSource};
 use crate::data::systems::{SystemInfo, SystemsSource};
+use crate::text::t;
 
 /// A connection of the link; it is known by its name, and the figures it does not carry stay empty.
 fn harness(row: ConnectionRow) -> HarnessLink {
@@ -95,6 +96,16 @@ impl Live {
         }
         info
     }
+
+    /// The rows of the list, with the one of this name; an unknown name is not found.
+    fn listed(&self, name: &str) -> Result<(Vec<SystemRow>, SystemRow), Refusal> {
+        let Some(Page::Systems(rows)) = self.page(&Query::Systems) else {
+            return Err(Refusal::Unavailable);
+        };
+        let found = rows.iter().find(|row| row.name == name).cloned();
+        let found = found.ok_or(Refusal::NotFound)?;
+        Ok((rows, found))
+    }
 }
 
 impl SystemsSource for Live {
@@ -103,6 +114,44 @@ impl SystemsSource for Live {
             Some(Page::Systems(rows)) => rows.into_iter().map(|row| self.with_page(system(row))).collect(),
             _ => Vec::new(),
         }
+    }
+
+    fn copy_system(&mut self, name: &str) -> Result<(), Refusal> {
+        let (rows, _) = self.listed(name)?;
+        let copy = format!("{name} (copy)");
+        if rows.iter().any(|row| row.name == copy) {
+            return Err(Refusal::Already);
+        }
+        self.act(&Action::CopySystem {
+            source: name.to_owned(),
+            name: copy,
+            owner_word: None,
+        })
+    }
+
+    fn archive_system(&mut self, name: &str) -> Result<(), Refusal> {
+        let (_, row) = self.listed(name)?;
+        if !row.projects.is_empty() {
+            return Err(Refusal::UsedBy(row.projects));
+        }
+        if row.archived {
+            return Err(Refusal::Already);
+        }
+        let name = row.name;
+        self.act(&Action::ArchiveSystem { name })
+    }
+
+    /// The link answers with the request, not with a session, so the id stays empty.
+    fn start_system_session(&mut self, name: Option<&str>) -> Result<String, Refusal> {
+        // A new system needs an instruction; a change of a system is told in its session.
+        let instruction = match name {
+            Some(_) => String::new(),
+            // The label of the row of a new system, without its plus sign.
+            None => t("systems.new").trim_start_matches(['+', ' ']).to_owned(),
+        };
+        let system = name.map(str::to_owned);
+        self.act(&Action::StartSystemSession { system, instruction })?;
+        Ok(String::new())
     }
 }
 
@@ -251,5 +300,74 @@ mod tests {
         };
         let (source, _) = live(Err(error.clone()), Err(error));
         assert!(source.systems().is_empty());
+    }
+
+    fn two_systems() -> Page {
+        let row = |name: &str, archived, projects: &[&str]| SystemRow {
+            name: name.to_owned(),
+            archived,
+            projects: projects.iter().map(|p| (*p).to_owned()).collect(),
+            copied_from: None,
+        };
+        Page::Systems(vec![
+            row("used", false, &["p", "q"]),
+            row("free", false, &[]),
+            row("free (copy)", true, &[]),
+        ])
+    }
+
+    #[test]
+    fn system_actions_are_sent_and_the_session_id_stays_empty() {
+        let (mut source, sent) = live(Ok(two_systems()), Ok(Done { seq: Some(1) }));
+        assert_eq!(source.copy_system("used"), Ok(()));
+        assert_eq!(source.archive_system("free"), Ok(()));
+        assert_eq!(source.start_system_session(Some("free")), Ok(String::new()));
+        assert_eq!(source.start_system_session(None), Ok(String::new()));
+        let start = |system: Option<&str>, instruction: String| Action::StartSystemSession {
+            system: system.map(str::to_owned),
+            instruction,
+        };
+        let expected = [
+            Action::CopySystem {
+                source: "used".to_owned(),
+                name: "used (copy)".to_owned(),
+                owner_word: None,
+            },
+            Action::ArchiveSystem {
+                name: "free".to_owned(),
+            },
+            start(Some("free"), String::new()),
+            start(None, t("systems.new").replace("+ ", "")),
+        ];
+        assert_eq!(*sent.borrow(), expected);
+    }
+
+    #[test]
+    fn used_unknown_and_repeated_system_actions_are_refused_unsent() {
+        let (mut source, sent) = live(Ok(two_systems()), Ok(Done { seq: None }));
+        let used = Refusal::UsedBy(vec!["p".to_owned(), "q".to_owned()]);
+        assert_eq!(source.archive_system("used"), Err(used));
+        assert_eq!(source.archive_system("nope"), Err(Refusal::NotFound));
+        assert_eq!(source.copy_system("nope"), Err(Refusal::NotFound));
+        assert_eq!(source.copy_system("free"), Err(Refusal::Already));
+        assert_eq!(source.archive_system("free (copy)"), Err(Refusal::Already));
+        assert!(sent.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_failed_or_refusing_link_refuses_the_system_actions() {
+        let down = LinkError::Transport {
+            reason: "down".to_owned(),
+        };
+        let (mut source, sent) = live(Err(down.clone()), Err(down));
+        assert_eq!(source.copy_system("free"), Err(Refusal::Unavailable));
+        assert_eq!(source.archive_system("free"), Err(Refusal::Unavailable));
+        assert!(sent.borrow().is_empty());
+        assert_eq!(source.start_system_session(None), Err(Refusal::Unavailable));
+        let reason = "no".to_owned();
+        let (mut source, _) = live(Ok(two_systems()), Err(LinkError::Refused { reason }));
+        assert_eq!(source.copy_system("used"), Err(Refusal::Invalid));
+        assert_eq!(source.archive_system("free"), Err(Refusal::Invalid));
+        assert_eq!(source.start_system_session(Some("free")), Err(Refusal::Invalid));
     }
 }

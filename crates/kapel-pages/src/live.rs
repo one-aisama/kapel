@@ -95,6 +95,10 @@ pub trait Live: Send {
     fn documents(&mut self, _project: &str) -> Vec<Document> {
         Vec::new()
     }
+    /// All kept entries of the conversation of a session, with its present state (R-125).
+    fn conversation(&mut self, _session: &str) -> Option<kapel_link::Conversation> {
+        None
+    }
     /// The repository of the project.
     fn repository(&mut self, _project: &str) -> Option<String> {
         None

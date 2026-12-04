@@ -5,7 +5,9 @@ use kapel::remoteconnect::connect;
 use kapel::serve::{ServeOptions, build_with, with_ssh_desk};
 use kapel_core::core::Core;
 use kapel_journal::Event;
+use kapel_metrics::{EventView, attempts_per_unit};
 use kapel_model::{RunOutcome, UnitStatus};
+use kapel_wire::unitcounter::unit_counter;
 use serde_json::json;
 use std::path::PathBuf;
 use std::process::Command;
@@ -61,7 +63,7 @@ while read -r line; do
             answer=done ;;
         *) answer=ready ;;
     esac
-    printf '%s\n' '{"type":"system","subtype":"init","session_id":"s","model":"m1","capabilities":[]}'
+    printf '%s\n' '{"type":"system","subtype":"init","session_id":"s","model":"m1","claude_code_version":"2.1.0","capabilities":[]}'
     printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"'"$answer"'"}'
 done
 "#;
@@ -139,6 +141,18 @@ fn a_session_cut_off_on_an_answering_device_is_retried_with_no_result() -> R {
         events
             .iter()
             .all(|e| e.data.as_ref().and_then(|d| d.get("status")) != Some(&stuck))
+    );
+    // The cut run is no attempt of the unit and no red: of its two runs only the green one counts.
+    assert_eq!(of_kind("run_queued").filter(|e| e.unit.is_some()).count(), 2);
+    assert!(events.iter().all(|e| e.outcome != Some(RunOutcome::Red)), "{events:#?}");
+    let views: Vec<EventView> = core.events_after(0).iter().map(EventView::from).collect();
+    let unit = ("sample".to_string(), "U-1".to_string());
+    assert_eq!(attempts_per_unit(&views).get(&unit), Some(&1), "{events:#?}");
+    let failures = unit_counter(core.events_after(0), "sample", "U-1")?;
+    assert_eq!(
+        (failures.counter.failures, failures.returns_left),
+        (0, 3),
+        "{events:#?}"
     );
     Ok(())
 }

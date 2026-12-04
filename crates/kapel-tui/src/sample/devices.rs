@@ -84,6 +84,7 @@ impl Default for State {
                 programs: list(programs),
                 projects: list(projects),
                 withdrawn: false,
+                presence: Default::default(),
             },
         );
         Self {
@@ -169,6 +170,7 @@ impl DeviceSource for Sample {
             programs: found.map(|(program, _)| (*program).to_owned()).collect(),
             projects: Vec::new(),
             withdrawn: false,
+            presence: Default::default(),
         });
         Ok(())
     }

@@ -1,13 +1,18 @@
 //! Gate prepare step: dependencies are downloaded outside the sandbox without project code (R-077).
 
 use std::fs::{self, File};
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::host::Host;
 use crate::toolchain::{PinError, read_pin};
+
+/// How often a running command is looked at on Windows.
+const POLL: Duration = Duration::from_millis(50);
 
 /// What the program may run before a gate: a closed list, never project text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,7 +33,7 @@ impl Prepare {
     }
 
     fn start(self, folder: &Path, host: &Host, secs: u64, log: Option<&Path>) -> Option<i32> {
-        if !cfg!(target_os = "linux") || !folder.is_absolute() || secs == 0 {
+        if !cfg!(any(target_os = "linux", windows)) || !folder.is_absolute() || secs == 0 {
             return None;
         }
         let deadline = Instant::now().checked_add(Duration::from_secs(secs))?;
@@ -80,7 +85,7 @@ fn cargo_fetch(folder: &Path, host: &Host, deadline: Instant, log: Option<File>)
         let mut install = isolated("rustup", host, deadline, log.as_ref())?;
         // A self-update would rewrite the user's rustup, or fail in a store's cargo home.
         install.args(pin.install_args()).arg("--no-self-update");
-        let code = exit_code(install.status().ok()?)?;
+        let code = exit_code(finish(&mut install, deadline)?.status)?;
         if code != 0 {
             return Some(code);
         }
@@ -95,9 +100,9 @@ fn cargo_fetch(folder: &Path, host: &Host, deadline: Instant, log: Option<File>)
         .args(["locate-project", "--workspace", "--message-format", "plain"])
         .arg("--manifest-path")
         .arg(&manifest)
-        // `output` takes stdout; stderr stays where `isolated` sent it.
+        // `finish` takes stdout; stderr stays where `isolated` sent it.
         .stdout(Stdio::piped());
-    let located = locate.output().ok()?;
+    let located = finish(&mut locate, deadline)?;
     let code = exit_code(located.status)?;
     if code != 0 {
         return Some(code);
@@ -110,7 +115,7 @@ fn cargo_fetch(folder: &Path, host: &Host, deadline: Instant, log: Option<File>)
         // A lock that is here before the prepare is the committed one, as a gate checks a
         // fresh clone: cargo must not change it.
         .args(root.join("Cargo.lock").exists().then_some("--locked"));
-    exit_code(fetch.status().ok()?)
+    exit_code(finish(&mut fetch, deadline)?.status)
 }
 
 /// The folder of the workspace manifest cargo printed, if it is `folder` or lies under it:
@@ -123,7 +128,7 @@ fn inner_root(folder: &Path, printed: &[u8]) -> Option<PathBuf> {
     (inside && !["Cargo.toml", "Cargo.lock"].into_iter().any(linked)).then_some(root)
 }
 
-/// `program` (cargo or rustup) under the timeout, as every run of them here must be; its
+/// `program` (cargo or rustup), to be run by `finish`, with a cleared environment; its
 /// output goes to `log`. It may take what is left until `deadline`; `None` if nothing is.
 fn isolated(program: &str, host: &Host, deadline: Instant, log: Option<&File>) -> Option<Command> {
     // The fetch follows the manifest outside the sandbox: a local URL would copy any readable
@@ -135,18 +140,13 @@ fn isolated(program: &str, host: &Host, deadline: Instant, log: Option<&File>) -
     if left.is_zero() {
         return None;
     }
-    // Whole seconds, rounded up: so never 0, which `timeout` takes as no limit.
-    let secs = left.as_secs() + u64::from(left.subsec_nanos() > 0);
-    let mut command = Command::new("timeout");
+    let mut command = if cfg!(windows) {
+        on_windows(program, host)?
+    } else {
+        under_timeout(program, host, left)
+    };
     command
-        .args(["-k", "5", &secs.to_string()])
-        .arg(program)
-        // Cargo and rustup read config files of the current folder, and those can name
-        // programs to run: it must never be the project.
-        .current_dir("/")
-        .env_clear()
         .env("PATH", &host.path)
-        .env("HOME", &host.home)
         .env("CARGO_HOME", &host.cargo_home)
         .env("RUSTUP_HOME", &host.rustup_home)
         // A link inside a real `target` must not receive the rustc info cache.
@@ -168,11 +168,164 @@ fn isolated(program: &str, host: &Host, deadline: Instant, log: Option<&File>) -
     Some(command)
 }
 
+/// `program` under `timeout`, which ends it after `left`.
+fn under_timeout(program: &str, host: &Host, left: Duration) -> Command {
+    // Whole seconds, rounded up: so never 0, which `timeout` takes as no limit.
+    let secs = left.as_secs() + u64::from(left.subsec_nanos() > 0);
+    let mut command = Command::new("timeout");
+    command
+        .args(["-k", "5", &secs.to_string()])
+        .arg(program)
+        // Cargo and rustup read config files of the current folder, and those can name
+        // programs to run: it must never be the project.
+        .current_dir("/")
+        .env_clear()
+        .env("HOME", &host.home);
+    command
+}
+
+/// `program` on Windows, which has no `timeout` of this kind: `polled` holds the limit.
+fn on_windows(program: &str, host: &Host) -> Option<Command> {
+    let system_root = PathBuf::from(std::env::var_os("SystemRoot")?);
+    let mut command = Command::new(program);
+    command
+        // The root of the system drive, for the same reason as `/` elsewhere.
+        .current_dir(system_root.ancestors().last()?)
+        .env_clear()
+        .env("SystemRoot", &system_root)
+        .env("USERPROFILE", &host.home);
+    Some(command)
+}
+
+/// Runs a command of `isolated` to its end, with what it wrote to a piped stdout.
+fn finish(command: &mut Command, deadline: Instant) -> Option<Output> {
+    if cfg!(windows) {
+        polled(command, deadline)
+    } else {
+        command.output().ok()
+    }
+}
+
+/// Runs `command` until `deadline`; then its process tree is ended and there is no result.
+fn polled(command: &mut Command, deadline: Instant) -> Option<Output> {
+    let mut child = command.spawn().ok()?;
+    // Read aside: a full pipe would stop the child, and a left-over one could hold it open.
+    let (send, printed) = mpsc::channel();
+    let pipe = child.stdout.take();
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let read = pipe.map_or(Ok(0), |mut pipe| pipe.read_to_end(&mut bytes));
+        // Nobody listens after the deadline.
+        drop(send.send(read.map(|_| bytes)));
+    });
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => thread::sleep(POLL),
+            _ => {
+                end_tree(&mut child);
+                return None;
+            }
+        }
+    };
+    let left = deadline.saturating_duration_since(Instant::now());
+    Some(Output {
+        status,
+        stdout: printed.recv_timeout(left).ok()?.ok()?,
+        stderr: Vec::new(),
+    })
+}
+
+/// Ends `child` and what it started, with `taskkill` of the system folder.
+fn end_tree(child: &mut Child) {
+    if let Some(system_root) = std::env::var_os("SystemRoot") {
+        let taskkill = Path::new(&system_root).join("System32").join("taskkill.exe");
+        let mut kill = Command::new(taskkill);
+        kill.args(["/T", "/F", "/PID", &child.id().to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        // There is no result either way.
+        drop(kill.status());
+    }
+    // Should `taskkill` fail, at least the child itself ends.
+    drop(child.kill());
+    drop(child.wait());
+}
+
 fn exit_code(status: ExitStatus) -> Option<i32> {
     let code = status.code()?;
-    // 124 is the code of a timeout; 125..=127 mean it failed itself or could not start the
-    // command (cargo and rustup do not use them); 128+N means killed by signal N.
-    (!matches!(code, 124..=127 | 129..=192)).then_some(code)
+    // On Windows a negative code is that of a crash. Elsewhere 124 is the code of a timeout;
+    // 125..=127 mean it failed itself or could not start the command (cargo and rustup do not
+    // use them); 128+N means killed by signal N.
+    let lost = if cfg!(windows) {
+        code < 0
+    } else {
+        matches!(code, 124..=127 | 129..=192)
+    };
+    (!lost).then_some(code)
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use std::os::windows::fs::symlink_file;
+
+    use super::*;
+
+    const MANIFEST: &str = "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+
+    /// A fresh folder holding an empty project folder `unit`.
+    fn temp(test: &str) -> std::io::Result<PathBuf> {
+        let name = format!("kapel-prepare-{}-{test}", std::process::id());
+        let root = std::env::temp_dir().join(name);
+        fs::create_dir_all(root.join("unit/src"))?;
+        Ok(root)
+    }
+
+    #[test]
+    fn no_manifest_needs_nothing_and_a_zero_limit_gives_no_result() -> std::io::Result<()> {
+        let root = temp("empty")?;
+        let (unit, host) = (root.join("unit"), Host::from_env());
+        assert_eq!(Prepare::CargoFetch.run(&unit, &host, 60), Some(0));
+        assert_eq!(Prepare::CargoFetch.run(&unit, &host, 0), None);
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn package_without_dependencies_is_fetched() -> std::io::Result<()> {
+        let root = temp("package")?;
+        let unit = root.join("unit");
+        fs::write(unit.join("Cargo.toml"), MANIFEST)?;
+        fs::write(unit.join("src/lib.rs"), "")?;
+        let mut host = Host::from_env();
+        host.cargo_home = root.join("cargo-home");
+        let log = root.join("log.txt");
+        let code = Prepare::CargoFetch.run_logged(&unit, &host, 300, &log);
+        assert_eq!(code, Some(0), "{}", fs::read_to_string(&log)?);
+        assert!(unit.join("Cargo.lock").is_file());
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn linked_manifest_is_refused() -> std::io::Result<()> {
+        let root = temp("linked")?;
+        let target = root.join("Cargo.toml");
+        fs::write(&target, MANIFEST)?;
+        // A session without the right to make links cannot set this case up.
+        if symlink_file(&target, root.join("unit/Cargo.toml")).is_ok() {
+            assert_eq!(Prepare::CargoFetch.run(&root.join("unit"), &Host::from_env(), 60), None);
+        }
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn a_command_past_the_deadline_is_ended() {
+        let mut slow = Command::new("ping");
+        slow.args(["-n", "60", "127.0.0.1"]).stdout(Stdio::piped());
+        let started = Instant::now();
+        assert!(polled(&mut slow, started + Duration::from_secs(1)).is_none());
+        assert!(started.elapsed() < Duration::from_secs(30));
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

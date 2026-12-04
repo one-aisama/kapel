@@ -54,16 +54,75 @@ pub struct DeclaredGroup {
     pub rows: Vec<DeclaredRow>,
 }
 
-/// The Norms page of a project: its declared settings by group (R-143).
+/// Kind of an element that holds a clause of a norm (R-143).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HolderKind {
+    Check,
+    Guard,
+    Rule,
+}
+
+/// One element that holds a clause of a norm.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClauseHolder {
+    pub kind: HolderKind,
+    pub id: String,
+}
+
+/// The mark of a clause of a norm (R-143).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum ClauseMark {
+    Held { holders: Vec<ClauseHolder> },
+    Off { reason: String },
+    TextOnly,
+    Gap,
+}
+
+/// One clause of a norm as the page shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NormClause {
+    pub id: String,
+    pub title: String,
+    pub mark: ClauseMark,
+}
+
+/// One norm a system applies, with the clauses it covers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Norm {
+    pub name: String,
+    pub version: String,
+    pub clauses: Vec<NormClause>,
+}
+
+/// Numbers of the norm clauses of one setting group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupClauses {
+    pub group: String,
+    pub held_by_checks: u32,
+    pub switched_off: u32,
+}
+
+/// The Norms page of a project: its declared settings by group and its norms (R-143).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NormsPage {
     pub groups: Vec<DeclaredGroup>,
+    pub norms: Vec<Norm>,
+    pub group_clauses: Vec<GroupClauses>,
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{DeclaredChange, DeclaredGroup, DeclaredRow, SettingClass, SettingLevel};
+    use super::{
+        ClauseHolder, ClauseMark, DeclaredChange, DeclaredGroup, DeclaredRow, GroupClauses, HolderKind, Norm,
+        NormClause, NormsPage, SettingClass, SettingLevel,
+    };
 
     #[test]
     fn a_group_round_trips_and_refuses_an_unknown_field() -> Result<(), serde_json::Error> {
@@ -97,6 +156,61 @@ mod tests {
             let unknown = line.replacen(object, &object.replace('{', r#"{"x":1,"#), 1);
             assert_ne!(unknown, line);
             assert!(serde_json::from_str::<DeclaredGroup>(&unknown).is_err(), "{unknown}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_norms_page_with_every_mark_round_trips_and_refuses_an_unknown_field() -> Result<(), serde_json::Error> {
+        let holder = |kind, id: &str| ClauseHolder {
+            kind,
+            id: id.to_string(),
+        };
+        let clause = |id: &str, mark| NormClause {
+            id: id.to_string(),
+            title: "t".to_string(),
+            mark,
+        };
+        let held = ClauseMark::Held {
+            holders: vec![
+                holder(HolderKind::Check, "c"),
+                holder(HolderKind::Guard, "g"),
+                holder(HolderKind::Rule, "r"),
+            ],
+        };
+        let off = ClauseMark::Off {
+            reason: "y".to_string(),
+        };
+        let page = NormsPage {
+            groups: Vec::new(),
+            norms: vec![Norm {
+                name: "n".to_string(),
+                version: "1".to_string(),
+                clauses: vec![
+                    clause("1", held),
+                    clause("2", off),
+                    clause("3", ClauseMark::TextOnly),
+                    clause("4", ClauseMark::Gap),
+                ],
+            }],
+            group_clauses: vec![GroupClauses {
+                group: "g".to_string(),
+                held_by_checks: 1,
+                switched_off: 2,
+            }],
+        };
+        let line = serde_json::to_string(&page)?;
+        assert_eq!(serde_json::from_str::<NormsPage>(&line)?, page);
+        for object in [
+            r#"[{"name""#,
+            r#"[{"id""#,
+            r#"[{"kind""#,
+            r#"{"reason""#,
+            r#"[{"group""#,
+        ] {
+            let unknown = line.replacen(object, &object.replace('{', r#"{"x":1,"#), 1);
+            assert_ne!(unknown, line);
+            assert!(serde_json::from_str::<NormsPage>(&unknown).is_err(), "{unknown}");
         }
         Ok(())
     }
