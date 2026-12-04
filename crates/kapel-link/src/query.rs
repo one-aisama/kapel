@@ -67,6 +67,9 @@ pub enum Query {
     Notifications,
     Settings,
     NewProjectChoices,
+    NewSessionDefaults {
+        project: String,
+    },
     Folders {
         device: String,
         path: String,
@@ -122,6 +125,7 @@ mod tests {
             Query::Notifications,
             Query::Settings,
             Query::NewProjectChoices,
+            Query::NewSessionDefaults { project: project() },
             Query::Folders {
                 device: "d".to_string(),
                 path: "a\nb".to_string(),

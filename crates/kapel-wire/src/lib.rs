@@ -125,6 +125,8 @@ pub mod usagemeter;
 pub mod usagenotice;
 pub mod versionanswer;
 pub mod versions;
+pub mod viewchange;
+pub mod viewimpact;
 pub mod violation;
 pub mod waitslot;
 pub mod waker;

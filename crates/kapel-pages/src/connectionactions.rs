@@ -1,12 +1,14 @@
-//! The owner's new connection record (R-140, R-099, R-125).
+//! The owner's new connection record and the connections of a project (R-140, R-099, R-125).
 
 use crate::connect;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
+use kapel_journal::Who;
 use kapel_link::Done;
+use kapel_model::Role;
 use kapel_system::connection::{ADDED, Connection};
 use kapel_system::feed::Harness;
-use kapel_wire::connectionlife::{ConnectionLifeError, add_connection};
+use kapel_wire::connectionlife::{ConnectionLifeError, add_connection, set_project_connections};
 
 /// Records the connection when its harness can be connected and its device is listed and not retired.
 pub fn add(core: &mut Core, connection: &Connection) -> Result<Done, Refusal> {
@@ -19,14 +21,32 @@ pub fn add(core: &mut Core, connection: &Connection) -> Result<Done, Refusal> {
     if !listed.any(|row| row.id == *device && row.state != "retired") {
         return Err(Refusal::Refused(format!("no device {device} in use")));
     }
-    add_connection(core, connection).map_err(|e| match e {
-        ConnectionLifeError::Core(e) => Refusal::Unavailable(e.to_string()),
-        other => Refusal::Refused(other.to_string()),
-    })?;
+    add_connection(core, connection).map_err(refusal)?;
     let mut events = core.events_after(0).iter().map(|r| r.event());
     Ok(Done {
         seq: events.rfind(|e| e.kind == ADDED).map(|e| e.seq),
     })
+}
+
+/// Records the connections the project lists from now on and its primary one, as the owner.
+pub fn set(core: &mut Core, project: &str, connections: &[String], primary: &str) -> Result<Done, Refusal> {
+    let owner = Who {
+        role: Role::Owner,
+        session: None,
+        env: None,
+        model: None,
+    };
+    set_project_connections(core, project, owner, connections, primary).map_err(refusal)?;
+    Ok(Done {
+        seq: core.events_after(0).last().map(|r| r.event().seq),
+    })
+}
+
+fn refusal(error: ConnectionLifeError) -> Refusal {
+    match error {
+        ConnectionLifeError::Core(e) => Refusal::Unavailable(e.to_string()),
+        other => Refusal::Refused(other.to_string()),
+    }
 }
 
 #[cfg(test)]
@@ -36,8 +56,14 @@ mod tests {
     use kapel_core::core::Core;
     use kapel_core::pages::{Pages, Refusal};
     use kapel_device::DeviceId;
+    use kapel_env::package::{Package, Version};
+    use kapel_journal::Who;
     use kapel_link::{Action, Done, Page, Query};
     use kapel_model::Role;
+    use kapel_project::card::{ProjectCard, ProjectKind, Registration};
+    use kapel_project::connections::CONNECTIONS_SET;
+    use kapel_project::registry::registration_event;
+    use kapel_system::connection::{Connection, added_event};
     use kapel_wire::device::device_event;
     use kapel_wire::envlife::connect_environment;
     use serde_json::json;
@@ -86,6 +112,78 @@ mod tests {
             assert!(matches!(got, Err(Refusal::Refused(_))), "{got:?}");
         }
         assert_eq!(core.events_after(0).len(), before);
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_owner_changes_the_connections_of_a_project_and_its_page_shows_them() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = std::env::temp_dir().join(format!("kapel-pages-listing-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for name in ["a", "b", "c"] {
+            core.record(added_event(&Connection {
+                name: name.into(),
+                harness: "claude_code".into(),
+                login: name.into(),
+                device: "d1".into(),
+            }))?;
+        }
+        let card = ProjectCard {
+            number: 1,
+            name: "p".into(),
+            kind: ProjectKind::New,
+            package: Version(1),
+        };
+        let package = Package {
+            version: Version(1),
+            elements: vec![],
+            docs: vec![],
+        };
+        let who = Who {
+            role: Role::Owner,
+            session: None,
+            env: None,
+            model: None,
+        };
+        core.record(registration_event(&Registration { card, package }, who)?)?;
+        connect_environment(&mut core, "claude_code")?;
+        let action = |project: &str, names: &[&str], primary: &str| Action::SetProjectConnections {
+            project: project.into(),
+            connections: names.iter().map(ToString::to_string).collect(),
+            primary: primary.into(),
+        };
+        let mut backend = Backend::new(NoLive);
+        for (names, primary) in [(["a", "b"], "a"), (["b", "c"], "c")] {
+            let done = backend.act(&mut core, &action("p", &names, primary));
+            let last = core.events_after(0).last().ok_or("empty journal")?.event();
+            assert_eq!((last.kind.as_str(), last.who.role), (CONNECTIONS_SET, Role::Owner));
+            assert_eq!(done, Ok(Done { seq: Some(last.seq) }));
+        }
+        let before = core.events_after(0).len();
+        for refused in [
+            action("none", &["a"], "a"),
+            action("p", &["a", "x"], "a"),
+            action("p", &["a", "a"], "a"),
+            action("p", &[], "a"),
+            action("p", &["a"], "b"),
+        ] {
+            let got = backend.act(&mut core, &refused);
+            assert!(matches!(got, Err(Refusal::Refused(_))), "{got:?}");
+        }
+        assert_eq!(core.events_after(0).len(), before);
+        let query = Query::ProjectSettings { project: "p".into() };
+        let page = backend.page_at(&core, &query, 0);
+        let Ok(Page::ProjectSettings(settings)) = page else {
+            return Err(format!("{page:?}").into());
+        };
+        let rows: Vec<_> = settings
+            .connections
+            .iter()
+            .map(|r| (r.name.as_str(), r.connected))
+            .collect();
+        assert_eq!(rows, [("c", true), ("b", true)]);
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }

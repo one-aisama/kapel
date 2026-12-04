@@ -131,7 +131,7 @@ fn check_flagged(
             Prepared::Merged { old, new } => {
                 // Read before the gate: nothing the gate writes can freshen a stale map.
                 let tree = MapTree::read(&ask.folder, ask.code_map.as_deref())?;
-                let run = match merge_sandbox(Sandbox::default(), &ask.project, &ask.folder) {
+                let run = match merge_sandbox(crate::wingate::sandbox(), &ask.project, &ask.folder) {
                     Some(sandbox) => ask.suites.run_waiting(&ask.folder, steps, limiter, &sandbox, waited),
                     None => GateRun {
                         gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),

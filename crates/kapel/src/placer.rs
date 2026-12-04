@@ -17,6 +17,8 @@ pub struct Offer {
     pub views: Vec<DeviceView>,
     pub cards: BTreeMap<String, DeviceCard>,
     pub running: BTreeMap<String, usize>,
+    /// R-067: how many runs at once each device takes; an absent device has no limit.
+    pub places: BTreeMap<String, u32>,
     pub avoid: BTreeMap<String, Vec<String>>,
     pub min_free_cpu: u8,
     /// R-083: the devices whose package check does not pass.
@@ -24,8 +26,20 @@ pub struct Offer {
 }
 
 impl Offer {
-    /// R-067, R-083: the devices that are not blocked, admit the project and can take the run right now.
+    /// R-067: whether the running runs of the device are fewer than its places.
+    fn has_place(&self, name: &str) -> bool {
+        let running = self.running.get(name).copied().unwrap_or(0);
+        self.places.get(name).is_none_or(|&places| running < places as usize)
+    }
+
+    /// R-067: the suiting devices that have a free place.
     fn fitting<'a>(&'a self, project: &'a str, needs: &'a Requirements) -> impl Iterator<Item = &'a String> {
+        self.suiting(project, needs).filter(|name| self.has_place(name))
+    }
+
+    /// R-067, R-083: the devices that are not blocked, admit the project and have what the run needs and free
+    /// processor, whether or not a place is free.
+    fn suiting<'a>(&'a self, project: &'a str, needs: &'a Requirements) -> impl Iterator<Item = &'a String> {
         let views = self.views.iter().filter(move |view| {
             !self.blocked.contains(&view.name)
                 && self.cards.get(&view.name).is_some_and(|card| admits(card, project))
@@ -73,10 +87,11 @@ impl Placer {
         Ok(name)
     }
 
-    /// R-064, R-115: whether some device would fit the unit's run if nothing was avoided, but none fits now.
+    /// R-064, R-067, R-115: whether some device would fit the unit's run if nothing was avoided and a place was
+    /// free, but none fits now.
     pub fn must_hold(&self, project: &str, unit: &str, needs: &Requirements) -> bool {
         let offer = self.offer();
-        offer.fitting(project, needs).next().is_some() && offer.fitting_unit(project, unit, needs).next().is_none()
+        offer.suiting(project, needs).next().is_some() && offer.fitting_unit(project, unit, needs).next().is_none()
     }
 
     /// R-067, R-068: whether some device of the offer fits such a run of the project, whatever its unit avoids.
@@ -277,6 +292,23 @@ mod tests {
         // Another unit avoids nothing, and a project the device does not admit has nothing to wait for.
         assert!(!placer.must_hold("p", "U-2", &needs) && !placer.must_hold("other", "U-1", &needs));
         assert_eq!(placer.pick("p", "U-2", &needs)?, "a");
+        Ok(())
+    }
+
+    #[test]
+    fn a_device_with_no_free_place_is_passed_over() -> R {
+        let placer = Placer::default();
+        let needs = Requirements::default();
+        for (names, second) in [(&["a", "b"][..], Some("b")), (&["a"][..], None)] {
+            let mut next = offer(names)?;
+            next.places.insert("a".to_owned(), 1);
+            next.running.insert("b".to_owned(), 5);
+            placer.publish(next);
+            assert_eq!(placer.pick("p", "U-1", &needs)?, "a");
+            assert_eq!(placer.must_hold("p", "U-2", &needs), second.is_none());
+            assert_eq!(placer.can_take("p", &needs), second.is_some());
+            assert_eq!(placer.pick("p", "U-2", &needs).ok().as_deref(), second);
+        }
         Ok(())
     }
 

@@ -44,9 +44,22 @@ pub struct Conversation {
     pub continued_as: Option<String>,
 }
 
+/// What a new session of a project starts with, so that one confirmation is enough (R-004); `role`, `effort` and
+/// `permissions` are their serde names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionDefaults {
+    pub device: String,
+    pub folder: String,
+    pub role: String,
+    pub model: String,
+    pub effort: String,
+    pub permissions: String,
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Conversation, ConversationEntry, OpenAsk};
+    use super::{Conversation, ConversationEntry, OpenAsk, SessionDefaults};
     use crate::{Ask, Page};
 
     #[test]
@@ -79,6 +92,23 @@ mod tests {
                 }],
             }),
             continued_as: Some("2".to_string()),
+        });
+        let line = serde_json::to_string(&page)?;
+        assert!(!line.contains('\n'), "{line}");
+        assert_eq!(serde_json::from_str::<Page>(&line)?, page);
+        Ok(())
+    }
+
+    #[test]
+    fn the_new_session_defaults_page_round_trips_through_one_json_line() -> Result<(), serde_json::Error> {
+        let text = || "a\nb".to_string();
+        let page = Page::NewSessionDefaults(SessionDefaults {
+            device: text(),
+            folder: text(),
+            role: text(),
+            model: text(),
+            effort: text(),
+            permissions: text(),
         });
         let line = serde_json::to_string(&page)?;
         assert!(!line.contains('\n'), "{line}");

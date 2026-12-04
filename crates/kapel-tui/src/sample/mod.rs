@@ -5,6 +5,7 @@ pub mod cardinfo;
 pub mod devices;
 pub mod harness;
 pub mod newproject;
+pub mod norms;
 pub mod notices;
 pub mod processes;
 pub mod projects;
@@ -25,4 +26,5 @@ pub struct Sample {
     pub devices: devices::State,
     pub harness: harness::State,
     pub systems: systems::State,
+    pub norms: norms::State,
 }
