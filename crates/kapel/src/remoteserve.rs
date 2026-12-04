@@ -152,9 +152,7 @@ esac"#;
     fn a_pinned_device_serve_without_the_plan_file_builds_from_the_journal() -> Result<(), Box<dyn std::error::Error>> {
         let (dir, repo) = sample("pinned-journal")?;
         let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
-        // The build also installs the environment package: its git commands run here, under the stand-in's root.
-        let script = SWITCHED.replace("esac", "*git*) exec sh -c \"$last\";;\nesac");
-        let stand = Fixture::new("pinned-journal", &script);
+        let stand = Fixture::new("pinned-journal", SWITCHED);
         let config = config(&stand);
         let plan = std::fs::read_to_string(repo.join("plan.toml"))?;
         std::fs::remove_file(repo.join("plan.toml"))?;

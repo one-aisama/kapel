@@ -119,7 +119,7 @@ pub fn with_local_desk(core: &mut Core, driver: Driver, name: &str, config_text:
 
 /// The desk of `serve --device`: it probes the ssh devices of `config_text` and holds every line
 /// while the session device `device` is not in the pool or its package is not good (R-062, R-083). The package
-/// is checked off the turn, in place of the driver's own check (R-010, R-037).
+/// is checked off the turn; the build of a pinned driver makes no check of its own (R-010, R-037).
 pub fn with_ssh_desk(
     core: &mut Core,
     driver: Driver,
@@ -130,7 +130,7 @@ pub fn with_ssh_desk(
     let devices = parse_ssh_devices(config_text).map_err(named("the ssh devices of the local config"))?;
     let mut session = crate::fleet::fleet(config_text, core.events_after(0), name)?;
     session.retain(|id, _| id == device);
-    // Without its repository nothing would check the package once the driver's check is gone.
+    // Without its repository nothing would check the package the desk is to hold the lines for.
     if session.is_empty() {
         return Err(format!("device {device} is not connected for project {name}"));
     }
@@ -188,6 +188,7 @@ pub fn build_driver(core: &mut Core, options: ServeOptions) -> Result<Driver, St
 
 /// [`build_driver`] with the version the device check read (a `claude_version` of the local config wins over it)
 /// and the repository of the pinned ssh device; without one the lines go over the project's fleet, if it has one.
+/// A pinned driver checks no package and gives out no unit until [`with_ssh_desk`] gave it a desk that does (R-083).
 pub fn build_with(
     core: &mut Core,
     options: ServeOptions,
@@ -276,10 +277,10 @@ pub fn build_with(
     let read_limit = settings.get("read_limit_lines");
     let harness = LocalHarness::new(parts, next).with_read_limit(read_limit);
     let remote = remote.map(Arc::new);
-    let env_device = remote.as_ref().map_or("local", |r| r.device.id.as_str()).to_string();
+    // The package of a pinned device is the desk's to check, off the turn: no install over ssh here (R-010).
     let env_check = match &remote {
-        Some(remote) => crate::remoteenv::driver_check(remote.clone(), file.clone())?,
-        None => crate::envcheck::driver_check(units.clone(), file.clone())?,
+        Some(_) => None,
+        None => Some(crate::envcheck::driver_check(units.clone(), file.clone())?),
     };
     // The unit folders of every admitted ssh device are removed, a pinned one's too (R-015, R-063).
     let mut admitted = crate::fleet::fleet(&config_text, core.events_after(0), &name)?;
@@ -302,7 +303,7 @@ pub fn build_with(
     let inputs = GiveOutInputs {
         // The driver takes the tip from the feed at every turn.
         base_tip: None,
-        // The driver's environment check sets it before a unit is given out.
+        // The driver's environment check sets it before a unit is given out; a pinned driver waits for its desk.
         env_version_checked: false,
         known_requirements,
     };
@@ -314,7 +315,10 @@ pub fn build_with(
         driver = driver.with_placer(placer);
     }
     let driver = driver.with_stops(stops).with_creation(creation).with_remover(remover);
-    let driver = driver.with_env_check(&env_device, env_check).with_folder(project);
+    let mut driver = driver.with_folder(project);
+    if let Some(check) = env_check {
+        driver = driver.with_env_check("local", check);
+    }
     Ok(driver.with_ssh_devices(ssh_devices))
 }
 
@@ -423,6 +427,29 @@ what = "w"
         build_with(&mut core, options, None, Some(stand.remote()))?;
         let events = core.events_after(0).iter();
         assert_eq!(events.filter(|r| r.event().kind == "list_setting_changed").count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_pinned_driver_installs_nothing_and_gives_out_no_unit_without_a_desk() -> Outcome {
+        let (dir, repo) = sample("pinned-nogate")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let stand = crate::remoteclone::tests::Fixture::new("pinned-nogate", crate::remoteclone::tests::LOCAL_SH);
+        let options = ServeOptions {
+            project: repo,
+            config_text: "usage_assumed_percent = 10".into(),
+            claude: "claude".into(),
+        };
+        let mut driver = build_with(&mut core, options, None, Some(stand.remote()))?;
+        // An install would have made the package repository, and its folders, under the device root.
+        assert!(!stand.0.join("root").exists());
+        let turn = format!("{:?}", driver.turn(&mut core));
+        assert!(
+            turn.contains("Environment package version for unit U-1 is not checked."),
+            "{turn}"
+        );
+        assert!(!turn.contains("Started { unit"), "{turn}");
+        assert!(!stand.0.join("root").exists());
         Ok(())
     }
 

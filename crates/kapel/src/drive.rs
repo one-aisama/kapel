@@ -284,7 +284,7 @@ impl Driver {
         self
     }
 
-    /// Drops the check of [`Driver::with_env_check`] and takes the version as checked, for a desk that holds the
+    /// Takes the version as checked and drops a check of [`Driver::with_env_check`], for a desk that holds the
     /// lines until the package is good (R-083).
     pub fn without_env_check(mut self) -> Self {
         self.env = None;
