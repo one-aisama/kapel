@@ -258,7 +258,9 @@ impl Live for HostLive {
 
     /// The model and effort are the center settings of the served project (R-004, R-013).
     fn session_defaults(&mut self, project: &str, mut found: SessionDefaults) -> SessionDefaults {
-        if let Some(parts) = &self.creation {
+        if let Some(parts) = &self.creation
+            && self.served_name() == Some(project)
+        {
             found.model.clone_from(&parts.model);
             if let Ok(serde_json::Value::String(effort)) = serde_json::to_value(parts.effort) {
                 found.effort = effort;
@@ -573,6 +575,37 @@ mod tests {
         assert!(matches!(&malformed, Err(Refusal::Refused(text)) if text.contains("not a version number")));
         std::fs::remove_file(repo.join("plan.toml"))?;
         assert_eq!(live.plan("demo"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_served_project_gets_the_served_model_and_effort() -> Result<(), Box<dyn std::error::Error>> {
+        let host = Arc::new(Host::new()?);
+        let parts = CreationParts {
+            host: host.clone(),
+            claude: "claude".into(),
+            model: "model-c".into(),
+            effort: Effort::Low,
+            pin: None,
+        };
+        let mut live = HostLive::new(host)
+            .with_project("demo".into(), PathBuf::from("served"))
+            .with_creation(Arc::new(parts));
+        let found = SessionDefaults {
+            device: "local".into(),
+            folder: "kept".into(),
+            role: "executor".into(),
+            model: "model-o".into(),
+            effort: "high".into(),
+            permissions: "plan".into(),
+        };
+        assert_eq!(live.session_defaults("other", found.clone()), found);
+        let served = SessionDefaults {
+            model: "model-c".into(),
+            effort: "low".into(),
+            ..found.clone()
+        };
+        assert_eq!(live.session_defaults("demo", found), served);
         Ok(())
     }
 
