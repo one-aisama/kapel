@@ -25383,3 +25383,25 @@ files = ["crates/kapel-env/src/norms.rs"]
 size = 35
 check = "cargo test -p kapel-env"
 what = """R-143. In kapel-env norms a clause with a blank title is refused, and two clause ids that differ only by surrounding spaces count as a repeated id. Tests."""
+
+# ---------- units added by a sub-center for item P-038: SC-107: non-blocking review findings of the session panel (R-051)
+
+[[unit]]
+id = "U-2271"
+item = "P-038"
+title = "TUI: the stand-in link checks the query of the new session defaults"
+deps = []
+files = ["crates/kapel-tui/src/live.rs"]
+size = 15
+check = "cargo test -p kapel-tui"
+what = """R-051, R-004 (review finding). The stand-in link of the tests in crates/kapel-tui/src/live.rs does not check the query when its page is Page::NewSessionDefaults, so a wrong query would not fail the test of the defaults. It asserts there that the query is Query::NewSessionDefaults for the project the test of the defaults in live/work.rs asks about."""
+
+[[unit]]
+id = "U-2272"
+item = "P-038"
+title = "TUI: tests of the project chosen by key n on the Sessions page"
+deps = []
+files = ["crates/kapel-tui/src/pages/sessions.rs"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """R-051, R-004 (review finding). crates/kapel-tui/src/pages/sessions.rs, tests only: key n takes the project of the current session when no row gives one, the first project of the source when there is no current session either, and without any project says the text of work.new_no_project and opens no panel. Use small stand-in sources or the sample source; keep the added lines under the limit of 150. A case that cannot be reached through the page is left out and said in the report of the unit."""
