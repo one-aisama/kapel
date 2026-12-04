@@ -23531,3 +23531,25 @@ files = ["crates/kapel-wire/src/systemauthored.rs"]
 size = 45
 check = "cargo test -p kapel-wire -p kapel"
 what = """R-011, R-142, R-099, product defect found by a served test: a system a session wrote with an empty package.elements is saved and offered for a new project, but CreateProject then fails with BadPackage(NoElements). In crates/kapel-wire/src/systemauthored.rs apply_authored, before anything is recorded (for a new system and for a rewrite), refuse a written system whose package does not pass its validate(); the refusal text says why, in words a session can act on (a system needs at least one package element), so the session is asked to fix the file. One compact test: an empty package is refused with that reason and records nothing, for create and for a rewrite. If the prompt example or another test then fails, report it; do not weaken checks."""
+
+# ---------- units added by a sub-center for item P-049: SC-105: review notes of U-1806 and U-2021
+
+[[unit]]
+id = "U-2097"
+item = "P-049"
+title = "A session is not started to change an archived system"
+deps = []
+files = ["crates/kapel/src/systemsession.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-136, R-099, R-051, review note on U-1806. crates/kapel/src/systemsession.rs launch_system_session with Some(name): a system whose entry is archived is refused before anything is recorded, with a reason naming it (an archived system stays readable and is not changed). One compact test: an archived system and an unknown name are both refused and the journal is unchanged; a change of a live system asks for the system ref with its name and stored version (if an existing test does not already assert it)."""
+
+[[unit]]
+id = "U-2098"
+item = "P-049"
+title = "A sub-center of a never-switched project reads role models as the center does"
+deps = []
+files = ["crates/kapel-wire/src/sessionexec.rs"]
+size = 40
+check = "cargo test -p kapel-wire"
+what = """R-013, R-051, review note on U-2021. In crates/kapel-wire/src/sessionexec.rs launch_subcenter: the system is current_system(project, events), else the project name, for both the system told to the harness and the role models read (ModelRole::SubCenter), the same rule centerlaunch.rs uses, so that a model set for the system named as the project applies to the center and to the sub-center alike. Adjust the existing test of unchanged behaviour without losing its checks: without a switch and without a set model the request is unchanged; with a model set for the system of the project name the sub-center asks for it."""
