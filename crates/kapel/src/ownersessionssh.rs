@@ -3,10 +3,11 @@
 //! The folder check and the upload of a windows launcher run in place and wait for the device.
 
 use crate::claudeargs::claude_flags;
+use crate::host::Host;
 use crate::ownersession::{continuation, launch};
 use crate::pagescreation::CreationParts;
 use crate::pagessshfolders;
-use crate::remotelaunch::{launcher_text, linux_launch, windows_launch};
+use crate::remotelaunch::{linux_launch, login_launcher_text, windows_launch};
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_device::{Os, SshDevice};
@@ -30,18 +31,21 @@ impl Far {
 
     /// The program and its arguments that run the session of `record` in its folder on this device;
     /// `extra` goes after the session's flags. A windows device gets its launcher uploaded first
-    /// and runs its own `claude`, not the program named here.
+    /// and runs its own `claude`, not the program named here. `host` has the login folders of the connections.
     pub fn command(
         &self,
+        host: &Host,
         claude: &str,
         record: &SessionRecord,
         extra: Vec<String>,
     ) -> Result<(String, Vec<String>), String> {
         let flags = claude_flags(record, extra);
+        let login = host.connection_dir(record.connection.as_deref());
         if self.os != Os::Windows {
-            return Ok(linux_launch(&self.device.target, &record.folder, claude, &flags));
+            let target = &self.device.target;
+            return Ok(linux_launch(target, &record.folder, claude, &flags, login));
         }
-        let text = launcher_text(&record.folder, "claude", &flags)?;
+        let text = login_launcher_text(&record.folder, "claude", &flags, login)?;
         let path = format!("{}/{}.cmd", self.device.root, record.number);
         windows_launch(&self.device.target, &path, &text).map_err(|why| {
             // Only the refusal of the path is passed on: a failed upload quotes what ssh printed.
@@ -87,7 +91,6 @@ pub fn continue_owner_ssh(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::host::Host;
     use crate::remoteclone::tests::Fixture;
     use crate::wire_register::register_event;
     use kapel_journal::Who;
@@ -239,7 +242,8 @@ case "$last" in *WriteAllText*) printf '%s' "$last" > "$0.upload"; exec cat > "$
             os: Os::Linux,
         };
         let extra = vec!["--resume".to_string(), "h-1".to_string()];
-        let (program, args) = far.command("stand-claude", &record("/work/a b")?, extra.clone())?;
+        let host = Host::new()?;
+        let (program, args) = far.command(&host, "stand-claude", &record("/work/a b")?, extra.clone())?;
         assert_eq!(program, fixture.0.join("ssh").to_string_lossy());
         let command = args.last().ok_or("no command")?;
         for part in ["/work/a b", "stand-claude", "model-o", "--resume"] {
@@ -247,7 +251,7 @@ case "$last" in *WriteAllText*) printf '%s' "$last" > "$0.upload"; exec cat > "$
         }
 
         (far.os, far.device.root) = (Os::Windows, "C:/kapel".into());
-        let (_, args) = far.command("stand-claude", &record(r"C:\a b")?, extra)?;
+        let (_, args) = far.command(&host, "stand-claude", &record(r"C:\a b")?, extra)?;
         assert_eq!(args.last().map(String::as_str), Some(r#""C:\kapel\owner-7.cmd""#));
         let upload = std::fs::read_to_string(fixture.0.join("ssh.upload"))?;
         assert!(upload.contains("WriteAllText('C:/kapel/owner-7.cmd'"), "{upload}");

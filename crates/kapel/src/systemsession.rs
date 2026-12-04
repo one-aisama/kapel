@@ -18,8 +18,9 @@ use serde_json::json;
 use std::path::Path;
 
 /// Records the owner's request and launches the session that answers it, in its own folder under
-/// `workshop`; `system` names the stored system to change. Returns the seq of the request. A launch
-/// that fails after the request was recorded is recorded too.
+/// `workshop`; `system` names the stored system to change. Returns the seq of the request. An
+/// unknown or archived system is refused with nothing recorded; a launch that fails after the
+/// request was recorded is recorded too.
 pub fn launch_system_session(
     parts: &CreationParts,
     core: &mut Core,
@@ -31,6 +32,11 @@ pub fn launch_system_session(
         Some(name) => {
             let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
             let entry = store.get(name).ok_or_else(|| format!("there is no system {name}"))?;
+            if entry.is_archived() {
+                return Err(format!(
+                    "system {name} is archived: it stays readable and is not changed"
+                ));
+            }
             Some(entry.system().clone())
         }
         None => None,
@@ -111,8 +117,11 @@ mod tests {
     use super::*;
     use crate::host::Host;
     use crate::testdir::TestDir;
+    use kapel_journal::Who;
     use kapel_sessions::Effort;
+    use kapel_system::record::LifeAuthor;
     use kapel_wire::systemauthored::apply_authored;
+    use kapel_wire::systemlife::archive_system;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
@@ -179,8 +188,9 @@ cat > /dev/null
         let event = events
             .find(|e| e.kind == "session_created")
             .ok_or("no session record")?;
-        let data = event.data.as_ref().ok_or("no data")?.to_string();
-        assert!(data.contains(r#""name":"example""#), "{data}");
+        let data = event.data.as_ref().ok_or("no data")?;
+        let version = current.version().0.to_string();
+        assert_eq!(data["system"], json!({"name": "example", "package_version": version}));
         let blocked = launch_system_session(&parts, &mut core, &claude, None, "a system for docs");
         let Err(reason) = blocked else {
             return Err("launched under a file".into());
@@ -194,6 +204,39 @@ cat > /dev/null
         let asked = core.events_after(0).iter().rev().nth(1).ok_or("no request")?.event();
         let expected = json!({"session": session_number(asked.seq), "reason": reason});
         assert_eq!(event.data.as_ref(), Some(&expected));
+        Ok(())
+    }
+
+    #[test]
+    fn an_archived_or_unknown_system_is_refused_with_nothing_recorded() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-systemsession", "archived")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let prompt = system_prompt(false, "")?;
+        let (_, example) = prompt.split_once("An example of the shape:\n").ok_or("no example")?;
+        apply_authored(&mut core, "1", None, example)?;
+        let owner = LifeAuthor::new(Who {
+            role: Role::Owner,
+            session: None,
+            env: None,
+            model: None,
+        });
+        let owner = owner.map_err(|e| format!("{e:?}"))?;
+        archive_system(&mut core, KAPEL_WIDE, "example", &owner).map_err(|e| format!("{e:?}"))?;
+        let parts = CreationParts {
+            host: Arc::new(Host::new()?),
+            claude: "claude".into(),
+            model: "model-c".into(),
+            effort: Effort::Low,
+            pin: None,
+        };
+        let workshop = dir.join("workshop");
+        let before = core.events_after(0).to_vec();
+        for (name, why) in [("example", "system example is archived"), ("web", "no system web")] {
+            let refused = launch_system_session(&parts, &mut core, &workshop, Some(name), "test first");
+            assert!(refused.as_ref().is_err_and(|e| e.contains(why)), "{refused:?}");
+        }
+        assert_eq!(core.events_after(0), before);
+        assert!(!workshop.exists());
         Ok(())
     }
 }

@@ -1,6 +1,6 @@
 //! The Norms page of a project: its setting groups, each opened in place into its settings (R-143, R-144).
 
-use crate::app::App;
+use crate::app::{App, Edit, EditKind};
 use crate::data::norms::{Setting, SettingGroup};
 use crate::draw::rows::{Kind, Row, c, cs, item, text};
 use crate::draw::view::{View, hints};
@@ -35,16 +35,66 @@ fn setting_rows(setting: &Setting) -> Vec<Row> {
     rows
 }
 
-/// Every row of the page; a group row comes with the name of its group.
-fn shown(app: &App, win: &Win) -> Vec<(Option<String>, Row)> {
+/// What Enter on a row works on.
+enum Target {
+    Group(String),
+    Setting(Box<Setting>),
+}
+
+/// Marks the entry of the open set that holds the setting being changed and its new value.
+const PENDING: char = '\n';
+
+/// Keeps the setting being changed and its new value in the window while the owner types.
+fn pend(app: &mut App, name: &str, value: &str) {
+    if let Some(top) = app.win_mut() {
+        top.open.retain(|entry| !entry.starts_with(PENDING));
+        top.open.insert(format!("{PENDING}{name}{PENDING}{value}"));
+    }
+}
+
+fn pending(win: &Win) -> Option<(&str, &str)> {
+    let mut entries = win.open.iter();
+    entries.find_map(|entry| entry.strip_prefix(PENDING)?.split_once(PENDING))
+}
+
+/// Starts an empty text entry under the label with this key.
+fn ask(app: &mut App, kind: EditKind, label: &str) {
+    app.edit = Some(Edit {
+        kind,
+        label: label.to_owned(),
+        text: String::new(),
+    });
+}
+
+/// Takes the choice after the value and asks why; a setting without choices asks the value first.
+fn pick(app: &mut App, setting: &Setting) {
+    let at = setting.choices.iter().position(|choice| *choice == setting.value);
+    let next = at.map_or(0, |at| (at + 1) % setting.choices.len());
+    if let Some(value) = setting.choices.get(next) {
+        pend(app, &setting.name, value);
+        ask(app, EditKind::Remark, "card.norms_reason_entry");
+    } else {
+        pend(app, &setting.name, "");
+        ask(app, EditKind::Override, "card.norms_value_entry");
+    }
+}
+
+/// Every row of the page; a row that Enter works on comes with its target.
+fn shown(app: &App, win: &Win) -> Vec<(Option<Target>, Row)> {
     let Page::Norms(project) = &win.page else {
         return Vec::new();
     };
     let mut rows = Vec::new();
     for group in app.source.setting_groups(project) {
-        rows.push((Some(group.name.clone()), group_row(&group)));
-        if win.open.contains(&group.name) {
-            rows.extend(group.settings.iter().flat_map(setting_rows).map(|row| (None, row)));
+        rows.push((Some(Target::Group(group.name.clone())), group_row(&group)));
+        if !win.open.contains(&group.name) {
+            continue;
+        }
+        for setting in &group.settings {
+            rows.extend(setting_rows(setting).into_iter().map(|row| {
+                let target = (row.kind == Kind::Item).then(|| Target::Setting(Box::new(setting.clone())));
+                (target, row)
+            }));
         }
     }
     rows
@@ -63,6 +113,10 @@ impl PageImpl for Norms {
 
     fn view(&self, app: &App, win: &Win) -> View {
         let mut rows: Vec<Row> = shown(app, win).into_iter().map(|(_, row)| row).collect();
+        let new = pending(win).filter(|(_, value)| app.edit.is_some() && !value.is_empty());
+        if let Some((name, value)) = new {
+            rows.insert(0, text(format!("{name} → {value}")));
+        }
         if rows.is_empty() {
             rows.push(text(t("card.norms_none")));
         }
@@ -80,11 +134,34 @@ impl PageImpl for Norms {
     fn enter(&self, app: &mut App, win: &Win) {
         let items = shown(app, win).into_iter();
         let selected = items.filter(|(_, row)| row.kind == Kind::Item).nth(win.sel);
-        if let Some((Some(group), _)) = selected
-            && let Some(top) = app.win_mut()
-            && !top.open.remove(&group)
-        {
-            top.open.insert(group);
+        match selected.and_then(|(target, _)| target) {
+            Some(Target::Group(group)) => {
+                if let Some(top) = app.win_mut()
+                    && !top.open.remove(&group)
+                {
+                    top.open.insert(group);
+                }
+            }
+            Some(Target::Setting(setting)) => pick(app, &setting),
+            None => {}
+        }
+    }
+
+    fn commit_edit(&self, app: &mut App, win: &Win, kind: EditKind, text: &str) {
+        let (Page::Norms(project), Some((name, value))) = (&win.page, pending(win)) else {
+            return;
+        };
+        let text = text.trim();
+        match kind {
+            EditKind::Override if !text.is_empty() => {
+                pend(app, name, text);
+                ask(app, EditKind::Remark, "card.norms_reason_entry");
+            }
+            EditKind::Remark => match app.source.set_setting(project, name, value, text) {
+                Ok(()) => app.say(fill("card.norms_set", &[("name", name), ("value", value)])),
+                Err(_) => app.say(t("card.norms_refused")),
+            },
+            _ => {}
         }
     }
 }
@@ -92,6 +169,7 @@ impl PageImpl for Norms {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sample::Sample;
     use crate::shot::{press, render_text, sample_app};
     use crate::source::Offline;
     use ratatui::crossterm::event::KeyCode;
@@ -138,11 +216,44 @@ mod tests {
             group("Security", "1", "0"),
         ];
         assert_eq!(lines(&app), open);
-        // A setting row opens nothing.
-        press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+        // A setting row opens nothing; its change is left with Esc.
+        press(&mut app, &[KeyCode::Down, KeyCode::Enter, KeyCode::Esc]);
         assert_eq!(lines(&app), open);
         press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
         assert_eq!(lines(&app).len(), 2);
+    }
+
+    /// Types the text into the entry and confirms it.
+    fn typed(app: &mut App, text: &str) {
+        press(app, &text.chars().map(KeyCode::Char).collect::<Vec<_>>());
+        press(app, &[KeyCode::Enter]);
+    }
+
+    #[test]
+    fn a_setting_takes_the_next_choice_with_a_reason() {
+        let mut app = page(sample_app());
+        press(&mut app, &[KeyCode::Enter, KeyCode::Down, KeyCode::Enter]);
+        assert_eq!(lines(&app)[0], "review before merge → off");
+        typed(&mut app, "slow");
+        let said = fill("card.norms_set", &[("name", "review before merge"), ("value", "off")]);
+        assert_eq!(app.toast, Some(said));
+        assert_eq!(lines(&app)[1], "review before merge|off");
+        // Without a reason the source refuses.
+        press(&mut app, &[KeyCode::Enter]);
+        typed(&mut app, " ");
+        assert_eq!(app.toast, Some(t("card.norms_refused")));
+        assert_eq!(lines(&app)[1], "review before merge|off");
+    }
+
+    #[test]
+    fn a_setting_without_choices_takes_the_typed_value_then_a_reason() {
+        let mut sample = Sample::default();
+        sample.norms.groups[0].settings[0].choices.clear();
+        let mut app = page(App::new(Box::new(sample)));
+        press(&mut app, &[KeyCode::Enter, KeyCode::Down, KeyCode::Enter]);
+        typed(&mut app, "12");
+        typed(&mut app, "more");
+        assert_eq!(lines(&app)[1], "review before merge|12");
     }
 
     #[test]

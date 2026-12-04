@@ -192,6 +192,20 @@ impl DeviceDesk {
         (views, cards)
     }
 
+    /// R-067: the views, where a device whose running runs of all projects reach its places is busy.
+    fn with_full_busy(core: &Core, mut views: Vec<DeviceView>) -> Vec<DeviceView> {
+        let events = core.events_after(0);
+        for view in &mut views {
+            let Ok(id) = DeviceId::new(view.name.as_str()) else {
+                continue;
+            };
+            if places(events, &id).is_some_and(|places| running_runs(events, &id) >= places as usize) {
+                view.free_cpu_percent = 0;
+            }
+        }
+        views
+    }
+
     /// R-063, R-067, R-115: gives the placer, if there is one, the latest offer.
     fn publish(&self, core: &Core, settings: &Settings) {
         let Some(placer) = &self.placer else {
@@ -223,9 +237,13 @@ impl DeviceDesk {
         });
     }
 
-    /// R-067, R-072: why a new line, which has no run yet, waits when the placer has no device for it.
+    /// R-067, R-072: why a new line, which has no run yet, waits when the placer has no device for it. One that only
+    /// finds every fitting device full does not wait: it is given out and its run queues (R-137).
     fn unplaceable(&self) -> Option<WaitReason> {
-        if self.placer.as_ref()?.can_take(&self.project, &Requirements::default()) {
+        let placer = self.placer.as_ref()?;
+        let needs = Requirements::default();
+        // No unit is named "", so nothing is avoided: `must_hold` says that only places are missing.
+        if placer.can_take(&self.project, &needs) || placer.must_hold(&self.project, "", &needs) {
             return None;
         }
         let pool = &self.pool.pool;
@@ -253,6 +271,7 @@ impl DeviceDesk {
     pub fn startable(&self, core: &Core, settings: &Settings, now: u64) -> Result<Vec<(RunId, String)>, CoreError> {
         let (mut views, cards) = self.offered(settings);
         views.retain(|view| self.sessions.as_ref().is_none_or(|device| *device == view.name));
+        let views = Self::with_full_busy(core, views);
         let fits = |id: &RunId| {
             let list = &self.mirror.list;
             let run = list.runs().iter().find(|run| run.id == *id);
@@ -301,18 +320,24 @@ impl DeviceDesk {
         queued?.unit.clone()
     }
 
-    /// R-067, R-068, R-072: journals why the waiting runs wait while none can be placed. One that no device fits
-    /// holds nothing back; one that waits for a busy device holds the next start. Starts nothing.
+    /// R-067, R-068, R-072: journals why the waiting runs wait while none can be placed. One that no device fits or
+    /// that only finds its devices full holds nothing back; one that waits for a busy device holds the next start.
+    /// Starts nothing.
     fn decide(&mut self, core: &mut Core, settings: &Settings, now: u64) -> Result<Verdict, CoreError> {
         let mut order = self.order(settings, now)?;
-        let (views, cards) = self.offered(settings);
+        let (open, cards) = self.offered(settings);
+        let views = Self::with_full_busy(core, open.clone());
         while let Some((run, Decision::Wait(reason, need))) =
             first_to_start(&self.mirror.list, &views, &cards, &order, MIN_FREE_CPU)
         {
             let unit = self.unit_of(core, run).unwrap_or_else(|| "-".to_owned());
             self.waits
                 .note(core, &mut self.inbox, &self.project, run, &unit, reason, Some(&need))?;
-            if reason != WaitReason::NoDevice {
+            let only_full = matches!(
+                first_to_start(&self.mirror.list, &open, &cards, &[run], MIN_FREE_CPU),
+                Some((_, Decision::Go(_)))
+            );
+            if reason != WaitReason::NoDevice && !only_full {
                 return Ok(Verdict::Waits(reason));
             }
             order.retain(|id| *id != run);
@@ -367,9 +392,10 @@ fn setting(settings: &Settings, name: &str) -> u64 {
 mod tests {
     use super::*;
     use crate::devjournal::card_data;
+    use kapel_model::RunOutcome;
     use kapel_runs::run::RunId;
     use kapel_wire::device::device_event;
-    use kapel_wire::runevents::{record_run_queued, record_run_started};
+    use kapel_wire::runevents::{record_run_finished, record_run_queued, record_run_started};
     use serde_json::json;
 
     type R = Result<(), Box<dyn std::error::Error>>;
@@ -537,6 +563,42 @@ mod tests {
             .map(|e| e.unit.as_deref())
             .collect();
         assert_eq!(waits, [Some("U-2")]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_device_with_no_free_place_is_busy_for_a_queued_run_and_holds_back_no_new_line() -> R {
+        for placed in [false, true] {
+            let mut core = journal(&format!("full-{placed}"))?;
+            let id = DeviceId::new("a").map_err(|e| e.to_string())?;
+            let data = json!({
+                "os": "linux", "os_version": "1", "memory_mib": 8000, "cores": 1, "cpu_model": "m",
+                "programs": {"git": "2"}, "env_version": "1", "projects": ["p"], "kind": "own",
+            });
+            core.record(device_event("device_added", &id, data))?;
+            core.record(device_event("device_confirmed", &id, json!({})))?;
+            record_run_queued(&mut core, "p", RunId(2), "U-2")?;
+            let mut desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
+            if placed {
+                desk = desk.with_placer(Placer::default());
+            }
+            let settings = Settings::default();
+            assert_eq!(desk.tick(&mut core, &settings, LATE)?, Verdict::Free);
+            assert!(desk.startable(&core, &settings, LATE)?.is_empty());
+            let events = core.events_after(0).iter().map(|r| r.event());
+            let waits: Vec<_> = events
+                .filter(|e| e.kind == "run_waits")
+                .map(|e| (e.unit.as_deref(), e.data.clone()))
+                .collect();
+            assert_eq!(
+                waits,
+                [(Some("U-2"), Some(json!({"reason": WaitReason::Busy.label()})))]
+            );
+            record_run_finished(&mut core, "p", RunId(1), "U-1", Some("a"), RunOutcome::Green)?;
+            desk.tick(&mut core, &settings, LATE + 10)?;
+            let ready = desk.startable(&core, &settings, LATE + 10)?;
+            assert_eq!(ready, [(RunId(2), "U-2".to_owned())]);
+        }
         Ok(())
     }
 
