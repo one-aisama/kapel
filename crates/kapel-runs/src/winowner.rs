@@ -70,9 +70,12 @@ mod tests {
         for made in [&work, &folder, &cargo_home] {
             std::fs::create_dir_all(made)?;
         }
-        // On Windows the current user serves as the gate user, so the run gets as far as the credential.
+        // On Windows the current user serves as the gate user, so the run gets as far as the credential. Without
+        // a name the preparation fails first, and the missing credential is never read.
+        let user = std::env::var("USERNAME").unwrap_or_default();
+        assert!(!cfg!(windows) || !user.is_empty(), "USERNAME is unset or empty");
         let gate = WindowsGate {
-            user: std::env::var("USERNAME").unwrap_or_default(),
+            user,
             credential: root.join("missing"),
             entropy: String::new(),
             work_root: work.clone(),
