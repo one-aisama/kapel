@@ -14,7 +14,7 @@ use crate::fleetpackages::FleetPackages;
 use crate::harness::{HarnessParts, LocalHarness};
 use crate::host::Host;
 pub use crate::localconfig::local_config_text;
-use crate::localconfig::local_pin;
+use crate::localconfig::{connection_dirs, local_pin};
 use crate::pagescreation::CreationParts;
 use crate::pageslive::HostLive;
 use crate::projectfiles::{ProjectFiles, known_requirements, load_project_or};
@@ -236,7 +236,7 @@ pub fn build_with(
     record_first_connections(core).map_err(named("the record of the first connected environments"))?;
     let next = kapel_sessions::Registry::from_events(core.events_after(0)).next_number();
     let next = next.parse::<u64>().map_err(named("the next session number"))?;
-    let host = Arc::new(Host::new()?);
+    let host = Arc::new(Host::new()?.with_connection_dirs(connection_dirs(&config_text)?));
     let known_requirements = known_requirements(&requirements);
     let stop = settings.get("usage_stop_percent").unwrap_or(99);
     let desk_parts = CenterParts {

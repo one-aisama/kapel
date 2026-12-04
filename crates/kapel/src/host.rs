@@ -9,6 +9,7 @@ use crate::hostprep::{Prepare, run_prepared};
 use crate::sessiontask::{Asked, Command, Reply, run};
 use kapel_link::Ask;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
@@ -35,6 +36,8 @@ pub struct Host {
     orders: UnboundedSender<Order>,
     events: Mutex<mpsc::Receiver<HostEvent>>,
     asked: Asked,
+    /// The Claude Code config folders of this device, by connection name.
+    connection_dirs: HashMap<String, String>,
 }
 
 impl Host {
@@ -56,11 +59,32 @@ impl Host {
             orders,
             events: Mutex::new(events),
             asked,
+            connection_dirs: HashMap::new(),
         })
     }
 
+    /// Gives the host the config folder of each connection's login on this device (R-140).
+    pub fn with_connection_dirs(mut self, dirs: HashMap<String, String>) -> Host {
+        self.connection_dirs = dirs;
+        self
+    }
+
+    /// Runs a local session of a mapped connection under that login; over ssh the variable would not arrive.
+    fn log_in(&self, l: &mut Launching) {
+        let connection = l.tag.record.connection.as_ref();
+        let Some(dir) = connection.and_then(|name| self.connection_dirs.get(name)) else {
+            return;
+        };
+        if Path::new(&l.program).file_stem().is_some_and(|stem| stem == "ssh") {
+            return;
+        }
+        let program = std::mem::replace(&mut l.program, "env".into());
+        l.args.splice(0..0, [format!("CLAUDE_CONFIG_DIR={dir}"), program]);
+    }
+
     /// Starts a session; blocks until its process runs and has the first prompt, or failed to.
-    pub fn launch(&self, l: Launching) -> Result<(), String> {
+    pub fn launch(&self, mut l: Launching) -> Result<(), String> {
+        self.log_in(&mut l);
         let (reply, answer) = mpsc::channel();
         let order = Order::Launch(Box::new(l), reply);
         self.orders.send(order).map_err(|_| ENDED.to_string())?;
@@ -199,6 +223,27 @@ mod tests {
         host.close("7");
         assert!(matches!(polled(&host, 1).as_slice(), [Seen::Closed(None)]));
         assert!(host.launch(launching("no-such-program")?).is_err());
+        Ok(())
+    }
+
+    /// A stand-in that tells its config folder on a user message.
+    const TELLING: &str = r#"while read -r line; do case "$line" in
+        *'"type":"user"'*) printf '{"type":"echo","dir":"%s"}\n' "$CLAUDE_CONFIG_DIR" ;;
+    esac; done"#;
+
+    #[test]
+    fn only_a_session_of_a_mapped_connection_sees_its_config_folder() -> Result<(), Box<dyn std::error::Error>> {
+        let dirs = HashMap::from([("mapped".to_string(), "/logins/mapped".to_string())]);
+        let inherited = std::env::var("CLAUDE_CONFIG_DIR").unwrap_or_default();
+        for (connection, want) in [("mapped", "/logins/mapped"), ("other", inherited.as_str())] {
+            let host = Host::new()?.with_connection_dirs(dirs.clone());
+            let mut l = launching("sh")?;
+            l.tag.record.connection = Some(connection.into());
+            l.args = vec!["-c".into(), TELLING.into()];
+            host.launch(l)?;
+            let seen = polled(&host, 1);
+            assert!(matches!(seen.as_slice(), [Seen::Line(Incoming::Other(echo))] if echo["dir"] == want));
+        }
         Ok(())
     }
 
