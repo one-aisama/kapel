@@ -23585,3 +23585,25 @@ files = ["crates/kapel-env/src/declared.rs"]
 size = 55
 check = "cargo test -p kapel-env"
 what = """R-144. In kapel-env declared: a declaration may give further defaults, each for a fact of the project with its own reason (checked like the plain default: not blank, inside the domain); a function gives the default and its reason for given facts, the first matching entry in declaration order winning over the plain default. Tests. Take only this part of the draft."""
+
+# ---------- units added by a sub-center for item P-047: SC-81d: non-blocking review notes as own units (R-051)
+
+[[unit]]
+id = "U-2102"
+item = "P-047"
+title = "The feed's handling of a remote read whose run was lost has its own test"
+deps = []
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/handin_end.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-063, R-064 (review note): in crates/kapel/src/feed.rs remote_ends closes a session and gives nothing when the run of a finished remote read was returned meanwhile as lost with its device; only EndedTurn::lost has a unit test. Add a test through LocalFeed with the blocking stand-in ssh the other tests of crates/kapel/src/handin_end.rs use: the run is returned as lost while the read is blocked; after release no hand-in, no nudge and no give-up is signalled and the session is closed. Every wait has a time limit. No product change unless the test shows a defect."""
+
+[[unit]]
+id = "U-2103"
+item = "P-047"
+title = "The batched session lines test does not rely on a fixed sleep"
+deps = []
+files = ["crates/kapel/src/linebatch.rs", "crates/kapel/src/feed.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """R-010, R-099 (review note): the test that session lines drained in one signals call stand in the journal as one batch waits one second before the drain so that the host has read both lines; on a loaded machine it can fail. Make it wait for an event that shows both lines have arrived (for example a marker the stand-in session writes after its lines, with a time limit) without weakening the assertion on the batch. No product behaviour change."""
