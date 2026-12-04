@@ -10,8 +10,9 @@ use std::time::{Duration, Instant};
 /// Longest wait for the reply, and then for the core to be gone: a running turn of the build loop is finished first.
 const WAIT: Duration = Duration::from_secs(30);
 
-/// Stops the core on `socket`; exit code 3 when nothing can be connected to, 1 when the core does not answer, does not
-/// confirm or does not go away.
+/// Stops the core on `socket`; exit code 3 when nothing can be connected to, 1 when the core answers with an error or
+/// confirms the stop and does not go away, 4 when it is still there and gives neither a confirmation nor an error within
+/// the wait or before it closes.
 pub fn stop(socket: &Path, out: &mut impl Write) -> i32 {
     stop_within(socket, out, WAIT)
 }
@@ -24,8 +25,19 @@ fn stop_within(socket: &Path, out: &mut impl Write, wait: Duration) -> i32 {
     }
     let gone = || is_socket(socket).is_err_and(|e| e.kind() == ErrorKind::NotFound);
     let command = "{\"type\":\"command\",\"command\":\"stop\",\"args\":{}}";
-    let lines = match request(socket, command, wait) {
-        Ok(lines) if !lines.is_empty() => lines,
+    let reply = request(socket, command, wait).map(|lines| {
+        lines.iter().find_map(|l| match serde_json::from_str(l) {
+            Ok(Response::Ack { .. }) => Some(Ok(())),
+            Ok(Response::Error { message, .. }) => Some(Err(message)),
+            _ => None,
+        })
+    });
+    match reply {
+        Ok(Some(Ok(()))) => {}
+        Ok(Some(Err(message))) => {
+            eprintln!("kapel stop: {message}");
+            return 1;
+        }
         // The core went away between the connect and the reply.
         _ if gone() => {
             drop(writeln!(out, "kapel core stopped"));
@@ -34,17 +46,9 @@ fn stop_within(socket: &Path, out: &mut impl Write, wait: Duration) -> i32 {
         failed => {
             let why = failed.map_or_else(|e| e.to_string(), |_| "the connection closed without a reply".into());
             eprintln!("kapel stop: the core did not answer: {why}");
-            return 1;
+            drop(writeln!(out, "kapel core is busy"));
+            return 4;
         }
-    };
-    let reply = lines.iter().find_map(|l| match serde_json::from_str(l) {
-        Ok(Response::Ack { .. }) => Some(Ok(())),
-        Ok(Response::Error { message, .. }) => Some(Err(message)),
-        _ => None,
-    });
-    if let Err(message) = reply.unwrap_or_else(|| Err("the core did not confirm the stop".into())) {
-        eprintln!("kapel stop: {message}");
-        return 1;
     }
     // The core removes its socket only after it has recorded `core_stopped`.
     let deadline = Instant::now() + wait;
@@ -164,15 +168,19 @@ mod tests {
     }
 
     #[test]
-    fn a_close_without_an_answer_fails() -> io::Result<()> {
-        assert_eq!(against("silent", Then::Reply(""), PATIENCE)?, (1, String::new()));
+    fn a_close_without_an_answer_is_busy() -> io::Result<()> {
+        let busy = (4, "kapel core is busy\n".to_owned());
+        assert_eq!(against("silent", Then::Reply(""), PATIENCE)?, busy);
+        let hello = "{\"type\":\"hello\",\"version\":1,\"core\":\"0.1.0\"}\n";
+        assert_eq!(against("hello", Then::Reply(hello), PATIENCE)?, busy);
         Ok(())
     }
 
     #[test]
-    fn no_answer_within_the_wait_fails_with_nothing_on_stdout() -> io::Result<()> {
+    fn no_answer_within_the_wait_is_busy() -> io::Result<()> {
         let started = Instant::now();
-        assert_eq!(against("hold", Then::Hold, SHORT)?, (1, String::new()));
+        let busy = (4, "kapel core is busy\n".to_owned());
+        assert_eq!(against("hold", Then::Hold, SHORT)?, busy);
         assert!(started.elapsed() >= SHORT && started.elapsed() < PATIENCE);
         Ok(())
     }

@@ -328,6 +328,41 @@ mod tests {
     }
 
     #[test]
+    fn one_word_does_not_cover_a_rewrite_that_switches_off_two_security_elements() -> R {
+        let dir = TestDir::new("systemauthored", "twochanges")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let mut both = file("web");
+        let mut second = both["package"]["elements"][0].clone();
+        second["id"] = json!("more");
+        both["package"]["elements"] = json!([both["package"]["elements"][0], second]);
+        apply_authored(&mut core, "system-1", None, &both.to_string())?;
+        let mut off = both.clone();
+        off["package"]["elements"][0]["enabled"] = json!(false);
+        off["package"]["elements"][1]["enabled"] = json!(false);
+        let word = OwnerWord {
+            kind: WordKind::SecurityBan,
+            text: "yes".into(),
+            subject: Subject {
+                project: "kapel".into(),
+                target: "web".into(),
+            },
+            at_ms: 7,
+            verdict: Some(Verdict::Yes),
+            reason: None,
+            plan_change: None,
+        };
+        let word = format!("J-{}", core.record(word_event(&word))?.event().seq);
+        let before = core.events_after(0).to_vec();
+        let refused = apply_by_word(&mut core, "system-2", "web", &off.to_string(), &word);
+        assert!(refused.is_err_and(|e| e.reason.contains("AlreadyUsed")));
+        assert_eq!(core.events_after(0), before);
+        let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
+        let web = store.get("web").ok_or("no web")?.system();
+        assert_eq!(serde_json::to_value(web)?, both);
+        Ok(())
+    }
+
+    #[test]
     fn an_empty_package_is_refused_for_a_new_system_and_a_rewrite() -> R {
         let dir = TestDir::new("systemauthored", "empty")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;

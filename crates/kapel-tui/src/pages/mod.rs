@@ -7,6 +7,7 @@ pub mod device_new;
 pub mod folders;
 pub mod harness;
 pub mod harness_new;
+pub mod new_session;
 pub mod newproject;
 pub mod norms;
 pub mod notices;
@@ -47,6 +48,7 @@ pub enum Page {
     Work { project: String, work: String },
     SystemPicker(String),
     NewProject,
+    NewSession,
     PickLinks,
     PickDevices,
     Folders(FolderTarget),
@@ -142,6 +144,7 @@ pub fn implementation(page: &Page) -> &'static dyn PageImpl {
         Page::Project(_) => &card::Card,
         Page::Norms(_) => &norms::Norms,
         Page::NewProject => &newproject::Newproject,
+        Page::NewSession => &new_session::NewSession,
         Page::Folders(_) => &folders::Folders,
         Page::Connect => &connect::Connect,
         Page::DeviceNew => &device_new::DeviceNew,
@@ -171,6 +174,7 @@ mod tests {
             },
             Page::SystemPicker(name()),
             Page::NewProject,
+            Page::NewSession,
             Page::PickLinks,
             Page::PickDevices,
             Page::Folders(FolderTarget::Main),

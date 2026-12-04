@@ -5,6 +5,7 @@
 //! ```
 
 pub mod chain;
+pub mod corelog;
 pub mod event;
 pub mod read;
 pub mod secrets;

@@ -29,6 +29,11 @@ impl CoreAccess for TuiCore {
         Some(Box::new(Live::new(Box::new(LinkCache::new(link)))))
     }
 
+    /// A socket that connects after a health request has failed belongs to a busy core.
+    fn busy(&mut self) -> bool {
+        UnixStream::connect(&self.socket).is_ok()
+    }
+
     fn start(&mut self) -> Result<(), String> {
         if UnixStream::connect(&self.socket).is_ok() {
             return Ok(());
@@ -68,4 +73,27 @@ pub fn launch(program: &Path, journal: &Path, socket: &Path, log: &Path) -> io::
     }
     core.kill();
     Err(io::Error::other("the core did not start"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testdir::TestDir;
+    use kapel_core::channel::{UnixListener, owner_only};
+
+    #[test]
+    fn only_a_core_that_accepts_and_never_answers_is_busy() -> io::Result<()> {
+        let dir = TestDir::new("kapel-tuicore", "busy")?;
+        let mut core = TuiCore {
+            program: std::env::current_exe,
+            journal: dir.join("j.jsonl"),
+            socket: dir.join("s.sock"),
+        };
+        assert!(core.connect().is_none() && !core.busy());
+        // The system takes the connections into the queue; the health request ends at `REQUEST_WAIT`.
+        let _listener = UnixListener::bind(&core.socket)?;
+        owner_only(&core.socket)?;
+        assert!(core.connect().is_none() && core.busy());
+        Ok(())
+    }
 }

@@ -16,6 +16,8 @@ pub struct Effective {
     pub setting: Setting,
     /// True when the value in force is the system's default, not a project override.
     pub is_default: bool,
+    /// True when the project's override no longer fits the declaration and is therefore ignored.
+    pub stale: bool,
     /// Reason of the default for the facts of the project, overridden or not.
     pub default_reason: String,
 }
@@ -34,7 +36,8 @@ pub enum DeclaredValueError {
 }
 
 /// The settings the project's current system declares, in package order; none without a system.
-/// An override counts while it fits the declaration, else the default for the project's facts.
+/// An override counts while it fits the declaration, else it is stale and the default for the
+/// project's facts holds.
 pub fn effective_settings(events: &[Recorded], project: &str) -> Result<Vec<Effective>, DeclaredValueError> {
     let Some(name) = current_system(project, events) else {
         return Ok(Vec::new());
@@ -54,9 +57,10 @@ pub fn effective_settings(events: &[Recorded], project: &str) -> Result<Vec<Effe
                 error,
             })?;
             let (default, reason) = declaration.default_for(&facts);
-            let own = overrides.values.get(&declaration.name);
-            let own = own.filter(|value| declaration.domain.fits(value));
+            let recorded = overrides.values.get(&declaration.name);
+            let own = recorded.filter(|value| declaration.domain.fits(value));
             let is_default = own.is_none();
+            let stale = recorded.is_some() && is_default;
             let current = own.unwrap_or(default).clone();
             let default_reason = reason.to_string();
             let setting = Setting {
@@ -67,6 +71,7 @@ pub fn effective_settings(events: &[Recorded], project: &str) -> Result<Vec<Effe
             Ok(Effective {
                 setting,
                 is_default,
+                stale,
                 default_reason,
             })
         })
@@ -76,8 +81,9 @@ pub fn effective_settings(events: &[Recorded], project: &str) -> Result<Vec<Effe
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::draft_in;
     use crate::declaredfacts::record_networked;
-    use crate::declaredlog::override_setting;
+    use crate::declaredlog::{DeclaredLogError, override_setting};
     use crate::newprojectrecord::fixtures::{package, system};
     use crate::projectlife::switch_project_system;
     use crate::systemword::{Asked, create_system};
@@ -86,11 +92,13 @@ mod tests {
     use kapel_env::change::Actor;
     use kapel_env::class::{Class, Element};
     use kapel_env::declared::{Domain, Value};
+    use kapel_env::declaredchange::Refusal;
     use kapel_journal::Who;
     use kapel_model::Role;
     use kapel_project::card::{ProjectKind, register};
     use kapel_project::registry::registration_event;
     use kapel_system::record::Author;
+    use serde_json::json;
 
     fn setting(name: &str, class: Class) -> Element {
         let text = format!(
@@ -111,7 +119,8 @@ mod tests {
         let row = |e: &Effective| {
             let s = &e.setting;
             let head = format!("{} {:?} {:?}", s.declaration.name, s.class, s.current);
-            format!("{head} {} {}", e.is_default, e.default_reason)
+            let mark = if e.stale { " stale" } else { "" };
+            format!("{head} {} {}{mark}", e.is_default, e.default_reason)
         };
         Ok(all.iter().map(row).collect())
     }
@@ -156,11 +165,23 @@ mod tests {
         settings[1].declaration.domain = Domain::Words;
         settings[1].current = Value::Text("off".into());
         let words = Value::Words(vec!["all".into()]);
-        override_setting(&mut core, "p", &settings, "log", words, &Actor::Center, "wide")?;
-        assert_eq!(rows(&core)?, [tls, r#"log Quality Text("on") true exposed"#]);
-        // A second record from the same old value breaks the history.
-        let words = Value::Words(vec![]);
-        override_setting(&mut core, "p", &settings, "log", words, &Actor::Center, "again")?;
+        override_setting(&mut core, "p", &settings, "log", words.clone(), &Actor::Center, "wide")?;
+        assert_eq!(rows(&core)?, [tls, r#"log Quality Text("on") true exposed stale"#]);
+        // A new override over the stale one: equality is checked against the value in force.
+        let all = effective_settings(core.events_after(0), "p")?;
+        let settings: Vec<_> = all.into_iter().map(|e| e.setting).collect();
+        let on = Value::Text("on".into());
+        let same = override_setting(&mut core, "p", &settings, "log", on, &Actor::Center, "same");
+        assert!(matches!(same, Err(DeclaredLogError::Refused(Refusal::SameValue))));
+        let off = Value::Text("off".into());
+        override_setting(&mut core, "p", &settings, "log", off, &Actor::Center, "renew")?;
+        assert_eq!(rows(&core)?, [tls, r#"log Quality Text("off") false exposed"#]);
+        let history = replay_overrides(core.events_after(0), "p")?.history;
+        assert_eq!(history.last().map(|c| &c.accepted.was), Some(&words));
+        // A record from a value the previous one did not leave breaks the history.
+        let broken = json!({"level": "project", "name": "log", "was": "on", "became": "off",
+            "who": "center", "why": "again"});
+        core.record(draft_in("p", "declared_setting_changed", Role::Center, None, broken))?;
         assert!(matches!(rows(&core), Err(DeclaredValueError::Overrides(_))));
         Ok(())
     }

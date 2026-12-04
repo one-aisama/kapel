@@ -8,10 +8,10 @@ use kapel_wire::fullrun::fold;
 use serde_json::Value;
 
 /// The queue is in the order of entering it, each unit with the latest block written since; merged is
-/// newest first; the red head is that of the project's open red snapshot.
+/// newest first and leaves out a unit rolled back since its merge; the red head is that of the project's open red snapshot.
 pub fn section(core: &Core, project: &str) -> MergeSection {
     let mut queue: Vec<QueuedUnit> = Vec::new();
-    let mut merged = Vec::new();
+    let mut merged: Vec<MergedUnit> = Vec::new();
     for rec in core.events_after(0) {
         let event = rec.event();
         let Some(unit) = event.unit.as_deref().filter(|_| event.project == project) else {
@@ -23,6 +23,9 @@ pub fn section(core: &Core, project: &str) -> MergeSection {
                 let status = field("status").and_then(|raw| serde_json::from_value::<UnitStatus>(raw.clone()).ok());
                 let Some(status) = status else { continue };
                 queue.retain(|waiting| waiting.unit != unit);
+                if status == UnitStatus::RolledBack {
+                    merged.retain(|done| done.unit != unit);
+                }
                 if status == UnitStatus::InMergeQueue {
                     queue.push(QueuedUnit {
                         unit: unit.to_string(),
@@ -142,6 +145,28 @@ mod tests {
         assert_eq!(other, [("U-1", None)]);
         assert_eq!(q.merged.iter().map(|m| m.unit.as_str()).collect::<Vec<_>>(), ["U-6"]);
         assert_eq!(q.red_head, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_rolled_back_unit_leaves_the_merged_list_until_merged_again() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-rollback-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        for (project, unit, commit) in [("p", "U-1", "c1"), ("p", "U-2", "c2"), ("q", "U-1", "q1")] {
+            put(&mut core, project, "merged", Some(unit), json!({"commit": commit}))?;
+        }
+        let rolled = json!({"data": {"status": "rolled_back"}});
+        put(&mut core, "p", STATUS_KIND, Some("U-1"), rolled)?;
+        let listed = |core: &Core, project: &str| -> Vec<(String, Option<String>)> {
+            let merged = section(core, project).merged;
+            merged.into_iter().map(|m| (m.unit, m.commit)).collect()
+        };
+        let entry = |unit: &str, commit: &str| (unit.to_string(), Some(commit.to_string()));
+        assert_eq!(listed(&core, "p"), [entry("U-2", "c2")]);
+        assert_eq!(listed(&core, "q"), [entry("U-1", "q1")]);
+        put(&mut core, "p", "merged", Some("U-1"), json!({"commit": "c3"}))?;
+        assert_eq!(listed(&core, "p"), [entry("U-1", "c3"), entry("U-2", "c2")]);
         Ok(())
     }
 }

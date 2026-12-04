@@ -3,9 +3,11 @@
 use crate::text::t;
 
 pub mod attempt;
+pub mod journal;
 pub mod run;
 
 use attempt::AttemptDetails;
+use journal::UnitJournal;
 use run::RunDetails;
 
 /// Where a job stands.
@@ -83,6 +85,11 @@ pub trait ProcessSource {
     fn attempt(&self, _project: &str, _unit: &str) -> Option<AttemptDetails> {
         None
     }
+
+    /// The journal of a unit of a project; `None` when the source has none.
+    fn unit_journal(&self, _project: &str, _unit: &str) -> Option<UnitJournal> {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -106,5 +113,6 @@ mod tests {
         assert!(Empty.machines().is_empty() && Empty.jobs().is_empty());
         assert_eq!(Empty.run_details("shop-bot", "209"), None);
         assert_eq!(Empty.attempt("shop-bot", "U-12"), None);
+        assert_eq!(Empty.unit_journal("shop-bot", "U-12"), None);
     }
 }

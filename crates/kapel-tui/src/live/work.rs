@@ -1,12 +1,12 @@
 //! The live work area: the conversation with a session and the message sent to it (R-125).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use kapel_link::{Action, Ask, Conversation, ConversationEntry, OpenAsk, Page, Query, Reply};
+use kapel_link::{Action, Ask, Conversation, ConversationEntry, OpenAsk, Page, Query, Reply, SessionNode};
 
 use super::Live;
 use crate::data::Refusal;
-use crate::data::work::{Message, WorkSource};
+use crate::data::work::{Message, SessionDraft, WorkSource};
 use crate::text::{fill, t};
 
 /// The labels chosen so far for the questions of one ask, by question text.
@@ -48,7 +48,28 @@ fn question(ask: OpenAsk, given: Option<&Answers>) -> Message {
     }
 }
 
+/// Adds the numbers of these sessions and of all under them.
+fn add_numbers(nodes: Vec<SessionNode>, out: &mut BTreeSet<String>) {
+    for node in nodes {
+        out.insert(node.number);
+        add_numbers(node.children, out);
+    }
+}
+
 impl Live {
+    /// The numbers of all sessions of the project, active and finished; `None` when the query fails.
+    fn session_numbers(&self, project: &str) -> Option<BTreeSet<String>> {
+        let query = Query::ProjectSessions {
+            project: project.to_owned(),
+        };
+        let Some(Page::ProjectSessions(page)) = self.page(&query) else {
+            return None;
+        };
+        let mut numbers: BTreeSet<String> = page.finished.into_iter().map(|entry| entry.number).collect();
+        add_numbers(page.active, &mut numbers);
+        Some(numbers)
+    }
+
     /// The end of the conversation of the session; `None` when the query fails.
     fn conversation_page(&self, id: &str) -> Option<Conversation> {
         let query = Query::Conversation {
@@ -109,6 +130,53 @@ impl WorkSource for Live {
         }
     }
 
+    fn continue_session(&mut self, id: &str, text: &str) -> Result<String, Refusal> {
+        self.act(&Action::ContinueSession {
+            number: id.to_owned(),
+            message: text.to_owned(),
+        })?;
+        let page = self.conversation_page(id);
+        page.and_then(|page| page.continued_as).ok_or(Refusal::NotFound)
+    }
+
+    fn session_defaults(&self, project: &str) -> Option<SessionDraft> {
+        let query = Query::NewSessionDefaults {
+            project: project.to_owned(),
+        };
+        let Some(Page::NewSessionDefaults(defaults)) = self.page(&query) else {
+            return None;
+        };
+        Some(SessionDraft {
+            project: project.to_owned(),
+            device: defaults.device,
+            folder: defaults.folder,
+            role: defaults.role,
+            model: defaults.model,
+            effort: defaults.effort,
+            permissions: defaults.permissions,
+            message: t("work.first_message"),
+        })
+    }
+
+    fn start_session(&mut self, draft: &SessionDraft) -> Result<String, Refusal> {
+        let known = self.session_numbers(&draft.project).ok_or(Refusal::Unavailable)?;
+        let sent = draft.clone();
+        self.act(&Action::NewSession {
+            project: sent.project,
+            device: sent.device,
+            folder: sent.folder,
+            role: sent.role,
+            model: sent.model,
+            effort: sent.effort,
+            permissions: sent.permissions,
+            message: sent.message,
+        })?;
+        let now = self.session_numbers(&draft.project).ok_or(Refusal::NotFound)?;
+        let mut new = now.difference(&known);
+        let started = new.find(|number| number.starts_with("owner-"));
+        started.cloned().ok_or(Refusal::NotFound)
+    }
+
     fn answer(&mut self, id: &str, option: usize) -> Result<(), Refusal> {
         let page = self.conversation_page(id).ok_or(Refusal::Unavailable)?;
         let ask = page.ask.ok_or(Refusal::Already)?;
@@ -143,10 +211,137 @@ impl WorkSource for Live {
 
 #[cfg(test)]
 mod tests {
-    use kapel_link::{Done, LinkError};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use kapel_link::projects::SessionDetails;
+    use kapel_link::{Done, FinishedSession, Link, LinkError, ProjectSessions, SessionDefaults};
 
     use super::super::tests::live;
     use super::*;
+
+    /// A stand-in link whose sessions page gains the given numbers once an action is done.
+    struct Starting {
+        gained: Vec<&'static str>,
+        refused: bool,
+        sent: Rc<RefCell<Vec<Action>>>,
+    }
+
+    /// A journal entry of a session with this number.
+    fn ended(number: &str) -> FinishedSession {
+        let text = |text: &str| text.to_owned();
+        FinishedSession {
+            number: text(number),
+            name: text("n"),
+            at_ms: 1,
+            details: SessionDetails {
+                device: text("d"),
+                folder: text("f"),
+                model: text("m"),
+                effort: text("e"),
+                role: text("r"),
+                permissions: text("a"),
+                parent: None,
+            },
+            ended: text("finished"),
+        }
+    }
+
+    impl Link for Starting {
+        fn page(&mut self, query: &Query) -> Result<Page, LinkError> {
+            let project = "p".to_owned();
+            assert_eq!(
+                *query,
+                Query::ProjectSessions {
+                    project: project.clone()
+                }
+            );
+            let mut numbers = vec!["owner-1"];
+            if !self.sent.borrow().is_empty() {
+                numbers.extend(&self.gained);
+            }
+            Ok(Page::ProjectSessions(ProjectSessions {
+                project,
+                active: Vec::new(),
+                finished: numbers.into_iter().map(ended).collect(),
+                outside: Vec::new(),
+            }))
+        }
+
+        fn act(&mut self, action: &Action) -> Result<Done, LinkError> {
+            self.sent.borrow_mut().push(action.clone());
+            if self.refused {
+                let reason = "no".to_owned();
+                return Err(LinkError::Refused { reason });
+            }
+            Ok(Done { seq: None })
+        }
+    }
+
+    #[test]
+    fn a_started_session_is_sent_as_drafted_and_its_new_number_is_given() {
+        let text = |text: &str| text.to_owned();
+        let draft = SessionDraft {
+            project: text("p"),
+            device: text("d"),
+            folder: text("f"),
+            role: text("r"),
+            model: text("m"),
+            effort: text("e"),
+            permissions: text("a"),
+            message: text("go"),
+        };
+        let expected = Action::NewSession {
+            project: text("p"),
+            device: text("d"),
+            folder: text("f"),
+            role: text("r"),
+            model: text("m"),
+            effort: text("e"),
+            permissions: text("a"),
+            message: text("go"),
+        };
+        let cases = [
+            (vec!["creation-2", "owner-3"], false, Ok(text("owner-3"))),
+            (vec!["creation-2"], false, Err(Refusal::NotFound)),
+            (Vec::new(), true, Err(Refusal::Invalid)),
+        ];
+        for (gained, refused, result) in cases {
+            let sent = Rc::default();
+            let link = Starting {
+                gained,
+                refused,
+                sent: Rc::clone(&sent),
+            };
+            assert_eq!(Live::new(Box::new(link)).start_session(&draft), result);
+            assert_eq!(*sent.borrow(), std::slice::from_ref(&expected));
+        }
+    }
+
+    #[test]
+    fn the_defaults_of_a_session_come_with_the_first_message() {
+        let text = |text: &str| text.to_owned();
+        let page = Page::NewSessionDefaults(SessionDefaults {
+            device: text("d"),
+            folder: text("f"),
+            role: text("r"),
+            model: text("m"),
+            effort: text("e"),
+            permissions: text("a"),
+        });
+        let expected = SessionDraft {
+            project: text("p"),
+            device: text("d"),
+            folder: text("f"),
+            role: text("r"),
+            model: text("m"),
+            effort: text("e"),
+            permissions: text("a"),
+            message: t("work.first_message"),
+        };
+        let (source, _) = live(Ok(page), Ok(Done { seq: None }));
+        assert_eq!(source.session_defaults("p"), Some(expected));
+    }
 
     fn page(first: u64) -> Page {
         let text = |text: &str| text.to_owned();

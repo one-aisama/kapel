@@ -1,8 +1,12 @@
 //! The checks of the system a unit works under, for the gate to run (R-135, R-084, R-053).
 
+use crate::declaredfacts::project_facts;
+use crate::declaredlog::replay_overrides;
+use crate::declaredvalue::DeclaredValueError;
 use crate::systemword::{JournalSystemsError, systems_from_journal};
 use kapel_env::checkscope::{ScopeError, Step, read_scope};
-use kapel_env::class::ElementKind;
+use kapel_env::class::{Element, ElementKind};
+use kapel_env::declared::{Value, parse_declaration};
 use kapel_journal::Recorded;
 use kapel_project::systemuse::system_of_unit;
 
@@ -22,9 +26,36 @@ pub enum SystemChecksError {
     Unknown(String),
     #[error("the scope of the check {check} cannot be read: {error}")]
     Scope { check: String, error: ScopeError },
+    #[error("the settings that switch the checks cannot be told: {0}")]
+    Settings(#[from] DeclaredValueError),
 }
 
-/// The enabled checks of the gate step, in package order, of the current content of the system the
+/// The names of the settings declared among a system's elements whose effective value for the
+/// project is off or none: the override when it fits the declaration, else the default.
+pub(crate) fn switched_off(
+    elements: &[Element],
+    project: &str,
+    events: &[Recorded],
+) -> Result<Vec<String>, DeclaredValueError> {
+    let overrides = replay_overrides(events, project)?;
+    let facts = project_facts(events, project);
+    let mut off = Vec::new();
+    for element in elements.iter().filter(|element| element.kind == ElementKind::Setting) {
+        let declaration = parse_declaration(&element.text).map_err(|error| DeclaredValueError::Declaration {
+            id: element.id.clone(),
+            error,
+        })?;
+        let own = overrides.values.get(&declaration.name);
+        let own = own.filter(|value| declaration.domain.fits(value));
+        let value = own.unwrap_or(declaration.default_for(&facts).0);
+        if matches!(value, Value::Text(text) if text == "off" || text == "none") {
+            off.push(declaration.name.clone());
+        }
+    }
+    Ok(off)
+}
+
+/// The enabled checks of the gate step that no setting switches off, in package order, of the current content of the system the
 /// unit was given out under; guards and rules are not gate steps. Empty when no give-out under a
 /// system was recorded.
 pub fn system_checks(project: &str, unit: &str, events: &[Recorded]) -> Result<Vec<SystemCheck>, SystemChecksError> {
@@ -35,8 +66,10 @@ pub fn system_checks(project: &str, unit: &str, events: &[Recorded]) -> Result<V
     let Some(entry) = store.get(&name) else {
         return Err(SystemChecksError::Unknown(name));
     };
+    let elements = &entry.system().package.elements;
+    let off = switched_off(elements, project, events)?;
     let mut checks = Vec::new();
-    for element in &entry.system().package.elements {
+    for element in elements {
         if element.kind != ElementKind::Check || !element.enabled {
             continue;
         }
@@ -44,7 +77,7 @@ pub fn system_checks(project: &str, unit: &str, events: &[Recorded]) -> Result<V
             check: element.id.clone(),
             error,
         })?;
-        if scope.step == Step::Gate {
+        if scope.step == Step::Gate && !scope.setting.is_some_and(|name| off.contains(&name)) {
             checks.push(SystemCheck {
                 id: element.id.clone(),
                 script: element.text.clone(),
@@ -57,6 +90,8 @@ pub fn system_checks(project: &str, unit: &str, events: &[Recorded]) -> Result<V
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::declaredlog::override_setting;
+    use crate::declaredvalue::effective_settings;
     use crate::projectlife::switch_project_system;
     use crate::systemword::{Asked, change_system_guard, create_system};
     use crate::testdir::TestDir;
@@ -226,6 +261,66 @@ mod tests {
             matches!(&got, Err(SystemChecksError::Unknown(name)) if name == "ghost"),
             "{got:?}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_setting_that_is_off_or_none_leaves_its_check_out_of_the_gate() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("systemchecks", "settings")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let who = |role| Who {
+            role,
+            session: Some("s7".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "p",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let mut elements = Vec::new();
+        for (name, default) in [("tls", "off"), ("log", "none"), ("fmt", "on")] {
+            let text = format!(
+                "name = '{name}'\ngroup = 'g'\ndomain = {{ values = ['off', 'none', 'on'] }}\n\
+                 default = '{default}'\nreason = 'r'"
+            );
+            elements.push(scoped(name, ElementKind::Setting, &text));
+        }
+        for name in ["tls", "log", "fmt", "ghost"] {
+            let text = format!("#kapel setting: {name}\ntrue");
+            elements.push(scoped(&format!("c-{name}"), ElementKind::Check, &text));
+        }
+        for made in [system("web", elements), system("docs", vec![])] {
+            create_system(&mut core, asked, made).map_err(|e| format!("{e:?}"))?;
+        }
+        let guard = element("guard", ElementKind::Guard);
+        let reg = register(1, "p", ProjectKind::New, &system("x", vec![guard]).package);
+        core.record(registration_event(
+            &reg.map_err(|e| format!("{e:?}"))?,
+            who(Role::Owner),
+        )?)?;
+        switch_project_system(&mut core, "p", who(Role::Owner), "web")?;
+        let record = given_out_event("p", "U-1", core.events_after(0)).ok_or("no record")?;
+        core.record(record)?;
+        let ids = |core: &Core| -> Result<Vec<String>, SystemChecksError> {
+            let checks = system_checks("p", "U-1", core.events_after(0))?;
+            Ok(checks.into_iter().map(|check| check.id).collect())
+        };
+        assert_eq!(ids(&core)?, ["c-fmt", "c-ghost"]);
+
+        for (name, value) in [("tls", "on"), ("fmt", "off")] {
+            let all = effective_settings(core.events_after(0), "p")?;
+            let settings: Vec<_> = all.into_iter().map(|e| e.setting).collect();
+            let value = Value::Text(value.into());
+            override_setting(&mut core, "p", &settings, name, value, &Actor::Center, "why")?;
+        }
+        assert_eq!(ids(&core)?, ["c-tls", "c-ghost"]);
+
+        // The unit keeps the declarations of the system it was given out under.
+        switch_project_system(&mut core, "p", who(Role::Owner), "docs")?;
+        assert_eq!(ids(&core)?, ["c-tls", "c-ghost"]);
         Ok(())
     }
 }

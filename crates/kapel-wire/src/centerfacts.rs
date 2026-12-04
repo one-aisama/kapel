@@ -3,8 +3,11 @@
 use crate::centeranswer::ANSWER_FORMAT;
 use crate::centercase::{Case, CaseKind};
 use crate::centerplan::with_cuts;
+use crate::fixplan::with_fixes;
 use crate::outlinecheck;
+use crate::settingslog::settings_from_events;
 use crate::subcentercase::escalation;
+use kapel_gate::fork::SmallEditLimits;
 use kapel_gate::reviewtask::ParentText;
 use kapel_journal::{Event, Recorded};
 use kapel_plan::PlanFile;
@@ -106,6 +109,26 @@ fn no_rule_part(events: &[Recorded], case: &Case) -> String {
     )
 }
 
+/// The finding of an edit case, its origin unit and the line limit of a small edit, and what to answer (R-051).
+fn edit_part(events: &[Recorded], project: &str, plan: &PlanFile, case: &Case) -> String {
+    if case.kind != CaseKind::Edit {
+        return String::new();
+    }
+    let proposal = events.iter().map(Recorded::event).find(|e| e.seq == case.seq);
+    let finding = proposal.and_then(|e| e.data.as_ref()).unwrap_or(&Value::Null);
+    let origin = finding["origin_unit"].as_str().unwrap_or_default();
+    let view = with_fixes(plan, events, project);
+    let unit = view.units.iter().find(|u| u.id == origin);
+    let title = unit.map_or("", |u| u.title.as_str());
+    let settings = settings_from_events(events, project).ok();
+    let limit = settings.and_then(|s| s.get("small_edit_lines"));
+    let limit = limit.unwrap_or_else(|| u64::from(SmallEditLimits::default().max_lines));
+    format!(
+        "The finding: {finding}\nOrigin unit {origin}: {title}\nSetting small_edit_lines: {limit}\n\
+         This case accepts only DECISION: edit.\n"
+    )
+}
+
 /// The whole task of a fresh center session about one case.
 pub fn case_prompt(
     events: &[Recorded],
@@ -145,6 +168,7 @@ pub fn case_prompt(
     }
     text += &question_part(events, case);
     text += &no_rule_part(events, case);
+    text += &edit_part(events, project, plan, case);
     if let Some(said) = escalation(events, project, case) {
         text += &format!("A sub-center could not decide this case and escalated it:\n{said}\n");
     }
