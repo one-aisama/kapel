@@ -23173,3 +23173,15 @@ files = ["crates/kapel/src/ownersessionssh.rs", "crates/kapel/src/ownersession.r
 size = 90
 check = "cargo test -p kapel"
 what = """R-004: in ownersessionssh.rs add launch_owner_ssh; the shared launch of ownersession.rs takes the optional far device. Test with the stand-in ssh: the command and the prompt reach the device and the record is journaled; a missing folder journals nothing."""
+
+# ---------- units added by a sub-center for item P-049: SC-105: the creation session takes the chosen system's center model
+
+[[unit]]
+id = "U-2064"
+item = "P-049"
+title = "The creation session of a new project takes the chosen system's center model"
+deps = []
+files = ["crates/kapel/src/pagescreation.rs"]
+size = 55
+check = "cargo test -p kapel"
+what = """R-142, R-013, R-106. crates/kapel/src/pagescreation.rs center_start (used for this device and for ssh devices): the session model is kapel_wire::rolemodel::system_role_models(events, &new.system).get(kapel_sessions::rolemodel::ModelRole::Center) when set, else parts.model (as centerlaunch.rs launch_center does). The effort stays parts.effort. One compact test in the module using its existing helpers: with a role_model_changed for the chosen system (set through set_system_role_model on a journal that holds that system) the creation start asks for that model; a model set for another system changes nothing."""
