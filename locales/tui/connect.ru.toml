@@ -92,3 +92,5 @@ account_note = "Новое подключение — ещё один аккау
 hint_connect = "подключить"
 account_added = "подключено: {link}"
 account_refused = "подключить аккаунт не удалось"
+account_label = "Метка аккаунта"
+account_already = "эта IDE уже подключена: новому аккаунту нужна своя метка"
