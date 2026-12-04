@@ -110,8 +110,11 @@ impl LocalFeed {
         }
     }
 
-    /// Reads the hand-in of every executor from the remote unit folder of one pinned device.
+    /// Reads the hand-in of every executor from the remote unit folder of one pinned device, which
+    /// also runs the gates of its system when another one is required (R-053).
     pub fn with_remote(mut self, remote: Arc<RemoteRepo>) -> Self {
+        let id = remote.device.id.as_str().to_owned();
+        self.reviews.set_fleet(BTreeMap::from([(id, remote.clone())]));
         self.remote = Some(remote);
         self
     }
@@ -1079,6 +1082,84 @@ mod tests {
         assert!(feed.signals(&mut core).is_empty());
         assert_eq!(feed.base_tip(), Some(tip));
         assert_eq!(feed.reading(&mut core), Some(UsageReading { percent: 42 }));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_system_gate_of_a_pinned_serve_runs_on_the_pinned_device() -> Result<(), Box<dyn std::error::Error>> {
+        // The stand-in loses every connection: the gate it is picked for ends with no result.
+        let fixture = crate::remoteclone::tests::Fixture::new("feed-pinned-gate", "exit 255");
+        let (repo, commit) = (fixture.0.join("repo"), fixture.commit());
+        let mut remote = fixture.remote();
+        remote.os = kapel_device::Os::Windows;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let plan = kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?;
+        let feed = LocalFeed::new(FeedParts {
+            repo,
+            units: fixture.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: plan.clone(),
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        });
+        let dir = crate::harness::tests::Dir(fixture.0.join("harness"));
+        let places = crate::remoteserve::Places {
+            remote: Some(Arc::new(remote)),
+            fleet: BTreeMap::new(),
+        };
+        let rules = kapel_env::coderules::CodeRules::new(Vec::new()).map_err(|error| format!("{error:?}"))?;
+        let harness = crate::harness::tests::harness(&dir, "claude")?;
+        let (_, mut feed, _) = crate::remoteserve::wire(harness, feed, places, ("demo".into(), plan, rules));
+        let mut core = Core::open(&fixture.0.join("journal.jsonl"))?;
+        let both = ["linux".to_owned(), "windows".to_owned()];
+        let mut settings = Default::default();
+        kapel_wire::settingslog::change_list_setting(
+            &mut core,
+            &mut settings,
+            "demo",
+            "required_systems",
+            &both,
+            "owner",
+            "both",
+            1,
+        )?;
+        // The first call recovers a restart: it comes before the hand-in of this run.
+        feed.signals(&mut core);
+        let handed = json!({"unit": "U-1", "commit": commit, "session": "1"});
+        write(&mut core, program_event(&feed.parts, "result_handed_in", "U-1", handed));
+        let reviewer = json!({"number": "2", "role": "reviewer"});
+        write(
+            &mut core,
+            program_event(&feed.parts, "session_created", "U-1", reviewer),
+        );
+        feed.reviews.handed_in("U-1", &commit, &commit);
+        let ctx = context(&feed.parts);
+        feed.reviews
+            .answer(&mut core, &ctx, "U-1", "2", Some("VERDICT: pass\nfine"));
+        let found = |core: &Core| {
+            let mut events = core.events_after(0).iter().map(Recorded::event);
+            let outcome = events.find(|e| ["system_gate_retried", "run_waits"].contains(&e.kind.as_str()));
+            outcome.map(|e| (e.kind.clone(), e.data.clone()))
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while found(&core).is_none() && std::time::Instant::now() < deadline {
+            feed.signals(&mut core);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let retried = json!({"system": "windows", "try": 1});
+        assert_eq!(found(&core), Some(("system_gate_retried".to_owned(), Some(retried))));
         Ok(())
     }
 }
