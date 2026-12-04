@@ -24680,3 +24680,75 @@ files = ["crates/kapel-wire/src/systemauthored.rs"]
 size = 50
 check = "cargo test -p kapel-wire"
 what = """R-088, R-051, test only, review note of the cited owner word. In the test module of crates/kapel-wire/src/systemauthored.rs: a rewrite that changes two security elements, applied by apply_by_word with one recorded yes about the system, is refused and records nothing; both elements stay as they were."""
+
+# ---------- units added by a sub-center for item P-048: SC-104b: rollback and bisection retries, review notes (R-051)
+
+[[unit]]
+id = "U-2205"
+item = "P-048"
+title = "A rollback merge without a result is retried on another device"
+deps = []
+files = ["crates/kapel/src/rollbackjob.rs", "crates/kapel/src/fullrunner.rs", "crates/kapel/src/mergejob.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-064, R-078, R-082: the revert merge of a guilty unit (crates/kapel/src/rollbackjob.rs, started by fullrunner.rs roll_back) whose gate gives no result records rollback_failed at once and is not run again until a restart. Run it again up to the setting device_loss_retries (kapel_wire::settingslog) further times, each journaled as rollback_retried (snapshot, unit, try, device) and counted from the journal for that red, placed with crate::retryplace from the try number (FullRunner has the fleet; the local system as for its full run), with the gate of the prepared revert merge run on the chosen device as the merge stack does (crates/kapel/src/mergejob.rs); the revert itself, the code map check and the move of main stay local. A red gate or a conflict is not retried. After the limit the behaviour is today's. Test: with one stand-in ssh device a rollback whose local gate gives no result moves main after its gate runs green on the device."""
+
+[[unit]]
+id = "U-2206"
+item = "P-048"
+title = "The run of gate steps on another device with split suites is written once"
+deps = ["U-2205"]
+files = ["crates/kapel/src/retryplace.rs", "crates/kapel/src/mergejob.rs", "crates/kapel/src/fullrunner.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """Review note: spawn_remote_try in crates/kapel/src/fullrunner.rs repeats run_on and unrun of crates/kapel/src/mergejob.rs (expand the listed suites in a local folder, wait while the limiter is busy, run the parts on the device with retryplace::spawn_retry_gate, a panic is no result). Keep one function for that in crates/kapel/src/retryplace.rs and use it from both. No behaviour change."""
+
+[[unit]]
+id = "U-2207"
+item = "P-048"
+title = "A repeated bisection probes on another device"
+deps = ["U-2206"]
+files = ["crates/kapel/src/redbisect.rs", "crates/kapel/src/fullrunner.rs", "crates/kapel/src/fullrunjob.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-064, R-078: an inconclusive bisection is run again (full_run_retried marked as bisection) but its probes always run on this device (crates/kapel/src/redbisect.rs). Place the repeated bisection with crate::retryplace from its try number: every probe of that try makes its clone with the reverts here as today and runs the steps on the chosen device from that clone at its new head, using the shared function of retryplace for split suites. Test: with one stand-in ssh device a bisection whose local probes give no result finds the guilty unit on its second try."""
+
+[[unit]]
+id = "U-2208"
+item = "P-048"
+title = "The retry gate on another device needs no second thread"
+deps = ["U-2207"]
+files = ["crates/kapel/src/retryplace.rs", "crates/kapel/src/systemsgate.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """Review note: spawn_retry_gate in crates/kapel/src/retryplace.rs starts a thread only to join the thread of systemsgate::spawn_system_gate and wrap its Gate into a GateRun. Remove the extra thread, for example by splitting spawn_system_gate in crates/kapel/src/systemsgate.rs into the plain function its thread runs, and calling that from one thread. No behaviour change."""
+
+[[unit]]
+id = "U-2209"
+item = "P-048"
+title = "A replaced unit gate stops its retry on another device"
+deps = ["U-2208"]
+files = ["crates/kapel/src/reviews.rs", "crates/kapel/src/retryplace.rs", "crates/kapel/src/systemsgate.rs", "crates/kapel/src/remoterun.rs", "crates/kapel/src/othersystems.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-055, review note: a unit gate retry on another device ignores the cancel flag of its review (crates/kapel/src/reviews.rs), so when a new hand-in replaces it the old remote gate runs all its steps. Pass the flag to the remote gate (crates/kapel/src/retryplace.rs, systemsgate.rs, remoterun.rs): once it is set no further step starts, the rest has no result, and the gate folder on the device is removed as usual. Test with the stand-in ssh: a flag set during the first step keeps the second step from starting."""
+
+[[unit]]
+id = "U-2210"
+item = "P-048"
+title = "The name of this device in run events is written once"
+deps = ["U-2209"]
+files = ["crates/kapel/src/retryplace.rs", "crates/kapel/src/mergejob.rs", "crates/kapel/src/mergestack.rs", "crates/kapel/src/rollbackjob.rs", "crates/kapel/src/fullrunner.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/gaterun.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """Review note: the name of this device in run and retry events is written as the literal local in several places (crates/kapel/src/mergejob.rs, mergestack.rs, rollbackjob.rs, fullrunner.rs) beside the constants and the helper of reviews.rs, gaterun.rs and crates/kapel-wire/src/runevents.rs. Keep one public constant and one helper that names the device of a retry placement (None is this device) in crates/kapel/src/retryplace.rs and use them in the retry code. No behaviour change."""
+
+[[unit]]
+id = "U-2211"
+item = "P-048"
+title = "The rule that a restore takes the bad version out of stable is written once"
+deps = ["U-2120"]
+files = ["crates/kapel-wire/src/versions.rs", "crates/kapel-wire/src/release.rs"]
+size = 40
+check = "cargo test -p kapel-wire"
+what = """R-082, review note: that a version_restored event removes its bad version from the stable list is written twice, in channels_from_journal of crates/kapel-wire/src/versions.rs and in replay_releases of crates/kapel-wire/src/release.rs, where the event kind is also a literal instead of the constant of versions.rs. Keep one function for the rule and use the constant. No behaviour change."""
