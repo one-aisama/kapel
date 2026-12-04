@@ -22996,7 +22996,7 @@ what = """R-004. crates/kapel-pages: the Live hook gets `fn session_defaults(&mu
 id = "U-2052"
 item = "P-038"
 title = "kapel serve: new session defaults from the served project"
-deps = ["U-2051", "U-2040"]
+deps = ["U-2051", "U-2143"]
 files = ["crates/kapel/src/pageslive.rs", "crates/kapel/tests/page_conversation.rs"]
 size = 70
 check = "cargo test -p kapel --test page_conversation"
@@ -24000,3 +24000,35 @@ files = ["crates/kapel/src/pagescreation.rs"]
 size = 70
 check = "cargo test -p kapel"
 what = """R-023, R-109, R-142. The first prompt of the creation session (crates/kapel/src/pagescreation.rs prompt) names the current template step of the project (kapel_project::steplog::progress(name, events).next(), its label and check_text) and says how its evidence is written: for the description the file .kapel/template/description.toml with the fields of kapel_project::description::Description (task, goal, in_scope, out_of_scope, scenarios each with text and check, constraints, unclear entries each with mark, question and 2 or 3 options), and for the view confirmation the file .kapel/template/retelling.toml with number and text; unclear points are marked and asked, never guessed; the program checks the files and only the owner's word confirms the retelling, the session records neither. With no step left the prompt names none. Test: the prompt of a fresh project names the Description step and its file; check that the example text of the fields in the test parses as a Description."""
+
+# ---------- cut of U-2040 by the center: over the size limit (182 added lines). U-2040 dropped; its draft is on unit/U-2040.
+
+[[unit]]
+id = "U-2141"
+item = "P-038"
+title = "kapel serve: the conversation and say hooks, and a served test that reads a new session's prompt"
+deps = ["U-2036", "U-2037", "U-2038", "U-2039"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/tests/page_conversation.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel --test page_conversation"
+what = """R-125. crates/kapel/src/pageslive.rs: HostLive implements the Live hooks conversation (host.talk) and say (host.say; the host's text becomes Refusal::Refused). New end-to-end test crates/kapel/tests/page_conversation.rs, Linux only, built like tests/page_session.rs (serve_loop on a temp project, a stand-in claude sh script, CoreLink): in this unit the stand-in on a user message prints an init line and then keeps reading; the test creates an owner session with role center through Action::NewSession and reads Query::Conversation (a helper that reads until a condition holds) until the owner's prompt is the first entry; open and busy are true. Later units extend the stand-in and the test. Draft: the dropped unit's code is on branch unit/U-2040 (`git show unit/U-2040:crates/kapel/tests/page_conversation.rs`, and its diff of pageslive.rs); take only this part, with the helpers it needs."""
+
+[[unit]]
+id = "U-2142"
+item = "P-038"
+title = "kapel serve: the served conversation shows the model's text, the tool call and the open question"
+deps = ["U-2141"]
+files = ["crates/kapel/tests/page_conversation.rs"]
+size = 60
+check = "cargo test -p kapel --test page_conversation"
+what = """R-125, R-006. Extend crates/kapel/tests/page_conversation.rs: the stand-in on the first user message prints the init line, an assistant message with a text and a Bash tool call, then a can_use_tool control_request of AskUserQuestion, and after the control_response a result line. The test reads the conversation until the prompt, the model's text, the tool line and the ask are there, answers the ask with Action::Answer (Reply::Text) and waits until the ask is gone. Draft: branch unit/U-2040 (`git show unit/U-2040:crates/kapel/tests/page_conversation.rs`); take only this part."""
+
+[[unit]]
+id = "U-2143"
+item = "P-038"
+title = "kapel serve: a message sent through the served core is answered and a finished session refuses"
+deps = ["U-2142"]
+files = ["crates/kapel/tests/page_conversation.rs"]
+size = 60
+check = "cargo test -p kapel --test page_conversation"
+what = """R-125. Extend crates/kapel/tests/page_conversation.rs: while the question is open (before it is answered) the test sends Action::SendMessage; the stand-in on its second user message prints an assistant text and a result. After the answer the conversation shows the sent message and then the model's answer to it; after the session is in the finished journal of Query::ProjectSessions, the conversation page has open false and SendMessage is refused with a reason that contains "is finished". Draft: branch unit/U-2040 (`git show unit/U-2040:crates/kapel/tests/page_conversation.rs`); this part completes the draft."""
