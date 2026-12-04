@@ -9,6 +9,7 @@ use kapel_link::{Done, Reply};
 use kapel_model::Role;
 use kapel_sessions::openrequest::OwnerReply;
 use kapel_sessions::{Group, QUESTION_TOOL, Registry, SessionRecord, sessions_by_state};
+use kapel_wire::planrebuild::from_journal;
 use kapel_word::{
     Inbox, InboxItem, InboxKind, ItemState, Origin, OwnerWord, PlanChange, Subject, Verdict, WordKind, WordRecorder,
 };
@@ -193,7 +194,9 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
     // A yes on a retelling needs the plan: without it nothing is recorded and the item keeps waiting.
     let redirect = match view.filter(|_| verdict == Some(Verdict::Yes)) {
         Some(view) => {
+            // Without a live plan the journal's own records of it are the plan (R-031).
             let plan = live.plan(&item.project);
+            let plan = plan.or_else(|| from_journal(core.events_after(0), &item.project));
             let plan = plan.ok_or_else(|| Refusal::Unavailable("no plan for this project".to_string()))?;
             Some((view, plan))
         }
@@ -500,6 +503,39 @@ mod tests {
             assert_eq!((word.kind, &word.subject.target), (WordKind::View, &record.target()));
             assert_eq!((word.verdict, word.reason.as_deref()), (Some(verdict), reason));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_yes_on_a_retelling_works_on_the_journals_plan_without_a_live_one() -> R {
+        use crate::live::NoLive;
+        use kapel_journal::State;
+        use kapel_model::UnitStatus;
+        use kapel_plan::{MoveProof, parse_plan};
+        use kapel_wire::planjournal::record_plan_file;
+        use kapel_wire::status::record_move_in;
+        use kapel_wire::viewchange::{record_request, record_retelling};
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-view-journal-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let text = "wave=1\nitem=[{id='A',title='t',wave=1,parent=['R-046']}]\n\
+                    unit=[{id='U-1',item='A',title='t',files=[],size=1,what='w'}]\n";
+        let plan = parse_plan(text).map_err(|e| format!("{e:?}"))?;
+        record_plan_file(&mut core, "p", &plan)?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move_in(&mut core, "p", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let id = record_request(&mut core, "p", "new").map_err(|e| format!("{e:?}"))?;
+        record_retelling(&mut core, "p", &id, "retold", &[46]).map_err(|e| format!("{e:?}"))?;
+        let yes = Reply::Yes { text: "Yes".into() };
+        let asked = format!("inbox/{id}-confirm");
+        answer(&mut core, &mut NoLive, &asked, &yes, 5).map_err(|e| format!("{e:?}"))?;
+        let state = State::from_events(core.events_after(0));
+        assert_eq!(state.status_in("p", "U-1"), Some(UnitStatus::WaitsAnswer));
         Ok(())
     }
 
