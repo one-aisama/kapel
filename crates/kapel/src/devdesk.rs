@@ -20,6 +20,7 @@ use kapel_device::{DeviceCard, DeviceId, PoolState};
 use kapel_metrics::settings::Settings;
 use kapel_runs::device::DeviceView;
 use kapel_runs::run::{Requirements, RunId};
+use kapel_wire::deviceroom::{places, running_runs};
 use kapel_wire::inbox::{record_withdrawal, waiting_from_events};
 use kapel_word::{Inbox, InboxItem};
 use std::collections::BTreeMap;
@@ -197,15 +198,26 @@ impl DeviceDesk {
             return;
         };
         let (views, cards) = self.offered(settings);
-        let running = views
+        let events = core.events_after(0);
+        let ids: Vec<DeviceId> = views
             .iter()
-            .map(|v| (v.name.clone(), self.mirror.list.running_on(&v.name).len()))
+            .filter_map(|v| DeviceId::new(v.name.as_str()).ok())
+            .collect();
+        // The places of a device are shared by all projects, so its runs of all projects are counted.
+        let running = ids
+            .iter()
+            .map(|id| (id.as_str().to_owned(), running_runs(events, id)))
+            .collect();
+        let places = ids
+            .iter()
+            .filter_map(|id| Some((id.as_str().to_owned(), places(events, id)?)))
             .collect();
         placer.publish(Offer {
             views,
             cards,
             running,
-            avoid: avoided(core.events_after(0), &self.project),
+            places,
+            avoid: avoided(events, &self.project),
             min_free_cpu: MIN_FREE_CPU,
             blocked: self.packages.as_ref().map(FleetPackages::blocked).unwrap_or_default(),
         });
@@ -475,6 +487,19 @@ mod tests {
         while desk.tick(&mut core, &settings, LATE + every)? != Verdict::Free {
             assert!(std::time::Instant::now() < deadline, "still held");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_offer_counts_the_runs_of_all_projects_against_the_places_of_the_journal() -> R {
+        let mut core = journal("places")?;
+        record_run_started(&mut core, "q", RunId(2), "U-2", "a")?;
+        let placer = Placer::default();
+        let desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
+        let mut desk = desk.with_placer(placer.clone());
+        desk.tick(&mut core, &Settings::default(), 5)?;
+        assert_eq!(placer.offer().places, BTreeMap::from([("a".to_owned(), 4)]));
+        assert_eq!(placer.offer().running, BTreeMap::from([("a".to_owned(), 2)]));
         Ok(())
     }
 
