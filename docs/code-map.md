@@ -730,6 +730,7 @@
 | `crates/kapel/src/silent.rs` | Breaks off the working sessions that went silent past the threshold of their project (R-101). |
 | `crates/kapel/src/skeletonrun.rs` | The runs of the Skeleton step: one command in its own gate, and the skeleton checks of the system (R-145, R-110). |
 | `crates/kapel/src/stepattempt.rs` | One attempt on a template step, after the program has committed the project folder (R-109, R-110, R-023). |
+| `crates/kapel/src/stepmail.rs` | The state of one creation session's template steps and the messages it waits for (R-109, R-124). |
 | `crates/kapel/src/stepnotes.rs` | What the creation session is told about the current template step and its evidence (R-023, R-109). |
 | `crates/kapel/src/stepoutput.rs` | One gate step run in a clone, with the end of its output (R-050, R-052). |
 | `crates/kapel/src/stop.rs` | `kapel stop`: asks the running core to stop and waits until it is gone (R-116, R-010). |

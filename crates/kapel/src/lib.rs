@@ -118,6 +118,7 @@ pub mod sessiontask;
 mod silent;
 mod skeletonrun;
 mod stepattempt;
+mod stepmail;
 mod stepnotes;
 pub mod stepoutput;
 pub mod stop;
