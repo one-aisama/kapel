@@ -347,7 +347,7 @@
 | `crates/kapel-tui/src/live/card.rs` | The live project card: the structure and information of a project and the choice of its system (R-127). |
 | `crates/kapel-tui/src/live/devices.rs` | The live devices and Processes page: the devices and machines of the link, its jobs and their journal (R-120). |
 | `crates/kapel-tui/src/live/notices.rs` | The live Notifications window: the items of the link as items of the window (R-124). |
-| `crates/kapel-tui/src/live/other.rs` | The live connections: the harness links of the client link (R-137). |
+| `crates/kapel-tui/src/live/other.rs` | The live connections and systems: the harness links and the systems of the client link (R-136, R-137). |
 | `crates/kapel-tui/src/live/sessions.rs` | The live Sessions page: the sessions of the link as session rows (R-126). |
 | `crates/kapel-tui/src/mouse.rs` | The mouse: a click on a drawn place and the wheel (R-121, R-123). |
 | `crates/kapel-tui/src/nocore.rs` | The interface without a running core: it retries the connection and offers to start the core (R-125, R-129). |
