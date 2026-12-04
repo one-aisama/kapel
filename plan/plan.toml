@@ -23041,3 +23041,12 @@ files = ["crates/kapel-tui/src/pages/sessions.rs", "locales/tui/work.ru.toml", "
 size = 55
 check = "cargo test -p kapel-tui"
 what = """R-004 (the panel of a new session is opened with the key n over the Sessions page). crates/kapel-tui/src/pages/sessions.rs: action key 'n' (outside a peek or inside it) opens pages::new_session::open for the project of the selected session, else the project of the current session, else the first project of the source; without any project say the text of the new locale key work.new_no_project. Add the hint n with the key work.new_hint to the page hints (both locale files). Test: n on the sample sessions page opens the panel with the project of the selected row."""
+
+# Item added by a sub-center for the center: SC-102: norms of the default system, later steps (items only)
+[[item]]
+id = "P-064"
+title = "Norms step 5: security: skeleton and gate checks for dependencies and secrets, reviewer questions, application security level"
+parent = ["R-145", "R-147", "R-158"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-064: SC-102: norms of the default system, later steps (items only)
