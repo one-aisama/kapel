@@ -187,6 +187,19 @@ roles.executor = { model = "model-a", effort = "medium" }
 roles.reviewer = { model = "model-b", effort = "high" }
 "#;
 
+    /// The upper limit of a wait for a stand-in; generous for a loaded machine.
+    const LIMIT: Duration = Duration::from_secs(120);
+
+    /// Writes `script` as the executable stand-in claude at `claude`.
+    fn stand_in(claude: &Path, script: &str) -> std::io::Result<()> {
+        // A child writes the script: no handle of this process can keep it busy when it is run.
+        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
+        let mut sh = std::process::Command::new("sh");
+        sh.args(["-c", write, "sh", script]).arg(claude);
+        assert!(sh.status()?.success());
+        Ok(())
+    }
+
     /// A temp folder that is removed when dropped, also when an assert fails.
     struct Dir(PathBuf);
 
@@ -206,11 +219,7 @@ roles.reviewer = { model = "model-b", effort = "high" }
 { pwd; printf '%s\n' "$@"; } > "$0.part" && mv "$0.part" "$0.seen"
 cat > /dev/null
 "#;
-        // A child writes the script: no handle of this process can keep it busy when it is run.
-        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
-        let mut sh = std::process::Command::new("sh");
-        sh.args(["-c", write, "sh", script]).arg(&claude);
-        assert!(sh.status()?.success());
+        stand_in(&claude, script)?;
         let mut parts = CenterParts {
             repo: dir.0.join("repo"),
             units: dir.0.join("units"),
@@ -229,7 +238,7 @@ cat > /dev/null
         let record = launch_center(&parts, &[], &case, None, None)?;
         assert_eq!((record.model.as_str(), record.role), ("model-a", Role::Center));
         let seen_file = dir.0.join("claude.seen");
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + LIMIT;
         while !seen_file.exists() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -252,7 +261,7 @@ cat > /dev/null
         let record = launch_center(&parts, core.events_after(0), &case, None, None)?;
         assert!(record.number.starts_with("center-4"), "{}", record.number);
         assert_eq!(record.role, Role::Center);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + LIMIT;
         while !seen_file.exists() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -270,13 +279,16 @@ cat > /dev/null
     fn a_center_starts_under_the_switched_system_and_its_center_model() -> Result<(), Box<dyn std::error::Error>> {
         let dir = Dir(std::env::temp_dir().join(format!("kapel-centersystem-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;
+        let claude = dir.0.join("claude");
+        // It ends after both lines of the start are read: `initialize` and the first prompt.
+        stand_in(&claude, "#!/bin/sh\nread -r line; read -r line\n")?;
         let parts = CenterParts {
             repo: dir.0.join("repo"),
             units: dir.0.join("units"),
             project: kapel_project::localproject::parse_project(PROJECT)?,
             plan: kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?,
             requirements: String::new(),
-            claude: "true".into(),
+            claude: claude.to_string_lossy().into_owned(),
             host: Arc::new(Host::new()?),
             pin: None,
         };

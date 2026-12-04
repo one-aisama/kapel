@@ -70,9 +70,14 @@ pub fn remark(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::Backend;
+    use crate::live::NoLive;
+    use kapel_core::pages::Pages;
+    use kapel_link::{Action, Page, Query};
     use kapel_plan::parse_plan;
     use kapel_reqs::remark::{Refusal as Kept, check_reject_without_parent};
     use kapel_wire::centerplan::with_cuts;
+    use kapel_wire::planjournal::record_plan_file;
     use kapel_wire::versions::publish_version;
 
     type R = Result<(), Box<dyn std::error::Error>>;
@@ -109,9 +114,18 @@ mod tests {
             assert!(matches!(answer, Err(Refusal::Refused(_))), "{answer:?}");
         }
         assert_eq!(core.events_after(0).len(), before);
+        // Without a live plan the action works on the plan rebuilt from the journal.
+        record_plan_file(&mut core, "p", &plan)?;
+        let before = core.events_after(0).len();
+        let mut backend = Backend::new(NoLive);
         let long = "x".repeat(90);
         for (named, text) in [(None, "broke\nin detail"), (Some(version.as_str()), long.as_str())] {
-            remark(&mut core, &plan, "p", named, text).map_err(|e| format!("{e:?}"))?;
+            let action = Action::Remark {
+                project: "p".into(),
+                version: named.map(Into::into),
+                text: text.into(),
+            };
+            backend.act(&mut core, &action).map_err(|e| format!("{e:?}"))?;
         }
         let added: Vec<_> = core.events_after(0)[before..].iter().map(|r| r.event()).collect();
         let kinds: Vec<_> = added.iter().map(|e| (e.kind.as_str(), e.who.role)).collect();
@@ -134,6 +148,13 @@ mod tests {
         for item in &items {
             assert_eq!(check_reject_without_parent(item), Err(Kept::RemarkItem));
         }
+        let query = Query::ProjectStructure { project: "p".into() };
+        let page = backend.page_at(&core, &query, 0);
+        let Ok(Page::ProjectStructure(structure)) = page else {
+            return Err(format!("{page:?}").into());
+        };
+        let parts: Vec<_> = structure.parts.iter().map(|part| part.name.as_str()).collect();
+        assert_eq!(parts, ["broke", &long[..80]]);
         Ok(())
     }
 }
