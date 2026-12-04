@@ -3,6 +3,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use kapel_claude::{Incoming, Turn};
 use kapel_link::{Conversation, ConversationEntry, OpenAsk};
 
 const KEPT_ENTRIES: usize = 500;
@@ -65,6 +66,41 @@ impl Transcripts {
         });
     }
 
+    /// Takes what one stream line of the session adds to its conversation.
+    pub fn line(&self, number: &str, line: &Incoming) {
+        match line {
+            Incoming::Turn(Turn::Message {
+                role,
+                text,
+                tool_uses,
+                tool_lines,
+                parent_tool_use_id: None,
+            }) if role == "assistant" => {
+                let said: Vec<&str> = text
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|t| !t.trim().is_empty())
+                    .collect();
+                if !said.is_empty() {
+                    let text = said.join("\n");
+                    self.push(number, ConversationEntry::Model { text });
+                }
+                for ((name, _), line) in tool_uses.iter().zip(tool_lines) {
+                    let (name, line) = (name.clone(), line.clone());
+                    self.push(number, ConversationEntry::Tool { name, line });
+                }
+            }
+            Incoming::Result { subtype, is_error, .. } => {
+                self.change(number, |log| log.busy = false);
+                if *is_error {
+                    let text = subtype.clone();
+                    self.push(number, ConversationEntry::Note { text });
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub fn set_busy(&self, number: &str) {
         self.change(number, |log| log.busy = true);
     }
@@ -106,12 +142,33 @@ impl Transcripts {
 mod tests {
     use super::*;
 
+    fn said(parent: Option<&str>) -> Incoming {
+        Incoming::Turn(Turn::Message {
+            role: "assistant".into(),
+            text: vec!["a".into(), " ".into(), "b".into()],
+            tool_uses: vec![("Bash".into(), "t1".into())],
+            tool_lines: vec!["ls".into()],
+            parent_tool_use_id: parent.map(String::from),
+        })
+    }
+
     fn note(text: &str) -> ConversationEntry {
         ConversationEntry::Note { text: text.into() }
     }
 
     fn entries(logs: &Transcripts, number: &str) -> Vec<ConversationEntry> {
         logs.get(number).map(|page| page.entries).unwrap_or_default()
+    }
+
+    #[test]
+    fn assistant_text_and_tool_calls_become_entries_and_a_subagent_message_none() {
+        let logs = Transcripts::default();
+        logs.begin("1", None);
+        logs.line("1", &said(None));
+        logs.line("1", &said(Some("t0")));
+        let model = ConversationEntry::Model { text: "a\nb".into() };
+        let (name, line) = ("Bash".into(), "ls".into());
+        assert_eq!(entries(&logs, "1"), [model, ConversationEntry::Tool { name, line }]);
     }
 
     #[test]
