@@ -22814,7 +22814,7 @@ what = """R-125. New module crates/kapel/src/transcript.rs (declared in lib.rs; 
 id = "U-2036"
 item = "P-038"
 title = "kapel: the session host records each session's conversation"
-deps = ["U-2035"]
+deps = ["U-2095"]
 files = ["crates/kapel/src/sessiontask.rs", "crates/kapel/src/host.rs", "crates/kapel/src/hostprep.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -23497,3 +23497,25 @@ files = ["crates/kapel/tests/page_attempt.rs"]
 size = 45
 check = "cargo test -p kapel --test page_attempt"
 what = """R-104 check: in crates/kapel/tests/page_attempt.rs create the awaited file and assert that both pages then show the test results and the run outcome, matching gate_tests_finished, run_finished and the unit status. Draft: branch unit/U-1624, same file; take only this part."""
+
+# ---------- cut of U-2035 by the center: over the size limit (170 added lines). U-2035 dropped; its draft is on unit/U-2035.
+
+[[unit]]
+id = "U-2094"
+item = "P-038"
+title = "kapel: the store of the kept conversations of hosted sessions"
+deps = ["U-2033", "U-2034"]
+files = ["crates/kapel/src/transcript.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-125. New module crates/kapel/src/transcript.rs (declared in lib.rs): pub struct Transcripts (Clone, Default; an Arc<Mutex<..>> map by session number, kept in memory only, never written anywhere). Per session: entries (kapel_link::ConversationEntry), the count of entries already dropped (at most 500 entries are kept, the oldest are dropped), busy, live (false once ended), ask: Option<kapel_link::OpenAsk>. Methods: begin(number, resumes: Option<&str>) creates the log, live and not busy, copying the kept entries of the resumed session when there are some; push(number, entry) cuts a text longer than 20000 characters on a char boundary; set_busy(number); set_ask(number, Option<OpenAsk>); end(number): live false, busy false, ask None; get(number) -> Option<kapel_link::Conversation> with all kept entries, first = dropped count, total = first + entries, open false and continued_as None (the caller decides open), busy and ask from the log; live(number) -> bool. Tests: the limit drops the oldest and moves first; a resumed log starts with the old entries. The reading of stream lines is the next unit. Draft: the dropped unit's code is on branch unit/U-2035 (`git show unit/U-2035:crates/kapel/src/transcript.rs`); take only this part."""
+
+[[unit]]
+id = "U-2095"
+item = "P-038"
+title = "kapel: stream lines of a session become conversation entries"
+deps = ["U-2094"]
+files = ["crates/kapel/src/transcript.rs"]
+size = 65
+check = "cargo test -p kapel"
+what = """R-125. crates/kapel/src/transcript.rs: Transcripts::line(number, &kapel_claude::Incoming): an assistant Turn::Message without parent_tool_use_id gives one Model entry for its non-blank texts joined by a newline, then one Tool entry per tool call (name from tool_uses, line from tool_lines); an Incoming::Result sets busy false, and an error result adds a Note entry with its subtype; all other lines give nothing. Test: assistant text and tool calls become entries and a subagent message none. Draft: the dropped unit's code is on branch unit/U-2035 (`git show unit/U-2035:crates/kapel/src/transcript.rs`); take only this part."""
