@@ -58,10 +58,13 @@ fn asked(norm: &Norm, clause: &Clause, values: &BTreeMap<String, Value>) -> bool
     chosen.zip(lowest).is_some_and(|(level, min)| level >= min)
 }
 
-/// The group of the first of these holders that names a declared setting.
+/// The group of the first of these holders that names a setting declared by an enabled element.
 fn group_of(package: &Package, holders: &[&Element]) -> Option<String> {
     holders.iter().filter_map(|h| switch_of(h)).find_map(|name| {
-        let mut settings = package.elements.iter().filter(|e| e.kind == ElementKind::Setting);
+        let mut settings = package
+            .elements
+            .iter()
+            .filter(|e| e.enabled && e.kind == ElementKind::Setting);
         let element = settings.find(|e| e.id == name)?;
         parse_declaration(&element.text).ok().map(|d| d.group)
     })
@@ -156,6 +159,13 @@ mod tests {
         let all = package("\"check\", \"guard\", \"rule\"");
         assert_marks(&all, &[], "held check guard", Some((Some("code"), 1, 0)));
         assert_marks(&package("\"guard\""), &[], "held guard", None);
+    }
+
+    #[test]
+    fn a_switched_off_setting_element_gives_no_group() {
+        let mut lint = package("\"check\"");
+        lint.elements[3].enabled = false;
+        assert_marks(&lint, &[], "held check", Some((None, 1, 0)));
     }
 
     #[test]
