@@ -107,12 +107,12 @@ fn run_windows_step(remote: &RemoteRepo, folder: &str, step: &Step) -> Option<i3
 
 /// The gate of `steps` (each with its mark for Windows) in `folder` on the device. It stops at
 /// the first step that is not green. On Linux a cargo project is prepared first; on Windows a
-/// step without the mark has no result (R-064, R-133). Once `cancel` is set no further step
-/// starts, and the rest has no result (R-055).
+/// step without the mark has no result (R-064, R-133). Once `cancel` is set nothing further
+/// starts, neither the prepare nor a step, and the rest has no result (R-055).
 pub fn remote_gate(remote: &RemoteRepo, folder: &str, steps: &[(Step, bool)], cancel: &AtomicBool) -> Gate {
     let mut gate = Gate::planned(steps.iter().map(|(step, _)| step.name.as_str()));
     let windows = remote.os == Os::Windows;
-    if !windows && !prepare(remote, folder) {
+    if cancel.load(Ordering::Relaxed) || (!windows && !prepare(remote, folder)) {
         return gate;
     }
     for (result, (step, marked)) in gate.steps.iter_mut().zip(steps) {
@@ -342,6 +342,16 @@ mod tests {
             remote_gate(&remote, "C:/w/U-1", &[(quoted, true)], &AtomicBool::default()).steps[0].exit,
             None
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_cancelled_gate_sends_neither_the_prepare_nor_a_step() {
+        let dir = temp("cancelled");
+        let steps = [(step(false, 60), false), (step(false, 60), false)];
+        let gate = remote_gate(&ending(&dir, 0), "/srv/root/proj-a/U-1", &steps, &AtomicBool::new(true));
+        assert_eq!(gate.steps.iter().map(|s| s.exit).collect::<Vec<_>>(), [None, None]);
+        assert!(!dir.join("log").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
