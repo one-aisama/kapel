@@ -661,6 +661,7 @@
 | `crates/kapel/src/systemprompt.rs` | The prompt of the session that writes a system (R-011, R-136, R-005). |
 | `crates/kapel/src/systemsession.rs` | The launch of the session that writes a system: its request, folder and record (R-011, R-136, R-005). |
 | `crates/kapel/src/systemsgate.rs` | The gate of a commit on a fleet device of another required system, in a folder of its own (R-133, R-053). |
+| `crates/kapel/src/systemturn.rs` | The end of a turn of a system session: the written system is saved, or the session is nudged once (R-011, R-136, R-010). |
 | `crates/kapel/src/systemwait.rs` | A handed-in unit waiting for a required system that no fleet device has asks the owner once (R-133, R-068). |
 | `crates/kapel/src/testdir.rs` | Test-only temp folder guard that removes the folder when dropped. |
 | `crates/kapel/src/turns.rs` | What the end of an executor's turn means: hand-in, unclear view, one nudge, or give up (R-015, R-019, R-058). |
