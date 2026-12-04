@@ -985,7 +985,6 @@ mod tests {
         const TALKING: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
             echo '{"type":"system","subtype":"init","session_id":"s","model":"m"}'
             echo '{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}'
-            : > "$0"
         ;; esac; done"#;
         let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-batch-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;
@@ -1014,16 +1013,19 @@ mod tests {
         // The first call recovers a restart: it comes before any session of this run exists.
         feed.signals(&mut core);
         let before = std::fs::read_to_string(&journal)?.lines().count();
-        let printed = dir.0.join("printed");
         let mut launching = crate::sessiontask::tests::launching("sh")?;
-        launching.args = vec!["-c".into(), TALKING.into(), printed.to_string_lossy().into_owned()];
+        launching.args = vec!["-c".into(), TALKING.into()];
         feed.parts.host.launch(launching)?;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !printed.exists() && std::time::Instant::now() < deadline {
+        // The open request shows that the host has read the last line, without draining any.
+        let asked = || feed.parts.host.talk("7").is_some_and(|talk| talk.ask.is_some());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        while !asked() && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        // Both lines are printed; the host gets time to read them before the one drain.
-        std::thread::sleep(std::time::Duration::from_secs(1));
+        assert!(asked(), "the host has not read the request");
+        // The session task takes a command only after it has passed on that line; it refuses this one.
+        let refused = feed.parts.host.say("7", "ignored");
+        assert_eq!(refused, Err("session 7 takes no messages of the owner".into()));
         feed.signals(&mut core);
         let text = std::fs::read_to_string(&journal)?;
         let written = text.lines().skip(before).map(serde_json::from_str::<Value>);
