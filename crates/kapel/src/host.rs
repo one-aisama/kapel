@@ -10,13 +10,25 @@ use crate::sessiontask::{Asked, Command, Reply, run};
 use kapel_link::{Ask, Conversation};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinSet;
 
 const ENDED: &str = "the session host thread has ended";
+
+/// The answers to questions that are not delivered, in the order they came (R-006).
+#[derive(Default)]
+struct Kept {
+    /// Each with its session number and the request id of its question.
+    waiting: Vec<(String, String, String)>,
+    /// The session numbers of the dropped ones not reported yet, each with why.
+    dropped: Vec<(String, String)>,
+}
+
+/// Why a kept answer is dropped when its session no longer waits for its question.
+const GONE: &str = "its question is no longer open";
 
 /// The longest an ending host gives its sessions to close, before it drops their tasks.
 const CLOSING: Duration = Duration::from_secs(5);
@@ -48,8 +60,7 @@ pub struct Host {
     thread: Option<JoinHandle<()>>,
     events: Mutex<mpsc::Receiver<HostEvent>>,
     asked: Asked,
-    /// The answers to questions not delivered yet, by session number, in the order they came (R-006).
-    kept: Mutex<Vec<(String, String)>>,
+    kept: Mutex<Kept>,
     /// The Claude Code config folders of this device, by connection name.
     connection_dirs: HashMap<String, String>,
 }
@@ -140,6 +151,13 @@ impl Host {
     /// Answers the session's oldest open request with the owner's reply (R-139); blocks until the
     /// session task has answered. After an error the request, if any, stays open.
     pub fn answer(&self, number: &str, reply: kapel_sessions::OwnerReply) -> Result<(), String> {
+        // Held over the reply: no kept answer is delivered in between.
+        let _kept = self.kept();
+        self.pass(number, reply)
+    }
+
+    /// Passes a reply to the session task and waits for its outcome.
+    fn pass(&self, number: &str, reply: kapel_sessions::OwnerReply) -> Result<(), String> {
         let (outcome, answer) = mpsc::channel();
         let order = Order::To(number.into(), Command::Answer(reply, outcome));
         self.orders.send(order).map_err(|_| ENDED.to_string())?;
@@ -157,27 +175,42 @@ impl Host {
         asked.get(number).cloned().unwrap_or_default()
     }
 
-    /// Keeps `why`, the denial that answers a question of the session, until `deliver_kept`.
-    pub(crate) fn keep_answer(&self, number: &str, why: String) {
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        kept.push((number.into(), why));
+    fn kept(&self) -> MutexGuard<'_, Kept> {
+        // The lists stay usable whatever a panicking holder of the lock did.
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Delivers each kept answer whose session has a question as its oldest open request; one behind
-    /// an older request stays kept. Returns the sessions whose answer cannot be delivered, with why.
+    /// Where the question `request` stands among the open requests of the session; 0 is the oldest.
+    fn place(&self, number: &str, request: &str) -> Option<usize> {
+        self.asked.requests().get(number)?.iter().position(|id| id == request)
+    }
+
+    /// Keeps `why`, the denial that answers the question `request` of the session, until
+    /// `deliver_kept`; it is dropped at once if that question is not open.
+    pub(crate) fn keep_answer(&self, number: &str, request: &str, why: String) {
+        let mut kept = self.kept();
+        if self.place(number, request).is_some() {
+            kept.waiting.push((number.into(), request.into(), why));
+        } else {
+            kept.dropped.push((number.into(), GONE.into()));
+        }
+    }
+
+    /// Delivers each kept answer whose question is the oldest open request of its session; one behind
+    /// an older request stays kept. Returns the sessions whose answer is dropped, with why.
     pub(crate) fn deliver_kept(&self) -> Vec<(String, String)> {
-        let waiting = std::mem::take(&mut *self.kept.lock().unwrap_or_else(PoisonError::into_inner));
-        let mut lost = Vec::new();
-        for (number, why) in waiting {
-            if !self.asks(&number).is_empty() {
-                if let Err(error) = self.answer(&number, kapel_sessions::OwnerReply::Deny(why)) {
-                    lost.push((number, error));
+        let mut kept = self.kept();
+        let mut lost = std::mem::take(&mut kept.dropped);
+        for (number, request, why) in std::mem::take(&mut kept.waiting) {
+            match self.place(&number, &request) {
+                Some(0) => {
+                    if let Err(error) = self.pass(&number, kapel_sessions::OwnerReply::Deny(why)) {
+                        lost.push((number, error));
+                    }
                 }
-            } else if self.talk(&number).is_some_and(|talk| talk.ask.is_some()) {
-                self.keep_answer(&number, why);
-            } else {
+                Some(_) => kept.waiting.push((number, request, why)),
                 // An ended session has no open request either.
-                lost.push((number, "the session has no open request".into()));
+                None => lost.push((number, GONE.into())),
             }
         }
         lost

@@ -424,10 +424,12 @@ impl Feed for LocalFeed {
                 Seen::Denied(reason) => crate::guardseen::denied(core, &tag, &self.parts.project.name, &reason),
                 Seen::Note(note) => {
                     let unheard = note.kind == "executor_question" && self.parts.project.roles.center.is_none();
+                    let request = note.data["request"].as_str().unwrap_or_default().to_string();
                     crate::sessionnotes::journal(core, &tag, &self.parts.project.name, note);
                     if unheard {
                         let why = "there is no center; decide within your unit or end the turn";
-                        crate::sessionnotes::deny_question(&self.parts.host, &tag.record.number, why.into());
+                        let number = &tag.record.number;
+                        crate::sessionnotes::deny_question(&self.parts.host, number, &request, why.into());
                     }
                 }
                 // An archive that stopped a session of no unit has recorded its end (R-134).

@@ -17,14 +17,14 @@ use crate::sessiontask::Tag;
 /// The start of the id of an inbox item for a held request; the session number and a sequence number follow.
 const REQUEST_ITEM: &str = "owner-request/";
 
-/// Answers a question of the session with a denial that says `why`. The host keeps the answer until the question is
-/// the oldest open request; `withdraw_requests` delivers it. The feed records `permission_answered` when the host
-/// reports it.
-pub(crate) fn deny_question(host: &Host, session: &str, why: String) {
-    host.keep_answer(session, why);
+/// Answers the question `request` of the session with a denial that says `why`. The host keeps the answer until that
+/// question is the oldest open request; `withdraw_requests` delivers it, or journals that it is dropped because the
+/// question is gone. The feed records `permission_answered` when the host reports it.
+pub(crate) fn deny_question(host: &Host, session: &str, request: &str, why: String) {
+    host.keep_answer(session, request, why);
 }
 
-/// Delivers the kept answers to questions; one that cannot be delivered is journaled (R-006).
+/// Delivers the kept answers to questions; a dropped one is journaled (R-006).
 fn deliver_answers(core: &mut Core, host: &Host, project: &str) {
     for (session, reason) in host.deliver_kept() {
         let event = Event {
@@ -317,7 +317,7 @@ mod tests {
         let asked = lines(&host, 2, |line| matches!(line, Incoming::CanUseTool { .. }));
         assert_eq!(asked.len(), 2);
         let start = core.events_after(0).last().map_or(0, |recorded| recorded.event().seq);
-        deny_question(&host, "7", "take blue".into());
+        deny_question(&host, "7", "q2", "take blue".into());
         withdraw_requests(&mut core, &host, "demo");
         assert!(core.events_after(start).is_empty());
         host.answer("7", OwnerReply::Allow)?;
@@ -329,7 +329,7 @@ mod tests {
             "{echoed:?}"
         );
         assert!(core.events_after(start).is_empty());
-        deny_question(&host, "7", "too late".into());
+        deny_question(&host, "7", "q2", "too late".into());
         withdraw_requests(&mut core, &host, "demo");
         withdraw_requests(&mut core, &host, "demo");
         let events: Vec<_> = core
@@ -339,8 +339,56 @@ mod tests {
             .collect();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].kind, "answer_not_delivered");
-        let want = json!({"session": "7", "reason": "the session has no open request"});
+        let want = json!({"session": "7", "reason": "its question is no longer open"});
         assert_eq!(events[0].data, Some(want));
+        Ok(())
+    }
+
+    /// Asks one question on each user message, each under its own request id.
+    const AGAIN: &str = r#"n=0; while read -r line; do case "$line" in *'"type":"user"'*) n=$((n+1))
+        echo '{"type":"control_request","request_id":"q'$n'","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"a?"}]}}}'
+    ;; esac; done"#;
+
+    #[test]
+    fn an_answer_to_a_gone_question_is_journaled_and_never_reaches_a_later_one()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("sessionnotes", "bound")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let host = Host::new()?;
+        let mut launching = crate::sessiontask::tests::launching("sh")?;
+        launching.args = vec!["-c".into(), AGAIN.into()];
+        host.launch(launching)?;
+        let asks = |line: &Incoming| matches!(line, Incoming::CanUseTool { .. });
+        assert_eq!(lines(&host, 1, asks).len(), 1);
+        let start = core.events_after(0).last().map_or(0, |recorded| recorded.event().seq);
+        // The center's answer to the first question comes after the owner's one and a second question.
+        host.answer("7", OwnerReply::Text("red".into()))?;
+        host.send("7", "again");
+        assert_eq!(lines(&host, 1, asks).len(), 1);
+        deny_question(&host, "7", "q1", "late".into());
+        withdraw_requests(&mut core, &host, "demo");
+        assert_eq!(host.asks("7").len(), 1);
+        assert_eq!(core.events_after(start).len(), 1);
+        // The answer to the second one is kept, but the owner is first and a third question follows.
+        deny_question(&host, "7", "q2", "kept".into());
+        host.answer("7", OwnerReply::Text("red".into()))?;
+        host.send("7", "again");
+        assert_eq!(lines(&host, 1, asks).len(), 1);
+        withdraw_requests(&mut core, &host, "demo");
+        assert_eq!(host.asks("7").len(), 1);
+        let events: Vec<_> = core
+            .events_after(start)
+            .iter()
+            .map(|recorded| recorded.event())
+            .collect();
+        assert_eq!(events.len(), 2);
+        let want = json!({"session": "7", "reason": "its question is no longer open"});
+        for event in events {
+            assert_eq!(
+                (event.kind.as_str(), event.data.as_ref()),
+                ("answer_not_delivered", Some(&want))
+            );
+        }
         Ok(())
     }
 
