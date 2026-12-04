@@ -24136,3 +24136,25 @@ files = ["crates/kapel/src/ownersessionssh.rs"]
 size = 50
 check = "cargo test -p kapel"
 what = """R-140, from a review note: no test shows that a remote launch passes the config folder of a mapped connection. Add one test in ownersessionssh.rs: a Host with a connection folder, the primary connection of the project mapped, and the stand-in ssh sees CLAUDE_CONFIG_DIR with that folder in the command of a new owner session."""
+
+# ---------- units added by a sub-center for item P-038: SC-73e: a project cannot be created from the window, the window records no connection
+
+[[unit]]
+id = "U-2154"
+item = "P-038"
+title = "TUI live connect records the connection"
+deps = ["U-2072"]
+files = ["crates/kapel-tui/src/live/other.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-140, R-142: found by running the program: the core creates a project only with an added connection (link action AddConnection, listed by the query NewProjectChoices), but the HarnessSource of Live in src/live/other.rs only sends ConnectEnvironment, so every creation from the window is refused. connect_harness(kind): send ConnectEnvironment only when the environment is not connected yet; then, when NewProjectChoices lists no connection named kind, send AddConnection with name, harness and login equal to kind (the login is a label) on the device 'local' when the link lists it in use, otherwise on the first device the link lists in use (state not retired); with no device in use refuse as not found; a connected environment whose connection is already listed is refused as Already. links(): an environment is shown connected only when it is connected and a connection of its name is listed; listed connections with another name follow as connected rows with an empty harness; harness_kinds() stays the environment names only. Tests with a stand-in Link: the actions sent for a new connection, nothing doubled for a listed one, no device, and the state of an environment without a connection. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+[[unit]]
+id = "U-2155"
+item = "P-038"
+title = "TUI new project takes the only device by default"
+deps = ["U-1995"]
+files = ["crates/kapel-tui/src/pages/newproject.rs"]
+size = 45
+check = "cargo test -p kapel-tui"
+what = """R-142: found by running the program: the link does not carry the device of a connection, so the device step of src/pages/newproject.rs starts empty and creation is refused until the arrows are used. When the primary connection has no home device and the source lists exactly one device that is not withdrawn, that device is the default; with several the step stays empty. A device chosen by hand wins. Tests. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
