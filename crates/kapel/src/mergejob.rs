@@ -8,11 +8,10 @@ use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 
 use crate::fullrunjob::record_merge_checked;
-use crate::limiterwait::wait_while_busy;
 use crate::localos::local_os;
 use crate::remoteclone::RemoteRepo;
-use crate::retryplace;
-use crate::suite::Suites;
+use crate::retryplace::{self, SplitRun, run_split_gate};
+use crate::suite::{Suites, unrun};
 use kapel_core::core::Core;
 use kapel_gate::steps::Gate;
 use kapel_journal::{Event, Recorded, Who};
@@ -147,7 +146,16 @@ fn check_flagged(
                 let tree = MapTree::read(&ask.folder, ask.code_map.as_deref())?;
                 let run = match merge_sandbox(crate::wingate::sandbox(), &ask.project, &ask.folder) {
                     Some(sandbox) => match place {
-                        Some(remote) => run_on(remote, ask, &new, steps, (limiter, &sandbox), waited),
+                        Some(remote) => {
+                            let job = SplitRun {
+                                repo: &ask.repo,
+                                folder: &ask.folder,
+                                unit: &ask.unit,
+                                commit: &new,
+                                suites: &ask.suites,
+                            };
+                            run_split_gate(remote, &job, steps, (limiter, &sandbox), waited)
+                        }
                         None => ask.suites.run_waiting(&ask.folder, steps, limiter, &sandbox, waited),
                     },
                     None => unrun(steps, false),
@@ -174,42 +182,6 @@ fn check_flagged(
     // A failed removal must not hide how the merge ended.
     remove_merge_folder(&ask.repo, &ask.folder).ok();
     checked
-}
-
-/// The gate of the merge `commit` on `remote`. Listed suites are first split into their parts
-/// here, in the merge folder, as for a local gate (R-064, R-071).
-fn run_on(
-    remote: &Arc<RemoteRepo>,
-    ask: &MergeAsk,
-    commit: &str,
-    steps: &[Step],
-    (limiter, sandbox): (&Limiter, &Sandbox),
-    waited: &AtomicBool,
-) -> GateRun {
-    let units = ask.folder.parent().unwrap_or(&ask.folder);
-    let run = || {
-        let (mut busy, steps) = (false, steps.to_vec());
-        let parts = ask
-            .suites
-            .expand(steps, &ask.folder, units, limiter, sandbox, &mut busy);
-        if busy {
-            return unrun(&parts, true);
-        }
-        let (remote, repo) = (Arc::clone(remote), ask.repo.clone());
-        let thread = retryplace::spawn_retry_gate(remote, repo, ask.unit.clone(), commit.to_owned(), parts.clone());
-        thread.join().unwrap_or_else(|_| unrun(&parts, false))
-    };
-    wait_while_busy(run, std::thread::sleep, waited)
-}
-
-/// A gate of which no step ran, which is no result.
-fn unrun(steps: &[Step], limiter_busy: bool) -> GateRun {
-    GateRun {
-        gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
-        prepare_output: None,
-        crashed: Vec::new(),
-        limiter_busy,
-    }
 }
 
 /// `base` as the sandbox of the merge gate of `project` in `folder`. Unit gate steps can write
