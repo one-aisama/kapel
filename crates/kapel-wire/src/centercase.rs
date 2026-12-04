@@ -1,9 +1,9 @@
 //! The units that wait for the center, read from the journal (R-014, R-091, R-119).
 
 use crate::centerplan::with_cuts;
-use crate::linestart::open_run;
+use crate::linestart::{open_run, waiting_run};
 use kapel_journal::{Event, Recorded, State, state::STATUS_KIND};
-use kapel_metrics::kind::RUN_FINISHED;
+use kapel_metrics::kind::{RUN_FINISHED, RUN_QUEUED};
 use kapel_model::UnitStatus;
 use kapel_plan::PlanFile;
 use serde_json::Value;
@@ -179,6 +179,12 @@ fn case_of(events: &[Recorded], project: &str, unit: &str, status: UnitStatus) -
         UnitStatus::Stuck => case(CaseKind::Stuck, moved),
         // The repair of a rolled-back unit with a fix is the new unit, not a case (R-079).
         UnitStatus::RolledBack if latest("fix_unit_needed") < Some(moved) => case(CaseKind::RolledBack, moved),
+        // A queued retry, or an orphaned unit that the program gives out again, is no failed run (R-064).
+        UnitStatus::Running
+            if waiting_run(events, project, unit).is_some() || latest("unit_orphaned") > latest(RUN_QUEUED) =>
+        {
+            None
+        }
         UnitStatus::Running | UnitStatus::AtGate if open_run(events, project, unit).is_none() => {
             case(CaseKind::RunFailed, moved.max(latest(RUN_FINISHED)?))
         }
@@ -206,7 +212,7 @@ fn last_seq(events: &[Recorded], wanted: impl Fn(&Event) -> bool) -> Option<u64>
 mod tests {
     use super::*;
     use crate::base::draft_in;
-    use crate::runevents::{record_run_finished, record_run_started};
+    use crate::runevents::{record_run_finished, record_run_queued, record_run_started};
     use crate::status::{record_move_in, status_event_in};
     use crate::testdir::TestDir;
     use UnitStatus::{AtGate, InList, InMergeQueue, Merged, RolledBack, Running, Stuck};
@@ -341,6 +347,33 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
         let gate = moves(&mut core, "U-1", &[AtGate])?;
         assert_eq!(cases(&core, "kapel")?, [format!("U-1 run_failed {gate}")]);
         record_run_started(&mut core, "kapel", RunId(3), "U-1", "d")?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_running_unit_whose_retry_is_queued_or_due_has_no_failed_run() -> R {
+        let (_dir, mut core) = journal("retry")?;
+        moves(&mut core, "U-1", &[InList, Running])?;
+        let fail = |core: &mut Core, run| -> R<Vec<String>> {
+            record_run_started(core, "kapel", run, "U-1", "d")?;
+            record_run_finished(core, "kapel", run, "U-1", Some("d"), RunOutcome::NoResult)?;
+            Ok(vec![format!("U-1 run_failed {}", core.next_seq()? - 1)])
+        };
+        record_run_queued(&mut core, "kapel", RunId(1), "U-1")?;
+        let failed = fail(&mut core, RunId(1))?;
+        assert_eq!(cases(&core, "kapel")?, failed);
+        note(&mut core, "unit_orphaned", "other", "U-1", json!({}))?;
+        note(&mut core, "unit_orphaned", "kapel", "U-2", json!({}))?;
+        assert_eq!(cases(&core, "kapel")?, failed);
+        note(&mut core, "unit_orphaned", "kapel", "U-1", json!({}))?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        record_run_queued(&mut core, "kapel", RunId(2), "U-1")?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        let failed = fail(&mut core, RunId(2))?;
+        assert_eq!(cases(&core, "kapel")?, failed);
+        // A queued run alone, with nothing orphaned since, also holds the case back.
+        record_run_queued(&mut core, "kapel", RunId(3), "U-1")?;
         assert!(cases(&core, "kapel")?.is_empty());
         Ok(())
     }
