@@ -6,7 +6,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// Tells the center how to write the final text that [`parse_decision`] reads.
-pub const ANSWER_FORMAT: &str = r#"Your final text is your decision: the first line is `DECISION: <variant>` (only GAP lines may come before it), then one JSON object and nothing after it.
+pub const ANSWER_FORMAT: &str = r#"Your final text is your decision: the first line is `DECISION: <variant>` (only GAP, RESEARCH and END_WAVE lines may come before it), then one JSON object and nothing after it.
 
 Do the unit again; the note is not blank:
 DECISION: rework
@@ -40,6 +40,12 @@ DECISION: answer
 
 You do not make process rules. A gap in the rules found during this work is written before the DECISION line, one line each, with a title and the rule it is a gap in; it becomes a plan item, and while the item is open the existing rule holds. A gap that changes how the product is built is also asked of the owner with DECISION: ask:
 GAP: {"title":"no rule for a check that fails at random","rule":"R-014"}
+
+A research sub-session is asked for before the DECISION line, one line each, with a question that is not blank and relies_on, the id of the plan item or requirement it relies on:
+RESEARCH: {"question":"which parsers read this format?","relies_on":"R-016"}
+
+The end of the started wave is asked for before the DECISION line, with at most one line holding a reason that is not blank:
+END_WAVE: {"reason":"the rest of the wave waits for the next plan"}
 "#;
 
 /// What an ask of the center is about (R-017).

@@ -1,6 +1,8 @@
 //! Finds the guilty merge of a red snapshot by bisection over full runs (R-079).
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::thread::JoinHandle;
 
 use kapel_journal::Recorded;
@@ -12,10 +14,13 @@ use kapel_runs::local::Limiter;
 use kapel_wire::fullrun::Merge as Journaled;
 
 use crate::fullrunjob::{full_steps, spawn_full_run};
+use crate::suite::Suites;
 
 /// Bisects the merges since the last green snapshot on a thread of its own. The steps of every
 /// prefix are computed here, before the thread starts: it gets no core. A prefix is probed on the
 /// merge commit of its last merge, less the merges rolled back after it, with the checks of its units only.
+/// A probe that waits for a busy limiter sets `waited`.
+#[allow(clippy::too_many_arguments, reason = "each is one input of the thread")]
 pub fn spawn_bisect(
     repo: PathBuf,
     folder: PathBuf,
@@ -24,6 +29,7 @@ pub fn spawn_bisect(
     plan: &PlanFile,
     events: &[Recorded],
     limiter: &Limiter,
+    waited: Arc<AtomicBool>,
 ) -> JoinHandle<Result<Guilty, BisectError>> {
     let merges: Vec<Merge> = since_green
         .iter()
@@ -36,6 +42,7 @@ pub fn spawn_bisect(
     let steps: Vec<_> = (1..=units.len())
         .map(|count| full_steps(project, plan, &units[..count], events))
         .collect();
+    let suites = Suites::of(project, events);
     let reverts: Vec<Vec<String>> = since_green.iter().map(|(_, reverts)| reverts.clone()).collect();
     let (limiter, name) = (limiter.clone(), project.name.clone());
     std::thread::spawn(move || {
@@ -51,7 +58,8 @@ pub fn spawn_bisect(
                 steps[prefix.len() - 1].clone(),
                 limiter.clone(),
                 name.clone(),
-                Default::default(),
+                Arc::clone(&waited),
+                suites.clone(),
             );
             match run.join().map(|run| run.gate.outcome()) {
                 Ok(RunOutcome::Green) => Verdict::Green,
@@ -140,6 +148,7 @@ mod tests {
             &plan,
             &[],
             &Limiter::default(),
+            Default::default(),
         );
         let result = thread.join().map_err(|_| "the thread panicked")?;
         drop(std::fs::remove_dir_all(&temp));

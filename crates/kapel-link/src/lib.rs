@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod action;
+pub mod attempt;
 pub mod health;
 pub mod journal;
 pub mod limits;
@@ -14,9 +15,11 @@ pub mod projects;
 pub mod query;
 pub mod sections;
 pub mod system;
+pub mod versions;
 pub mod work;
 
 pub use action::{Action, NewProject, Reply};
+pub use attempt::{AttemptPage, AttemptStepRow, RunPage, RunRef, StepState, TestRow, TestState};
 pub use health::Health;
 pub use journal::{JournalLine, JournalPage};
 pub use limits::{LimitChange, LimitRow};
@@ -34,6 +37,7 @@ pub use projects::{
 pub use query::Query;
 pub use sections::{Document, EnvironmentSection, MergeSection, MergedUnit, QueuedUnit};
 pub use system::{SystemItem, SystemPage, SystemRecord, SystemSection, SystemVersion};
+pub use versions::{VersionRow, VersionsPage};
 pub use work::{
     FinishedJob, FinishedWork, Job, JobKind, JobOutcome, JobState, Jobs, Machine, Part, PartState, Processes,
     Structure, Work,
