@@ -1,11 +1,11 @@
-//! The owner reads a new session's conversation through the real socket of a served core (R-125).
+//! The owner reads a session's conversation and writes to it through the real socket of a served core (R-125).
 #![cfg(target_os = "linux")]
 
 use kapel::drive::serve_loop;
 use kapel::serve::{ServeOptions, build_driver, pages};
 use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
-use kapel_link::{Action, Conversation, ConversationEntry, Link, Page, Query, Reply};
+use kapel_link::{Action, Conversation, ConversationEntry, Link, LinkError, Page, Query, Reply};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
@@ -28,16 +28,23 @@ roles.reviewer = { model = "m1", effort = "low" }
 "#;
 
 /// The stand-in claude: on the first user message it says a text, calls a tool and asks a question, and ends
-/// the turn after the answer.
+/// the turn after the answer; it answers a second user message in a turn of its own.
 const CLAUDE: &str = r#"#!/bin/sh
+users=0
 result='{"type":"result","subtype":"success","is_error":false,"session_id":"h-1","result":"done"}'
 while read -r line; do
     case "$line" in
         *'"type":"control_response"'*) printf '%s\n' "$result" ;;
         *'"type":"user"'*)
-            printf '%s\n' '{"type":"system","subtype":"init","session_id":"h-1","model":"m1","capabilities":[]}'
-            printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"looking"},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}'
-            printf '%s\n' '{"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"a?","options":[{"label":"Blue"}]}]}}}' ;;
+            users=$((users + 1))
+            if [ "$users" = 1 ]; then
+                printf '%s\n' '{"type":"system","subtype":"init","session_id":"h-1","model":"m1","capabilities":[]}'
+                printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"looking"},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}'
+                printf '%s\n' '{"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"a?","options":[{"label":"Blue"}]}]}}}'
+            else
+                printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"also done"}]}}'
+                printf '%s\n' "$result"
+            fi ;;
     esac
 done
 "#;
@@ -85,7 +92,7 @@ fn read_until(
 }
 
 #[test]
-fn the_owner_follows_a_conversation_and_answers_its_question_through_the_socket() -> R {
+fn the_owner_follows_a_conversation_and_writes_into_it_through_the_socket() -> R {
     let dir = std::env::temp_dir().join(format!("kapel-page-conversation-{}", std::process::id()));
     let _removed = TestDir(dir.clone());
     let repo = dir.join("repo");
@@ -154,12 +161,34 @@ fn the_owner_follows_a_conversation_and_answers_its_question_through_the_socket(
     assert!(asked.open && asked.busy);
     let ask = asked.ask.ok_or("no ask")?;
     assert_eq!(ask.tool, "AskUserQuestion");
+    let send = Action::SendMessage {
+        session: number.clone(),
+        text: "and the docs".into(),
+    };
+    link.act(&send).map_err(|e| format!("{e:?}"))?;
     link.act(&Action::Answer {
         notification: ask.notification,
         reply: Reply::Text { text: "Blue".into() },
     })
     .map_err(|e| format!("{e:?}"))?;
-    read_until(&mut link, &number, |talk| talk.ask.is_none())?;
+    let answered = read_until(&mut link, &number, |talk| talk.entries.contains(&said("also done")))?;
+    let sent = ConversationEntry::Owner {
+        text: "and the docs".into(),
+    };
+    assert_eq!(answered.entries.get(3..), Some([sent, said("also done")].as_slice()));
+
+    let project = "sample".to_string();
+    let query = Query::ProjectSessions { project };
+    wait_for("the session to finish", || {
+        matches!(link.page(&query), Ok(Page::ProjectSessions(page))
+            if page.finished.iter().any(|session| session.number == number))
+    })?;
+    assert!(!read_until(&mut link, &number, |_| true)?.open);
+    let refused = link.act(&send);
+    assert!(
+        matches!(&refused, Err(LinkError::Refused { reason }) if reason.contains("is finished")),
+        "{refused:?}"
+    );
 
     stop.store(true, SeqCst);
     served.join().map_err(|_| "server thread panicked")??;
