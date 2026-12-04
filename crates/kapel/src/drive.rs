@@ -229,6 +229,8 @@ pub struct Driver {
     placer: Option<Placer>,
     /// The last desk error printed, so that it is printed once.
     desk_error: Option<String>,
+    /// The last error of marking the units of a held start, printed so that it is printed once.
+    hold_error: Option<String>,
 }
 
 impl Driver {
@@ -266,6 +268,7 @@ impl Driver {
             desk: None,
             placer: None,
             desk_error: None,
+            hold_error: None,
         }
     }
 
@@ -403,7 +406,8 @@ impl Driver {
     /// Answers each signal of the feed in order, then asks for the next unit; without a usage reading does nothing.
     /// The base tip is taken after the signals, so that a merge they report is already in it (R-037).
     /// A `Next` that started nothing is not repeated while the journal, the reading and the base tip stay the same,
-    /// so that a usage stop is recorded once (R-039). While the desk holds the start back, `Next` is skipped.
+    /// so that a usage stop is recorded once (R-039). While the desk holds the start back, `Next` is skipped and the
+    /// ready units wait for a place.
     pub fn turn(&mut self, core: &mut Core) -> Vec<Result<Vec<StepOutcome>, LoopError>> {
         if !self.journal.open(core, &self.project) {
             return Vec::new();
@@ -480,6 +484,9 @@ impl Driver {
             let waiting = start_first(desk, self.env.as_mut(), core, &ctx, executor, reading);
             results.push(waiting);
         }
+        if held {
+            mark_held(core, &self.project, &self.plan, &mut self.hold_error);
+        }
         if let Err(e) = kapel_wire::itemstatus::record(core, &self.project, &self.plan) {
             eprintln!("kapel serve: an item status is not recorded: {e}");
         }
@@ -503,6 +510,17 @@ impl Driver {
         }
         results
     }
+}
+
+/// R-039: the ready units of a start the desk holds back wait for a place; an error is printed once.
+fn mark_held(core: &mut Core, project: &str, plan: &PlanFile, printed: &mut Option<String>) {
+    let error = kapel_wire::waitslot::hold(core, project, plan)
+        .err()
+        .map(|e| format!("{e:?}"));
+    if let Some(e) = error.as_ref().filter(|_| error != *printed) {
+        eprintln!("kapel serve: a unit waiting for a place is not recorded: {e}");
+    }
+    *printed = error;
 }
 
 /// R-066, R-067: starts the first run the desk can place whose unit is still running, at most one; none at the
@@ -855,6 +873,54 @@ mod tests {
             assert_eq!(placer.can_take("demo", &Requirements::default()), !busy);
             std::fs::remove_dir_all(&dir).unwrap();
         }
+    }
+
+    #[test]
+    fn a_unit_held_back_for_memory_waits_for_a_place_until_the_memory_is_free() {
+        let dir = crate::testdir::TestDir::new("kapel-drive", "memory").unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let id = DeviceId::new("local").unwrap();
+        let card = serde_json::json!({
+            "os": "linux", "os_version": "1", "memory_mib": 8000, "cores": 4, "cpu_model": "m",
+            "programs": {"git": "2"}, "env_version": "1", "projects": ["demo"], "kind": "own",
+        });
+        core.record(device_event("device_added", &id, card)).unwrap();
+        core.record(device_event("device_confirmed", &id, serde_json::json!({})))
+            .unwrap();
+        record_run_queued(&mut core, "demo", RunId(1), "U-9").unwrap();
+        let mut desk = DeviceDesk::open(&mut core, "demo", Box::new(LocalAlive)).unwrap();
+        let full = Load {
+            used_memory_mib: 8000,
+            busy_cores: 0,
+            sessions: 4,
+        };
+        desk.loads.insert("local".into(), full);
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let driver = Driver::new(
+            kapel_plan::parse_plan(PLAN).unwrap(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Tips([Some("abc"); 3].into())),
+        );
+        let mut driver = driver.with_desk(desk);
+        let status = |core: &Core| State::from_events(core.events_after(0)).status_in("demo", "U-1");
+        let held = format!("{:?}", driver.turn(&mut core));
+        assert!(!held.contains("Started"), "{held}");
+        assert_eq!(status(&core), Some(UnitStatus::WaitsSlot));
+        let before = core.events_after(0).len();
+        assert_eq!(format!("{:?}", driver.turn(&mut core)), "[]");
+        assert_eq!(core.events_after(0).len(), before);
+        driver.desk.as_mut().unwrap().loads.clear();
+        let freed = format!("{:?}", driver.turn(&mut core));
+        assert!(freed.contains(r#"Started { unit: "U-1""#), "{freed}");
+        assert_eq!(status(&core), Some(UnitStatus::Running));
     }
 
     #[test]
