@@ -12,6 +12,7 @@ use kapel_link::{Action, Link, LinkError, Page, Query};
 use crate::data::Refusal;
 use crate::data::harness::HarnessSource;
 use crate::data::newproject::NewProjectSource;
+use crate::data::norms::NormsSource;
 use crate::data::projects::{ProjectRow, ProjectState, ProjectsSource};
 use crate::data::systems::SystemsSource;
 use crate::data::work::WorkSource;
@@ -87,6 +88,7 @@ impl WorkSource for Live {
 impl NewProjectSource for Live {}
 impl HarnessSource for Live {}
 impl SystemsSource for Live {}
+impl NormsSource for Live {}
 
 #[cfg(test)]
 mod tests {
