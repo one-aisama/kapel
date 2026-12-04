@@ -7,7 +7,7 @@ pub use crate::sessiontask::{HostEvent, Launching, Seen, Tag};
 
 use crate::hostprep::{Prepare, run_prepared};
 use crate::sessiontask::{Asked, Command, Reply, run};
-use kapel_link::Ask;
+use kapel_link::{Ask, Conversation};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -95,8 +95,18 @@ impl Host {
     /// the session has no open request or has ended (R-124, R-139).
     pub fn asks(&self, number: &str) -> Vec<Ask> {
         // The map stays usable whatever a panicking holder of the lock did.
-        let asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        let asked = self.asked.questions.lock().unwrap_or_else(PoisonError::into_inner);
         asked.get(number).cloned().unwrap_or_default()
+    }
+
+    /// The conversation of a session this host has started, live or ended (R-125). It is open
+    /// for a live session without a unit: a creation one, or an owner one while its turn runs.
+    pub fn talk(&self, number: &str) -> Option<Conversation> {
+        let mut talk = self.asked.transcripts.get(number)?;
+        let unitless = self.asked.unitless.lock().unwrap_or_else(PoisonError::into_inner);
+        let takes = number.starts_with("creation-") || number.starts_with("owner-") && talk.busy;
+        talk.open = takes && unitless.contains(number) && self.asked.transcripts.live(number);
+        Some(talk)
     }
 
     /// Closes a session; its Closed event follows.
@@ -152,6 +162,7 @@ mod tests {
     use super::*;
     use crate::sessiontask::tests::launching;
     use kapel_claude::{Incoming, outgoing};
+    use kapel_link::{ConversationEntry, OpenAsk};
     use kapel_sessions::OwnerReply;
     use serde_json::{Value, json};
     use std::time::{Duration, Instant};
@@ -159,13 +170,13 @@ mod tests {
     /// The upper limit of a wait for session events; generous for a loaded machine.
     const LIMIT: Duration = Duration::from_secs(120);
 
-    /// Polls the host until it has shown `count` events of session 7.
+    /// Polls the host until it has shown `count` events of session 7 or owner-7.
     fn polled(host: &Host, count: usize) -> Vec<Seen> {
         let deadline = Instant::now() + LIMIT;
         let mut seen = Vec::new();
         while seen.len() < count && Instant::now() < deadline {
             for event in host.drain() {
-                assert_eq!(event.tag.record.number, "7");
+                assert!(event.tag.record.number.ends_with('7'));
                 seen.push(event.seen);
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -267,6 +278,33 @@ mod tests {
         assert_eq!(host.asks("7"), []);
         let input = json!({"questions": [{"question": "a?"}], "answers": {"a?": "Blue"}});
         assert!(reached(&host, &input)?);
+        Ok(())
+    }
+
+    #[test]
+    fn an_owner_session_keeps_its_conversation_and_its_ask() -> Result<(), Box<dyn std::error::Error>> {
+        let host = Host::new()?;
+        let mut l = launching("sh")?;
+        l.args = vec!["-c".into(), ASKING.into(), "AskUserQuestion".into()];
+        l.tag.record.number = "owner-7".into();
+        l.tag.unit = String::new();
+        host.launch(l)?;
+        assert_eq!(polled(&host, 1).len(), 1);
+        let prompt = [ConversationEntry::Owner { text: "go".into() }];
+        let ask = OpenAsk {
+            notification: "session/owner-7".into(),
+            tool: "AskUserQuestion".into(),
+            line: String::new(),
+            questions: the_question(),
+        };
+        let talk = host.talk("owner-7").ok_or("no conversation")?;
+        assert_eq!((talk.entries.as_slice(), talk.open), (prompt.as_slice(), true));
+        assert_eq!(talk.ask, Some(ask));
+        host.close("owner-7");
+        assert!(matches!(polled(&host, 1).as_slice(), [Seen::Closed(None)]));
+        let talk = host.talk("owner-7").ok_or("no conversation")?;
+        assert_eq!((talk.entries.as_slice(), talk.open), (prompt.as_slice(), false));
+        assert_eq!(talk.ask, None);
         Ok(())
     }
 }
