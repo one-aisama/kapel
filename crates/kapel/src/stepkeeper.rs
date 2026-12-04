@@ -30,14 +30,13 @@ pub struct StepKeeper {
 impl StepKeeper {
     /// A keeper of the project in `folder`; a project review has 10 minutes.
     pub fn new(folder: PathBuf, claude: String, limiter: Limiter) -> StepKeeper {
-        let env = StepEnv {
-            claude,
-            limiter,
-            review_timeout: Duration::from_secs(600),
-        };
         StepKeeper {
             folder,
-            env: Arc::new(env),
+            env: Arc::new(StepEnv {
+                claude,
+                limiter,
+                review_timeout: Duration::from_secs(600),
+            }),
             sessions: HashMap::new(),
             running: None,
         }
@@ -74,8 +73,7 @@ impl StepKeeper {
         let Some(step) = progress(project, events).next() else {
             return;
         };
-        let refused = session.refused.clone();
-        let (folder, env) = (self.folder.clone(), Arc::clone(&self.env));
+        let (folder, env, refused) = (self.folder.clone(), Arc::clone(&self.env), session.refused.clone());
         let run = Running::start(folder, env, events.to_vec(), number, step, words, refused);
         self.running = Some(run);
     }
@@ -86,11 +84,7 @@ impl StepKeeper {
         let (tip, outcome) = run.join()?;
         let session = self.sessions.entry(number.clone()).or_default();
         match outcome {
-            None => {}
-            Some(Attempt::Done(event)) => {
-                if progress(project, core.events_after(0)).next() != Some(step) {
-                    return Ok(());
-                }
+            Some(Attempt::Done(event)) if progress(project, core.events_after(0)).next() == Some(step) => {
                 core.record(event).map_err(|error| format!("{error:?}"))?;
                 if progress(project, core.events_after(0)).next().is_none() {
                     session.outbox.push(ALL_DONE.into());
@@ -98,6 +92,7 @@ impl StepKeeper {
                     self.start(core.events_after(0), project, number);
                 }
             }
+            Some(Attempt::Done(_)) | None => {}
             Some(Attempt::NotWritten) => session.not_written(project, core.events_after(0), step),
             Some(Attempt::WaitsWord) => {
                 raise_item(core, &self.folder, step)?;
@@ -114,57 +109,39 @@ impl StepKeeper {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::remoteclone::core_git;
-    use crate::wire_register::register_event;
     use crate::wire_steps::tests::Dir;
-    use kapel_journal::Who;
-    use kapel_model::Role;
-    use kapel_project::card::ProjectKind;
     use kapel_project::template::Step;
 
-    type Outcome = Result<(), Box<dyn std::error::Error>>;
-
-    /// Ends a turn of the session and advances until no attempt runs.
-    fn turn(keeper: &mut StepKeeper, core: &mut Core, host: &Host) -> Result<(), String> {
+    /// Ends a turn of the session, advances until no attempt runs and gives the next step.
+    fn turn(keeper: &mut StepKeeper, core: &mut Core, host: &Host) -> Result<Option<Step>, String> {
         keeper.turn_ended("creation-1");
-        loop {
-            keeper.advance(core, "demo", host)?;
-            if keeper.running.is_none() {
-                return Ok(());
-            }
+        keeper.advance(core, "demo", host)?;
+        while keeper.running.is_some() {
             std::thread::sleep(Duration::from_millis(10));
+            keeper.advance(core, "demo", host)?;
         }
+        Ok(progress("demo", core.events_after(0)).next())
     }
 
     #[test]
-    fn written_steps_are_recorded_up_to_the_one_that_waits_for_the_word() -> Outcome {
+    fn written_steps_are_recorded_up_to_the_one_that_waits_for_the_word() -> Result<(), Box<dyn std::error::Error>> {
         let dir = Dir::new("keeper")?;
-        core_git(&dir.0, &["init", "-q", "-b", "main"])?;
-        let mut core = Core::open(&dir.0.join("keeper.jsonl")).map_err(|e| format!("{e:?}"))?;
-        let who = Who {
-            role: Role::Program,
-            session: None,
-            env: None,
-            model: None,
-        };
-        let (_, event) = register_event(&[], "demo", ProjectKind::New, who)?.ok_or("registered")?;
-        core.record(event).map_err(|e| format!("{e:?}"))?;
+        crate::remoteclone::core_git(&dir.0, &["init", "-q", "-b", "main"])?;
+        let mut core = Core::open(&dir.0.join("keeper.jsonl"))?;
+        let mut seeded = kapel_journal::read_all(&dir.0.join("journal.jsonl"))?.events;
+        core.record(seeded.remove(0).event().clone())?;
         let host = Host::new()?;
         let mut keeper = StepKeeper::new(dir.0.clone(), "claude".into(), Limiter::default());
         let file = dir.0.join(".kapel/template/description.toml");
         let text = std::fs::read_to_string(&file)?;
         std::fs::remove_file(&file)?;
-        let next = |core: &Core| progress("demo", core.events_after(0)).next();
-        turn(&mut keeper, &mut core, &host)?;
-        assert_eq!(next(&core), Some(Step::Description));
+        assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::Description));
         std::fs::write(&file, text)?;
-        for _ in 0..2 {
-            turn(&mut keeper, &mut core, &host)?;
-            assert_eq!(next(&core), Some(Step::ViewConfirmation));
-        }
+        assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::ViewConfirmation));
+        assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::ViewConfirmation));
         let events = core.events_after(0).iter();
-        let items = events.filter(|r| r.event().kind == "inbox_item_added").count();
-        assert_eq!(items, 1);
+        let items = events.filter(|r| r.event().kind == "inbox_item_added");
+        assert_eq!(items.count(), 1);
         Ok(())
     }
 }
