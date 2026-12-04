@@ -51,11 +51,12 @@ pub fn verdict_slots(units: &[BatchUnit]) -> Vec<String> {
 pub type UnitVerdict = (String, Option<(bool, String)>);
 
 /// Reads the answer of a batch reviewer: one entry per id, in order. A unit's verdict is the one
-/// under its only `UNIT <id>` line; a missing, repeated or unreadable block gives none (R-058).
+/// under its only `UNIT <id>` or `## UNIT <id>` line; a missing, repeated or unreadable block
+/// gives none (R-058).
 pub fn parse_batch_verdicts(answer: &str, ids: &[String]) -> Vec<UnitVerdict> {
     let mut blocks: Vec<(&str, Vec<&str>)> = Vec::new();
     for line in answer.lines() {
-        if let Some(id) = line.strip_prefix("UNIT ") {
+        if let Some(id) = line.strip_prefix("## ").unwrap_or(line).strip_prefix("UNIT ") {
             blocks.push((id.trim_end(), Vec::new()));
         } else if let Some((_, body)) = blocks.last_mut() {
             body.push(line);
@@ -152,6 +153,20 @@ mod tests {
         assert_eq!(read(answer), [got("U-1", true, ""), none("U-2"), none("U-3")]);
         let twice = "UNIT U-1\nVERDICT: pass\nUNIT U-1\nVERDICT: fail";
         assert_eq!(read(twice), [none("U-1"), none("U-2"), none("U-3")]);
+    }
+
+    #[test]
+    fn the_header_style_of_the_prompt_gives_a_verdict_too() {
+        let answer =
+            "## UNIT U-1\nVERDICT: pass\nsmall\n## UNIT U-2\r\nVERDICT: fail\r\ncomplex\nUNIT U-3\nVERDICT: pass";
+        let want = [
+            got("U-1", true, "small"),
+            got("U-2", false, "complex"),
+            got("U-3", true, ""),
+        ];
+        assert_eq!(read(answer), want);
+        let twice = "## UNIT U-1\nVERDICT: pass\nUNIT U-1\nVERDICT: fail";
+        assert_eq!(read(twice)[0], ("U-1".to_string(), None));
     }
 
     #[test]

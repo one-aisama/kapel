@@ -51,8 +51,7 @@ pub fn start_batch_reviewer(
     let first = units.first().map_or("", |u| u.unit_id);
     let record = admit(req, Role::Reviewer, project, first)?;
     if units.is_empty() {
-        let error = StartError::UnknownUnit(String::new());
-        return Err(refused(&record, project, None, error));
+        return Err(refused(&record, project, None, StartError::EmptyBatch));
     }
     let mut prompt = String::new();
     for u in units {
@@ -176,8 +175,15 @@ unit = [
         let unknown = batch(reviewer(), &[("U-001", "c1"), ("U-009", "c2")]).expect_err("unit");
         assert_eq!(unknown.error, StartError::UnknownUnit("U-009".into()));
         assert_eq!(unknown.event.expect("event").data["unit"], "U-009");
+    }
+
+    #[test]
+    fn empty_batch_is_refused_with_its_own_error_and_no_unit() {
         let empty = batch(reviewer(), &[]).expect_err("empty");
-        assert_eq!(empty.error, StartError::UnknownUnit(String::new()));
+        assert_eq!(empty.error, StartError::EmptyBatch);
+        let event = empty.event.expect("event");
+        assert_eq!(event.data["reason"], StartError::EmptyBatch.to_string());
+        assert!(event.data.get("unit").is_none());
     }
 
     #[test]
