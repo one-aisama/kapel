@@ -48,7 +48,7 @@ powershell*OSVersion*) echo os=windows; echo os_version=10.0;;
 powershell*FreePhysicalMemory*) echo total_mib=8192; echo free_mib=8000; echo cpu_percent=1;;
 powershell*TotalPhysicalMemory*) echo memory_mib=8192;;
 powershell*NumberOfLogicalProcessors*) echo cores=4; echo cpu_model=cpu-y;;
-powershell*claude_version=*) echo claude_version=2.1.0;;
+powershell*claude_version=*) echo 'claude_version=2.1.0 (Claude Code)';;
 powershell*program:*) name=${last#*program:}; name=${name%%=*}; echo "program:$name=$name 1.0";;
 powershell*WriteAllText*) exec cat >/dev/null;;
 powershell*'::Create('*) file=${last#*"Create('"}; cat > "${file%%\'*}";;
