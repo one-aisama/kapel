@@ -12,7 +12,7 @@ use kapel_model::Role;
 use kapel_plan::{PlanFile, UsageReading};
 use kapel_project::localproject::LocalProject;
 use kapel_runs::local::{Limiter, Step};
-use kapel_sessions::{map_incoming, rejected_event};
+use kapel_sessions::{RejectReason, map_incoming, rejected_event};
 use kapel_wire::buildloop::Signal;
 use kapel_wire::guardcrash::guard_crashed_without_package;
 use kapel_wire::session::record_permission_answered;
@@ -229,11 +229,11 @@ impl LocalFeed {
             self.finished.insert(number.clone());
             return;
         }
-        self.abandoned(core, tag, signals);
+        self.abandoned(core, tag, None, signals);
     }
 
     /// A session that gives no answer any more: the unit goes on without it.
-    fn abandoned(&mut self, core: &mut Core, tag: &Tag, signals: &mut Vec<Signal>) {
+    fn abandoned(&mut self, core: &mut Core, tag: &Tag, rejected: Option<&RejectReason>, signals: &mut Vec<Signal>) {
         let (number, unit) = (&tag.record.number, &tag.unit);
         self.finished.insert(number.clone());
         // A session of no unit ends no line (R-142).
@@ -244,7 +244,10 @@ impl LocalFeed {
             signals.push(Signal::NoHandIn { unit: unit.clone() });
         } else if self.reviews.waits_for_review(unit) {
             let ctx = context(&self.parts);
-            signals.extend(self.reviews.answer(core, &ctx, unit, number, None));
+            signals.extend(match rejected {
+                Some(why) => self.reviews.refused(core, &ctx, unit, number, why),
+                None => self.reviews.answer(core, &ctx, unit, number, None),
+            });
         }
     }
 
@@ -348,7 +351,7 @@ impl Feed for LocalFeed {
                     write(core, event);
                     // A stopped executor gives no NoHandIn: its Closed event follows.
                     if tag.record.role == Role::Reviewer || !self.stopped.contains(&tag.record.number) {
-                        self.abandoned(core, &tag, &mut signals);
+                        self.abandoned(core, &tag, Some(&reason), &mut signals);
                     }
                 }
                 Seen::GuardCrashed(why) => {
@@ -744,6 +747,56 @@ mod tests {
             Some(&json!("version_mismatch"))
         );
         assert!(events.iter().all(|event| event.kind != "session_dropped"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_rejected_reviewer_fails_the_review_with_the_true_reason() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-refused-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let mut feed = LocalFeed::new(FeedParts {
+            repo: dir.0.clone(),
+            units: dir.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        });
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        // The first call recovers a restart: it comes before the hand-in of this run.
+        feed.signals(&mut core);
+        feed.reviews.handed_in("U-001", "c1", "b0");
+        let mut launching = crate::sessiontask::tests::launching("sh")?;
+        launching.tag.record.role = Role::Reviewer;
+        launching.pin = Some(crate::sessiontask::Pin {
+            version: Some("9.9".into()),
+            required: Vec::new(),
+        });
+        feed.parts.host.launch(launching)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut signals = Vec::new();
+        while signals.is_empty() && std::time::Instant::now() < deadline {
+            signals.extend(feed.signals(&mut core));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(matches!(signals.as_slice(), [Signal::NoHandIn { unit }] if unit == "U-001"));
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        let failed = events.find(|event| event.kind == "review_failed");
+        let reason = failed.and_then(|event| event.data.as_ref()?["reason"].as_str());
+        let reason = reason.ok_or("no failed review in the journal")?;
+        assert!(reason.starts_with("the reviewer session was rejected: version mismatch, pinned 9.9, seen "));
         Ok(())
     }
 
