@@ -138,13 +138,16 @@ pub(crate) fn spawn_gate_telling(
             project: Some(project),
             ..crate::wingate::sandbox()
         };
-        let steps = suites.expand(steps, &folder, &units, &limiter, &sandbox, &mut false);
+        let mut steps = suites.expand(steps, &folder, &units, &limiter, &sandbox, &mut false);
+        if findings.is_some() {
+            steps = findingsjournal::keeping_output(steps);
+        }
         let (cancel, started) = (Some(&*cancel), started.as_ref());
         let run = run_gate_telling(&folder, &steps, &limiter, &sandbox, cancel, started);
         suites.keep_times(&folder, &units);
         if let Some(to) = &findings {
             let of = (unit.as_str(), commit.as_str());
-            findingsjournal::tell(to, of, &folder, &steps, &run.gate, &limiter, &sandbox);
+            findingsjournal::tell(to, of, &folder, &run.gate, &limiter, &sandbox);
         }
         // A failed removal must not change the result of the gate.
         drop(std::fs::remove_dir_all(&folder));

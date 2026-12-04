@@ -15,6 +15,19 @@ use crate::gatejob::SYSTEM_CHECK;
 use crate::recover::program_event;
 use crate::stepoutput::run_step;
 
+/// Where each system check of a gate leaves its output: in the clone, outside its work tree.
+const OUTPUT: &str = ".git/kapel-check-output";
+
+/// `steps` where each system check sends both its streams to [`OUTPUT`]; its exit code stays.
+pub(crate) fn keeping_output(mut steps: Vec<Step>) -> Vec<Step> {
+    // On Windows a step is one line of `cmd.exe`, so it is left as it is.
+    let checks = steps.iter_mut().filter(|step| step.name.starts_with(SYSTEM_CHECK));
+    for step in checks.filter(|_| !cfg!(windows)) {
+        step.run = format!("exec > {OUTPUT} 2>&1\n{}", step.run);
+    }
+    steps
+}
+
 /// What one red system check found in a commit of a unit.
 pub(crate) struct CheckFindings {
     unit: String,
@@ -23,27 +36,31 @@ pub(crate) struct CheckFindings {
     findings: Vec<Finding>,
 }
 
-/// Runs the red system check of `gate`, if there is one, once more in the gate's clone to read the
-/// end of its output, and sends the findings in it. The result of the gate stays as it is.
+/// Reads the end of the output that the red system check of `gate`, if there is one, left in the
+/// gate's clone, and sends the findings in it. No check runs again.
 pub(crate) fn tell(
     to: &Sender<CheckFindings>,
     (unit, commit): (&str, &str),
     folder: &Path,
-    steps: &[Step],
     gate: &Gate,
     limiter: &Limiter,
     sandbox: &Sandbox,
 ) {
     let failed = gate.failed_steps();
-    let red = steps.iter().find_map(|step| {
-        let check = step.name.strip_prefix(SYSTEM_CHECK)?;
-        failed.contains(&step.name.as_str()).then_some((check, step))
-    });
-    let Some((check, step)) = red else {
+    let Some(check) = failed.iter().find_map(|name| name.strip_prefix(SYSTEM_CHECK)) else {
         return;
     };
-    let ended = run_step(folder, step.clone(), limiter, sandbox);
-    if ended.exit.is_none() {
+    let read = Step {
+        name: "findings".to_owned(),
+        run: format!("cat {OUTPUT}"),
+        heavy: false,
+        timeout_secs: 30,
+    };
+    // Read inside the sandbox, so a link left there leads nowhere outside; nothing to prepare.
+    let mut sandbox = sandbox.clone();
+    sandbox.prepare.clear();
+    let ended = run_step(folder, read, limiter, &sandbox);
+    if ended.exit != Some(0) {
         eprintln!("kapel: no findings of the check {check:?}: its output cannot be had");
         return;
     }
@@ -117,15 +134,18 @@ mod tests {
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let journal = FindingsJournal::default();
         let (limiter, sandbox) = (Limiter::default(), Sandbox::default());
-        for script in ["echo 'finding: src/a.rs:12 | long line'; exit 1", "echo plain; exit 1"] {
+        std::fs::create_dir(dir.join(".git"))?;
+        // The first check prints its finding on its first run only: it must come from the red run.
+        let once = "test -e ran && exit 1; touch ran; echo 'finding: src/a.rs:12 | long line'; exit 1";
+        for script in [once, "echo plain; exit 1"] {
             let check = SystemCheck {
                 id: "size".to_owned(),
                 script: script.to_owned(),
             };
-            let steps = with_system_checks(Vec::new(), "", Ok(vec![check]), 30);
+            let steps = keeping_output(with_system_checks(Vec::new(), "", Ok(vec![check]), 30));
             let gate = run_gate_report(&dir, &steps, &limiter, &sandbox).gate;
             let to = journal.sender();
-            tell(&to, ("U-1", "abc"), &dir, &steps, &gate, &limiter, &sandbox);
+            tell(&to, ("U-1", "abc"), &dir, &gate, &limiter, &sandbox);
         }
         journal.record(&mut core, "demo");
         let events = core.events_after(0).iter().map(|recorded| recorded.event());
