@@ -479,6 +479,7 @@
 | `crates/kapel-wire/src/counteract.rs` | What the unit counter asks after a failure, recorded by the program (R-048, R-059, R-119). |
 | `crates/kapel-wire/src/creationstart.rs` | The creation session of a new project starts in the primary folder on the primary connection (R-142, R-140). |
 | `crates/kapel-wire/src/declaredfacts.rs` | The recorded facts of a project that the defaults of declared settings depend on (R-144). |
+| `crates/kapel-wire/src/declaredhistory.rs` | The history of one declared setting of a project at the system level (R-144, R-106). |
 | `crates/kapel-wire/src/declaredlog.rs` | Project overrides of declared settings, journaled with their level and folded back (R-144, R-106). |
 | `crates/kapel-wire/src/declaredvalue.rs` | The declared settings of a project's current system with their effective values (R-144). |
 | `crates/kapel-wire/src/device.rs` | Device pool rebuilt from journal events. |

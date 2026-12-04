@@ -27,6 +27,7 @@ pub mod counter;
 mod counteract;
 pub mod creationstart;
 pub mod declaredfacts;
+pub mod declaredhistory;
 pub mod declaredlog;
 pub mod declaredvalue;
 pub mod device;
