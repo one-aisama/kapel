@@ -7,6 +7,7 @@ use crate::ownerstops::OwnerStops;
 use crate::pagescreation::{CreationParts, launch_creation, launch_recorded};
 use crate::pagescreationssh::creation_launching_ssh;
 use crate::pagesdevices;
+use crate::pagesdocs;
 use crate::pagesfolders;
 use crate::pagesoutside::OutsideListing;
 use crate::pagessshfolders;
@@ -17,7 +18,7 @@ use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_device::{DeviceCard, Os, SshDevice};
 use kapel_journal::Recorded;
-use kapel_link::{Ask, Folders, Machine, NewProject};
+use kapel_link::{Ask, Document, Folders, Machine, NewProject};
 use kapel_pages::live::{CreationEnd, Job, Live};
 use kapel_pages::sessionactions::Parameters;
 use kapel_plan::PlanFile;
@@ -201,6 +202,14 @@ impl Live for HostLive {
             Some(loaded.rules.rules().iter().map(|rule| rule.id.clone()).collect())
         };
         ids().unwrap_or_default()
+    }
+
+    fn documents(&mut self, project: &str) -> Vec<Document> {
+        self.folder(project).map(pagesdocs::documents).unwrap_or_default()
+    }
+
+    fn repository(&mut self, project: &str) -> Option<String> {
+        self.folder(project).and_then(pagesdocs::repository)
     }
 
     fn asks(&mut self, session: &str) -> Vec<Ask> {

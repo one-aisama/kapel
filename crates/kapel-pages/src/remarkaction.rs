@@ -1,0 +1,121 @@
+//! The owner's remark about the product: it is recorded verbatim and becomes a plan item (R-033).
+
+use crate::backend::registered;
+use kapel_core::core::Core;
+use kapel_core::pages::Refusal;
+use kapel_journal::{Event, Recorded};
+use kapel_link::Done;
+use kapel_model::Role;
+use kapel_plan::PlanFile;
+use kapel_reqs::remark::{Parent, Remark};
+use kapel_wire::owneritems::{OwnerItem, OwnerItemError, record_owner_item};
+use serde_json::json;
+
+const REMARKED: &str = "owner_remark";
+const TITLE_CHARS: usize = 80;
+
+fn refused(why: String) -> Refusal {
+    Refusal::Refused(why)
+}
+
+/// Records the owner's remark and its plan item in one batch; `plan` is the plan of the project.
+/// A refusal records nothing.
+pub fn remark(core: &mut Core, plan: &PlanFile, project: &str, text: &str) -> Result<Done, Refusal> {
+    let title = text.trim().lines().next();
+    let title = title.ok_or_else(|| refused("a remark needs a text".to_string()))?;
+    let title: String = title.chars().take(TITLE_CHARS).collect();
+    let events = core.events_after(0);
+    if !registered(events, project) {
+        return Err(refused(format!("no project {project}")));
+    }
+    let all = events.iter().map(Recorded::event);
+    let earlier = all.filter(|e| e.kind == REMARKED && e.project == project);
+    let id = (earlier.count() + 1).to_string();
+    let data = json!({"id": id, "text": text, "version": null});
+    let event = json!({"seq": 0, "kind": REMARKED, "project": project, "who": {"role": "owner"}, "data": data});
+    let event: Event = serde_json::from_value(event).map_err(|e| Refusal::Unavailable(e.to_string()))?;
+    let remarks = [Remark {
+        id: id.clone(),
+        text: text.to_string(),
+    }];
+    let base = format!("remark-{id}");
+    let new = OwnerItem {
+        base: &base,
+        title: &title,
+        view: true,
+        parent: Parent::Remark(&id),
+        remarks: &remarks,
+    };
+    let done = core.batch(|core| {
+        core.record(event)?;
+        record_owner_item(core, plan, project, new, Role::Program)
+    });
+    done.map_err(|e| match e {
+        OwnerItemError::Core(e) => Refusal::Unavailable(e.to_string()),
+        other => refused(format!("{other:?}")),
+    })?;
+    let seq = core.events_after(0).last().map(|r| r.event().seq);
+    Ok(Done { seq })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kapel_plan::parse_plan;
+    use kapel_reqs::remark::{Refusal as Kept, check_reject_without_parent};
+    use kapel_wire::centerplan::with_cuts;
+
+    type R = Result<(), Box<dyn std::error::Error>>;
+
+    /// A temp folder that is removed on drop.
+    struct TestDir(std::path::PathBuf);
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
+    #[test]
+    fn a_remark_becomes_a_kept_plan_item_and_refusals_record_nothing() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-remark-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
+        let data = json!({"card": card, "package": {"version": 1, "elements": [], "docs": []}});
+        let registration = json!({"seq": 0, "kind": "project_registered", "project": "p",
+            "who": {"role": "program"}, "data": data});
+        core.record(serde_json::from_value(registration)?)?;
+        let plan = parse_plan("wave=2\n").map_err(|e| format!("{e:?}"))?;
+        let before = core.events_after(0).len();
+        for (project, text) in [("p", " \n "), ("q", "broke")] {
+            let answer = remark(&mut core, &plan, project, text);
+            assert!(matches!(answer, Err(Refusal::Refused(_))), "{answer:?}");
+        }
+        assert_eq!(core.events_after(0).len(), before);
+        let long = "x".repeat(90);
+        for text in ["broke\nin detail", long.as_str()] {
+            remark(&mut core, &plan, "p", text).map_err(|e| format!("{e:?}"))?;
+        }
+        let added: Vec<_> = core.events_after(0)[before..].iter().map(|r| r.event()).collect();
+        let kinds: Vec<_> = added.iter().map(|e| (e.kind.as_str(), e.who.role)).collect();
+        let pair = [("owner_remark", Role::Owner), ("plan_change", Role::Program)];
+        assert_eq!(kinds, [pair, pair].concat());
+        let first = json!({"id": "1", "text": "broke\nin detail", "version": null});
+        assert_eq!(added[0].data, Some(first));
+        let items = with_cuts(&plan, core.events_after(0), "p").items;
+        let seen: Vec<_> = items
+            .iter()
+            .map(|i| (i.id.as_str(), i.title.as_str(), i.parent.concat(), i.wave, i.view))
+            .collect();
+        let want = [
+            ("remark-1", "broke", "remark:1".to_string(), 2, true),
+            ("remark-2", &long[..80], "remark:2".to_string(), 2, true),
+        ];
+        assert_eq!(seen, want);
+        for item in &items {
+            assert_eq!(check_reject_without_parent(item), Err(Kept::RemarkItem));
+        }
+        Ok(())
+    }
+}
