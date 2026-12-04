@@ -26186,3 +26186,35 @@ files = ["crates/kapel/src/mutantrun.rs", "crates/kapel/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel mutant"
 what = """Requirements R-056, R-055. New module mutantrun.rs from the draft, on top of mutantlist and mutantstore: run_mutants makes a clone of the commit (removed again), selects, abandons unjudged marks of the tip (a stopped run), plans with the store keyed by the tip, runs only the planned mutants with the variables KAPEL_MUTANT_PATH, KAPEL_MUTANT_LINE and KAPEL_MUTANT_CHANGE and saves each judgment; answer MutantRun (created count, survivors by path and line) and gate_exit (survivor = red, a command that does not run = no result). Tests: a second start on the same tip creates no mutant and keeps the answer; a command that does not run gives no result and keeps the earlier judgments."""
+
+# ---------- units added by a sub-center for item P-056: SC-95b: tests asked for by review notes
+
+[[unit]]
+id = "U-2346"
+item = "P-056"
+title = "kapel: an owner start is refused when the project files cannot be loaded: test"
+deps = []
+files = ["crates/kapel/src/pageslive.rs"]
+size = 70
+check = "cargo test -p kapel --lib pageslive"
+what = """R-004, R-077, from a review note: no test shows that an owner session is refused when the files of its project cannot be loaded, so that it never starts without the push guard. Add one test in the tests of pageslive.rs: a served project whose project files are broken (and with no copy in the journal that would replace them) refuses start_session for the local device and gives no job for an ssh device of it; the journal gets no session_created. Product code changes only if the test shows a start; then refuse it."""
+
+[[unit]]
+id = "U-2347"
+item = "P-056"
+title = "kapel: a case or keep-alive sent to a sub-center is journalled: test"
+deps = []
+files = ["crates/kapel/src/subdesk.rs"]
+size = 30
+check = "cargo test -p kapel --lib subdesk"
+what = """R-101, from a review note: no test checks the event subcenter_sent that subdesk.rs records after a send. Add to the unix tests of subdesk.rs one check, preferably inside the existing test with the answering stand-in claude (a stuck unit reworked by its sub-center): the journal holds a subcenter_sent event whose who.session is that sub-center and whose data names it, recorded before the center_decision."""
+
+[[unit]]
+id = "U-2348"
+item = "P-056"
+title = "pages: connection records without a record or a connected harness: test"
+deps = []
+files = ["crates/kapel-pages/src/connect.rs"]
+size = 70
+check = "cargo test -p kapel-pages"
+what = """R-140, from a review note: add one test in connect.rs (or the test of the connection records in backend.rs): a project whose listing names a connection with no added record shows a row with that name, empty harness, login and device and connected false; an added connection whose harness environment is disconnected shows its harness, login and device with connected false."""
