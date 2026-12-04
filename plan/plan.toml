@@ -22513,7 +22513,7 @@ what = """R-144, R-106. New module declaredlog in kapel-wire: records an accepte
 id = "U-2008"
 item = "P-060"
 title = "wire: the value of a declared setting for a project"
-deps = ["U-2007"]
+deps = ["U-2162"]
 files = ["crates/kapel-wire/src/declaredvalue.rs", "crates/kapel-wire/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -24212,3 +24212,25 @@ files = ["crates/kapel/src/pageslive.rs"]
 size = 80
 check = "cargo test -p kapel"
 what = """R-004. In pageslive.rs answer session_job and continuation_job of the Live trait for an ssh device with the preparation of ownersessionssh.rs in the job; its end only records and launches. A local device keeps the direct hooks. Test the job through the hooks."""
+
+# ---------- cut of U-2007 by the center: over the size limit (about 175 added lines, limit 150). U-2007 dropped; its draft is on unit/U-2007.
+
+[[unit]]
+id = "U-2161"
+item = "P-060"
+title = "wire: journal an override of a declared setting"
+deps = ["U-2006"]
+files = ["crates/kapel-wire/src/declaredlog.rs", "crates/kapel-wire/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-144, R-106. New module declaredlog in kapel-wire: checks a requested project override (kapel_env declaredchange) and records an accepted one as an event declared_setting_changed of the project with level project, name, was, became, who, why and the reference of the owner's word when the owner asked (the journal sets the time); a refused change records nothing. Tests with a journal that read the recorded event data. No folding yet. Take only this part of the draft."""
+
+[[unit]]
+id = "U-2162"
+item = "P-060"
+title = "wire: fold the overrides of declared settings from the journal"
+deps = ["U-2161"]
+files = ["crates/kapel-wire/src/declaredlog.rs"]
+size = 85
+check = "cargo test -p kapel-wire"
+what = """R-144, R-106. In kapel-wire declaredlog: fold the events declared_setting_changed of one project in journal order into the values in force by name and the history with the journal times; a record whose 'was' differs from the 'became' of the previous record of that name is a violation naming the event; unreadable data is an error. Tests, with a journal opened again. Take only this part of the draft."""
