@@ -1,16 +1,18 @@
 //! The owner session on an ssh device: its folder check and its remote command (R-004, R-005).
 //!
-//! The folder check and the upload of a windows launcher run in place and wait for the device.
+//! The folder check and the upload of a windows launcher wait for the device: they are done while the launch
+//! is built, which needs no core.
 
 use crate::claudeargs::claude_flags;
-use crate::host::Host;
-use crate::ownersession::{continuation, launch};
-use crate::pagescreation::CreationParts;
+use crate::host::{Host, Launching};
+use crate::ownersession::{continuation, prepare};
+use crate::pagescreation::{CreationParts, launch_recorded};
 use crate::pagessshfolders;
 use crate::remotelaunch::{linux_launch, login_launcher_text, windows_launch};
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_device::{Os, SshDevice};
+use kapel_journal::Recorded;
 use kapel_sessions::{NewSession, SessionRecord};
 
 /// An ssh device of the local config and its system.
@@ -68,8 +70,21 @@ pub fn launch_owner_ssh(
     message: &str,
     far: &Far,
 ) -> Result<SessionRecord, Refusal> {
+    let launching = owner_launching_ssh(parts, core.events_after(0), project, parameters, message, far)?;
+    launch_recorded(parts, core, project, launching).map_err(Refusal::Refused)
+}
+
+/// Builds, without launching it, the session `launch_owner_ssh` launches.
+pub fn owner_launching_ssh(
+    parts: &CreationParts,
+    events: &[Recorded],
+    project: &str,
+    parameters: NewSession,
+    message: &str,
+    far: &Far,
+) -> Result<Launching, Refusal> {
     far.folder(&parameters.folder)?;
-    launch(parts, core, project, parameters, message, None, Some(far)).map_err(Refusal::Refused)
+    prepare(parts, events, project, parameters, message, None, Some(far)).map_err(Refusal::Refused)
 }
 
 /// Continues the `closed` session of `project` with `message` on its ssh device `far` (R-004): a new session
@@ -82,10 +97,22 @@ pub fn continue_owner_ssh(
     message: &str,
     far: &Far,
 ) -> Result<SessionRecord, Refusal> {
-    let (parameters, resumed) = continuation(core.events_after(0), closed).map_err(Refusal::Refused)?;
+    let launching = continuation_launching_ssh(parts, core.events_after(0), project, closed, message, far)?;
+    launch_recorded(parts, core, project, launching).map_err(Refusal::Refused)
+}
+
+/// Builds, without launching it, the session `continue_owner_ssh` launches.
+pub fn continuation_launching_ssh(
+    parts: &CreationParts,
+    events: &[Recorded],
+    project: &str,
+    closed: SessionRecord,
+    message: &str,
+    far: &Far,
+) -> Result<Launching, Refusal> {
+    let (parameters, resumed) = continuation(events, closed).map_err(Refusal::Refused)?;
     far.folder(&parameters.folder)?;
-    let resumed = Some(resumed);
-    launch(parts, core, project, parameters, message, resumed, Some(far)).map_err(Refusal::Refused)
+    prepare(parts, events, project, parameters, message, Some(resumed), Some(far)).map_err(Refusal::Refused)
 }
 
 #[cfg(all(test, unix))]
@@ -229,6 +256,60 @@ esac"#;
         ] {
             assert!(launcher.contains(part), "{part}: {launcher}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn an_owner_session_on_an_ssh_device_is_prepared_without_the_core() -> Result<(), Box<dyn std::error::Error>> {
+        let script = r#"for last; do :; done
+case "$last" in *stand-claude*) cat > /dev/null ;; *) exec sh -c "$last" ;; esac"#;
+        let fixture = Fixture::new("owner-prepare", script);
+        let far = Far {
+            device: fixture.remote().device,
+            os: Os::Linux,
+        };
+        let mut core = Core::open(&fixture.0.join("journal.jsonl"))?;
+        let who: Who = serde_json::from_value(json!({"role": "owner"}))?;
+        let registered = register_event(core.events_after(0), "demo", ProjectKind::New, who)?;
+        core.record(registered.ok_or("already registered")?.1)?;
+        let parts = CreationParts {
+            host: Arc::new(Host::new()?),
+            claude: "stand-claude".into(),
+            model: "model-c".into(),
+            effort: Effort::Low,
+            pin: None,
+        };
+        let folder = fixture.0.display().to_string();
+        // The snapshot is all the preparation sees of the journal.
+        let events = core.events_after(0).to_vec();
+        let missing = parameters(&format!("{folder}/none"));
+        let refused = owner_launching_ssh(&parts, &events, "demo", missing, "look", &far);
+        assert_eq!(
+            refused.err(),
+            Some(Refusal::Refused("the folder does not exist".into()))
+        );
+        assert_eq!(core.events_after(0), events);
+        let launching = owner_launching_ssh(&parts, &events, "demo", parameters(&folder), "look", &far);
+        let launching = launching.map_err(|why| format!("{why:?}"))?;
+        assert_eq!(core.events_after(0), events);
+        let record = launch_recorded(&parts, &mut core, "demo", launching)?;
+        let mut recorded = core.events_after(0).iter().map(|r| r.event());
+        let created = recorded.find(|e| e.kind == "session_created");
+        let data = created.and_then(|e| e.data.as_ref()).ok_or("no session record")?;
+        assert_eq!(data, &serde_json::to_value(&record)?);
+
+        let mut init = created_event(&record, "demo");
+        init.kind = "session_init".into();
+        init.data = json!({"harness_session": "h-1"});
+        let seq = core.next_seq()?;
+        core.record(init.into_event(seq))?;
+        let events = core.events_after(0).to_vec();
+        let launching = continuation_launching_ssh(&parts, &events, "demo", record.clone(), "go on", &far);
+        let launching = launching.map_err(|why| format!("{why:?}"))?;
+        assert_eq!(core.events_after(0), events);
+        let next = launch_recorded(&parts, &mut core, "demo", launching)?;
+        assert_eq!(next, SessionRecord::resume(&record, next.number.clone()));
+        assert!(core.events_after(0).len() > events.len());
         Ok(())
     }
 
