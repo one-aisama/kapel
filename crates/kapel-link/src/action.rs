@@ -125,6 +125,14 @@ pub enum Action {
         value: u64,
         why: String,
     },
+    /// The owner's change of a setting the system of a project declares (R-144, R-088); `value` of a word list
+    /// separates the words by spaces.
+    SetDeclared {
+        project: String,
+        name: String,
+        value: String,
+        why: String,
+    },
     AnswerStep {
         project: String,
         step: String,
@@ -268,6 +276,12 @@ mod tests {
                 project: s(),
                 name: s(),
                 value: 3,
+                why: s(),
+            },
+            Action::SetDeclared {
+                project: s(),
+                name: s(),
+                value: s(),
                 why: s(),
             },
             Action::AnswerStep {
