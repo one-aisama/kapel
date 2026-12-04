@@ -162,6 +162,12 @@ impl LocalFeed {
         self
     }
 
+    /// For a feed that replaces one of the same run: sessions are alive, so there is no restart recovery (R-010).
+    pub fn without_recovery(mut self) -> Self {
+        self.resume.skip_recovery();
+        self
+    }
+
     /// Where an owner action writes what this run must stop.
     pub fn stops(&self) -> OwnerStops {
         self.stops.clone()

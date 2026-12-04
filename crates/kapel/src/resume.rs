@@ -23,6 +23,11 @@ pub struct Resume {
 }
 
 impl Resume {
+    /// Takes the recovery as done.
+    pub fn skip_recovery(&mut self) {
+        self.recovered = true;
+    }
+
     pub fn reading(&mut self, reading: Option<&UsageReading>) {
         self.percent = reading.map(|r| r.percent);
     }
