@@ -170,13 +170,51 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn signals_returns_while_a_remote_hand_in_is_read_and_gives_it_afterwards() -> Result<(), Box<dyn std::error::Error>>
-    {
+    /// A feed whose session 7 has ended its turn while the read of its hand-in is held back by the stand-in.
+    struct Held {
+        fixture: Fixture,
+        feed: LocalFeed,
+        core: Core,
+        host: Arc<Host>,
+        /// The head of the unit folder: a new commit only when one was asked for.
+        tip: String,
+    }
+
+    impl Held {
+        /// Lets the read go on and polls the feed until `done`; gives the signals.
+        fn release(&mut self, done: impl Fn(&Core, &[Signal]) -> bool) -> Result<Vec<Signal>, std::io::Error> {
+            std::fs::write(self.fixture.0.join("ssh.go"), "")?;
+            let deadline = Instant::now() + LIMIT;
+            let mut given = Vec::new();
+            while !done(&self.core, &given) && Instant::now() < deadline {
+                given.extend(self.feed.signals(&mut self.core));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(given)
+        }
+
+        /// Closes session 7 and polls the feed until the pending read has noted it.
+        fn close(&mut self) {
+            self.host.close("7");
+            let deadline = Instant::now() + LIMIT;
+            while self.feed.handins.turns.iter().all(|turn| turn.closed.is_none()) && Instant::now() < deadline {
+                assert!(self.feed.signals(&mut self.core).is_empty());
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(self.feed.handins.turns.iter().any(|turn| turn.closed.is_some()));
+            assert!(!seen(&self.core, "session_dropped"));
+        }
+    }
+
+    fn seen(core: &Core, kind: &str) -> bool {
+        core.events_after(0).iter().any(|r| r.event().kind == kind)
+    }
+
+    fn held(name: &str, committed: bool) -> Result<Held, Box<dyn std::error::Error>> {
         // The stand-in answers only after it is released, or after a minute.
         let blocked =
             format!(r#"n=0; while [ ! -e "$0.go" ] && [ $n -lt 1200 ]; do sleep 0.05; n=$((n+1)); done; {LOCAL_SH}"#);
-        let fixture = Fixture::new("handin-end", &blocked);
+        let fixture = Fixture::new(name, &blocked);
         let (repo, base) = (fixture.0.join("repo"), fixture.commit());
         let (units, go) = (fixture.0.join("units"), fixture.0.join("ssh.go"));
         std::fs::create_dir(&units)?;
@@ -195,7 +233,9 @@ mod tests {
             "work",
         ];
         let identity = ["-c", "user.name=t", "-c", "user.email=t@localhost"];
-        core_git(folder.as_ref(), &[&identity[..], &commit[..]].concat())?;
+        if committed {
+            core_git(folder.as_ref(), &[&identity[..], &commit[..]].concat())?;
+        }
         let tip = String::from_utf8(core_git(folder.as_ref(), &["rev-parse", "HEAD"])?)?;
         std::fs::remove_file(&go)?;
         let project = r#"
@@ -222,22 +262,56 @@ mod tests {
         .with_remote(remote);
         let mut core = Core::open(&fixture.0.join("journal.jsonl"))?;
         host.launch(launching("sh")?)?;
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let ended = |core: &Core| core.events_after(0).iter().any(|r| r.event().kind == "session_result");
-        while !ended(&core) && Instant::now() < deadline {
+        let deadline = Instant::now() + LIMIT;
+        while !seen(&core, "session_result") && Instant::now() < deadline {
             assert!(feed.signals(&mut core).is_empty());
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(ended(&core));
+        assert!(seen(&core, "session_result"));
         assert!(feed.signals(&mut core).is_empty());
-        std::fs::write(&go, "")?;
-        let mut given = Vec::new();
-        while given.is_empty() && Instant::now() < deadline {
-            given = feed.signals(&mut core);
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let (session, unit, commit) = ("7".to_owned(), "U-001".to_owned(), tip.trim().to_owned());
-        assert_eq!(given.first(), Some(&Signal::HandedIn { session, unit, commit }));
+        let tip = tip.trim().to_owned();
+        Ok(Held {
+            fixture,
+            feed,
+            core,
+            host,
+            tip,
+        })
+    }
+
+    fn handed_in(commit: String) -> Signal {
+        let (session, unit) = ("7".to_owned(), "U-001".to_owned());
+        Signal::HandedIn { session, unit, commit }
+    }
+
+    #[test]
+    fn signals_returns_while_a_remote_hand_in_is_read_and_gives_it_afterwards() -> R {
+        let mut held = held("handin-end", true)?;
+        let given = held.release(|_, given| !given.is_empty())?;
+        assert_eq!(given.first(), Some(&handed_in(held.tip.clone())));
+        Ok(())
+    }
+
+    #[test]
+    fn a_session_closed_during_the_read_still_hands_in_its_commit() -> R {
+        let mut held = held("handin-closed", true)?;
+        held.close();
+        let given = held.release(|_, given| !given.is_empty())?;
+        assert_eq!(given.first(), Some(&handed_in(held.tip.clone())));
+        assert!(!seen(&held.core, "session_dropped"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_session_closed_during_a_read_without_a_commit_ends_as_a_broken_connection() -> R {
+        let mut held = held("handin-cut", false)?;
+        record_run_queued(&mut held.core, "demo", RunId(1), "U-001")?;
+        record_run_started(&mut held.core, "demo", RunId(1), "U-001", "device-a")?;
+        held.close();
+        let given = held.release(|core, _| seen(core, "session_dropped"))?;
+        assert!(given.is_empty(), "{given:?}");
+        assert!(seen(&held.core, "session_dropped") && seen(&held.core, kind::RUN_RETURNED));
+        assert!(!seen(&held.core, "executor_nudged"));
         Ok(())
     }
 }

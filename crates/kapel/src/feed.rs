@@ -73,7 +73,7 @@ pub struct LocalFeed {
     pub(crate) held: HashSet<String>,
     resume: Resume,
     /// The ended turns whose hand-in is being read from a remote device (R-010).
-    handins: HandInEnds,
+    pub(crate) handins: HandInEnds,
     full: FullRunner,
     rollbacks: Rollbacks,
     center: Option<CenterDesk>,
@@ -171,7 +171,14 @@ impl LocalFeed {
             };
             // The text of a turn that ended in an error is not read as unclear.
             let said = if *is_error { "" } else { text };
-            match executor_turn(read, self.nudged.contains(number), said) {
+            let end = executor_turn(read, self.nudged.contains(number), said);
+            // A session that closed during the read counts only with a commit or a question.
+            if let Some(why) = &turn.closed
+                && !matches!(end, TurnEnd::HandIn(_) | TurnEnd::Unclear(_))
+            {
+                return self.dropped(core, tag, why.clone(), signals);
+            }
+            match end {
                 TurnEnd::HandIn(commit) => {
                     crate::reportcheck::check(core, &parts.project.name, unit, &commit, text);
                     let base = base.unwrap_or_default();
@@ -211,7 +218,13 @@ impl LocalFeed {
     fn remote_ends(&mut self, core: &mut Core, signals: &mut Vec<Signal>) {
         for (turn, read) in self.handins.finished() {
             let number = &turn.tag.record.number;
-            if !self.finished.contains(number) && !self.stopped.contains(number) {
+            if self.finished.contains(number) || self.stopped.contains(number) {
+                continue;
+            }
+            if turn.lost(core.events_after(0)) {
+                self.parts.host.close(number);
+                self.finished.insert(number.clone());
+            } else {
                 self.turn_ended(core, &turn, Some(read), signals);
             }
         }
@@ -383,7 +396,10 @@ impl Feed for LocalFeed {
                     self.finished.insert(tag.record.number);
                 }
                 Seen::Closed(why) if !self.finished.contains(&tag.record.number) => {
-                    self.dropped(core, &tag, why, &mut signals);
+                    // While its hand-in is read, the end of the session waits for the read.
+                    if !self.handins.closed(&tag.record.number, &why) {
+                        self.dropped(core, &tag, why, &mut signals);
+                    }
                 }
                 Seen::Closed(_) => {}
             }
