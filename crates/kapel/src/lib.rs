@@ -60,6 +60,7 @@ pub mod lostline;
 pub mod mergejob;
 mod mergestack;
 pub mod mutantlist;
+pub mod mutantstore;
 mod newcomer;
 pub mod offturn;
 pub mod othersystems;
