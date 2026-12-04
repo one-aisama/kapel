@@ -27,6 +27,8 @@ pub enum CaseKind {
     Uncomposed,
     /// A tool that was asked for under no rule: the center proposes one (R-006).
     NoRule,
+    /// A unit that a changed view of the owner affects: the center decides on it (R-046).
+    Redirected,
 }
 
 impl CaseKind {
@@ -41,6 +43,7 @@ impl CaseKind {
             Self::Unclear => "unclear",
             Self::Uncomposed => "uncomposed",
             Self::NoRule => "no_rule",
+            Self::Redirected => "redirected",
         }
     }
 }
@@ -149,6 +152,12 @@ fn case_of(events: &[Recorded], project: &str, unit: &str, status: UnitStatus) -
         let value = e.data.as_ref().and_then(|d| d.get(key));
         value.and_then(Value::as_str) == Some(want)
     };
+    let closed = matches!(status, UnitStatus::Done | UnitStatus::Merged | UnitStatus::Dropped);
+    let redirected = last_seq(events, |e| ours(e, "view_redirected")).filter(|_| !closed);
+    let undecided = |seq: &u64| last_seq(events, |e| e.seq > *seq && ours(e, "center_decision")).is_none();
+    if let Some(seq) = redirected.filter(undecided) {
+        return case(CaseKind::Redirected, seq);
+    }
     // An asked question comes first: the unit waits for the answer, then for the center to read it.
     let asked = last_seq(events, |e| ours(e, "center_decision") && says(e, "outcome", "ask"));
     if let Some(asked) = asked {
@@ -156,7 +165,6 @@ fn case_of(events: &[Recorded], project: &str, unit: &str, status: UnitStatus) -
             e.seq > asked && e.kind == "inbox_item_answered" && says(e, "unit_to_release", unit)
         })?;
         let read = last_seq(events, |e| e.seq > answer && ours(e, "center_decision")).is_some();
-        let closed = matches!(status, UnitStatus::Done | UnitStatus::Merged | UnitStatus::Dropped);
         if !read && !closed {
             return case(CaseKind::Answered, answer);
         }

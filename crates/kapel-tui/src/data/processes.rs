@@ -41,6 +41,8 @@ pub struct Job {
     /// Id of the session that started the job.
     pub session: Option<String>,
     pub merge: bool,
+    /// Why a waiting job waits; absent when no reason is known.
+    pub waits: Option<String>,
 }
 
 /// A machine that runs jobs; a figure its source does not carry is `None`.

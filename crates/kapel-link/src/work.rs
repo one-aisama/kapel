@@ -25,6 +25,9 @@ pub struct Work {
 #[serde(deny_unknown_fields)]
 pub struct Part {
     pub name: String,
+    /// The item of this part carries the owner's view (R-045).
+    #[serde(default)]
+    pub view: bool,
     pub state: PartState,
     pub works: Vec<Work>,
     pub parts: Vec<Part>,
@@ -82,6 +85,9 @@ pub struct Job {
     pub state: JobState,
     pub device: Option<String>,
     pub since_ms: u64,
+    /// Why a waiting run waits; absent when no reason is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits: Option<String>,
 }
 
 /// An entry of the journal of finished jobs.
@@ -134,6 +140,7 @@ mod tests {
     fn a_nested_structure_and_jobs_round_trip_through_one_json_line() -> Result<(), serde_json::Error> {
         let sub_part = Part {
             name: "sub".to_string(),
+            view: true,
             state: PartState::InProgress,
             works: vec![Work {
                 id: "w".to_string(),
@@ -145,6 +152,7 @@ mod tests {
         let structure = Structure {
             parts: vec![Part {
                 name: "top".to_string(),
+                view: false,
                 state: PartState::Waiting,
                 works: Vec::new(),
                 parts: vec![sub_part],
@@ -167,6 +175,7 @@ mod tests {
                 state: JobState::Running,
                 device: None,
                 since_ms: 5,
+                waits: None,
             }],
             journal: vec![FinishedJob {
                 project: "p".to_string(),
@@ -180,6 +189,13 @@ mod tests {
         let line = serde_json::to_string(&jobs)?;
         assert!(!line.contains('\n'), "{line}");
         assert_eq!(serde_json::from_str::<Jobs>(&line)?, jobs);
+        Ok(())
+    }
+
+    #[test]
+    fn an_old_part_without_the_view_mark_still_decodes() -> Result<(), serde_json::Error> {
+        let line = r#"{"name":"n","state":"idle","works":[],"parts":[]}"#;
+        assert!(!serde_json::from_str::<Part>(line)?.view);
         Ok(())
     }
 

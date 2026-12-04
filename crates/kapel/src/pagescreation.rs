@@ -12,10 +12,12 @@ use kapel_link::NewProject;
 use kapel_model::Role;
 use kapel_project::folders::ensure_folder;
 use kapel_project::registry::registry;
+use kapel_sessions::rolemodel::ModelRole;
 use kapel_sessions::start::Started;
 use kapel_sessions::start_center;
 use kapel_sessions::workerinput::WorkerInput;
 use kapel_sessions::{Effort, NewSession, Permissions, SessionRecord, StartItem, SystemRef, WorkerRequest};
+use kapel_wire::rolemodel::system_role_models;
 use kapel_wire::session::record_created;
 use std::path::Path;
 use std::sync::Arc;
@@ -45,12 +47,14 @@ pub(crate) fn center_start(parts: &CreationParts, events: &[Recorded], new: &New
     let seq = created.ok_or("the project is not created in the journal")?.seq;
     let registration = registry(events).into_iter().find(|reg| reg.card.name == new.name);
     let registration = registration.ok_or("the project is not registered")?;
+    let models = system_role_models(events, &new.system);
+    let model = models.get(ModelRole::Center).unwrap_or(&parts.model).to_string();
     let request = WorkerRequest {
         session: NewSession {
             device: new.device.clone(),
             folder: new.folder.clone(),
             role: Role::Center,
-            model: parts.model.clone(),
+            model,
             effort: parts.effort,
             permissions: Permissions::Default,
             started_by: None,
@@ -136,9 +140,14 @@ mod tests {
     use super::*;
     use crate::serve::tests::sample;
     use crate::wire_register::register_event;
+    use kapel_env::change::Actor;
+    use kapel_env::package::{Package, Version};
     use kapel_journal::Who;
     use kapel_link::DeviceFolder;
     use kapel_project::card::ProjectKind;
+    use kapel_system::{record::Author, system::System};
+    use kapel_wire::rolemodel::set_system_role_model;
+    use kapel_wire::systemword::{Asked, create_system};
     use serde_json::json;
     use std::time::{Duration, Instant};
 
@@ -257,6 +266,65 @@ cat > /dev/null
         assert_eq!(record.system.package_version, version);
         for part in ["demo", &new.folder, "web", "conn-b", "far (/work/far)"] {
             assert!(started.prompt.contains(part), "{part}: {}", started.prompt);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_creation_start_asks_for_the_center_model_of_the_chosen_system() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, folder) = sample("creationmodel")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let who: Who = serde_json::from_value(json!({"role": "owner"}))?;
+        let registered = register_event(core.events_after(0), "demo", ProjectKind::New, who)?;
+        core.record(registered.ok_or("already registered")?.1)?;
+        let created = json!({"seq": 0, "kind": "project_created", "project": "demo", "who": {"role": "owner"}});
+        core.record(serde_json::from_value(created)?)?;
+        let who: Who = serde_json::from_value(json!({"role": "center", "session": "s7"}))?;
+        let author = Author::new(who).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "kapel",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        for name in ["web", "cli"] {
+            let system = System {
+                name: name.into(),
+                logic: "build in steps".into(),
+                steps: vec![],
+                rules: vec![],
+                utilities: vec![],
+                hooks: vec![],
+                watchers: vec![],
+                counters: vec![],
+                plan_template: "template".into(),
+                package: Package {
+                    version: Version(1),
+                    elements: vec![],
+                    docs: vec![],
+                },
+            };
+            create_system(&mut core, asked, system).map_err(|e| format!("{e:?}"))?;
+        }
+        let parts = CreationParts {
+            host: Arc::new(Host::new()?),
+            claude: "claude".into(),
+            model: "model-c".into(),
+            effort: Effort::Low,
+            pin: None,
+        };
+        let new = NewProject {
+            name: "demo".into(),
+            connection: "conn-a".into(),
+            device: "local".into(),
+            folder: folder.to_string_lossy().into_owned(),
+            extra_connections: Vec::new(),
+            extra_devices: Vec::new(),
+            system: "web".into(),
+        };
+        for (system, model, asked_for) in [("cli", "model-o", "model-c"), ("web", "model-w", "model-w")] {
+            set_system_role_model(&mut core, system, ModelRole::Center, model, "owner", "why", 1)?;
+            let record = creation_start(&parts, core.events_after(0), &new)?.record;
+            assert_eq!((record.model.as_str(), record.effort), (asked_for, Effort::Low));
         }
         Ok(())
     }

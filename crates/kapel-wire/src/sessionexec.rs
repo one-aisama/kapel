@@ -65,6 +65,7 @@ pub struct SessionExecutor<H: Harness> {
     rules: CodeRules,
     line_cap: Option<RunCap>,
     admitted: Option<(String, Started)>,
+    sole_device: Option<String>,
 }
 
 impl<H: Harness> SessionExecutor<H> {
@@ -76,7 +77,15 @@ impl<H: Harness> SessionExecutor<H> {
             rules,
             line_cap,
             admitted: None,
+            sole_device: None,
         }
+    }
+
+    /// Every run of this executor goes to the device `name`, so it waits for room there (R-064, R-067).
+    #[must_use]
+    pub fn with_sole_device(mut self, name: impl Into<String>) -> Self {
+        self.sole_device = Some(name.into());
+        self
     }
 
     /// What the harness asks for; a blank session number is refused without an event.
@@ -203,8 +212,8 @@ impl<H: Harness> SessionExecutor<H> {
         existing: &[Scope],
         events: &[Recorded],
     ) -> Result<(SessionRecord, Scope), Rejected> {
-        let system = current_system(&self.project, events);
-        self.tell(ModelRole::SubCenter, system, events);
+        let system = current_system(&self.project, events).unwrap_or_else(|| self.project.clone());
+        self.tell(ModelRole::SubCenter, Some(system), events);
         let mut request = self.requested(Role::Center, "")?;
         request.session.started_by = Some(center_number(events, &self.project));
         self.hand_gift(&request, None, events)?;
@@ -260,6 +269,10 @@ impl<H: Harness> Executor for SessionExecutor<H> {
     fn must_wait(&mut self, unit: &str) -> bool {
         let needs = self.needs(unit);
         needs.is_ok_and(|(_, needs)| self.harness.must_wait(unit, &needs))
+    }
+
+    fn sole_device(&self) -> Option<String> {
+        self.sole_device.clone()
     }
 
     fn admit(&mut self, unit: &str, events: &[Recorded]) -> Result<Option<String>, Rejected> {
@@ -1093,21 +1106,20 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             let (record, _) = outcome.map_err(|refused| refused.reason)?;
             Ok((record.system.name, record.model))
         };
-        assert_eq!(asked(&[])?, ("sys".into(), "m1".into()));
+        // No switch, no set model: the system is the project name, the model is the request's own.
+        assert_eq!(asked(&[])?, ("p".into(), "m1".into()));
+        let model_set = |system: &str, model: &str| {
+            let data = json!({"system": system, "role": "sub_center", "became": model, "who": "owner", "why": "w", "at_ms": 1});
+            crate::base::draft_in("kapel", "role_model_changed", Role::Program, None, data)
+        };
+        core.record(model_set("p", "s-p"))?;
+        assert_eq!(asked(core.events_after(0))?, ("p".into(), "s-p".into()));
         core.record(registration_event(&card, owner.clone())?)?;
         let data = json!({"system": "new"});
         let mut switched = crate::base::draft_in("kapel", "project_system_switched", Role::Owner, None, data);
         switched.project = "p".into();
         core.record(switched)?;
-        let data =
-            json!({"system": "new", "role": "sub_center", "became": "s-new", "who": "owner", "why": "w", "at_ms": 1});
-        core.record(crate::base::draft_in(
-            "kapel",
-            "role_model_changed",
-            Role::Program,
-            None,
-            data,
-        ))?;
+        core.record(model_set("new", "s-new"))?;
         assert_eq!(asked(core.events_after(0))?, ("new".into(), "s-new".into()));
         Ok(())
     }

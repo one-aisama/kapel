@@ -9,6 +9,24 @@ use kapel_journal::Recorded;
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::MoveProof;
 use serde_json::json;
+use std::collections::BTreeSet;
+
+/// The name session events carry for the device Kapel itself runs on.
+pub(crate) const LOCAL_DEVICE: &str = "local";
+
+/// Whether the journal holds marks of more than one system for the commit of `mark`: such a result
+/// comes from several devices, so no one device can be named.
+fn of_several_systems(core: &Core, project: &str, unit: &str, mark: &GateMark) -> bool {
+    let events = core.events_after(0).iter().map(Recorded::event);
+    let own = events.filter(|e| e.kind == "system_gate_result" && e.project == project);
+    let systems: BTreeSet<&str> = own
+        .filter(|e| e.unit.as_deref() == Some(unit))
+        .filter_map(|e| e.data.as_ref())
+        .filter(|data| data["mark"]["fingerprint"] == json!(mark.fingerprint()))
+        .filter_map(|data| data["system"].as_str())
+        .collect();
+    systems.len() > 1
+}
 
 /// Records the gate result of a unit; `current` tells whether the mark still lets the tip pass.
 pub fn record_gate_result(
@@ -24,7 +42,9 @@ pub fn record_gate_result(
         "fingerprint": mark.fingerprint().as_str(),
         "current": mark.lets_pass(current),
     });
-    core.record(draft_in(project, "gate_result", Role::Program, Some(unit), data))?;
+    let mut event = draft_in(project, "gate_result", Role::Program, Some(unit), data);
+    event.device = (!of_several_systems(core, project, unit, mark)).then(|| LOCAL_DEVICE.to_owned());
+    core.record(event)?;
     Ok(())
 }
 
@@ -89,9 +109,12 @@ mod tests {
     use super::*;
     use crate::session::record_created_for;
     use crate::status::{record_move_in, status_event_in};
+    use crate::systemgate::record_system_mark;
     use crate::testdir::TestDir;
+    use kapel_device::card::Os;
     use kapel_gate::review::ReviewerFacts;
     use kapel_gate::steps::{Gate, StepResult};
+    use kapel_gate::systemstore::OsResultStore;
     use kapel_journal::{Event, State};
     use kapel_model::EnvValue;
     use kapel_sessions::{Effort, Permissions, RoleVariant, SessionRecord, SystemRef};
@@ -141,6 +164,27 @@ mod tests {
         record_gate_result(&mut core, "demo", "U-1", &mark(&[0], &fp), &Fingerprint::of("abd", "1"))?;
         let data = last_data(&core, "gate_result").ok_or(CoreError::SeqExhausted)?;
         assert_eq!(data["current"], json!(false));
+        Ok(())
+    }
+
+    fn last_device(core: &Core) -> Option<String> {
+        core.events_after(0).last()?.event().device.clone()
+    }
+
+    #[test]
+    fn gate_result_names_the_local_device_unless_several_systems_gave_it() -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, mut core) = core("device")?;
+        let fp = Fingerprint::of("abc", "1");
+        let mut store = OsResultStore::default();
+        record_system_mark(&mut core, "demo", &mut store, "U-1", Os::Linux, mark(&[0], &fp))?;
+        record_gate_result(&mut core, "demo", "U-1", &mark(&[0], &fp), &fp)?;
+        assert_eq!(last_device(&core).as_deref(), Some("local"));
+        record_system_mark(&mut core, "demo", &mut store, "U-1", Os::Windows, mark(&[0], &fp))?;
+        record_gate_result(&mut core, "demo", "U-1", &mark(&[0], &fp), &fp)?;
+        assert_eq!(last_device(&core), None);
+        let next = Fingerprint::of("abd", "1");
+        record_gate_result(&mut core, "demo", "U-1", &mark(&[0], &next), &next)?;
+        assert_eq!(last_device(&core).as_deref(), Some("local"));
         Ok(())
     }
 
