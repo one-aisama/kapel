@@ -6,6 +6,7 @@ use crate::draw::modal::Marks;
 use crate::nocore::CoreAccess;
 use crate::pages::device_new::DeviceForm;
 use crate::pages::folders::Browse;
+use crate::pages::new_session::NewSessionForm;
 use crate::pages::newproject::NewProjectDraft;
 use crate::pages::{Page, Win, implementation, switch};
 use crate::source::Source;
@@ -33,6 +34,7 @@ pub struct Edit {
 #[derive(Default)]
 pub struct PageStates {
     pub new_project: NewProjectDraft,
+    pub new_session: NewSessionForm,
     pub device_form: DeviceForm,
     pub folders: Browse,
 }
