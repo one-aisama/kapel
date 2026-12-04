@@ -23377,3 +23377,15 @@ files = ["crates/kapel/src/fleetharness.rs"]
 size = 60
 check = "cargo test -p kapel"
 what = """R-083 (review note): the tests of the off-turn fleet launch cannot tell a failed package install from a failed folder preparation, and none covers an install that is refused while ssh answers (a newer package, or one that needs the owner's word). Add a test in crates/kapel/src/fleetharness.rs: with a reachable stand-in whose install is refused, the session ends before its start with the install's reason, no folder is prepared and no claude runs."""
+
+# ---------- units added by a sub-center for item P-049: SC-105: R-135 checked through the served program
+
+[[unit]]
+id = "U-2083"
+item = "P-049"
+title = "Served program test: the project's system is switched while a unit is at work"
+deps = []
+files = ["crates/kapel/tests/system_switch.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-135, R-005, test only: new file crates/kapel/tests/system_switch.rs (cfg linux), through the built serve driver and the client socket, in the style of local_run.rs and session_gift.rs. The journal is seeded before serving with two systems old and new (system_created, each with its own rule body) and with the registration of project sample switched to old by the owner (kapel::wire_register::register_event, kapel_project::projectsystem::switch_system). The plan has U-1 and U-2, U-2 depending on U-1. The stand-in claude writes the arguments it got to a file named by its folder and by whether it is the reviewer; the U-1 executor waits for a marker file before it does the work. While U-1 is at work the owner sends Action::SwitchSystem to new; then the marker is written, U-1 is gated, reviewed and merged, U-2 is given out. Check: the executor and the reviewer of U-1 got the rule of old and not of new; the U-2 executor got the rule of new; the journal has project_system_switched. If a check cannot pass, report the product defect; do not weaken it."""
