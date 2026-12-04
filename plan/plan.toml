@@ -16724,7 +16724,7 @@ what = """R-137, R-138: new src/live/other.rs: HarnessSource of Live from Query:
 id = "U-1459"
 item = "P-038"
 title = "TUI live new project"
-deps = ["U-1948", "U-1424"]
+deps = ["U-2072", "U-1424"]
 files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/newproject.rs", "docs/code-map.md"]
 size = 95
 check = "cargo test -p kapel-tui"
@@ -17504,7 +17504,7 @@ what = """R-011, R-136, R-010. New module systemturn.rs: `pub fn turn_ended(core
 id = "U-1533"
 item = "P-049"
 title = "Served program: a system is written by a session started over the client link"
-deps = ["U-1530", "U-1532"]
+deps = ["U-1530", "U-2059"]
 files = ["crates/kapel/src/pageslive.rs", "crates/kapel/tests/system_session.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -20804,7 +20804,7 @@ what = """R-077, R-133, R-053. winrunner.rs plus the dependency kapel-winsandbox
 id = "U-1847"
 item = "P-017"
 title = "kapel-runs: the owner side starts the runner as the gate user"
-deps = ["U-1846", "U-1842"]
+deps = ["U-2069", "U-1842"]
 files = ["crates/kapel-runs/src/winowner.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-runs"
@@ -21235,7 +21235,7 @@ what = """R-010, R-058, R-064. In crates/kapel/src/feed.rs, when an executor tur
 id = "U-1887"
 item = "P-047"
 title = "End to end: the core keeps serving while a remote hand-in is read"
-deps = ["U-1886"]
+deps = ["U-2075"]
 files = ["crates/kapel/tests/handin_slow.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -22133,7 +22133,7 @@ what = """R-004: the owner specifies the device. New module crates/kapel/src/own
 id = "U-1973"
 item = "P-056"
 title = "kapel: an owner session is continued on an ssh device"
-deps = ["U-1972"]
+deps = ["U-2063"]
 files = ["crates/kapel/src/ownersessionssh.rs", "crates/kapel/src/ownersession.rs"]
 size = 80
 check = "cargo test -p kapel"
@@ -22278,7 +22278,7 @@ what = """R-145. New module checkscope: the leading lines of a check's script of
 id = "U-1986"
 item = "P-059"
 title = "wire: the gate takes only the checks of the gate step"
-deps = ["U-1982", "U-1985"]
+deps = ["U-1982", "U-2061"]
 files = ["crates/kapel-wire/src/systemchecks.rs"]
 size = 60
 check = "cargo test -p kapel-wire"
@@ -22718,7 +22718,7 @@ what = """R-143. Add the element kind Norm (serde name norm): its text is a norm
 id = "U-2027"
 item = "P-061"
 title = "env: the mark of each clause of a norm"
-deps = ["U-2025", "U-1985", "U-2026"]
+deps = ["U-2025", "U-2061", "U-2026"]
 files = ["crates/kapel-env/src/normmark.rs", "crates/kapel-env/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel-env"
@@ -23041,3 +23041,351 @@ files = ["crates/kapel-tui/src/pages/sessions.rs", "locales/tui/work.ru.toml", "
 size = 55
 check = "cargo test -p kapel-tui"
 what = """R-004 (the panel of a new session is opened with the key n over the Sessions page). crates/kapel-tui/src/pages/sessions.rs: action key 'n' (outside a peek or inside it) opens pages::new_session::open for the project of the selected session, else the project of the current session, else the first project of the source; without any project say the text of the new locale key work.new_no_project. Add the hint n with the key work.new_hint to the page hints (both locale files). Test: n on the sample sessions page opens the panel with the project of the selected row."""
+
+# Item added by a sub-center for the center: SC-102: norms of the default system, later steps (items only)
+[[item]]
+id = "P-064"
+title = "Norms step 5: security: skeleton and gate checks for dependencies and secrets, reviewer questions, application security level"
+parent = ["R-145", "R-147", "R-158"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-064: SC-102: norms of the default system, later steps (items only)
+
+# ---------- units added by a sub-center for item P-017: SC-101: a Windows gate needs the prepare step
+
+[[unit]]
+id = "U-2057"
+item = "P-017"
+title = "kapel-runs: the prepare step of a gate on Windows, else no result"
+deps = ["U-1848"]
+files = ["crates/kapel-runs/src/prepare.rs", "crates/kapel-runs/src/host.rs", "crates/kapel-runs/src/winstep.rs"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133. A gate step on Windows runs without network, but the prepare step (cargo fetch outside the sandbox, as the owner, without project code) exists only for Linux: prepare.rs returns no result elsewhere, and a Windows gate that skipped it would turn missing dependencies into a false red. Make Prepare::CargoFetch work on Windows under the same rules as on Linux: current directory the root of the system drive, never the project; a cleared environment with only PATH, SystemRoot, USERPROFILE (the owner's home), CARGO_HOME, RUSTUP_HOME and LANG if present; the same refusals (linked manifest, lock or target; a refused toolchain pin), the same locked fetch and git protocol limits; one time limit for all commands, enforced by polling and, on expiry, ending the process tree with taskkill of the system folder (/T /F). On Windows the host takes the home from USERPROFILE when HOME is unset. In the Windows gate path (winstep.rs) every prepare of the sandbox runs before the steps, and one that does not succeed gives no result or red exactly as in local.rs. Linux is unchanged. Tests: on all systems the home fallback; on Windows a folder without a manifest gives exit 0 and a linked manifest or a zero limit gives no result (skip the link case if the session may not make links). Run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh test -p kapel-runs'; it must pass (exit 78 means busy: try again)."""
+
+# ---------- cut of U-1532 by the center: over the size limit: 161 lines. U-1532 dropped; its draft is on unit/U-1532.
+
+[[unit]]
+id = "U-2058"
+item = "P-049"
+title = "kapel: what the end of a system session turn records"
+deps = ["U-1806"]
+files = ["crates/kapel/src/systemturn.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """Draft: the dropped unit's code is on branch unit/U-1532 (`git show unit/U-1532:crates/kapel/src/systemturn.rs`), never compiled; reshape and take only this part. R-011, R-136, R-010. New module systemturn.rs: `pub enum Settled { Closed, Nudge(String) }` (derive Debug, PartialEq) and `pub fn settle(core: &mut Core, tag: &Tag, is_error: bool) -> Option<Settled>`; None, with nothing recorded, when kapel_wire::systemauthored::request_of finds no request for tag.record.number. Otherwise: unless is_error, read <tag.record.folder>/system.json and call apply_authored with the requested name; on success record `system_authored` {session, system} and return Closed; on a missing file, a refusal or is_error the first time record `system_session_nudged` {session, reason} and return Nudge with a text holding the reason and asking to fix system.json and end the turn, the second time record `system_session_failed` {session, reason} and return Closed. Whether it was nudged is read from the journal. Events: project KAPEL_WIDE, who program. This part has no host, no feed.rs change. Tests use only a Core on a temp journal and a Tag built as in sessiontask tests: a written system (the example of system_prompt) is saved; a missing file nudges once and then fails; a session of another number gives None."""
+
+[[unit]]
+id = "U-2059"
+item = "P-049"
+title = "kapel serve: the end of a system session turn nudges or closes the session"
+deps = ["U-2058"]
+files = ["crates/kapel/src/systemturn.rs", "crates/kapel/src/feed.rs"]
+size = 75
+check = "cargo test -p kapel"
+what = """R-011, R-136, R-010. In systemturn.rs add `pub fn turn_ended(core: &mut Core, host: &Host, tag: &Tag, is_error: bool) -> Option<Settled>`: calls settle; on Nudge host.send the text to the session; on Closed host.close it. In feed.rs add only a small hook in the Seen::Line Result branch: a session with an empty tag.unit that is not finished or stopped goes to turn_ended; when it answers Closed the session is put into self.finished (so Closed is not taken for a drop); when it answers Nudge nothing more is done; None falls through to the existing branches, so other sessions without a unit (creation sessions) stay as before. Test of turn_ended with a real Host and a stand-in claude: a missing file is sent back to the session, the second turn end closes it. Draft of the host test: branch unit/U-1532 (`git show unit/U-1532:crates/kapel/src/systemturn.rs`, and `git diff main...unit/U-1532 -- crates/kapel/src/feed.rs`); take only this part."""
+
+# Item added by a sub-center for the center: SC-102: norms of the default system, later steps (items only)
+[[item]]
+id = "P-065"
+title = "Norms step 6: requirements: topics list, word lists by language and stack, requirement to test table"
+parent = ["R-148", "R-146", "R-149", "R-156"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-065: SC-102: norms of the default system, later steps (items only)
+
+# Item added by a sub-center for the center: SC-102: norms of the default system, later steps (items only)
+[[item]]
+id = "P-066"
+title = "Norms step 7: release: kind of change, version growth, list of changes, merge trailers, files of a released version"
+parent = ["R-151", "R-152", "R-159"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-066: SC-102: norms of the default system, later steps (items only)
+
+# Item added by a sub-center for the center: SC-102: norms of the default system, later steps (items only)
+[[item]]
+id = "P-067"
+title = "Norms step 8: delivery metrics with their definitions"
+parent = ["R-153", "R-161"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-067: SC-102: norms of the default system, later steps (items only)
+
+# Item added by a sub-center for the center: SC-102: norms of the default system, later steps (items only)
+[[item]]
+id = "P-068"
+title = "Norms step 9: observability of the built program"
+parent = ["R-160"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-068: SC-102: norms of the default system, later steps (items only)
+
+# Item added by a sub-center for the center: SC-102: norms of the default system, later steps (items only)
+[[item]]
+id = "P-069"
+title = "Norms additions (4a): licences, static analysis, new dependencies, lock files, personal data, language models, interface accessibility"
+parent = ["R-157", "R-158", "R-159", "R-145"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-069: SC-102: norms of the default system, later steps (items only)
+
+# ---------- cut of U-1985 by the center: over the size limit (164 added lines, limit 150). U-1985 dropped; its draft is on unit/U-1985.
+
+[[unit]]
+id = "U-2060"
+item = "P-059"
+title = "env: the scope of a check and where it applies"
+deps = []
+files = ["crates/kapel-env/src/checkscope.rs", "crates/kapel-env/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-env"
+what = """R-145. New module checkscope in kapel-env: the types of the scope of a check: step (skeleton, gate, release; default gate), paths (each a file or a folder without a final slash; empty means all), setting (optional name of a setting that switches the check); the error of a bad scope line with its line number and problem (unknown key, unknown step, repeated key, empty value) and its text; a function that says whether a check applies to a list of touched paths (no paths: always; a folder entry matches whole path components only). Tests. No parsing yet. Draft: the dropped unit's code is on branch unit/U-1985 (`git show unit/U-1985:crates/kapel-env/src/checkscope.rs`); take only this part."""
+
+[[unit]]
+id = "U-2061"
+item = "P-059"
+title = "env: read the scope of a check from its text"
+deps = ["U-2060"]
+files = ["crates/kapel-env/src/checkscope.rs"]
+size = 95
+check = "cargo test -p kapel-env"
+what = """R-145. In kapel-env checkscope: read the scope from a check's script: the lines of the form '#kapel <key>: <value>' (shell comments, so the script runs unchanged) in the leading block of comment and blank lines give step, paths (comma separated, a final slash dropped) and setting; a line that only starts like it (another word) is a plain comment; an unknown key, an unknown step, a repeated key or an empty value is an error naming the line. Tests, with Windows line ends. Draft: the dropped unit's code is on branch unit/U-1985 (`git show unit/U-1985:crates/kapel-env/src/checkscope.rs`); take only this part."""
+
+# ---------- cut of U-1972 by the center: over the size limit. U-1972 dropped; its draft is on unit/U-1972.
+
+[[unit]]
+id = "U-2062"
+item = "P-056"
+title = "kapel: the ssh command of an owner session and its folder check"
+deps = ["U-1688"]
+files = ["crates/kapel/src/ownersessionssh.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-004: the owner specifies the device. New module crates/kapel/src/ownersessionssh.rs following pagescreationssh.rs: the struct of an ssh device with its system, the folder check on the device (pagessshfolders) and the Linux and Windows forms of the remote command of an owner session, as functions with tests (command for both systems; a missing folder is refused). The launch is the next unit."""
+
+[[unit]]
+id = "U-2063"
+item = "P-056"
+title = "kapel: an owner session is launched on an ssh device"
+deps = ["U-2062"]
+files = ["crates/kapel/src/ownersessionssh.rs", "crates/kapel/src/ownersession.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-004: in ownersessionssh.rs add launch_owner_ssh; the shared launch of ownersession.rs takes the optional far device. Test with the stand-in ssh: the command and the prompt reach the device and the record is journaled; a missing folder journals nothing."""
+
+# ---------- units added by a sub-center for item P-049: SC-105: the creation session takes the chosen system's center model
+
+[[unit]]
+id = "U-2064"
+item = "P-049"
+title = "The creation session of a new project takes the chosen system's center model"
+deps = []
+files = ["crates/kapel/src/pagescreation.rs"]
+size = 55
+check = "cargo test -p kapel"
+what = """R-142, R-013, R-106. crates/kapel/src/pagescreation.rs center_start (used for this device and for ssh devices): the session model is kapel_wire::rolemodel::system_role_models(events, &new.system).get(kapel_sessions::rolemodel::ModelRole::Center) when set, else parts.model (as centerlaunch.rs launch_center does). The effort stays parts.effort. One compact test in the module using its existing helpers: with a role_model_changed for the chosen system (set through set_system_role_model on a journal that holds that system) the creation start asks for that model; a model set for another system changes nothing."""
+
+# ---------- units added by a sub-center for item P-048: SC-104: review notes (R-051)
+
+[[unit]]
+id = "U-2065"
+item = "P-048"
+title = "Test: the versions page shows a restored version"
+deps = []
+files = ["crates/kapel-pages/src/versions.rs"]
+size = 50
+check = "cargo test -p kapel-pages"
+what = """R-051 review note, R-082: no test of the versions page of kapel-pages covers a restored version. Add one test in the style of the existing test of versions.rs: a journal where stable was rolled back so that a restored version exists; the page row of the restored version holds the version whose code it holds, the restored commit and the stable mark, and the current stable number is the restored one. Tests only."""
+
+[[unit]]
+id = "U-2066"
+item = "P-048"
+title = "Test: a failed version publish is not tried again by the same process"
+deps = []
+files = ["crates/kapel/src/fullrunner.rs"]
+size = 45
+check = "cargo test -p kapel"
+what = """R-051 review note, R-080: no test covers the repair of a missing version in fullrunner.rs when the publish fails without a journal fault (for example an unreadable earlier version_published event of the project). Add one test beside the existing repair test: after an advance the full runner remembers the commit as unpublished, a further advance publishes nothing and keeps it, and no journal fault is set. Tests only."""
+
+[[unit]]
+id = "U-2067"
+item = "P-048"
+title = "Test: a second END_WAVE line and END_WAVE where only gaps are read are refused"
+deps = []
+files = ["crates/kapel-wire/src/centergap.rs"]
+size = 30
+check = "cargo test -p kapel-wire"
+what = """R-051 review note, R-049: the unit tests of centergap.rs cover neither the refusal of a second END_WAVE line by split_lines nor the refusal of an END_WAVE line by split_gaps. Add tests for both in the style of the existing ones. Tests only."""
+
+# ---------- cut of U-1846 by the center: SC-101: 163 added lines, over the size limit; the result file must lie where the step cannot write. U-1846 dropped; its draft is on unit/U-1846.
+
+[[unit]]
+id = "U-2068"
+item = "P-017"
+title = "kapel-runs: the request and the result of a Windows gate step"
+deps = ["U-2049", "U-1839"]
+files = ["crates/kapel-runs/src/winrunner.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-053. winrunner.rs, the part for all systems: the Request of one step (serde, the JSON of a request file, unknown fields refused), run_request(path) which removes an earlier result file, runs the step and writes the exit code or 'timed out' to the result file (any failure is an error and leaves no result file), and read_result giving Option<i32>: a missing, partial or other text and a time out are no result. In this unit the function that runs the step only fails as unsupported, on every system. Draft: the dropped unit's code is on branch unit/U-1846 (git show unit/U-1846:crates/kapel-runs/src/winrunner.rs); take only this part, its all-systems tests and the module line in lib.rs; no new dependency."""
+
+[[unit]]
+id = "U-2069"
+item = "P-017"
+title = "kapel-runs: the runner starts a Windows gate step under a restricted token"
+deps = ["U-2068"]
+files = ["crates/kapel-runs/src/winrunner.rs", "crates/kapel-runs/src/wingrant.rs", "crates/kapel-runs/Cargo.toml", "docs/code-map.md", "Cargo.lock"]
+size = 90
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-053. winrunner.rs, the Windows run, with the dependency kapel-winsandbox: restricted token (restricting SIDs: run SID, logon SID, Everyone; default access list: logon SID, run SID, SYSTEM, own user), kill-on-close job, start of the step on the desktop of the request, wait with the time limit; other systems keep failing. The step must not be able to write its own result: in wingrant.rs add the folder 'result' of the run folder to the entries as modify for the gate user only, never for the run SID, say why in a comment, and adjust the entry test; the result file of a request lies there. Draft: branch unit/U-1846 (git show unit/U-1846:crates/kapel-runs/src/winrunner.rs); take only the Windows run and its Windows test (it uses the system temp folder as the working folder of the step). The Linux gate does not compile this part, so before handing in run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh test -p kapel-runs'; it must pass (exit 78 means busy: try again)."""
+
+# ---------- cut of U-1948 by the center: over the size limit (183 lines, limit 150). U-1948 dropped; its draft is on unit/U-1948.
+
+[[unit]]
+id = "U-2070"
+item = "P-038"
+title = "TUI live systems list"
+deps = ["U-1947"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/other.rs", "docs/code-map.md"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """R-136: in src/live/other.rs the SystemsSource of Live (move the empty impl out of src/live.rs): systems() from the system list query of the link only (name, archived, using projects; every other figure empty). No page query and no actions yet (they keep the trait defaults). Tests with the stand-in link of the live tests: the mapping and a failed link. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+[[unit]]
+id = "U-2071"
+item = "P-038"
+title = "TUI live system page"
+deps = ["U-2070"]
+files = ["crates/kapel-tui/src/live/other.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-136: in src/live/other.rs systems() also reads the page of each system: parts from its sections, history with the latest change first, sessions from the records and package versions; a failed page leaves these figures empty. Tests with a small stand-in Link that answers the list and one page. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+[[unit]]
+id = "U-2072"
+item = "P-038"
+title = "TUI live system actions"
+deps = ["U-2071"]
+files = ["crates/kapel-tui/src/live/other.rs"]
+size = 85
+check = "cargo test -p kapel-tui"
+what = """R-136: in src/live/other.rs copy_system, archive_system (a system used by projects is refused with their names, an unknown one is not found) and start_system_session of Live through the link actions; the session id stays empty because the link answers with the request. Tests: the actions sent, the refusals and a failed link. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+# ---------- cut of U-1886 by the center: over the size limit: 203 added lines against 150. U-1886 dropped; its draft is on unit/U-1886.
+
+[[unit]]
+id = "U-2073"
+item = "P-047"
+title = "The ended turns kept while a remote hand-in is read"
+deps = ["U-1884", "U-1885"]
+files = ["crates/kapel/src/handin_end.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-058, R-064. New module crates/kapel/src/handin_end.rs: EndedTurn (tag, text, error flag, why the session closed meanwhile, the open run of the unit when asked; lost(events) tells whether that run was returned since) and HandInEnds over handinjobs::HandInJobs: ask(core, project, turn, job) queues the read by the session's device, closed(session number, why) notes the end of a session and tells whether its read is pending, finished() gives the turns with what was read without blocking. Short unit tests with jobs that wait on a channel (every wait with a time limit): a turn comes back with its read, a close during the read is noted, a returned run reads as lost. The wiring into the feed and the stand-in ssh test of the draft are the next unit. Draft: the dropped unit's code is on branch unit/U-1886 (`git show unit/U-1886:crates/kapel/src/handin_end.rs`, `git diff $(git merge-base main unit/U-1886) unit/U-1886`); take only this part."""
+
+[[unit]]
+id = "U-2074"
+item = "P-047"
+title = "The feed asks for a remote hand-in and takes it later"
+deps = ["U-2073"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/handin_end.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-058. In crates/kapel/src/feed.rs an executor turn that ends on an ssh device (remotefeed::source gives Some) no longer reads in place: the read (remotefeed::read_unit with owned values) is asked from handin_end::HandInEnds, and a later signals call takes the finished read and goes on exactly as now; a local read stays in place; a read of a session stopped by the owner or already finished is discarded. One short test through LocalFeed with a stand-in ssh that blocks until released: signals returns meanwhile, afterwards the hand-in signal comes (keep the setup tight; the end-to-end case is a later unit). A session that closes during the read is the next unit. Draft: the dropped unit's code is on branch unit/U-1886 (`git show unit/U-1886:crates/kapel/src/handin_end.rs`, `git diff $(git merge-base main unit/U-1886) unit/U-1886`); take only this part."""
+
+[[unit]]
+id = "U-2075"
+item = "P-047"
+title = "A session that ends while its remote hand-in is read"
+deps = ["U-2074"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/handin_end.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-064, R-058. In crates/kapel/src/feed.rs a session that closes while its remote read is pending is not treated as dropped at once (HandInEnds::closed): when the read gives a commit or an unclear question it counts; otherwise the session is handled as ended before its result (a broken connection for an ssh executor). A read whose run was returned meanwhile as lost with its device (EndedTurn::lost) closes the session and gives nothing. Short tests for both ends of a closed session, every wait with a time limit. Draft: the dropped unit's code is on branch unit/U-1886 (`git show unit/U-1886:crates/kapel/src/handin_end.rs`, `git diff $(git merge-base main unit/U-1886) unit/U-1886`); take only this part."""
+
+# ---------- cut of U-1533 by the center: over the size limit: 153 lines. U-1533 dropped; its draft is on unit/U-1533.
+
+[[unit]]
+id = "U-2076"
+item = "P-049"
+title = "Served program: a new system is written by a session started over the client link"
+deps = ["U-1530", "U-2059"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/tests/system_session.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-011, R-012. HostLive implements Live::start_system_session in pageslive.rs: without creation parts or a served project Unavailable; the workshop is the units folder of the served project (crate::projectfiles::load_project on the served folder, field units); calls crate::systemsession::launch_system_session. End-to-end test crates/kapel/tests/system_session.rs (cfg unix) through the served program: the owner sends Action::StartSystemSession for a new system; the stand-in claude writes system.json into its working directory and ends its turn; Page Systems then lists the system and the journal's system_created author is the session number system-<seq>. This part has no second session and no seeded second system (the next unit adds them): the stand-in only writes the new system."""
+
+[[unit]]
+id = "U-2077"
+item = "P-049"
+title = "Served program test: a session changes a stored system and leaves another unchanged"
+deps = ["U-2076"]
+files = ["crates/kapel/tests/system_session.rs"]
+size = 45
+check = "cargo test -p kapel"
+what = """R-012, R-136. Extend crates/kapel/tests/system_session.rs: a second system web is seeded in the journal (system_created) before serving; after the new system is saved, the owner sends StartSystemSession naming it; the stand-in claude, finding system.json in its folder, changes the rule body and ends its turn; Query::System history then shows the second session; the stored rule is the changed one and web equals its seeded content."""
+
+# ---------- units added by a sub-center for item P-047: SC-81d: non-blocking review notes as own units (R-051)
+
+[[unit]]
+id = "U-2078"
+item = "P-047"
+title = "The tests of a retried ssh line assert that the unit's attempt counter stays"
+deps = []
+files = ["crates/kapel/tests/session_cut.rs", "crates/kapel/tests/line_slow.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-064 (review note): crates/kapel/tests/session_cut.rs and the failed creation case of crates/kapel/tests/line_slow.rs show a no result and a retry but do not assert that the unit's attempt counter does not grow and that no run counts as red. Add that assertion to both, from the journal or the counter the program itself keeps. No product change unless the assertion shows a defect."""
+
+[[unit]]
+id = "U-2079"
+item = "P-047"
+title = "kapel status shows a core's error reply instead of calling it busy"
+deps = []
+files = ["crates/kapel/src/main.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-010, R-125 (review note): in crates/kapel/src/main.rs status prints kapel core is busy also when the connected core answers with an error (for example a protocol version mismatch). Print the core's error message then, with exit code 1; busy and 4 stay for a core that gives no answer in time or closes without one. Test both."""
+
+[[unit]]
+id = "U-2080"
+item = "P-047"
+title = "The wiring of the places no longer takes the unused ssh devices"
+deps = []
+files = ["crates/kapel/src/remoteserve.rs", "crates/kapel/src/serve.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """Review note: since a cut ssh session needs no sign of life, crates/kapel/src/remoteserve.rs wire ignores Places.devices while crates/kapel/src/serve.rs still fills it. Remove the field and what only fed it. No behaviour change; existing tests stay as they are."""
+
+[[unit]]
+id = "U-2081"
+item = "P-047"
+title = "The build of a pinned serve makes no environment gate that the desk drops"
+deps = ["U-2080"]
+files = ["crates/kapel/src/serve.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/remoteenv.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-083, R-010 (review note): crates/kapel/src/serve.rs build_with still builds remoteenv::driver_check for a pinned ssh device (an ssh install at startup) and with_ssh_desk then drops that gate in favour of the desk's package check. Let build_with leave a pinned device without a gate that is only thrown away, while a driver built with a pinned device and no desk still gives out no unit against an unchecked package. Test both."""
+
+[[unit]]
+id = "U-2082"
+item = "P-047"
+title = "A refused package install fails the line preparation with its own reason"
+deps = []
+files = ["crates/kapel/src/fleetharness.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-083 (review note): the tests of the off-turn fleet launch cannot tell a failed package install from a failed folder preparation, and none covers an install that is refused while ssh answers (a newer package, or one that needs the owner's word). Add a test in crates/kapel/src/fleetharness.rs: with a reachable stand-in whose install is refused, the session ends before its start with the install's reason, no folder is prepared and no claude runs."""
+
+# ---------- units added by a sub-center for item P-049: SC-105: R-135 checked through the served program
+
+[[unit]]
+id = "U-2083"
+item = "P-049"
+title = "Served program test: the project's system is switched while a unit is at work"
+deps = []
+files = ["crates/kapel/tests/system_switch.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-135, R-005, test only: new file crates/kapel/tests/system_switch.rs (cfg linux), through the built serve driver and the client socket, in the style of local_run.rs and session_gift.rs. The journal is seeded before serving with two systems old and new (system_created, each with its own rule body) and with the registration of project sample switched to old by the owner (kapel::wire_register::register_event, kapel_project::projectsystem::switch_system). The plan has U-1 and U-2, U-2 depending on U-1. The stand-in claude writes the arguments it got to a file named by its folder and by whether it is the reviewer; the U-1 executor waits for a marker file before it does the work. While U-1 is at work the owner sends Action::SwitchSystem to new; then the marker is written, U-1 is gated, reviewed and merged, U-2 is given out. Check: the executor and the reviewer of U-1 got the rule of old and not of new; the U-2 executor got the rule of new; the journal has project_system_switched. If a check cannot pass, report the product defect; do not weaken it."""

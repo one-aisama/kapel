@@ -1,11 +1,12 @@
-//! The live connections: the harness links of the client link (R-137).
+//! The live connections and systems: the harness links and the systems of the client link (R-136, R-137).
 
-use kapel_link::{Action, ConnectionRow, Page, Query};
+use kapel_link::{Action, ConnectionRow, Page, Query, SystemRow};
 
 use super::Live;
 use crate::data::Refusal;
 use crate::data::card::LinkState;
 use crate::data::harness::{HarnessLink, HarnessSource};
+use crate::data::systems::{SystemInfo, SystemsSource};
 
 /// A connection of the link; it is known by its name, and the figures it does not carry stay empty.
 fn harness(row: ConnectionRow) -> HarnessLink {
@@ -48,6 +49,29 @@ impl HarnessSource for Live {
     fn disconnect(&mut self, id: &str) -> Result<(), Refusal> {
         let name = id.to_owned();
         self.act(&Action::DisconnectEnvironment { name })
+    }
+}
+
+/// A system of the list; the figures the list does not carry stay empty.
+fn system(row: SystemRow) -> SystemInfo {
+    SystemInfo {
+        name: row.name,
+        description: String::new(),
+        archived: row.archived,
+        used_by: row.projects,
+        parts: Vec::new(),
+        history: Vec::new(),
+        sessions: Vec::new(),
+        pending_security: false,
+    }
+}
+
+impl SystemsSource for Live {
+    fn systems(&self) -> Vec<SystemInfo> {
+        match self.page(&Query::Systems) {
+            Some(Page::Systems(rows)) => rows.into_iter().map(system).collect(),
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -107,5 +131,38 @@ mod tests {
         assert!(source.links().is_empty() && source.harness_kinds().is_empty());
         assert_eq!(source.connect_harness("a"), Err(Refusal::Unavailable));
         assert_eq!(source.disconnect("a"), Err(Refusal::Unavailable));
+    }
+
+    #[test]
+    fn systems_are_mapped_from_the_list_alone() {
+        let row = |name: &str, archived, projects: &[&str]| SystemRow {
+            name: name.to_owned(),
+            archived,
+            projects: projects.iter().map(|p| (*p).to_owned()).collect(),
+            copied_from: None,
+        };
+        let page = Page::Systems(vec![row("a", false, &["p"]), row("b", true, &[])]);
+        let (source, sent) = live(Ok(page), Ok(Done { seq: None }));
+        let info = |name: &str, archived, used_by: &[&str]| SystemInfo {
+            name: name.to_owned(),
+            description: String::new(),
+            archived,
+            used_by: used_by.iter().map(|p| (*p).to_owned()).collect(),
+            parts: Vec::new(),
+            history: Vec::new(),
+            sessions: Vec::new(),
+            pending_security: false,
+        };
+        assert_eq!(source.systems(), [info("a", false, &["p"]), info("b", true, &[])]);
+        assert!(sent.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_failed_link_gives_no_systems() {
+        let error = LinkError::Transport {
+            reason: "down".to_owned(),
+        };
+        let (source, _) = live(Err(error.clone()), Err(error));
+        assert!(source.systems().is_empty());
     }
 }

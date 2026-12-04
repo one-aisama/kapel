@@ -6,6 +6,7 @@ use kapel_link::{Link, Query};
 
 use crate::linkcache::LinkCache;
 use crate::live::Live;
+use crate::nocore::CoreAccess;
 use crate::run::run;
 use crate::sample::Sample;
 use crate::screen::home::MENU;
@@ -100,6 +101,11 @@ pub fn source(link: Option<impl Link + 'static>) -> Box<dyn Source> {
 
 /// Runs the interface over the caller's source, or prints a shot, as the arguments ask.
 pub fn main(list: &[String], source: Box<dyn Source>) -> Result<(), String> {
+    main_with(list, source, None)
+}
+
+/// As `main`; with an access, a run over the offline source awaits a core and offers to start it.
+pub fn main_with(list: &[String], source: Box<dyn Source>, access: Option<Box<dyn CoreAccess>>) -> Result<(), String> {
     let failed = |e: io::Error| fill("common.cli_terminal", &[("error", &e.to_string())]);
     match args(list)? {
         Command::Shot { id, width, height } => {
@@ -109,8 +115,16 @@ pub fn main(list: &[String], source: Box<dyn Source>) -> Result<(), String> {
         Command::Run { sample, lang } => {
             set_lang(lang);
             // Sample data only on request, so that none of it is shown as real.
-            let source = if sample { Box::new(Sample::default()) } else { source };
-            run(source).map_err(failed)
+            let (source, access): (Box<dyn Source>, _) = match access {
+                _ if sample => (Box::new(Sample::default()), None),
+                // A core that answers gives the source; otherwise the caller's source is the offline one.
+                Some(mut access) => match access.connect() {
+                    Some(live) => (live, None),
+                    None => (source, Some(access)),
+                },
+                None => (source, None),
+            };
+            run(source, access).map_err(failed)
         }
     }
 }
