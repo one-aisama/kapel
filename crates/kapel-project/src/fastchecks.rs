@@ -1,4 +1,4 @@
-//! The fast checks a project declares in the [fast] table of .kapel/project.toml (R-050, R-052, R-053).
+//! The fast checks and mutant commands a project declares in .kapel/project.toml (R-050, R-052, R-053, R-056).
 
 use crate::localproject::{GateStep, ProjectFileError, check_steps, step_fields};
 use serde::Deserialize;
@@ -19,6 +19,44 @@ pub struct FastChecks {
     pub selected: Option<GateStep>,
     /// Runs the wider set of tests.
     pub wider: Option<GateStep>,
+}
+
+/// The `[mutants]` table: the project's commands for mutants on changed lines (R-056).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mutants {
+    /// Prints one `path:line` per covered line.
+    pub coverage: String,
+    /// Prints one `path:line:change` per proposed mutant.
+    pub candidates: String,
+    /// Judges the mutant given in `KAPEL_MUTANT_PATH`, `KAPEL_MUTANT_LINE` and
+    /// `KAPEL_MUTANT_CHANGE`; a non-zero exit means killed.
+    pub run: String,
+    /// In seconds.
+    pub timeout: u64,
+}
+
+/// Refuses a blank command and a zero timeout.
+pub(crate) fn check_mutants(mutants: &Mutants) -> Result<(), ProjectFileError> {
+    let refuse = |field, problem| {
+        Err(ProjectFileError::Value {
+            field,
+            step: None,
+            problem,
+        })
+    };
+    let commands = [
+        ("mutants.coverage", &mutants.coverage),
+        ("mutants.candidates", &mutants.candidates),
+        ("mutants.run", &mutants.run),
+    ];
+    if let Some((field, _)) = commands.iter().find(|(_, command)| command.trim().is_empty()) {
+        return refuse(field, "is blank");
+    }
+    if mutants.timeout == 0 {
+        return refuse("mutants.timeout", "is 0");
+    }
+    Ok(())
 }
 
 /// Refuses bad steps, and a selection without the commands that follow it.
@@ -130,6 +168,43 @@ wider = { name = "wider", run = "run-wider", timeout = 50 }
             let shown = parse_project(&text).map_err(|error| error.to_string());
             let message = format!(": fast.{key}: is required with fast.select");
             assert!(matches!(&shown, Err(text) if text.ends_with(&message)), "{shown:?}");
+        }
+    }
+
+    const MUTANTS: &str = r#"
+[mutants]
+coverage = "run-coverage"
+candidates = "run-candidates"
+run = "run-mutant"
+timeout = 60
+"#;
+
+    #[test]
+    fn mutants_table_is_read_and_absent_means_none() -> Result<(), ProjectFileError> {
+        assert_eq!(parse_project(BASE)?.mutants, None);
+        let expected = Mutants {
+            coverage: "run-coverage".into(),
+            candidates: "run-candidates".into(),
+            run: "run-mutant".into(),
+            timeout: 60,
+        };
+        assert_eq!(parse_project(&format!("{BASE}{MUTANTS}"))?.mutants, Some(expected));
+        Ok(())
+    }
+
+    #[test]
+    fn bad_mutants_tables_are_refused() {
+        for (from, to, message) in [
+            ("\"run-coverage\"", "\" \"", ": mutants.coverage: is blank"),
+            ("\"run-candidates\"", "\"\"", ": mutants.candidates: is blank"),
+            ("\"run-mutant\"", "\" \"", ": mutants.run: is blank"),
+            ("timeout = 60", "timeout = 0", ": mutants.timeout: is 0"),
+            ("timeout = 60", "", "missing field `timeout`"),
+            ("timeout = 60", "timeout = 60\nheavy = true", "unknown field `heavy`"),
+        ] {
+            let text = format!("{BASE}{}", MUTANTS.replacen(from, to, 1));
+            let shown = parse_project(&text).map_err(|error| error.to_string());
+            assert!(matches!(&shown, Err(text) if text.contains(message)), "{shown:?}");
         }
     }
 }
