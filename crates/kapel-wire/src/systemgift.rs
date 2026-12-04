@@ -1,6 +1,6 @@
 //! What the project's system gives a session at start: rules, hooks and subagent roles (R-005, R-006, R-011).
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use kapel_env::class::{Element, ElementKind};
 use kapel_journal::Recorded;
@@ -90,7 +90,7 @@ fn session_hook(hook: &Hook) -> SessionHook {
 /// The role of a utility under `AGENTS` is named by the last segment of its location.
 /// The location `AGENTS` itself gives no role; any other one ending in a slash is an error.
 fn agents(system: &System) -> Result<Vec<SubRole>, String> {
-    let mut names = BTreeSet::new();
+    let mut names = BTreeMap::new();
     let mut roles = Vec::new();
     for utility in &system.utilities {
         let Some(path) = utility.location.strip_prefix(AGENTS) else {
@@ -104,8 +104,11 @@ fn agents(system: &System) -> Result<Vec<SubRole>, String> {
             let location = &utility.location;
             return Err(format!("the subagent role location {location:?} ends in a slash"));
         }
-        if !names.insert(name) {
-            return Err(format!("two subagent roles are named {name:?}"));
+        if let Some(first) = names.insert(name, &utility.location) {
+            let second = &utility.location;
+            return Err(format!(
+                "two subagent roles are named {name:?}: {first:?} and {second:?}"
+            ));
         }
         roles.push(SubRole {
             name: name.into(),
@@ -296,7 +299,8 @@ mod tests {
             part("scout", "agents/scout", "read"),
             part("other", "agents/team/scout", "write"),
         ];
-        let refused = Err("two subagent roles are named \"scout\"".to_string());
+        let refused =
+            Err("two subagent roles are named \"scout\": \"agents/scout\" and \"agents/team/scout\"".to_string());
         assert_eq!(agents(&system), refused);
     }
 
