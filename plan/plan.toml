@@ -23789,3 +23789,162 @@ files = ["crates/kapel-wire/src/versionanswer.rs", "crates/kapel-wire/src/versio
 size = 70
 check = "cargo test -p kapel-wire"
 what = """R-082: a restored version holds the code of an earlier stable version under a higher number. In crates/kapel-wire/src/versionanswer.rs the version to return to on a no on the latest stable version is the one before it in the stable channel, which for a restored version holds the same code. Take instead the latest earlier stable version whose commit differs from the commit of the judged one (the commit is in the version records of the journal, see versions.rs); with none, the no is treated as today without a previous version (a correction item). Tests: stable A, B, then B restored from A as C: a no on C asks no rollback to A; stable A, B, D, D restored from B as E: a no on E asks a rollback to A."""
+
+# Item added by a sub-center for the center: SC-108: the interface shows the project data the core already answers
+[[item]]
+id = "P-070"
+title = "SC-108: the TUI shows the merge, environment, limits, run, attempt and journal data of a project in the places of the template"
+parent = ["R-104", "R-107", "R-127"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-070: SC-108: the interface shows the project data the core already answers
+
+[[unit]]
+id = "U-2121"
+item = "P-070"
+title = "TUI: the card source gives the merge section of a project"
+deps = []
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/live/card/merge.rs", "crates/kapel-tui/src/sample/card.rs", "docs/code-map.md"]
+size = 85
+check = "cargo test -p kapel-tui"
+what = """R-107, R-125. In crates/kapel-tui/src/data/card.rs add a MergeState (head that left the main branch red, optional; waiting units, each with an optional block reason) and a CardSource method merge_state(project) returning an Option, default None. In crates/kapel-tui/src/live/card.rs implement it over Query::ProjectMerge (kapel_link::MergeSection), with the mapping in a new child module crates/kapel-tui/src/live/card/merge.rs. In crates/kapel-tui/src/sample/card.rs the sample gives a state for shop-bot only: no red head, two waiting units, one of them blocked. Do not add a page, window, tab or menu line. Visible texts come from locales in both languages and never address the owner (R-124). Tests in the same files, over a stand-in link or the sample source."""
+
+[[unit]]
+id = "U-2122"
+item = "P-070"
+title = "TUI: the State tab shows the merge queue and a red main branch"
+deps = ["U-2121"]
+files = ["crates/kapel-tui/src/pages/card/state.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """R-107, R-127. In crates/kapel-tui/src/pages/card/state.rs the project block uses CardSource::merge_state: when it names a red head, the main branch row says red with the head (also when the project row does not carry the main branch; without a red head nothing new is claimed about the main branch). Below the jobs row add a merge queue row with the numbers of waiting and blocked units, then one line per blocked unit with its reason. Without a merge state the tab is as now. The state or value stays the rightmost column (R-122). Do not add a page, window, tab or menu line. Visible texts come from locales in both languages and never address the owner (R-124). Tests in the same files, over a stand-in link or the sample source."""
+
+[[unit]]
+id = "U-2123"
+item = "P-070"
+title = "TUI: the card source gives the environment of a project"
+deps = ["U-2122"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/live/card/environment.rs", "crates/kapel-tui/src/sample/card.rs", "docs/code-map.md"]
+size = 85
+check = "cargo test -p kapel-tui"
+what = """R-107, R-084, R-125. In crates/kapel-tui/src/data/card.rs add an Environment (optional package version, rules as strings, documents as name and path) and a CardSource method environment(project) returning an Option, default None. In crates/kapel-tui/src/live/card.rs implement it over Query::ProjectEnvironment (kapel_link::EnvironmentSection), with the mapping in a new child module crates/kapel-tui/src/live/card/environment.rs. In crates/kapel-tui/src/sample/card.rs give a sample environment for shop-bot only. Do not add a page, window, tab or menu line. Visible texts come from locales in both languages and never address the owner (R-124). Tests in the same files, over a stand-in link or the sample source."""
+
+[[unit]]
+id = "U-2124"
+item = "P-070"
+title = "TUI: the Information tab shows the environment of the project"
+deps = ["U-2123"]
+files = ["crates/kapel-tui/src/pages/card/info.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """R-107, R-084, R-127. In crates/kapel-tui/src/pages/card/info.rs add after the totals a block of the environment: the package version (a dash when absent), the connected documents (name left, path right) and the rules, one line each. Without an environment there is no block. Existing tests that expect the totals last are adjusted. Do not add a page, window, tab or menu line. Visible texts come from locales in both languages and never address the owner (R-124). Tests in the same files, over a stand-in link or the sample source."""
+
+[[unit]]
+id = "U-2125"
+item = "P-070"
+title = "TUI: the card source gives the numeric settings of a project"
+deps = ["U-2124"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/live/card/limits.rs", "crates/kapel-tui/src/sample/card.rs", "docs/code-map.md"]
+size = 85
+check = "cargo test -p kapel-tui"
+what = """R-106, R-125. In crates/kapel-tui/src/data/card.rs add a Limit (name, value, history of changes: was, became, who, why) and a CardSource method limits(project), default empty. In crates/kapel-tui/src/live/card.rs implement it over Query::ProjectLimits (kapel_link::LimitRow), with the mapping in a new child module crates/kapel-tui/src/live/card/limits.rs. In crates/kapel-tui/src/sample/card.rs give two sample limits for shop-bot only, one of them with one change. Do not add a page, window, tab or menu line. Visible texts come from locales in both languages and never address the owner (R-124). Tests in the same files, over a stand-in link or the sample source."""
+
+[[unit]]
+id = "U-2126"
+item = "P-070"
+title = "TUI: the Settings tab shows the numeric settings with their changes"
+deps = ["U-2125"]
+files = ["crates/kapel-tui/src/pages/card/settings.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """R-106, R-127. In crates/kapel-tui/src/pages/card/settings.rs add below the connections a read-only block of limits: one non-selectable line per setting, its name left and its value as the rightmost column (R-122), and under it one line per change with was, became, who and why. The selectable rows and their order stay (system, norms, connections). Without limits there is no block. Adjust the existing tests of the tab. Do not add a page, window, tab or menu line. Visible texts come from locales in both languages and never address the owner (R-124). Tests in the same files, over a stand-in link or the sample source."""
+
+[[unit]]
+id = "U-2127"
+item = "P-070"
+title = "TUI: the process source gives the details of a run"
+deps = []
+files = ["crates/kapel-tui/src/data/processes.rs", "crates/kapel-tui/src/data/processes/run.rs", "crates/kapel-tui/src/sample/processes.rs", "docs/code-map.md", "locales/tui/processes.en.toml", "locales/tui/processes.ru.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """R-104, R-125. New child module crates/kapel-tui/src/data/processes/run.rs (declared in crates/kapel-tui/src/data/processes.rs): a RunDetails (optional unit, attempt and device; state and optional outcome as the core words them; tests with a state: pending, running, passed, failed, not run, each state with a locale label). ProcessSource gets run_details(project, run id) returning an Option, default None. In crates/kapel-tui/src/sample/processes.rs the sample gives details with three tests for one live job of the sample that has no session; none for the others. Do not add a page, window, tab or menu line. Visible texts come from locales in both languages and never address the owner (R-124). Tests in the same files, over a stand-in link or the sample source."""
+
+[[unit]]
+id = "U-2128"
+item = "P-070"
+title = "TUI: the live source of the details of a run"
+deps = ["U-2127"]
+files = ["crates/kapel-tui/src/live/devices.rs", "crates/kapel-tui/src/live/devices/run.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """R-104, R-125. In crates/kapel-tui/src/live/devices.rs implement ProcessSource::run_details over Query::ProjectRun (kapel_link::RunPage), with the mapping in a new child module crates/kapel-tui/src/live/devices/run.rs. A refused or failed query gives None. Do not add a page, window, tab or menu line. Visible texts come from locales in both languages and never address the owner (R-124). Tests in the same files, over a stand-in link or the sample source."""
+
+[[unit]]
+id = "U-2129"
+item = "P-070"
+title = "TUI: a job without a session opens in place on the Processes page"
+deps = ["U-2128"]
+files = ["crates/kapel-tui/src/pages/processes.rs", "crates/kapel-tui/src/pages/processes/run.rs", "docs/code-map.md", "locales/tui/processes.en.toml", "locales/tui/processes.ru.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-104, R-129. In crates/kapel-tui/src/pages/processes.rs Enter on a live job that is not a merge and has no unfinished session opens it in place, a second Enter closes it (Win::open, keyed by project and job id; see how crates/kapel-tui/src/pages/norms.rs opens a group in place). Under an open job stand non-selectable lines from ProcessSource::run_details: unit and attempt, device, state and outcome, then one line per test with its state as the rightmost column (R-122). Put the line builder in a new child module crates/kapel-tui/src/pages/processes/run.rs usable by the Jobs tab of the card. A job with a live session still opens the session. Do not add a page, window, tab or menu line. Visible texts come from locales in both languages and never address the owner (R-124). Tests in the same files, over a stand-in link or the sample source."""
+
+[[unit]]
+id = "U-2130"
+item = "P-070"
+title = "TUI: a job without a session opens in place on the Jobs tab"
+deps = ["U-2129"]
+files = ["crates/kapel-tui/src/pages/card/jobs.rs", "crates/kapel-tui/src/pages/processes/run.rs"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """R-104, R-127, R-129. In crates/kapel-tui/src/pages/card/jobs.rs Enter on a live job without an unfinished session that is not a merge opens it in place and a second Enter closes it, with the same lines and the same key of Win::open as on the Processes page (reuse crates/kapel-tui/src/pages/processes/run.rs). A job with a live session still opens the session. Do not add a page, window, tab or menu line. Visible texts come from locales in both languages and never address the owner (R-124). Tests in the same files, over a stand-in link or the sample source."""
+
+[[unit]]
+id = "U-2131"
+item = "P-070"
+title = "TUI: the process source gives the attempt of a unit"
+deps = ["U-2130"]
+files = ["crates/kapel-tui/src/data/processes.rs", "crates/kapel-tui/src/data/processes/attempt.rs", "crates/kapel-tui/src/sample/processes.rs", "docs/code-map.md", "locales/tui/processes.en.toml", "locales/tui/processes.ru.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """R-104, R-125. New child module crates/kapel-tui/src/data/processes/attempt.rs (declared in crates/kapel-tui/src/data/processes.rs): an AttemptDetails (optional attempt number and status word; steps with a state done, current or pending; runs with id, state and optional outcome; tests, reusing the test rows of data/processes/run.rs). ProcessSource gets attempt(project, unit) returning an Option, default None. In crates/kapel-tui/src/sample/processes.rs the sample gives an attempt for one sample work of the project crm-sync that the tests of the work page do not open; none for the others. Do not add a page, window, tab or menu line. Visible texts come from locales in both languages and never address the owner (R-124). Tests in the same files, over a stand-in link or the sample source."""
+
+[[unit]]
+id = "U-2132"
+item = "P-070"
+title = "TUI: the live source of the attempt of a unit"
+deps = ["U-2131"]
+files = ["crates/kapel-tui/src/live/devices.rs", "crates/kapel-tui/src/live/devices/attempt.rs", "docs/code-map.md"]
+size = 75
+check = "cargo test -p kapel-tui"
+what = """R-104, R-125. In crates/kapel-tui/src/live/devices.rs implement ProcessSource::attempt over Query::ProjectAttempt (kapel_link::AttemptPage), with the mapping in a new child module crates/kapel-tui/src/live/devices/attempt.rs. A refused or failed query gives None (a work that no event names is refused by the core). Do not add a page, window, tab or menu line. Visible texts come from locales in both languages and never address the owner (R-124). Tests in the same files, over a stand-in link or the sample source."""
+
+[[unit]]
+id = "U-2133"
+item = "P-070"
+title = "TUI: the page of a work shows its current attempt"
+deps = ["U-2132"]
+files = ["crates/kapel-tui/src/pages/work.rs", "crates/kapel-tui/src/pages/work/attempt.rs", "docs/code-map.md", "locales/tui/processes.en.toml", "locales/tui/processes.ru.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-104, R-127. In crates/kapel-tui/src/pages/work.rs add below the fields of a work, from ProcessSource::attempt: a heading with the attempt number and the status, one line per step with its state as the rightmost column (R-122, the current step bright), the runs with state and outcome, the tests with their states. All lines are non-selectable and the window keeps its size; check that up and down scroll to them. Without an attempt the page is as now. Put the line builder in a new child module crates/kapel-tui/src/pages/work/attempt.rs. The new texts go into the processes locales. Do not add a page, window, tab or menu line. Visible texts come from locales in both languages and never address the owner (R-124). Tests in the same files, over a stand-in link or the sample source."""
+
+[[unit]]
+id = "U-2134"
+item = "P-070"
+title = "TUI: the process source gives the journal of a unit"
+deps = ["U-2133"]
+files = ["crates/kapel-tui/src/data/processes.rs", "crates/kapel-tui/src/data/processes/journal.rs", "crates/kapel-tui/src/live/devices.rs", "crates/kapel-tui/src/live/devices/journal.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """R-098, R-125. New child module crates/kapel-tui/src/data/processes/journal.rs (declared in crates/kapel-tui/src/data/processes.rs): a UnitJournal (lines with time of day, event kind, role, optional outcome; whether earlier events exist). ProcessSource gets unit_journal(project, unit) returning an Option, default None. In crates/kapel-tui/src/live/devices.rs implement it over Query::Journal with the project and the unit and no before_seq (kapel_link::JournalPage), the mapping in a new child module crates/kapel-tui/src/live/devices/journal.rs, the time formatted as the job journal of live/devices.rs does it. A failed query gives None. Do not add a page, window, tab or menu line. Visible texts come from locales in both languages and never address the owner (R-124). Tests in the same files, over a stand-in link or the sample source."""
+
+[[unit]]
+id = "U-2135"
+item = "P-070"
+title = "TUI: the page of a work shows the journal of the unit"
+deps = ["U-2134"]
+files = ["crates/kapel-tui/src/pages/work.rs", "crates/kapel-tui/src/pages/work/journal.rs", "crates/kapel-tui/src/sample/processes.rs", "docs/code-map.md", "locales/tui/processes.en.toml", "locales/tui/processes.ru.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """R-098, R-104, R-122. In crates/kapel-tui/src/pages/work.rs add below the attempt lines a journal block from ProcessSource::unit_journal: newest first, time and event kind left, the outcome (or the role when there is none) as the rightmost column; a closing line says that earlier events exist when they do. Non-selectable lines; without a journal or with no lines there is no block. The sample in crates/kapel-tui/src/sample/processes.rs gives a journal of three lines for the same sample work that has an attempt. Do not add a page, window, tab or menu line. Visible texts come from locales in both languages and never address the owner (R-124). Tests in the same files, over a stand-in link or the sample source."""
