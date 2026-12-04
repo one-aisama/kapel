@@ -41,6 +41,7 @@ pub mod host;
 pub mod hostprep;
 pub mod journalgate;
 pub mod limiterwait;
+mod linebatch;
 pub mod localconfig;
 pub mod localdevices;
 mod localos;

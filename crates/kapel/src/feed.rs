@@ -26,6 +26,7 @@ use crate::fullrunner::FullRunner;
 use crate::gatejob::{gate_steps, spawn_gate_telling, with_system_checks};
 use crate::handin_end::{EndedTurn, HandInEnds, Read};
 use crate::host::{Host, HostEvent, Seen, Tag};
+use crate::linebatch::LineBatch;
 use crate::localos::local_os;
 use crate::lostfeed;
 use crate::mergestack::MergeStack;
@@ -296,7 +297,12 @@ impl Feed for LocalFeed {
         let (repo, host) = (&parts.repo, &parts.host);
         crate::dropped::close(core, repo, &parts.project.name, host, &mut self.stopped);
         crate::silent::sweep(core, &parts.project.name, host, crate::silent::now_ms());
+        let mut lines = LineBatch::default();
         for HostEvent { tag, seen } in self.parts.host.drain() {
+            // Only further lines may come before the waiting events are written.
+            if !matches!(seen, Seen::Line(_)) {
+                lines.flush(core);
+            }
             match seen {
                 Seen::Line(line) => {
                     // An owner session is one turn, also one that continues a sub-center (R-004).
@@ -309,7 +315,11 @@ impl Feed for LocalFeed {
                         if subcenter && event.kind == "session_result" {
                             event.kind = "subcenter_turn".into();
                         }
-                        write(core, event);
+                        lines.push(event);
+                    }
+                    // A result is handled on a journal that holds every line so far.
+                    if matches!(line, Incoming::Result { .. }) {
+                        lines.flush(core);
                     }
                     if owner && matches!(line, Incoming::Result { .. }) {
                         self.parts.host.close(&tag.record.number);
@@ -407,6 +417,7 @@ impl Feed for LocalFeed {
                 Seen::Closed(_) => {}
             }
         }
+        lines.flush(core);
         self.remote_ends(core, &mut signals);
         let (parts, ctx) = (&self.parts, context(&self.parts));
         let commands = |events: &[Recorded], unit: &str| {
@@ -955,6 +966,64 @@ mod tests {
                 assert_eq!(kinds[asked..], ["permission_request", "session_result"]);
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn lines_drained_in_one_turn_are_one_journal_batch() -> Result<(), Box<dyn std::error::Error>> {
+        const TALKING: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
+            echo '{"type":"system","subtype":"init","session_id":"s","model":"m"}'
+            echo '{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}'
+            : > "$0"
+        ;; esac; done"#;
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-batch-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let mut feed = LocalFeed::new(FeedParts {
+            repo: dir.0.clone(),
+            units: dir.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        });
+        let journal = dir.0.join("journal.jsonl");
+        let mut core = Core::open(&journal)?;
+        // The first call recovers a restart: it comes before any session of this run exists.
+        feed.signals(&mut core);
+        let before = std::fs::read_to_string(&journal)?.lines().count();
+        let printed = dir.0.join("printed");
+        let mut launching = crate::sessiontask::tests::launching("sh")?;
+        launching.args = vec!["-c".into(), TALKING.into(), printed.to_string_lossy().into_owned()];
+        feed.parts.host.launch(launching)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !printed.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // Both lines are printed; the host gets time to read them before the one drain.
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        feed.signals(&mut core);
+        let text = std::fs::read_to_string(&journal)?;
+        let written = text.lines().skip(before).map(serde_json::from_str::<Value>);
+        let written = written.collect::<Result<Vec<_>, _>>()?;
+        let kinds: Vec<&Value> = written.iter().map(|line| &line["kind"]).collect();
+        assert_eq!(
+            kinds,
+            ["session_init", "session_started", "rules_loaded", "permission_request"]
+        );
+        let more: Vec<bool> = written.iter().map(|line| line["more"] == true).collect();
+        assert_eq!(more, [true, true, true, false]);
         Ok(())
     }
 
