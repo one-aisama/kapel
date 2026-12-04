@@ -23519,3 +23519,15 @@ files = ["crates/kapel/src/transcript.rs"]
 size = 65
 check = "cargo test -p kapel"
 what = """R-125. crates/kapel/src/transcript.rs: Transcripts::line(number, &kapel_claude::Incoming): an assistant Turn::Message without parent_tool_use_id gives one Model entry for its non-blank texts joined by a newline, then one Tool entry per tool call (name from tool_uses, line from tool_lines); an Incoming::Result sets busy false, and an error result adds a Note entry with its subtype; all other lines give nothing. Test: assistant text and tool calls become entries and a subagent message none. Draft: the dropped unit's code is on branch unit/U-2035 (`git show unit/U-2035:crates/kapel/src/transcript.rs`); take only this part."""
+
+# ---------- units added by a sub-center for item P-049: SC-105: a session-written system with an empty package cannot register a project
+
+[[unit]]
+id = "U-2096"
+item = "P-049"
+title = "A written system whose package is invalid is refused"
+deps = ["U-2090"]
+files = ["crates/kapel-wire/src/systemauthored.rs"]
+size = 45
+check = "cargo test -p kapel-wire -p kapel"
+what = """R-011, R-142, R-099, product defect found by a served test: a system a session wrote with an empty package.elements is saved and offered for a new project, but CreateProject then fails with BadPackage(NoElements). In crates/kapel-wire/src/systemauthored.rs apply_authored, before anything is recorded (for a new system and for a rewrite), refuse a written system whose package does not pass its validate(); the refusal text says why, in words a session can act on (a system needs at least one package element), so the session is asked to fix the file. One compact test: an empty package is refused with that reason and records nothing, for create and for a rewrite. If the prompt example or another test then fails, report it; do not weaken checks."""
