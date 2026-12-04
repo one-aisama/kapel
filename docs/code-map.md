@@ -96,6 +96,7 @@
 | `crates/kapel-gate/src/systemstore.rs` | Results per system: a result of one system is never reused for another (R-133). |
 | `crates/kapel-gate/src/weaken.rs` | Detect weakening of tests against recorded signs: deleted, skipped, fewer checks, lower threshold (R-054). |
 | `crates/kapel-journal/src/chain.rs` | Fingerprint chain: each line stores the SHA-256 of the previous line (R-099). |
+| `crates/kapel-journal/src/corelog.rs` | The log of the core on stderr: every line is scrubbed of secret values (R-102). |
 | `crates/kapel-journal/src/event.rs` | Event envelope per R-100: the event fields and a record with a time set only by the journal. |
 | `crates/kapel-journal/src/lib.rs` | Kapel event journal: the event envelope (R-100). |
 | `crates/kapel-journal/src/read.rs` | Journal reading: all events in order; a truncated last line is skipped. |
