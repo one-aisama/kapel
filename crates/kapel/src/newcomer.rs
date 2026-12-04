@@ -9,14 +9,14 @@ use kapel_core::core::Core;
 use kapel_project::folders::ensure_folder;
 use std::path::{Path, PathBuf};
 
-/// Seeds the folder of the new project, builds its driver with `build` and hands it to `serving`.
+/// Makes a missing folder of the new project with its parents, seeds it, builds its driver with `build` and hands it to `serving`.
 pub(crate) fn newcomer(
     serving: Serving,
     mut build: impl FnMut(&mut Core, PathBuf) -> Result<Driver, String> + Send + 'static,
 ) -> Newcomer {
     Box::new(move |core, new| {
         let folder = Path::new(&new.folder);
-        ensure_folder(folder, false).map_err(|e| format!("{}: {e}", new.folder))?;
+        ensure_folder(folder, true).map_err(|e| format!("{}: {e}", new.folder))?;
         seed(folder, &new.name)?;
         // Read before the build, which would journal the other project.
         let name = load_project(folder)?.file.name;
@@ -49,11 +49,12 @@ mod tests {
     use kapel_system::shipped::DEFAULT_SYSTEM;
 
     #[test]
-    fn a_core_without_a_project_browses_folders_and_serves_a_created_project() -> Result<(), Box<dyn std::error::Error>>
-    {
+    fn a_core_without_a_project_browses_folders_and_serves_a_project_created_in_a_missing_folder()
+    -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("kapel-newcomer", "created")?;
-        let folder = dir.join("fresh");
-        std::fs::create_dir_all(&folder)?;
+        let browsed = dir.join("fresh");
+        std::fs::create_dir_all(&browsed)?;
+        let folder = browsed.join("parent/project");
         let claude = dir.join("claude");
         // A child writes the script: no handle of this process can keep it busy when it is run.
         let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
@@ -96,6 +97,7 @@ mod tests {
             extra_devices: Vec::new(),
             system: DEFAULT_SYSTEM.into(),
         };
+        assert!(!browsed.join("parent").exists());
         let done = pages.act(&mut core, &Action::CreateProject { project: new });
         assert!(done.is_ok(), "{done:?}");
         assert!(folder.join(".kapel/project.toml").is_file());
