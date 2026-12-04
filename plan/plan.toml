@@ -24069,7 +24069,7 @@ what = """R-088, R-021. In crates/kapel-wire/src/systemwaits.rs: pub fn answered
 id = "U-2147"
 item = "P-049"
 title = "serve: a system session that needs the owner's word leaves its change waiting"
-deps = ["U-2146"]
+deps = ["U-2198"]
 files = ["crates/kapel/src/systemturn.rs"]
 size = 50
 check = "cargo test -p kapel"
@@ -24079,7 +24079,7 @@ what = """R-088, R-011, R-010. crates/kapel/src/systemturn.rs: when applying the
 id = "U-2148"
 item = "P-049"
 title = "pages: the owner's yes or no on a waiting system change is carried out"
-deps = ["U-2146"]
+deps = ["U-2198"]
 files = ["crates/kapel-pages/src/answer.rs"]
 size = 75
 check = "cargo test -p kapel-pages"
@@ -24592,3 +24592,25 @@ files = ["crates/kapel-wire/src/systemgift.rs"]
 size = 40
 check = "cargo test -p kapel-wire"
 what = """R-002. Review note of U-1968: in kapel-wire systemgift.rs a utility location such as agents/team/ with a trailing slash is skipped silently; refuse it with an error that names the location. The location exactly agents/ still gives no role. Test."""
+
+# ---------- cut of U-2146 by the center: over the size limit (170 added lines). U-2146 dropped; its draft is on unit/U-2146.
+
+[[unit]]
+id = "U-2197"
+item = "P-049"
+title = "wire: the owner's yes or no settles the waiting system change"
+deps = ["U-2145"]
+files = ["crates/kapel-wire/src/systemwaits.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-088, R-021. In crates/kapel-wire/src/systemwaits.rs: pub fn answered(core, item_id) -> Result<(), String>: finds the waiting change of the session named by the item id (not already settled) and the latest yes or no of the owner about (project kapel, that system) recorded after it. A yes: refused if the stored system's package version differs from the one recorded when it began to wait (the text is stale), otherwise systemauthored::apply_by_word with J-<seq of the word>; success records system_authored {session, system}. A no, a stale text or a refused apply records system_session_failed {session, reason}; nothing of the system changes then; a refused yes is returned as the error. Without a waiting change or an answer it is an error and records nothing. In this part keep only the shared test fixtures and ONE test: without a word it is an error and records nothing, a yes applies the switched off element, a second call is an error. The tests for a no and for a stale text are the next unit: do not add them here."""
+
+[[unit]]
+id = "U-2198"
+item = "P-049"
+title = "wire: tests that a no and a stale text change nothing of the waiting system"
+deps = ["U-2197"]
+files = ["crates/kapel-wire/src/systemwaits.rs"]
+size = 40
+check = "cargo test -p kapel-wire"
+what = """R-088, R-021, test only. In the test module of crates/kapel-wire/src/systemwaits.rs add two tests of answered: a no records system_session_failed with the reason of the owner's no and leaves the system; a yes after the system was changed in between records the failure as stale, returns it as the error and does not overwrite the system."""
