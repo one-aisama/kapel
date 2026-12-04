@@ -8,12 +8,17 @@ use crate::pages::{Page, PageImpl, Win};
 use crate::source::Source;
 use crate::text::t;
 use crate::theme;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-/// The positions of the rows named in code; the start row is the last one.
+/// The positions of the rows; the start row is the last one.
 const PROJECT: usize = 0;
+const DEVICE: usize = 1;
+const FOLDER: usize = 2;
 const ROLE: usize = 3;
+const MODEL: usize = 4;
 const EFFORT: usize = 5;
 const PERMISSIONS: usize = 6;
+const MESSAGE: usize = 7;
 const NUMBER: usize = 8;
 const START: usize = 9;
 
@@ -43,6 +48,18 @@ pub fn open(app: &mut App, project: &str) {
     app.open(Page::NewSession);
     if let Some(w) = app.win_mut() {
         w.sel = START;
+    }
+}
+
+/// The text of a typed row.
+fn field(form: &mut NewSessionForm, row: usize) -> Option<&mut String> {
+    match row {
+        DEVICE => Some(&mut form.draft.device),
+        FOLDER => Some(&mut form.draft.folder),
+        MODEL => Some(&mut form.draft.model),
+        MESSAGE => Some(&mut form.draft.message),
+        NUMBER => Some(&mut form.number),
+        _ => None,
     }
 }
 
@@ -99,12 +116,29 @@ impl PageImpl for NewSession {
             ..View::default()
         }
     }
+
+    fn form_key(&self, app: &mut App, win: &Win, key: KeyEvent) -> bool {
+        let command = key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let Some(text) = field(&mut app.pages.new_session, win.sel) else {
+            return false;
+        };
+        match key.code {
+            // A Ctrl or Alt combination is not text of a field.
+            KeyCode::Char(_) if command => {}
+            KeyCode::Char(ch) => text.push(ch),
+            KeyCode::Backspace => {
+                text.pop();
+            }
+            _ => return false,
+        }
+        true
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shot::{render_text, sample_app};
+    use crate::shot::{ctrl, press, render_text, sample_app, typed};
 
     #[test]
     fn open_gives_a_draft_of_the_project_with_the_cursor_on_the_start_row() {
@@ -120,5 +154,37 @@ mod tests {
         for key in ["work.new_project", "work.new_number_empty", "work.new_start"] {
             assert!(shown.contains(&t(key)), "{key}: {shown}");
         }
+    }
+
+    #[test]
+    fn typing_and_backspace_edit_the_text_of_the_typed_rows() {
+        let mut app = sample_app();
+        open(&mut app, "shop-bot");
+        let mut expected = app.pages.new_session.draft.clone();
+        press(&mut app, &[KeyCode::Home, KeyCode::Down]);
+        typed(&mut app, "s?");
+        press(&mut app, &[KeyCode::Backspace]);
+        ctrl(&mut app, 'u');
+        app.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::ALT));
+        press(&mut app, &[KeyCode::Down]);
+        typed(&mut app, "/w");
+        press(&mut app, &[KeyCode::Down, KeyCode::Down]);
+        typed(&mut app, "m");
+        press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down]);
+        typed(&mut app, "go");
+        press(&mut app, &[KeyCode::Down]);
+        typed(&mut app, "12");
+        press(&mut app, &[KeyCode::Backspace]);
+        expected.device.push('s');
+        expected.folder.push_str("/w");
+        expected.model.push('m');
+        expected.message.push_str("go");
+        assert_eq!(app.pages.new_session.draft, expected);
+        assert_eq!(app.pages.new_session.number, "1");
+        // A row without text leaves the key to the common handling.
+        press(&mut app, &[KeyCode::Home]);
+        typed(&mut app, "?");
+        assert!(app.help);
+        assert_eq!(app.pages.new_session.draft, expected);
     }
 }
