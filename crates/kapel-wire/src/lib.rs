@@ -26,6 +26,7 @@ pub mod connlimit;
 pub mod counter;
 mod counteract;
 pub mod creationstart;
+pub mod declaredlog;
 pub mod device;
 pub mod deviceplaces;
 pub mod deviceroom;
