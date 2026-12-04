@@ -20,7 +20,7 @@ use kapel_sessions::rolemodel::ModelRole;
 use kapel_sessions::start::Started;
 use kapel_sessions::workerinput::WorkerInput;
 use kapel_sessions::{CodeTools, NewSession, Notes, Permissions, SessionRecord, StartItem, SystemRef, WorkerRequest};
-use kapel_sessions::{PlanTools, SessionBrief, SessionExtras, brief_of, gift_args};
+use kapel_sessions::{PermRule, PlanTools, SessionBrief, SessionExtras, brief_of, gift_args};
 use kapel_sessions::{center_rules, guard_main, start_center};
 use kapel_wire::centercase::{Case, CaseKind};
 use kapel_wire::centerfacts::case_prompt;
@@ -96,7 +96,7 @@ pub fn launch_center(
         start_center(request, &project.name, &case.unit, prompt).map_err(|refused| refused.error.to_string())?;
     started.record.connection = connection;
     let plan = brief_of(&parts.plan, None);
-    let (launch, notes) = gifted_launch(&started, events, local_os(), plan, Some(&folder))?;
+    let (launch, notes) = gifted_launch(&started, events, local_os(), center_rules(), plan, Some(&folder))?;
     let record = started.record;
     parts.host.launch(Launching {
         tag: Tag {
@@ -114,12 +114,13 @@ pub fn launch_center(
     Ok(record)
 }
 
-/// The launch of a center or creation session on a device of `os`: it gets the gift of its system and the
+/// The launch of a center or creation session on a device of `os` under `rules`: it gets the gift of its system and the
 /// plan tool over `plan`, and with a `folder` of this device the code tools and the read guard (R-005, R-093).
 pub(crate) fn gifted_launch(
     started: &Started,
     events: &[Recorded],
     os: Os,
+    rules: Vec<PermRule>,
     plan: String,
     folder: Option<&Path>,
 ) -> Result<(Launch, Notes), String> {
@@ -144,7 +145,7 @@ pub(crate) fn gifted_launch(
             folder: folder.to_path_buf(),
         });
     }
-    let launch = started.launch_with(os, center_rules(), extras);
+    let launch = started.launch_with(os, rules, extras);
     let mut launch = launch.map_err(|e| e.to_string())?;
     launch.args = gift_args(&gift, &plan, launch.args).map_err(|e| e.to_string())?;
     Ok((launch, notes))
@@ -281,8 +282,13 @@ cat > /dev/null
         let dir = Dir(std::env::temp_dir().join(format!("kapel-centersystem-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;
         let claude = dir.0.join("claude");
-        // It ends after both lines of the start are read: `initialize` and the first prompt.
-        stand_in(&claude, "#!/bin/sh\nread -r line; read -r line\n")?;
+        // After both lines of the start, `initialize` and the first prompt, it asks to write and keeps the answer.
+        let script = r#"#!/bin/sh
+read -r line; read -r line
+printf '{"type":"control_request","request_id":"w","request":{"subtype":"can_use_tool","tool_name":"Write","input":{"file_path":"%s/a.rs"}}}\n' "$PWD"
+read -r line; printf '%s' "$line" > "$0.part" && mv "$0.part" "$0.answer"
+"#;
+        stand_in(&claude, script)?;
         let parts = CenterParts {
             repo: dir.0.join("repo"),
             units: dir.0.join("units"),
@@ -304,6 +310,13 @@ cat > /dev/null
             ("demo", "model-a")
         );
         assert_eq!(record.system.package_version, "3");
+        let answer_file = dir.0.join("claude.answer");
+        let deadline = Instant::now() + LIMIT;
+        while !answer_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let answer = std::fs::read_to_string(&answer_file)?;
+        assert!(answer.contains(r#""behavior":"deny""#), "{answer}");
         let card = ProjectCard {
             number: 1,
             name: "demo".into(),

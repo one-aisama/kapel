@@ -11,7 +11,7 @@ use kapel_device::{Os, SshDevice, SshRunError, run};
 use kapel_journal::Recorded;
 use kapel_link::NewProject;
 use kapel_project::folders::FolderError;
-use kapel_sessions::{Notes, center_rules};
+use kapel_sessions::{Notes, author_rules};
 use std::time::Duration;
 
 /// How long the folder check on a windows device may take.
@@ -62,10 +62,10 @@ pub fn creation_launching_ssh(
     let started = center_start(parts, events, new).map_err(Refusal::Refused)?;
     // A windows launcher cannot quote the JSON of the gift, so a session there starts without it.
     let (launch, notes) = if os == Os::Windows {
-        let launch = started.launch(os, center_rules());
+        let launch = started.launch(os, author_rules());
         (launch.map_err(|e| Refusal::Refused(e.to_string()))?, Notes::default())
     } else {
-        gifted_launch(&started, events, os, String::new(), None).map_err(Refusal::Refused)?
+        gifted_launch(&started, events, os, author_rules(), String::new(), None).map_err(Refusal::Refused)?
     };
     let record = started.record;
     let flags = claude_flags(&record, launch.args);
@@ -106,6 +106,8 @@ mod tests {
     use crate::pageslive::HostLive;
     use crate::serve::tests::sample;
     use crate::wire_register::register_event;
+    use kapel_claude::Incoming;
+    use kapel_claude::session::Answer;
     use kapel_core::core::Core;
     use kapel_device::parse_ssh_devices;
     use kapel_journal::Who;
@@ -189,12 +191,30 @@ exec sh -c "$last"
                 "{error:?}"
             );
         }
-        let launching = build(&new, Os::Linux).map_err(|why| format!("{why:?}"))?;
+        // Both branches allow a write inside the project folder only, and no Bash.
+        let guarded = |launching: &mut Launching, inside: &str| {
+            for (tool, input, allowed) in [
+                ("Write", json!({ "file_path": inside }), true),
+                ("Write", json!({ "file_path": "/elsewhere/a.md" }), false),
+                ("Bash", json!({ "command": "ls" }), false),
+            ] {
+                let answer = (launching.rule)(&Incoming::CanUseTool {
+                    request_id: "q".into(),
+                    tool_name: tool.into(),
+                    input,
+                });
+                assert_eq!(matches!(answer, Some(Answer::Allow)), allowed, "{tool}: {answer:?}");
+                assert_eq!(matches!(answer, Some(Answer::Deny(_))), !allowed, "{tool}: {answer:?}");
+            }
+        };
+        let mut launching = build(&new, Os::Linux).map_err(|why| format!("{why:?}"))?;
+        guarded(&mut launching, &format!("{}/a.md", new.folder));
         assert_eq!(launching.program, ssh.to_string_lossy());
         let command = launching.args.last().ok_or("no command")?;
         assert!(command.contains(&new.folder), "{command}");
         std::fs::remove_file(dir.0.join("ssh.commands"))?;
-        let launching = build(&on_windows(r"C:\it's here"), Os::Windows).map_err(|why| format!("{why:?}"))?;
+        let mut launching = build(&on_windows(r"C:\it's here"), Os::Windows).map_err(|why| format!("{why:?}"))?;
+        guarded(&mut launching, r"C:\it's here\a.md");
         let name = format!("{}.cmd", launching.tag.record.number);
         let run = format!("\"C:\\kapel\\{name}\"");
         assert_eq!(launching.args.last(), Some(&run));
