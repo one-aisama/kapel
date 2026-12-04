@@ -25459,3 +25459,25 @@ files = ["crates/kapel/src/remoterun.rs"]
 size = 30
 check = "cargo test -p kapel"
 what = """R-055, review note: remote_gate in crates/kapel/src/remoterun.rs checks the cancel flag only before each gate step, so a flag already set still starts the prepare step of a Linux device. Check the flag before prepare: once it is set nothing starts and every step has no result. Test with the stand-in ssh: with the flag set no command of the prepare or of a step reaches the device."""
+
+# ---------- units added by a sub-center for item P-049: SC-105b: review notes of the waiting system change
+
+[[unit]]
+id = "U-2278"
+item = "P-049"
+title = "wire: only a security word of the owner answers a waiting system change"
+deps = []
+files = ["crates/kapel-wire/src/systemwaits.rs"]
+size = 40
+check = "cargo test -p kapel-wire"
+what = """R-088, R-021, R-051, review note of the answer of a waiting system change. In crates/kapel-wire/src/systemwaits.rs the search for the owner's answer takes any word of the owner with a verdict about (project kapel, that system). It must take only words of kind security ban or security class change, the kinds the check of a cited word accepts. Test that fails today: after the change waits, a no of another kind about the system settles nothing (answered returns the not-answered error and records nothing)."""
+
+[[unit]]
+id = "U-2279"
+item = "P-049"
+title = "pages test: an answer on a stale waiting system change is recorded and says why nothing changed"
+deps = []
+files = ["crates/kapel-pages/src/answer.rs"]
+size = 60
+check = "cargo test -p kapel-pages"
+what = """R-088, R-022, R-051, test only, review note of the owner's answer on a waiting system change. In the test module of crates/kapel-pages/src/answer.rs: the system is changed while the change waits, then the owner says yes: the answer returns a refusal that says the answer is recorded and the text is stale, the owner word and the inbox answer are in the journal, and the system keeps the in-between content."""
