@@ -1,10 +1,12 @@
 //! The new connection page: the harnesses with their account counts; Enter adds an account (R-125).
 
 use crate::app::App;
-use crate::draw::rows::{Row, Table, blank, c, cols, item, text};
+use crate::data::Refusal;
+use crate::draw::rows::{Row, Table, blank, c, cols, item, kv, text};
 use crate::draw::view::{View, hints};
 use crate::pages::{PageImpl, Win};
 use crate::text::{fill, t};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 /// The position of the IDE tab on the connect page.
 const IDE_TAB: usize = 1;
@@ -23,9 +25,13 @@ fn kind_rows(app: &App) -> Vec<Row> {
 }
 
 /// Connects one more account of the harness and returns to the IDE tab; a refusal keeps the page.
-fn connect(app: &mut App, kind: &str) {
-    if app.source.connect_harness(kind, "").is_err() {
-        app.say(t("connect.account_refused"));
+fn connect(app: &mut App, kind: &str, label: &str) {
+    if let Err(refusal) = app.source.connect_harness(kind, label) {
+        let key = match refusal {
+            Refusal::Already => "connect.account_already",
+            _ => "connect.account_refused",
+        };
+        app.say(t(key));
         return;
     }
     let added = app.source.links().into_iter().rfind(|l| l.harness == kind);
@@ -46,13 +52,16 @@ impl PageImpl for HarnessNew {
         t("connect.account_crumb")
     }
 
-    fn view(&self, app: &App, _win: &Win) -> View {
+    fn view(&self, app: &App, win: &Win) -> View {
         let mut rows = kind_rows(app);
+        let typed = format!("{}▏", win.label);
+        rows.extend([blank(), kv(&t("connect.account_label"), &typed)]);
         rows.extend([blank(), text(t("connect.account_note"))]);
         View {
             rows,
             hints: hints(&[
                 ("↑↓", &t("connect.hint_select")),
+                (&t("connect.key_text"), &t("connect.hint_input")),
                 ("Enter", &t("connect.hint_connect")),
                 ("Esc", &t("connect.hint_back")),
             ]),
@@ -62,8 +71,25 @@ impl PageImpl for HarnessNew {
 
     fn enter(&self, app: &mut App, win: &Win) {
         if let Some(kind) = app.source.harness_kinds().into_iter().nth(win.sel) {
-            connect(app, &kind);
+            connect(app, &kind, &win.label);
         }
+    }
+
+    fn form_key(&self, app: &mut App, _win: &Win, key: KeyEvent) -> bool {
+        let command = key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let Some(win) = app.win_mut() else {
+            return false;
+        };
+        match key.code {
+            // A Ctrl or Alt combination is not text of the label.
+            KeyCode::Char(_) if command => {}
+            KeyCode::Char(ch) => win.label.push(ch),
+            KeyCode::Backspace => {
+                win.label.pop();
+            }
+            _ => return false,
+        }
+        true
     }
 }
 
@@ -71,8 +97,7 @@ impl PageImpl for HarnessNew {
 mod tests {
     use super::*;
     use crate::pages::Page;
-    use crate::shot::{press, render_text, sample_app};
-    use ratatui::crossterm::event::KeyCode;
+    use crate::shot::{press, render_text, sample_app, typed};
 
     /// The new connection page, opened from the IDE tab.
     fn page() -> App {
@@ -110,5 +135,19 @@ mod tests {
         assert_eq!(added.as_deref(), Some(label));
         assert_eq!(counts(&app)[1], ["Codex", "3"]);
         assert!(render_text(&mut app, 160, 48).contains("account 3"));
+    }
+
+    #[test]
+    fn a_typed_label_names_the_new_account() {
+        let mut app = page();
+        press(&mut app, &[KeyCode::Down]);
+        typed(&mut app, "work?x");
+        press(&mut app, &[KeyCode::Backspace, KeyCode::Backspace]);
+        assert!(render_text(&mut app, 160, 48).contains("work▏"));
+        press(&mut app, &[KeyCode::Enter]);
+        let added = app.source.links().pop().map(|l| l.label());
+        assert_eq!(added.as_deref(), Some("Codex · work"));
+        press(&mut app, &[KeyCode::End, KeyCode::Enter]);
+        assert_eq!(app.win().map(|w| w.label.as_str()), Some(""));
     }
 }
