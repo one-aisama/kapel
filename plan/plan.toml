@@ -23325,3 +23325,55 @@ files = ["crates/kapel/tests/system_session.rs"]
 size = 45
 check = "cargo test -p kapel"
 what = """R-012, R-136. Extend crates/kapel/tests/system_session.rs: a second system web is seeded in the journal (system_created) before serving; after the new system is saved, the owner sends StartSystemSession naming it; the stand-in claude, finding system.json in its folder, changes the rule body and ends its turn; Query::System history then shows the second session; the stored rule is the changed one and web equals its seeded content."""
+
+# ---------- units added by a sub-center for item P-047: SC-81d: non-blocking review notes as own units (R-051)
+
+[[unit]]
+id = "U-2078"
+item = "P-047"
+title = "The tests of a retried ssh line assert that the unit's attempt counter stays"
+deps = []
+files = ["crates/kapel/tests/session_cut.rs", "crates/kapel/tests/line_slow.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-064 (review note): crates/kapel/tests/session_cut.rs and the failed creation case of crates/kapel/tests/line_slow.rs show a no result and a retry but do not assert that the unit's attempt counter does not grow and that no run counts as red. Add that assertion to both, from the journal or the counter the program itself keeps. No product change unless the assertion shows a defect."""
+
+[[unit]]
+id = "U-2079"
+item = "P-047"
+title = "kapel status shows a core's error reply instead of calling it busy"
+deps = []
+files = ["crates/kapel/src/main.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-010, R-125 (review note): in crates/kapel/src/main.rs status prints kapel core is busy also when the connected core answers with an error (for example a protocol version mismatch). Print the core's error message then, with exit code 1; busy and 4 stay for a core that gives no answer in time or closes without one. Test both."""
+
+[[unit]]
+id = "U-2080"
+item = "P-047"
+title = "The wiring of the places no longer takes the unused ssh devices"
+deps = []
+files = ["crates/kapel/src/remoteserve.rs", "crates/kapel/src/serve.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """Review note: since a cut ssh session needs no sign of life, crates/kapel/src/remoteserve.rs wire ignores Places.devices while crates/kapel/src/serve.rs still fills it. Remove the field and what only fed it. No behaviour change; existing tests stay as they are."""
+
+[[unit]]
+id = "U-2081"
+item = "P-047"
+title = "The build of a pinned serve makes no environment gate that the desk drops"
+deps = ["U-2080"]
+files = ["crates/kapel/src/serve.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/remoteenv.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-083, R-010 (review note): crates/kapel/src/serve.rs build_with still builds remoteenv::driver_check for a pinned ssh device (an ssh install at startup) and with_ssh_desk then drops that gate in favour of the desk's package check. Let build_with leave a pinned device without a gate that is only thrown away, while a driver built with a pinned device and no desk still gives out no unit against an unchecked package. Test both."""
+
+[[unit]]
+id = "U-2082"
+item = "P-047"
+title = "A refused package install fails the line preparation with its own reason"
+deps = []
+files = ["crates/kapel/src/fleetharness.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-083 (review note): the tests of the off-turn fleet launch cannot tell a failed package install from a failed folder preparation, and none covers an install that is refused while ssh answers (a newer package, or one that needs the owner's word). Add a test in crates/kapel/src/fleetharness.rs: with a reachable stand-in whose install is refused, the session ends before its start with the install's reason, no folder is prepared and no claude runs."""
