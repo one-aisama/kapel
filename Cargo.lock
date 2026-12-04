@@ -760,6 +760,7 @@ version = "0.1.0"
 dependencies = [
  "kapel-gate",
  "kapel-model",
+ "kapel-winsandbox",
  "serde",
  "serde_json",
  "toml",
