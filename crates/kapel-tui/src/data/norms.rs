@@ -1,5 +1,7 @@
 //! Data of the Norms page: the declared settings of a project by group (R-143, R-144).
 
+use crate::data::Refusal;
+
 /// The latest change of a setting.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SettingChange {
@@ -37,6 +39,11 @@ pub trait NormsSource {
     fn setting_groups(&self, _project: &str) -> Vec<SettingGroup> {
         Vec::new()
     }
+
+    /// Changes a setting of the project, with the reason of the change.
+    fn set_setting(&mut self, _project: &str, _name: &str, _value: &str, _why: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
 }
 
 #[cfg(test)]
@@ -45,7 +52,9 @@ mod tests {
     use crate::source::Offline;
 
     #[test]
-    fn offline_has_no_settings() {
+    fn offline_has_no_settings_and_changes_none() {
         assert!(Offline.setting_groups("shop-bot").is_empty());
+        let set = Offline.set_setting("shop-bot", "secret scan", "off", "why");
+        assert_eq!(set, Err(Refusal::Unavailable));
     }
 }
