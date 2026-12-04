@@ -1,9 +1,11 @@
-//! The Attempt page of a served project shows the gate step of a unit while its gate runs (R-104).
+//! The Attempt and Run pages of a served project show the running test of a unit while its gate runs (R-104).
 #![cfg(target_os = "linux")]
 
 use kapel_core::client::CoreLink;
+use kapel_journal::{Recorded, read_all};
 use kapel_link::StepState::{Current, Done, Pending};
-use kapel_link::{AttemptPage, Link, Page, Query, TestState};
+use kapel_link::{AttemptPage, Link, Page, Query, RunPage, TestRow, TestState};
+use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -64,29 +66,45 @@ impl Drop for Served {
     }
 }
 
-/// Asks for the Attempt page of the unit until `ready` accepts it.
-fn page(link: &mut CoreLink, ready: impl Fn(&AttemptPage) -> bool) -> R<AttemptPage> {
-    let query = Query::ProjectAttempt {
-        project: "sample".to_owned(),
-        unit: "U-1".to_owned(),
-    };
+/// Asks for the Attempt page of the unit and the Run page of its latest run until `ready` accepts them.
+fn pages(link: &mut CoreLink, ready: impl Fn(&AttemptPage, &RunPage) -> bool) -> R<(AttemptPage, RunPage)> {
+    let project = || "sample".to_owned();
     let started = Instant::now();
     loop {
-        let answer = link.page(&query);
-        if let Ok(Page::ProjectAttempt(attempt)) = &answer
-            && ready(attempt)
+        let unit = "U-1".to_owned();
+        let attempt = link.page(&Query::ProjectAttempt {
+            project: project(),
+            unit,
+        });
+        if let Ok(Page::ProjectAttempt(attempt)) = &attempt
+            && let Some(run) = attempt.runs.last().map(|run| run.id.clone())
+            && let Ok(Page::ProjectRun(run)) = link.page(&Query::ProjectRun {
+                project: project(),
+                run,
+            })
+            && ready(attempt, &run)
         {
-            return Ok(attempt.clone());
+            return Ok((attempt.clone(), run));
         }
         if started.elapsed() > Duration::from_secs(50) {
-            return Err(format!("the page did not get there: {answer:#?}").into());
+            return Err(format!("the pages did not get there: {attempt:#?}").into());
         }
         std::thread::sleep(Duration::from_millis(50));
     }
 }
 
+/// The data of the journal entries of one kind, in order.
+fn data(entries: &[Recorded], kind: &str) -> Vec<Value> {
+    let own = entries.iter().map(Recorded::event).filter(|e| e.kind == kind);
+    own.filter_map(|e| e.data.clone()).collect()
+}
+
+fn states(tests: &[TestRow]) -> Vec<(&str, TestState)> {
+    tests.iter().map(|t| (t.name.as_str(), t.state)).collect()
+}
+
 #[test]
-fn the_attempt_page_shows_the_gate_step_of_a_unit_while_its_gate_waits() -> R {
+fn the_attempt_and_run_pages_show_the_running_test_of_a_unit_while_its_gate_waits() -> R {
     let dir = std::env::temp_dir().join(format!("kapel-page-attempt-{}", std::process::id()));
     let mut served = Served(None, dir.clone());
     let repo = dir.join("repo");
@@ -133,10 +151,20 @@ fn the_attempt_page_shows_the_gate_step_of_a_unit_while_its_gate_waits() -> R {
 
     let gate_is = |state| move |a: &AttemptPage| a.steps.iter().any(|s| s.step == "Gate" && s.state == state);
     // A running test says that the clone of the gate is there and its step has been started.
-    let waiting = |a: &AttemptPage| gate_is(Current)(a) && a.tests.iter().any(|t| t.state == TestState::Running);
-    let attempt = page(&mut link, waiting).map_err(explained)?;
+    let running = |tests: &[TestRow]| tests.iter().any(|t| t.state == TestState::Running);
+    let waiting = |a: &AttemptPage, r: &RunPage| gate_is(Current)(a) && running(&a.tests) && running(&r.tests);
+    let (attempt, run) = pages(&mut link, waiting).map_err(explained)?;
     let steps: Vec<_> = attempt.steps.iter().map(|s| s.state).collect();
     assert_eq!(steps, [Done, Done, Done, Current, Pending], "{attempt:#?}");
+    let shown = [("wait", TestState::Running), ("unit check", TestState::Pending)];
+    assert_eq!(states(&attempt.tests), shown, "{attempt:#?}");
+    assert_eq!(states(&run.tests), shown, "{run:#?}");
+    assert_eq!((run.unit.as_deref(), run.state.as_str()), (Some("U-1"), "running"));
+    // The same names and the same running one as the journal has.
+    let entries = read_all(&journal)?.events;
+    let planned = json!({"tests": ["wait", "unit check"]});
+    assert_eq!(data(&entries, "gate_tests_planned"), [planned]);
+    assert_eq!(data(&entries, "gate_test_started"), [json!({"test": "wait"})]);
 
     // The gate is let go and ends before the program is stopped, so no waiting step is left behind.
     for clone in std::fs::read_dir(dir.join("units"))? {
@@ -145,6 +173,6 @@ fn the_attempt_page_shows_the_gate_step_of_a_unit_while_its_gate_waits() -> R {
             std::fs::write(clone.path().join("go"), "")?;
         }
     }
-    page(&mut link, gate_is(Done)).map_err(explained)?;
+    pages(&mut link, |a, _| gate_is(Done)(a)).map_err(explained)?;
     Ok(())
 }
