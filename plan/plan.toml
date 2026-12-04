@@ -24658,3 +24658,25 @@ files = ["crates/kapel-wire/src/declaredvalue.rs", "crates/kapel-wire/src/declar
 size = 80
 check = "cargo test -p kapel-wire"
 what = """R-144, R-106. In kapel-wire declaredvalue an override whose value no longer fits the declaration is ignored and the setting is marked stale. Fix in declaredlog: a new override over a stale one records 'was' as the effective default while the replay demands the 'became' of the previous record, so the project's overrides would fail with a mismatch; make the recorded 'was' of a new override the value of the previous override of that name when there is one (the check of an equal value stays against the effective value). Test: a stale override, then a new one, and the replay and the effective values both work."""
+
+# ---------- units added by a sub-center for item P-049: SC-105b: review notes of the version and owner word units
+
+[[unit]]
+id = "U-2203"
+item = "P-049"
+title = "serve test: the creation session carries the version of the chosen system, not of another one"
+deps = []
+files = ["crates/kapel/src/pagescreation.rs"]
+size = 20
+check = "cargo test -p kapel --lib pagescreation"
+what = """R-135, R-051, test only, review note of the version of center and creation sessions. In the creation test of crates/kapel/src/pagescreation.rs that stores two systems with the same package version, give them different versions, so the test fails if the version of any system but the chosen one is read. Keep every assert."""
+
+[[unit]]
+id = "U-2204"
+item = "P-049"
+title = "wire test: a rewrite with two changes that need the owner's word is refused whole"
+deps = []
+files = ["crates/kapel-wire/src/systemauthored.rs"]
+size = 50
+check = "cargo test -p kapel-wire"
+what = """R-088, R-051, test only, review note of the cited owner word. In the test module of crates/kapel-wire/src/systemauthored.rs: a rewrite that changes two security elements, applied by apply_by_word with one recorded yes about the system, is refused and records nothing; both elements stay as they were."""
