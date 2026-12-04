@@ -340,6 +340,7 @@
 | `crates/kapel-tui/src/data/processes.rs` | Data and actions of the Processes page (R-125). |
 | `crates/kapel-tui/src/data/projects.rs` | Data and actions of the list of projects (R-125). |
 | `crates/kapel-tui/src/data/sessions.rs` | Data and actions of the Sessions page (R-125). |
+| `crates/kapel-tui/src/data/settings.rs` | Data of the interface settings: each setting with its value and choices (R-120, R-125). |
 | `crates/kapel-tui/src/data/systems.rs` | Data and actions of the Systems page (R-125). |
 | `crates/kapel-tui/src/data/work.rs` | Data and actions of the work area (R-125). |
 | `crates/kapel-tui/src/draw/body.rs` | Body of a window: the rows of its page (R-121). |
@@ -407,6 +408,7 @@
 | `crates/kapel-tui/src/sample/processes.rs` | Sample data of the Processes page. |
 | `crates/kapel-tui/src/sample/projects.rs` | Sample data of the list of projects. |
 | `crates/kapel-tui/src/sample/sessions.rs` | Sample data of the Sessions page. |
+| `crates/kapel-tui/src/sample/settings.rs` | Sample data of the interface settings. |
 | `crates/kapel-tui/src/sample/systems.rs` | Sample data of the Systems page. |
 | `crates/kapel-tui/src/sample/work.rs` | Sample data of the work area. |
 | `crates/kapel-tui/src/screen/conversation.rs` | The work area: session line, conversation and the line of background work (R-125, R-129). |

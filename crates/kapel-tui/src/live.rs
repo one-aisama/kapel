@@ -14,6 +14,7 @@ use kapel_link::{Action, Link, LinkError, Page, Query};
 use crate::data::Refusal;
 use crate::data::norms::NormsSource;
 use crate::data::projects::{ProjectRow, ProjectState, ProjectsSource};
+use crate::data::settings::SettingsSource;
 use crate::data::work::WorkSource;
 
 /// The source while a core is linked.
@@ -91,6 +92,8 @@ impl WorkSource for Live {
     }
 }
 impl NormsSource for Live {}
+
+impl SettingsSource for Live {}
 
 #[cfg(test)]
 mod tests {
