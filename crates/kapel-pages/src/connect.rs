@@ -120,6 +120,7 @@ mod tests {
     use kapel_core::core::Core;
     use kapel_core::pages::{Pages, Refusal};
     use kapel_link::{Action, Page, Query};
+    use kapel_project::connections::CONNECTIONS_SET;
     use kapel_system::connection::{Connection, added_event};
     use kapel_system::envlink::{LinkKind, link_event};
     use serde_json::{Value, json};
@@ -293,6 +294,43 @@ mod tests {
         let unknown = Query::ConnectionRecords { project: "nope".into() };
         let refused = backend.page_at(&core, &unknown, 0);
         assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_connection_without_a_record_or_a_connected_harness_shows_as_not_connected() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-unconnected-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let package = json!({"version": 1, "elements": [], "docs": []});
+        let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
+        let data = json!({"card": card, "package": package});
+        put(&mut core, "p", "project_registered", "owner", None, data)?;
+        core.record(added_event(&Connection {
+            name: "a".into(),
+            harness: "claude_code".into(),
+            login: "login-a".into(),
+            device: "d1".into(),
+        }))?;
+        core.record(link_event(LinkKind::Connected, "claude_code"))?;
+        core.record(link_event(LinkKind::Disconnected, "claude_code"))?;
+        // The owner's action refuses an unknown name, so the listing is recorded as it stands.
+        let listing = json!({"connections": ["unadded", "a"], "primary": "unadded"});
+        put(&mut core, "p", CONNECTIONS_SET, "owner", None, listing)?;
+        let row = |name: &str, harness: &str, login: &str, device: &str, primary: bool| ConnectionRecordRow {
+            name: name.into(),
+            harness: harness.into(),
+            login: login.into(),
+            device: device.into(),
+            connected: false,
+            primary,
+            open_sessions: 0,
+        };
+        let expected = [
+            row("unadded", "", "", "", true),
+            row("a", "claude_code", "login-a", "d1", false),
+        ];
+        assert_eq!(connection_records(core.events_after(0), "p"), expected);
         Ok(())
     }
 }
