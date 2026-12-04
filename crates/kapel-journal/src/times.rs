@@ -1,6 +1,7 @@
-//! Open runs, active items and gates, and the times set on the entry that ends each (R-100).
+//! Open runs, active items, gates, sessions and merges, and the times set on the entry that ends each (R-100).
 
 use crate::event::{Event, Times};
+use crate::state::STATUS_KIND;
 use std::collections::HashMap;
 
 /// What can be open.
@@ -12,12 +13,16 @@ enum Key {
     Active(String, String, String),
     /// (project, unit, commit) of the tests of a unit gate.
     Gate(String, String, String),
+    /// (project, session number) of a created session.
+    Session(String, String),
+    /// (project, unit) of a unit in the merge queue.
+    Merge(String, String),
 }
 
 /// Journal times of an open entry: queued, started.
 type Open = (Option<u64>, Option<u64>);
 
-/// What the journal remembers of the runs, active items and gates not ended yet.
+/// What the journal remembers of the runs, active items, gates, sessions and merges not ended yet.
 #[derive(Debug, Default)]
 pub(crate) struct OpenRuns {
     open: HashMap<Key, Open>,
@@ -62,6 +67,35 @@ impl OpenRuns {
                 return None;
             }
             "gate_tests_finished" => gate(event).map(|key| self.end(key)).unwrap_or_default(),
+            "session_created" => {
+                self.change(session(event)?).1 = Some(at_ms);
+                return None;
+            }
+            // A session that broke off may still be dropped: it stays known.
+            "session_broke_off" => session(event)
+                .and_then(|key| self.open.get(&key).copied())
+                .unwrap_or_default(),
+            "session_dropped" => session(event).map(|key| self.end(key)).unwrap_or_default(),
+            STATUS_KIND => {
+                if event.data.as_ref()?.get("status")?.as_str()? == "in_merge_queue" {
+                    *self.change(merge(&event.project, event.unit.as_deref()?)) = (Some(at_ms), None);
+                }
+                return None;
+            }
+            "main_move_started" => {
+                let units = event.data.as_ref()?.get("units")?.as_array()?;
+                for unit in units.iter().filter_map(|unit| unit.as_str()) {
+                    let key = merge(&event.project, unit);
+                    if self.open.contains_key(&key) {
+                        // A move tried again replaces the start of the one before.
+                        self.change(key).1 = Some(at_ms);
+                    }
+                }
+                return None;
+            }
+            "merge_finished" => (event.unit.as_deref())
+                .map(|unit| self.end(merge(&event.project, unit)))
+                .unwrap_or_default(),
             _ => return None,
         };
         Some(Times {
@@ -128,6 +162,18 @@ fn gate(event: &Event) -> Option<Key> {
     Some(Key::Gate(event.project.clone(), unit, commit))
 }
 
+/// The key of the session an event is about: `who.session`, else `data.session`.
+fn session(event: &Event) -> Option<Key> {
+    let in_data = || event.data.as_ref()?.get("session")?.as_str().map(str::to_owned);
+    let number = event.who.session.clone().or_else(in_data)?;
+    Some(Key::Session(event.project.clone(), number))
+}
+
+/// The key of the merge of a unit.
+fn merge(project: &str, unit: &str) -> Key {
+    Key::Merge(project.to_owned(), unit.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,7 +190,9 @@ mod tests {
         v["seq"] = 1.into();
         v["kind"] = kind.into();
         v["project"] = project.into();
-        v["who"] = serde_json::json!({"role": "program"});
+        if v["who"].is_null() {
+            v["who"] = serde_json::json!({"role": "program"});
+        }
         let recorded = j.append(serde_json::from_value(v).unwrap()).unwrap();
         (recorded.at_ms(), recorded.times().cloned())
     }
@@ -340,5 +388,90 @@ mod tests {
         assert_eq!(times, Some(all));
         let again = send(&mut j, "p", "gate_tests_finished", tests).1.unwrap();
         assert_eq!((again.queued_ms, again.started_ms), (None, None));
+    }
+
+    #[test]
+    fn broken_off_and_dropped_sessions_get_the_created_time() {
+        let dir = TestDir::new("times", "session");
+        let path = dir.join("j.jsonl");
+        let mut j = Journal::open(&path).unwrap();
+        let by_who = serde_json::json!({"who": {"role": "executor", "session": "1"}});
+        let by_data = serde_json::json!({"data": {"session": "1"}});
+        let (started, none) = send(&mut j, "p", "session_created", by_who.clone());
+        assert_eq!(none, None);
+        drop(j);
+        let mut j = Journal::open(&path).unwrap();
+        // Another project or number is another session; without a number nothing is known.
+        let other = serde_json::json!({"data": {"session": "2"}});
+        for (project, more) in [("q", by_data.clone()), ("p", other), ("p", serde_json::json!({}))] {
+            for kind in ["session_broke_off", "session_dropped"] {
+                let (finished, times) = send(&mut j, project, kind, more.clone());
+                let only = Times {
+                    queued_ms: None,
+                    started_ms: None,
+                    finished_ms: finished,
+                };
+                assert_eq!(times, Some(only));
+            }
+        }
+        for (kind, more) in [("session_broke_off", by_data), ("session_dropped", by_who.clone())] {
+            let (finished, times) = send(&mut j, "p", kind, more);
+            let both = Times {
+                queued_ms: None,
+                started_ms: Some(started),
+                finished_ms: finished,
+            };
+            assert_eq!(times, Some(both));
+        }
+        let again = send(&mut j, "p", "session_dropped", by_who).1.unwrap();
+        assert_eq!(again.started_ms, None);
+    }
+
+    #[test]
+    fn finished_merge_gets_all_three_times_and_is_forgotten() {
+        let dir = TestDir::new("times", "merge");
+        let path = dir.join("j.jsonl");
+        let mut j = Journal::open(&path).unwrap();
+        let unit = serde_json::json!({"unit": "U-1"});
+        let status = |status: &str| serde_json::json!({"unit": "U-1", "data": {"status": status}});
+        let moved = |units: &[&str]| serde_json::json!({"data": {"units": units}});
+        // A move before the unit is queued is not its start.
+        send(&mut j, "p", "main_move_started", moved(&["U-1"]));
+        send(&mut j, "p", "status", status("in_merge_queue"));
+        send(&mut j, "p", "main_move_started", moved(&["U-1"]));
+        // The latest queueing counts, and other statuses do not.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let (queued, none) = send(&mut j, "p", "status", status("in_merge_queue"));
+        assert_eq!(none, None);
+        send(&mut j, "p", "status", status("merged"));
+        send(&mut j, "p", "main_move_started", moved(&["U-2"]));
+        send(&mut j, "q", "main_move_started", moved(&["U-1"]));
+        let before = send(&mut j, "q", "merge_finished", unit.clone()).1.unwrap();
+        assert_eq!((before.queued_ms, before.started_ms), (None, None));
+        j.begin_batch();
+        send(&mut j, "p", "main_move_started", moved(&["U-1"]));
+        j.rollback_batch();
+        j.begin_batch();
+        let unstarted = send(&mut j, "p", "merge_finished", unit.clone()).1.unwrap();
+        assert_eq!((unstarted.queued_ms, unstarted.started_ms), (Some(queued), None));
+        j.rollback_batch();
+        let (started, none) = send(&mut j, "p", "main_move_started", moved(&["U-2", "U-1"]));
+        assert_eq!(none, None);
+        drop(j);
+        let mut j = Journal::open(&path).unwrap();
+        let (finished, times) = send(&mut j, "p", "merge_finished", unit.clone());
+        let all = Times {
+            queued_ms: Some(queued),
+            started_ms: Some(started),
+            finished_ms: finished,
+        };
+        assert_eq!(times, Some(all));
+        let (finished, again) = send(&mut j, "p", "merge_finished", unit);
+        let only = Times {
+            queued_ms: None,
+            started_ms: None,
+            finished_ms: finished,
+        };
+        assert_eq!(again, Some(only));
     }
 }
