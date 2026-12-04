@@ -340,6 +340,7 @@
 | `crates/kapel-tui/src/data/norms.rs` | Data of the Norms page: the declared settings of a project by group (R-143, R-144). |
 | `crates/kapel-tui/src/data/notices.rs` | Data and actions of the Notifications window (R-124). |
 | `crates/kapel-tui/src/data/processes.rs` | Data and actions of the Processes page (R-125). |
+| `crates/kapel-tui/src/data/processes/run.rs` | The details of one run: where it stands and its tests (R-104, R-125). |
 | `crates/kapel-tui/src/data/projects.rs` | Data and actions of the list of projects (R-125). |
 | `crates/kapel-tui/src/data/sessions.rs` | Data and actions of the Sessions page (R-125). |
 | `crates/kapel-tui/src/data/settings.rs` | Data of the interface settings: each setting with its value and choices (R-120, R-125). |
