@@ -3,23 +3,8 @@
 use kapel_gate::batch::parse_batch_verdicts;
 use kapel_journal::Recorded;
 
-/// The units of the batch review of the session `number`; none for any other session.
-fn batch(events: &[Recorded], project: &str, number: &str) -> Vec<String> {
-    (events.iter().map(Recorded::event))
-        .filter(|e| e.kind == "batch_review_started" && e.project == project)
-        .filter(|e| e.data.as_ref().is_some_and(|data| data["session"] == number))
-        .filter_map(|e| e.unit.clone())
-        .collect()
-}
-
-/// The units the reviewer `number` reviews: those of its batch, else `unit` alone.
-pub(crate) fn units(events: &[Recorded], project: &str, number: &str, unit: &str) -> Vec<String> {
-    let units = batch(events, project, number);
-    if units.is_empty() { vec![unit.to_owned()] } else { units }
-}
-
 /// Each unit of the reviewer `number` with its answer, as a reviewer of that unit alone would give it;
-/// a unit of a batch whose verdict is not read has none.
+/// a unit of a batch whose verdict is not read has none. Without a `text` no unit has one.
 pub(crate) fn answers(
     events: &[Recorded],
     project: &str,
@@ -27,7 +12,12 @@ pub(crate) fn answers(
     unit: &str,
     text: Option<&str>,
 ) -> Vec<(String, Option<String>)> {
-    let units = batch(events, project, number);
+    // The units of the batch review of this session; none for any other session.
+    let units: Vec<String> = (events.iter().map(Recorded::event))
+        .filter(|e| e.kind == "batch_review_started" && e.project == project)
+        .filter(|e| e.data.as_ref().is_some_and(|data| data["session"] == number))
+        .filter_map(|e| e.unit.clone())
+        .collect();
     if units.is_empty() {
         return vec![(unit.to_owned(), text.map(str::to_owned))];
     }
@@ -137,23 +127,22 @@ done
                 std::thread::sleep(Duration::from_millis(20));
             }
             let got: Vec<_> = units.iter().map(|unit| outcome(&core, unit)).collect();
-            let want = match answer {
-                Some(_) => [json!(true), json!(false), Value::Null],
-                None => [Value::Null, Value::Null, Value::Null],
-            };
+            let none = [Value::Null, Value::Null, Value::Null];
+            let want = answer.map_or(none, |_| [json!(true), json!(false), Value::Null]);
             assert_eq!(got, want.map(Some));
             let folder = std::fs::read_to_string(dir.join("claude.pwd"))?;
             assert_eq!(std::path::Path::new(folder.trim()), repo.canonicalize()?);
             // Each verdict file carries the commit its unit handed in and a fingerprint of its own.
             let mut fingerprints = std::collections::BTreeSet::new();
-            for unit in units.iter().take(if answer.is_some() { 2 } else { 0 }) {
+            let judged = if answer.is_some() { 2 } else { 0 };
+            for unit in &units[..judged] {
                 let file = repo.join(format!(".git/kapel/verdicts/{unit}.json"));
                 let file: Value = serde_json::from_str(&std::fs::read_to_string(file)?)?;
                 let handed = first(&core, "result_handed_in", unit).ok_or("no hand-in")?;
                 assert_eq!(file["commit"], handed["commit"]);
                 fingerprints.insert(file["fingerprint"].to_string());
             }
-            assert_eq!(fingerprints.len(), if answer.is_some() { 2 } else { 0 });
+            assert_eq!(fingerprints.len(), judged);
         }
         Ok(())
     }

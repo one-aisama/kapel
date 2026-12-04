@@ -281,11 +281,11 @@ impl LocalFeed {
             signals.push(Signal::NoHandIn { unit: unit.clone() });
         } else {
             let ctx = context(&self.parts);
-            for unit in batchanswer::units(core.events_after(0), ctx.project, number, unit) {
+            for (unit, none) in batchanswer::answers(core.events_after(0), ctx.project, number, unit, None) {
                 if self.reviews.waits_for_review(&unit) {
                     signals.extend(match rejected {
                         Some(why) => self.reviews.refused(core, &ctx, &unit, number, why),
-                        None => self.reviews.answer(core, &ctx, &unit, number, None),
+                        None => self.reviews.answer(core, &ctx, &unit, number, none.as_deref()),
                     });
                 }
             }
