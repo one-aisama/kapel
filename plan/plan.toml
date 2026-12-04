@@ -25872,3 +25872,55 @@ files = ["crates/kapel-tui/src/pages/newproject.rs"]
 size = 70
 check = "cargo test -p kapel-tui"
 what = """R-142. crates/kapel-tui/src/pages/newproject.rs create() makes the missing folder levels before create_project, so a refused creation leaves empty folders. For the device local skip make_folder: the core makes the missing folder of an accepted creation. Other devices keep today's behaviour. A typed folder of the device local must still be sent in full (live/newproject.rs expands the home folder). Tests: on the device local no folder is asked for and a refusal leaves nothing asked but the project; the existing level-by-level test moves to another device."""
+
+# ---------- units added by a sub-center for item P-056: SC-95b: a broken-off center or sub-center is followed by a new one; connection records on the Connections page
+
+[[unit]]
+id = "U-2317"
+item = "P-056"
+title = "kapel: a center session that broke off is followed by one that takes over its case"
+deps = []
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 100
+check = "cargo test -p kapel --lib center"
+what = """R-101, R-141 (decision of the build center): a silent center that is broken off is followed by a new one that takes over its open work. Today in centerdesk.rs CenterDesk::dropped gives up the case, wave review or view of a closed session, and a center desk session that ends without a result gets no session_dropped event, so it stays working in the registry and with listed connections center_turn keeps it for ever. Change dropped: (1) when the session is not in a terminal state in the registry (it has a state and it is not terminal), record its session_dropped event (as subdesk.rs stop_ended builds one from created_event) with data session and reason; (2) when the journal holds a session_broke_off event whose data names this session and it is the open case or view call, only forget the open call: record no center_gave_up, wave_review_gave_up or view_gave_up, so the next advance calls a successor for the same work (linked by start_next_center when a connection is named); in call() the successor of a broken-off session also gets the handover text of it, also on the same connection. Every other end gives up as today. Test with a stand-in claude as the desk tests do: a case session recorded as broken off and dropped leaves the case open, is finished in the registry, and the next advance records a second center_called for the same case and no center_gave_up."""
+
+[[unit]]
+id = "U-2318"
+item = "P-056"
+title = "kapel-wire: a sub-center that waits for a case is not silent"
+deps = []
+files = ["crates/kapel-wire/src/silence.rs"]
+size = 60
+check = "cargo test -p kapel-wire silence"
+what = """R-101, R-091. A sub-center that ended its turn waits for the next case; it records subcenter_turn and stays working in the registry, so kapel-wire silence.rs breaks it off after session_silent_secs (default 1800), long before the keep-alive that is due near the cache lifetime (default 3600). In silent(): a session whose latest subcenter_turn event (by who.session) is not followed by a later subcenter_sent event of that session is waiting and is not reported, whatever other events its result line gave. After a subcenter_sent the silence is measured from the latest event as today. Tests: a session after subcenter_turn is not reported past the threshold; after a later subcenter_sent with no further event it is reported once the threshold has passed since that event."""
+
+[[unit]]
+id = "U-2319"
+item = "P-056"
+title = "kapel: a message to a waiting sub-center is journalled, and a silent one is replaced"
+deps = ["U-2318"]
+files = ["crates/kapel/src/subdesk.rs", "crates/kapel/src/subwake.rs"]
+size = 100
+check = "cargo test -p kapel --lib sub"
+what = """R-101, R-091, R-016. In subdesk.rs every send to a sub-center (a case, and the keep-alive sent through crate::subwake::sweep) records a program event subcenter_sent of the project whose who.session is the sub-center and whose data names the session (kapel-wire silence.rs measures silence from it). If the record fails, report it on stderr and still send. Add one test to the unix tests of subdesk.rs (use the existing desk helper and a stand-in claude that shows its init line and then reads and says nothing, with session_silent_secs set to 1 through change_setting): a sub-center that stays silent gets session_broke_off and session_dropped, and a new sub-center is started for the same plan item (a second subcenter_scope naming that item)."""
+
+[[unit]]
+id = "U-2320"
+item = "P-056"
+title = "kapel-link: a query and page for the connection records"
+deps = []
+files = ["crates/kapel-link/src/other.rs", "crates/kapel-link/src/query.rs", "crates/kapel-link/src/page.rs", "crates/kapel-link/src/lib.rs"]
+size = 60
+check = "cargo test -p kapel-link"
+what = """R-140 (decision of the build center): the Connections page also lists the connection records of a project, the primary one marked. In kapel-link add the query ConnectionRecords { project: String } and the page variant ConnectionRecords(Vec<ConnectionRecordRow>), with a new public row type ConnectionRecordRow { name, harness, login, device: Strings; connected: bool; primary: bool; open_sessions: u32 } exported from lib.rs; the login is the account label, never a secret. Add the query to the round-trip test of query.rs and one round-trip assertion for the page. The pages that answer it are the next unit; if another crate needs a match arm to compile, answer Unavailable there."""
+
+[[unit]]
+id = "U-2321"
+item = "P-056"
+title = "pages: the connection records of a project, the primary one marked"
+deps = ["U-2320"]
+files = ["crates/kapel-pages/src/connect.rs", "crates/kapel-pages/src/backend.rs"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-140. kapel-pages answers the query ConnectionRecords { project } (kapel-link): one row for every connection the project lists (kapel_project::connections::project_connections), the primary first and then the others in listed order, filled from the added connection records (kapel_system::connection::Connections): harness, login label, device, connected (its harness environment is connected), primary true only for the primary, open_sessions counted from the registry as create.rs connected_records counts them. A listed name with no record keeps empty harness, login and device and connected false. A project without a listing gives an empty list; an unregistered project is refused like the other project queries (add it to the project match in backend.rs). Put the rows in connect.rs. Test through Backend: three connections added, a project lists two with the second as primary; the page shows exactly those two, the primary first and marked."""
