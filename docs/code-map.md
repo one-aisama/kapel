@@ -328,6 +328,7 @@
 | `crates/kapel-tui/src/data/harness.rs` | Data and actions of the harness (R-125). |
 | `crates/kapel-tui/src/data/mod.rs` | What the pages read and send, one trait per area (R-125). |
 | `crates/kapel-tui/src/data/newproject.rs` | Data and actions of the new project steps (R-125). |
+| `crates/kapel-tui/src/data/norms.rs` | Data of the Norms page: the declared settings of a project by group (R-143, R-144). |
 | `crates/kapel-tui/src/data/notices.rs` | Data and actions of the Notifications window (R-124). |
 | `crates/kapel-tui/src/data/processes.rs` | Data and actions of the Processes page (R-125). |
 | `crates/kapel-tui/src/data/projects.rs` | Data and actions of the list of projects (R-125). |
@@ -391,6 +392,7 @@
 | `crates/kapel-tui/src/sample/harness.rs` | Sample data of the harness. |
 | `crates/kapel-tui/src/sample/mod.rs` | Sample data: stand-in content for every area. |
 | `crates/kapel-tui/src/sample/newproject.rs` | Sample data of the new project steps. |
+| `crates/kapel-tui/src/sample/norms.rs` | Sample data of the Norms page. |
 | `crates/kapel-tui/src/sample/notices.rs` | Sample data of the Notifications window. |
 | `crates/kapel-tui/src/sample/processes.rs` | Sample data of the Processes page. |
 | `crates/kapel-tui/src/sample/projects.rs` | Sample data of the list of projects. |
@@ -597,6 +599,7 @@
 | `crates/kapel/src/gaterun.rs` | The unit gate of a handed-in commit as an entry of the common run list (R-065). |
 | `crates/kapel/src/gatetests.rs` | The journal entries on the tests of a unit gate: which are planned, start and how they ended (R-104). |
 | `crates/kapel/src/guardseen.rs` | A denial by a session's rule is journaled as a guard trigger of that session (R-105, R-098). |
+| `crates/kapel/src/handin_end.rs` | The ended turns whose hand-in is being read from a remote device, off the core's turn (R-010, R-058, R-064). |
 | `crates/kapel/src/handinjobs.rs` | Hand-in reads run off the core's turn, one at a time per device (R-010, R-058). |
 | `crates/kapel/src/harness.rs` | The harness of a local run: workers are sessions of the session host on this device (R-005, R-013). |
 | `crates/kapel/src/host.rs` | The session host: one thread runs every hosted session for the synchronous build loop (R-005, R-010). |

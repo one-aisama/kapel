@@ -34,6 +34,7 @@ pub mod gatejob;
 pub mod gaterun;
 mod gatetests;
 mod guardseen;
+pub mod handin_end;
 pub mod handinjobs;
 pub mod harness;
 pub mod host;
