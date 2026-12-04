@@ -20,6 +20,8 @@ pub enum DeclaredLogError {
     Refused(Refusal),
     #[error(transparent)]
     Core(#[from] CoreError),
+    #[error(transparent)]
+    History(#[from] ReplayError),
 }
 
 fn json_of(value: &Value) -> Json {
@@ -31,7 +33,8 @@ fn json_of(value: &Value) -> Json {
 }
 
 /// Checks an override against the settings as they stand in the project and journals it if accepted;
-/// a refused one records nothing.
+/// a refused one records nothing. The recorded `was` is the value of the previous override of the
+/// name, which differs from the value in force when that override is stale; else the value in force.
 pub fn override_setting(
     core: &mut Core,
     project: &str,
@@ -41,7 +44,11 @@ pub fn override_setting(
     actor: &Actor,
     reason: &str,
 ) -> Result<(), DeclaredLogError> {
-    let accepted = check_override(settings, name, value, actor, reason).map_err(DeclaredLogError::Refused)?;
+    let mut accepted = check_override(settings, name, value, actor, reason).map_err(DeclaredLogError::Refused)?;
+    let mut overrides = replay_overrides(core.events_after(0), project)?;
+    if let Some(previous) = overrides.values.remove(&accepted.name) {
+        accepted.was = previous;
+    }
     let (role, who, word) = match &accepted.who {
         Actor::Center => (Role::Center, "center", None),
         Actor::OwnerWord(word) => (Role::Owner, "owner", Some(word.reference())),
