@@ -1,11 +1,14 @@
-//! The list commands of the mutants: run in a clone, their printed lines are read (R-056).
+//! The list commands of the mutants, run in a clone, and the mutants selected from their lines (R-056).
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use kapel_code::mutants::LineRef;
+use kapel_code::mutants::{Candidate, LineRef, changed_lines, select};
+use kapel_project::fastchecks::Mutants;
 use kapel_runs::local::{Limiter, Step, run_gate_report};
 use kapel_runs::sandbox::Sandbox;
+use kapel_wire::unitdiff::read_unit_diff;
 
 /// Where the list printed by a command is kept, inside the clone.
 const OUTPUT: &str = ".kapel-mutants-output";
@@ -74,18 +77,107 @@ pub fn line_ref(text: &str) -> Option<LineRef> {
     Some(LineRef { path, line })
 }
 
+/// A `path:line:change` as the candidates command prints it; the change may hold colons.
+fn candidate(text: &str) -> Option<Candidate> {
+    let (path, rest) = text.split_once(':')?;
+    let (line, change) = rest.split_once(':')?;
+    let at = line_ref(&format!("{path}:{line}"))?;
+    let change = change.to_owned();
+    (!change.trim().is_empty()).then_some(Candidate { at, change })
+}
+
+/// A selected mutant and the text of the changed line it mutates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Selected {
+    pub mutant: Candidate,
+    pub text: String,
+}
+
+/// The mutants of `commit` since `base`: on its changed lines that the coverage command of the
+/// clone `folder` lists, at most one per line. The clone has `commit` checked out.
+pub fn selected(
+    ask: &ListAsk,
+    folder: &Path,
+    base: &str,
+    commit: &str,
+    commands: &Mutants,
+) -> Result<Vec<Selected>, String> {
+    // The diff is read first: the project's commands run in the clone and may change it.
+    let (_, diff) = read_unit_diff(folder, base, commit).map_err(|error| error.to_string())?;
+    let changed = changed_lines(&diff);
+    let covered: BTreeSet<LineRef> = listed(ask, folder, &commands.coverage, line_ref)?;
+    let candidates: Vec<Candidate> = listed(ask, folder, &commands.candidates, candidate)?;
+    let chosen = select(&changed, &covered, &candidates).into_iter();
+    let with_text = chosen.filter_map(|mutant| {
+        let text = changed.get(&mutant.at)?.clone();
+        Some(Selected { mutant, text })
+    });
+    Ok(with_text.collect())
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    use crate::remoteclone::core_git;
     use crate::testdir::TestDir;
 
-    fn read(folder: &Path, command: &str) -> Result<Vec<LineRef>, String> {
-        let ask = ListAsk {
+    fn ask() -> ListAsk {
+        ListAsk {
             project: "demo".to_owned(),
             limiter: Limiter::default(),
             timeout: 30,
+        }
+    }
+
+    fn read(folder: &Path, command: &str) -> Result<Vec<LineRef>, String> {
+        listed(&ask(), folder, command, line_ref)
+    }
+
+    /// Writes `text` to the file `x` and commits it; gives the new commit.
+    fn commit(repo: &Path, text: &str) -> Result<String, String> {
+        fs::write(repo.join("x"), text).map_err(|error| error.to_string())?;
+        let identity = ["-c", "user.name=t", "-c", "user.email=t@localhost"];
+        let unsigned = ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "c"];
+        core_git(repo, &["add", "x"])?;
+        core_git(repo, &[&identity[..], &unsigned].concat())?;
+        let tip = core_git(repo, &["rev-parse", "HEAD"])?;
+        Ok(String::from_utf8_lossy(&tip).trim().to_owned())
+    }
+
+    #[test]
+    fn ten_changed_lines_of_which_six_are_covered_give_six_mutants() -> Result<(), String> {
+        let repo = TestDir::new("kapel-mutantlist", "selected").map_err(|error| error.to_string())?;
+        core_git(&repo, &["init", "-q"])?;
+        let old = "old 1\nold 2\n";
+        let base = commit(&repo, old)?;
+        let added: String = (3..=12).map(|n| format!("new {n}\n")).collect();
+        let tip = commit(&repo, &format!("{old}{added}"))?;
+        // Lines 1 and 2 are covered but unchanged.
+        let mut commands = Mutants {
+            coverage: "printf 'x:%s\\n' 1 2 3 4 6 8 10 12".to_owned(),
+            candidates: "for n in $(seq 12); do echo \"x:$n:b\"; echo \"x:$n:a::c\"; done".to_owned(),
+            run: "true".to_owned(),
+            timeout: 30,
         };
-        listed(&ask, folder, command, line_ref)
+        let expected = [3, 4, 6, 8, 10, 12].map(|line| Selected {
+            mutant: Candidate {
+                at: LineRef {
+                    path: "x".to_owned(),
+                    line,
+                },
+                change: "a::c".to_owned(),
+            },
+            text: format!("new {line}"),
+        });
+        let found = selected(&ask(), &repo, &base, &tip, &commands)?;
+        assert_eq!(found, expected);
+        commands.candidates = "echo x:3".to_owned();
+        let bad = selected(&ask(), &repo, &base, &tip, &commands);
+        assert!(
+            bad.as_ref().is_err_and(|found| found.contains("bad line \"x:3\"")),
+            "{bad:?}"
+        );
+        Ok(())
     }
 
     #[test]
