@@ -1,4 +1,4 @@
-//! The GAP and RESEARCH lines of a center answer; rule gaps become plan items in the journal (R-014, R-016).
+//! The GAP, RESEARCH and END_WAVE lines of a center answer; rule gaps become plan items in the journal (R-014, R-016).
 
 use crate::base::draft_in;
 use crate::centerapply::ApplyError;
@@ -21,32 +21,37 @@ pub struct Gap {
     pub rule: String,
 }
 
-/// The leading lines of an answer: its gaps, its researches and the rest of the text.
-pub type Lines<'a> = (Vec<Gap>, Vec<Research>, &'a str);
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EndWave {
+    reason: String,
+}
 
-/// Splits the leading `GAP: {..}` and `RESEARCH: {..}` lines off an answer.
+/// The leading lines of an answer: its gaps, its researches, the reason to end the wave and the rest of the text.
+pub type Lines<'a> = (Vec<Gap>, Vec<Research>, Option<String>, &'a str);
+
+/// Splits the leading `GAP: {..}`, `RESEARCH: {..}` and `END_WAVE: {..}` lines off an answer.
 pub fn split_lines(text: &str) -> Result<Lines<'_>, String> {
-    let (mut gaps, mut researches, mut rest) = (Vec::new(), Vec::new(), text);
+    let (mut gaps, mut researches, mut end, mut rest) = (Vec::new(), Vec::new(), None, text);
     loop {
         let (tag, tail) = rest.split_once(':').unwrap_or_default();
-        if tag != "GAP" && tag != "RESEARCH" {
-            return Ok((gaps, researches, rest));
-        }
         let (line, after) = tail.split_once('\n').unwrap_or((tail, ""));
-        if tag == "GAP" {
-            gaps.push(gap(line.trim())?);
-        } else {
-            researches.push(research(line.trim())?);
+        match tag {
+            "GAP" => gaps.push(gap(line.trim())?),
+            "RESEARCH" => researches.push(research(line.trim())?),
+            "END_WAVE" if end.is_some() => return Err("only one END_WAVE line is accepted".to_string()),
+            "END_WAVE" => end = Some(object::<EndWave>(tag, line.trim())?.reason),
+            _ => return Ok((gaps, researches, end, rest)),
         }
         rest = after;
     }
 }
 
-/// Like [`split_lines`], for an answer that may not ask for research.
+/// Like [`split_lines`], for an answer that may not ask for research or the end of the wave.
 pub fn split_gaps(text: &str) -> Result<(Vec<Gap>, &str), String> {
     match split_lines(text)? {
-        (gaps, researches, rest) if researches.is_empty() => Ok((gaps, rest)),
-        _ => Err("a RESEARCH line is not accepted here".to_string()),
+        (gaps, researches, None, rest) if researches.is_empty() => Ok((gaps, rest)),
+        _ => Err("a RESEARCH or END_WAVE line is not accepted here".to_string()),
     }
 }
 
@@ -144,7 +149,7 @@ mod tests {
         let example = |tag| ANSWER_FORMAT.lines().find(|l| l.starts_with(tag)).ok_or("none");
         let (gap, asked) = (example("GAP:")?, example("RESEARCH:")?);
         let text = format!("{asked}\n{gap}\n{asked}\nDECISION: rework\n{{}}");
-        let (gaps, researches, rest) = split_lines(&text)?;
+        let (gaps, researches, _, rest) = split_lines(&text)?;
         assert_eq!((gaps.len(), researches.len(), rest), (1, 2, "DECISION: rework\n{}"));
         assert!(split_gaps(&text).is_err());
         for body in [
@@ -157,6 +162,22 @@ mod tests {
                 "{body}"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_second_end_wave_line_is_refused_and_so_is_one_where_only_gaps_are_read() -> R {
+        let line = "END_WAVE: {\"reason\":\"done\"}\n";
+        let one = format!("{line}DECISION: rework\n{{}}");
+        let (_, _, end, rest) = split_lines(&one)?;
+        assert_eq!((end.as_deref(), rest), (Some("done"), "DECISION: rework\n{}"));
+        let second = split_lines(&format!("{line}{one}")).err();
+        assert_eq!(second.as_deref(), Some("only one END_WAVE line is accepted"));
+        let gaps_only = split_gaps(&one).err();
+        assert_eq!(
+            gaps_only.as_deref(),
+            Some("a RESEARCH or END_WAVE line is not accepted here")
+        );
         Ok(())
     }
 

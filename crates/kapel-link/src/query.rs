@@ -48,6 +48,14 @@ pub enum Query {
         project: String,
         run: String,
     },
+    Conversation {
+        session: String,
+        before: Option<u64>,
+        limit: u32,
+    },
+    Norms {
+        project: String,
+    },
     Sessions,
     Processes,
     Devices,
@@ -99,6 +107,12 @@ mod tests {
                 project: project(),
                 run: "r".to_string(),
             },
+            Query::Conversation {
+                session: "1".to_string(),
+                before: Some(4),
+                limit: 2,
+            },
+            Query::Norms { project: project() },
             Query::Sessions,
             Query::Processes,
             Query::Devices,

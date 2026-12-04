@@ -246,6 +246,12 @@ mod tests {
             let no_result = (core.events_after(0).iter().map(Recorded::event))
                 .any(|e| e.kind == kind::RUN_FINISHED && e.outcome == Some(RunOutcome::NoResult));
             assert_eq!((returned(&core), no_result), (!rejected, !rejected));
+            // Each case ends the way it names: by the pin's refusal, or by a drop with no turn.
+            let seen = |kind: &str| core.events_after(0).iter().any(|r| r.event().kind == kind);
+            assert_eq!(
+                (seen("session_start_rejected"), seen("session_dropped")),
+                (rejected, !rejected)
+            );
             let unit = "U-001".to_owned();
             let counted = if rejected {
                 vec![Signal::NoHandIn { unit }]

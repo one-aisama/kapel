@@ -3,6 +3,7 @@
 mod card;
 mod devices;
 mod notices;
+mod other;
 mod sessions;
 
 use std::cell::RefCell;
@@ -10,11 +11,9 @@ use std::cell::RefCell;
 use kapel_link::{Action, Link, LinkError, Page, Query};
 
 use crate::data::Refusal;
-use crate::data::harness::HarnessSource;
 use crate::data::newproject::NewProjectSource;
 use crate::data::norms::NormsSource;
 use crate::data::projects::{ProjectRow, ProjectState, ProjectsSource};
-use crate::data::systems::SystemsSource;
 use crate::data::work::WorkSource;
 
 /// The source while a core is linked.
@@ -86,8 +85,6 @@ impl WorkSource for Live {
     }
 }
 impl NewProjectSource for Live {}
-impl HarnessSource for Live {}
-impl SystemsSource for Live {}
 impl NormsSource for Live {}
 
 #[cfg(test)]
@@ -113,6 +110,9 @@ mod tests {
             }
             if matches!(self.page, Ok(Page::Devices(_))) {
                 assert_eq!(*q, Query::Devices);
+            }
+            if matches!(self.page, Ok(Page::Systems(_))) {
+                assert_eq!(*q, Query::Systems);
             }
             self.page.clone()
         }

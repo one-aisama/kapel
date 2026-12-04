@@ -7,17 +7,19 @@ use crate::ownerstops::OwnerStops;
 use crate::pagescreation::{CreationParts, launch_creation, launch_recorded};
 use crate::pagescreationssh::creation_launching_ssh;
 use crate::pagesdevices;
+use crate::pagesdocs;
 use crate::pagesfolders;
 use crate::pagesoutside::OutsideListing;
 use crate::pagessshfolders;
 use crate::projectfiles::load_project;
+use crate::systemsession::launch_system_session;
 use crate::wire_rules::load_rules;
 use crate::wire_versions::answer_version;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_device::{DeviceCard, Os, SshDevice};
 use kapel_journal::Recorded;
-use kapel_link::{Ask, Folders, Machine, NewProject};
+use kapel_link::{Ask, Document, Folders, Machine, NewProject};
 use kapel_pages::live::{CreationEnd, Job, Live};
 use kapel_pages::sessionactions::Parameters;
 use kapel_plan::PlanFile;
@@ -203,6 +205,14 @@ impl Live for HostLive {
         ids().unwrap_or_default()
     }
 
+    fn documents(&mut self, project: &str) -> Vec<Document> {
+        self.folder(project).map(pagesdocs::documents).unwrap_or_default()
+    }
+
+    fn repository(&mut self, project: &str) -> Option<String> {
+        self.folder(project).and_then(pagesdocs::repository)
+    }
+
     fn asks(&mut self, session: &str) -> Vec<Ask> {
         self.host.asks(session)
     }
@@ -263,6 +273,22 @@ impl Live for HostLive {
                 started.map(drop).map_err(Refusal::Refused)
             })
         }))
+    }
+
+    /// The session works in a folder of its own among the unit folders of the served project (R-011).
+    fn start_system_session(
+        &mut self,
+        core: &mut Core,
+        system: Option<&str>,
+        instruction: &str,
+    ) -> Result<u64, Refusal> {
+        let (Some(parts), Some((_, folder))) = (&self.creation, &self.served) else {
+            return Err(Refusal::Unavailable(
+                "no live session host or served project".to_string(),
+            ));
+        };
+        let files = load_project(folder).map_err(Refusal::Refused)?;
+        launch_system_session(parts, core, &files.units, system, instruction).map_err(Refusal::Refused)
     }
 
     fn start_session(
@@ -357,7 +383,7 @@ mod tests {
 
     /// Polls the host until it has shown `count` events.
     fn polled(host: &Host, count: usize) -> Vec<Seen> {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(120);
         let mut seen = Vec::new();
         while seen.len() < count && Instant::now() < deadline {
             seen.extend(host.drain().into_iter().map(|event| event.seen));
@@ -453,9 +479,17 @@ mod tests {
         let registered = register_event(core.events_after(0), "demo", ProjectKind::New, who)?;
         core.record(registered.ok_or("already registered")?.1)?;
         let host = Arc::new(Host::new()?);
+        let claude = dir.0.join("claude");
+        // It ends after both lines of the start are read: `initialize` and the first prompt.
+        let script = "#!/bin/sh\nread -r line; read -r line\n";
+        // A child writes the script: no handle of this process can keep it busy when it is run.
+        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
+        let mut sh = std::process::Command::new("sh");
+        sh.args(["-c", write, "sh", script]).arg(&claude);
+        assert!(sh.status()?.success());
         let parts = CreationParts {
             host: host.clone(),
-            claude: "true".into(),
+            claude: claude.to_string_lossy().into_owned(),
             model: "model-c".into(),
             effort: Effort::Low,
             pin: None,

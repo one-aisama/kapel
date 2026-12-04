@@ -13,8 +13,10 @@ use kapel_metrics::Settings;
 use kapel_model::Role;
 use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
+use kapel_project::projectsystem::current_system;
 use kapel_reqs::doc::Heading;
 use kapel_sessions::hardguard::{Launch, ReadGuard};
+use kapel_sessions::rolemodel::ModelRole;
 use kapel_sessions::start::Started;
 use kapel_sessions::workerinput::WorkerInput;
 use kapel_sessions::{CodeTools, NewSession, Notes, Permissions, SessionRecord, StartItem, SystemRef, WorkerRequest};
@@ -23,6 +25,7 @@ use kapel_sessions::{center_rules, guard_main, start_center};
 use kapel_wire::centercase::{Case, CaseKind};
 use kapel_wire::centerfacts::case_prompt;
 use kapel_wire::centerplan::with_cuts;
+use kapel_wire::rolemodel::system_role_models;
 use kapel_wire::systemgift::system_gift;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -67,18 +70,21 @@ pub fn launch_center(
     if let Some(extra) = extra {
         prompt = format!("{prompt}\n{extra}");
     }
+    let system = current_system(&project.name, events).unwrap_or_else(|| project.name.clone());
+    let models = system_role_models(events, &system);
+    let model = models.get(ModelRole::Center).unwrap_or(&setting.model).to_string();
     let request = WorkerRequest {
         session: NewSession {
             device: "local".into(),
             folder: shown,
             role: Role::Center,
-            model: setting.model.clone(),
+            model,
             effort: setting.effort,
             permissions: Permissions::Default,
             started_by: None,
         },
         system: SystemRef {
-            name: project.name.clone(),
+            name: system,
             package_version: project.env_version.clone(),
         },
         number,
@@ -161,6 +167,10 @@ fn item_parents(parts: &CenterParts, events: &[Recorded], item: &str) -> Vec<Par
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use kapel_env::package::{Package, Version};
+    use kapel_project::card::{ProjectCard, ProjectKind, Registration};
+    use kapel_project::projectsystem::SWITCHED;
+    use kapel_project::registry::registration_event;
     use kapel_system::record::Author;
     use kapel_system::store::SystemStore;
     use std::time::{Duration, Instant};
@@ -253,6 +263,61 @@ cat > /dev/null
         let appended = seen.split_once("--append-system-prompt\n").ok_or("no system prompt")?.1;
         let (appended, _) = appended.split_once("\n--mcp-config\n").ok_or("no tool server")?;
         assert!(appended.contains("### english: language\nwrite English"), "{seen}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_center_starts_under_the_switched_system_and_its_center_model() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-centersystem-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let parts = CenterParts {
+            repo: dir.0.join("repo"),
+            units: dir.0.join("units"),
+            project: kapel_project::localproject::parse_project(PROJECT)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?,
+            requirements: String::new(),
+            claude: "true".into(),
+            host: Arc::new(Host::new()?),
+            pin: None,
+        };
+        let case = Case {
+            unit: "U-1".into(),
+            kind: CaseKind::Stuck,
+            seq: 4,
+        };
+        let record = launch_center(&parts, &[], &case, None, None)?;
+        assert_eq!(
+            (record.system.name.as_str(), record.model.as_str()),
+            ("demo", "model-a")
+        );
+        let card = ProjectCard {
+            number: 1,
+            name: "demo".into(),
+            kind: ProjectKind::New,
+            package: Version(1),
+        };
+        let package = Package {
+            version: Version(1),
+            elements: vec![],
+            docs: vec![],
+        };
+        let owner = serde_json::from_value(serde_json::json!({"role": "owner"}))?;
+        let registered = registration_event(&Registration { card, package }, owner)?;
+        let mut core = kapel_core::core::Core::open(&dir.0.join("journal.jsonl"))?;
+        core.record(registered.clone())?;
+        let change = serde_json::json!({"system": "web", "role": "center", "became": "model-w",
+            "who": "owner", "why": "w", "at_ms": 1});
+        for (kind, data) in [
+            (SWITCHED, serde_json::json!({"system": "web"})),
+            ("role_model_changed", change),
+        ] {
+            let mut event = registered.clone();
+            event.kind = kind.into();
+            event.data = Some(data);
+            core.record(event)?;
+        }
+        let record = launch_center(&parts, core.events_after(0), &case, None, None)?;
+        assert_eq!((record.system.name.as_str(), record.model.as_str()), ("web", "model-w"));
         Ok(())
     }
 }
