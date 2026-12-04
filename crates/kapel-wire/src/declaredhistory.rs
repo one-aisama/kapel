@@ -53,14 +53,17 @@ fn declared(data: &Json, key: &str, name: &str) -> Result<Option<Declaration>, D
 }
 
 /// The change of the default that a change of the system made; none unless both versions declare
-/// the setting and their defaults for these facts differ. The reason is that of the new default.
+/// the setting and their defaults for these facts differ. The reason is the one recorded with the
+/// change of the system, or that of the new default when the change records none.
 fn system_row(record: &Recorded, name: &str, facts: &[Fact]) -> Result<Option<Row>, DeclaredValueError> {
     let event = record.event();
     let Some(data) = &event.data else { return Ok(None) };
     let (Some(old), Some(new)) = (declared(data, "was", name)?, declared(data, "became", name)?) else {
         return Ok(None);
     };
-    let (was, (became, why)) = (old.default_for(facts).0, new.default_for(facts));
+    let (was, (became, reason)) = (old.default_for(facts).0, new.default_for(facts));
+    let recorded = data.get("why").and_then(Json::as_str);
+    let why = recorded.filter(|why| !why.trim().is_empty()).unwrap_or(reason);
     Ok((was != became).then(|| Row {
         level: Level::System,
         seq: event.seq,
@@ -123,7 +126,7 @@ mod tests {
     use crate::declaredvalue::effective_settings;
     use crate::newprojectrecord::fixtures::{package, system};
     use crate::projectlife::switch_project_system;
-    use crate::systemword::{Asked, change_system_guard, create_system};
+    use crate::systemword::{Asked, LiveError, change_system_guard, create_system, record_checked};
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
     use kapel_env::change::Change;
@@ -183,7 +186,7 @@ mod tests {
             became: Value::Text("on".into()),
             who: who(Role::Center),
             owner_word: None,
-            why: "exposed".into(),
+            why: "edited".into(),
         };
         assert_eq!(declared_history(events, "p", "tls")?, std::slice::from_ref(&expected));
         let mut settings: Vec<_> = effective_settings(events, "p")?
@@ -211,9 +214,16 @@ mod tests {
         settings[0].declaration.name = "log".into();
         let off = Value::Text("off".into());
         override_setting(&mut core, "p", &settings, "log", off, &owner, "noisy")?;
+        // A change that records no reason gives the row the reason of the new default.
         let new_text = declaration("off", "closed");
         let edit = Change::Edit { new_text };
-        change_system_guard(&mut core, asked, "web", "tls", edit, "edited").map_err(|e| format!("{e:?}"))?;
+        record_checked(&mut core, "p", &Actor::Center, "web", |store| {
+            let made = store.change_guard("web", "tls", edit, &Actor::Center, "edited", &author);
+            let mut draft = made.map_err(LiveError::Guard)?;
+            draft.data.as_object_mut().map(|data| data.remove("why"));
+            Ok(draft)
+        })
+        .map_err(|e| format!("{e:?}"))?;
         let rows = declared_history(core.events_after(0), "p", "tls")?;
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[..2], [expected, overridden]);

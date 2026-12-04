@@ -271,7 +271,7 @@ mod tests {
         });
         let expected = [
             (SettingLevel::Project, ("on", "off"), "center", "slow"),
-            (SettingLevel::System, ("on", "off"), "center", "exposed"),
+            (SettingLevel::System, ("on", "off"), "center", "edited"),
         ];
         assert_eq!(changes.collect::<Vec<_>>(), expected);
         let times = core.events_after(0).iter().rev().take(2).map(|r| r.at_ms());
