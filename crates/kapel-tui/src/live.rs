@@ -3,6 +3,7 @@
 mod card;
 mod devices;
 mod newproject;
+mod norms;
 mod notices;
 mod other;
 mod sessions;
@@ -15,7 +16,6 @@ use std::collections::BTreeMap;
 use kapel_link::{Action, Link, LinkError, Page, Query};
 
 use crate::data::Refusal;
-use crate::data::norms::NormsSource;
 use crate::data::projects::{ProjectRow, ProjectState, ProjectsSource};
 
 /// The source while a core is linked.
@@ -97,8 +97,6 @@ impl ProjectsSource for Live {
     }
 }
 
-impl NormsSource for Live {}
-
 #[cfg(test)]
 mod tests {
     use std::rc::Rc;
@@ -130,6 +128,9 @@ mod tests {
                         ..
                     }
                 ));
+            }
+            if matches!(self.page, Ok(Page::Norms(_))) {
+                assert!(matches!(q, Query::Norms { project } if project == "p"));
             }
             if matches!(self.page, Ok(Page::Devices(_))) {
                 assert_eq!(*q, Query::Devices);

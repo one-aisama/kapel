@@ -36,7 +36,7 @@ fn section(part: Part) -> Section {
 }
 
 /// Day and month of a time since the Unix epoch, in UTC.
-fn date(at_ms: u64) -> String {
+pub(super) fn date(at_ms: u64) -> String {
     // Days of the 400-year cycle that starts on the first of March.
     let day = (at_ms / 86_400_000 + 719_468) % 146_097;
     let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
