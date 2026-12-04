@@ -28,7 +28,7 @@ use crate::localos::local_os;
 use crate::mergejob::{MergeAsk, Ran, Settled, merge_sandbox};
 use crate::redbisect::spawn_bisect;
 use crate::remoteclone::RemoteRepo;
-use crate::retryplace::{self, SplitRun, run_split_gate};
+use crate::retryplace::{self, SplitRun, device_name, run_split_gate};
 use crate::rollbackjob::{gave_no_result, settle_rollback, spawn_rollback};
 use crate::suite::{Suites, unrun};
 use crate::wire_guard::record_full_crashes;
@@ -242,7 +242,7 @@ impl FullRunner {
         let next = retryplace::place(&self.fleet, local_os(), done + 1);
         let data = json!({"snapshot": number, "try": done + 1});
         let mut event = program_event(parts, "rollback_retried", unit, data);
-        event.device = Some(next.map_or("local".to_owned(), |remote| remote.device.id.as_str().to_owned()));
+        event.device = Some(device_name(next.as_deref()).to_owned());
         if let Err(error) = core.record(event) {
             eprintln!("kapel: an event is not recorded: {error}");
             return false;
@@ -338,7 +338,7 @@ fn start(
     let project = parts.project.name.clone();
     let run = next_run_id(core.events_after(0));
     let remote = retryplace::place(fleet, local_os(), tries);
-    let device = remote.as_ref().map_or("local", |remote| remote.device.id.as_str());
+    let device = device_name(remote.as_deref());
     let kind = full_kind(core, &project);
     if let Err(error) = record_full_run_started_on(core, &project, run, number, kind, device) {
         eprintln!("kapel: an event is not recorded: {error}");
@@ -871,7 +871,9 @@ mod tests {
         let (temp, parts, mut core) = merged("fullrun-bisect-device", &heavy, "exit 124")?;
         let head = temp.git(&["rev-parse", "main"])?;
         snapshot_red(&mut core, "demo", 1, &head, &["U-1".to_owned()])?;
-        let fixture = Fixture::new("fullrun-bisect-device", LOCAL_SH);
+        // The stand-in ssh notes every command it is given.
+        let noting = format!(r#"for last; do :; done; printf '%s\n' "$last" >> "$0.log"; {LOCAL_SH}"#);
+        let fixture = Fixture::new("fullrun-bisect-device", &noting);
         let fleet = BTreeMap::from([("dev-a".to_owned(), Arc::new(fixture.remote()))]);
         let mut runner = FullRunner {
             fleet,
@@ -885,6 +887,12 @@ mod tests {
         assert_eq!(of_kind(&core, "snapshot_bisected")[0]["unit"], "U-1");
         let retried = json!({"snapshot": 1, "bisection": true, "try": 1});
         assert_eq!(of_kind(&core, "full_run_retried"), [retried]);
+        // One merge needs one probe, and the step of the second try reached the device.
+        let log = std::fs::read_to_string(fixture.0.join("ssh.log"))?;
+        let steps = log
+            .lines()
+            .filter(|line| line.contains("/gate-bisect-") && line.contains("test ! -f unit.rs"));
+        assert_eq!(steps.count(), 1, "{log}");
         Ok(())
     }
 

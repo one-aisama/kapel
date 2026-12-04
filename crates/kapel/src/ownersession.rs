@@ -12,17 +12,25 @@ use kapel_project::folders::ensure_folder;
 use kapel_project::projectsystem::current_system;
 use kapel_project::registry::registry;
 use kapel_sessions::workerinput::WorkerInput;
-use kapel_sessions::{NewSession, SessionRecord, StartItem, SystemRef, WorkerRequest, owner_rules, start_owner};
+use kapel_sessions::{NewSession, SessionRecord, StartItem, SystemRef, WorkerRequest};
+use kapel_sessions::{guard_main, owner_rules, start_owner};
 use kapel_wire::sessionconn::on_connection;
 use kapel_wire::systemgift::started_version;
 use std::path::Path;
+
+/// The served project an owner session is created in; its main branch is behind the push guard (R-077).
+#[derive(Clone, Copy)]
+pub struct OwnerProject<'a> {
+    pub name: &'a str,
+    pub main_branch: &'a str,
+}
 
 /// Launches the session of `project` with the owner's `parameters` on this device and records it;
 /// `message` is its first prompt. The model and effort are those of `parameters`, not of `parts`.
 pub fn launch_owner(
     parts: &CreationParts,
     core: &mut Core,
-    project: &str,
+    project: OwnerProject,
     parameters: NewSession,
     message: &str,
 ) -> Result<SessionRecord, String> {
@@ -34,7 +42,7 @@ pub fn launch_owner(
 pub fn continue_owner(
     parts: &CreationParts,
     core: &mut Core,
-    project: &str,
+    project: OwnerProject,
     closed: SessionRecord,
     message: &str,
 ) -> Result<SessionRecord, String> {
@@ -69,17 +77,33 @@ fn harness_session(events: &[Recorded], number: &str) -> Option<String> {
     Some(id.to_string()).filter(|id| !id.is_empty())
 }
 
-/// The launch of both kinds of owner session; `resumed` is the closed session and its harness id.
-/// `far` is the ssh device the session runs on, whose folder the caller has checked; without it, this device.
-pub(crate) fn launch(
+/// The launch of both kinds of owner session, with what `prepare` builds from the journal of `core`.
+fn launch(
     parts: &CreationParts,
     core: &mut Core,
-    project: &str,
+    project: OwnerProject,
     parameters: NewSession,
     message: &str,
     resumed: Option<(SessionRecord, String)>,
     far: Option<&Far>,
 ) -> Result<SessionRecord, String> {
+    let events = core.events_after(0);
+    let launching = prepare(parts, events, project, parameters, message, resumed, far)?;
+    launch_recorded(parts, core, project.name, launching)
+}
+
+/// Builds, without launching it, the owner session of `project`; `resumed` is the closed session and its harness id.
+/// `far` is the ssh device the session runs on, whose folder the caller has checked; without it, this device.
+/// A windows device gets its launcher uploaded here.
+pub(crate) fn prepare(
+    parts: &CreationParts,
+    events: &[Recorded],
+    project: OwnerProject,
+    parameters: NewSession,
+    message: &str,
+    resumed: Option<(SessionRecord, String)>,
+    far: Option<&Far>,
+) -> Result<Launching, String> {
     let place = far.map_or("local", |far| far.device.id.as_str());
     if parameters.device != place {
         return Err(format!(
@@ -90,8 +114,9 @@ pub(crate) fn launch(
     if far.is_none() {
         ensure_folder(Path::new(&parameters.folder), false).map_err(|e| format!("{}: {e}", parameters.folder))?;
     }
-    let seq = core.next_seq().map_err(|e| e.to_string())?;
-    let events = core.events_after(0);
+    let last = events.last().map_or(0, |r| r.event().seq);
+    let seq = last.checked_add(1).ok_or("the journal has no free sequence number")?;
+    let (project, main_branch) = (project.name, project.main_branch);
     let registration = registry(events).into_iter().find(|reg| reg.card.name == project);
     let registration = registration.ok_or("the project is not registered")?;
     let system = current_system(project, events).unwrap_or_else(|| project.to_string());
@@ -129,7 +154,7 @@ pub(crate) fn launch(
             ("sh".to_string(), args)
         }
     };
-    let launching = Launching {
+    Ok(Launching {
         tag: Tag {
             record: record.clone(),
             unit: String::new(),
@@ -137,12 +162,11 @@ pub(crate) fn launch(
         program,
         args,
         hooks: launch.hooks,
-        rule: launch.rule,
+        rule: guard_main(main_branch.to_string(), launch.rule),
         prompt: started.prompt,
         pin: parts.pin.clone(),
         notes: Default::default(),
-    };
-    launch_recorded(parts, core, project, launching)
+    })
 }
 
 #[cfg(all(test, unix))]
@@ -151,6 +175,8 @@ mod tests {
     use crate::host::Host;
     use crate::serve::tests::sample;
     use crate::wire_register::register_event;
+    use kapel_claude::Incoming;
+    use kapel_claude::session::Answer;
     use kapel_journal::{Event, Who};
     use kapel_model::Role;
     use kapel_project::card::ProjectKind;
@@ -160,6 +186,11 @@ mod tests {
     use serde_json::json;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
+
+    const DEMO: OwnerProject = OwnerProject {
+        name: "demo",
+        main_branch: "main",
+    };
 
     #[test]
     fn an_owner_session_gets_its_parameters_or_is_not_recorded() -> Result<(), Box<dyn std::error::Error>> {
@@ -207,12 +238,12 @@ cat > /dev/null
         };
         let before = core.events_after(0).to_vec();
         for (refused, reason) in [(missing, "does not exist"), (elsewhere, "not on far")] {
-            let error = launch_owner(&parts, &mut core, "demo", refused, "look").err();
+            let error = launch_owner(&parts, &mut core, DEMO, refused, "look").err();
             assert!(error.as_ref().is_some_and(|e| e.contains(reason)), "{error:?}");
         }
         assert_eq!(core.events_after(0), before);
         let seq = core.next_seq()?;
-        let record = launch_owner(&parts, &mut core, "demo", asked.clone(), "look at the tests")?;
+        let record = launch_owner(&parts, &mut core, DEMO, asked.clone(), "look at the tests")?;
         assert!(record.number.starts_with(&format!("owner-{seq}")), "{}", record.number);
         let seen_file = dir.0.join("claude.seen");
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -241,7 +272,7 @@ cat > /dev/null
             ..record
         };
         let before = core.events_after(0).to_vec();
-        let error = continue_owner(&parts, &mut core, "demo", closed.clone(), "go on").err();
+        let error = continue_owner(&parts, &mut core, DEMO, closed.clone(), "go on").err();
         assert!(
             error.as_ref().is_some_and(|e| e.contains("no harness session")),
             "{error:?}"
@@ -267,7 +298,7 @@ cat > /dev/null
         core.record(switched.map_err(|e| format!("{e:?}"))?)?;
         std::fs::remove_file(&seen_file)?;
         let seq = core.next_seq()?;
-        let next = continue_owner(&parts, &mut core, "demo", closed.clone(), "go on")?;
+        let next = continue_owner(&parts, &mut core, DEMO, closed.clone(), "go on")?;
         assert!(next.number.starts_with(&format!("owner-{seq}")), "{}", next.number);
         assert_eq!(next, SessionRecord::resume(&closed, next.number.clone()));
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -284,10 +315,44 @@ cat > /dev/null
         let created = newest.find(|e| e.kind == "session_created");
         let data = created.and_then(|e| e.data.as_ref()).ok_or("no session record")?;
         assert_eq!(data["resumes"], json!(closed.number));
-        let fresh = launch_owner(&parts, &mut core, "demo", asked, "start anew")?;
+        std::fs::remove_file(&seen_file)?;
+        let edits = NewSession {
+            permissions: Permissions::AcceptEdits,
+            ..asked.clone()
+        };
+        let fresh = launch_owner(&parts, &mut core, DEMO, edits, "start anew")?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !seen_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let seen = std::fs::read_to_string(&seen_file)?;
+        let lines: Vec<&str> = seen.lines().collect();
+        let flag = ["--permission-mode", "acceptEdits"];
+        assert!(lines.windows(2).any(|pair| pair == flag), "{seen}");
         assert_eq!(
             (fresh.system.name.as_str(), fresh.system.package_version.as_str()),
             ("other", "7")
+        );
+        let bypass = NewSession {
+            permissions: Permissions::Bypass,
+            ..asked
+        };
+        let trunk = OwnerProject {
+            main_branch: "trunk",
+            ..DEMO
+        };
+        let events = core.events_after(0);
+        let mut prepared = prepare(&parts, events, trunk, bypass, "look", None, None)?;
+        let push = Incoming::HookCallback {
+            request_id: "q".into(),
+            callback_id: "write_guard".into(),
+            input: json!({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                "tool_input": {"command": "git push origin trunk"}}),
+        };
+        let answer = (prepared.rule)(&push);
+        assert!(
+            matches!(&answer, Some(Answer::HookDeny(why)) if why.contains("'trunk'")),
+            "{answer:?}"
         );
         Ok(())
     }

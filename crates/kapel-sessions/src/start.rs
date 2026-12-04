@@ -172,12 +172,23 @@ fn prompt(unit: &Unit, rules: &CodeRules) -> String {
     text
 }
 
-/// The record of a worker start that passed the checks of the request, for a start of `role`.
+/// The record of an agent's worker start that passed the checks of the request, for a start of `role`.
 pub(crate) fn admit(
     req: WorkerRequest,
     role: Role,
     project: &str,
     unit_id: &str,
+) -> Result<SessionRecord, Box<Refused>> {
+    admit_by(req, role, project, unit_id, check_guarded)
+}
+
+/// [`admit`] with the check of the record that the kind of start asks for.
+pub(crate) fn admit_by(
+    req: WorkerRequest,
+    role: Role,
+    project: &str,
+    unit_id: &str,
+    check: fn(&SessionRecord) -> Result<(), StartError>,
 ) -> Result<SessionRecord, Box<Refused>> {
     let record = SessionRecord::new(req.session, req.system, req.number).map_err(|e| {
         let error = StartError::Record(e);
@@ -189,7 +200,7 @@ pub(crate) fn admit(
         check_worker_input(record.role, &req.inputs)
             .map_err(StartError::Input)
             .and_then(|()| check_start_set(record.role, &req.items).map_err(StartError::Foreign))
-            .and_then(|()| check_guarded(&record))
+            .and_then(|()| check(&record))
     };
     match checked {
         Ok(()) => Ok(record),
@@ -197,11 +208,17 @@ pub(crate) fn admit(
     }
 }
 
-/// The write guard sees a write only as a permission request on an absolute folder (R-016).
-pub(crate) fn check_guarded(record: &SessionRecord) -> Result<(), StartError> {
+/// The write guard reads writes against an absolute folder (R-016).
+pub(crate) fn check_folder(record: &SessionRecord) -> Result<(), StartError> {
     if !Path::new(&record.folder).is_absolute() && !is_windows_drive_path(&record.folder) {
         return Err(StartError::RelativeFolder);
     }
+    Ok(())
+}
+
+/// An agent's start: an absolute folder, and permissions under which a write asks for permission (R-016).
+pub(crate) fn check_guarded(record: &SessionRecord) -> Result<(), StartError> {
+    check_folder(record)?;
     match record.permissions {
         Permissions::Default | Permissions::Plan => Ok(()),
         p @ (Permissions::AcceptEdits | Permissions::Bypass) => Err(StartError::UnguardedPermissions(p)),

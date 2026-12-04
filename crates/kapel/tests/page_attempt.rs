@@ -177,7 +177,9 @@ fn the_attempt_and_run_pages_show_the_running_test_of_a_unit_and_then_the_outcom
     let gate = run.id;
     let done = |a: &AttemptPage, _: &RunPage| a.status.as_deref() == Some("done");
     let (attempt, run) = pages(&mut link, done).map_err(explained)?;
-    assert_eq!(run.id, gate, "{attempt:#?}");
+    // The latest run is the merge gate, listed after the unit gate.
+    let before = attempt.runs.iter().rev().nth(1);
+    assert_eq!(before.map(|r| &r.id), Some(&gate), "{attempt:#?}");
     assert!(attempt.steps.iter().all(|s| s.state == Done), "{attempt:#?}");
     let passed = [("wait", TestState::Passed), ("unit check", TestState::Passed)];
     assert_eq!(states(&attempt.tests), passed, "{attempt:#?}");

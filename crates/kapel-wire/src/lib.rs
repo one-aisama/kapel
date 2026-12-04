@@ -2,6 +2,7 @@
 
 pub mod active;
 mod base;
+pub mod batchstart;
 pub mod buildloop;
 #[cfg(test)]
 mod buildloop_faults;

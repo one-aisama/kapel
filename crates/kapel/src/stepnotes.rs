@@ -1,0 +1,138 @@
+//! What the creation session is told about the current template step and its evidence (R-023, R-109).
+
+use kapel_journal::Recorded;
+use kapel_project::steplog;
+use kapel_project::template::Step;
+
+/// How the evidence of the Description step is written, with an example of its fields.
+const DESCRIPTION_EVIDENCE: &str = r#"
+Write its evidence to the file .kapel/template/description.toml with the fields task (the task in brief), goal, in_scope and out_of_scope (what is in and what is not), scenarios (each with text and check), constraints, and unclear (each with mark, question and 2 or 3 options; an empty list when nothing is unclear). An example of the format, not of the content:
+```toml
+task = "a todo list"
+goal = "track tasks"
+in_scope = ["adding tasks"]
+out_of_scope = ["sharing"]
+scenarios = [{ text = "add a task", check = "the task is listed" }]
+constraints = ["works offline"]
+unclear = [{ mark = "storage", question = "Where are tasks kept?", options = ["a file", "a database"] }]
+```"#;
+
+const PRINCIPLES_EVIDENCE: &str = "
+Write its evidence to the file .kapel/template/principles.toml with the only key principles, a list of strings \
+(the project's principles on quality and checks).";
+
+const REQUIREMENTS_EVIDENCE: &str = "
+Write its evidence to the project's requirements file docs/requirements.md. Each requirement has this form, \
+the numbers growing; an example of the format, not of the content:
+```markdown
+### R-001 Title
+- What: a task is added
+- Check: test: add a task and list it
+- Source: the description
+- Origin: derived
+```";
+
+/// How the evidence of the View confirmation step is written.
+const RETELLING_EVIDENCE: &str = "
+Write its evidence to the file .kapel/template/retelling.toml with the fields number (a new one for each new version) \
+and text (your retelling of the view to the owner).";
+
+const BASE_VERSION_EVIDENCE: &str = "
+It has no file: a reviewer session reads the requirements. If it refuses them, fix the requirements.";
+
+const STACK_EVIDENCE: &str = r#"
+Write its evidence to the file .kapel/template/stack.toml with the fields context, options (2 or 3, each with name and comparison), recommended (a position in options, from 0), consequences and decision: `{ owner = { option = 0 } }` with the option the owner chooses (your recommended one until the owner speaks), or `{ pick_it_yourself = { option = 0 } }` when the owner told you to pick. An example of the format, not of the content:
+```toml
+context = "a command line tool"
+options = [{ name = "Rust", comparison = "fast" }, { name = "Go", comparison = "simple" }]
+recommended = 0
+consequences = "longer builds"
+decision = { owner = { option = 0 } }
+```"#;
+
+const STRUCTURE_EVIDENCE: &str = "
+Write its evidence to the file .kapel/template/structure.toml with the tables system_in_environment and major_parts, \
+each with text (the diagram) and baseline (the baseline number of the requirements; the template's first one is 1).";
+
+const SKELETON_EVIDENCE: &str = "
+Write the project skeleton and its evidence, the file .kapel/template/skeleton.toml with the keys build, linter, \
+tests (a command each) and timeout (seconds). The commands run in a sandbox on a fresh clone of the main branch. \
+Put the same commands as [[gate]] steps (name, run, heavy, timeout) in .kapel/project.toml.";
+
+const PLAN_EVIDENCE: &str = r#"
+Write its evidence to the file plan/plan.toml with items and units; every item has a parent requirement. An example of the format, not of the content:
+```toml
+wave = 1
+[[item]]
+id = "P-001"
+title = "Task list"
+parent = ["R-001"]
+wave = 1
+[[unit]]
+id = "U-001"
+item = "P-001"
+title = "Add a task"
+what = "a task is added to the list"
+files = ["src/tasks.rs"]
+size = 60
+check = "the tests pass"
+```"#;
+
+/// The common text: how the session works without a shell.
+const NO_SHELL: &str = "
+This session has no shell (no Bash) by design and that is not a blocker: it only writes files in the project folder. \
+The program commits them, runs the checks, records each passed step and sends the next step; \
+steps that need the owner's word appear in Notifications.";
+
+/// How the evidence of `step` is written.
+fn evidence(step: Step) -> &'static str {
+    match step {
+        Step::Description => DESCRIPTION_EVIDENCE,
+        Step::Principles => PRINCIPLES_EVIDENCE,
+        Step::Requirements => REQUIREMENTS_EVIDENCE,
+        Step::ViewConfirmation => RETELLING_EVIDENCE,
+        Step::BaseVersion => BASE_VERSION_EVIDENCE,
+        Step::Stack => STACK_EVIDENCE,
+        Step::Structure => STRUCTURE_EVIDENCE,
+        Step::Skeleton => SKELETON_EVIDENCE,
+        Step::Plan => PLAN_EVIDENCE,
+    }
+}
+
+/// The current template step of the project and how its evidence is written; empty with no step left.
+pub(crate) fn step_note(project: &str, events: &[Recorded]) -> String {
+    let Some(step) = steplog::progress(project, events).next() else {
+        return String::new();
+    };
+    format!(
+        "\nThe current template step is \"{}\". Its check: {}{}{NO_SHELL}\n\
+         Mark unclear points and ask the owner about them, never guess. The program checks the files, \
+         and only the owner's word confirms the retelling: you record neither.",
+        step.label(),
+        step.check_text(),
+        evidence(step),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kapel_project::stack::StackRecord;
+
+    fn example(step: Step) -> Result<&'static str, &'static str> {
+        let rest = evidence(step).split("```toml\n").nth(1);
+        rest.and_then(|rest| rest.split("```").next()).ok_or("no example")
+    }
+
+    #[test]
+    fn every_step_has_evidence_text_and_the_stack_and_plan_examples_parse() -> Result<(), Box<dyn std::error::Error>> {
+        for step in Step::all() {
+            assert!(!evidence(step).trim().is_empty(), "{step:?}");
+        }
+        let stack: StackRecord = toml::from_str(example(Step::Stack)?)?;
+        assert_eq!(stack.problems(), []);
+        let plan = kapel_plan::parse_plan(example(Step::Plan)?).map_err(|error| format!("{error:?}"))?;
+        assert_eq!((plan.items.len(), plan.units.len()), (1, 1));
+        Ok(())
+    }
+}

@@ -13,6 +13,7 @@ use kapel_plan::{PlanFile, UsageReading};
 use kapel_project::localproject::LocalProject;
 use kapel_runs::local::{Limiter, Step};
 use kapel_sessions::{RejectReason, map_incoming, rejected_event};
+use kapel_system::connection::Connections;
 use kapel_wire::buildloop::Signal;
 use kapel_wire::guardcrash::guard_crashed_without_package;
 use kapel_wire::session::record_permission_answered;
@@ -296,7 +297,13 @@ impl LocalFeed {
 
 impl Feed for LocalFeed {
     fn reading(&mut self, core: &mut Core) -> Option<UsageReading> {
-        let reading = usage_reading(core, &self.parts.project.name, self.parts.assumed).ok();
+        let connections = Connections::from_events(core.events_after(0));
+        // The connections whose sessions run under the default login of this device.
+        let runs_default = |name: &str| {
+            connections.get(name).is_some_and(|c| c.device == "local")
+                && self.parts.host.connection_dir(Some(name)).is_none()
+        };
+        let reading = usage_reading(core, &self.parts.project.name, self.parts.assumed, runs_default).ok();
         self.resume.reading(reading.as_ref());
         if let Some(UsageReading { percent }) = reading {
             let now_secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -553,7 +560,12 @@ pub(crate) fn steps(parts: &FeedParts, unit: &str, events: &[Recorded]) -> Vec<S
 }
 
 /// [`steps`] without the system checks limited to paths that are not among the `changed` ones (R-145).
-fn steps_of_change(parts: &FeedParts, unit: &str, events: &[Recorded], changed: Option<&[String]>) -> Vec<Step> {
+pub(crate) fn steps_of_change(
+    parts: &FeedParts,
+    unit: &str,
+    events: &[Recorded],
+    changed: Option<&[String]>,
+) -> Vec<Step> {
     let check = check_of(parts, unit);
     let system = system_checks(&parts.project.name, unit, events).map(|checks| touched::applying(checks, changed));
     let limit = check_timeout(parts, events);
@@ -1245,7 +1257,7 @@ mod tests {
             feed.signals(&mut core);
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        let retried = json!({"system": "windows", "try": 1});
+        let retried = json!({"system": "windows", "try": 1, "device": "dev-a"});
         assert_eq!(found(&core), Some(("system_gate_retried".to_owned(), Some(retried))));
         Ok(())
     }

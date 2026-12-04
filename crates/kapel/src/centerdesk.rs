@@ -744,4 +744,64 @@ done
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
+
+    /// A desk whose only waiting work is one pending view request: its plan has no unit, so no case comes first.
+    fn view_only(tag: &str) -> Result<(std::path::PathBuf, Core, CenterParts), Box<dyn std::error::Error>> {
+        let (dir, mut core, mut parts) = stuck_unit(tag)?;
+        parts.plan = kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?;
+        record_request(&mut core, "demo", "make it blue").map_err(|e| format!("{e:?}"))?;
+        Ok((dir, core, parts))
+    }
+
+    #[test]
+    fn a_view_call_that_cannot_launch_is_given_up_and_not_tried_again() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, mut parts) = view_only("viewlaunch")?;
+        // A file where the folder of the units should be: the folder of the session cannot be made.
+        parts.units = dir.join("blocked");
+        std::fs::write(&parts.units, "")?;
+        let blocked = parts.units.clone();
+        let mut desk = CenterDesk::new(parts, 80);
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!((called(&core, "view_gave_up"), desk.view.is_none()), (1, true));
+        // The launch could work now, yet the request is not taken again.
+        std::fs::remove_file(&blocked)?;
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!((called(&core, "view_gave_up"), desk.view.is_none()), (1, true));
+        assert_eq!(called(&core, "session_created"), 0);
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_view_call_on_a_limited_connection_is_ended_and_its_request_stays_pending()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, parts) = view_only("viewlimit")?;
+        list_connections(&mut core)?;
+        let mut desk = CenterDesk::new(parts, 80);
+        desk.advance(&mut core, UsageReading { percent: 100 });
+        let call = desk.view.as_ref().ok_or("no view call")?;
+        let (number, id) = (call.number.clone(), call.id.clone());
+        core.record(event("demo", "session_init", Role::Center, Some(&number), json!({})))?;
+        desk.advance(&mut core, UsageReading { percent: 100 });
+        assert!(desk.view.is_some() && called(&core, "session_dropped") == 0);
+        let rejected = json!({"connection": "a", "kind": "k", "status": "rejected", "resets_at": null});
+        core.record(event("kapel", "rate_limit", Role::Program, None, rejected))?;
+        desk.advance(&mut core, UsageReading { percent: 100 });
+        assert!(desk.view.is_none());
+        assert_eq!(
+            (called(&core, "session_dropped"), called(&core, "view_gave_up")),
+            (1, 0)
+        );
+        let pending = viewdesk::oldest(core.events_after(0), "demo").map(|request| request.id);
+        assert_eq!(pending.as_ref(), Some(&id));
+        // The pending request gets a new call on the free connection.
+        desk.advance(&mut core, UsageReading { percent: 100 });
+        let next = desk.view.as_ref().ok_or("no second view call")?;
+        assert!(next.id == id && next.number != number);
+        let registry = kapel_wire::session::registry_of(&core);
+        let connection = registry.get(&next.number).and_then(|e| e.record.connection.clone());
+        assert_eq!(connection.as_deref(), Some("b"));
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
 }

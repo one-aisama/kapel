@@ -1,7 +1,7 @@
 //! The units that wait for the center, read from the journal (R-014, R-091, R-119).
 
 use crate::centerplan::with_cuts;
-use crate::linestart::{open_run, waiting_run};
+use crate::linestart::{open_run, queued_runs};
 use kapel_journal::{Event, Recorded, State, state::STATUS_KIND};
 use kapel_metrics::kind::{RUN_FINISHED, RUN_QUEUED};
 use kapel_model::UnitStatus;
@@ -197,7 +197,7 @@ fn case_of(events: &[Recorded], project: &str, unit: &str, status: UnitStatus) -
         UnitStatus::RolledBack if latest("fix_unit_needed") < Some(moved) => case(CaseKind::RolledBack, moved),
         // A queued retry, or an orphaned unit that the program gives out again, is no failed run (R-064).
         UnitStatus::Running
-            if waiting_run(events, project, unit).is_some() || latest("unit_orphaned") > latest(RUN_QUEUED) =>
+            if !queued_runs(events, project, unit).is_empty() || latest("unit_orphaned") > latest(RUN_QUEUED) =>
         {
             None
         }

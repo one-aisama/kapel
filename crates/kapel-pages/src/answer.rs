@@ -546,6 +546,29 @@ mod tests {
     }
 
     #[test]
+    fn a_yes_on_a_retelling_without_any_plan_is_refused_and_records_nothing() -> R {
+        use crate::live::NoLive;
+        use kapel_wire::viewchange::{record_request, record_retelling};
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-view-noplan-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let id = record_request(&mut core, "p", "new").map_err(|e| format!("{e:?}"))?;
+        record_retelling(&mut core, "p", &id, "retold", &[46]).map_err(|e| format!("{e:?}"))?;
+        let before = core.events_after(0).len();
+        let yes = Reply::Yes { text: "Yes".into() };
+        let asked = format!("{id}-confirm");
+        let refusal = answer(&mut core, &mut NoLive, &format!("inbox/{asked}"), &yes, 5);
+        let Err(Refusal::Unavailable(why)) = refusal else {
+            return Err("a yes without a plan must be refused".into());
+        };
+        assert_eq!(why, "no plan for this project");
+        assert_eq!(core.events_after(0).len(), before);
+        let waiting = kapel_wire::inbox::waiting_from_events(core.events_after(0));
+        assert!(waiting.iter().any(|w| w.id == asked));
+        Ok(())
+    }
+
+    #[test]
     fn a_waiting_system_change_is_carried_out_by_the_owners_yes_or_no() -> R {
         use kapel_wire::systemauthored::apply_authored;
         use kapel_wire::systemword::systems_from_journal;
@@ -583,6 +606,55 @@ mod tests {
             assert_eq!(system.package.elements[0].enabled, enabled);
             assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_yes_on_a_stale_system_change_is_recorded_and_says_why_nothing_changed() -> R {
+        use kapel_wire::systemauthored::apply_authored;
+        use kapel_wire::systemword::systems_from_journal;
+        let file = |logic: &str, enabled: bool| {
+            json!({
+                "name": "web", "logic": logic, "plan_template": "template",
+                "steps": [], "rules": [], "utilities": [], "hooks": [], "watchers": [], "counters": [],
+                "package": {"version": 3, "docs": [], "elements": [{"id": "secrets", "kind": "guard",
+                    "class": "security", "topic": "secrets", "enabled": enabled, "text": "no secrets"}]},
+            })
+            .to_string()
+        };
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-system-stale-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut host = Host::default();
+        apply_authored(&mut core, "system-1", None, &file("build in steps", true)).map_err(|e| e.reason)?;
+        let waiting = file("build in steps", false);
+        systemwaits::wait_for_word(&mut core, "system-2", "web", &waiting, "secrets goes off")?;
+        let between = file("build in small steps", true);
+        apply_authored(&mut core, "system-3", Some("web"), &between).map_err(|e| e.reason)?;
+        let before = core.events_after(0).len();
+        let asked = format!("inbox/{}system-2", systemwaits::ITEM_PREFIX);
+        let yes = Reply::Yes { text: "go".into() };
+        let Err(Refusal::Refused(why)) = answer(&mut core, &mut host, &asked, &yes, 5) else {
+            return Err("a stale change must be refused".into());
+        };
+        assert_eq!(
+            why,
+            "the answer is recorded; the text is stale: system web changed while it waited"
+        );
+        let added: Vec<_> = core.events_after(0)[before..].iter().map(Recorded::event).collect();
+        let kinds: Vec<&str> = added.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(kinds, ["owner_word", "inbox_item_answered", "system_session_failed"]);
+        let words = kapel_wire::word::words_from_events(core.events_after(0));
+        let word = words.last().ok_or("no owner word")?;
+        assert_eq!(
+            (word.subject.target.as_str(), word.verdict),
+            ("web", Some(Verdict::Yes))
+        );
+        assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
+        let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
+        let system = store.get("web").ok_or("no web")?.system();
+        assert_eq!(system.logic, "build in small steps");
+        assert!(system.package.elements[0].enabled);
         Ok(())
     }
 

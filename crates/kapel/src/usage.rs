@@ -1,13 +1,11 @@
-//! The usage reading of a local run: of the listed connections, else a rejection or the assumed percent (R-039, R-140).
+//! The usage reading of a local run: of the listed connections, else of the default login or the assumed percent (R-039, R-140).
 
-use kapel_claude::limit::rejection_in_force;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Event, Who};
 use kapel_model::Role;
 use kapel_plan::UsageReading;
-use kapel_wire::usagemeter::project_percent;
+use kapel_wire::usagemeter::{default_login_percent, project_percent};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const ASSUMED_KEY: &str = "usage_assumed_percent";
@@ -26,19 +24,21 @@ pub fn assumed_percent(config_text: &str) -> Result<Option<u32>, String> {
         .ok_or_else(|| format!("{ASSUMED_KEY} must be an integer from 0 to 100"))
 }
 
-/// The percent of the project's listed connections (R-140). Without a listing: 100 when the latest event of any limit
-/// kind since the latest core start is a rejection still in force, else the assumed percent.
+/// The percent of the project's listed connections (R-140). Without a listing: the percent of the default login of
+/// this device, which its sessions run on (`runs_default` tells the connections that run on it), else the assumed one.
 /// With neither the reading is 0, and the journal says once per project that usage is not read.
-pub fn usage_reading(core: &mut Core, project: &str, assumed: Option<u32>) -> Result<UsageReading, CoreError> {
+pub fn usage_reading(
+    core: &mut Core,
+    project: &str,
+    assumed: Option<u32>,
+    runs_default: impl Fn(&str) -> bool,
+) -> Result<UsageReading, CoreError> {
     // Seconds, as `resets_at` (the journal's `at_ms` is milliseconds). A clock before the epoch keeps a rejection.
     let now_secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    if let Some(percent) = project_percent(core.events_after(0), project, now_secs, assumed) {
-        return Ok(UsageReading { percent });
-    }
-    if rejected(core, now_secs) {
-        return Ok(UsageReading { percent: 100 });
-    }
-    if let Some(percent) = assumed {
+    let events = core.events_after(0);
+    let read = project_percent(events, project, now_secs, assumed)
+        .or_else(|| default_login_percent(events, runs_default, now_secs));
+    if let Some(percent) = read.or(assumed) {
         return Ok(UsageReading { percent });
     }
     let noted = core.events_after(0).iter().any(|r| {
@@ -49,24 +49,6 @@ pub fn usage_reading(core: &mut Core, project: &str, assumed: Option<u32>) -> Re
         core.record(draft(project, "usage_not_read", json!({"text": "usage not read"})))?;
     }
     Ok(UsageReading { percent: 0 })
-}
-
-fn rejected(core: &Core, now_secs: u64) -> bool {
-    let events = core.events_after(0);
-    let start = events.iter().rposition(|r| r.event().kind == "core_started");
-    let mut latest = BTreeMap::new();
-    for recorded in events.iter().skip(start.unwrap_or(0)) {
-        let event = recorded.event();
-        if let (true, Some(data)) = (event.kind == "rate_limit", &event.data) {
-            latest.insert(
-                data["kind"].as_str(),
-                (data["status"].as_str(), data["resets_at"].as_u64()),
-            );
-        }
-    }
-    latest
-        .values()
-        .any(|&(status, resets_at)| status.is_some_and(|status| rejection_in_force(status, resets_at, now_secs)))
 }
 
 /// A program event with seq 0; `Core::record` sets the seq.
@@ -166,8 +148,8 @@ mod tests {
         let mut core = dir.open()?;
         limit(&mut core, "five_hour", "rejected")?;
         limit(&mut core, "seven_day", "allowed")?;
-        assert_eq!(usage_reading(&mut core, "p", Some(40))?.percent, 100);
-        assert_eq!(usage_reading(&mut core, "p", None)?.percent, 100);
+        assert_eq!(usage_reading(&mut core, "p", Some(40), |_| false)?.percent, 100);
+        assert_eq!(usage_reading(&mut core, "p", None, |_| false)?.percent, 100);
         assert!(notes(&core).is_empty());
         Ok(())
     }
@@ -180,10 +162,14 @@ mod tests {
         for (resets_at, percent) in [(1_000_000_000_u64, 40), (100_000_000_000, 100)] {
             let data = json!({"kind": "five_hour", "status": "rejected", "resets_at": resets_at});
             core.record(draft("p", "rate_limit", data))?;
-            assert_eq!(usage_reading(&mut core, "p", Some(40))?.percent, percent, "{resets_at}");
+            assert_eq!(
+                usage_reading(&mut core, "p", Some(40), |_| false)?.percent,
+                percent,
+                "{resets_at}"
+            );
         }
         limit(&mut core, "five_hour", "rejected")?;
-        assert_eq!(usage_reading(&mut core, "p", Some(40))?.percent, 100);
+        assert_eq!(usage_reading(&mut core, "p", Some(40), |_| false)?.percent, 100);
         Ok(())
     }
 
@@ -193,7 +179,7 @@ mod tests {
         let mut core = dir.open()?;
         limit(&mut core, "five_hour", "rejected")?;
         limit(&mut core, "five_hour", "allowed")?;
-        assert_eq!(usage_reading(&mut core, "p", Some(40))?.percent, 40);
+        assert_eq!(usage_reading(&mut core, "p", Some(40), |_| false)?.percent, 40);
         assert!(notes(&core).is_empty());
         Ok(())
     }
@@ -202,7 +188,7 @@ mod tests {
     fn a_rejection_before_the_latest_core_start_is_not_counted() -> R {
         let dir = Dir::new("restart")?;
         limit(&mut dir.open()?, "five_hour", "rejected")?;
-        assert_eq!(usage_reading(&mut dir.open()?, "p", Some(40))?.percent, 40);
+        assert_eq!(usage_reading(&mut dir.open()?, "p", Some(40), |_| false)?.percent, 40);
         Ok(())
     }
 
@@ -210,13 +196,13 @@ mod tests {
     fn not_read_is_recorded_once_per_project() -> R {
         let dir = Dir::new("once")?;
         let mut core = dir.open()?;
-        assert_eq!(usage_reading(&mut core, "p", None)?.percent, 0);
+        assert_eq!(usage_reading(&mut core, "p", None, |_| false)?.percent, 0);
         drop(core);
         let mut core = dir.open()?;
-        assert_eq!(usage_reading(&mut core, "p", None)?.percent, 0);
+        assert_eq!(usage_reading(&mut core, "p", None, |_| false)?.percent, 0);
         let data = json!({"text": "usage not read"});
         assert_eq!(notes(&core), [("p", Role::Program, Some(&data))]);
-        usage_reading(&mut core, "q", None)?;
+        usage_reading(&mut core, "q", None, |_| false)?;
         assert_eq!(notes(&core).len(), 2);
         Ok(())
     }
@@ -270,15 +256,37 @@ mod tests {
             let data = json!({"connection": rejected, "kind": "five_hour", "status": "rejected",
                 "resets_at": 100_000_000_000_u64});
             core.record(draft("p", "rate_limit", data))?;
-            assert_eq!(usage_reading(&mut core, "p", Some(40))?.percent, stop, "{rejected}");
+            assert_eq!(
+                usage_reading(&mut core, "p", Some(40), |_| false)?.percent,
+                stop,
+                "{rejected}"
+            );
             let data = json!({"system": "web", "action": "hand_over"});
             core.record(owned(KAPEL_WIDE, "system_usage_action_set", data))?;
             assert_eq!(
-                usage_reading(&mut core, "p", Some(40))?.percent,
+                usage_reading(&mut core, "p", Some(40), |_| false)?.percent,
                 hand_over,
                 "{rejected}"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_project_without_a_listing_reads_the_default_login() -> R {
+        let dir = Dir::new("default-login")?;
+        let mut core = dir.open()?;
+        listed(&mut core)?;
+        // "a" runs on the default login of this device, "b" has a mapped folder.
+        for (name, percent) in [("a", 99), ("b", 100)] {
+            let data = json!({"connection": name, "kind": "five_hour", "status": "allowed",
+                "resets_at": 100_000_000_000_u64, "percent": percent});
+            core.record(draft("p", "rate_limit", data))?;
+        }
+        assert_eq!(usage_reading(&mut core, "q", Some(40), |name| name == "a")?.percent, 99);
+        assert_eq!(usage_reading(&mut core, "q", None, |name| name == "a")?.percent, 99);
+        assert_eq!(usage_reading(&mut core, "q", Some(40), |_| false)?.percent, 40);
+        assert!(notes(&core).is_empty());
         Ok(())
     }
 }

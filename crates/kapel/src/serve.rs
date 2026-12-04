@@ -13,12 +13,13 @@ use crate::fleet::FleetAlive;
 use crate::fleetpackages::FleetPackages;
 use crate::harness::{HarnessParts, LocalHarness};
 use crate::host::Host;
+use crate::journaled::journaled_folders;
 pub use crate::localconfig::local_config_text;
 use crate::localconfig::{connection_dirs, local_pin};
 use crate::newcomer::newcomer;
 use crate::pagescreation::CreationParts;
 use crate::pageslive::HostLive;
-use crate::projectfiles::{ProjectFiles, known_requirements, load_project_or};
+use crate::projectfiles::{ProjectFiles, known_requirements, load_project_or, read_local};
 use crate::recheck::Rechecker;
 use crate::remoteclone::RemoteRepo;
 use crate::remoteserve::{Places, desk_alive, wire};
@@ -186,6 +187,30 @@ pub fn local_drivers(core: &mut Core, projects: Vec<PathBuf>, device: Option<Str
     let mut drivers = built.collect::<Result<Vec<_>, _>>()?;
     share_stops(&mut drivers);
     Ok(drivers)
+}
+
+/// A [`local_driver`] per project of the journal that no driver of `served` serves (R-142, R-060); one that
+/// cannot be built is printed and left out.
+pub fn journaled_drivers(core: &mut Core, served: &[Driver]) -> Vec<Driver> {
+    let given: Vec<(String, PathBuf)> = served.iter().filter_map(Driver::served).collect();
+    let (names, folders): (HashSet<String>, Vec<PathBuf>) = given.into_iter().unzip();
+    let mut drivers = Vec::new();
+    for (name, folder) in journaled_folders(core.events_after(0), &folders) {
+        // A project given by --project from another folder is not served twice.
+        if names.contains(&name) {
+            continue;
+        }
+        // The build would register whatever other project the folder holds.
+        let built = read_local(&folder).and_then(|(_, file)| match file.name == name {
+            true => local_driver(core, folder.clone(), None),
+            false => Err(format!("the folder holds the project {}", file.name)),
+        });
+        match built {
+            Ok(driver) => drivers.push(driver),
+            Err(error) => eprintln!("kapel serve: {name} in {}: {error}", folder.display()),
+        }
+    }
+    drivers
 }
 
 /// The desk of `serve --project` without `--device`: this device runs the sessions, and the sign of life is
@@ -365,6 +390,7 @@ pub fn build_with(
     let harness = LocalHarness::new(parts, next)
         .with_read_limit(read_limit)
         .with_device_cards(&cards);
+    let card_versions = harness.card_versions();
     let remote = remote.map(Arc::new);
     // The package of a pinned device is the desk's to check, off the turn: no install over ssh here (R-010).
     let env_check = match &remote {
@@ -404,7 +430,7 @@ pub fn build_with(
         driver = driver.with_placer(placer);
     }
     let driver = driver.with_stops(stops).with_creation(creation).with_remover(remover);
-    let mut driver = driver.with_folder(project);
+    let mut driver = driver.with_folder(project).with_card_versions(card_versions);
     if let Some(check) = env_check {
         driver = driver.with_env_check("local", check);
     }
@@ -539,6 +565,36 @@ what = "w"
         );
         assert!(!turn.contains("Started { unit"), "{turn}");
         assert!(!stand.0.join("root").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_turn_of_the_built_driver_follows_a_rechecked_card() -> Outcome {
+        let (dir, repo) = sample("rechecked")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let stand = crate::remoteclone::tests::Fixture::new("rechecked", crate::remoteclone::tests::LOCAL_SH);
+        let id = kapel_device::DeviceId::new("dev-a").map_err(|error| format!("{error:?}"))?;
+        let added = |version: &str| {
+            let card = serde_json::json!({"os": "linux", "os_version": "6", "memory_mib": 4096, "cores": 8,
+                "cpu_model": "m", "programs": {"claude": version}, "env_version": "3", "projects": ["demo"],
+                "kind": "own"});
+            kapel_wire::device::device_event("device_added", &id, card)
+        };
+        core.record(added("2.1.1"))?;
+        let options = ServeOptions {
+            project: repo,
+            config_text: "usage_assumed_percent = 10".into(),
+            claude: "claude".into(),
+        };
+        let mut driver = build_with(&mut core, options, None, Some(stand.remote()))?;
+        let versions = driver
+            .card_versions
+            .clone()
+            .ok_or("the driver follows no card versions")?;
+        assert_eq!(versions.get("dev-a").as_deref(), Some("2.1.1"));
+        core.record(added("2.1.3"))?;
+        driver.turn(&mut core);
+        assert_eq!(versions.get("dev-a").as_deref(), Some("2.1.3"));
         Ok(())
     }
 

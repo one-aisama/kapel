@@ -21,8 +21,11 @@ pub struct HarnessLink {
 }
 
 impl HarnessLink {
-    /// Harness and account.
+    /// Harness and account; the harness alone when the account is empty.
     pub fn label(&self) -> String {
+        if self.account.is_empty() {
+            return self.harness.clone();
+        }
         format!("{} · {}", self.harness, self.account)
     }
 
@@ -44,8 +47,8 @@ pub trait HarnessSource {
         Vec::new()
     }
 
-    /// Connects one more account of the harness with this name.
-    fn connect_harness(&mut self, _kind: &str) -> Result<(), Refusal> {
+    /// Connects one more account of the harness with this name; an empty label leaves the naming to the source.
+    fn connect_harness(&mut self, _kind: &str, _account: &str) -> Result<(), Refusal> {
         Err(Refusal::Unavailable)
     }
 
@@ -81,5 +84,7 @@ mod tests {
         assert_eq!(link.home_device(), Some("builder"));
         link.devices.clear();
         assert_eq!(link.home_device(), None);
+        link.account.clear();
+        assert_eq!(link.label(), "Claude Code");
     }
 }

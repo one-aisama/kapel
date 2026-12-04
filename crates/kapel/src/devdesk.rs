@@ -318,24 +318,30 @@ impl DeviceDesk {
         queued?.unit.clone()
     }
 
-    /// R-067, R-068, R-072: journals why the waiting runs wait while none can be placed. One that no device fits or
-    /// that only finds its devices full holds nothing back; one that waits for a busy device holds the next start.
-    /// Starts nothing.
+    /// R-060, R-066, R-067, R-068, R-072: judges the waiting runs of all projects in their order and journals why
+    /// those of this project wait while none can be placed. One that no device fits or that only finds its devices
+    /// full holds nothing back; one that waits for a busy device holds the next start. Starts nothing.
     fn decide(&mut self, core: &mut Core, settings: &Settings, now: u64) -> Result<Verdict, CoreError> {
-        let mut order = order(&self.mirror.list, settings, now)?;
-        let (open, cards) = self.offered(settings);
+        let all = RunMirror::of_all_projects(core.events_after(0)).list;
+        let (open, mut cards) = self.offered(settings);
+        admit_waiting(&mut cards, &all);
         let views = Self::with_full_busy(core, open.clone());
-        while let Some((run, Decision::Wait(reason, need))) =
-            first_to_start(&self.mirror.list, &views, &cards, &order, MIN_FREE_CPU)
+        let own = |id: RunId| all.runs().iter().any(|r| r.id == id && r.project.0 == self.project);
+        let goes = |views: &[DeviceView], id: RunId| {
+            let first = first_to_start(&all, views, &cards, &[id], MIN_FREE_CPU);
+            matches!(first, Some((_, Decision::Go(_))))
+        };
+        let mut order = order(&all, settings, now)?;
+        // A run of another project that can go is started by its own desk and must not hide a wait of this one.
+        order.retain(|id| own(*id) || !goes(&views, *id));
+        while let Some((run, Decision::Wait(reason, need))) = first_to_start(&all, &views, &cards, &order, MIN_FREE_CPU)
         {
-            let unit = self.unit_of(core, run).unwrap_or_else(|| "-".to_owned());
-            self.waits
-                .note(core, &mut self.inbox, &self.project, run, &unit, reason, Some(&need))?;
-            let only_full = matches!(
-                first_to_start(&self.mirror.list, &open, &cards, &[run], MIN_FREE_CPU),
-                Some((_, Decision::Go(_)))
-            );
-            if reason != WaitReason::NoDevice && !only_full {
+            if own(run) {
+                let unit = self.unit_of(core, run).unwrap_or_else(|| "-".to_owned());
+                self.waits
+                    .note(core, &mut self.inbox, &self.project, run, &unit, reason, Some(&need))?;
+            }
+            if reason != WaitReason::NoDevice && !goes(&open, run) {
                 return Ok(Verdict::Waits(reason));
             }
             order.retain(|id| *id != run);
@@ -585,9 +591,59 @@ mod tests {
         record_run_queued_with(&mut core, "q", RunId(2), "U-2", RunKind::HoldsOtherWork, &windows)?;
         record_run_queued(&mut core, "p", RunId(3), "U-3")?;
         let mut desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
-        desk.tick(&mut core, &Settings::default(), 5)?;
+        let before = core.events_after(0).len();
+        assert_eq!(desk.tick(&mut core, &Settings::default(), 5)?, Verdict::Free);
+        assert_eq!(core.events_after(0).len(), before);
+        assert!(desk.inbox.open_items().is_empty());
         let ready = desk.startable(&core, &Settings::default(), 5)?;
         assert_eq!(ready, [(RunId(3), "U-3".to_owned())]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_run_of_another_project_that_waits_for_a_busy_device_holds_the_next_start() -> R {
+        for own_waits in [false, true] {
+            let mut core = journal(&format!("busy-other-{own_waits}"))?;
+            join(&mut core, "b", "q")?;
+            record_run_queued(&mut core, "q", RunId(2), "U-2")?;
+            if own_waits {
+                record_run_queued(&mut core, "p", RunId(3), "U-3")?;
+            }
+            let mut desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
+            let busy = Load {
+                busy_cores: 4,
+                ..Load::default()
+            };
+            // The own run waits for `a`; while only the other project waits, `a` is free and `b` is busy.
+            desk.loads.insert(if own_waits { "a" } else { "b" }.to_owned(), busy);
+            let verdict = desk.tick(&mut core, &Settings::default(), LATE)?;
+            assert_eq!(verdict, Verdict::Waits(WaitReason::Busy));
+            let events = core.events_after(0).iter().map(|r| r.event());
+            let waits: Vec<_> = events
+                .filter(|e| e.kind == "run_waits")
+                .map(|e| (e.project.as_str(), e.unit.as_deref()))
+                .collect();
+            let expected: &[_] = if own_waits { &[("p", Some("U-3"))] } else { &[] };
+            assert_eq!(waits, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_run_of_another_project_that_only_finds_its_devices_full_holds_nothing_back() -> R {
+        let mut core = journal("full-other")?;
+        let id = DeviceId::new("a").map_err(|e| e.to_string())?;
+        let data = json!({
+            "os": "linux", "os_version": "1", "memory_mib": 8000, "cores": 1, "cpu_model": "m",
+            "programs": {"git": "2"}, "env_version": "1", "projects": ["p", "q"], "kind": "own",
+        });
+        core.record(device_event("device_added", &id, data))?;
+        core.record(device_event("device_confirmed", &id, json!({})))?;
+        record_run_queued(&mut core, "q", RunId(2), "U-2")?;
+        let mut desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
+        let before = core.events_after(0).len();
+        assert_eq!(desk.tick(&mut core, &Settings::default(), LATE)?, Verdict::Free);
+        assert_eq!(core.events_after(0).len(), before);
         Ok(())
     }
 

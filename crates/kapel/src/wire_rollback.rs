@@ -4,24 +4,33 @@ use std::path::Path;
 use std::process::Command;
 use std::thread::JoinHandle;
 
-use kapel_core::core::Core;
+use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Event, Recorded};
 use kapel_merge::version::Version;
+use kapel_model::RunOutcome;
 use kapel_project::localproject::LocalProject;
 use kapel_runs::local::{Limiter, Step};
+use kapel_runs::run::RunId;
 use kapel_wire::buildloop::Signal;
 use kapel_wire::rollbackbranch::revert_branch;
 use kapel_wire::versions::{fail_rollback, pending_rollbacks, restore_version};
 use serde_json::{Value, json};
 
-use crate::mergejob::{MergeAsk, Ran, Settled, settle, spawn_merge};
+use crate::gaterun;
+use crate::mergejob::{Checked, MergeAsk, Ran, Settled, settle, spawn_merge};
+use crate::retryplace::device_name;
 use crate::suite::Suites;
 
 /// The running rollback merge with the bad version it takes back; at most one runs.
 #[derive(Default)]
 pub struct Rollbacks {
-    running: Option<(Version, Version, JoinHandle<Ran>)>,
+    running: Option<Running>,
+    /// Whether the rollback merge gate runs left open by the previous process are ended.
+    swept: bool,
 }
+
+/// The restored and the bad version, the run list entry of the merge gate and the merge thread.
+type Running = (Version, Version, Option<RunId>, JoinHandle<Ran>);
 
 impl Rollbacks {
     /// Settles a finished rollback merge, then starts the next pending rollback if none runs.
@@ -34,12 +43,23 @@ impl Rollbacks {
         steps: &[Step],
         limiter: &Limiter,
     ) {
-        if let Some((of, bad, thread)) = self.running.take() {
+        // Never while a merge runs: its own entry is open then.
+        if !self.swept && self.running.is_none() {
+            self.swept = noted(gaterun::end_left_rollbacks(core, &project.name)).is_some();
+        }
+        if let Some((of, bad, run, thread)) = self.running.take() {
             if !thread.is_finished() {
-                self.running = Some((of, bad, thread));
+                self.running = Some((of, bad, run, thread));
                 return;
             }
             let ran = thread.join().map_err(|_| "the merge thread panicked".to_owned());
+            let outcome = match ran.as_ref().map(|ran| &ran.result) {
+                Ok(Ok(Checked::Merged { gate, .. })) => gate.outcome(),
+                _ => RunOutcome::NoResult,
+            };
+            if let Some(run) = run {
+                noted(gaterun::end(core, &project.name, run, outcome));
+            }
             // The signals of the loop are dropped: a rollback is no plan unit.
             let failed = match ran.map_or_else(Settled::Held, |ran| settle(core, ran)) {
                 Settled::Signals(signals) if signals.iter().any(|s| matches!(s, Signal::Merged { .. })) => None,
@@ -98,8 +118,16 @@ impl Rollbacks {
             prepared: Default::default(),
             suites: Suites::of(project, core.events_after(0)),
         };
-        self.running = Some((of, bad, spawn_merge(ask, steps.to_vec(), limiter.clone())));
+        let device = device_name(None);
+        let run = noted(gaterun::begin_rollback(core, &project.name, &ask.unit, device));
+        self.running = Some((of, bad, run, spawn_merge(ask, steps.to_vec(), limiter.clone())));
     }
+}
+
+/// A failed write is only printed, the fault stays set in the core (R-041).
+fn noted<T>(written: Result<T, CoreError>) -> Option<T> {
+    let print = |error: &CoreError| eprintln!("kapel: an event is not recorded: {error}");
+    written.inspect_err(print).ok()
 }
 
 /// The commit the published or restored `version` of the project holds.
@@ -128,6 +156,8 @@ fn note(core: &mut Core, project: &str, kind: &str, data: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    use crate::runmirror::RunMirror;
     #[cfg(target_os = "linux")]
     use kapel_project::localproject::parse_project;
     use kapel_wire::inbox::{WaitingItem, waiting_from_events};
@@ -246,19 +276,47 @@ mod tests {
         }];
         let (mut rollbacks, limiter) = (Rollbacks::default(), Limiter::default());
         let merged = |core: &Core| core.events_after(0).iter().any(|r| r.event().kind == "rollback_merged");
+        let pool = kapel_device::Pool::new();
+        let mut mirror = RunMirror::from_events(core.events_after(0), "p");
+        let mut listed = Vec::new();
         for _ in 0..600 {
             rollbacks.step(&mut core, &repo, &units, &project, &steps, &limiter);
+            mirror.follow(&mut core, &pool)?;
+            listed.push(mirror.list.running_on("local").len());
             if merged(&core) {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         assert!(merged(&core));
+        assert_eq!((listed.first(), listed.last()), (Some(&1), Some(&0)));
+        assert!(mirror.list.runs().is_empty());
+        let outcomes = core.events_after(0).iter().filter_map(|r| r.event().outcome);
+        assert_eq!(outcomes.collect::<Vec<_>>(), [RunOutcome::Green]);
         let after = stable(&core)?;
         assert_eq!(after[..1], before[..1]);
         assert!(after.len() == 2 && after[1] > before[1]);
         assert!(git(&repo, &["cat-file", "-e", "main:x.txt"])?.status.success());
         assert!(!git(&repo, &["cat-file", "-e", "main:y.txt"])?.status.success());
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_rollback_run_left_open_by_a_restart_is_ended_and_no_other() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("kapel-left-rollback-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let (mut core, project) = (Core::open(&dir.join("j.jsonl"))?, parse_project(PROJECT)?);
+        let left = gaterun::begin_rollback(&mut core, "p", "rollback-0.1.1", "local")?;
+        let merge = gaterun::begin_merge(&mut core, "p", "U-1", "local")?;
+        let unit_gate = gaterun::begin(&mut core, "p", "U-2", "local")?;
+        Rollbacks::default().step(&mut core, &dir, &dir, &project, &[], &Limiter::default());
+        let mirror = RunMirror::from_events(core.events_after(0), "p");
+        assert_eq!(mirror.list.running_on("local"), [merge, unit_gate]);
+        let last = core.events_after(0).last().map(Recorded::event);
+        let last = last.and_then(|e| Some((e.run.clone()?, e.outcome?)));
+        assert_eq!(last, Some((left.0.to_string(), RunOutcome::NoResult)));
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }

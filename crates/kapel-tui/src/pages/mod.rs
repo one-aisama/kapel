@@ -75,6 +75,8 @@ pub struct Win {
     pub filter: usize,
     /// The names of the rows that are opened in place.
     pub open: BTreeSet<String>,
+    /// The account label typed on the new connection page; it goes away with the window.
+    pub label: String,
 }
 
 impl Win {
@@ -88,6 +90,7 @@ impl Win {
             searching: false,
             filter: 0,
             open: BTreeSet::new(),
+            label: String::new(),
         }
     }
 }

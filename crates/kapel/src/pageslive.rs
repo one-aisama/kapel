@@ -1,12 +1,11 @@
 //! The live hook of the pages over the session host: owner answers and closes reach the sessions (R-125, R-139).
-//!
-//! An owner session on an ssh device waits for the device in place, with the core locked:
-//! [`Live`] has no job form for the start of an owner session.
 
 use crate::devload::MeasuredLoads;
-use crate::host::Host;
-use crate::ownersession::{continue_owner, launch_owner};
-use crate::ownersessionssh::{Far, continue_owner_ssh, launch_owner_ssh};
+use crate::host::{Host, Launching};
+use crate::ownersession::{OwnerProject, continue_owner, launch_owner};
+use crate::ownersessionssh::{
+    Far, continuation_launching_ssh, continue_owner_ssh, launch_owner_ssh, owner_launching_ssh,
+};
 use crate::ownerstops::OwnerStops;
 use crate::pagescreation::{CreationParts, launch_creation, launch_recorded};
 use crate::pagescreationssh::creation_launching_ssh;
@@ -24,7 +23,7 @@ use kapel_core::pages::Refusal;
 use kapel_device::{DeviceCard, Os, SshDevice};
 use kapel_journal::Recorded;
 use kapel_link::{Ask, Conversation, Document, Folders, Machine, NewProject, SessionDefaults};
-use kapel_pages::live::{CreationEnd, Job, Live};
+use kapel_pages::live::{CreationEnd, Job, Live, SessionEnd};
 use kapel_pages::sessionactions::Parameters;
 use kapel_plan::PlanFile;
 use kapel_project::projectfolders::project_folders;
@@ -41,6 +40,37 @@ fn this_device(device: &str) -> Result<(), Refusal> {
         let why = format!("there is no folder browser for the device {device}");
         Err(Refusal::Unavailable(why))
     }
+}
+
+/// The new session the owner's `parameters` ask for.
+fn asked_session(parameters: Parameters) -> NewSession {
+    NewSession {
+        device: parameters.device,
+        folder: parameters.folder,
+        role: parameters.role,
+        model: parameters.model,
+        effort: parameters.effort,
+        permissions: parameters.permissions,
+        started_by: None,
+    }
+}
+
+/// The seq of the `session_created` record of `record`.
+fn created_seq(core: &Core, record: &SessionRecord) -> Result<u64, Refusal> {
+    let mut newest = core.events_after(0).iter().rev().map(|r| r.event());
+    let created =
+        newest.find(|e| e.kind == "session_created" && e.who.session.as_deref() == Some(record.number.as_str()));
+    created
+        .map(|e| e.seq)
+        .ok_or_else(|| Refusal::Refused(format!("session {} is not recorded", record.number)))
+}
+
+/// The end of a deferred owner session of `project`: it launches and records what the job has prepared.
+fn owner_end(parts: Arc<CreationParts>, project: String, launching: Result<Launching, Refusal>) -> SessionEnd {
+    Box::new(move |core: &mut Core| {
+        let record = launch_recorded(&parts, core, &project, launching?).map_err(Refusal::Refused)?;
+        created_seq(core, &record)
+    })
 }
 
 /// What the pages need of the driver of a further project.
@@ -139,6 +169,28 @@ impl HostLive {
         let card = cards.iter().find(|card| card.id == device.id);
         let os = card.map_or(Os::Linux, |card| card.os);
         Some(Far { device, os })
+    }
+
+    /// The ssh device an owner session on `device` goes to.
+    fn owner_far(&self, events: &[Recorded], device: &str) -> Option<Far> {
+        // A session on this device never goes over ssh, even if the local config has an ssh device of that id.
+        (device != "local").then(|| self.far(events, device)).flatten()
+    }
+
+    /// What a job of an owner session needs; without it the direct hook starts or refuses, with no wait.
+    fn far_start(&self, events: &[Recorded], project: &str, device: &str) -> Option<(Arc<CreationParts>, Far, String)> {
+        let far = self.owner_far(events, device)?;
+        let main_branch = self.main_branch(events, project).ok()?;
+        Some((self.creation_of(project)?.clone(), far, main_branch))
+    }
+
+    /// The main branch of the served `project`; refused when its files cannot be loaded (R-077).
+    fn main_branch(&self, events: &[Recorded], project: &str) -> Result<String, Refusal> {
+        let Some(folder) = self.folder(project) else {
+            return Err(Refusal::Unavailable("this core does not serve the project".to_string()));
+        };
+        let files = load_project_or(folder, |name| from_journal(events, name));
+        Ok(files.map_err(Refusal::Refused)?.file.main_branch)
     }
 
     /// The listing of the folders of `path` on `device`, owning all it needs.
@@ -246,21 +298,18 @@ impl HostLive {
         &self,
         core: &mut Core,
         project: &str,
-        launching: impl FnOnce(&CreationParts, &mut Core) -> Result<SessionRecord, Refusal>,
+        launching: impl FnOnce(&CreationParts, &mut Core, OwnerProject) -> Result<SessionRecord, Refusal>,
     ) -> Result<u64, Refusal> {
         let Some(parts) = self.creation_of(project) else {
             return Err(Refusal::Unavailable("no live session host".to_string()));
         };
-        if self.folder(project).is_none() {
-            return Err(Refusal::Unavailable("this core does not serve the project".to_string()));
-        }
-        let record = launching(parts, core)?;
-        let mut newest = core.events_after(0).iter().rev().map(|r| r.event());
-        let created =
-            newest.find(|e| e.kind == "session_created" && e.who.session.as_deref() == Some(record.number.as_str()));
-        created
-            .map(|e| e.seq)
-            .ok_or_else(|| Refusal::Refused(format!("session {} is not recorded", record.number)))
+        let main_branch = &self.main_branch(core.events_after(0), project)?;
+        let owned = OwnerProject {
+            name: project,
+            main_branch,
+        };
+        let record = launching(parts, core, owned)?;
+        created_seq(core, &record)
     }
 }
 
@@ -422,24 +471,55 @@ impl Live for HostLive {
         parameters: Parameters,
         message: &str,
     ) -> Result<u64, Refusal> {
-        let new = NewSession {
-            device: parameters.device,
-            folder: parameters.folder,
-            role: parameters.role,
-            model: parameters.model,
-            effort: parameters.effort,
-            permissions: parameters.permissions,
-            started_by: None,
-        };
-        // A session on this device never goes over ssh, even if the local config has an ssh device of that id.
-        let far = (new.device != "local")
-            .then(|| self.far(core.events_after(0), &new.device))
-            .flatten();
+        let new = asked_session(parameters);
+        let far = self.owner_far(core.events_after(0), &new.device);
         // Without an ssh device of that name the local launch refuses every device but this one.
-        self.owner_session(core, project, |parts, core| match far {
+        self.owner_session(core, project, |parts, core, project| match far {
             Some(far) => launch_owner_ssh(parts, core, project, new, message, &far),
             None => launch_owner(parts, core, project, new, message).map_err(Refusal::Refused),
         })
+    }
+
+    /// Only an ssh device has a job: all that waits for the device is done in it.
+    fn session_job(
+        &mut self,
+        events: &[Recorded],
+        project: &str,
+        parameters: &Parameters,
+        message: &str,
+    ) -> Option<Job<SessionEnd>> {
+        let new = asked_session(parameters.clone());
+        let (parts, far, main_branch) = self.far_start(events, project, &new.device)?;
+        let (events, project, message) = (events.to_vec(), project.to_string(), message.to_string());
+        Some(Box::new(move || {
+            let owned = OwnerProject {
+                name: &project,
+                main_branch: &main_branch,
+            };
+            let launching = owner_launching_ssh(&parts, &events, owned, new, &message, &far);
+            owner_end(parts, project, launching)
+        }))
+    }
+
+    /// As `session_job`, for the continuation of a session of an ssh device.
+    fn continuation_job(
+        &mut self,
+        events: &[Recorded],
+        project: &str,
+        closed: &SessionRecord,
+        message: &str,
+    ) -> Option<Job<SessionEnd>> {
+        let (parts, far, main_branch) = self.far_start(events, project, &closed.device)?;
+        let (events, project, message) = (events.to_vec(), project.to_string(), message.to_string());
+        let closed = closed.clone();
+        Some(Box::new(move || {
+            let owned = OwnerProject {
+                name: &project,
+                main_branch: &main_branch,
+            };
+            let launching = continuation_launching_ssh(&parts, &events, owned, closed, &message, &far);
+            owner_end(parts, project, launching)
+        }))
     }
 
     fn continue_session(
@@ -449,10 +529,8 @@ impl Live for HostLive {
         closed: SessionRecord,
         message: &str,
     ) -> Result<u64, Refusal> {
-        let far = (closed.device != "local")
-            .then(|| self.far(core.events_after(0), &closed.device))
-            .flatten();
-        self.owner_session(core, project, |parts, core| match far {
+        let far = self.owner_far(core.events_after(0), &closed.device);
+        self.owner_session(core, project, |parts, core, project| match far {
             Some(far) => continue_owner_ssh(parts, core, project, closed, message, &far),
             None => continue_owner(parts, core, project, closed, message).map_err(Refusal::Refused),
         })
@@ -493,9 +571,10 @@ impl Live for HostLive {
         }
     }
 
-    fn left_queue(&mut self, units: &[String]) {
+    fn left_queue(&mut self, project: &str, units: &[String]) {
         if let Some(stops) = &self.stops {
-            stops.left_queue(units);
+            let left = units.iter().map(|unit| (project.to_owned(), unit.clone()));
+            stops.left_queue(&left.collect::<Vec<_>>());
         }
     }
 }
@@ -593,8 +672,9 @@ mod tests {
         let stops = OwnerStops::default();
         let mut live = HostLive::new(Arc::new(Host::new()?)).with_stops(stops.clone());
         live.close_sessions(&["7".into()]);
-        live.left_queue(&["U-001".into()]);
-        assert_eq!(stops.take(), (vec!["7".to_string()], vec!["U-001".to_string()]));
+        live.left_queue("demo", &["U-001".into()]);
+        let left = ("demo".to_string(), "U-001".to_string());
+        assert_eq!(stops.take(), (vec!["7".to_string()], vec![left]));
         Ok(())
     }
 
@@ -629,6 +709,30 @@ mod tests {
         assert!(!live.rules("demo").is_empty());
         let answered = live.version_answered(&mut core, "demo", "x");
         assert!(matches!(&answered, Err(Refusal::Refused(text)) if text.contains("not a version number")));
+        Ok(())
+    }
+
+    #[test]
+    fn without_the_plan_file_a_system_session_start_loads_the_project() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, repo) = sample("pagessystemnoplan")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let plan = load_project(&repo)?.plan;
+        record_plan_file(&mut core, "demo", &plan)?;
+        std::fs::remove_file(repo.join("plan.toml"))?;
+        let host = Arc::new(Host::new()?);
+        let parts = CreationParts {
+            host: host.clone(),
+            claude: "claude".into(),
+            model: "model-c".into(),
+            effort: Effort::Low,
+            pin: None,
+        };
+        let mut live = HostLive::new(host)
+            .with_project("demo".into(), repo)
+            .with_creation(Arc::new(parts));
+        // An unknown system is refused only after the project is loaded, and nothing is launched.
+        let started = live.start_system_session(&mut core, Some("web"), "test first");
+        assert_eq!(started, Err(Refusal::Refused("there is no system web".into())));
         Ok(())
     }
 
@@ -804,7 +908,7 @@ mod tests {
             device: "dev-a".into(),
             ..asked.clone()
         };
-        let started = live.start_session(&mut core, "demo", far, "look");
+        let started = live.start_session(&mut core, "demo", far.clone(), "look");
         let first = created(&core, started.map_err(|e| format!("{e:?}"))?).ok_or("not journaled")?;
         assert_eq!(first.device, "dev-a");
         let mut init = created_event(&first, "demo");
@@ -813,6 +917,47 @@ mod tests {
         let seq = core.next_seq()?;
         core.record(init.into_event(seq))?;
         let continued = live.continue_session(&mut core, "demo", first.clone(), "go on");
+        let next = created(&core, continued.map_err(|e| format!("{e:?}"))?).ok_or("not journaled")?;
+        assert_eq!(next, SessionRecord::resume(&first, next.number.clone()));
+
+        // Only an ssh device of a served project has a job.
+        let events = core.events_after(0).to_vec();
+        assert!(live.session_job(&events, "demo", &asked, "look").is_none());
+        assert!(live.session_job(&events, "other", &far, "look").is_none());
+        assert!(live.continuation_job(&events, "demo", &next, "go on").is_some());
+        let here = SessionRecord {
+            device: "local".into(),
+            ..next
+        };
+        assert!(live.continuation_job(&events, "demo", &here, "go on").is_none());
+        let there = dir.0.join("there");
+        let later = Parameters {
+            folder: there.display().to_string(),
+            ..far
+        };
+        let missing = live.session_job(&events, "demo", &later, "look").ok_or("no job")?;
+        let refused = missing()(&mut core);
+        assert_eq!(refused, Err(Refusal::Refused("the folder does not exist".into())));
+        let job = live.session_job(&events, "demo", &later, "look").ok_or("no job")?;
+        // The folder is made after the hook has answered: it is the job that asks the device.
+        std::fs::create_dir(&there)?;
+        let end = job();
+        assert_eq!(core.events_after(0), events);
+        let started = end(&mut core);
+        let first = created(&core, started.map_err(|e| format!("{e:?}"))?).ok_or("not journaled")?;
+        assert_eq!((first.device.as_str(), &first.folder), ("dev-a", &later.folder));
+        let mut init = created_event(&first, "demo");
+        init.kind = "session_init".into();
+        init.data = serde_json::json!({"harness_session": "h-3"});
+        let seq = core.next_seq()?;
+        core.record(init.into_event(seq))?;
+        let events = core.events_after(0).to_vec();
+        let job = live
+            .continuation_job(&events, "demo", &first, "go on")
+            .ok_or("no job")?;
+        let end = job();
+        assert_eq!(core.events_after(0), events);
+        let continued = end(&mut core);
         let next = created(&core, continued.map_err(|e| format!("{e:?}"))?).ok_or("not journaled")?;
         assert_eq!(next, SessionRecord::resume(&first, next.number.clone()));
 

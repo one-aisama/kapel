@@ -579,6 +579,7 @@ name = "kapel-claude"
 version = "0.1.0"
 dependencies = [
  "filedescriptor",
+ "rustix",
  "serde_json",
  "sysinfo",
  "thiserror 2.0.21",

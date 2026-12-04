@@ -1,4 +1,4 @@
-//! The unit gate of a handed-in commit as an entry of the common run list (R-065).
+//! The unit gate of a handed-in commit and the merge gates of units and rollbacks as entries of the common run list (R-065).
 
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Event, Recorded};
@@ -10,8 +10,12 @@ use serde_json::{Value, json};
 
 use crate::recover::program_event;
 
-/// The mark in the data of the run events that tells a gate run.
+/// The mark in the data of the run events that tells a unit gate run.
 const MARK: &str = "gate";
+/// The mark of a merge gate run: its own, so that neither owner ends the live run of the other.
+const MERGE_MARK: &str = "merge_gate";
+/// The mark of the merge gate run of a rollback (R-082), apart for the same reason.
+const ROLLBACK_MARK: &str = "rollback_gate";
 
 /// A run event of a gate. It has no unit in the envelope: the open run of a unit is its line.
 fn event(project: &str, kind: &str, run: RunId, data: Value) -> Event {
@@ -22,11 +26,30 @@ fn event(project: &str, kind: &str, run: RunId, data: Value) -> Event {
     }
 }
 
-/// Records that the gate of `unit` is queued and started on `device`, under a fresh run number.
+/// Records that the unit gate of `unit` is queued and started on `device`, under a fresh run number.
 pub fn begin(core: &mut Core, project: &str, unit: &str, device: &str) -> Result<RunId, CoreError> {
+    queue(core, project, (unit, device), (MARK, RunKind::Short))
+}
+
+/// [`begin`] for the merge gate of `unit`, which holds other work.
+pub fn begin_merge(core: &mut Core, project: &str, unit: &str, device: &str) -> Result<RunId, CoreError> {
+    queue(core, project, (unit, device), (MERGE_MARK, RunKind::HoldsOtherWork))
+}
+
+/// [`begin_merge`] for the merge that takes a version back (R-082).
+pub fn begin_rollback(core: &mut Core, project: &str, unit: &str, device: &str) -> Result<RunId, CoreError> {
+    queue(core, project, (unit, device), (ROLLBACK_MARK, RunKind::HoldsOtherWork))
+}
+
+fn queue(
+    core: &mut Core,
+    project: &str,
+    (unit, device): (&str, &str),
+    (mark, run_kind): (&str, RunKind),
+) -> Result<RunId, CoreError> {
     core.batch(|core| {
         let run = next_run_id(core.events_after(0));
-        let data = json!({"kind": RunKind::Short, "unit": unit, MARK: true});
+        let data = json!({"kind": run_kind, "unit": unit, mark: true});
         core.record(event(project, kind::RUN_QUEUED, run, data.clone()))?;
         let mut started = event(project, kind::RUN_STARTED, run, data);
         started.device = Some(device.to_owned());
@@ -37,19 +60,35 @@ pub fn begin(core: &mut Core, project: &str, unit: &str, device: &str) -> Result
 
 /// Records that the gate run finished with `outcome`.
 pub fn end(core: &mut Core, project: &str, run: RunId, outcome: RunOutcome) -> Result<(), CoreError> {
-    let mut finished = event(project, kind::RUN_FINISHED, run, json!({MARK: true}));
-    let own = core.events_after(0).iter().rev().map(Recorded::event);
-    let mut own = own.filter(|e| e.kind == kind::RUN_STARTED && e.run == finished.run);
-    finished.device = own.find_map(|e| e.device.clone());
+    let mut finished = event(project, kind::RUN_FINISHED, run, Value::Null);
+    let mut own = core.events_after(0).iter().rev().map(Recorded::event);
+    let started = own.find(|e| e.kind == kind::RUN_STARTED && e.run == finished.run);
+    finished.device = started.and_then(|e| e.device.clone());
+    // The mark of the owner goes on to the finish.
+    finished.data = started.and_then(|e| e.data.clone());
     finished.outcome = Some(outcome);
     core.record(finished).map(drop)
 }
 
-/// Ends with no result every gate run of the project that is still open: its gate died with the previous process.
+/// Ends with no result every unit gate run of the project that is still open: its gate died with the previous process.
 pub fn end_left(core: &mut Core, project: &str) -> Result<(), CoreError> {
+    sweep(core, project, MARK)
+}
+
+/// [`end_left`] for the merge gate runs.
+pub fn end_left_merges(core: &mut Core, project: &str) -> Result<(), CoreError> {
+    sweep(core, project, MERGE_MARK)
+}
+
+/// [`end_left`] for the rollback merge gate runs.
+pub fn end_left_rollbacks(core: &mut Core, project: &str) -> Result<(), CoreError> {
+    sweep(core, project, ROLLBACK_MARK)
+}
+
+fn sweep(core: &mut Core, project: &str, mark: &str) -> Result<(), CoreError> {
     let own = core.events_after(0).iter().map(Recorded::event);
     let own: Vec<&Event> = own.filter(|e| e.project == project).collect();
-    let gate = |e: &&&Event| e.kind == kind::RUN_QUEUED && e.data.as_ref().is_some_and(|d| d[MARK] == true);
+    let gate = |e: &&&Event| e.kind == kind::RUN_QUEUED && e.data.as_ref().is_some_and(|d| d[mark] == true);
     let finished = |run: &Option<String>| own.iter().any(|e| e.kind == kind::RUN_FINISHED && e.run == *run);
     let left: Vec<RunId> = (own.iter().filter(gate))
         .filter(|e| !finished(&e.run))

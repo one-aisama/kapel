@@ -116,6 +116,7 @@ pub(super) fn refused(app: &mut App, refusal: Refusal) {
         Refusal::Already => t("work.refused_already"),
         Refusal::UsedBy(names) => fill("work.refused_used_by", &[("names", &names.join(", "))]),
         Refusal::Invalid => t("work.refused_invalid"),
+        Refusal::Said(reason) => reason,
         Refusal::Unavailable => t("work.refused_unavailable"),
         Refusal::Finished => t("work.refused_finished"),
     });
@@ -126,6 +127,19 @@ mod tests {
     use super::*;
     use crate::data::work::WorkSource;
     use crate::sample::Sample;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::layout::Rect;
+
+    /// The input line and the footer line of a rendered frame.
+    fn shown(app: &mut App) -> (String, String) {
+        let mut terminal = Terminal::new(TestBackend::new(160, 48)).expect("terminal");
+        terminal.draw(|f| crate::screen::draw(f, app)).expect("frame");
+        let l = crate::screen::layout(Rect::new(0, 0, 160, 48));
+        let buf = terminal.backend().buffer();
+        let row = |y| -> String { (0..160).map(|x| buf[(x, y)].symbol()).collect() };
+        (row(l.input.y + 1), row(l.foot))
+    }
 
     fn sample_app() -> App {
         let mut app = App::new(Box::new(Sample::default()));
@@ -165,17 +179,35 @@ mod tests {
 
     #[test]
     fn a_finished_session_is_continued_on_a_second_enter() {
-        let mut app = App::new(Box::new(Closed));
-        app.session = Some("1".to_owned());
-        app.home = false;
-        app.scroll = PAGE;
-        app.input = "go".to_owned();
-        press(&mut app, KeyCode::Enter);
-        assert_eq!(app.confirm, Some(t("work.continue_confirm")));
-        assert_eq!((app.input.as_str(), app.session.as_deref()), ("go", Some("1")));
-        press(&mut app, KeyCode::Enter);
-        assert_eq!((app.input.as_str(), app.session.as_deref()), ("", Some("2")));
-        assert_eq!((app.scroll, app.confirm, app.toast), (0, None, None));
+        for home in [false, true] {
+            let mut app = App::new(Box::new(Closed));
+            app.session = Some("1".to_owned());
+            app.home = home;
+            app.scroll = PAGE;
+            app.input = "go".to_owned();
+            press(&mut app, KeyCode::Enter);
+            assert_eq!(app.confirm, Some(t("work.continue_confirm")));
+            assert_eq!((app.input.as_str(), app.session.as_deref()), ("go", Some("1")));
+            let (input, foot) = shown(&mut app);
+            assert!(input.contains("go") && foot.contains(&t("work.continue_confirm")));
+            press(&mut app, KeyCode::Enter);
+            assert_eq!((app.input.as_str(), app.session.as_deref()), ("", Some("2")));
+            assert!(!app.home && !shown(&mut app).1.contains(&t("work.continue_confirm")));
+            assert_eq!((app.scroll, app.confirm, app.toast), (0, None, None));
+        }
+    }
+
+    #[test]
+    fn a_refusal_is_shown_where_the_text_was_typed() {
+        for home in [false, true] {
+            let mut app = App::new(Box::new(crate::source::Offline));
+            app.session = Some("1".to_owned());
+            app.home = home;
+            app.input = "go".to_owned();
+            press(&mut app, KeyCode::Enter);
+            let (input, foot) = shown(&mut app);
+            assert!(input.contains("go") && foot.contains(&t("work.refused_unavailable")));
+        }
     }
 
     #[test]

@@ -52,7 +52,7 @@ pub fn handle_answer(
 ) -> Reply {
     let gave_up = |core: &mut Core, reason: &str| {
         if let Err(e) = give_up(core, project, session, case, reason) {
-            eprintln!("kapel: cannot record the give-up of {}: {e}", case.unit);
+            kapel_journal::corelog::line(format_args!("kapel: cannot record the give-up of {}: {e}", case.unit));
         }
         Reply::GaveUp
     };
@@ -159,7 +159,7 @@ pub fn handle_answer(
         Ok(signals) => {
             // The decision already stands, so a failure here does not change the reply.
             if let Err(e) = after_decision(core, project) {
-                eprintln!("kapel: cannot count the decision on {}: {e}", case.unit);
+                kapel_journal::corelog::line(format_args!("kapel: cannot count the decision on {}: {e}", case.unit));
             }
             Reply::Done(signals)
         }
@@ -176,7 +176,10 @@ pub fn handle_answer(
             match core.record(event) {
                 Ok(_) => Reply::Retry(format!("Your decision is not accepted: {reason}\n\n{ANSWER_FORMAT}")),
                 Err(e) => {
-                    eprintln!("kapel: cannot record the refusal for {}: {e}", case.unit);
+                    kapel_journal::corelog::line(format_args!(
+                        "kapel: cannot record the refusal for {}: {e}",
+                        case.unit
+                    ));
                     Reply::GaveUp
                 }
             }
