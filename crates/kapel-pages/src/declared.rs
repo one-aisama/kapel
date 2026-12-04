@@ -4,8 +4,9 @@ use kapel_core::pages::Refusal;
 use kapel_env::class::Class;
 use kapel_env::declared::{Domain, Value};
 use kapel_journal::Recorded;
-use kapel_link::{DeclaredGroup, DeclaredRow, NormsPage, SettingClass};
-use kapel_wire::declaredvalue::{Effective, effective_settings};
+use kapel_link::{DeclaredChange, DeclaredGroup, DeclaredRow, NormsPage, SettingClass, SettingLevel};
+use kapel_wire::declaredhistory::{Level, declared_history};
+use kapel_wire::declaredvalue::{DeclaredValueError, Effective, effective_settings};
 
 /// A value as the page shows it; words hold no whitespace, so a space separates them.
 fn shown(value: &Value) -> String {
@@ -14,6 +15,23 @@ fn shown(value: &Value) -> String {
         Value::Text(text) => text.clone(),
         Value::Words(words) => words.join(" "),
     }
+}
+
+/// The changes of one setting in journal order, as the page shows them.
+fn history(events: &[Recorded], project: &str, name: &str) -> Result<Vec<DeclaredChange>, DeclaredValueError> {
+    let changes = declared_history(events, project, name)?.into_iter();
+    let shown = changes.map(|change| DeclaredChange {
+        was: shown(&change.was),
+        became: shown(&change.became),
+        who: change.who.role.label().to_string(),
+        at_ms: change.at_ms,
+        why: change.why,
+        level: match change.level {
+            Level::System => SettingLevel::System,
+            Level::Project => SettingLevel::Project,
+        },
+    });
+    Ok(shown.collect())
 }
 
 fn row(effective: Effective) -> DeclaredRow {
@@ -40,11 +58,13 @@ fn row(effective: Effective) -> DeclaredRow {
 }
 
 /// The Norms page of a registered project: the groups in the order of the first setting of each,
-/// their settings in package order. Histories, norms and clause counts are not filled yet.
+/// their settings in package order, each with its history. Norms and clause counts are not filled yet.
 pub fn page(events: &[Recorded], project: &str) -> Result<NormsPage, Refusal> {
-    let settings = effective_settings(events, project).map_err(|error| Refusal::Refused(error.to_string()))?;
+    let refused = |error: DeclaredValueError| Refusal::Refused(error.to_string());
+    let settings = effective_settings(events, project).map_err(refused)?;
     let mut groups: Vec<DeclaredGroup> = Vec::new();
-    for row in settings.into_iter().map(row) {
+    for mut row in settings.into_iter().map(row) {
+        row.history = history(events, project, &row.name).map_err(refused)?;
         match groups.iter_mut().find(|group| group.name == row.group) {
             Some(group) => group.rows.push(row),
             None => groups.push(DeclaredGroup {
@@ -66,15 +86,15 @@ mod tests {
     use crate::live::NoLive;
     use kapel_core::core::Core;
     use kapel_core::pages::Refusal;
-    use kapel_env::change::Actor;
+    use kapel_env::change::{Actor, Change};
     use kapel_env::declared::Value;
     use kapel_journal::Who;
-    use kapel_link::{Page, Query};
+    use kapel_link::{Page, Query, SettingLevel};
     use kapel_model::Role;
     use kapel_system::{record::Author, system::System};
     use kapel_wire::declaredlog::override_setting;
     use kapel_wire::declaredvalue::effective_settings;
-    use kapel_wire::systemword::{Asked, create_system};
+    use kapel_wire::systemword::{Asked, change_system_guard, create_system};
     use serde_json::{Value as Json, json};
 
     type R = Result<(), Box<dyn std::error::Error>>;
@@ -131,6 +151,12 @@ mod tests {
         let settings: Vec<_> = effective.into_iter().map(|e| e.setting).collect();
         let off = Value::Text("off".into());
         override_setting(&mut core, "p", &settings, "tls", off, &actor, "slow")?;
+        let new_text = "name = 'tls'\ngroup = 'net'\ndomain = { values = ['off', 'on'] }\n\
+                        default = 'off'\nreason = 'exposed'\nnorm = 'n'\nclause = '1'";
+        let edit = Change::Edit {
+            new_text: new_text.into(),
+        };
+        change_system_guard(&mut core, asked, "web", "tls", edit, "edited").map_err(|e| format!("{e:?}"))?;
         let mut backend = Backend::new(NoLive);
         let Ok(Page::Norms(page)) = backend.page_at(&core, &Query::Norms { project: "p".into() }, 0) else {
             return Err("no page".into());
@@ -143,8 +169,20 @@ mod tests {
         assert_eq!(names.collect::<Vec<_>>(), expected);
         let tls = &page.groups[0].rows[0];
         assert_eq!((tls.value.as_str(), tls.is_default), ("off", false));
-        assert_eq!((&*tls.default_reason, &*tls.choices.join(",")), ("because", "off,on"));
+        assert_eq!((&*tls.default_reason, &*tls.choices.join(",")), ("exposed", "off,on"));
         assert_eq!((tls.norm.as_deref(), tls.clause.as_deref()), (Some("n"), Some("1")));
+        let changes = tls.history.iter().map(|c| {
+            let values = (c.was.as_str(), c.became.as_str());
+            (c.level, values, c.who.as_str(), c.why.as_str())
+        });
+        let expected = [
+            (SettingLevel::Project, ("on", "off"), "center", "slow"),
+            (SettingLevel::System, ("on", "off"), "center", "exposed"),
+        ];
+        assert_eq!(changes.collect::<Vec<_>>(), expected);
+        let times = core.events_after(0).iter().rev().take(2).map(|r| r.at_ms());
+        assert!(times.eq(tls.history.iter().rev().map(|c| c.at_ms)));
+        assert!(page.groups[0].rows[1].history.is_empty());
         let unknown = backend.page_at(&core, &Query::Norms { project: "q".into() }, 0);
         assert!(
             matches!(&unknown, Err(Refusal::Refused(why)) if why == "no project q"),
