@@ -25285,3 +25285,35 @@ files = ["crates/kapel-pages/src/declared.rs"]
 size = 80
 check = "cargo test -p kapel-pages"
 what = """R-144, R-106. In kapel-pages declared fill the history of each setting row from kapel_wire declaredhistory (was, became, who, time, why, level). Test: a change of the system default and a project override both show with level, values, who and why. Take only this part of the draft."""
+
+# ---------- units added by a sub-center for item P-059: non-blocking review notes
+
+[[unit]]
+id = "U-2262"
+item = "P-059"
+title = "gate: read the place of a finding with a column and refuse empty places"
+deps = []
+files = ["crates/kapel-gate/src/place.rs"]
+size = 40
+check = "cargo test -p kapel-gate"
+what = """R-145. In kapel-gate place: a place written as file:line:column reads as that file and line (now the line is taken for the file's end and the column for the line); line 0 is not a line, the place is then the file; 'package' with an empty name gives the place Unknown and keeps what the line says. Tests for each."""
+
+[[unit]]
+id = "U-2263"
+item = "P-059"
+title = "serve: the merge gate leaves out checks whose paths the change does not touch"
+deps = []
+files = ["crates/kapel/src/mergestack.rs", "crates/kapel/src/feed.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-145. The gate of the merge stack builds its steps without the changed paths, so a check limited to paths runs there although the first gate left it out. Give the merge gate the paths the change touches between its base and its commit and filter the system checks the same way (module touched); when the paths cannot be told every check runs. Test."""
+
+[[unit]]
+id = "U-2264"
+item = "P-059"
+title = "serve: findings of a red system check on Windows devices"
+deps = ["U-2263"]
+files = ["crates/kapel/src/findingsjournal.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-145. In kapel findingsjournal the output of a system check is kept only outside Windows, so a red check there journals no findings. Keep both streams of a system check on Windows too (a step there is one line of the Windows command shell; the exit code must stay) and read the kept file with a command that shell has. Tests of the built step lines; verify on Windows with the center's Windows check tool."""
