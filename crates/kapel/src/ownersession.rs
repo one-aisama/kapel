@@ -3,6 +3,7 @@
 use crate::claudeargs::claude_args;
 use crate::host::{Launching, Tag};
 use crate::localos::local_os;
+use crate::ownersessionssh::Far;
 use crate::pagescreation::{CreationParts, launch_recorded};
 use crate::sessionnumbers::next_name;
 use kapel_core::core::Core;
@@ -24,7 +25,7 @@ pub fn launch_owner(
     parameters: NewSession,
     message: &str,
 ) -> Result<SessionRecord, String> {
-    launch(parts, core, project, parameters, message, None)
+    launch(parts, core, project, parameters, message, None, None)
 }
 
 /// Continues the `closed` session of `project` with `message` (R-004): a new session with the same parameters
@@ -36,7 +37,16 @@ pub fn continue_owner(
     closed: SessionRecord,
     message: &str,
 ) -> Result<SessionRecord, String> {
-    let harness = harness_session(core.events_after(0), &closed.number)
+    let (parameters, resumed) = continuation(core.events_after(0), closed)?;
+    launch(parts, core, project, parameters, message, Some(resumed), None)
+}
+
+/// The parameters of the session that continues `closed`, and `closed` with its harness id, for `launch`.
+pub(crate) fn continuation(
+    events: &[Recorded],
+    closed: SessionRecord,
+) -> Result<(NewSession, (SessionRecord, String)), String> {
+    let harness = harness_session(events, &closed.number)
         .ok_or_else(|| format!("session {} has no harness session to continue", closed.number))?;
     let parameters = NewSession {
         device: closed.device.clone(),
@@ -47,7 +57,7 @@ pub fn continue_owner(
         permissions: closed.permissions,
         started_by: closed.started_by.clone(),
     };
-    launch(parts, core, project, parameters, message, Some((closed, harness)))
+    Ok((parameters, (closed, harness)))
 }
 
 /// The harness's own id of session `number`, as its latest session_init in the journal names it.
@@ -59,18 +69,26 @@ fn harness_session(events: &[Recorded], number: &str) -> Option<String> {
 }
 
 /// The launch of both kinds of owner session; `resumed` is the closed session and its harness id.
-fn launch(
+/// `far` is the ssh device the session runs on, whose folder the caller has checked; without it, this device.
+pub(crate) fn launch(
     parts: &CreationParts,
     core: &mut Core,
     project: &str,
     parameters: NewSession,
     message: &str,
     resumed: Option<(SessionRecord, String)>,
+    far: Option<&Far>,
 ) -> Result<SessionRecord, String> {
-    if parameters.device != "local" {
-        return Err(format!("a session starts only here, not on {}", parameters.device));
+    let place = far.map_or("local", |far| far.device.id.as_str());
+    if parameters.device != place {
+        return Err(format!(
+            "a session starts only on {place}, not on {}",
+            parameters.device
+        ));
     }
-    ensure_folder(Path::new(&parameters.folder), false).map_err(|e| format!("{}: {e}", parameters.folder))?;
+    if far.is_none() {
+        ensure_folder(Path::new(&parameters.folder), false).map_err(|e| format!("{}: {e}", parameters.folder))?;
+    }
     let seq = core.next_seq().map_err(|e| e.to_string())?;
     let events = core.events_after(0);
     let registration = registry(events).into_iter().find(|reg| reg.card.name == project);
@@ -94,17 +112,27 @@ fn launch(
     }
     on_connection(&mut started.record, project, events);
     let mut launch = started
-        .launch(local_os(), owner_rules(started.record.role))
+        .launch(
+            far.map_or_else(local_os, |far| far.os),
+            owner_rules(started.record.role),
+        )
         .map_err(|e| e.to_string())?;
     launch.args.extend(resume_args);
     let record = started.record;
+    let (program, args) = match far {
+        Some(far) => far.command(&parts.host, &parts.claude, &record, launch.args)?,
+        None => {
+            let args = claude_args(&record, &parts.claude, Path::new(&record.folder), launch.args);
+            ("sh".to_string(), args)
+        }
+    };
     let launching = Launching {
         tag: Tag {
             record: record.clone(),
             unit: String::new(),
         },
-        program: "sh".into(),
-        args: claude_args(&record, &parts.claude, Path::new(&record.folder), launch.args),
+        program,
+        args,
         hooks: launch.hooks,
         rule: launch.rule,
         prompt: started.prompt,

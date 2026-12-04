@@ -81,6 +81,7 @@ fn active(row: kapel_link::Job, now_ms: Option<u64>) -> Job {
         // The link does not carry the session of a job.
         session: None,
         merge: row.kind == JobKind::Merge,
+        waits: row.waits,
     }
 }
 
@@ -100,6 +101,7 @@ fn finished(row: FinishedJob) -> Job {
         time: clock(row.at_ms),
         session: None,
         merge: row.kind == JobKind::Merge,
+        waits: None,
     }
 }
 
@@ -159,6 +161,7 @@ mod tests {
             state: kapel_link::JobState::Running,
             device: Some("d".to_owned()),
             since_ms: 0,
+            waits: None,
         };
         let waiting = kapel_link::Job {
             id: "2".to_owned(),
@@ -167,6 +170,7 @@ mod tests {
             state: kapel_link::JobState::Waiting,
             device: None,
             since_ms: u64::MAX,
+            waits: Some("busy".to_owned()),
             ..running.clone()
         };
         let entry = |id: &str, outcome| FinishedJob {
@@ -196,6 +200,7 @@ mod tests {
         ];
         assert_eq!(shown, expected);
         assert!(jobs.iter().all(|j| j.project == "p" && j.session.is_none()));
+        assert_eq!(jobs[1].waits.as_deref(), Some("busy"));
         // A start ahead of the clock gives no time.
         assert!(!jobs[0].time.is_empty() && jobs[1].time.is_empty());
         assert_eq!((jobs[2].time.as_str(), jobs[3].time.as_str()), ("12:05", "12:05"));

@@ -116,9 +116,10 @@ impl Harness for FleetHarness {
         self.local.replan(plan);
     }
 
-    fn must_wait(&mut self, _unit: &str, needs: &Requirements) -> bool {
+    fn must_wait(&mut self, unit: &str, needs: &Requirements) -> bool {
         let project = &self.local.parts().project.name;
-        *needs != Requirements::default() && !self.placer.can_take(project, needs)
+        let lacking = *needs != Requirements::default() && !self.placer.can_take(project, needs);
+        lacking || self.placer.must_hold(project, unit, needs)
     }
 
     fn request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String> {
@@ -181,8 +182,14 @@ mod tests {
     use crate::remoteclone::tests::{Fixture, LOCAL_SH};
     use crate::remoteenv;
     use crate::remotehandin::read_remote_hand_in;
+    use kapel_core::core::Core;
+    use kapel_model::UnitStatus;
+    use kapel_plan::MoveProof;
     use kapel_runs::device::DeviceView;
-    use kapel_runs::run::Os;
+    use kapel_runs::run::{Os, RunId};
+    use kapel_wire::linestart::{LineStart, start_line, start_waiting};
+    use kapel_wire::sessionexec::SessionExecutor;
+    use kapel_wire::status::record_move_in;
     use kapel_wire::unitclone::HandInRead;
     use std::process::Command;
     use std::time::{Duration, Instant};
@@ -398,6 +405,51 @@ mod tests {
         harness.placer.publish(Offer::default());
         assert!(harness.must_wait("U-1", &linux));
         assert!(!harness.must_wait("U-1", &Requirements::default()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_back_from_the_only_device_waits_until_it_is_confirmed_again() -> Outcome {
+        let (fixture, harness) = setup("fleet-held", Some("dev-a"))?;
+        let placer = harness.placer.clone();
+        placer.offer().avoid.insert("U-1".into(), vec!["dev-a".into()]);
+        let plan = harness.local.parts().plan.clone();
+        let rules = kapel_env::coderules::CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let mut executor = SessionExecutor::new(harness, "demo".into(), plan, rules, None);
+        let mut core = Core::open(&fixture.0.join("journal.jsonl"))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move_in(&mut core, "demo", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let before = core.events_after(0).len();
+        let held = start_line(&mut core, "demo", &mut executor, "U-1").map_err(|e| format!("{e:?}"))?;
+        assert_eq!(held, LineStart::Waiting(RunId(1)));
+        let recorded = core.events_after(0).iter().skip(before);
+        let kinds: Vec<_> = recorded.map(|r| r.event().kind.as_str()).collect();
+        assert_eq!(kinds, ["run_queued"]);
+        placer.offer().avoid.clear();
+        let later = start_waiting(&mut core, "demo", &mut executor, "U-1", RunId(1)).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(later, LineStart::Started(RunId(1)));
+        assert_eq!(seen(&fixture)?, fixture.remote().folder("U-1"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_waits_once_the_picks_filled_the_places_of_the_only_device() -> Outcome {
+        let (_fixture, mut harness) = setup("fleet-full", Some("dev-a"))?;
+        harness.placer.offer().places.insert("dev-a".into(), 1);
+        let needs = Requirements::default();
+        assert!(!harness.must_wait("U-1", &needs));
+        assert_eq!(harness.request(Role::Executor, "U-1")?.session.device, "dev-a");
+        assert!(harness.must_wait("U-2", &needs));
+        let refused = harness.request(Role::Executor, "U-1").err();
+        assert_eq!(
+            refused,
+            Some("no device can take the line of unit U-1 of demo".to_string())
+        );
         Ok(())
     }
 
