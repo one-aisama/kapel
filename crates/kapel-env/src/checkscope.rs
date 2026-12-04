@@ -64,6 +64,60 @@ impl fmt::Display for ScopeError {
 
 impl std::error::Error for ScopeError {}
 
+/// Reads the `#kapel <key>: <value>` lines of the leading block of comments and blank lines.
+pub fn read_scope(script: &str) -> Result<CheckScope, ScopeError> {
+    let mut scope = CheckScope::default();
+    let mut seen = Vec::new();
+    let header = script
+        .lines()
+        .take_while(|line| line.trim().is_empty() || line.trim_start().starts_with('#'));
+    for (index, text) in header.enumerate() {
+        let Some(rest) = text.strip_prefix("#kapel") else {
+            continue;
+        };
+        if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
+            continue;
+        }
+        let fail = |problem| ScopeError {
+            line: index + 1,
+            problem,
+        };
+        let (key, value) = rest.split_once(':').unwrap_or((rest, ""));
+        let (key, value) = (key.trim(), value.trim());
+        if !["step", "paths", "setting"].contains(&key) {
+            return Err(fail(ScopeProblem::UnknownKey));
+        }
+        if seen.contains(&key) {
+            return Err(fail(ScopeProblem::RepeatedKey));
+        }
+        seen.push(key);
+        if value.is_empty() {
+            return Err(fail(ScopeProblem::EmptyValue));
+        }
+        match key {
+            "step" => {
+                scope.step = match value {
+                    "skeleton" => Step::Skeleton,
+                    "gate" => Step::Gate,
+                    "release" => Step::Release,
+                    _ => return Err(fail(ScopeProblem::UnknownStep)),
+                };
+            }
+            "paths" => {
+                for entry in value.split(',') {
+                    let entry = entry.trim().trim_end_matches('/');
+                    if entry.is_empty() {
+                        return Err(fail(ScopeProblem::EmptyValue));
+                    }
+                    scope.paths.push(entry.to_string());
+                }
+            }
+            _ => scope.setting = Some(value.to_string()),
+        }
+    }
+    Ok(scope)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,6 +140,51 @@ mod tests {
         ] {
             assert_eq!(ScopeError { line: 3, problem }.to_string(), text);
         }
+    }
+
+    #[test]
+    fn script_without_scope_lines_gets_the_defaults() {
+        let scope = read_scope("#!/bin/sh\n#kapellmeister: no\nexit 0\n");
+        assert_eq!(scope, Ok(CheckScope::default()));
+    }
+
+    #[test]
+    fn all_keys_are_read_from_the_leading_block() {
+        let script = "#!/bin/sh\r\n# about\r\n\r\n#kapel step: release\r\n\
+                      #kapel paths: src/, a.toml\r\n#kapel setting: strict\r\n\
+                      true\r\n#kapel step: skeleton\r\n";
+        let expected = CheckScope {
+            step: Step::Release,
+            paths: vec!["src".to_string(), "a.toml".to_string()],
+            setting: Some("strict".to_string()),
+        };
+        assert_eq!(read_scope(script), Ok(expected));
+    }
+
+    #[test]
+    fn each_step_is_known() {
+        for (name, step) in [("skeleton", Step::Skeleton), ("gate", Step::Gate)] {
+            let scope = read_scope(&format!("#kapel step: {name}"));
+            assert_eq!(scope.map(|scope| scope.step), Ok(step));
+        }
+    }
+
+    #[test]
+    fn bad_lines_are_errors_that_name_the_line() {
+        for (line, problem) in [
+            ("#kapel when: gate", ScopeProblem::UnknownKey),
+            ("#kapel step: merge", ScopeProblem::UnknownStep),
+            ("#kapel setting: b", ScopeProblem::RepeatedKey),
+            ("#kapel step:  ", ScopeProblem::EmptyValue),
+            ("#kapel paths", ScopeProblem::EmptyValue),
+            ("#kapel paths: a,,b", ScopeProblem::EmptyValue),
+            ("#kapel paths: /", ScopeProblem::EmptyValue),
+        ] {
+            let script = format!("#!/bin/sh\n#kapel setting: a\n{line}\n");
+            assert_eq!(read_scope(&script), Err(ScopeError { line: 3, problem }));
+        }
+        let error = read_scope("#kapel x: y").map_err(|error| error.to_string());
+        assert_eq!(error, Err("line 1: unknown key".to_string()));
     }
 
     #[test]
