@@ -18,7 +18,7 @@ pub(crate) fn acknowledged(kind: &str) -> bool {
 }
 
 /// The open inbox items first, then one item for every session that needs the owner. An item for a held request of
-/// such a session is not listed apart: it gives the session's row its title.
+/// such a session is not listed apart: the oldest of them gives the session's row its title.
 pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
     let mut items: Vec<Notification> = waiting_from_events(events)
         .into_iter()
@@ -77,7 +77,7 @@ pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
         items.retain(|item| {
             let beside = item.project == row.project && item.id.starts_with(&own);
             if beside {
-                held = Some(item.title.clone());
+                held.get_or_insert_with(|| item.title.clone());
             }
             !beside
         });
@@ -193,6 +193,7 @@ mod tests {
             ("owner-request/1/4", "center_question", question),
             ("owner-request/2/8", "security_permission", security),
             ("owner-request/9/9", "center_question", question),
+            ("owner-request/2/10", "security_permission", "a later request"),
         ] {
             let item = json!({"id": id, "project": "p", "kind": kind, "title": title});
             put(&mut core, "p", None, "inbox_item_added", item)?;
