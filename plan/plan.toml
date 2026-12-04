@@ -22929,3 +22929,12 @@ files = ["crates/kapel-pages/src/answer.rs"]
 size = 70
 check = "cargo test -p kapel-pages"
 what = """R-109, R-124: an inbox item whose id starts with "step/" is the owner's word on a template step. crates/kapel-pages/src/answer.rs, answer_inbox: for such an item the reply is turned into a verdict as for a plan item change (verdict_reply: choice 0 is yes, choice 1 is no, or Reply Yes/No; make its refusal text fit both), so the recorded owner word of kind View or Stack with subject target = the item's subject has verdict yes or no. Test: record a step item of kind view question with options Yes and No, answer it through the answer function with Reply::Choice index 0, and kapel_project::retelling::confirmed is true for the retelling whose target is the subject; index 1 records a no; the item leaves Notifications."""
+
+# Item added by a sub-center for the center: SC-102: norms of the default system, later steps (items only)
+[[item]]
+id = "P-062"
+title = "Default system: the system shipped with Kapel, its five setting groups, profile and templates (norms scope, first of steps 4-9)"
+parent = ["R-155", "R-161", "R-108", "R-095"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-062: SC-102: norms of the default system, later steps (items only)
