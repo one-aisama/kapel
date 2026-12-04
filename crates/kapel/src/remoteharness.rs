@@ -7,7 +7,7 @@ use crate::host::{Launching, Tag};
 use crate::placer::lacks;
 use crate::remoteclone::{RemoteRepo, create};
 use crate::remoteenv;
-use crate::remotelaunch::{launcher_text, linux_launch, windows_launch};
+use crate::remotelaunch::{linux_launch, login_launcher_text, windows_launch};
 use crate::unitdirs;
 use kapel_device::Os;
 use kapel_gate::reviewtask::ParentText;
@@ -145,9 +145,14 @@ pub(crate) fn launch_remote(
         gift_args(&gift, &plan, launch.args).map_err(|e| e.to_string())?
     };
     let (flags, folder) = (claude_flags(record, args), remote.folder(&unit));
+    // The config folder on the device of the login of the record's connection (R-140).
+    let login = parts
+        .host
+        .connection_dir(record.connection.as_deref())
+        .map(str::to_string);
     // The path and the text of the launcher a Windows device gets.
     let launcher = if windows {
-        let text = launcher_text(&folder, "claude", &flags)?;
+        let text = login_launcher_text(&folder, "claude", &flags, login.as_deref())?;
         let path = format!("{}/{}/{unit}.{}.cmd", remote.device.root, remote.project, record.number);
         Some((path, text))
     } else {
@@ -163,7 +168,7 @@ pub(crate) fn launch_remote(
         let target = &job_remote.device.target;
         match launcher {
             Some((path, text)) => windows_launch(target, &path, &text),
-            None => Ok(linux_launch(target, &folder, &claude, &flags)),
+            None => Ok(linux_launch(target, &folder, &claude, &flags, login.as_deref())),
         }
     });
     let tag = Tag {

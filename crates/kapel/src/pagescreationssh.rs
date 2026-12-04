@@ -5,7 +5,7 @@ use crate::claudeargs::claude_flags;
 use crate::host::{Launching, Tag};
 use crate::pagescreation::{CreationParts, center_start};
 use crate::pagessshfolders;
-use crate::remotelaunch::{launcher_text, linux_launch, windows_launch};
+use crate::remotelaunch::{linux_launch, login_launcher_text, windows_launch};
 use kapel_core::pages::Refusal;
 use kapel_device::{Os, SshDevice, SshRunError, run};
 use kapel_journal::Recorded;
@@ -69,8 +69,9 @@ pub fn creation_launching_ssh(
     };
     let record = started.record;
     let flags = claude_flags(&record, launch.args);
+    let login = parts.host.connection_dir(record.connection.as_deref());
     let (program, args) = if os == Os::Windows {
-        let text = launcher_text(&new.folder, "claude", &flags).map_err(Refusal::Refused)?;
+        let text = login_launcher_text(&new.folder, "claude", &flags, login).map_err(Refusal::Refused)?;
         let path = format!("{}/{}.cmd", device.root, record.number);
         windows_launch(&device.target, &path, &text).map_err(|why| {
             // Only the refusal of the path is passed on: a failed upload quotes what ssh printed.
@@ -81,7 +82,7 @@ pub fn creation_launching_ssh(
             })
         })?
     } else {
-        linux_launch(&device.target, &new.folder, &parts.claude, &flags)
+        linux_launch(&device.target, &new.folder, &parts.claude, &flags, login)
     };
     Ok(Launching {
         tag: Tag {

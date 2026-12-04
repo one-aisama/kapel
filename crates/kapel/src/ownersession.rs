@@ -120,7 +120,7 @@ pub(crate) fn launch(
     launch.args.extend(resume_args);
     let record = started.record;
     let (program, args) = match far {
-        Some(far) => far.command(&parts.claude, &record, launch.args)?,
+        Some(far) => far.command(&parts.host, &parts.claude, &record, launch.args)?,
         None => {
             let args = claude_args(&record, &parts.claude, Path::new(&record.folder), launch.args);
             ("sh".to_string(), args)
