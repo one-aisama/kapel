@@ -19,6 +19,7 @@ use crate::theme;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
+use ratatui::style::Style;
 
 /// Rows and columns of the screen. The top line, input box and footer span the same columns.
 pub struct Lay {
@@ -72,12 +73,27 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
     inputbox::draw(buf, &l, app);
     slash::draw(buf, &l, app);
-    let hints = hint_spans(&footer::hints(app), true, "  │  ");
-    put_spans(buf, l.x0, l.foot, &hints, l.input.width);
+    // With no window open the message takes the place of the footer hints.
+    match message(app).filter(|_| app.win().is_none()) {
+        Some((text, style)) => {
+            put(buf, l.x0, l.foot, &text, style, l.input.width);
+        }
+        None => {
+            let hints = hint_spans(&footer::hints(app), true, "  │  ");
+            put_spans(buf, l.x0, l.foot, &hints, l.input.width);
+        }
+    }
     if let Some(win) = app.win().cloned() {
         window(buf, area, app, &win);
     }
     help::draw(buf, area, app);
+}
+
+/// The confirm text, else the toast, each with its style.
+fn message(app: &App) -> Option<(String, Style)> {
+    let confirm = app.confirm.clone().map(|text| (text, theme::accent()));
+    let toast = || app.toast.clone().map(|text| (text, theme::bright()));
+    confirm.or_else(toast)
 }
 
 /// The window of the top page, with the confirm text or the toast as its message line.
@@ -85,12 +101,10 @@ fn window(buf: &mut Buffer, area: Rect, app: &mut App, win: &Win) {
     let mut view = implementation(&win.page).view(app, win);
     fit(&mut view.rows);
     fit(&mut view.panel);
-    let confirm = app.confirm.clone().map(|text| (text, theme::accent()));
-    let toast = app.toast.clone().map(|text| (text, theme::bright()));
     let extra = Extra {
         sel: win.sel,
         search: (win.query.clone(), win.searching),
-        msg: confirm.or(toast),
+        msg: message(app),
         edit: app.edit.as_ref().map(|e| (t(&e.label), e.text.clone())),
     };
     let title = app.title();
