@@ -26,11 +26,11 @@ pub(crate) fn deny_question(host: &Host, session: &str, request: &str, why: Stri
 
 /// Delivers the kept answers to questions; a dropped one is journaled (R-006).
 fn deliver_answers(core: &mut Core, host: &Host, project: &str) {
-    for (session, reason) in host.deliver_kept() {
+    for (session, request, reason) in host.deliver_kept() {
         let event = Event {
             kind: "answer_not_delivered".into(),
             project: project.into(),
-            data: Some(json!({"session": session, "reason": reason})),
+            data: Some(json!({"session": session, "request": request, "reason": reason})),
             ..core_started(false)
         };
         if let Err(error) = core.record(event) {
@@ -339,7 +339,7 @@ mod tests {
             .collect();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].kind, "answer_not_delivered");
-        let want = json!({"session": "7", "reason": "its question is no longer open"});
+        let want = json!({"session": "7", "request": "q2", "reason": "its question is no longer open"});
         assert_eq!(events[0].data, Some(want));
         Ok(())
     }
@@ -382,8 +382,8 @@ mod tests {
             .map(|recorded| recorded.event())
             .collect();
         assert_eq!(events.len(), 2);
-        let want = json!({"session": "7", "reason": "its question is no longer open"});
-        for event in events {
+        for (event, request) in events.into_iter().zip(["q1", "q2"]) {
+            let want = json!({"session": "7", "request": request, "reason": "its question is no longer open"});
             assert_eq!(
                 (event.kind.as_str(), event.data.as_ref()),
                 ("answer_not_delivered", Some(&want))

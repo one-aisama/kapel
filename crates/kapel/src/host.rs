@@ -23,8 +23,8 @@ const ENDED: &str = "the session host thread has ended";
 struct Kept {
     /// Each with its session number and the request id of its question.
     waiting: Vec<(String, String, String)>,
-    /// The session numbers of the dropped ones not reported yet, each with why.
-    dropped: Vec<(String, String)>,
+    /// The dropped ones not reported yet: session number, request id of the question and why.
+    dropped: Vec<(String, String, String)>,
 }
 
 /// Why a kept answer is dropped when its session no longer waits for its question.
@@ -192,25 +192,25 @@ impl Host {
         if self.place(number, request).is_some() {
             kept.waiting.push((number.into(), request.into(), why));
         } else {
-            kept.dropped.push((number.into(), GONE.into()));
+            kept.dropped.push((number.into(), request.into(), GONE.into()));
         }
     }
 
     /// Delivers each kept answer whose question is the oldest open request of its session; one behind
-    /// an older request stays kept. Returns the sessions whose answer is dropped, with why.
-    pub(crate) fn deliver_kept(&self) -> Vec<(String, String)> {
+    /// an older request stays kept. Returns each dropped answer: session, request id and why.
+    pub(crate) fn deliver_kept(&self) -> Vec<(String, String, String)> {
         let mut kept = self.kept();
         let mut lost = std::mem::take(&mut kept.dropped);
         for (number, request, why) in std::mem::take(&mut kept.waiting) {
             match self.place(&number, &request) {
                 Some(0) => {
                     if let Err(error) = self.pass(&number, kapel_sessions::OwnerReply::Deny(why)) {
-                        lost.push((number, error));
+                        lost.push((number, request, error));
                     }
                 }
                 Some(_) => kept.waiting.push((number, request, why)),
                 // An ended session has no open request either.
-                None => lost.push((number, GONE.into())),
+                None => lost.push((number, request, GONE.into())),
             }
         }
         lost
@@ -476,6 +476,16 @@ mod tests {
         assert_eq!(host.asks("7"), []);
         let input = json!({"questions": [{"question": "a?"}], "answers": {"a?": "Blue"}});
         assert!(reached(&host, &input)?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_dropped_answer_names_its_session_and_request() -> Result<(), Box<dyn std::error::Error>> {
+        let host = waiting("AskUserQuestion")?;
+        host.keep_answer("7", "q9", "late".into());
+        host.keep_answer("8", "q1", "late".into());
+        let lost = |number: &str, request: &str| (number.to_string(), request.to_string(), GONE.to_string());
+        assert_eq!(host.deliver_kept(), [lost("7", "q9"), lost("8", "q1")]);
         Ok(())
     }
 
