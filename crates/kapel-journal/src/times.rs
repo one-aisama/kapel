@@ -1,15 +1,23 @@
-//! Open runs and the three times set on the entry that ends a run (R-100).
+//! Open runs, active items and gates, and the times set on the entry that ends each (R-100).
 
 use crate::event::{Event, Times};
 use std::collections::HashMap;
 
-/// (project, envelope run).
-type Key = (String, String);
+/// What can be open.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Key {
+    /// (project, envelope run).
+    Run(String, String),
+    /// (project, `data.kind`, `data.id`) of an active item.
+    Active(String, String, String),
+    /// (project, unit, commit) of the tests of a unit gate.
+    Gate(String, String, String),
+}
 
-/// Journal times of an open run: queued, started.
+/// Journal times of an open entry: queued, started.
 type Open = (Option<u64>, Option<u64>);
 
-/// What the journal remembers of the runs not finished yet.
+/// What the journal remembers of the runs, active items and gates not ended yet.
 #[derive(Debug, Default)]
 pub(crate) struct OpenRuns {
     open: HashMap<Key, Open>,
@@ -18,9 +26,9 @@ pub(crate) struct OpenRuns {
 }
 
 impl OpenRuns {
-    /// Takes an event written at `at_ms` into memory; gives the times of the run it ends.
+    /// Takes an event written at `at_ms` into memory; gives the times of the entry it ends.
     pub(crate) fn note(&mut self, event: &Event, at_ms: u64) -> Option<Times> {
-        let key = || Some((event.project.clone(), event.run.clone()?));
+        let key = || Some(Key::Run(event.project.clone(), event.run.clone()?));
         let (queued_ms, started_ms) = match event.kind.as_str() {
             "run_queued" => {
                 self.change(key()?).0 = Some(at_ms);
@@ -36,9 +44,24 @@ impl OpenRuns {
             }
             "run_finished" => self.end(key()?),
             "run_cancelled" => match number(event) {
-                Some(run) => self.end((event.project.clone(), run)),
+                Some(run) => self.end(Key::Run(event.project.clone(), run)),
                 None => Open::default(),
             },
+            "active_started" => {
+                self.change(active(event)?).1 = Some(at_ms);
+                return None;
+            }
+            "active_ended" => active(event).map(|key| self.end(key)).unwrap_or_default(),
+            "gate_tests_planned" => {
+                // A new plan is a new gate run: nothing of it has started.
+                *self.change(gate(event)?) = (Some(at_ms), None);
+                return None;
+            }
+            "gate_test_started" => {
+                self.change(gate(event)?).1.get_or_insert(at_ms);
+                return None;
+            }
+            "gate_tests_finished" => gate(event).map(|key| self.end(key)).unwrap_or_default(),
             _ => return None,
         };
         Some(Times {
@@ -48,13 +71,13 @@ impl OpenRuns {
         })
     }
 
-    /// The open run of `key`, opened if needed, to be changed.
+    /// The open entry of `key`, opened if needed, to be changed.
     fn change(&mut self, key: Key) -> &mut Open {
         self.replaced.push((key.clone(), self.open.get(&key).copied()));
         self.open.entry(key).or_default()
     }
 
-    /// Forgets the run of `key`; gives what was known of it.
+    /// Forgets the entry of `key`; gives what was known of it.
     fn end(&mut self, key: Key) -> Open {
         let before = self.open.remove(&key);
         self.replaced.push((key, before));
@@ -63,7 +86,8 @@ impl OpenRuns {
 
     /// Forgets the started time of the run with this number in every project.
     fn requeue(&mut self, run: &str) {
-        for (key, open) in self.open.iter_mut().filter(|(key, _)| key.1 == run) {
+        let numbered = |key: &Key| matches!(key, Key::Run(_, number) if number == run);
+        for (key, open) in self.open.iter_mut().filter(|(key, _)| numbered(key)) {
             self.replaced.push((key.clone(), Some(*open)));
             open.1 = None;
         }
@@ -90,6 +114,18 @@ impl OpenRuns {
 fn number(event: &Event) -> Option<String> {
     let numbered = || Some(event.data.as_ref()?.get("run")?.as_u64()?.to_string());
     event.run.clone().or_else(numbered)
+}
+
+/// The key of the active item an event is about: `data.kind` and `data.id`.
+fn active(event: &Event) -> Option<Key> {
+    let text = |name| Some(event.data.as_ref()?.get(name)?.as_str()?.to_owned());
+    Some(Key::Active(event.project.clone(), text("kind")?, text("id")?))
+}
+
+/// The key of the gate tests an event is about: its unit and commit.
+fn gate(event: &Event) -> Option<Key> {
+    let (unit, commit) = (event.unit.clone()?, event.commit.clone()?);
+    Some(Key::Gate(event.project.clone(), unit, commit))
 }
 
 #[cfg(test)]
@@ -239,5 +275,70 @@ mod tests {
         j.rollback_batch();
         let times = put(&mut j, "run_finished").1.unwrap();
         assert_eq!((times.queued_ms, times.started_ms), (Some(queued), Some(started)));
+    }
+
+    #[test]
+    fn ended_active_item_gets_its_started_time_and_is_forgotten() {
+        let dir = TestDir::new("times", "active");
+        let path = dir.join("j.jsonl");
+        let mut j = Journal::open(&path).unwrap();
+        let item = serde_json::json!({"data": {"kind": "line", "id": "1"}});
+        let (started, none) = send(&mut j, "p", "active_started", item.clone());
+        assert_eq!(none, None);
+        drop(j);
+        let mut j = Journal::open(&path).unwrap();
+        // Another project, kind or id is another item.
+        for (project, kind, id) in [("q", "line", "1"), ("p", "run", "1"), ("p", "line", "2")] {
+            let other = serde_json::json!({"data": {"kind": kind, "id": id}});
+            let times = send(&mut j, project, "active_ended", other).1.unwrap();
+            assert_eq!(times.started_ms, None);
+        }
+        j.begin_batch();
+        send(&mut j, "p", "active_ended", item.clone());
+        j.rollback_batch();
+        let (finished, times) = send(&mut j, "p", "active_ended", item.clone());
+        let both = Times {
+            queued_ms: None,
+            started_ms: Some(started),
+            finished_ms: finished,
+        };
+        assert_eq!(times, Some(both));
+        let again = send(&mut j, "p", "active_ended", item).1.unwrap();
+        assert_eq!(again.started_ms, None);
+    }
+
+    #[test]
+    fn finished_gate_tests_get_all_three_times_and_are_forgotten() {
+        let dir = TestDir::new("times", "gate");
+        let path = dir.join("j.jsonl");
+        let mut j = Journal::open(&path).unwrap();
+        let tests = serde_json::json!({"unit": "U-1", "commit": "c1"});
+        let (queued, none) = send(&mut j, "p", "gate_tests_planned", tests.clone());
+        assert_eq!(none, None);
+        let (started, none) = send(&mut j, "p", "gate_test_started", tests.clone());
+        assert_eq!(none, None);
+        // A later test does not move the start.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        send(&mut j, "p", "gate_test_started", tests.clone());
+        drop(j);
+        let mut j = Journal::open(&path).unwrap();
+        // Another project, unit or commit is another gate.
+        for (project, unit, commit) in [("q", "U-1", "c1"), ("p", "U-2", "c1"), ("p", "U-1", "c2")] {
+            let other = serde_json::json!({"unit": unit, "commit": commit});
+            let times = send(&mut j, project, "gate_tests_finished", other).1.unwrap();
+            assert_eq!((times.queued_ms, times.started_ms), (None, None));
+        }
+        j.begin_batch();
+        send(&mut j, "p", "gate_tests_finished", tests.clone());
+        j.rollback_batch();
+        let (finished, times) = send(&mut j, "p", "gate_tests_finished", tests.clone());
+        let all = Times {
+            queued_ms: Some(queued),
+            started_ms: Some(started),
+            finished_ms: finished,
+        };
+        assert_eq!(times, Some(all));
+        let again = send(&mut j, "p", "gate_tests_finished", tests).1.unwrap();
+        assert_eq!((again.queued_ms, again.started_ms), (None, None));
     }
 }
