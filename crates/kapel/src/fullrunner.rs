@@ -871,7 +871,9 @@ mod tests {
         let (temp, parts, mut core) = merged("fullrun-bisect-device", &heavy, "exit 124")?;
         let head = temp.git(&["rev-parse", "main"])?;
         snapshot_red(&mut core, "demo", 1, &head, &["U-1".to_owned()])?;
-        let fixture = Fixture::new("fullrun-bisect-device", LOCAL_SH);
+        // The stand-in ssh notes every command it is given.
+        let noting = format!(r#"for last; do :; done; printf '%s\n' "$last" >> "$0.log"; {LOCAL_SH}"#);
+        let fixture = Fixture::new("fullrun-bisect-device", &noting);
         let fleet = BTreeMap::from([("dev-a".to_owned(), Arc::new(fixture.remote()))]);
         let mut runner = FullRunner {
             fleet,
@@ -885,6 +887,12 @@ mod tests {
         assert_eq!(of_kind(&core, "snapshot_bisected")[0]["unit"], "U-1");
         let retried = json!({"snapshot": 1, "bisection": true, "try": 1});
         assert_eq!(of_kind(&core, "full_run_retried"), [retried]);
+        // One merge needs one probe, and the step of the second try reached the device.
+        let log = std::fs::read_to_string(fixture.0.join("ssh.log"))?;
+        let steps = log
+            .lines()
+            .filter(|line| line.contains("/gate-bisect-") && line.contains("test ! -f unit.rs"));
+        assert_eq!(steps.count(), 1, "{log}");
         Ok(())
     }
 
