@@ -80,6 +80,7 @@ pub mod remotefile;
 pub mod remotehandin;
 pub mod remoteharness;
 pub mod remotelaunch;
+mod remoteprep;
 pub mod remoteremove;
 pub mod remoterun;
 pub mod remotesandbox;
