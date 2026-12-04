@@ -23303,3 +23303,25 @@ files = ["crates/kapel/src/feed.rs", "crates/kapel/src/handin_end.rs"]
 size = 70
 check = "cargo test -p kapel"
 what = """R-064, R-058. In crates/kapel/src/feed.rs a session that closes while its remote read is pending is not treated as dropped at once (HandInEnds::closed): when the read gives a commit or an unclear question it counts; otherwise the session is handled as ended before its result (a broken connection for an ssh executor). A read whose run was returned meanwhile as lost with its device (EndedTurn::lost) closes the session and gives nothing. Short tests for both ends of a closed session, every wait with a time limit. Draft: the dropped unit's code is on branch unit/U-1886 (`git show unit/U-1886:crates/kapel/src/handin_end.rs`, `git diff $(git merge-base main unit/U-1886) unit/U-1886`); take only this part."""
+
+# ---------- cut of U-1533 by the center: over the size limit: 153 lines. U-1533 dropped; its draft is on unit/U-1533.
+
+[[unit]]
+id = "U-2076"
+item = "P-049"
+title = "Served program: a new system is written by a session started over the client link"
+deps = ["U-1530", "U-2059"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/tests/system_session.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-011, R-012. HostLive implements Live::start_system_session in pageslive.rs: without creation parts or a served project Unavailable; the workshop is the units folder of the served project (crate::projectfiles::load_project on the served folder, field units); calls crate::systemsession::launch_system_session. End-to-end test crates/kapel/tests/system_session.rs (cfg unix) through the served program: the owner sends Action::StartSystemSession for a new system; the stand-in claude writes system.json into its working directory and ends its turn; Page Systems then lists the system and the journal's system_created author is the session number system-<seq>. This part has no second session and no seeded second system (the next unit adds them): the stand-in only writes the new system."""
+
+[[unit]]
+id = "U-2077"
+item = "P-049"
+title = "Served program test: a session changes a stored system and leaves another unchanged"
+deps = ["U-2076"]
+files = ["crates/kapel/tests/system_session.rs"]
+size = 45
+check = "cargo test -p kapel"
+what = """R-012, R-136. Extend crates/kapel/tests/system_session.rs: a second system web is seeded in the journal (system_created) before serving; after the new system is saved, the owner sends StartSystemSession naming it; the stand-in claude, finding system.json in its folder, changes the rule body and ends its turn; Query::System history then shows the second session; the stored rule is the changed one and web equals its seeded content."""
