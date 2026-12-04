@@ -78,8 +78,13 @@ impl Drop for RunFolder {
     fn drop(&mut self) {
         // The processes of a terminated runner may hold files for a moment.
         for _ in 0..100 {
-            if std::fs::remove_dir_all(&self.0).is_ok() {
-                return;
+            match std::fs::remove_dir_all(&self.0) {
+                Ok(()) => return,
+                // A folder that is already gone needs nothing more; a lost inner entry is retried.
+                Err(error) if error.kind() == io::ErrorKind::NotFound && matches!(self.0.try_exists(), Ok(false)) => {
+                    return;
+                }
+                Err(_) => {}
             }
             std::thread::sleep(Duration::from_millis(100));
         }
@@ -142,6 +147,19 @@ mod tests {
         assert!(RunFolder::create(&work, "two", &work.join("missing")).is_err());
         drop(run);
         assert_eq!(std::fs::read_dir(&work)?.count(), 0);
+        std::fs::remove_dir(work)
+    }
+
+    #[test]
+    fn dropping_a_guard_of_a_removed_folder_returns_at_once() -> io::Result<()> {
+        let work = std::env::temp_dir().join(format!("kapel-winparts-gone-{}", std::process::id()));
+        std::fs::create_dir_all(&work)?;
+        let run = RunFolder::create(&work, "gone", &std::env::current_exe()?)?;
+        std::fs::remove_dir_all(run.path())?;
+        let begun = std::time::Instant::now();
+        drop(run);
+        // Retrying would take about ten seconds.
+        assert!(begun.elapsed() < Duration::from_secs(5), "{:?}", begun.elapsed());
         std::fs::remove_dir(work)
     }
 
