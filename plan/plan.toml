@@ -23948,3 +23948,55 @@ files = ["crates/kapel-tui/src/pages/work.rs", "crates/kapel-tui/src/pages/work/
 size = 90
 check = "cargo test -p kapel-tui"
 what = """R-098, R-104, R-122. In crates/kapel-tui/src/pages/work.rs add below the attempt lines a journal block from ProcessSource::unit_journal: newest first, time and event kind left, the outcome (or the role when there is none) as the rightmost column; a closing line says that earlier events exist when they do. Non-selectable lines; without a journal or with no lines there is no block. The sample in crates/kapel-tui/src/sample/processes.rs gives a journal of three lines for the same sample work that has an attempt. Do not add a page, window, tab or menu line. Visible texts come from locales in both languages and never address the owner (R-124). Tests in the same files, over a stand-in link or the sample source."""
+
+# ---------- units added by a sub-center for item P-049: SC-105b: the package version of a session and the creation session of a project
+
+[[unit]]
+id = "U-2136"
+item = "P-049"
+title = "wire: executor, reviewer and sub-center sessions carry the version of the system they get"
+deps = []
+files = ["crates/kapel-wire/src/sessionexec.rs", "crates/kapel-wire/src/systemgift.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-135, R-005. Decision of the center: the package_version of a session is the version of the package it was really started with, so it follows a switched system. In crates/kapel-wire/src/systemgift.rs add pub fn started_version(events, system) -> Result<Option<String>, String>: the current package version of the stored system of that name replayed from the events, None for a name no stored system has. In crates/kapel-wire/src/sessionexec.rs, where the gift of the request's system is handed to the harness (hand_gift, used for executor, reviewer and sub-center), set request.system.package_version to that version when the system is stored, before the session record is built from the request; for a name without a stored system keep the version the harness gave. A broken history refuses the start as the gift does today. Test through the session executor: with a stored system whose version differs from the harness one, executor and reviewer records (and the sub-center record if the test setup has it) carry the stored version; without a stored system the harness version stays."""
+
+[[unit]]
+id = "U-2137"
+item = "P-049"
+title = "serve: center and creation sessions carry the version of the system they get"
+deps = ["U-2136"]
+files = ["crates/kapel/src/centerlaunch.rs", "crates/kapel/src/pagescreation.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-135, R-142. A center session (crates/kapel/src/centerlaunch.rs, today project.env_version) and a creation session (crates/kapel/src/pagescreation.rs center_start, today the registration's package version) take as package_version the version of the stored system they are started under (kapel_wire::systemgift::started_version); without a stored system they keep today's value. Tests: a center under a switched stored system carries that system's version, a creation session with a stored chosen system carries its version; make the versions differ from the project ones so the tests would fail today."""
+
+[[unit]]
+id = "U-2138"
+item = "P-049"
+title = "serve: a new owner session carries the version of the project's current system"
+deps = ["U-2136"]
+files = ["crates/kapel/src/ownersession.rs"]
+size = 45
+check = "cargo test -p kapel"
+what = """R-135, R-004. In crates/kapel/src/ownersession.rs a new owner session names the project's current system; its package_version is that stored system's version (kapel_wire::systemgift::started_version), and the registration's package version only when no system of that name is stored. A continued session keeps the system record of the closed session unchanged. Short test: after a switch to a stored system with another version the new owner session carries that version."""
+
+[[unit]]
+id = "U-2139"
+item = "P-049"
+title = "serve: the creation session of a project may write in the project folder"
+deps = ["U-2137"]
+files = ["crates/kapel/src/centerlaunch.rs", "crates/kapel/src/pagescreation.rs", "crates/kapel/src/pagescreationssh.rs"]
+size = 75
+check = "cargo test -p kapel"
+what = """R-023, R-142. Decision of the center: the creation session can write what R-023 needs; today it is launched with center_rules and no write root, so it can write nothing. In crates/kapel/src/pagescreation.rs the start of the creation session gets the project folder as its only write root (Started.write_roots; the folder rule refuses a root inside the working folder, so it is the folder itself) and is launched with kapel_sessions::author_rules (read and write tools, no Bash; the write guard keeps writes inside the folder). crates/kapel/src/centerlaunch.rs gifted_launch takes the rules from its caller; a center session keeps center_rules and no write root. crates/kapel/src/pagescreationssh.rs does the same on an ssh device, both branches. Tests: the creation launch allows Write inside the project folder and denies Write outside it and Bash; a center launch still has no Write rule."""
+
+[[unit]]
+id = "U-2140"
+item = "P-049"
+title = "serve: the prompt of the creation session names the template step and the files of R-023"
+deps = ["U-2139"]
+files = ["crates/kapel/src/pagescreation.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-023, R-109, R-142. The first prompt of the creation session (crates/kapel/src/pagescreation.rs prompt) names the current template step of the project (kapel_project::steplog::progress(name, events).next(), its label and check_text) and says how its evidence is written: for the description the file .kapel/template/description.toml with the fields of kapel_project::description::Description (task, goal, in_scope, out_of_scope, scenarios each with text and check, constraints, unclear entries each with mark, question and 2 or 3 options), and for the view confirmation the file .kapel/template/retelling.toml with number and text; unclear points are marked and asked, never guessed; the program checks the files and only the owner's word confirms the retelling, the session records neither. With no step left the prompt names none. Test: the prompt of a fresh project names the Description step and its file; check that the example text of the fields in the test parses as a Description."""
