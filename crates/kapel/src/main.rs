@@ -11,6 +11,8 @@ use kapel::wire_projectcli::{on_stopped_core, register, run, run_step};
 use kapel_core::channel::UnixStream;
 use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
+use kapel_core::failures::agent_check_unavailable;
+use kapel_core::peer::CHECKS_CLIENTS;
 #[cfg(unix)]
 use kapel_core::peer::MARKER;
 use kapel_core::protocol::Response;
@@ -227,6 +229,10 @@ fn serve_core(
     let config = local_config_text(&|name| std::env::var(name).ok())?;
     let pairs = kapel::wire_secrets::secrets(env, &config)?;
     let mut core = Core::open_with_secrets(journal, pairs).map_err(|e| e.to_string())?;
+    if let Some(mut event) = agent_check_unavailable(CHECKS_CLIENTS) {
+        event.seq = core.next_seq().map_err(|e| e.to_string())?;
+        core.append(event).map_err(|e| e.to_string())?;
+    }
     let driver = build.map(|build| build(&mut core)).transpose()?;
     let pages = pages(driver.as_ref());
     serve_loop(core, socket, stop, TURN, driver, pages).map_err(|e| e.to_string())
