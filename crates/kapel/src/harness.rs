@@ -1,5 +1,6 @@
 //! The harness of a local run: workers are sessions of the session host on this device (R-005, R-013).
 
+use crate::cardversions::CardVersions;
 use crate::claudeargs::claude_args;
 use crate::devcheck::run_within;
 use crate::devprobe::probe_this_device;
@@ -100,8 +101,8 @@ pub struct LocalHarness {
     facts: Option<Facts>,
     /// The most lines a session may read whole (R-093); None sets no limit.
     read_limit: Option<u64>,
-    /// Device id -> the Claude Code version its card records.
-    device_versions: BTreeMap<String, String>,
+    /// The Claude Code versions the device cards record.
+    device_versions: CardVersions,
 }
 
 impl LocalHarness {
@@ -115,7 +116,7 @@ impl LocalHarness {
             gift: Cell::new(None),
             facts: None,
             read_limit: Settings::default_of("read_limit_lines"),
-            device_versions: BTreeMap::new(),
+            device_versions: CardVersions::default(),
         }
     }
 
@@ -127,9 +128,13 @@ impl LocalHarness {
 
     /// The Claude Code versions the device cards record, for the sessions on those devices (R-008).
     pub fn with_device_cards(mut self, cards: &[DeviceCard]) -> LocalHarness {
-        let version = |card: &DeviceCard| Some((card.id.as_str().to_string(), card.programs.get("claude")?.clone()));
-        self.device_versions = cards.iter().filter_map(version).collect();
+        self.device_versions = CardVersions::new(cards);
         self
+    }
+
+    /// The versions this harness pins by, shared: what a clone follows, the next pin sees.
+    pub fn card_versions(&self) -> CardVersions {
+        self.device_versions.clone()
     }
 
     /// The pin of a session on the ssh device `device`: the version its card records, else the global pin;
@@ -140,7 +145,7 @@ impl LocalHarness {
             return global;
         };
         Some(Pin {
-            version: Some(version.clone()),
+            version: Some(version),
             required: global.map(|pin| pin.required).unwrap_or_default(),
         })
     }
