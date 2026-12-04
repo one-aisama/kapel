@@ -426,10 +426,10 @@ impl Driver {
         if let Some(cleaner) = &mut self.cleaner {
             cleaner.tick(core.events_after(0), &self.project, &self.settings, SystemTime::now());
         }
-        if let Some(remover) = &mut self.remover {
-            if let Err(e) = remover.tick(core, &self.project, &self.settings, (self.clock)()) {
-                eprintln!("kapel serve: a removal of unit folders is not recorded: {e}");
-            }
+        if let Some(remover) = &mut self.remover
+            && let Err(e) = remover.tick(core, &self.project, &self.settings, (self.clock)())
+        {
+            eprintln!("kapel serve: a removal of unit folders is not recorded: {e}");
         }
         let held = self.held_by_desk(core);
         let Some(reading) = self.feed.reading(core) else {
