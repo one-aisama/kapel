@@ -24530,3 +24530,65 @@ files = ["crates/kapel-wire/src/skeletonchecks.rs"]
 size = 55
 check = "cargo test -p kapel-wire"
 what = """R-145. In the test module of kapel-wire skeletonchecks: a check with an unreadable scope, a chosen system that is not known and a system history the replay refuses each give their error. Take only this part of the draft."""
+
+# ---------- units added by a sub-center for item P-052: review notes of the R-006 and C1 follow-up units (R-051)
+
+[[unit]]
+id = "U-2191"
+item = "P-052"
+title = "sessions: test that an ask rule without class security leaves no owner note"
+deps = []
+files = ["crates/kapel-sessions/src/hardguard.rs"]
+size = 30
+check = "cargo test -p kapel-sessions"
+what = """R-006. Review note of U-1962: in the tests of kapel-sessions hardguard.rs, a request matched by an ask rule without class security adds no owner_request note. Test only."""
+
+[[unit]]
+id = "U-2192"
+item = "P-052"
+title = "serve: an answered request's own item is withdrawn while others stay open"
+deps = ["U-1965"]
+files = ["crates/kapel/src/sessionnotes.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-006. Review note of U-1963: in crates/kapel sessionnotes.rs, when a session holds two open requests and one is answered, its inbox item is withdrawn at once and the item of the still open request stays. Today withdrawal only looks at whether the session has any open request. Test with a stand-in session."""
+
+[[unit]]
+id = "U-2193"
+item = "P-052"
+title = "pages: a session row takes the title of its oldest open item"
+deps = []
+files = ["crates/kapel-pages/src/notices.rs"]
+size = 40
+check = "cargo test -p kapel-pages"
+what = """R-006, R-139. Review note of U-1964: in kapel-pages notices.rs, when a waiting session has several open inbox items, the row takes the title of the first one in list order (the oldest request is the one answered), not of the last. Test."""
+
+[[unit]]
+id = "U-2194"
+item = "P-052"
+title = "sessions: test that the code walk lists the entry after a broken one"
+deps = []
+files = ["crates/kapel-sessions/src/codetools.rs"]
+size = 50
+check = "cargo test -p kapel-sessions"
+what = """R-093. Review note of U-1970: in the tests of kapel-sessions codetools.rs, show that a readable entry beside one whose metadata cannot be read is still listed, and that the folder permissions are restored even when the test fails. The test must not fail when run by a privileged user. Test only."""
+
+[[unit]]
+id = "U-2195"
+item = "P-052"
+title = "serve: one reason text for a skipped session gift"
+deps = []
+files = ["crates/kapel/src/pagescreationssh.rs", "crates/kapel/src/remoteharness.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """R-005. Review note of U-1967: the reason text of the note session_gift_skipped is copied in crates/kapel pagescreationssh.rs and remoteharness.rs; keep it in one place and use it in both."""
+
+[[unit]]
+id = "U-2196"
+item = "P-052"
+title = "wire: a role location ending in a slash is refused"
+deps = ["U-1968"]
+files = ["crates/kapel-wire/src/systemgift.rs"]
+size = 40
+check = "cargo test -p kapel-wire"
+what = """R-002. Review note of U-1968: in kapel-wire systemgift.rs a utility location such as agents/team/ with a trailing slash is skipped silently; refuse it with an error that names the location. The location exactly agents/ still gives no role. Test."""
