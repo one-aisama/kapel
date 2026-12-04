@@ -587,6 +587,55 @@ mod tests {
     }
 
     #[test]
+    fn a_yes_on_a_stale_system_change_is_recorded_and_says_why_nothing_changed() -> R {
+        use kapel_wire::systemauthored::apply_authored;
+        use kapel_wire::systemword::systems_from_journal;
+        let file = |logic: &str, enabled: bool| {
+            json!({
+                "name": "web", "logic": logic, "plan_template": "template",
+                "steps": [], "rules": [], "utilities": [], "hooks": [], "watchers": [], "counters": [],
+                "package": {"version": 3, "docs": [], "elements": [{"id": "secrets", "kind": "guard",
+                    "class": "security", "topic": "secrets", "enabled": enabled, "text": "no secrets"}]},
+            })
+            .to_string()
+        };
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-system-stale-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut host = Host::default();
+        apply_authored(&mut core, "system-1", None, &file("build in steps", true)).map_err(|e| e.reason)?;
+        let waiting = file("build in steps", false);
+        systemwaits::wait_for_word(&mut core, "system-2", "web", &waiting, "secrets goes off")?;
+        let between = file("build in small steps", true);
+        apply_authored(&mut core, "system-3", Some("web"), &between).map_err(|e| e.reason)?;
+        let before = core.events_after(0).len();
+        let asked = format!("inbox/{}system-2", systemwaits::ITEM_PREFIX);
+        let yes = Reply::Yes { text: "go".into() };
+        let Err(Refusal::Refused(why)) = answer(&mut core, &mut host, &asked, &yes, 5) else {
+            return Err("a stale change must be refused".into());
+        };
+        assert_eq!(
+            why,
+            "the answer is recorded; the text is stale: system web changed while it waited"
+        );
+        let added: Vec<_> = core.events_after(0)[before..].iter().map(Recorded::event).collect();
+        let kinds: Vec<&str> = added.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(kinds, ["owner_word", "inbox_item_answered", "system_session_failed"]);
+        let words = kapel_wire::word::words_from_events(core.events_after(0));
+        let word = words.last().ok_or("no owner word")?;
+        assert_eq!(
+            (word.subject.target.as_str(), word.verdict),
+            ("web", Some(Verdict::Yes))
+        );
+        assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
+        let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
+        let system = store.get("web").ok_or("no web")?.system();
+        assert_eq!(system.logic, "build in small steps");
+        assert!(system.package.elements[0].enabled);
+        Ok(())
+    }
+
+    #[test]
     fn version_hook_gets_yes_and_no_but_not_other_kinds_and_keeps_the_answer() -> R {
         let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-hook-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;
