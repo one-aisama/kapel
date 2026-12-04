@@ -151,6 +151,22 @@ pub struct MergeState {
     pub waiting: Vec<WaitingUnit>,
 }
 
+/// A connected document of a project.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Document {
+    pub name: String,
+    pub path: String,
+}
+
+/// The environment of a project (R-107, R-084).
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Environment {
+    /// Version of the system's package; absent when the source does not know it.
+    pub package_version: Option<String>,
+    pub rules: Vec<String>,
+    pub documents: Vec<Document>,
+}
+
 /// What the project card reads and does.
 pub trait CardSource {
     /// The structure of the project with this name.
@@ -179,6 +195,11 @@ pub trait CardSource {
 
     /// The merge section of the project with this name.
     fn merge_state(&self, _project: &str) -> Option<MergeState> {
+        None
+    }
+
+    /// The environment of the project with this name.
+    fn environment(&self, _project: &str) -> Option<Environment> {
         None
     }
 
@@ -233,10 +254,11 @@ mod tests {
     }
 
     #[test]
-    fn a_source_gives_no_merge_section_by_default() {
+    fn a_source_gives_no_merge_or_environment_section_by_default() {
         struct Bare;
         impl CardSource for Bare {}
         assert_eq!(Bare.merge_state("p"), None);
+        assert_eq!(Bare.environment("p"), None);
     }
 
     #[test]
