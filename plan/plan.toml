@@ -25241,3 +25241,25 @@ files = ["crates/kapel-wire/src/smallreview.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
 what = """Requirement R-057. In smallreview.rs, on top of the eligibility of the previous part: for a handed-in eligible unit answer wait (another eligible unit of the same module is running and not handed in; its planned size and files tell eligibility) or the group, in plan order, of handed-in eligible units of the module without a reviewer, checked by kapel_gate::batch::check_batch. A hand-in counts until a status move follows it; a reviewer session after it means it is taken. A unit without a waiting hand-in is an error. Tests on a real journal."""
+
+# ---------- units added by a sub-center for item P-053: SC-109: non-blocking review notes as own units (R-051)
+
+[[unit]]
+id = "U-2258"
+item = "P-053"
+title = "One scan for the queued runs of a unit"
+deps = ["U-2172", "U-2177"]
+files = ["crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/centercase.rs", "crates/kapel/src/deadruns.rs"]
+size = 80
+check = "cargo test -p kapel-wire -p kapel"
+what = """In crates/kapel-wire/src/linestart.rs two functions scan the journal for the same thing: queued_runs (all runs queued for the unit and not started, finished or cancelled, in queue order) and waiting_run (only the latest queued one), and start_line asks both. Keep one: make queued_runs public, remove waiting_run, and let start_line take the latest of queued_runs, else none. Keep the behaviour of start_line and start_waiting. In crates/kapel-wire/src/centercase.rs a running unit has a pending retry when queued_runs is not empty. In crates/kapel/src/deadruns.rs close every queued run of a unit that is not running, not only the latest one, so that an old journal with two queued runs of one unit is cleared in one call. Add a deadruns test with two queued runs of one done unit; the existing tests stay."""
+
+[[unit]]
+id = "U-2259"
+item = "P-053"
+title = "The terminal interface judges a busy core by its last connect"
+deps = []
+files = ["crates/kapel/src/tuicore.rs", "crates/kapel/src/main.rs", "crates/kapel/tests/tui_core_start.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """In crates/kapel/src/tuicore.rs TuiCore::busy opens a fresh connection to the socket when asked, so a core that starts or stops between connect and busy is told wrongly, a busy core gets one more connection, and a core that answers the health request with an error counts as busy. Keep a field in TuiCore that connect sets: true only when the socket connected and the health request got no answer (a timeout or a close without a reply); false when nothing could be connected to, when the core answered with an error, and after a success. busy returns that field. Adapt the places that build TuiCore (crates/kapel/src/main.rs and crates/kapel/tests/tui_core_start.rs). Tests: a stand-in listener (with kapel_core::channel::owner_only on the socket and a time limit on every wait) that never answers gives busy after connect; no socket gives not busy."""
