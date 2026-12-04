@@ -281,6 +281,7 @@
 | `crates/kapel-sessions/src/folderrule.rs` | Folder rule: the working folder of a restricted session holds no write root of its own (R-057). |
 | `crates/kapel-sessions/src/guarded.rs` | Write guard applied to a session's permission requests: file writes and Bash commands (R-057, R-016). |
 | `crates/kapel-sessions/src/hardguard.rs` | Hard write guard: the PreToolUse hook, its answer and the rule of a session (R-057). |
+| `crates/kapel-sessions/src/keptrules.rs` | Kapel's security rules in the settings of a launch that skips the harness questions (R-004, R-006, R-088). |
 | `crates/kapel-sessions/src/launchargs.rs` | Launch arguments of the Bash sandbox for sessions with write roots (R-057). |
 | `crates/kapel-sessions/src/lib.rs` | Kapel sessions: parameters, the session record, starts and sessions outside Kapel (R-004, R-009, R-013, R-015, R-057, R-095). |
 | `crates/kapel-sessions/src/note.rs` | Session notes: how a session rule tells the program what to journal (R-006, R-015). |
@@ -462,6 +463,7 @@
 | `crates/kapel-winsandbox/src/token.rs` | The write-restricted token of a step: made from the token of this process, with its own default DACL (R-077, R-133). |
 | `crates/kapel-wire/src/active.rs` | Active lines, runs and merges with the session that started each (R-016). |
 | `crates/kapel-wire/src/base.rs` | The shared event builder for all wiring modules. |
+| `crates/kapel-wire/src/batchstart.rs` | Starting one reviewer for a group of handed-in small units (R-057). |
 | `crates/kapel-wire/src/buildloop.rs` | Build loop: one step answers give-out and line start, gate and review result, rework, merge outcome, full run (R-091). |
 | `crates/kapel-wire/src/buildloop_faults.rs` | Tests: a journal write that fails part way through a build loop step leaves only whole batches (R-091, R-099). |
 | `crates/kapel-wire/src/centeranswer.rs` | The final text of a center session, parsed into its decision (R-043). |
@@ -724,6 +726,8 @@
 | `crates/kapel/src/sessiontask.rs` | The start of one hosted session: what it is started with and what it shows (R-005, R-010). |
 | `crates/kapel/src/silent.rs` | Breaks off the working sessions that went silent past the threshold of their project (R-101). |
 | `crates/kapel/src/skeletonrun.rs` | The runs of the Skeleton step: one command in its own gate, and the skeleton checks of the system (R-145, R-110). |
+| `crates/kapel/src/stepattempt.rs` | One attempt on a template step, after the program has committed the project folder (R-109, R-110, R-023). |
+| `crates/kapel/src/stepnotes.rs` | What the creation session is told about the current template step and its evidence (R-023, R-109). |
 | `crates/kapel/src/stepoutput.rs` | One gate step run in a clone, with the end of its output (R-050, R-052). |
 | `crates/kapel/src/stop.rs` | `kapel stop`: asks the running core to stop and waits until it is gone (R-116, R-010). |
 | `crates/kapel/src/subdesk.rs` | The sub-center desk: starts sub-centers from the queue of scopes, sends them their cases and stops the ended ones (R-016, R-039). |
@@ -744,7 +748,7 @@
 | `crates/kapel/src/turns.rs` | What the end of an executor's turn means: hand-in, unclear view, one nudge, or give up (R-015, R-019, R-058). |
 | `crates/kapel/src/unitdirs.rs` | The unit folders of a local run and the base each one was made from (R-015, R-077). |
 | `crates/kapel/src/unitgone.rs` | Which unit folders are due for removal, folded from the journal (R-015, R-077). |
-| `crates/kapel/src/usage.rs` | The usage reading of a local run: of the listed connections, else a rejection or the assumed percent (R-039, R-140). |
+| `crates/kapel/src/usage.rs` | The usage reading of a local run: of the listed connections, else of the default login or the assumed percent (R-039, R-140). |
 | `crates/kapel/src/verdictfile.rs` | The verdict file of a unit, written by the program with the tip fingerprint (R-057). |
 | `crates/kapel/src/viewdesk.rs` | A view retelling call of the center: start it, record its end, ask once more or give up (R-046, R-014). |
 | `crates/kapel/src/wavekeeper.rs` | Records that a wave of the project begins and ends, and which items stay open over waves (R-049, R-043). |

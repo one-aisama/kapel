@@ -137,7 +137,7 @@ pub trait Live: Send {
     /// Stops the processes of the sessions an archive closed.
     fn close_sessions(&mut self, _numbers: &[String]) {}
     /// Units the archive took out of the merge queue unmerged; the driver must drop them from its queue.
-    fn left_queue(&mut self, _units: &[String]) {}
+    fn left_queue(&mut self, _project: &str, _units: &[String]) {}
     /// Called after the owner's yes or no on a version release is journaled, so the program can release or handle the no.
     fn version_answered(&mut self, _core: &mut Core, _project: &str, _version: &str) -> Result<(), Refusal> {
         Ok(())

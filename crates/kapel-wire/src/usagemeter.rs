@@ -2,6 +2,7 @@
 
 use crate::connlimit::limited_connections;
 use crate::usageaction::{AtThreshold, usage_action};
+use kapel_claude::limit::rejection_in_force;
 use kapel_journal::Recorded;
 use kapel_project::connections::project_connections;
 use kapel_system::connection::Connections;
@@ -30,11 +31,44 @@ pub fn connection_percent(events: &[Recorded], connection: &str, now_secs: u64) 
     }
     latest
         .into_values()
-        .filter(|&(at, resets_at, _)| match resets_at {
-            Some(reset) => now_secs < reset,
-            None => start.is_none_or(|start| at > start),
-        })
+        .filter(|&(at, resets_at, _)| holds(at, resets_at, start, now_secs))
         .filter_map(|(_, _, percent)| u32::try_from(percent?).ok())
+        .max()
+}
+
+/// Whether the reading at place `at` of the journal still holds: before its reset time, else only when it
+/// came after the last core start.
+fn holds(at: usize, resets_at: Option<u64>, start: Option<usize>, now_secs: u64) -> bool {
+    match resets_at {
+        Some(reset) => now_secs < reset,
+        None => start.is_none_or(|start| at > start),
+    }
+}
+
+/// The used percent of the default login of this device at `now_secs`, from the readings of any project
+/// that name no connection or one for which `runs_default` is true: the largest of the latest readings of
+/// each kind that still hold, a rejection being 100; `None` without one.
+pub fn default_login_percent(events: &[Recorded], runs_default: impl Fn(&str) -> bool, now_secs: u64) -> Option<u32> {
+    let start = events.iter().rposition(|r| r.event().kind == "core_started");
+    let mut latest = BTreeMap::new();
+    for (at, event) in events.iter().map(Recorded::event).enumerate() {
+        let Some(data) = event.data.as_ref().filter(|_| event.kind == "rate_limit") else {
+            continue;
+        };
+        if data["connection"].as_str().is_none_or(&runs_default) {
+            latest.insert(data["kind"].as_str(), (at, data));
+        }
+    }
+    latest
+        .into_values()
+        .filter(|&(at, data)| holds(at, data["resets_at"].as_u64(), start, now_secs))
+        .filter_map(|(_, data)| {
+            let status = data["status"].as_str();
+            if status.is_some_and(|status| rejection_in_force(status, data["resets_at"].as_u64(), now_secs)) {
+                return Some(100);
+            }
+            u32::try_from(data["percent"].as_u64()?).ok()
+        })
         .max()
 }
 

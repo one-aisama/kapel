@@ -75,6 +75,9 @@ mod tests {
                 connected: true,
                 projects: vec!["p".to_string()],
                 open_sessions: 1,
+                harness: "h".to_string(),
+                device: "d".to_string(),
+                login: "l".to_string(),
             }],
         };
         let system = SystemPage {

@@ -371,6 +371,7 @@ impl Driver {
 
     /// Keeps the owner stops of the feed, for the pages of the served core (R-134).
     pub fn with_stops(mut self, stops: OwnerStops) -> Self {
+        stops.serve(&self.project);
         self.feed_stops = Some(stops.clone());
         self.stops = Some(stops);
         self
@@ -1242,6 +1243,39 @@ mod tests {
         stop.store(true, Ordering::Relaxed);
         server.join().unwrap().unwrap();
         assert_eq!(reached, ["7"]);
+    }
+
+    #[test]
+    fn of_two_held_units_with_one_id_only_the_one_of_the_named_project_is_released() {
+        let feeds = [OwnerStops::default(), OwnerStops::default()];
+        let mut drivers = [("demo", &feeds[0]), ("other", &feeds[1])].map(|(project, feed)| {
+            let inputs = GiveOutInputs {
+                base_tip: None,
+                env_version_checked: true,
+                known_requirements: Vec::new(),
+            };
+            let driver = Driver::new(
+                kapel_plan::parse_plan(PLAN).unwrap(),
+                project.into(),
+                inputs,
+                Settings::default(),
+                Vec::new(),
+                Box::new(StandIn),
+                Box::new(Script(VecDeque::new(), Vec::new())),
+            );
+            driver.with_stops(feed.clone())
+        });
+        share_stops(&mut drivers);
+        let shared = drivers[0].stops().unwrap();
+        shared.left_queue(&[("other".to_owned(), "U-1".to_owned())]);
+        drivers[0].hand_on_stops();
+        let host = Host::new().unwrap();
+        let held = feeds.map(|feed| {
+            let mut held = std::collections::HashSet::from(["U-1".to_owned()]);
+            feed.apply(&host, &mut std::collections::HashSet::new(), &mut held);
+            held.len()
+        });
+        assert_eq!(held, [1, 0]);
     }
 
     #[test]

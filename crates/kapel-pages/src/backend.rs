@@ -18,7 +18,7 @@ use kapel_link::{
 use kapel_plan::PlanFile;
 use kapel_project::{archive, connections::project_connections, projectsystem, registry::registry};
 use kapel_runs::list::RunList;
-use kapel_system::connection::Connection;
+use kapel_system::connection::{Connection, Connections};
 use kapel_wire::centerplan::with_cuts;
 use kapel_wire::deviceplaces::places_set;
 use kapel_wire::outcomeview::with_outcomes;
@@ -52,14 +52,22 @@ fn settings_connections(events: &[Recorded], project: &str) -> Vec<ConnectionRow
         return connect::connections(events);
     };
     let usable = create::choices(events).connections;
+    let added = Connections::from_events(events);
     let row = |name: &str| {
         let found = usable.iter().find(|row| row.name == name).cloned();
         // The choices leave out a connection only while its harness is not connected.
-        found.unwrap_or_else(|| ConnectionRow {
-            name: name.to_string(),
-            connected: false,
-            projects: vec![project.to_string()],
-            open_sessions: 0,
+        found.unwrap_or_else(|| {
+            let record = added.list().iter().find(|c| c.name == name);
+            let of = |field: fn(&Connection) -> &String| record.map(field).cloned().unwrap_or_default();
+            ConnectionRow {
+                name: name.to_string(),
+                connected: false,
+                projects: vec![project.to_string()],
+                open_sessions: 0,
+                harness: of(|c| &c.harness),
+                device: of(|c| &c.device),
+                login: of(|c| &c.login),
+            }
         })
     };
     listing.order().into_iter().map(row).collect()
@@ -452,7 +460,7 @@ impl<L: Live> Pages for Backend<L> {
                 let plan = plan.ok_or_else(|| Refusal::Unavailable("no plan for this project".to_string()))?;
                 let plan = with_cuts(&plan, core.events_after(0), project);
                 let done = withdrawunit::withdraw(core, &plan, project, unit, reason)?;
-                live.left_queue(std::slice::from_ref(unit));
+                live.left_queue(project, std::slice::from_ref(unit));
                 withdrawunit::close_open_sessions(live, core.events_after(0), project, unit);
                 Ok(done)
             }
@@ -757,6 +765,40 @@ mod tests {
         assert_eq!((last.kind.as_str(), Some(last.seq)), ("plan_change", done.seq));
         let state = kapel_journal::State::from_events(core.events_after(0));
         assert_eq!(state.status_in("p", "U-1"), Some(kapel_model::UnitStatus::Dropped));
+        Ok(())
+    }
+
+    #[test]
+    fn without_any_plan_the_structure_page_a_withdrawal_and_a_remark_are_refused() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-noplan-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        let before = core.events_after(0).len();
+        let mut backend = Backend::new(NoLive);
+        let query = Query::ProjectStructure { project: "p".into() };
+        let withdraw = Action::WithdrawUnit {
+            project: "p".into(),
+            unit: "U-1".into(),
+            reason: "no need".into(),
+        };
+        let remark = Action::Remark {
+            project: "p".into(),
+            version: None,
+            text: "too slow".into(),
+        };
+        let refusals = [
+            backend.page_at(&core, &query, 0).err(),
+            backend.act(&mut core, &withdraw).err(),
+            backend.act(&mut core, &remark).err(),
+        ];
+        for refused in refusals {
+            assert!(
+                matches!(&refused, Some(Refusal::Unavailable(m)) if m == "no plan for this project"),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(core.events_after(0).len(), before);
         Ok(())
     }
 

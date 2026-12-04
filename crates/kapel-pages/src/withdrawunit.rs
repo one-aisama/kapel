@@ -99,8 +99,8 @@ mod tests {
         fn plan(&mut self, _project: &str) -> Option<PlanFile> {
             self.0.clone()
         }
-        fn left_queue(&mut self, units: &[String]) {
-            self.1.extend_from_slice(units);
+        fn left_queue(&mut self, project: &str, units: &[String]) {
+            self.1.extend(units.iter().map(|unit| format!("{project}/{unit}")));
         }
         fn close_sessions(&mut self, numbers: &[String]) {
             self.2.extend_from_slice(numbers);
@@ -191,7 +191,7 @@ mod tests {
         let again = backend.act(&mut core, &action("p", "U-1", "no need"));
         assert!(matches!(again, Err(Refusal::Refused(_))), "{again:?}");
         assert_eq!(core.events_after(0).len(), before + want.len());
-        assert_eq!(backend.live.1, ["U-1"]);
+        assert_eq!(backend.live.1, ["p/U-1"]);
         assert_eq!(backend.live.2, ["1"]);
         Ok(())
     }

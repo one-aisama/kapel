@@ -6,14 +6,13 @@ use crate::host::{Host, Launching, Tag};
 use crate::localos::local_os;
 use crate::sessionnumbers::next_name;
 use crate::sessiontask::Pin;
+use crate::stepnotes::step_note;
 use kapel_core::core::Core;
 use kapel_journal::Recorded;
 use kapel_link::NewProject;
 use kapel_model::Role;
 use kapel_project::folders::ensure_folder;
 use kapel_project::registry::registry;
-use kapel_project::steplog;
-use kapel_project::template::Step;
 use kapel_sessions::rolemodel::ModelRole;
 use kapel_sessions::start::Started;
 use kapel_sessions::workerinput::WorkerInput;
@@ -142,43 +141,6 @@ fn prompt(events: &[Recorded], new: &NewProject) -> String {
     )
 }
 
-/// How the evidence of the Description step is written, with an example of its fields.
-const DESCRIPTION_EVIDENCE: &str = r#"
-Write its evidence to the file .kapel/template/description.toml with the fields task (the task in brief), goal, in_scope and out_of_scope (what is in and what is not), scenarios (each with text and check), constraints, and unclear (each with mark, question and 2 or 3 options; an empty list when nothing is unclear). An example of the format, not of the content:
-```toml
-task = "a todo list"
-goal = "track tasks"
-in_scope = ["adding tasks"]
-out_of_scope = ["sharing"]
-scenarios = [{ text = "add a task", check = "the task is listed" }]
-constraints = ["works offline"]
-unclear = [{ mark = "storage", question = "Where are tasks kept?", options = ["a file", "a database"] }]
-```"#;
-
-/// How the evidence of the View confirmation step is written.
-const RETELLING_EVIDENCE: &str = "
-Write its evidence to the file .kapel/template/retelling.toml with the fields number (a new one for each new version) \
-and text (your retelling of the view to the owner).";
-
-/// The current template step of the project and how its evidence is written; empty with no step left.
-fn step_note(project: &str, events: &[Recorded]) -> String {
-    let Some(step) = steplog::progress(project, events).next() else {
-        return String::new();
-    };
-    let evidence = match step {
-        Step::Description => DESCRIPTION_EVIDENCE,
-        Step::ViewConfirmation => RETELLING_EVIDENCE,
-        _ => "",
-    };
-    format!(
-        "\nThe current template step is \"{}\". Its check: {}{evidence}\n\
-         Mark unclear points and ask the owner about them, never guess. The program checks the files, \
-         and only the owner's word confirms the retelling: you record neither.",
-        step.label(),
-        step.check_text(),
-    )
-}
-
 fn listed(items: &[String]) -> String {
     if items.is_empty() {
         return "none".into();
@@ -200,6 +162,7 @@ mod tests {
     use kapel_project::card::ProjectKind;
     use kapel_project::description::Description;
     use kapel_project::steplog::step_event;
+    use kapel_project::template::Step;
     use kapel_system::{record::Author, system::System};
     use kapel_wire::rolemodel::set_system_role_model;
     use kapel_wire::systemword::{Asked, create_system};

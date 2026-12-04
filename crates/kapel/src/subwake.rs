@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use kapel_core::core::Core;
 use kapel_journal::{Event, Recorded};
-use kapel_metrics::kind::TOKENS_USED;
+use kapel_metrics::kind::{CONTEXT_USE, TOKENS_USED};
 use kapel_sessions::WaitDecision;
 use kapel_wire::scopequeue::live_subcenters;
 use kapel_wire::settingslog::settings_from_events;
@@ -55,7 +55,7 @@ fn fresh_cost(events: &[Recorded], number: &str) -> f64 {
     let value = |e: &Event, key: &str| e.data.as_ref()?.get(key)?.as_u64();
     let start = own().find(|e| e.kind == TOKENS_USED);
     let start = start.and_then(|e| value(e, "tokens"));
-    let context = own().rfind(|e| e.kind == "context_use");
+    let context = own().rfind(|e| e.kind == CONTEXT_USE);
     let context = context.and_then(|e| value(e, "used"));
     match (start, context) {
         (Some(start), Some(context)) if context > 0 => start as f64 / context as f64,

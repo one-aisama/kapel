@@ -25976,3 +25976,47 @@ files = ["crates/kapel/src/gatetests.rs"]
 size = 10
 check = "cargo test -p kapel gatetests"
 what = """Review note: in crates/kapel/src/gatetests.rs the test of the panicked gate thread loops until an event appears with no limit: give the loop a deadline and fail with a clear message when it passes. Test code only."""
+
+# ---------- units added by a sub-center for item P-055: SC-94b: non-blocking review note of the inbox item tests (R-051)
+
+[[unit]]
+id = "U-2327"
+item = "P-055"
+title = "One test helper reads the subject of the raised inbox item"
+deps = []
+files = ["crates/kapel/src/wire_projectcli.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """R-031: two tests in crates/kapel/src/wire_projectcli.rs (a_view_step_without_the_word_raises_one_item_and_not_a_second and the one that raises the item without plan.toml) repeat the same lines that read the journal, count the inbox_item_added events and check the subject against the retelling target. Move them into one test helper used by both; every assertion stays. No product code change."""
+
+# ---------- units added by a sub-center for item P-053: SC-91b: merge gate and rollback runs enter the common run list (R-065, center decision)
+
+[[unit]]
+id = "U-2328"
+item = "P-053"
+title = "The merge gate of a queued unit is an entry of the common run list"
+deps = []
+files = ["crates/kapel/src/gaterun.rs", "crates/kapel/src/mergestack.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-065: the unit gate and the full run are entries of the run list, the merge gate is not. In mergestack.rs record a run when a merge is started and end it when that merge is settled or dropped from the stack, with the outcome of its gate (no result when there is none, the limiter was busy or the merge was dropped); the device is the one the gate runs on. Reuse gaterun.rs: let it record the kind (holds other work for a merge gate) under a mark of its own, so that the restart sweep of one owner never ends the live run of another; the stack ends at its first step the merge gate runs left open by the previous process. The run events carry no unit in the envelope. Tests: the run list mirror sees a merge gate run start and leave; a dropped merge leaves no open run; a left run is closed after a restart."""
+
+[[unit]]
+id = "U-2329"
+item = "P-053"
+title = "The merge of an owner rollback is an entry of the common run list"
+deps = ["U-2328"]
+files = ["crates/kapel/src/gaterun.rs", "crates/kapel/src/wire_rollback.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-065, R-082: the merge that takes a version back (wire_rollback.rs) runs a merge gate that is not in the run list. Record its run through gaterun.rs when the merge is spawned and end it when it is settled, with the outcome of its gate (no result when there is none); the first step after a restart ends such a run left open, and only such runs. Tests: the run list mirror sees the run start and leave; a left run is closed after a restart."""
+
+[[unit]]
+id = "U-2330"
+item = "P-053"
+title = "The revert after a red full run is an entry of the common run list"
+deps = ["U-2329"]
+files = ["crates/kapel/src/gaterun.rs", "crates/kapel/src/fullrunner.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-065, R-078: the check of the revert of the guilty merge (spawn_rollback in fullrunner.rs) is a run that is not in the run list. Record its run through gaterun.rs for every try, on the device of the try, and end it when the thread is joined, with the outcome of its gate (no result when there is none or the thread panicked); a run left open by the previous process is ended with no result before a new one starts, and no run of another owner. Tests: the run list mirror sees the run of a revert start and leave; a left run is closed after a restart."""

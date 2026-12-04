@@ -225,6 +225,9 @@ mod tests {
                 connected: true,
                 projects: vec![project.to_owned()],
                 open_sessions: 0,
+                harness: String::new(),
+                device: String::new(),
+                login: String::new(),
             };
             let used = |model: &str, tokens| ModelTokens {
                 model: model.to_owned(),
