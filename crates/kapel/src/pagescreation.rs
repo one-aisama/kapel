@@ -19,6 +19,7 @@ use kapel_sessions::workerinput::WorkerInput;
 use kapel_sessions::{Effort, NewSession, Permissions, SessionRecord, StartItem, SystemRef, WorkerRequest};
 use kapel_wire::rolemodel::system_role_models;
 use kapel_wire::session::record_created;
+use kapel_wire::systemgift::started_version;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -49,6 +50,8 @@ pub(crate) fn center_start(parts: &CreationParts, events: &[Recorded], new: &New
     let registration = registration.ok_or("the project is not registered")?;
     let models = system_role_models(events, &new.system);
     let model = models.get(ModelRole::Center).unwrap_or(&parts.model).to_string();
+    let version = started_version(events, &new.system)?;
+    let version = version.unwrap_or_else(|| registration.package.version.0.to_string());
     let request = WorkerRequest {
         session: NewSession {
             device: new.device.clone(),
@@ -61,7 +64,7 @@ pub(crate) fn center_start(parts: &CreationParts, events: &[Recorded], new: &New
         },
         system: SystemRef {
             name: new.system.clone(),
-            package_version: registration.package.version.0.to_string(),
+            package_version: version,
         },
         number: next_name(&format!("creation-{seq}"), events),
         inputs: vec![WorkerInput::Task],
@@ -298,7 +301,7 @@ cat > /dev/null
                 counters: vec![],
                 plan_template: "template".into(),
                 package: Package {
-                    version: Version(1),
+                    version: Version(7),
                     elements: vec![],
                     docs: vec![],
                 },
@@ -325,6 +328,7 @@ cat > /dev/null
             set_system_role_model(&mut core, system, ModelRole::Center, model, "owner", "why", 1)?;
             let record = creation_start(&parts, core.events_after(0), &new)?.record;
             assert_eq!((record.model.as_str(), record.effort), (asked_for, Effort::Low));
+            assert_eq!(record.system.package_version, "7");
         }
         Ok(())
     }
