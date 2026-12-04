@@ -16724,7 +16724,7 @@ what = """R-137, R-138: new src/live/other.rs: HarnessSource of Live from Query:
 id = "U-1459"
 item = "P-038"
 title = "TUI live new project"
-deps = ["U-1948", "U-1424"]
+deps = ["U-2072", "U-1424"]
 files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/newproject.rs", "docs/code-map.md"]
 size = 95
 check = "cargo test -p kapel-tui"
@@ -23239,3 +23239,35 @@ files = ["crates/kapel-runs/src/winrunner.rs", "crates/kapel-runs/src/wingrant.r
 size = 90
 check = "cargo test -p kapel-runs"
 what = """R-077, R-133, R-053. winrunner.rs, the Windows run, with the dependency kapel-winsandbox: restricted token (restricting SIDs: run SID, logon SID, Everyone; default access list: logon SID, run SID, SYSTEM, own user), kill-on-close job, start of the step on the desktop of the request, wait with the time limit; other systems keep failing. The step must not be able to write its own result: in wingrant.rs add the folder 'result' of the run folder to the entries as modify for the gate user only, never for the run SID, say why in a comment, and adjust the entry test; the result file of a request lies there. Draft: branch unit/U-1846 (git show unit/U-1846:crates/kapel-runs/src/winrunner.rs); take only the Windows run and its Windows test (it uses the system temp folder as the working folder of the step). The Linux gate does not compile this part, so before handing in run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh test -p kapel-runs'; it must pass (exit 78 means busy: try again)."""
+
+# ---------- cut of U-1948 by the center: over the size limit (183 lines, limit 150). U-1948 dropped; its draft is on unit/U-1948.
+
+[[unit]]
+id = "U-2070"
+item = "P-038"
+title = "TUI live systems list"
+deps = ["U-1947"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/other.rs", "docs/code-map.md"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """R-136: in src/live/other.rs the SystemsSource of Live (move the empty impl out of src/live.rs): systems() from the system list query of the link only (name, archived, using projects; every other figure empty). No page query and no actions yet (they keep the trait defaults). Tests with the stand-in link of the live tests: the mapping and a failed link. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+[[unit]]
+id = "U-2071"
+item = "P-038"
+title = "TUI live system page"
+deps = ["U-2070"]
+files = ["crates/kapel-tui/src/live/other.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-136: in src/live/other.rs systems() also reads the page of each system: parts from its sections, history with the latest change first, sessions from the records and package versions; a failed page leaves these figures empty. Tests with a small stand-in Link that answers the list and one page. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+[[unit]]
+id = "U-2072"
+item = "P-038"
+title = "TUI live system actions"
+deps = ["U-2071"]
+files = ["crates/kapel-tui/src/live/other.rs"]
+size = 85
+check = "cargo test -p kapel-tui"
+what = """R-136: in src/live/other.rs copy_system, archive_system (a system used by projects is refused with their names, an unknown one is not found) and start_system_session of Live through the link actions; the session id stays empty because the link answers with the request. Tests: the actions sent, the refusals and a failed link. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
