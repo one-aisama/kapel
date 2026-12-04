@@ -55,6 +55,7 @@
 | `crates/kapel-device/src/vanish.rs` | The vanished device rule: heartbeat and sweep over the pool (R-063). |
 | `crates/kapel-device/src/waitreason.rs` | Why a queued run waits: all fitting devices are busy, or there is no device for it (R-137). |
 | `crates/kapel-env/src/change.rs` | Who may change a guard or check: the center, or the owner's word for security-class elements. |
+| `crates/kapel-env/src/checkscope.rs` | The scope of a check: its step, paths and setting, and where it applies (R-145). |
 | `crates/kapel-env/src/class.rs` | Class of a guard or check and the mechanical security rule applied when one is created. |
 | `crates/kapel-env/src/codeprompt.rs` | The code rules section of the executor's starting prompt (R-095). |
 | `crates/kapel-env/src/coderules.rs` | Code rules with a scope mark, and the general ones that form a new project's template (R-095). |
