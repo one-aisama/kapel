@@ -53,7 +53,7 @@ pub fn handle_subcenter_answer(
     if let Some(Ok(signals)) = applied {
         // The decision already stands, so a failure here does not change the result.
         if let Err(e) = after_decision(core, project) {
-            eprintln!("kapel: cannot count the decision on {}: {e}", case.unit);
+            kapel_journal::corelog::line(format_args!("kapel: cannot count the decision on {}: {e}", case.unit));
         }
         return Ok(signals);
     }
