@@ -3,6 +3,7 @@
 use kapel_core::core::{Core, CoreError};
 use kapel_env::change::Actor;
 use kapel_env::class::Element;
+use kapel_env::package::PackageError;
 use kapel_journal::{Event, KAPEL_WIDE, Recorded, Who};
 use kapel_model::Role;
 use kapel_system::authored::{Step, steps};
@@ -62,6 +63,10 @@ impl From<LiveError> for Refused {
 /// Returns the name of the system.
 pub fn apply_authored(core: &mut Core, number: &str, name: Option<&str>, text: &str) -> Result<String, String> {
     let written: System = serde_json::from_str(text).map_err(|e| format!("the text is not a system: {e}"))?;
+    written.package.validate().map_err(|error| match error {
+        PackageError::NoElements => "the package is invalid: a system needs at least one package element".to_string(),
+        other => format!("the package is invalid: {other:?}"),
+    })?;
     let who = Who {
         role: Role::Center,
         session: Some(number.to_string()),
@@ -183,6 +188,23 @@ mod tests {
         let same = apply_authored(&mut core, "system-3", Some("web"), &serde_json::to_string(web)?);
         assert!(same.is_err_and(|e| e.contains("nothing changed")));
         assert_eq!(core.events_after(0), before);
+        Ok(())
+    }
+
+    #[test]
+    fn an_empty_package_is_refused_for_a_new_system_and_a_rewrite() -> R {
+        let dir = TestDir::new("systemauthored", "empty")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        apply_authored(&mut core, "system-1", None, &file("web").to_string())?;
+        let before = core.events_after(0).to_vec();
+        for (name, written) in [(None, "docs"), (Some("web"), "web")] {
+            let mut empty = file(written);
+            empty["logic"] = json!("test first");
+            empty["package"]["elements"] = json!([]);
+            let refused = apply_authored(&mut core, "system-2", name, &empty.to_string());
+            assert!(refused.is_err_and(|e| e.contains("a system needs at least one package element")));
+            assert_eq!(core.events_after(0), before);
+        }
         Ok(())
     }
 

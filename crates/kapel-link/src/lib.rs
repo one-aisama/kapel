@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod action;
 pub mod attempt;
+pub mod conversation;
 pub mod declared;
 pub mod health;
 pub mod journal;
@@ -25,6 +26,8 @@ pub use declared::{
     ClauseHolder, ClauseMark, DeclaredChange, DeclaredGroup, DeclaredRow, GroupClauses, HolderKind, Norm, NormClause,
     NormsPage, SettingClass, SettingLevel,
 };
+pub use conversation::{Conversation, ConversationEntry, OpenAsk, SessionDefaults};
+pub use declared::{DeclaredChange, DeclaredGroup, DeclaredRow, NormsPage, SettingClass, SettingLevel};
 pub use health::Health;
 pub use journal::{JournalLine, JournalPage};
 pub use limits::{LimitChange, LimitRow};

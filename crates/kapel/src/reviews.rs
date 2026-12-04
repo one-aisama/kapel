@@ -17,6 +17,7 @@ use kapel_journal::{Event, Recorded, Who};
 use kapel_model::{Role, RunOutcome};
 use kapel_runs::local::{GateRun, Step};
 use kapel_runs::run::RunId;
+use kapel_sessions::RejectReason;
 use kapel_wire::buildloop::Signal;
 use kapel_wire::gatefp::gate_env_key;
 use kapel_wire::linestart::open_run;
@@ -37,6 +38,9 @@ use crate::wire_weakening::{Next, next, second_reviewer};
 
 /// Seconds after a busy limiter before the gate is started again; also the threshold of the wait.
 const RETRY_SECS: u64 = 5;
+
+/// The device the unit gate runs on, by the name session events carry for it.
+const DEVICE: &str = "local";
 
 /// What every pending review of one project shares.
 pub struct ReviewCtx<'a> {
@@ -148,17 +152,9 @@ impl Reviews {
         reviewer: &str,
         text: Option<&str>,
     ) -> Option<Signal> {
-        let review = self.pending.get_mut(unit)?;
-        let second = second_reviewer(core.events_after(0), ctx.project, unit, &review.commit);
-        let is_second = second.as_deref() == Some(reviewer);
-        if review.answer.is_some() && !is_second {
-            return None;
-        }
+        let (review, is_second) = self.open_to(core, ctx, unit, reviewer)?;
         let Some((accepted, reasons)) = text.and_then(parse_verdict) else {
-            if let Some(review) = self.pending.remove(unit) {
-                review.abandon(core, ctx.project);
-            }
-            return Some(failed(core, ctx, unit, "the reviewer gave no readable verdict"));
+            return Some(self.give_up(core, ctx, unit, "the reviewer gave no readable verdict"));
         };
         if is_second {
             review.second = Some((accepted, reasons));
@@ -166,6 +162,42 @@ impl Reviews {
             review.answer = Some((reviewer.to_owned(), accepted, reasons));
         }
         None
+    }
+
+    /// A reviewer whose session start was rejected: the review fails and names the rejection (R-008).
+    pub fn refused(
+        &mut self,
+        core: &mut Core,
+        ctx: &ReviewCtx,
+        unit: &str,
+        reviewer: &str,
+        why: &RejectReason,
+    ) -> Option<Signal> {
+        self.open_to(core, ctx, unit, reviewer)?;
+        let why = match why {
+            RejectReason::VersionMismatch { pinned, seen, .. } => {
+                format!("version mismatch, pinned {pinned}, seen {seen}")
+            }
+            RejectReason::MissingCapabilities(missing) => format!("missing capabilities: {}", missing.join(", ")),
+        };
+        let reason = format!("the reviewer session was rejected: {why}");
+        Some(self.give_up(core, ctx, unit, &reason))
+    }
+
+    /// The pending review this reviewer may still answer, and whether it is the second reviewer.
+    fn open_to(&mut self, core: &Core, ctx: &ReviewCtx, unit: &str, reviewer: &str) -> Option<(&mut Pending, bool)> {
+        let review = self.pending.get_mut(unit)?;
+        let second = second_reviewer(core.events_after(0), ctx.project, unit, &review.commit);
+        let is_second = second.as_deref() == Some(reviewer);
+        (review.answer.is_none() || is_second).then_some((review, is_second))
+    }
+
+    /// Drops the review of a unit and records why it failed.
+    fn give_up(&mut self, core: &mut Core, ctx: &ReviewCtx, unit: &str, reason: &str) -> Signal {
+        if let Some(review) = self.pending.remove(unit) {
+            review.abandon(core, ctx.project);
+        }
+        failed(core, ctx, unit, reason)
     }
 
     #[cfg(test)]
@@ -292,6 +324,7 @@ impl Pending {
                     if let Some(data) = self.input.as_ref().and_then(|input| input.data(&run.gate)) {
                         let mut event = program_event(ctx, "unit_gate_ran", unit, data);
                         event.commit = Some(self.commit.clone());
+                        event.device = Some(DEVICE.to_owned());
                         record(core, event);
                     }
                     if run.gate.outcome() == RunOutcome::NoResult && self.retried(core, ctx, unit) {
@@ -653,6 +686,20 @@ mod tests {
         let last = last.map(|e| (e.kind.as_str(), e.who.role, e.unit.as_deref()));
         assert_eq!(last, Some(("review_failed", Role::Program, Some("U-1"))));
         assert_eq!(reviews.answer(&mut temp.1, &ctx(), "U-1", "2", None), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_rejected_reviewer_with_missing_capabilities_names_them() -> R {
+        let (mut temp, mut reviews) = (Temp::new("refused")?, handed_in());
+        let why = RejectReason::MissingCapabilities(vec!["a".into(), "b".into()]);
+        let signal = reviews.refused(&mut temp.1, &ctx(), "U-1", "2", &why);
+        assert_eq!(signal, Some(Signal::NoHandIn { unit: "U-1".into() }));
+        let last = temp.1.events_after(0).last().map(Recorded::event);
+        let reason = last.and_then(|e| e.data.as_ref()).map(|data| data["reason"].clone());
+        let want = "the reviewer session was rejected: missing capabilities: a, b";
+        assert_eq!(reason, Some(json!(want)));
+        assert_eq!(reviews.refused(&mut temp.1, &ctx(), "U-1", "2", &why), None);
         Ok(())
     }
 
@@ -1093,6 +1140,10 @@ mod tests {
             assert!(matches!(signals.as_slice(), [Signal::Gated { gate, .. }] if *gate == green()));
         }
         assert_eq!(spawned, 2);
+        let events = temp.1.events_after(0).iter().map(Recorded::event);
+        let ran = events.filter(|e| e.kind == "unit_gate_ran");
+        let devices: Vec<_> = ran.map(|e| e.device.as_deref()).collect();
+        assert_eq!(devices, [Some("local"); 2]);
         Ok(())
     }
 

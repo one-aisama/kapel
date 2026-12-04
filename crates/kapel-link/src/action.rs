@@ -155,6 +155,12 @@ pub enum Action {
         unit: String,
         reason: String,
     },
+    /// The owner's remark about the product, about the version `version` when one is named (R-033).
+    Remark {
+        project: String,
+        version: Option<String>,
+        text: String,
+    },
 }
 
 #[cfg(test)]
@@ -273,6 +279,11 @@ mod tests {
                 project: s(),
                 unit: s(),
                 reason: s(),
+            },
+            Action::Remark {
+                project: s(),
+                version: Some(s()),
+                text: s(),
             },
         ];
         actions.extend(replies.map(|reply| Action::Answer {
