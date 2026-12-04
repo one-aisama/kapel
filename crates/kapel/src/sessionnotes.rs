@@ -39,13 +39,16 @@ fn deliver_answers(core: &mut Core, host: &Host, project: &str) {
     }
 }
 
-/// Raises the inbox item for a request held open for the owner (R-006).
-fn appeal(core: &mut Core, tag: &Tag, project: &str, note: &Note) {
+/// Raises the inbox item for a request held open for the owner; a question's item shows it (R-006, R-124).
+fn appeal(core: &mut Core, host: &Host, tag: &Tag, project: &str, note: &Note) {
     let number = &tag.record.number;
     let security = note.data["class"] == "security";
     let text = if security {
         let tool = note.data["tool"].as_str().unwrap_or_default();
         format!("permission request of class \"security\": {tool}")
+    } else if let Some(ask) = host.asks(number).first() {
+        let line = ask.question.lines().next().unwrap_or_default();
+        format!("center's question: {line}").chars().take(200).collect()
     } else {
         "center's question".into()
     };
@@ -131,9 +134,9 @@ pub(crate) fn withdraw_requests(core: &mut Core, host: &Host, project: &str) {
 }
 
 /// Records one note; a failed write is only printed, the fault stays set in the core.
-pub(crate) fn journal(core: &mut Core, tag: &Tag, project: &str, note: Note) {
+pub(crate) fn journal(core: &mut Core, host: &Host, tag: &Tag, project: &str, note: Note) {
     if note.kind == "owner_request" {
-        appeal(core, tag, project, &note);
+        appeal(core, host, tag, project, &note);
     }
     let mut new = created_event(&tag.record, project);
     new.kind = note.kind;
@@ -227,7 +230,13 @@ mod tests {
     #[test]
     fn a_held_request_waits_for_the_owner_until_answered_or_ended() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("sessionnotes", "owner")?;
-        for (tool, kind) in [("Bash", "security_permission"), ("AskUserQuestion", "center_question")] {
+        // The escape is a line break inside the question.
+        let asked = r#"{"questions":[{"question":"Which colour?\u000aMore"}]}"#;
+        for (case, tool, input, kind) in [
+            (0, "Bash", "{}", "security_permission"),
+            (1, "AskUserQuestion", "{}", "center_question"),
+            (2, "AskUserQuestion", asked, "center_question"),
+        ] {
             let host = Arc::new(Host::new()?);
             let mut feed = LocalFeed::new(FeedParts {
                 repo: dir.to_path_buf(),
@@ -238,10 +247,14 @@ mod tests {
                 limiter: toml::from_str("")?,
                 assumed: None,
             });
-            let mut core = Core::open(&dir.join(format!("{kind}.jsonl")))?;
+            let mut core = Core::open(&dir.join(format!("{case}.jsonl")))?;
             feed.signals(&mut core);
             let mut launching = crate::sessiontask::tests::launching("sh")?;
-            launching.args = vec!["-c".into(), ASKING.replace("Unknown", tool)];
+            let script = ASKING.replace("Unknown", tool);
+            launching.args = vec![
+                "-c".into(),
+                script.replace(r#""input":{}"#, &format!(r#""input":{input}"#)),
+            ];
             // A center with no desk: the end of its turn starts no second turn.
             launching.tag.record.role = Role::Center;
             let security = PermRule {
@@ -273,7 +286,8 @@ mod tests {
                 assert!(waiting[0].title.starts_with("permission request of class \"security\""));
                 host.answer("7", OwnerReply::Allow)?;
             } else {
-                assert_eq!(waiting[0].title, "center's question");
+                let title = ["center's question", "center's question: Which colour?"][case - 1];
+                assert_eq!(waiting[0].title, title);
                 host.close("7");
             }
             assert!(until(&mut core, 0).is_empty());
