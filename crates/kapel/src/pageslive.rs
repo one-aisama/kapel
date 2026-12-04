@@ -49,6 +49,12 @@ struct Further {
     creation: Option<Arc<CreationParts>>,
 }
 
+/// What the hook of a newly served project gives: its host, its name and folder, and its creation parts.
+pub type Newly = (Arc<Host>, (String, PathBuf), Arc<CreationParts>);
+
+/// Has a new project of this device served, or gives the reason it cannot be (R-060).
+pub type Newcomer = Box<dyn FnMut(&mut Core, &NewProject) -> Result<Newly, String> + Send>;
+
 /// The live facts the session hosts hold; all else keeps the defaults of [`Live`].
 pub struct HostLive {
     host: Arc<Host>,
@@ -56,6 +62,8 @@ pub struct HostLive {
     served: Option<(String, PathBuf)>,
     /// The further served projects, each with its own host (R-060).
     further: Vec<Further>,
+    /// Serves a new project of this device before its creation session; without it the first parts start one.
+    newcomer: Option<Newcomer>,
     /// The ssh devices of the local config.
     ssh_devices: Vec<SshDevice>,
     /// Where the feed of the run reads what to stop; without it the processes are closed at once.
@@ -74,6 +82,7 @@ impl HostLive {
             host,
             served: None,
             further: Vec::new(),
+            newcomer: None,
             ssh_devices: Vec::new(),
             stops: None,
             creation: None,
@@ -97,6 +106,12 @@ impl HostLive {
     /// Has a new project get its creation session (R-142).
     pub fn with_creation(mut self, parts: Arc<CreationParts>) -> HostLive {
         self.creation = Some(parts);
+        self
+    }
+
+    /// Has a new project of this device served by `hook` before its creation session starts (R-142).
+    pub fn with_newcomer(mut self, hook: Newcomer) -> HostLive {
+        self.newcomer = Some(hook);
         self
     }
 
@@ -206,6 +221,11 @@ impl HostLive {
             served.is_some_and(|(name, _)| name == project)
         });
         own.map_or(self.creation.as_ref(), |further| further.creation.as_ref())
+    }
+
+    /// Whether the hook is to serve the project of `new` before its creation session starts.
+    fn awaits_newcomer(&self, new: &NewProject) -> bool {
+        self.newcomer.is_some() && new.device == "local" && self.folder(&new.name).is_none()
     }
 
     fn served_name(&self) -> Option<&str> {
@@ -337,6 +357,18 @@ impl Live for HostLive {
     }
 
     fn start_creation_session(&mut self, core: &mut Core, new: &NewProject) -> Result<(), Refusal> {
+        if self.awaits_newcomer(new)
+            && let Some(hook) = &mut self.newcomer
+        {
+            let (host, served, parts) = hook(core, new).map_err(Refusal::Refused)?;
+            // It stays served if the launch fails: the hook has already taken it on.
+            self.further.push(Further {
+                host,
+                served: Some(served),
+                creation: Some(parts.clone()),
+            });
+            return launch_creation(&parts, core, new).map(drop).map_err(Refusal::Refused);
+        }
         if let Some(job) = self.creation_job(core.events_after(0), new) {
             return job()(core);
         }
@@ -349,6 +381,10 @@ impl Live for HostLive {
 
     /// Only an ssh device has a job: all that waits for the device is done in it, the end only launches and records.
     fn creation_job(&mut self, events: &[Recorded], new: &NewProject) -> Option<Job<CreationEnd>> {
+        // The hook needs the core, even if the local config has an ssh device of the id local.
+        if self.awaits_newcomer(new) {
+            return None;
+        }
         let parts = self.creation.clone()?;
         let Far { device, os } = self.far(events, &new.device)?;
         let (events, new) = (events.to_vec(), new.clone());
@@ -624,6 +660,64 @@ mod tests {
         };
         let started = HostLive::new(Arc::new(Host::new()?)).start_creation_session(&mut core, &new);
         assert_eq!(started, Err(Refusal::Unavailable("no live session host".into())));
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_project_of_this_device_is_served_before_its_creation_session() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, folder) = sample("pagesnewcomer")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let who = serde_json::from_value(serde_json::json!({"role": "owner"}))?;
+        let registered = register_event(core.events_after(0), "demo", ProjectKind::New, who)?;
+        core.record(registered.ok_or("already registered")?.1)?;
+        let created =
+            serde_json::json!({"seq": 0, "kind": "project_created", "project": "demo", "who": {"role": "owner"}});
+        core.record(serde_json::from_value(created)?)?;
+        let claude = dir.0.join("claude");
+        // A child writes the script: no handle of this process can keep it busy when it is run.
+        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
+        let mut sh = std::process::Command::new("sh");
+        sh.args(["-c", write, "sh", "#!/bin/sh\nread -r line; read -r line\n"]);
+        assert!(sh.arg(&claude).status()?.success());
+        let fresh = Arc::new(Host::new()?);
+        let parts = Arc::new(CreationParts {
+            host: fresh.clone(),
+            claude: claude.to_string_lossy().into_owned(),
+            model: "model-c".into(),
+            effort: Effort::Low,
+            pin: None,
+        });
+        let new = NewProject {
+            name: "demo".into(),
+            connection: "conn-a".into(),
+            device: "local".into(),
+            folder: folder.display().to_string(),
+            extra_connections: Vec::new(),
+            extra_devices: Vec::new(),
+            system: "web".into(),
+        };
+        let first = Arc::new(Host::new()?);
+        let refusing: Newcomer = Box::new(|_, _| Err("no driver".into()));
+        let mut live = HostLive::new(first.clone()).with_newcomer(refusing);
+        let refused = live.start_creation_session(&mut core, &new);
+        assert_eq!(refused, Err(Refusal::Refused("no driver".into())));
+        assert_eq!(live.plan("demo"), None);
+
+        let served = ("demo".to_string(), folder);
+        let given: Newly = (fresh.clone(), served, parts);
+        let mut live = HostLive::new(first.clone()).with_newcomer(Box::new(move |_, _| Ok(given.clone())));
+        assert!(live.creation_job(core.events_after(0), &new).is_none());
+        assert_eq!(live.start_creation_session(&mut core, &new), Ok(()));
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        let session = events.find(|e| e.kind == "session_created");
+        let number = session.and_then(|e| e.who.session.clone()).ok_or("not journaled")?;
+        assert!(!polled(&fresh, 1).is_empty());
+        assert!(first.talk(&number).is_none());
+        assert!(live.conversation(&number).is_some());
+        assert_eq!(live.plan("demo").map(|plan| plan.units.len()), Some(1));
+        // Once served, the hook is not asked again: this live has no parts of a first driver.
+        let again = live.start_creation_session(&mut core, &new);
+        assert_eq!(again, Err(Refusal::Unavailable("no live session host".into())));
         Ok(())
     }
 
