@@ -449,7 +449,7 @@ impl Feed for LocalFeed {
                 Seen::Note(note) => {
                     let unheard = note.kind == "executor_question" && self.parts.project.roles.center.is_none();
                     let request = note.data["request"].as_str().unwrap_or_default().to_string();
-                    crate::sessionnotes::journal(core, &tag, &self.parts.project.name, note);
+                    crate::sessionnotes::journal(core, &self.parts.host, &tag, &self.parts.project.name, note);
                     if unheard {
                         let why = "there is no center; decide within your unit or end the turn";
                         let number = &tag.record.number;
