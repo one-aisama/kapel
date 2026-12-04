@@ -152,11 +152,37 @@ fn messages_text_tools_subagent() {
         role: "assistant".into(),
         text: vec!["DONE".into()],
         tool_uses: vec![("Bash".into(), "toolu_01".into())],
+        tool_lines: vec![String::new()],
         parent_tool_use_id: None,
     };
     assert_eq!(turn(6), want);
     assert!(matches!(turn(7), Turn::Message { parent_tool_use_id: Some(p), .. } if p == "toolu_01"));
     assert!(matches!(turn(8), Turn::Message { role, text, .. } if role == "user" && text.is_empty()));
+}
+
+fn lines_of(content: Value) -> Vec<String> {
+    let line = json!({"type": "assistant", "message": {"content": content}});
+    match parse_line(&line.to_string()) {
+        Ok(Incoming::Turn(Turn::Message { tool_lines, .. })) => tool_lines,
+        // Matches no expected value below, so a line that is not a message fails its test.
+        _ => vec!["not a message".into()],
+    }
+}
+
+#[test]
+fn tool_calls_give_short_lines() {
+    let content = json!([
+        {"type": "tool_use", "name": "Bash", "id": "t1", "input": {"description": "d", "command": "ls -l\necho x"}},
+        {"type": "tool_use", "name": "Read", "id": "t2", "input": {"command": "  ", "file_path": "src/a.rs"}},
+        {"type": "tool_use", "name": "Other", "id": "t3", "input": {"limit": 5}}
+    ]);
+    assert_eq!(lines_of(content), ["ls -l", "src/a.rs", ""]);
+}
+
+#[test]
+fn long_tool_line_is_cut_on_a_char_boundary() {
+    let content = json!([{"type": "tool_use", "name": "Task", "id": "t1", "input": {"prompt": "é".repeat(121)}}]);
+    assert_eq!(lines_of(content), ["é".repeat(120)]);
 }
 
 #[test]
