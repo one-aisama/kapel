@@ -129,6 +129,17 @@ fn the_owner_follows_a_conversation_and_writes_into_it_through_the_socket() -> R
     let mut link = CoreLink::new(socket, Duration::from_secs(5));
     // The socket appears only once the serving thread has bound it.
     wait_for("the socket", || link.page(&Query::Notifications).is_ok())?;
+    // Asked before any session exists: the journal holds no folder and no model.
+    let project = "sample".to_string();
+    let query = Query::NewSessionDefaults { project };
+    let Ok(Page::NewSessionDefaults(defaults)) = link.page(&query) else {
+        return Err("no new session defaults".into());
+    };
+    assert_eq!((defaults.device.as_str(), defaults.role.as_str()), ("local", "center"));
+    assert!(
+        !defaults.folder.is_empty() && !defaults.model.is_empty(),
+        "{defaults:?}"
+    );
     link.act(&Action::NewSession {
         project: "sample".into(),
         device: "local".into(),
@@ -189,6 +200,18 @@ fn the_owner_follows_a_conversation_and_writes_into_it_through_the_socket() -> R
         matches!(&refused, Err(LinkError::Refused { reason }) if reason.contains("is finished")),
         "{refused:?}"
     );
+
+    link.act(&Action::NewSession {
+        project: "sample".into(),
+        device: defaults.device,
+        folder: defaults.folder,
+        role: defaults.role,
+        model: defaults.model,
+        effort: defaults.effort,
+        permissions: defaults.permissions,
+        message: "look again".into(),
+    })
+    .map_err(|e| format!("{e:?}"))?;
 
     stop.store(true, SeqCst);
     served.join().map_err(|_| "server thread panicked")??;
