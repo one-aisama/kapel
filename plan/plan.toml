@@ -18884,7 +18884,7 @@ what = """R-046. Add Action::ChangeView { project, text } to the link (with the 
 id = "U-1665"
 item = "P-050"
 title = "The center desk has the center retell a changed view"
-deps = ["U-1664"]
+deps = ["U-2107"]
 files = ["crates/kapel/src/viewdesk.rs", "crates/kapel/src/centerlaunch.rs", "crates/kapel/src/centerdesk.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -23619,3 +23619,35 @@ files = ["crates/kapel/src/devcheck.rs"]
 size = 20
 check = "cargo test -p kapel --lib devcheck"
 what = """R-055, R-062, flaky test devcheck::tests::a_hanging_claude_is_refused_and_named (crates/kapel/src/devcheck.rs): red in the gate of a unit that changed only an unrelated test file. Suspected cause, to confirm with a temporary delay (reverted): the stand-in claude sleeps 30 s, the check limit is 3 s and the assert wants the whole check to end within 20 s, which includes starting several processes on a loaded machine. Fix in the test module only, keeping the meaning of the check (the limit, not the end of the hanging program, ends the check): the stand-in hangs far longer (600 s) and the upper bound is generous (120 s), far below the hang. If the 3 s limit itself can expire on a harmless step on a loaded machine and change the verdict, raise it too and keep the lower bound equal to it. Make sure the hanging stand-in process does not outlive the test. Look for the same pattern in the other tests of the module. Keep every assert; never mark a test ignored, no retry that accepts a failure. PROOF: after the fix run the tests of the module at least 20 times in a row, all green, through the run limiter, one run at a time, in the foreground."""
+
+# ---------- cut of U-1664 by the center: over the size limit (195 added lines). U-1664 dropped; its draft is on unit/U-1664.
+
+[[unit]]
+id = "U-2105"
+item = "P-050"
+title = "Owner action ChangeView records the request"
+deps = ["U-1663"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/viewaction.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel-pages -p kapel-link"
+what = """R-046. Add Action::ChangeView { project, text } to the link (with the round-trip case) and a new pages module viewaction.rs with a function change(core, project, text): refuse an unregistered project and what kapel_wire::viewchange::record_request refuses; call it from backend.rs act. One short test through Backend::act: an unknown project and a blank text record nothing, a good request records view_change_requested with the text. Do not touch answer.rs."""
+
+[[unit]]
+id = "U-2106"
+item = "P-050"
+title = "The answer on a retelling is the owner's yes or no on the view"
+deps = ["U-2105"]
+files = ["crates/kapel-pages/src/viewaction.rs", "crates/kapel-pages/src/answer.rs"]
+size = 80
+check = "cargo test -p kapel-pages"
+what = """R-046. In viewaction.rs add asked_view(events, item): the view id of an inbox item whose id ends in -confirm, whose kind is view_question and whose subject is the target of the recorded view (kapel_wire::viewchange::view_record). In answer.rs such an item takes Reply::Choice 0 or Reply::Yes as the verdict yes and Choice 1 or Reply::No as no (the same path as a template step: clear the options, verdict_reply), so the word of kind view carries the verdict and, for no, the reason. One short test: after record_retelling, Choice 1 gives a view word with verdict no and a reason, Choice 0 on a second view gives verdict yes. Applying the view is the next unit."""
+
+[[unit]]
+id = "U-2107"
+item = "P-050"
+title = "A yes on a retelling applies the view and closes only the parked units' sessions"
+deps = ["U-2106"]
+files = ["crates/kapel-pages/src/viewaction.rs", "crates/kapel-pages/src/answer.rs"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-046. After a yes on a retelling (asked_view) answer.rs takes the plan of the project from live.plan before anything is recorded (without a plan: Refusal::Unavailable, the item keeps waiting). After the word is recorded, viewaction.rs applies the view with kapel_wire::viewimpact::apply_view on centerplan::with_cuts of that plan and closes the open sessions of the returned units (withdrawunit::close_open_sessions); a failure after the record says that the answer is recorded. One test with a recording Live and two running units under different requirements: yes parks only the affected one and closes only its session; a no leaves both running; a yes without a plan records nothing."""
