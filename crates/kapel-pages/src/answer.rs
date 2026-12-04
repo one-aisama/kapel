@@ -1,7 +1,7 @@
 //! The owner's answer to a session permission notification (R-124, R-139).
 
 use crate::live::Live;
-use crate::viewaction::asked_view;
+use crate::viewaction::{asked_view, confirmed};
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_journal::Recorded;
@@ -21,7 +21,7 @@ fn refused(text: impl Into<String>) -> Refusal {
 /// Answers the notification `session/<n>` as the owner.
 pub fn answer(
     core: &mut Core,
-    live: &mut dyn Live,
+    live: &mut impl Live,
     notification: &str,
     reply: &Reply,
     now_ms: u64,
@@ -123,7 +123,7 @@ fn answer_session(
     })
 }
 
-fn answer_inbox(core: &mut Core, live: &mut dyn Live, id: &str, reply: &Reply, now_ms: u64) -> Result<Done, Refusal> {
+fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, now_ms: u64) -> Result<Done, Refusal> {
     let events = core.events_after(0);
     if !kapel_wire::inbox::waiting_from_events(events)
         .iter()
@@ -173,7 +173,8 @@ fn answer_inbox(core: &mut Core, live: &mut dyn Live, id: &str, reply: &Reply, n
         };
     }
     // The owner's word on a template step or a retold view, like a plan item change, is a yes or a no, not an option.
-    let confirms = id.starts_with("step/") || asked_view(events, &item).is_some();
+    let view = asked_view(events, &item).map(str::to_string);
+    let confirms = id.starts_with("step/") || view.is_some();
     if confirms {
         item.options.clear();
     }
@@ -189,6 +190,15 @@ fn answer_inbox(core: &mut Core, live: &mut dyn Live, id: &str, reply: &Reply, n
         Reply::Choice { index, text } => (usize::try_from(*index).ok(), text.clone(), None, None),
         _ => return Err(refused("this reply does not fit an inbox item")),
     };
+    // A yes on a retelling needs the plan: without it nothing is recorded and the item keeps waiting.
+    let redirect = match view.filter(|_| verdict == Some(Verdict::Yes)) {
+        Some(view) => {
+            let plan = live.plan(&item.project);
+            let plan = plan.ok_or_else(|| Refusal::Unavailable("no plan for this project".to_string()))?;
+            Some((view, plan))
+        }
+        None => None,
+    };
     let mut inbox = Inbox::default();
     inbox.add(item).map_err(|e| refused(format!("{e:?}")))?;
     let origin = panel();
@@ -202,14 +212,20 @@ fn answer_inbox(core: &mut Core, live: &mut dyn Live, id: &str, reply: &Reply, n
     .map_err(|e| Refusal::Unavailable(e.to_string()))?;
     if kind == InboxKind::VersionRelease {
         live.version_answered(core, &text("project"), &text("subject"))
-            .map_err(|r| {
-                let (Refusal::Refused(why) | Refusal::Unavailable(why)) = r;
-                refused(format!("the answer is recorded; {why}"))
-            })?;
+            .map_err(after_record)?;
+    }
+    if let Some((view, plan)) = redirect {
+        confirmed(core, live, &plan, &text("project"), &view).map_err(after_record)?;
     }
     Ok(Done {
         seq: core.events_after(0).last().map(|r| r.event().seq),
     })
+}
+
+/// A failure that came after the owner's word was recorded.
+fn after_record(refusal: Refusal) -> Refusal {
+    let (Refusal::Refused(why) | Refusal::Unavailable(why)) = refusal;
+    refused(format!("the answer is recorded; {why}"))
 }
 
 /// A reply to a plan item change or a template step as a verdict: the first choice is yes, the second is no.
@@ -243,6 +259,10 @@ mod tests {
     }
 
     impl Live for Host {
+        fn plan(&mut self, _project: &str) -> Option<kapel_plan::PlanFile> {
+            kapel_plan::parse_plan("wave=1\n").ok()
+        }
+
         fn answer(&mut self, session: &str, reply: &OwnerReply) -> Result<(), Refusal> {
             if self.fail {
                 return Err(refused("gone"));
