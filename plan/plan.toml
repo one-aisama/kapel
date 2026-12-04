@@ -25641,7 +25641,7 @@ what = """R-039, R-140. Defect: a project given by serve --project lists no conn
 id = "U-2294"
 item = "P-072"
 title = "serve: the running core records the template steps of a creation session"
-deps = ["U-2292", "U-2293"]
+deps = ["U-2356", "U-2293"]
 files = ["crates/kapel/src/feed.rs", "crates/kapel/src/serve.rs"]
 size = 80
 check = "cargo test -p kapel"
@@ -26280,3 +26280,25 @@ files = ["crates/kapel/src/harness.rs", "crates/kapel/src/fleetharness.rs", "cra
 size = 90
 check = "cargo test -p kapel"
 what = """Requirement R-057. harness.rs recognises a batch reviewer by the prefix of its prompt, and fleetharness.rs and remoteharness.rs can still start it in a clone of the first unit's branch only, which does not hold the other units' commits. Give the harness a firm signal that the start is a batch (not the prompt text, unless nothing smaller exists) and make the fleet and remote harnesses start a batch reviewer in the project repository like the local one, without making a review clone. If this does not fit the size limit, stop and propose the cut. Test: through a wrapping harness a batch reviewer starts in the project repository."""
+
+# ---------- cut of U-2292 by the center: SC-111: 211 added lines, over the size limit. U-2292 dropped; its draft is on unit/U-2292.
+
+[[unit]]
+id = "U-2355"
+item = "P-072"
+title = "kapel: the messages and the state of one creation session's template steps"
+deps = ["U-2291"]
+files = ["crates/kapel/src/stepmail.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-109, R-124. First part of the step keeper. New module crates/kapel/src/stepmail.rs, no threads: pub(crate) struct Creation with the per-session state of the draft (due, words, noted, waiting, refused, told, outbox) and methods that take the outcome of a stepattempt::Attempt other than Done and fill the outbox exactly once per case: not_written(project, events, step) pushes stepnotes::step_note once per step; waits(step) pushes the line that the step waits for the owner in Notifications once per step (raising the inbox item stays with the caller); refused(step, tip, words, text, project, events) remembers (step, tip, words) and pushes text plus step note, never the same text twice; fn deliver(number, host) sends the joined outbox with host.send only while host.talk(number) shows the session open and not busy, else keeps it. Also pub(crate) fn owner_words(project, events) -> usize. Add the module line to lib.rs and rebuild docs/code-map.md. Tests on the outbox: each message is kept once on repeated outcomes; an unknown or busy session keeps its outbox. Draft: the dropped unit's code is on branch unit/U-2292 (git show unit/U-2292:crates/kapel/src/stepkeeper.rs); take only this part."""
+
+[[unit]]
+id = "U-2356"
+item = "P-072"
+title = "kapel: the step keeper checks the creation session's step on its own thread"
+deps = ["U-2355"]
+files = ["crates/kapel/src/stepkeeper.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-109, R-124, R-010. Second part of the step keeper. New module crates/kapel/src/stepkeeper.rs on top of stepmail.rs: pub struct StepKeeper::new(folder, claude, limiter) with a review limit of 600 s; turn_ended(session_number) marks the session due; advance(core, project, host) never blocks: it takes a returned attempt, starts a due one on its own thread (due after a turn end, or when the owner words of the project grew), at most one at a time, then delivers the outboxes. The thread commits the folder, reads the main tip and skips the attempt when step, tip and words equal the last refused one. Done: record only while the step is still next, then start the following step at once, or queue the line that all template steps are done and building starts. WaitsWord also calls wire_projectcli::raise_item. Add the module line to lib.rs and rebuild docs/code-map.md. One test as in the draft: an unwritten step records nothing, a written description and the following written steps are recorded up to the one that waits for the word, with one inbox item. Draft: the dropped unit's code is on branch unit/U-2292 (git show unit/U-2292:crates/kapel/src/stepkeeper.rs); take only this part."""
