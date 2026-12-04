@@ -5,27 +5,28 @@ use crate::data::processes::{Job, JobState};
 use crate::data::sessions::{SessionInfo, SessionState};
 use crate::draw::rows::{Align, Cell, Row, Table, blank, c, cols, cs, head, info, item, text};
 use crate::draw::view::View;
+use crate::pages::processes::{state_text, state_width};
 use crate::pages::{Page, PageImpl, Win};
 use crate::text::t;
 use crate::theme;
 
 /// The number before the job, then the machine and the time before the state.
-fn table() -> Table {
+fn table(state: u16) -> Table {
     let mids = [(16, Align::Left), (6, Align::Right)];
-    Table::new(&[3], &mids, 10)
+    Table::new(&[3], &mids, state)
 }
 
-fn state_cell(state: JobState) -> Cell {
-    let style = match state {
+fn state_cell(job: &Job) -> Cell {
+    let style = match job.state {
         JobState::Active | JobState::Failed => theme::bright(),
         JobState::Queued => theme::text(),
         JobState::Done => theme::dim(),
     };
-    cs(state.label(), style)
+    cs(state_text(job), style)
 }
 
 fn cells(job: &Job) -> Vec<Cell> {
-    let state = state_cell(job.state);
+    let state = state_cell(job);
     vec![c(&job.id), c(&job.what), c(&job.device), c(&job.time), state]
 }
 
@@ -38,7 +39,7 @@ fn live<'a>(jobs: &'a [Job], project: &str) -> Vec<&'a Job> {
 }
 
 /// The heading and the column names of one of the two lists.
-fn heading(title: &str) -> [Row; 2] {
+fn heading(title: &str, table: &Table) -> [Row; 2] {
     let keys = [
         "card.col_number",
         "card.col_job",
@@ -47,22 +48,23 @@ fn heading(title: &str) -> [Row; 2] {
         "card.col_state",
     ];
     let names = keys.map(t);
-    [head(t(title)), cols(&table(), &names.each_ref().map(String::as_str))]
+    [head(t(title)), cols(table, &names.each_ref().map(String::as_str))]
 }
 
 /// The live jobs, then the journal of done and failed ones.
 fn job_rows(jobs: &[Job], project: &str) -> Vec<Row> {
-    let mut rows = Vec::from(heading("card.head_queue"));
+    let table = table(state_width(jobs.iter().filter(|j| j.project == project)));
+    let mut rows = Vec::from(heading("card.head_queue", &table));
     let running = live(jobs, project);
     if running.is_empty() {
         rows.push(text(t("card.no_jobs")));
     }
-    rows.extend(running.into_iter().map(|j| item(cells(j)).t(&table())));
+    rows.extend(running.into_iter().map(|j| item(cells(j)).t(&table)));
     rows.push(blank());
-    rows.extend(heading("card.head_job_journal"));
+    rows.extend(heading("card.head_job_journal", &table));
     let before = rows.len();
     let finished = jobs.iter().filter(|j| j.project == project && !j.state.live());
-    rows.extend(finished.map(|j| info(cells(j)).t(&table())));
+    rows.extend(finished.map(|j| info(cells(j)).t(&table)));
     if rows.len() == before {
         rows.push(text(t("card.no_job_journal")));
     }
@@ -106,6 +108,7 @@ mod tests {
     use crate::data::sessions::Place;
     use crate::data::sessions::tests::session;
     use crate::draw::rows::Kind;
+    use crate::pages::processes::tests::drawn;
     use crate::shot::{press, sample_app};
     use ratatui::crossterm::event::KeyCode;
 
@@ -124,6 +127,16 @@ mod tests {
         let empty = job_rows(&jobs, "kapel");
         assert_eq!(empty[2].cells[0].text, t("card.no_jobs"));
         assert_eq!(empty[6].cells[0].text, t("card.no_job_journal"));
+    }
+
+    #[test]
+    fn a_waiting_job_of_the_tab_shows_why_it_waits() {
+        let mut jobs = sample_app().source.jobs();
+        jobs.retain(|j| j.id == "207");
+        jobs[0].waits = Some("limiter busy".to_owned());
+        let lines = drawn(&job_rows(&jobs, "shop-bot"));
+        let shown = format!("—   {}: limiter busy", JobState::Queued.label());
+        assert!(lines[0].ends_with(&shown), "{lines:?}");
     }
 
     #[test]

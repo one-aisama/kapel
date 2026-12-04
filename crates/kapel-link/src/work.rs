@@ -82,6 +82,9 @@ pub struct Job {
     pub state: JobState,
     pub device: Option<String>,
     pub since_ms: u64,
+    /// Why a waiting run waits; absent when no reason is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits: Option<String>,
 }
 
 /// An entry of the journal of finished jobs.
@@ -167,6 +170,7 @@ mod tests {
                 state: JobState::Running,
                 device: None,
                 since_ms: 5,
+                waits: None,
             }],
             journal: vec![FinishedJob {
                 project: "p".to_string(),

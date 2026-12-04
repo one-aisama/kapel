@@ -1,6 +1,6 @@
 //! The end of a turn of a system session: the written system is saved, or the session is nudged once (R-011, R-136, R-010).
 
-use crate::host::Tag;
+use crate::host::{Host, Tag};
 use crate::systemprompt::FILE;
 use kapel_core::core::Core;
 use kapel_journal::KAPEL_WIDE;
@@ -50,6 +50,17 @@ pub fn settle(core: &mut Core, tag: &Tag, is_error: bool) -> Option<Settled> {
     })
 }
 
+/// Settles the end of a turn and does to the hosted session what is left: sends it the nudge or closes it.
+/// None, with nothing done, for a session that is not a system session.
+pub fn turn_ended(core: &mut Core, host: &Host, tag: &Tag, is_error: bool) -> Option<Settled> {
+    let settled = settle(core, tag, is_error)?;
+    match &settled {
+        Settled::Nudge(text) => host.send(&tag.record.number, text),
+        Settled::Closed => host.close(&tag.record.number),
+    }
+    Some(settled)
+}
+
 /// Whether the journal says the system session of this number was already nudged.
 fn nudged(core: &Core, number: &str) -> bool {
     core.events_after(0).iter().map(|r| r.event()).any(|e| {
@@ -71,11 +82,14 @@ fn record(core: &mut Core, kind: &str, data: Value) {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::host::Seen;
     use crate::sessiontask::tests::launching;
     use crate::systemprompt::system_prompt;
     use crate::testdir::TestDir;
+    use kapel_claude::Incoming;
     use kapel_wire::systemauthored::{request_event, session_number};
     use kapel_wire::systemword::systems_from_journal;
+    use std::time::{Duration, Instant};
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -138,6 +152,51 @@ mod tests {
         assert_eq!(settle(&mut core, &tag, true), Some(Settled::Closed));
         let expected = json!({"session": tag.record.number, "reason": "the turn ended in an error"});
         assert_eq!(last(&core)?, (FAILED, expected));
+        Ok(())
+    }
+
+    /// A stand-in claude that keeps each user message in the file `$0` and ends its turn.
+    const STAND_IN: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
+        printf '%s\n' "$line" >> "$0"
+        echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}'
+    ;; esac; done"#;
+
+    /// Waits until the host shows the end of a turn, or with `closed` the end of the session.
+    fn shown(host: &Host, closed: bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            let wanted = |seen: &Seen| match seen {
+                Seen::Line(Incoming::Result { .. }) => !closed,
+                Seen::Closed(None) => closed,
+                _ => false,
+            };
+            if host.drain().iter().any(|event| wanted(&event.seen)) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    #[test]
+    fn a_missing_file_is_sent_back_to_the_session_and_the_second_turn_end_closes_it() -> R {
+        let dir = TestDir::new("kapel-systemturn", "hosted")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let host = Host::new()?;
+        let mut l = launching("sh")?;
+        l.tag = requested(&mut core, &dir)?;
+        let seen = dir.join("seen").to_string_lossy().into_owned();
+        l.args = vec!["-c".into(), STAND_IN.into(), seen];
+        let tag = l.tag.clone();
+        host.launch(l)?;
+        assert!(shown(&host, false));
+        let first = turn_ended(&mut core, &host, &tag, false);
+        assert!(matches!(first, Some(Settled::Nudge(_))), "{first:?}");
+        assert!(shown(&host, false));
+        let seen = std::fs::read_to_string(dir.join("seen"))?;
+        assert!(seen.contains("Fix the file system.json"), "{seen}");
+        assert_eq!(turn_ended(&mut core, &host, &tag, false), Some(Settled::Closed));
+        assert!(shown(&host, true));
         Ok(())
     }
 }

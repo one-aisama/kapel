@@ -71,7 +71,7 @@ async fn a_hook_decision_on_a_post_tool_use_callback_is_mismatch_and_continue_an
         let Err(SessionError::RuleMismatch(req)) = item else {
             return Err(format!("got {item:?}").into());
         };
-        assert!(matches!(&req, Incoming::HookCallback { request_id, .. } if request_id == "q2"));
+        assert!(matches!(req.as_ref(), Incoming::HookCallback { request_id, .. } if request_id == "q2"));
         for late in decisions.clone() {
             assert!(matches!(s.answer(&req, late).await, Err(SessionError::Mismatch)));
         }

@@ -3,8 +3,8 @@
 use crate::live::{Job, Live};
 use crate::{
     answer, attemptpage, card, connect, connectionactions, create, deviceactions, envpage, jobs, journalpage,
-    lifecycle, limits, mergepage, metrics, notices, ownerword, projects, sessionactions, stepword, structure,
-    systemactions, systempage, tree, tuisettings, usageaction, versions, withdrawunit,
+    lifecycle, limits, mergepage, metrics, notices, ownerword, projects, remarkaction, runpage, sessionactions,
+    stepword, structure, systemactions, systempage, tree, tuisettings, usageaction, versions, withdrawunit,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{ActLater, Later, Pages, Refusal};
@@ -139,7 +139,8 @@ impl<L: Live> Backend<L> {
             | Query::ProjectMerge { project }
             | Query::ProjectEnvironment { project }
             | Query::ProjectVersions { project }
-            | Query::ProjectAttempt { project, .. } => Some(project.as_str()),
+            | Query::ProjectAttempt { project, .. }
+            | Query::ProjectRun { project, .. } => Some(project.as_str()),
             Query::Journal { project, .. } => project.as_deref(),
             _ => None,
         };
@@ -186,6 +187,9 @@ impl<L: Live> Backend<L> {
             (Query::ProjectMerge { .. }, Some(p)) => Page::ProjectMerge(mergepage::section(core, p)),
             (Query::ProjectAttempt { unit, .. }, Some(p)) => {
                 Page::ProjectAttempt(attemptpage::page(events, p, unit).map_err(Refusal::Refused)?)
+            }
+            (Query::ProjectRun { run, .. }, Some(p)) => {
+                Page::ProjectRun(runpage::page(events, p, run).map_err(Refusal::Refused)?)
             }
             (Query::ProjectEnvironment { .. }, Some(p)) => {
                 Page::ProjectEnvironment(envpage::section(events, p, &mut self.live).map_err(Refusal::Refused)?)
@@ -388,6 +392,13 @@ impl<L: Live> Pages for Backend<L> {
                 withdrawunit::close_open_sessions(live, core.events_after(0), project, unit);
                 Ok(done)
             }
+            Action::Remark { project, version, text } => {
+                let plan = live
+                    .plan(project)
+                    .or_else(|| from_journal(core.events_after(0), project));
+                let plan = plan.ok_or_else(|| Refusal::Unavailable("no plan for this project".to_string()))?;
+                remarkaction::remark(core, &plan, project, version.as_deref(), text)
+            }
         }
     }
 }
@@ -560,6 +571,17 @@ mod tests {
             let refused = ask(project, unit);
             assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
         }
+        let mut run = |run: &str| {
+            let (project, run) = ("p".into(), run.into());
+            backend.page_at(&core, &Query::ProjectRun { project, run }, 0)
+        };
+        let served = run("5");
+        assert!(
+            matches!(&served, Ok(Page::ProjectRun(r)) if r.state == "running"),
+            "{served:?}"
+        );
+        let refused = run("9");
+        assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
         Ok(())
     }
 

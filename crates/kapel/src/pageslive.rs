@@ -12,6 +12,7 @@ use crate::pagesfolders;
 use crate::pagesoutside::OutsideListing;
 use crate::pagessshfolders;
 use crate::projectfiles::load_project;
+use crate::systemsession::launch_system_session;
 use crate::wire_rules::load_rules;
 use crate::wire_versions::answer_version;
 use kapel_core::core::Core;
@@ -272,6 +273,22 @@ impl Live for HostLive {
                 started.map(drop).map_err(Refusal::Refused)
             })
         }))
+    }
+
+    /// The session works in a folder of its own among the unit folders of the served project (R-011).
+    fn start_system_session(
+        &mut self,
+        core: &mut Core,
+        system: Option<&str>,
+        instruction: &str,
+    ) -> Result<u64, Refusal> {
+        let (Some(parts), Some((_, folder))) = (&self.creation, &self.served) else {
+            return Err(Refusal::Unavailable(
+                "no live session host or served project".to_string(),
+            ));
+        };
+        let files = load_project(folder).map_err(Refusal::Refused)?;
+        launch_system_session(parts, core, &files.units, system, instruction).map_err(Refusal::Refused)
     }
 
     fn start_session(

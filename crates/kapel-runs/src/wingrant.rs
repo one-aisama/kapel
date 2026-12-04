@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 pub struct RunFolders<'a> {
     pub step: &'a Path,
     pub build: &'a Path,
-    /// Holds the runner copy and the folders `temp` and `profile`.
+    /// Holds the runner copy and the folders `temp`, `profile` and `result`.
     pub run_folder: &'a Path,
     pub cargo_home: &'a Path,
 }
@@ -36,6 +36,9 @@ pub fn entries(run: &RunFolders<'_>, user: &str, run_sid: &str) -> Vec<Entry> {
     for folder in [run.step, run.build, &temp, &profile] {
         all.extend([entry(folder, user, true), entry(folder, &sid, true)]);
     }
+    // The result file of a request lies here. The runner writes it as the gate user; the step runs under a
+    // write-restricted token that needs the run SID too, so without that entry it cannot write its own result.
+    all.push(entry(&run.run_folder.join("result"), user, true));
     all
 }
 
@@ -198,10 +201,11 @@ mod tests {
         };
         let temp = paths[2].join("temp");
         let written = vec![paths[0].clone(), paths[1].clone(), temp, paths[2].join("profile")];
-        assert_eq!(of("gate", true), written);
         assert_eq!(of(&format!("*{SID}"), true), written);
+        let result = paths[2].join("result");
+        assert_eq!(of("gate", true), [written, vec![result]].concat());
         assert_eq!(of("gate", false), vec![paths[2].clone(), paths[3].clone()]);
-        assert_eq!(all.len(), 10);
+        assert_eq!(all.len(), 11);
     }
 
     #[test]
@@ -238,7 +242,7 @@ mod tests {
         for folder in &paths {
             std::fs::create_dir_all(folder)?;
         }
-        for name in ["temp", "profile"] {
+        for name in ["temp", "profile", "result"] {
             std::fs::create_dir_all(paths[2].join(name))?;
         }
         let file = paths[0].join("file");

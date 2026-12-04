@@ -21,6 +21,7 @@ pub mod notices;
 pub mod ownerword;
 pub mod projects;
 pub mod remarkaction;
+pub mod runpage;
 pub mod sessionactions;
 pub mod stepword;
 pub mod structure;
