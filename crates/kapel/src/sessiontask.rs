@@ -106,8 +106,8 @@ pub(crate) async fn start(l: Launching) -> Result<Session, String> {
 }
 
 /// `rule`, with `answered` telling whether it answered the last request it was asked about.
-/// A denial of the rule is reported on `reports`. A rule that panics denies the request and
-/// reports its crash there instead.
+/// A denial of the rule is reported on `reports`. A rule that panics denies the request (a tool
+/// server message gets a JSON-RPC error) and reports its crash there instead.
 fn watched(mut rule: Rule, answered: Arc<AtomicBool>, reports: mpsc::Sender<Seen>) -> Rule {
     Box::new(move |request| {
         let ruled = catch_unwind(AssertUnwindSafe(|| rule(request)));
@@ -122,6 +122,10 @@ fn watched(mut rule: Rule, answered: Arc<AtomicBool>, reports: mpsc::Sender<Seen
             let reason = "the write guard crashed".to_string();
             Some(match request {
                 Incoming::HookCallback { .. } => Answer::HookDeny(reason),
+                Incoming::McpMessage { message, .. } => {
+                    let error = serde_json::json!({ "code": -32603, "message": reason });
+                    Answer::Mcp(serde_json::json!({ "jsonrpc": "2.0", "id": message["id"], "error": error }))
+                }
                 _ => Answer::Deny(reason),
             })
         });
@@ -423,9 +427,19 @@ pub(crate) mod tests {
         };
         assert!(matches!(rule(&hook), Some(Answer::HookDeny(_))));
         assert!(matches!(rule(&tool), Some(Answer::Deny(_))));
+        let served = Incoming::McpMessage {
+            request_id: "r".into(),
+            server_name: "kapel".into(),
+            message: serde_json::json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call"}),
+        };
+        let error = serde_json::json!({"code": -32603, "message": "the write guard crashed"});
+        let want = serde_json::json!({"jsonrpc": "2.0", "id": 7, "error": error});
+        assert_eq!(rule(&served), Some(Answer::Mcp(want)));
         let seen: Vec<Seen> = reported.try_iter().collect();
+        assert_eq!(seen.len(), 3);
         assert!(
-            matches!(seen.as_slice(), [Seen::GuardCrashed(a), Seen::GuardCrashed(b)] if a == "broken" && b == "broken")
+            seen.iter()
+                .all(|s| matches!(s, Seen::GuardCrashed(why) if why == "broken"))
         );
     }
 
