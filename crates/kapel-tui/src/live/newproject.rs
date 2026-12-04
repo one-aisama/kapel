@@ -54,7 +54,7 @@ impl NewProjectSource for Live {
     fn create_folder(&mut self, device: &str, parent: &str, name: &str) -> Result<String, Refusal> {
         let path = format!("{}/{name}", self.full(device, parent)?);
         let device = device.to_owned();
-        self.act(&Action::CreateFolder { device, path })?;
+        self.act_saying(&Action::CreateFolder { device, path })?;
         Ok(format!("{parent}/{name}"))
     }
 
@@ -75,7 +75,7 @@ impl NewProjectSource for Live {
             extra_devices: extra.collect::<Result<_, Refusal>>()?,
             system: project.system.clone(),
         };
-        self.act(&Action::CreateProject { project: linked })?;
+        self.act_saying(&Action::CreateProject { project: linked })?;
         Ok(String::new())
     }
 }
@@ -139,9 +139,14 @@ mod tests {
     #[test]
     fn a_failed_link_shows_no_folders_and_refuses() {
         let reason = "no".to_owned();
-        let (mut source, _) = live(home(), Err(LinkError::Refused { reason }));
-        assert_eq!(source.create_folder("d", "/h", "a"), Err(Refusal::Invalid));
-        assert_eq!(source.create_project(&NewProject::default()), Err(Refusal::Invalid));
+        let refused = LinkError::Refused { reason: reason.clone() };
+        let unavailable = LinkError::Unavailable { reason: reason.clone() };
+        for error in [refused, unavailable] {
+            let (mut source, _) = live(home(), Err(error));
+            let said = Refusal::Said(reason.clone());
+            assert_eq!(source.create_folder("d", "/h", "a"), Err(said.clone()));
+            assert_eq!(source.create_project(&NewProject::default()), Err(said));
+        }
         let error = LinkError::Transport {
             reason: "down".to_owned(),
         };
@@ -150,5 +155,10 @@ mod tests {
         assert_eq!(source.create_folder("d", "~", "a"), Err(Refusal::Unavailable));
         assert!(sent.borrow().is_empty());
         assert_eq!(source.create_folder("d", "/h", "a"), Err(Refusal::Unavailable));
+        let project = NewProject {
+            folder: "/h".to_owned(),
+            ..NewProject::default()
+        };
+        assert_eq!(source.create_project(&project), Err(Refusal::Unavailable));
     }
 }

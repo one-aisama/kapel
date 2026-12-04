@@ -10,7 +10,7 @@ use kapel_runs::outcome::DEVICE_LOST;
 use kapel_runs::run::RunId;
 use kapel_wire::active::{ActiveKind, active_now, record_active_ended};
 use kapel_wire::device::device_event;
-use kapel_wire::linestart::open_run;
+use kapel_wire::linestart::{failures, open_run};
 use kapel_wire::runevents::record_run_finished;
 use serde_json::{Value, json};
 
@@ -71,13 +71,7 @@ pub fn settle_lost(core: &mut Core, project: &str, retries: u64) -> Result<Vec<L
         if own("result_handed_in").any(|e| e.unit.as_deref() == Some(unit) && e.seq > since) {
             continue;
         }
-        let times = returned()
-            .filter(|e| {
-                number(e)
-                    .and_then(queued)
-                    .is_some_and(|q| q.unit.as_deref() == Some(unit))
-            })
-            .count();
+        let times = failures(&before, project, unit);
         let device = lost.device.clone().unwrap_or_default();
         let unit = unit.to_string();
         if times as u64 > retries {
@@ -125,11 +119,17 @@ mod tests {
     /// The journal of `running` where run 1 was returned as lost.
     fn setup(name: &str) -> Result<Core, Box<dyn std::error::Error>> {
         let mut core = running(name)?;
+        lose(&mut core)?;
+        Ok(core)
+    }
+
+    /// Returns run 1 as lost with device `a`.
+    fn lose(core: &mut Core) -> R {
         let mut returned = program_event("", kind::RUN_RETURNED, None);
         returned.device = Some("a".into());
         returned.data = Some(json!({"run": 1, "cause": DEVICE_LOST}));
         core.record(returned)?;
-        Ok(core)
+        Ok(())
     }
 
     #[test]
@@ -183,6 +183,27 @@ mod tests {
         let (unit, device) = ("U-1".to_string(), "a".to_string());
         assert_eq!(settle_lost(&mut core, "p", 0)?, [LostLine::GiveUp { unit, device }]);
         assert_eq!(core.events_after(0).len(), count);
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_local_start_counts_toward_the_retries() -> R {
+        let mut core = running("startfailed")?;
+        let mut failed = program_event("p", "start_failed", Some("U-1"));
+        failed.device = Some("local".into());
+        core.record(failed)?;
+        lose(&mut core)?;
+        let (unit, device) = ("U-1".to_string(), "a".to_string());
+        assert_eq!(settle_lost(&mut core, "p", 1)?, [LostLine::GiveUp { unit, device }]);
+        Ok(())
+    }
+
+    #[test]
+    fn without_a_failed_start_one_lost_run_is_retried() -> R {
+        let mut core = running("nostartfailed")?;
+        lose(&mut core)?;
+        let (unit, device) = ("U-1".to_string(), "a".to_string());
+        assert_eq!(settle_lost(&mut core, "p", 1)?, [LostLine::Retry { unit, device }]);
         Ok(())
     }
 

@@ -18,6 +18,7 @@ use kapel_wire::unitclone::create_unit_folder;
 
 use crate::gatejob::{gate_steps, with_system_checks};
 use crate::mergejob::merge_sandbox;
+use crate::remoteclone::core_git;
 use crate::suite::Suites;
 
 /// The gate steps of the project, the system checks of the merged units, then the plan check of
@@ -120,6 +121,21 @@ fn revert_in(folder: &Path, reverts: &[String]) -> Result<(), String> {
         return Ok(());
     }
     Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+}
+
+/// Commits `head` less the merge commits `reverts` in `folder`, a clone at `head`, and gives the new head;
+/// without reverts it is `head`.
+pub(crate) fn commit_reverts(folder: &Path, head: &str, reverts: &[String]) -> Result<String, String> {
+    if reverts.is_empty() {
+        return Ok(head.to_owned());
+    }
+    revert_in(folder, reverts)?;
+    let mut commit = vec!["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"];
+    commit.extend(["-c", "user.name=Kapel", "-c", "user.email=kapel@localhost"]);
+    commit.extend(["commit", "-q", "--allow-empty", "-m", "Reverts of a probe"]);
+    core_git(folder, &commit)?;
+    let new = core_git(folder, &["rev-parse", "HEAD"])?;
+    Ok(String::from_utf8_lossy(&new).trim().to_owned())
 }
 
 /// Runs `steps` on a fresh clone of `head` less the merge commits `reverts` in `folder`, in the sandbox of

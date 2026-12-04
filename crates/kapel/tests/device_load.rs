@@ -140,8 +140,8 @@ fn a_line_is_held_while_the_measured_devices_are_loaded() -> R {
     let local = DeviceId::new("local").map_err(|e| e.to_string())?;
     core.record(device_event("device_confirmed", &local, serde_json::json!({})))?;
     connect_device(&mut core, &config, "dev-a", "sample")?;
-    // The desk judges only runs that are already in the list.
-    record_run_queued(&mut core, "sample", RunId(1), "U-1")?;
+    // The desk judges only runs already in the list; one of a unit without a status is never closed as dead.
+    record_run_queued(&mut core, "sample", RunId(1), "U-9")?;
     let meters = Meters {
         devices: parse_ssh_devices(&config)?,
     };

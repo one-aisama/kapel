@@ -11,6 +11,7 @@ use crate::centercutapply::apply_cut;
 use crate::centergap::{record_gaps, split_lines};
 use crate::centerwithdraw::apply_center_withdraw;
 use crate::duplicate::{DuplicateError, mark};
+use crate::editfork::apply_mark;
 use crate::fixplan::with_fixes;
 use crate::itemoutcome::{self, ItemOutcomeError, OutcomeAsk};
 use crate::research::record_asked;
@@ -77,6 +78,19 @@ pub fn handle_answer(
             }
             _ if case.kind == CaseKind::NoRule => {
                 let reason = "a no_rule case accepts only answer";
+                Err(ApplyError::Refused(reason.to_string()))
+            }
+            Decision::Edit(mark) if case.kind == CaseKind::Edit => {
+                // The view holds an origin unit that is a part of a cut, a fix or an edit unit.
+                let view = with_fixes(plan, core.events_after(0), project);
+                none(apply_mark(core, project, session, &view, &case.unit, &mark).map(drop))
+            }
+            _ if case.kind == CaseKind::Edit => {
+                let reason = "an edit case accepts only edit";
+                Err(ApplyError::Refused(reason.to_string()))
+            }
+            Decision::Edit(_) => {
+                let reason = "only an edit case accepts edit";
                 Err(ApplyError::Refused(reason.to_string()))
             }
             Decision::Rework { .. }
@@ -271,6 +285,8 @@ mod tests {
     use super::*;
     use crate::centerapply::NO_ANSWER;
     use crate::centercase::open_cases;
+    use crate::centerfacts::case_prompt;
+    use crate::findings::record_findings;
     use crate::research::pending;
     use crate::testdir::TestDir;
     use crate::wave::record_wave;
@@ -505,6 +521,42 @@ mod tests {
             proposed.data,
             Some(json!({"tool": "WebFetch", "proposal": "deny: not needed"}))
         );
+        assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
+        Ok(())
+    }
+
+    #[test]
+    fn a_proposal_becomes_a_case_and_its_edit_answer_a_unit() -> R {
+        let (_dir, mut core, plan, other) = stuck("edit", &[InList, Running])?;
+        record_findings(&mut core, "web", "U-1", "abc", "FINDING: a.rs | 9 | fix it | test")?;
+        let case = open_cases(core.events_after(0), "web", &plan).pop().ok_or("no case")?;
+        let seq = core.next_seq()? - 1;
+        assert_eq!(
+            (case.unit.as_str(), case.kind, case.seq),
+            ("U-1-F1", CaseKind::Edit, seq)
+        );
+        assert_eq!(open_cases(core.events_after(0), "other", &plan), []);
+        let prompt = case_prompt(core.events_after(0), "web", &plan, &case, &[], "/code");
+        for part in [
+            "Case: edit\n",
+            "\"what\":\"fix it\"",
+            "Origin unit U-1: t\n",
+            "Setting small_edit_lines: 30\n",
+            "accepts only DECISION: edit",
+        ] {
+            assert!(prompt.contains(part), "{part}: {prompt}");
+        }
+        let edit = r#"DECISION: edit
+{"small":true,"title":"t","what":"w","files":["a.rs"],"size":9,"check":"c"}"#;
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &other, false, false, edit);
+        assert!(matches!(&got, Reply::Retry(m) if m.contains("only an edit case accepts edit")));
+        let rework = "DECISION: rework\n{\"note\": \"again\"}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, rework);
+        assert!(matches!(&got, Reply::Retry(m) if m.contains("an edit case accepts only edit")));
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, edit);
+        assert_eq!(got, Reply::Done(Vec::new()));
+        let view = with_fixes(&plan, core.events_after(0), "web");
+        assert!(view.units.iter().any(|u| u.id == "U-1-F1" && u.item == "P"));
         assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
         Ok(())
     }

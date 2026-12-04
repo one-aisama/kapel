@@ -9,6 +9,7 @@ pub mod connect;
 pub mod connectionactions;
 pub mod conversationpage;
 pub mod create;
+pub mod declared;
 pub mod deviceactions;
 pub mod envpage;
 pub mod jobs;

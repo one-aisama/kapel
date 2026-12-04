@@ -7,16 +7,18 @@ use kapel_project::projectsystem::current_system;
 use kapel_wire::systemword::systems_from_journal;
 
 /// The system and its package version come from the journal, the rules and documents from the hook.
-pub fn section(events: &[Recorded], project: &str, live: &mut impl Live) -> Result<EnvironmentSection, String> {
+/// Systems that cannot be read from the journal leave only the package version unknown.
+pub fn section(events: &[Recorded], project: &str, live: &mut impl Live) -> EnvironmentSection {
     let system = current_system(project, events);
-    let store = systems_from_journal(events).map_err(|error| format!("{error:?}"))?;
-    let entry = system.as_deref().and_then(|name| store.get(name));
-    Ok(EnvironmentSection {
+    let store = systems_from_journal(events).ok();
+    let entry = store.as_ref().zip(system.as_deref());
+    let entry = entry.and_then(|(store, name)| store.get(name));
+    EnvironmentSection {
         package_version: entry.map(|entry| entry.system().version().0.to_string()),
         system,
         rules: live.rules(project),
         documents: live.documents(project),
-    })
+    }
 }
 
 #[cfg(test)]
@@ -130,6 +132,35 @@ mod tests {
         assert_eq!(answered(Known, &core)?, (full, Some("user@host:p.git".into())));
         let unknown = Backend::new(Known).page_at(&core, &Query::ProjectEnvironment { project: "q".into() }, 0);
         assert!(unknown.is_err(), "{unknown:?}");
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_broken_system_record_leaves_only_the_package_version_unknown() -> R {
+        let dir = std::env::temp_dir().join(format!("kapel-pages-envpage-broken-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let package = json!({"version": 1, "elements": [], "docs": []});
+        let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
+        let registered = json!({"card": card, "package": package});
+        put(&mut core, "project_registered", "program", registered)?;
+        let switched = json!({"system": "web", "from": null});
+        put(&mut core, "project_system_switched", "owner", switched)?;
+        put(&mut core, "system_created", "center", json!({"system": "web"}))?;
+        assert!(systems_from_journal(core.events_after(0)).is_err());
+        let rest = EnvironmentSection {
+            system: Some("web".into()),
+            package_version: None,
+            rules: vec!["english".into()],
+            documents: vec![guide()],
+        };
+        let query = Query::ProjectEnvironment { project: "p".into() };
+        let page = Backend::new(Known).page_at(&core, &query, 0);
+        assert!(
+            matches!(&page, Ok(Page::ProjectEnvironment(section)) if *section == rest),
+            "{page:?}"
+        );
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }

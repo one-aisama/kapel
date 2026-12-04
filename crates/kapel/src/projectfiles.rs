@@ -30,9 +30,7 @@ pub fn load_project_or(
     project: &Path,
     fallback: impl FnOnce(&str) -> Option<PlanFile>,
 ) -> Result<ProjectFiles, String> {
-    let repo = canonical("project folder", project)?;
-    let read = |path: PathBuf| std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()));
-    let file = parse_project(&read(repo.join(".kapel/project.toml"))?).map_err(|error| error.to_string())?;
+    let (repo, file) = read_local(project)?;
     let path = repo.join(&file.plan);
     let plan = match std::fs::read_to_string(&path) {
         Ok(text) => parse_plan(&text).map_err(|PlanError::Parse(error)| format!("plan {}: {error}", file.plan))?,
@@ -53,6 +51,17 @@ pub fn load_project_or(
         requirements,
         units,
     })
+}
+
+/// Reads only the folder and .kapel/project.toml: the absolute repo path and the project as written there.
+pub fn read_local(project: &Path) -> Result<(PathBuf, LocalProject), String> {
+    let repo = canonical("project folder", project)?;
+    let file = parse_project(&read(repo.join(".kapel/project.toml"))?).map_err(|error| error.to_string())?;
+    Ok((repo, file))
+}
+
+fn read(path: PathBuf) -> Result<String, String> {
+    std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))
 }
 
 fn canonical(step: &str, path: &Path) -> Result<PathBuf, String> {
