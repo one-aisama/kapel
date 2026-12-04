@@ -97,12 +97,13 @@ mod tests {
     use crate::testdir::TestDir;
 
     type R = Result<(), Box<dyn std::error::Error>>;
+    type Asked = (TestDir, Core, HandInEnds, Sender<Read>);
 
     /// The time limit of every wait here, in the test and inside its jobs.
     const LIMIT: Duration = Duration::from_secs(10);
 
     /// A fresh journal and the turn of session 7, asked with a read that waits for what the sender gives.
-    fn asked(name: &str) -> Result<(TestDir, Core, HandInEnds, Sender<Read>), Box<dyn std::error::Error>> {
+    fn asked(name: &str) -> Result<Asked, Box<dyn std::error::Error>> {
         let dir = TestDir::new("kapel-handin-end", name)?;
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         record_run_queued(&mut core, "p", RunId(1), "U-001")?;
