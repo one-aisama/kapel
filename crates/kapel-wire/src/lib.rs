@@ -28,6 +28,7 @@ mod counteract;
 pub mod creationstart;
 pub mod declaredfacts;
 pub mod declaredlog;
+pub mod declaredvalue;
 pub mod device;
 pub mod deviceplaces;
 pub mod deviceroom;
