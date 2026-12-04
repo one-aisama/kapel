@@ -30,7 +30,7 @@ Words: "the build" means the work that builds Kapel itself with the bootstrap to
 | 9 | ISO/IEC/IEEE 15288 and 12207 | process framework, only as quoted inside 29148 | - | relied on |
 | 10 | NIST SP 800-218 (SSDF) | PO.3.3 tools generate a record of their actions | R-098, R-099; journal | followed - checked |
 | 11 | NIST SP 800-218 (SSDF) | PO.5.1 separate and protect each environment | R-070; gate sandbox, per-project store | followed - checked |
-| 12 | NIST SP 800-218 (SSDF) | PS.1.1 code stored with least privilege | R-057, R-077; reviewer write ban; branch protection rule | followed - checked |
+| 12 | NIST SP 800-218 (SSDF) | PS.1.1 code stored with least privilege | R-057, R-077; reviewer write ban; branch protection rule | followed - checked; protection on the server: not followed / gap |
 | 13 | NIST SP 800-218 (SSDF) | PW.7 code review; PW.8 testing | R-053, R-057, R-058; gate, review, merge | followed - checked |
 | 14 | NIST SP 800-218 (SSDF) | PS.2.1 integrity data for releases; PS.3.1 archive; PS.3.2 provenance and SBOM; RV group | - | not followed / gap |
 | 15 | SLSA 1.2 | Build track idea: record how a result was built; L1 provenance | R-055, R-100 | relied on; provenance itself: not followed / gap |
