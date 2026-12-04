@@ -55,6 +55,7 @@ pub mod lostfeed;
 pub mod lostline;
 pub mod mergejob;
 mod mergestack;
+mod newcomer;
 pub mod offturn;
 pub mod othersystems;
 pub mod ownersession;
