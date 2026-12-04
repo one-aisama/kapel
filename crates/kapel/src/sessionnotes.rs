@@ -98,7 +98,8 @@ fn answered_items(events: &[Recorded], number: &str) -> Vec<String> {
             }
             // The pages record an owner's reply a second time, right after the word; the host's record counts.
             "permission_answered" if !after_word => {
-                if !std::mem::take(&mut ruled) {
+                let by_rule = std::mem::take(&mut ruled);
+                if !by_rule {
                     over.extend(open.pop_front().flatten());
                 }
             }
