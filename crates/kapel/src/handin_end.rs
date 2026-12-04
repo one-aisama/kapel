@@ -97,7 +97,8 @@ mod tests {
     use super::*;
     use crate::drive::Feed;
     use crate::feed::{FeedParts, LocalFeed};
-    use crate::host::Host;
+    use crate::host::{Host, Seen};
+    use crate::lostline::broken_connection;
     use crate::remoteclone::tests::{Fixture, LOCAL_SH};
     use crate::remoteclone::{core_git, create};
     use crate::sessiontask::tests::launching;
@@ -170,7 +171,7 @@ mod tests {
         Ok(())
     }
 
-    /// A feed whose session 7 has ended its turn while the read of its hand-in is held back by the stand-in.
+    /// A feed whose session 7, working on run 1, has ended its turn while the read of its hand-in is held back by the stand-in.
     struct Held {
         fixture: Fixture,
         feed: LocalFeed,
@@ -261,6 +262,8 @@ mod tests {
         })
         .with_remote(remote);
         let mut core = Core::open(&fixture.0.join("journal.jsonl"))?;
+        record_run_queued(&mut core, "demo", RunId(1), "U-001")?;
+        record_run_started(&mut core, "demo", RunId(1), "U-001", "device-a")?;
         host.launch(launching("sh")?)?;
         let deadline = Instant::now() + LIMIT;
         while !seen(&core, "session_result") && Instant::now() < deadline {
@@ -305,13 +308,39 @@ mod tests {
     #[test]
     fn a_session_closed_during_a_read_without_a_commit_ends_as_a_broken_connection() -> R {
         let mut held = held("handin-cut", false)?;
-        record_run_queued(&mut held.core, "demo", RunId(1), "U-001")?;
-        record_run_started(&mut held.core, "demo", RunId(1), "U-001", "device-a")?;
         held.close();
         let given = held.release(|core, _| seen(core, "session_dropped"))?;
         assert!(given.is_empty(), "{given:?}");
         assert!(seen(&held.core, "session_dropped") && seen(&held.core, kind::RUN_RETURNED));
         assert!(!seen(&held.core, "executor_nudged"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_read_whose_run_was_lost_meanwhile_only_closes_the_session() -> R {
+        let mut held = held("handin-lost", true)?;
+        assert!(broken_connection(&mut held.core, "demo", "U-001", "device-a")?);
+        // The unit has no running status, so the lost lines leave the session to the end of its read.
+        assert!(held.feed.signals(&mut held.core).is_empty());
+        assert!(!held.feed.handins.turns.is_empty() && !held.feed.finished.contains("7"));
+        std::fs::write(held.fixture.0.join("ssh.go"), "")?;
+        let deadline = Instant::now() + LIMIT;
+        while !held.feed.finished.contains("7") && Instant::now() < deadline {
+            let given = held.feed.signals(&mut held.core);
+            assert!(given.is_empty(), "{given:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(held.feed.finished.contains("7") && held.feed.handins.turns.is_empty());
+        // The feed is not polled meanwhile, so the end of the session is still there to be drained.
+        let deadline = Instant::now() + LIMIT;
+        let mut closed = false;
+        while !closed && Instant::now() < deadline {
+            closed = (held.host.drain().iter()).any(|event| matches!(event.seen, Seen::Closed(_)));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(closed);
+        assert!(held.feed.signals(&mut held.core).is_empty());
+        assert!(!seen(&held.core, "executor_nudged") && !seen(&held.core, "executor_gave_up"));
         Ok(())
     }
 }
