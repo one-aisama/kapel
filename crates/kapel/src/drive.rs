@@ -547,6 +547,9 @@ impl Driver {
         let executor = self.executor.as_mut();
         let steps = signals.into_iter().map(|s| step(core, &ctx, executor, reading, s));
         let mut results: Vec<_> = steps.collect();
+        if let Err(e) = crate::deadruns::close(core, &self.project) {
+            eprintln!("kapel serve: a run that will never start is not closed: {e}");
+        }
         if let Some(desk) = self.desk.as_mut().filter(|_| !held) {
             let waiting = start_first(desk, self.env.as_mut(), core, &ctx, executor, reading);
             results.push(waiting);

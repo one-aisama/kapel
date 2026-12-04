@@ -107,8 +107,8 @@ fn a_waiting_run_holds_the_line_until_the_loaded_device_is_free() -> R {
     let dir = project("busy")?;
     let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
     let driver = serve(&mut core, &dir)?;
-    // The desk judges only runs that are already in the list.
-    record_run_queued(&mut core, "sample", RunId(1), "U-1")?;
+    // The desk judges only runs already in the list; one of a unit without a status is never closed as dead.
+    record_run_queued(&mut core, "sample", RunId(1), "U-9")?;
     let mut desk = DeviceDesk::open(&mut core, "sample", Box::new(Switch(Arc::new(true.into()))))?;
     // More than the whole memory and every core of the local card, whatever this machine has.
     let full = Load {
