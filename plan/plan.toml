@@ -25207,3 +25207,15 @@ files = ["crates/kapel/tests/wave_review.rs"]
 size = 25
 check = "cargo test -p kapel"
 what = """R-043: in crates/kapel/tests/wave_review.rs the accepted answer is checked only by the item of the recorded item_outcome, and the refusal of the first answer only indirectly. Assert also the recorded outcome value of P-1 (the one the stand-in claude answers), and that exactly one wave_reviewed is recorded and no wave_review_gave_up, and that the stand-in was asked a second time (two sessions' worth of input or the retry message seen, whatever the test can observe without product changes). No product code change."""
+
+# ---------- units added by a sub-center for item P-048: SC-104b: review note of U-2211 (R-051)
+
+[[unit]]
+id = "U-2255"
+item = "P-048"
+title = "The metrics report uses the constant of the restored version event"
+deps = []
+files = ["crates/kapel-wire/src/metricsreport.rs"]
+size = 10
+check = "cargo test -p kapel-wire"
+what = """Review note: crates/kapel-wire/src/metricsreport.rs still writes the event kind version_restored as a literal. Use the RESTORED constant of crates/kapel-wire/src/versions.rs there. No behaviour change."""
