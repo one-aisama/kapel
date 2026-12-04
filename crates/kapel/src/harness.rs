@@ -25,6 +25,7 @@ use kapel_sessions::{
 };
 use kapel_sessions::{center_rules, executor_rules, guard_main, reviewer_rules};
 use kapel_wire::sessionexec::Harness;
+use kapel_wire::unitdiff::{UnitDiffError, read_unit_raw_diff};
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -253,6 +254,13 @@ impl Harness for LocalHarness {
         unitdirs::base_of(&self.parts.units, unit)
     }
 
+    /// Read in the project repository, which the hand-in has fetched the commit into (R-057, R-077).
+    fn unit_diff(&self, unit: &str, commit: &str) -> Result<String, UnitDiffError> {
+        // A unit without a recorded base gives the empty revision, which the reading refuses.
+        let base = unitdirs::base_of(&self.parts.units, unit).unwrap_or_default();
+        read_unit_raw_diff(&self.parts.repo, &base, commit)
+    }
+
     /// An executor's unit folder is made or reused here; a reviewer's must be there already.
     /// A sub-center gets its own folder, made here, and no write root.
     /// A number is launched once and a gift serves one launch: both are forgotten, also when the launch fails.
@@ -357,6 +365,8 @@ impl LocalHarness {
 pub(crate) mod tests {
     use super::*;
     use kapel_sessions::Effort;
+    #[cfg(unix)]
+    use kapel_wire::unitclone::{HandInRead, read_hand_in};
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
@@ -643,6 +653,43 @@ cat > "$0.stdin"
             std::thread::sleep(Duration::from_millis(10));
         };
         assert_eq!(tag.unit, "");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_diff_of_a_committed_unit_is_read_and_an_unknown_base_is_an_error() -> Outcome {
+        let dir = temp("diff");
+        let repo = dir.0.join("repo");
+        std::fs::create_dir_all(&repo)?;
+        let git = |folder: &Path, args: &[&str]| -> Outcome {
+            let mut git = Command::new("git");
+            git.args(["-c", "user.name=t", "-c", "user.email=t@localhost", "-C"]);
+            assert!(git.arg(folder).args(args).status()?.success(), "git {args:?}");
+            Ok(())
+        };
+        git(&repo, &["init", "-q", "-b", "main"])?;
+        git(&repo, &["commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "c"])?;
+        let harness = harness(&dir, "claude")?;
+        let units = &harness.parts.units;
+        let folder = unitdirs::ensure_unit_folder(&repo, units, "U-1", "main")?;
+        std::fs::write(folder.join("work.txt"), "done\n")?;
+        git(&folder, &["add", "work.txt"])?;
+        git(&folder, &["commit", "-q", "--no-gpg-sign", "-m", "work"])?;
+        let base = harness.parts.units.join("U-1.base");
+        let recorded = std::fs::read_to_string(&base)?;
+        let HandInRead::Commit(tip) = read_hand_in(&repo, &folder, "U-1", &recorded)? else {
+            return Err("not handed in".into());
+        };
+        let diff = harness.unit_diff("U-1", &tip)?;
+        assert!(diff.contains("+++ b/work.txt") && diff.contains("\n+done\n"), "{diff}");
+        std::fs::write(&base, "no-such-base")?;
+        assert!(matches!(harness.unit_diff("U-1", &tip), Err(UnitDiffError::Git { .. })));
+        std::fs::remove_file(&base)?;
+        assert!(matches!(
+            harness.unit_diff("U-1", &tip),
+            Err(UnitDiffError::BadRevision(_))
+        ));
         Ok(())
     }
 

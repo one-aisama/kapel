@@ -53,6 +53,7 @@ pub struct Event {
 
 /// Times of an ended entry (ms since epoch), set by the program (R-100).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Times {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub queued_ms: Option<u64>,
@@ -184,6 +185,15 @@ mod tests {
         assert!(v.get("times").is_none());
         let back = parse_stored(&v.to_string()).unwrap();
         assert_eq!(back.times(), None);
+    }
+
+    #[test]
+    fn stored_times_with_unknown_field_are_not_read() {
+        let mut v = serde_json::to_value(Recorded::stamp(minimal(), 5)).unwrap();
+        v["times"] = serde_json::json!({"finished_ms": 5});
+        assert!(parse_stored(&v.to_string()).is_ok());
+        v["times"]["paused_ms"] = serde_json::json!(1);
+        assert!(parse_stored(&v.to_string()).is_err());
     }
 
     #[test]

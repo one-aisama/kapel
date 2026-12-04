@@ -254,6 +254,11 @@ fn serve_core(
         core.append(event).map_err(|e| e.to_string())?;
     }
     kapel::firststart::prepare(&mut core)?;
+    if build.is_none()
+        && let Err(error) = kapel::localready::check(&mut core, "claude", &config)
+    {
+        eprintln!("kapel serve: the local device is not checked: {error}");
+    }
     let drivers = build.map(|build| build(&mut core)).transpose()?.unwrap_or_default();
     let restored = journaled_drivers(&mut core, &drivers);
     let serving = Serving::default();
@@ -877,6 +882,43 @@ mod tests {
         let mut out = Vec::new();
         let code = device_list(&env, &mut out);
         assert_eq!((code, String::from_utf8(out)?), (0, "dev-a own proj-a\n".to_string()));
+        Ok(())
+    }
+
+    #[test]
+    fn device_connect_loads_a_folder_without_its_plan_file_from_the_journal() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = temp("noplan")?;
+        std::fs::create_dir_all(dir.join(".kapel"))?;
+        let project = r#"
+name = "demo"
+plan = "plan.toml"
+requirements = "requirements.md"
+main_branch = "main"
+units_folder = "units"
+required_systems = ["linux"]
+env_version = "1"
+roles.executor = { model = "model-a", effort = "medium" }
+roles.reviewer = { model = "model-b", effort = "high" }
+"#;
+        std::fs::write(dir.join(".kapel/project.toml"), project)?;
+        std::fs::write(dir.join("requirements.md"), "### R-001 First\n- What: a thing\n")?;
+        let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
+        // No config lists this device, so nothing is reached over the network.
+        let id = "no-such-device-for-this-test";
+        let without = device_connect(&journal, &socket, id, &dir.0);
+        assert!(without.as_ref().is_err_and(|e| e.contains("plan.toml")), "{without:?}");
+        let mut core = Core::open(&journal)?;
+        let seq = core.events_after(0).last().map_or(1, |r| r.event().seq + 1);
+        let header = serde_json::json!({"seq": seq, "kind": "plan_header", "project": "demo",
+            "who": {"role": "program"}, "data": {"wave": 1}});
+        core.append(serde_json::from_value(header)?)?;
+        drop(core);
+        // The unknown device is only looked up once the project is loaded.
+        assert_eq!(
+            device_connect(&journal, &socket, id, &dir.0),
+            Err(format!("no ssh device {id}"))
+        );
         Ok(())
     }
 

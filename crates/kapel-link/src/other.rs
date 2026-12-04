@@ -21,6 +21,21 @@ pub struct ConnectionRow {
     pub login: String,
 }
 
+/// A connection record of a project: one harness with one login on one device (R-140).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectionRecordRow {
+    pub name: String,
+    pub harness: String,
+    /// The account label of the login, never a secret.
+    pub login: String,
+    pub device: String,
+    pub connected: bool,
+    /// Whether this is the primary connection of the project.
+    pub primary: bool,
+    pub open_sessions: u32,
+}
+
 /// A device and its state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
