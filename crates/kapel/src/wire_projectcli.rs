@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::localconfig::local_config_text;
-use crate::projectfiles::load_project;
+use crate::projectfiles::{load_project, load_project_or};
 use crate::wire_register::register_event;
 use crate::wire_secrets::secrets;
 use crate::wire_steps::{StepEnv, record_step, waits_for_word};
@@ -18,6 +18,7 @@ use kapel_project::steplog::progress;
 use kapel_project::template::Step;
 use kapel_runs::local::parse_limiter;
 use kapel_wire::inbox::{record_item, waiting_from_events};
+use kapel_wire::planrebuild::from_journal;
 use kapel_word::{InboxItem, InboxKind};
 
 fn who(role: Role) -> Who {
@@ -101,7 +102,9 @@ fn raise_item(core: &mut Core, project_dir: &Path, step: Step) -> Result<(), Str
     let Some((target, title)) = waits_for_word(project_dir, events, step) else {
         return Ok(());
     };
-    let project = load_project(project_dir)?.file.name;
+    let project = load_project_or(project_dir, |name| from_journal(events, name))?
+        .file
+        .name;
     let waiting = waiting_from_events(events);
     let open = events.iter().map(|r| r.event()).any(|event| {
         let data = |key: &str| event.data.as_ref()?.get(key)?.as_str();
