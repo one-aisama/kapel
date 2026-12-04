@@ -77,6 +77,7 @@ mod tests {
                 type_signs: Vec::new(),
                 gate: Vec::new(),
                 fast: None,
+                mutants: None,
                 roles: Roles {
                     executor: role("sonnet", Effort::Medium),
                     reviewer: role("opus", Effort::High),
