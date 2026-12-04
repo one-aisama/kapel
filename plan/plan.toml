@@ -23084,3 +23084,12 @@ files = ["crates/kapel/src/systemturn.rs", "crates/kapel/src/feed.rs"]
 size = 75
 check = "cargo test -p kapel"
 what = """R-011, R-136, R-010. In systemturn.rs add `pub fn turn_ended(core: &mut Core, host: &Host, tag: &Tag, is_error: bool) -> Option<Settled>`: calls settle; on Nudge host.send the text to the session; on Closed host.close it. In feed.rs add only a small hook in the Seen::Line Result branch: a session with an empty tag.unit that is not finished or stopped goes to turn_ended; when it answers Closed the session is put into self.finished (so Closed is not taken for a drop); when it answers Nudge nothing more is done; None falls through to the existing branches, so other sessions without a unit (creation sessions) stay as before. Test of turn_ended with a real Host and a stand-in claude: a missing file is sent back to the session, the second turn end closes it. Draft of the host test: branch unit/U-1532 (`git show unit/U-1532:crates/kapel/src/systemturn.rs`, and `git diff main...unit/U-1532 -- crates/kapel/src/feed.rs`); take only this part."""
+
+# Item added by a sub-center for the center: SC-102: norms of the default system, later steps (items only)
+[[item]]
+id = "P-065"
+title = "Norms step 6: requirements: topics list, word lists by language and stack, requirement to test table"
+parent = ["R-148", "R-146", "R-149", "R-156"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-065: SC-102: norms of the default system, later steps (items only)
