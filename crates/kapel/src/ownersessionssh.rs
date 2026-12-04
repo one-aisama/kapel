@@ -3,7 +3,7 @@
 //! The folder check and the upload of a windows launcher run in place and wait for the device.
 
 use crate::claudeargs::claude_flags;
-use crate::ownersession::launch;
+use crate::ownersession::{continuation, launch};
 use crate::pagescreation::CreationParts;
 use crate::pagessshfolders;
 use crate::remotelaunch::{launcher_text, linux_launch, windows_launch};
@@ -68,6 +68,22 @@ pub fn launch_owner_ssh(
     launch(parts, core, project, parameters, message, None, Some(far)).map_err(Refusal::Refused)
 }
 
+/// Continues the `closed` session of `project` with `message` on its ssh device `far` (R-004): a new session
+/// with the same parameters and connection, in which the harness resumes the history of the closed one.
+pub fn continue_owner_ssh(
+    parts: &CreationParts,
+    core: &mut Core,
+    project: &str,
+    closed: SessionRecord,
+    message: &str,
+    far: &Far,
+) -> Result<SessionRecord, Refusal> {
+    let (parameters, resumed) = continuation(core.events_after(0), closed).map_err(Refusal::Refused)?;
+    far.folder(&parameters.folder)?;
+    let resumed = Some(resumed);
+    launch(parts, core, project, parameters, message, resumed, Some(far)).map_err(Refusal::Refused)
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -77,7 +93,7 @@ mod tests {
     use kapel_journal::Who;
     use kapel_model::Role;
     use kapel_project::card::ProjectKind;
-    use kapel_sessions::{Effort, Permissions, SystemRef};
+    use kapel_sessions::{Effort, Permissions, SystemRef, created_event};
     use serde_json::json;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
@@ -103,17 +119,21 @@ mod tests {
     }
 
     #[test]
-    fn an_owner_session_is_launched_on_an_ssh_device_or_not_recorded() -> Result<(), Box<dyn std::error::Error>> {
-        // The stand-in keeps the session's command and its input up to the prompt; the folder check runs in the local sh.
+    fn an_owner_session_is_launched_and_continued_on_an_ssh_device() -> Result<(), Box<dyn std::error::Error>> {
+        // The stand-in keeps the session's command and its input up to the prompt, and a windows launcher;
+        // a linux folder check runs in the local sh.
         let script = r#"for last; do :; done
 case "$last" in
+*WriteAllText*) exec cat > "$0.launcher" ;;
+powershell*) exit 0 ;;
+*.cmd\") cat > /dev/null ;;
 *stand-claude*) { printf '%s\n' "$last"; while read -r line; do printf '%s\n' "$line"; case "$line" in *'"type":"user"'*) break ;; esac; done
 } > "$0.part" && mv "$0.part" "$0.seen"
 cat > /dev/null ;;
 *) exec sh -c "$last" ;;
 esac"#;
         let fixture = Fixture::new("owner-launch", script);
-        let far = Far {
+        let mut far = Far {
             device: fixture.remote().device,
             os: Os::Linux,
         };
@@ -160,6 +180,52 @@ esac"#;
         let data = event.and_then(|e| e.data.as_ref()).ok_or("no session record")?;
         assert_eq!(data, &serde_json::to_value(&record)?);
         assert_eq!(data["device"], "dev-a");
+
+        let closed = SessionRecord {
+            connection: Some("second-login".into()),
+            ..record
+        };
+        let before = core.events_after(0).to_vec();
+        let refused = continue_owner_ssh(&parts, &mut core, "demo", closed.clone(), "go on", &far);
+        let why = format!("session {} has no harness session to continue", closed.number);
+        assert_eq!(refused.err(), Some(Refusal::Refused(why)));
+        assert_eq!(core.events_after(0), before);
+        let mut init = created_event(&closed, "demo");
+        init.kind = "session_init".into();
+        init.data = json!({"harness_session": "h-1"});
+        let seq = core.next_seq()?;
+        core.record(init.into_event(seq))?;
+        std::fs::remove_file(&seen_file)?;
+        let next = continue_owner_ssh(&parts, &mut core, "demo", closed.clone(), "go on", &far);
+        let next = next.map_err(|why| format!("{why:?}"))?;
+        assert_eq!(next, SessionRecord::resume(&closed, next.number.clone()));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !seen_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let seen = std::fs::read_to_string(&seen_file)?;
+        for part in [folder.as_str(), r"'\''--resume'\'' '\''h-1'\''", "model-o", "go on"] {
+            assert!(seen.contains(part), "{part}: {seen}");
+        }
+
+        (far.os, far.device.root) = (Os::Windows, "C:/kapel".into());
+        let closed = SessionRecord {
+            folder: r"C:\a b".into(),
+            ..closed
+        };
+        let next = continue_owner_ssh(&parts, &mut core, "demo", closed.clone(), "go on", &far);
+        let next = next.map_err(|why| format!("{why:?}"))?;
+        assert_eq!(next, SessionRecord::resume(&closed, next.number.clone()));
+        let launcher = std::fs::read_to_string(fixture.0.join("ssh.launcher"))?;
+        for part in [
+            "cd /d \"C:\\a b\"",
+            "\"--resume\" \"h-1\"",
+            "\"--model\" \"model-o\"",
+            "\"--effort\" \"high\"",
+            "\"--permission-mode\" \"plan\"",
+        ] {
+            assert!(launcher.contains(part), "{part}: {launcher}");
+        }
         Ok(())
     }
 
