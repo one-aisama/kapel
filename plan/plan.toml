@@ -23707,3 +23707,85 @@ files = ["crates/kapel/tests/page_session.rs"]
 size = 20
 check = "cargo test -p kapel --test page_session"
 what = """R-055, R-004, flaky test the_owner_creates_a_session_and_continues_it_through_the_socket (crates/kapel/tests/page_session.rs), red once in the gate of a unit that did not touch it. Suspected cause, to confirm with a temporary delay (reverted): the waits are bounded by 10 s and the client link by 5 s, which a loaded machine exceeds while it starts processes. Raise the limits generously (waits 120 s, the link 60 s), keep every assert, make a timed out wait say what it saw; never mark the test ignored, no retry that accepts a failure. PROOF: after the fix run the test at least 20 times in a row, all green, through the run limiter, one run at a time, in the foreground."""
+
+# ---------- units added by a sub-center for item P-048: SC-104b: retries on another device, full run retry counters, stable mark
+
+[[unit]]
+id = "U-2113"
+item = "P-048"
+title = "The setting of retries after a lost device is read in one function"
+deps = []
+files = ["crates/kapel-wire/src/settingslog.rs", "crates/kapel-wire/src/linestart.rs", "crates/kapel/src/othersystems.rs", "crates/kapel/src/gatecache.rs", "crates/kapel/src/fullrunner.rs", "crates/kapel/src/lostfeed.rs", "crates/kapel/src/mergejob.rs"]
+size = 80
+check = "cargo test -p kapel -p kapel-wire"
+what = """R-064, R-106: the read of the project setting device_loss_retries (project value, else default) is copied in crates/kapel/src/othersystems.rs, gatecache.rs, fullrunner.rs, lostfeed.rs, mergejob.rs and crates/kapel-wire/src/linestart.rs. Add one public function in crates/kapel-wire/src/settingslog.rs that takes the journal events and the project and returns the value, with a test (default, changed value, another project's value not taken), and use it at every copy. No behaviour change. fullrunner.rs keeps its general helper for other settings."""
+
+[[unit]]
+id = "U-2114"
+item = "P-048"
+title = "The retry counters of the full run survive a restart"
+deps = ["U-2113"]
+files = ["crates/kapel/src/fullrunner.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-064, R-099: in crates/kapel/src/fullrunner.rs the tries of a full run and of a bisection are counted in memory, so a restart in the middle of the retries starts again from zero. Count them from the journal: full run tries of the same snapshot head of the project (a restart takes a new snapshot number for the same head, so count by head, for example by putting the head into the data of full_run_retried), counted after the last green or red result of that head; bisection tries of the same open red, kept apart from the full run tries of that snapshot number (mark them in the data). Keep today's behaviour that a restart makes one fresh try of a head or red that used up its retries, but it gets no further retries. Tests: after a new FullRunner on the same journal the number of further tries stays within device_loss_retries for the full run and for an inconclusive bisection."""
+
+[[unit]]
+id = "U-2115"
+item = "P-048"
+title = "Choice and run of a retry on another device of the same system"
+deps = []
+files = ["crates/kapel/src/retryplace.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-064, R-063, R-133: new module crates/kapel/src/retryplace.rs (add it to lib.rs). A function that, given the fleet (BTreeMap of id to Arc<RemoteRepo>), the local system and the number of the further try (0 is the first run), says where the try runs: try 0 on this device (None); try n of 1 and more rotates over the fleet devices with the local system in id order followed by this device, so two tries in a row are never on the same device when another one exists; with no such fleet device always this device. A second function runs plain gate steps of a commit on a chosen remote device in a thread and answers a kapel_runs::local::GateRun (no crashed steps, no prepare output, limiter not busy), on top of systemsgate::spawn_system_gate (steps marked for Windows when the device is Windows, since they are the steps of the local system). Tests with the stand-in ssh of remoteclone::tests: the rotation with zero, one and two devices, a device of another system never chosen, a green and a red run, a lost connection gives no result."""
+
+[[unit]]
+id = "U-2116"
+item = "P-048"
+title = "A unit gate without a result is retried on another device"
+deps = ["U-2113", "U-2115"]
+files = ["crates/kapel/src/reviews.rs", "crates/kapel/src/gaterun.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-064: in crates/kapel/src/reviews.rs a unit gate with no result is started again (gate_retried) but always on this device. Place each further try with crate::retryplace from the number of gate_retried tries of the unit and commit, using the fleet that Reviews already gets by set_fleet and ctx.system as the local system; a remote try runs the same steps (the system steps of the local system with the system checks and unit check). The run of the common list (crates/kapel/src/gaterun.rs, now fixed to the local device) and the events unit_gate_ran and gate_retried name the device the try ran or runs on. The unit's failure counter does not grow. Test through Reviews with a fleet of one stand-in ssh device: a first local try with no result is repeated on that device and its green result gates the unit; without a fleet device the retry stays local."""
+
+[[unit]]
+id = "U-2117"
+item = "P-048"
+title = "A merge gate without a result is retried on another device"
+deps = ["U-2113", "U-2115", "U-2116"]
+files = ["crates/kapel/src/mergejob.rs", "crates/kapel/src/mergestack.rs", "crates/kapel/src/feed.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-064: a merge gate with no result runs again (merge_retried) but always on this device. In crates/kapel/src/mergestack.rs give MergeStack the fleet (set by LocalFeed::with_fleet and with_remote in feed.rs), count the merge_retried tries of the unit since its hand-in as mergejob::no_result does (one shared function), place the try with crate::retryplace, and let the merge thread of crates/kapel/src/mergejob.rs run the gate steps of the prepared merge commit on that device instead of locally (the merge itself, the code map check and the admission stay local). merge_retried names the device of the next try. MergeAsk gets no new field: pass the place to the spawn function. Test: with one stand-in ssh device a merge whose local gate gives no result is merged after its gate runs green on the device."""
+
+[[unit]]
+id = "U-2118"
+item = "P-048"
+title = "A full run without a result is retried on another device"
+deps = ["U-2114", "U-2115", "U-2117"]
+files = ["crates/kapel/src/fullrunner.rs", "crates/kapel/src/feed.rs", "crates/kapel-wire/src/runevents.rs"]
+size = 100
+check = "cargo test -p kapel -p kapel-wire"
+what = """R-064, R-078: a full run with no result is run again (full_run_retried) but always on this device. In crates/kapel/src/fullrunner.rs give FullRunner the fleet (set where LocalFeed gets it, feed.rs), place each further try with crate::retryplace from its try number, run a remote try on the snapshot head with the full run steps, and let the run events of the common list (record_full_run_started in crates/kapel-wire/src/runevents.rs, now fixed to the local device) name the device. Bisection probes and the revert merges of a rollback stay on this device. Test: with one stand-in ssh device a full run whose local try gives no result ends green from the device and the snapshot is green."""
+
+[[unit]]
+id = "U-2119"
+item = "P-048"
+title = "A bad version leaves the stable channel after a rollback"
+deps = []
+files = ["crates/kapel-wire/src/versions.rs", "crates/kapel-pages/src/versions.rs", "crates/kapel/src/wire_rollback.rs", "crates/kapel/tests/local_run.rs"]
+size = 70
+check = "cargo test -p kapel -p kapel-wire -p kapel-pages"
+what = """R-082, R-080: after restore_version the version judged bad stays listed in the stable channel, so the versions page keeps its stable mark and a later no on the restored version would ask to return to the bad one. In crates/kapel-wire/src/versions.rs channels_from_journal: a version_restored event removes its bad version from stable (a later release of it by a new yes of the owner puts it back). Update the tests that pin the old list (versions.rs, crates/kapel/src/wire_rollback.rs, crates/kapel/tests/local_run.rs as needed) and add to the test of crates/kapel-pages/src/versions.rs that the bad row is not stable after the restore."""
+
+[[unit]]
+id = "U-2120"
+item = "P-048"
+title = "A no on a restored version never returns to the same code"
+deps = ["U-2119"]
+files = ["crates/kapel-wire/src/versionanswer.rs", "crates/kapel-wire/src/versions.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-082: a restored version holds the code of an earlier stable version under a higher number. In crates/kapel-wire/src/versionanswer.rs the version to return to on a no on the latest stable version is the one before it in the stable channel, which for a restored version holds the same code. Take instead the latest earlier stable version whose commit differs from the commit of the judged one (the commit is in the version records of the journal, see versions.rs); with none, the no is treated as today without a previous version (a correction item). Tests: stable A, B, then B restored from A as C: a no on C asks no rollback to A; stable A, B, D, D restored from B as E: a no on E asks a rollback to A."""
