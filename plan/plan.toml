@@ -18762,7 +18762,7 @@ what = """Requirement R-057: small units of one module (each at most the setting
 id = "U-1653"
 item = "P-051"
 title = "R-057: one reviewer task for several units with one verdict each"
-deps = ["U-1652"]
+deps = ["U-2257"]
 files = ["crates/kapel-sessions/src/startreview.rs", "crates/kapel-gate/src/batch.rs"]
 size = 95
 check = "cargo test -p kapel-sessions -p kapel-gate"
@@ -25219,3 +25219,25 @@ files = ["crates/kapel-wire/src/metricsreport.rs"]
 size = 10
 check = "cargo test -p kapel-wire"
 what = """Review note: crates/kapel-wire/src/metricsreport.rs still writes the event kind version_restored as a literal. Use the RESTORED constant of crates/kapel-wire/src/versions.rs there. No behaviour change."""
+
+# ---------- cut of U-1652 by the center: draft over the size limit (177 added lines). U-1652 dropped; its draft is on unit/U-1652.
+
+[[unit]]
+id = "U-2256"
+item = "P-051"
+title = "R-057: which unit may be reviewed in a batch"
+deps = ["U-1651"]
+files = ["crates/kapel-wire/src/smallreview.rs", "crates/kapel-wire/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Requirement R-057: small units of one module (each at most the setting small_review_lines of the plan, tests only or an edit from a review finding) may be reviewed together. New module smallreview.rs, first part: from the plan view, the journal and the unit's real diff (diffcheck::diff_lines and the touched files) build the kapel_gate::batch::BatchUnit of a unit: module = the common parent folder of its files; tests only = every touched file lies under a tests folder; from a finding = it has edit_unit_added. A public function gives it for a unit and commit and refuses through check_batch, with the reason, a unit above the setting or of neither kind. Not in this part: waiting and grouping of hand-ins. Tests."""
+
+[[unit]]
+id = "U-2257"
+item = "P-051"
+title = "R-057: a handed-in small unit waits or joins a review group"
+deps = ["U-2256"]
+files = ["crates/kapel-wire/src/smallreview.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Requirement R-057. In smallreview.rs, on top of the eligibility of the previous part: for a handed-in eligible unit answer wait (another eligible unit of the same module is running and not handed in; its planned size and files tell eligibility) or the group, in plan order, of handed-in eligible units of the module without a reviewer, checked by kapel_gate::batch::check_batch. A hand-in counts until a status move follows it; a reviewer session after it means it is taken. A unit without a waiting hand-in is an error. Tests on a real journal."""
