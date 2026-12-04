@@ -13,7 +13,11 @@ use kapel_runs::sandbox::Sandbox;
 use kapel_wire::systemchecks::{SystemCheck, SystemChecksError};
 use kapel_wire::unitclone::create_unit_folder;
 
+use crate::findingsjournal::{self, CheckFindings};
 use crate::suite::Suites;
+
+/// What the name of the step of a system check starts with; the id of the check follows.
+pub(crate) const SYSTEM_CHECK: &str = "system check ";
 
 /// The project's gate steps, then the unit's own check when it is not blank.
 /// The unit check gets the longest declared time, or `default_timeout_secs` when none is declared.
@@ -69,7 +73,7 @@ pub fn with_system_checks(
         steps.pop()
     };
     steps.extend(checks.into_iter().map(|check| Step {
-        name: format!("system check {}", check.id),
+        name: format!("{SYSTEM_CHECK}{}", check.id),
         run: check.script,
         heavy: true,
         timeout_secs: longest.unwrap_or(default_timeout_secs),
@@ -94,12 +98,15 @@ pub fn spawn_gate(
     cancel: Arc<AtomicBool>,
 ) -> JoinHandle<GateRun> {
     let suites = Suites::default();
-    spawn_gate_telling(repo, units, unit, commit, steps, limiter, project, cancel, None, suites)
+    spawn_gate_telling(
+        repo, units, unit, commit, steps, limiter, project, cancel, None, suites, None,
+    )
 }
 
 /// [`spawn_gate`] whose owner can receive on the other end of `started` the name of each step
 /// just before it starts (R-104). The channel closes when the gate thread ends. Each of the
-/// `suites` among the steps runs in parts, and their times are kept in `units` (R-071).
+/// `suites` among the steps runs in parts, and their times are kept in `units` (R-071). The
+/// findings of a red system check are sent to `findings` (R-145).
 #[allow(clippy::too_many_arguments, reason = "each is one input of the gate thread")]
 pub(crate) fn spawn_gate_telling(
     repo: PathBuf,
@@ -112,6 +119,7 @@ pub(crate) fn spawn_gate_telling(
     cancel: Arc<AtomicBool>,
     started: Option<Sender<String>>,
     suites: Suites,
+    findings: Option<Sender<CheckFindings>>,
 ) -> JoinHandle<GateRun> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     std::thread::spawn(move || {
@@ -134,6 +142,10 @@ pub(crate) fn spawn_gate_telling(
         let (cancel, started) = (Some(&*cancel), started.as_ref());
         let run = run_gate_telling(&folder, &steps, &limiter, &sandbox, cancel, started);
         suites.keep_times(&folder, &units);
+        if let Some(to) = &findings {
+            let of = (unit.as_str(), commit.as_str());
+            findingsjournal::tell(to, of, &folder, &steps, &run.gate, &limiter, &sandbox);
+        }
         // A failed removal must not change the result of the gate.
         drop(std::fs::remove_dir_all(&folder));
         run
@@ -381,6 +393,7 @@ mod tests {
                 Arc::default(),
                 None,
                 Suites::of(&project, &[]),
+                None,
             );
             let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
             assert_eq!(gate.outcome(), want);

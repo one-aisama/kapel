@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use crate::centerdesk::CenterDesk;
 use crate::drive::Feed;
+use crate::findingsjournal::FindingsJournal;
 use crate::fullrunner::FullRunner;
 use crate::gatejob::{gate_steps, spawn_gate_telling, with_system_checks};
 use crate::handin_end::{EndedTurn, HandInEnds, Read};
@@ -77,6 +78,8 @@ pub struct LocalFeed {
     /// The ended turns whose hand-in is being read from a remote device (R-010).
     pub(crate) handins: HandInEnds,
     full: FullRunner,
+    /// What the red system checks of the gates of handed-in units found (R-145).
+    findings: FindingsJournal,
     rollbacks: Rollbacks,
     center: Option<CenterDesk>,
     subcenters: SubDesk,
@@ -101,6 +104,7 @@ impl LocalFeed {
             resume: Resume::default(),
             handins: HandInEnds::default(),
             full: FullRunner::default(),
+            findings: FindingsJournal::default(),
             rollbacks: Rollbacks::default(),
             center: None,
             subcenters: SubDesk::default(),
@@ -457,11 +461,13 @@ impl Feed for LocalFeed {
                 let (unit, commit) = (unit.to_owned(), commit.to_owned());
                 let project = parts.project.name.clone();
                 let (started, suites) = (Some(started), Suites::of(&parts.project, events));
+                let findings = Some(self.findings.sender());
                 spawn_gate_telling(
-                    repo, units, unit, commit, steps, limiter, project, cancel, started, suites,
+                    repo, units, unit, commit, steps, limiter, project, cancel, started, suites, findings,
                 )
             },
         ));
+        self.findings.record(core, &self.parts);
         signals.extend(self.merges(core));
         crate::wire_help::apply_not_helped(core, &self.parts.project.name);
         signals.extend(self.full.advance(core, &self.parts));
