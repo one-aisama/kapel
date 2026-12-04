@@ -27,6 +27,7 @@ use crate::redbisect::spawn_bisect;
 use crate::rollbackjob::{settle_rollback, spawn_rollback};
 use crate::suite::Suites;
 use crate::wire_guard::record_full_crashes;
+use crate::wire_versions::{published, unversioned_green};
 
 /// A snapshot whose full run is going.
 struct Going {
@@ -62,6 +63,8 @@ pub struct FullRunner {
     /// The number of the red whose bisection was last repeated, and how often.
     repeated: (u64, u64),
     bisecting: Option<Bisecting>,
+    /// The commit whose version publish was refused with no journal fault: only a restart tries it again.
+    unpublished: Option<String>,
     rolling: Option<(String, JoinHandle<Ran>)>,
 }
 
@@ -69,6 +72,12 @@ impl FullRunner {
     /// Ends a finished full run, or else takes a snapshot and starts its run; the signals come only
     /// after their events are written.
     pub fn advance(&mut self, core: &mut Core, parts: &FeedParts) -> Vec<Signal> {
+        if core.journal_fault().is_none()
+            && let Some(commit) = unversioned_green(core.events_after(0), &parts.project.name)
+            && self.unpublished.as_ref() != Some(&commit)
+        {
+            publish(core, &parts.project.name, &commit, &mut self.unpublished);
+        }
         if let Some(mut going) = self.going.take() {
             // Asked before the flag is read: a finished thread has set it, if it ever does.
             let finished = going.thread.is_finished();
@@ -100,7 +109,15 @@ impl FullRunner {
             return Vec::new();
         };
         if reuse {
-            return green(core, &parts.project.name, number, &head, units, true);
+            return green(
+                core,
+                &parts.project.name,
+                number,
+                &head,
+                units,
+                true,
+                &mut self.unpublished,
+            );
         }
         self.going = Some(start(core, parts, number, head, units, 0, steps));
         Vec::new()
@@ -238,7 +255,7 @@ impl FullRunner {
             eprintln!("kapel: an event is not recorded: {error}");
         }
         let written = match outcome {
-            RunOutcome::Green => return green(core, project, number, &head, units, false),
+            RunOutcome::Green => return green(core, project, number, &head, units, false, &mut self.unpublished),
             RunOutcome::Red => snapshot_red(core, project, number, &head, &units),
             RunOutcome::NoResult => full_run_no_result(core, project, number, &head, &units),
         };
@@ -336,16 +353,31 @@ fn retry(core: &mut Core, parts: &FeedParts, number: u64, done: u64) -> bool {
 }
 
 /// Marks the snapshot green and publishes the version of its head; each of its units then gets its green full run.
-fn green(core: &mut Core, project: &str, number: u64, head: &str, units: Vec<String>, reused: bool) -> Vec<Signal> {
+fn green(
+    core: &mut Core,
+    project: &str,
+    number: u64,
+    head: &str,
+    units: Vec<String>,
+    reused: bool,
+    unpublished: &mut Option<String>,
+) -> Vec<Signal> {
     if let Err(error) = snapshot_green(core, project, number, head, &units, reused) {
         eprintln!("kapel: an event is not recorded: {error}");
         return Vec::new();
     }
-    crate::wire_versions::published(core, project, head);
+    publish(core, project, head, unpublished);
     units
         .into_iter()
         .map(|unit| Signal::FullRun { unit, green: true })
         .collect()
+}
+
+/// Publishes the version of `commit`; a refusal that leaves no journal fault is kept in `unpublished`.
+fn publish(core: &mut Core, project: &str, commit: &str, unpublished: &mut Option<String>) {
+    if !published(core, project, commit) && core.journal_fault().is_none() {
+        *unpublished = Some(commit.to_owned());
+    }
 }
 
 /// Journals the wait of a run for the busy limiter once its flag is set, and drops the flag (R-072).
@@ -474,6 +506,23 @@ mod tests {
             .filter(|e| e.kind == kind)
             .filter_map(|e| e.data.clone())
             .collect()
+    }
+
+    #[test]
+    fn a_green_snapshot_without_a_version_gets_exactly_one_on_the_next_advance() -> Outcome {
+        let (temp, parts, mut core) = merged("fullrun-unversioned", PROJECT, "exit 1")?;
+        let head = temp.git(&["rev-parse", "main"])?;
+        let done = json!({"status": kapel_model::UnitStatus::Done});
+        record(&mut core, program_event(&parts, STATUS_KIND, "U-1", done));
+        snapshot_green(&mut core, "demo", 1, &head, &["U-1".to_owned()], false)?;
+        let mut runner = FullRunner::default();
+        for _ in 0..3 {
+            assert!(runner.advance(&mut core, &parts).is_empty());
+            let versions = of_kind(&core, "version_published");
+            assert_eq!(versions.len(), 1);
+            assert_eq!(versions[0]["commit"], json!(head));
+        }
+        Ok(())
     }
 
     #[test]
