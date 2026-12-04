@@ -23,7 +23,7 @@ use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_device::{DeviceCard, Os, SshDevice};
 use kapel_journal::Recorded;
-use kapel_link::{Ask, Conversation, Document, Folders, Machine, NewProject};
+use kapel_link::{Ask, Conversation, Document, Folders, Machine, NewProject, SessionDefaults};
 use kapel_pages::live::{CreationEnd, Job, Live};
 use kapel_pages::sessionactions::Parameters;
 use kapel_plan::PlanFile;
@@ -207,6 +207,22 @@ impl Live for HostLive {
 
     fn outside_job(&mut self, events: &[Recorded], project: &str) -> Option<Job<Vec<String>>> {
         Some(self.list_outside(events, project))
+    }
+
+    /// The model and effort are the center settings of the served project (R-004, R-013).
+    fn session_defaults(&mut self, project: &str, mut found: SessionDefaults) -> SessionDefaults {
+        if let Some(parts) = &self.creation {
+            found.model.clone_from(&parts.model);
+            if let Ok(serde_json::Value::String(effort)) = serde_json::to_value(parts.effort) {
+                found.effort = effort;
+            }
+        }
+        if let Some(folder) = self.folder(project)
+            && found.folder.is_empty()
+        {
+            found.folder = folder.display().to_string();
+        }
+        found
     }
 
     fn rules(&mut self, project: &str) -> Vec<String> {
