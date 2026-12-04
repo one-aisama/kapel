@@ -1,4 +1,4 @@
-//! Sessions started through the real socket of a served core write and change a system (R-011, R-012, R-136).
+//! Sessions started through the socket write and change a system a project then uses (R-011, R-012, R-136, R-142).
 #![cfg(unix)]
 
 use kapel::drive::serve_loop;
@@ -6,7 +6,8 @@ use kapel::serve::{ServeOptions, build_driver, pages};
 use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 use kapel_journal::Event;
-use kapel_link::{Action, Link, Page, Query};
+use kapel_link::{Action, Link, NewProject, Page, Query};
+use kapel_system::connection::{Connection, added_event};
 use kapel_wire::systemauthored::session_number;
 use kapel_wire::systemword::systems_from_journal;
 use serde_json::json;
@@ -69,9 +70,11 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) -> R {
 
 fn system(name: &str) -> serde_json::Value {
     let part = |id: &str, body: &str| json!({"id": id, "description": "d", "location": "l", "body": body, "roles": ["center"]});
+    // A project is registered only from a package that holds an element.
+    let guard = json!({"id": "a", "kind": "guard", "class": "quality", "topic": "other", "enabled": true, "text": "x"});
     json!({"name": name, "logic": "l", "steps": [part("step", "a step")], "rules": [part("rule", "first rule")],
         "utilities": [], "hooks": [], "watchers": [], "counters": [], "plan_template": "t",
-        "package": {"version": 1, "elements": [], "docs": []}})
+        "package": {"version": 1, "elements": [guard], "docs": []}})
 }
 
 #[test]
@@ -105,6 +108,14 @@ fn sessions_started_through_the_socket_write_a_system_and_change_only_it() -> R 
     let seeded = json!({"seq": 0, "kind": "system_created", "project": "sample", "who": {"role": "center", "session": "s1"},
         "data": {"system": "web", "content": system("web")}});
     core.record(serde_json::from_value::<Event>(seeded)?)?;
+    core.record(added_event(&Connection {
+        name: "conn-a".into(),
+        harness: "claude_code".into(),
+        login: "work".into(),
+        device: "local".into(),
+    }))?;
+    let chosen = dir.join("chosen");
+    std::fs::create_dir_all(&chosen)?;
     let mut driver = build_driver(&mut core, options)?;
     // The first turn does the restart recovery: it runs before the owner starts a session.
     assert!(driver.turn(&mut core).iter().all(Result::is_ok));
@@ -140,6 +151,25 @@ fn sessions_started_through_the_socket_write_a_system_and_change_only_it() -> R 
             if page.history.iter().any(|record| record.session.as_deref() == Some(second.as_str())))
     })?;
 
+    let page = link.page(&Query::NewProjectChoices).map_err(|e| format!("{e:?}"))?;
+    assert!(
+        matches!(&page, Page::NewProjectChoices(choices) if choices.systems.iter().any(|name| name == "docs")),
+        "{page:?}"
+    );
+    let project = NewProject {
+        name: "fresh".into(),
+        connection: "conn-a".into(),
+        device: "local".into(),
+        folder: chosen.display().to_string(),
+        extra_connections: Vec::new(),
+        extra_devices: Vec::new(),
+        system: "docs".into(),
+    };
+    link.act(&Action::CreateProject { project })
+        .map_err(|e| format!("{e:?}"))?;
+    // The chosen folder is empty: the stand-in that runs in it leaves its system file there.
+    wait_for("the creation session", || chosen.join("system.json").exists())?;
+
     stop.store(true, SeqCst);
     served.join().map_err(|_| "server thread panicked")??;
     let core = Core::open(&journal)?;
@@ -153,5 +183,17 @@ fn sessions_started_through_the_socket_write_a_system_and_change_only_it() -> R 
     assert_eq!(changed.rules[0].body, "changed rule");
     let web = store.get("web").ok_or("web is not stored")?.system();
     assert_eq!(serde_json::to_value(web)?, system("web"));
+    let of = |kind: &str| {
+        let events = core.events_after(0).iter().map(|r| r.event());
+        events
+            .filter(|e| e.project == "fresh" && e.kind == kind)
+            .collect::<Vec<_>>()
+    };
+    let sessions = of("session_created");
+    assert_eq!(sessions.len(), 1);
+    let data = sessions[0].data.as_ref().ok_or("no session data")?;
+    assert_eq!(data["folder"], chosen.display().to_string());
+    assert_eq!(data["system"]["name"], "docs");
+    assert!(of("creation_session_failed").is_empty());
     Ok(())
 }
