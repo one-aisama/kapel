@@ -25778,3 +25778,25 @@ files = ["crates/kapel/src/ownersession.rs", "crates/kapel/src/ownersessionssh.r
 size = 100
 check = "cargo test -p kapel"
 what = """R-004, R-077 (decision of the build center): Kapel's push guard stays in force for a session the owner creates, whatever its permissions. Today the rule of an owner launch (ownersession.rs, and the ssh path) is not wrapped in guard_main, unlike the center and worker launches. Wrap it with the main branch of the project the session is created in; pass the main branch in from the caller in pageslive.rs, which loads the project files (load_project_or and file.main_branch, as other actions there do) for the served or further project; when the files of that project cannot be loaded the start is refused. Tests: the rule of a launched or prepared owner session with Bypass permissions denies a Bash command that pushes to the configured main branch; the launch of a local owner session with accept_edits passes --permission-mode acceptEdits to the stand-in claude."""
+
+# ---------- units added by a sub-center for item P-055: SC-94b: last non-blocking review notes of the journal fallback tests (R-051)
+
+[[unit]]
+id = "U-2308"
+item = "P-055"
+title = "Test: structure page, withdrawal and remark without any plan are refused"
+deps = []
+files = ["crates/kapel-pages/src/backend.rs"]
+size = 50
+check = "cargo test -p kapel-pages"
+what = """R-031: crates/kapel-pages/src/backend.rs refuses with 'no plan for this project' in the structure page query, Action::WithdrawUnit and Action::Remark when neither the live core nor the journal has a plan; these refusals in backend.rs have no test. Add one compact test: NoLive, a registered project, no plan record; each of the three gives that text and records nothing. No product code change."""
+
+[[unit]]
+id = "U-2309"
+item = "P-055"
+title = "Test: the inbox item raised without a plan file names its subject"
+deps = []
+files = ["crates/kapel/src/wire_projectcli.rs"]
+size = 10
+check = "cargo test -p kapel"
+what = """R-031: the test in crates/kapel/src/wire_projectcli.rs that raises the inbox item of a refused view confirmation on a folder without plan.toml counts the inbox_item_added event but does not check its subject, as the neighbouring test does. Add that assertion. No product code change."""
