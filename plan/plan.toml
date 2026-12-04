@@ -22874,7 +22874,7 @@ what = """R-125. New module crates/kapel-tui/src/live/work.rs holding `impl Work
 id = "U-2042"
 item = "P-038"
 title = "TUI: an open permission request or question is answered in the work area"
-deps = ["U-2041"]
+deps = ["U-2183"]
 files = ["crates/kapel-tui/src/live/work.rs", "crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/screen/input.rs", "crates/kapel-tui/src/screen/footer.rs"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -24422,3 +24422,35 @@ files = ["crates/kapel-tui/src/cli.rs"]
 size = 55
 check = "cargo test -p kapel-tui"
 what = """R-120, R-125: found by running the program: after the language is set to English in the settings window, the next start without --lang is Russian again while the window shows English. In src/cli.rs the run command keeps whether --lang was given; without it the run takes the language from the setting with the key 'language' of the chosen source (values ru and en), and Russian when the source has no such row; --lang wins. Shots keep their behaviour. Tests with the sample source and the offline source. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+# ---------- cut of U-2041 by the center: over the size limit (195 added lines). U-2041 dropped; its draft is on unit/U-2041.
+
+[[unit]]
+id = "U-2181"
+item = "P-038"
+title = "TUI: the work area reads the entries of a conversation from the core"
+deps = ["U-2038"]
+files = ["crates/kapel-tui/src/live/work.rs", "crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/screen/conversation.rs", "locales/tui/work.ru.toml", "locales/tui/work.en.toml", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-125. New module crates/kapel-tui/src/live/work.rs holding `impl WorkSource for Live` (move journal_fault there from live.rs; live.rs only declares the module). conversation(id): Query::Conversation{session: id, before: None, limit: 500}; entries map to Message::User, Message::Agent, Message::Tool{name, arg: line, result: empty}, Message::Note; when first > 0 a leading Note with the new locale text work.earlier ({count}). The drawing of a Tool message in screen/conversation.rs leaves out the result line when result is empty. Test with the stand-in link of the live.rs tests: entries are mapped. The open ask and sending are the next units. Draft: the dropped unit's code is on branch unit/U-2041 (`git show unit/U-2041:crates/kapel-tui/src/live/work.rs` and its diff); take only this part."""
+
+[[unit]]
+id = "U-2182"
+item = "P-038"
+title = "TUI: the work area shows an open permission request or question of the session"
+deps = ["U-2181"]
+files = ["crates/kapel-tui/src/live/work.rs", "locales/tui/work.ru.toml", "locales/tui/work.en.toml"]
+size = 50
+check = "cargo test -p kapel-tui"
+what = """R-125, R-006. crates/kapel-tui/src/live/work.rs: when the conversation page has an ask, conversation() adds a last Message::Question with answered None: for a permission request (no questions) the text "<tool> <line>" and the options of the new locale keys work.allow and work.deny (both locale files); for a question its first question and option labels. Test with the stand-in link: both kinds of ask are mapped. Draft: branch unit/U-2041 (`git show unit/U-2041:crates/kapel-tui/src/live/work.rs`); take only this part."""
+
+[[unit]]
+id = "U-2183"
+item = "P-038"
+title = "TUI: the work area sends the owner's message to the session"
+deps = ["U-2182"]
+files = ["crates/kapel-tui/src/live/work.rs", "crates/kapel-tui/src/data/mod.rs", "crates/kapel-tui/src/screen/input.rs", "locales/tui/work.ru.toml", "locales/tui/work.en.toml"]
+size = 65
+check = "cargo test -p kapel-tui"
+what = """R-125. crates/kapel-tui/src/live/work.rs: WorkSource::send(id, text): read the conversation page of id; when its ask holds a question, send Action::Answer{notification, reply: Reply::Text{text}}, else Action::SendMessage{session: id, text}; a refused action of a session whose page is not open gives the new Refusal::Finished (data/mod.rs; its text work.refused_finished in both locale files, shown by screen/input.rs refused). Tests with the stand-in link: send gives SendMessage or Answer; a refused send gives Finished when the session is not open and Invalid when it is. Draft: branch unit/U-2041 (`git show unit/U-2041:crates/kapel-tui/src/live/work.rs` and its diff of data/mod.rs, screen/input.rs and the locale files); this part completes the draft."""
