@@ -2,9 +2,10 @@
 
 use crate::live::{Job, Live};
 use crate::{
-    answer, attemptpage, card, connect, connectionactions, create, deviceactions, envpage, jobs, journalpage,
-    lifecycle, limits, mergepage, metrics, notices, ownerword, projects, remarkaction, runpage, sessionactions,
-    stepword, structure, systemactions, systempage, tree, tuisettings, usageaction, versions, withdrawunit,
+    answer, attemptpage, card, connect, connectionactions, conversationpage, create, deviceactions, envpage, jobs,
+    journalpage, lifecycle, limits, mergepage, metrics, notices, ownerword, projects, remarkaction, runpage,
+    sessionactions, stepword, structure, systemactions, systempage, tree, tuisettings, usageaction, versions,
+    withdrawunit,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{ActLater, Later, Pages, Refusal};
@@ -247,6 +248,13 @@ impl<L: Live> Backend<L> {
                 }
                 Page::Notifications(items)
             }
+            (Query::Conversation { session, before, limit }, _) => Page::Conversation(conversationpage::page(
+                events,
+                &mut self.live,
+                session,
+                *before,
+                *limit,
+            )?),
             (Query::Settings, _) => Page::Settings(tuisettings::rows(events)),
             (Query::Folders { device, path }, _) => Page::Folders(self.live.folders(device, path)?),
             (Query::Health, _) => Page::Health(Health {
