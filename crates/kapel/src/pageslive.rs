@@ -2,7 +2,7 @@
 
 use crate::devload::MeasuredLoads;
 use crate::host::{Host, Launching};
-use crate::ownersession::{continue_owner, launch_owner};
+use crate::ownersession::{OwnerProject, continue_owner, launch_owner};
 use crate::ownersessionssh::{
     Far, continuation_launching_ssh, continue_owner_ssh, launch_owner_ssh, owner_launching_ssh,
 };
@@ -178,10 +178,19 @@ impl HostLive {
     }
 
     /// What a job of an owner session needs; without it the direct hook starts or refuses, with no wait.
-    fn far_start(&self, events: &[Recorded], project: &str, device: &str) -> Option<(Arc<CreationParts>, Far)> {
+    fn far_start(&self, events: &[Recorded], project: &str, device: &str) -> Option<(Arc<CreationParts>, Far, String)> {
         let far = self.owner_far(events, device)?;
-        self.folder(project)?;
-        Some((self.creation_of(project)?.clone(), far))
+        let main_branch = self.main_branch(events, project).ok()?;
+        Some((self.creation_of(project)?.clone(), far, main_branch))
+    }
+
+    /// The main branch of the served `project`; refused when its files cannot be loaded (R-077).
+    fn main_branch(&self, events: &[Recorded], project: &str) -> Result<String, Refusal> {
+        let Some(folder) = self.folder(project) else {
+            return Err(Refusal::Unavailable("this core does not serve the project".to_string()));
+        };
+        let files = load_project_or(folder, |name| from_journal(events, name));
+        Ok(files.map_err(Refusal::Refused)?.file.main_branch)
     }
 
     /// The listing of the folders of `path` on `device`, owning all it needs.
@@ -289,15 +298,17 @@ impl HostLive {
         &self,
         core: &mut Core,
         project: &str,
-        launching: impl FnOnce(&CreationParts, &mut Core) -> Result<SessionRecord, Refusal>,
+        launching: impl FnOnce(&CreationParts, &mut Core, OwnerProject) -> Result<SessionRecord, Refusal>,
     ) -> Result<u64, Refusal> {
         let Some(parts) = self.creation_of(project) else {
             return Err(Refusal::Unavailable("no live session host".to_string()));
         };
-        if self.folder(project).is_none() {
-            return Err(Refusal::Unavailable("this core does not serve the project".to_string()));
-        }
-        let record = launching(parts, core)?;
+        let main_branch = &self.main_branch(core.events_after(0), project)?;
+        let owned = OwnerProject {
+            name: project,
+            main_branch,
+        };
+        let record = launching(parts, core, owned)?;
         created_seq(core, &record)
     }
 }
@@ -463,7 +474,7 @@ impl Live for HostLive {
         let new = asked_session(parameters);
         let far = self.owner_far(core.events_after(0), &new.device);
         // Without an ssh device of that name the local launch refuses every device but this one.
-        self.owner_session(core, project, |parts, core| match far {
+        self.owner_session(core, project, |parts, core, project| match far {
             Some(far) => launch_owner_ssh(parts, core, project, new, message, &far),
             None => launch_owner(parts, core, project, new, message).map_err(Refusal::Refused),
         })
@@ -478,10 +489,14 @@ impl Live for HostLive {
         message: &str,
     ) -> Option<Job<SessionEnd>> {
         let new = asked_session(parameters.clone());
-        let (parts, far) = self.far_start(events, project, &new.device)?;
+        let (parts, far, main_branch) = self.far_start(events, project, &new.device)?;
         let (events, project, message) = (events.to_vec(), project.to_string(), message.to_string());
         Some(Box::new(move || {
-            let launching = owner_launching_ssh(&parts, &events, &project, new, &message, &far);
+            let owned = OwnerProject {
+                name: &project,
+                main_branch: &main_branch,
+            };
+            let launching = owner_launching_ssh(&parts, &events, owned, new, &message, &far);
             owner_end(parts, project, launching)
         }))
     }
@@ -494,11 +509,15 @@ impl Live for HostLive {
         closed: &SessionRecord,
         message: &str,
     ) -> Option<Job<SessionEnd>> {
-        let (parts, far) = self.far_start(events, project, &closed.device)?;
+        let (parts, far, main_branch) = self.far_start(events, project, &closed.device)?;
         let (events, project, message) = (events.to_vec(), project.to_string(), message.to_string());
         let closed = closed.clone();
         Some(Box::new(move || {
-            let launching = continuation_launching_ssh(&parts, &events, &project, closed, &message, &far);
+            let owned = OwnerProject {
+                name: &project,
+                main_branch: &main_branch,
+            };
+            let launching = continuation_launching_ssh(&parts, &events, owned, closed, &message, &far);
             owner_end(parts, project, launching)
         }))
     }
@@ -511,7 +530,7 @@ impl Live for HostLive {
         message: &str,
     ) -> Result<u64, Refusal> {
         let far = self.owner_far(core.events_after(0), &closed.device);
-        self.owner_session(core, project, |parts, core| match far {
+        self.owner_session(core, project, |parts, core, project| match far {
             Some(far) => continue_owner_ssh(parts, core, project, closed, message, &far),
             None => continue_owner(parts, core, project, closed, message).map_err(Refusal::Refused),
         })
