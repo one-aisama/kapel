@@ -11,7 +11,7 @@ use crate::pages::{FolderTarget, Page, PageImpl, Win};
 use crate::source::Source;
 use crate::text::t;
 use crate::theme;
-use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 /// The folder the folders of new projects are proposed in.
 const WORK_FOLDER: &str = "~/work";
@@ -270,7 +270,10 @@ impl PageImpl for Newproject {
     }
 
     fn form_key(&self, app: &mut App, win: &Win, key: KeyEvent) -> bool {
+        let command = key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         match (win.sel, key.code) {
+            // A Ctrl or Alt combination is not text of the name.
+            (NAME, KeyCode::Char(_)) if command => {}
             (NAME, KeyCode::Char(ch)) => app.pages.new_project.name.push(ch),
             (NAME, KeyCode::Backspace) => {
                 app.pages.new_project.name.pop();
@@ -313,7 +316,7 @@ impl PageImpl for Newproject {
 mod tests {
     use super::*;
     use crate::draw::rows::row_text;
-    use crate::shot::{press, sample_app, typed};
+    use crate::shot::{ctrl, press, sample_app, typed};
 
     #[test]
     fn the_steps_come_in_order_with_their_defaults() {
@@ -427,5 +430,63 @@ mod tests {
         assert_eq!(extras(&app), (vec!["grok-1"], vec!["laptop-windows"]));
         press(&mut app, &[KeyCode::Down, KeyCode::Right]);
         assert_eq!(extras(&app), (vec!["grok-1"], vec![]));
+    }
+
+    #[test]
+    fn keys_with_ctrl_or_alt_do_not_type_into_the_name() {
+        let mut app = sample_app();
+        app.go(Page::NewProject);
+        typed(&mut app, "app");
+        ctrl(&mut app, 'x');
+        app.handle_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::ALT));
+        assert_eq!(app.pages.new_project.name, "app");
+        app.handle_key(KeyEvent::new(KeyCode::Char('S'), KeyModifiers::SHIFT));
+        assert_eq!(app.pages.new_project.name, "appS");
+    }
+
+    #[test]
+    fn the_device_step_skips_a_withdrawn_device() {
+        let mut app = sample_app();
+        app.go(Page::NewProject);
+        assert!(app.source.withdraw_device("console-linux").is_ok());
+        press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Right]);
+        let device = |app: &App| app.pages.new_project.device_name(app.source.as_ref());
+        assert_eq!(device(&app), "laptop-windows");
+        press(&mut app, &[KeyCode::Left]);
+        assert_eq!(device(&app), "desk-linux");
+    }
+
+    #[test]
+    fn the_hints_follow_the_selected_step() {
+        let pair = |key: &str, text: &str| (key.to_owned(), t(text));
+        let choose = || vec![pair("←→", "newproject.hint_choose")];
+        let remove = || pair("Backspace", "newproject.hint_remove");
+        let own = [
+            (NAME, vec![]),
+            (PRIMARY, choose()),
+            (DEVICE, choose()),
+            (
+                FOLDER,
+                vec![
+                    (t("newproject.hint_text"), t("newproject.hint_path")),
+                    pair("→", "newproject.hint_browse"),
+                ],
+            ),
+            (CONNECTIONS, vec![pair("→", "newproject.hint_add_connection"), remove()]),
+            (DEVICES, vec![pair("→", "newproject.hint_add_device"), remove()]),
+            (SYSTEM, choose()),
+            (SYSTEM + 1, vec![]),
+        ];
+        for (step, keys) in own {
+            let enter = if step <= SYSTEM {
+                "newproject.hint_next"
+            } else {
+                "newproject.hint_create"
+            };
+            let mut expected = vec![pair("↑↓", "newproject.hint_step")];
+            expected.extend(keys);
+            expected.extend([pair("Enter", enter), pair("Esc", "newproject.hint_back")]);
+            assert_eq!(step_hints(step), expected, "step {step}");
+        }
     }
 }
