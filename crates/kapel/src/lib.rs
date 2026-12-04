@@ -25,6 +25,7 @@ pub mod fastselect;
 pub mod fastverdict;
 pub mod feed;
 mod findingsjournal;
+pub mod firststart;
 pub mod fleet;
 pub mod fleetharness;
 pub mod fleetpackages;

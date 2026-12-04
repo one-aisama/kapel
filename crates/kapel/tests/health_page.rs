@@ -23,11 +23,19 @@ impl Drop for Served {
     }
 }
 
-/// Serves a core whose files may not grow past `limit` blocks of 512 bytes: its journal writes then fail for real.
+/// Serves a core whose journal may grow by `limit` blocks of 512 bytes past the first start: writes then fail.
 fn serve(journal: &Path, socket: &Path, limit: &str) -> std::io::Result<Served> {
+    // The first start is journaled before the limit applies, which counts past its records.
+    let mut core = kapel_core::core::Core::open(journal).map_err(std::io::Error::other)?;
+    kapel::firststart::prepare(&mut core).map_err(std::io::Error::other)?;
+    drop(core);
+    let limit = match limit.parse::<u64>() {
+        Ok(room) => (std::fs::metadata(journal)?.len() / 512 + room).to_string(),
+        Err(_) => limit.to_string(),
+    };
     let script = "trap '' XFSZ; ulimit -f \"$1\"; exec \"$2\" serve --journal \"$3\" --socket \"$4\"";
     let child = Command::new("sh")
-        .args(["-c", script, "sh", limit, env!("CARGO_BIN_EXE_kapel")])
+        .args(["-c", script, "sh", &limit, env!("CARGO_BIN_EXE_kapel")])
         .args([journal, socket])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -69,7 +77,7 @@ fn the_health_page_carries_the_journal_write_fault() -> R {
     std::fs::create_dir_all(&dir)?;
     let healthy = health_after_writes(&dir, "h", "unlimited")?;
     assert_eq!(healthy, Page::Health(Health { journal_fault: None }));
-    let failing = health_after_writes(&dir, "f", "1")?;
+    let failing = health_after_writes(&dir, "f", "2")?;
     assert!(
         matches!(&failing, Page::Health(Health { journal_fault: Some(m) }) if !m.is_empty()),
         "{failing:?}"
