@@ -22969,3 +22969,75 @@ parent = ["R-146", "R-147", "R-150", "R-154", "R-157"]
 wave = 3
 
 # ---------- units added by a sub-center for item P-063: SC-102: norms of the default system, later steps (items only)
+
+# ---------- units added by a sub-center for item P-038: SC-107: the New session panel in the window (R-004, assigned by the center)
+
+[[unit]]
+id = "U-2050"
+item = "P-038"
+title = "link: the defaults of a new session of a project"
+deps = ["U-2034"]
+files = ["crates/kapel-link/src/conversation.rs", "crates/kapel-link/src/lib.rs", "crates/kapel-link/src/query.rs", "crates/kapel-link/src/page.rs"]
+size = 45
+check = "cargo test -p kapel-link"
+what = """R-004: the New session panel starts with defaults so that one confirmation is enough. crates/kapel-link/src/conversation.rs: struct SessionDefaults { device: String, folder: String, role: String, model: String, effort: String, permissions: String } (serde names of role, effort and permissions; same derives as the other link types), re-exported in lib.rs; Query::NewSessionDefaults { project: String } in query.rs (add it to the round-trip test) and Page::NewSessionDefaults(SessionDefaults) in page.rs. Test: the page round-trips through one JSON line."""
+
+[[unit]]
+id = "U-2051"
+item = "P-038"
+title = "pages: the core answers the defaults of a new session"
+deps = ["U-2050", "U-2038"]
+files = ["crates/kapel-pages/src/newdefaults.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
+size = 85
+check = "cargo test -p kapel-pages"
+what = """R-004. crates/kapel-pages: the Live hook gets `fn session_defaults(&mut self, _project: &str, found: kapel_link::SessionDefaults) -> kapel_link::SessionDefaults { found }`. New module src/newdefaults.rs: defaults(events, project, now_ms) from the journal: device "local", folder = the first folder of the project on the device "local" in card::project_info (empty without one), role "center", model = the first of its center_models (empty without one), effort "medium", permissions "default". backend.rs answers Query::NewSessionDefaults: refused "no project <p>" for an unregistered project, else the journal defaults passed through live.session_defaults. Tests: defaults of a project with a recorded center session; an unknown project refused; a stand-in Live may replace the model."""
+
+[[unit]]
+id = "U-2052"
+item = "P-038"
+title = "kapel serve: new session defaults from the served project"
+deps = ["U-2051", "U-2040"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/tests/page_conversation.rs"]
+size = 70
+check = "cargo test -p kapel --test page_conversation"
+what = """R-004, R-013. crates/kapel/src/pageslive.rs: HostLive implements the Live hook session_defaults: with its creation parts, model = parts.model and effort = the serde name of parts.effort (these are the center settings of the served project); for the served project the folder is the served folder when the journal gave none. Everything else stays as found. Extend the end-to-end test tests/page_conversation.rs: Query::NewSessionDefaults of the served project answers device "local", role "center", a non-empty folder and model, and Action::NewSession built from exactly these defaults and a message is accepted."""
+
+[[unit]]
+id = "U-2053"
+item = "P-038"
+title = "TUI: the work source starts a session and gives its defaults"
+deps = ["U-2050", "U-2043"]
+files = ["crates/kapel-tui/src/data/work.rs", "crates/kapel-tui/src/live/work.rs", "locales/tui/work.ru.toml", "locales/tui/work.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-004, R-125. crates/kapel-tui/src/data/work.rs: pub struct SessionDraft { project, device, folder, role, model, effort, permissions, message: all String } (Clone, Default, PartialEq, Eq, Debug); WorkSource gets session_defaults(&self, project) -> Option<SessionDraft> (default None) and start_session(&mut self, &SessionDraft) -> Result<String, Refusal> (default Unavailable; returns the id of the new session). crates/kapel-tui/src/live/work.rs: session_defaults reads Query::NewSessionDefaults, with the message of the new locale key work.first_message (both files; a neutral request to read the project and report its state); start_session collects the session numbers of Query::ProjectSessions of the project (active tree and finished), sends Action::NewSession with the draft, reads the page again and returns the new number that starts with "owner-" (Refusal::NotFound when none). Test with a stand-in link: the action carries the draft and the new number is returned; a refused action gives Invalid."""
+
+[[unit]]
+id = "U-2054"
+item = "P-038"
+title = "TUI: the New session panel and its fields"
+deps = ["U-2053", "U-2044"]
+files = ["crates/kapel-tui/src/pages/new_session.rs", "crates/kapel-tui/src/pages/mod.rs", "crates/kapel-tui/src/app.rs", "locales/tui/work.ru.toml", "locales/tui/work.en.toml", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-004. New page crates/kapel-tui/src/pages/new_session.rs (Page::NewSession in pages/mod.rs, in implementation() and in the page test list), built like pages/newproject.rs; its state lives in app::PageStates: the SessionDraft and the text of a session number to continue. pub fn open(app, project: &str): fills the draft from source.session_defaults(project) (an empty draft with that project without one), puts it into the state, opens the page with the cursor on the start row. Rows: project, device, folder, role, model, effort, permissions, message, continue number (empty = a new session), then the start row. Left and right change project (names of source.projects(); refill the defaults), role (center, executor, reviewer), effort (low, medium, high, max) and permissions (default, accept_edits, plan, bypass); typing and Backspace edit device, folder, model, message and number. Labels are locale keys work.new_* in both locale files; neutral words. Enter does nothing yet. Test: open fills the fields from a stand-in source; typing and the arrows change them."""
+
+[[unit]]
+id = "U-2055"
+item = "P-038"
+title = "TUI: the New session panel starts or continues a session and opens it"
+deps = ["U-2054"]
+files = ["crates/kapel-tui/src/pages/new_session.rs", "locales/tui/work.ru.toml", "locales/tui/work.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """R-004, R-125. crates/kapel-tui/src/pages/new_session.rs: Enter on any row: with a non-empty continue number call source.continue_session(number, message), else source.start_session(draft); on success reset the panel state and make the returned session the work area (app.open_session(id)); on a refusal keep the panel and say the text of the new locale key work.new_refused (both files). Tests with a stand-in source: one Enter after open starts with the defaults and the new session is the work area; a continue number continues that session; a refusal keeps the page."""
+
+[[unit]]
+id = "U-2056"
+item = "P-038"
+title = "TUI: key n on the Sessions page opens the New session panel"
+deps = ["U-2055", "U-1998"]
+files = ["crates/kapel-tui/src/pages/sessions.rs", "locales/tui/work.ru.toml", "locales/tui/work.en.toml"]
+size = 55
+check = "cargo test -p kapel-tui"
+what = """R-004 (the panel of a new session is opened with the key n over the Sessions page). crates/kapel-tui/src/pages/sessions.rs: action key 'n' (outside a peek or inside it) opens pages::new_session::open for the project of the selected session, else the project of the current session, else the first project of the source; without any project say the text of the new locale key work.new_no_project. Add the hint n with the key work.new_hint to the page hints (both locale files). Test: n on the sample sessions page opens the panel with the project of the selected row."""
