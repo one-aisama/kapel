@@ -306,11 +306,7 @@ pub fn build_with(
         env_version_checked: false,
         known_requirements,
     };
-    let places = Places {
-        remote,
-        fleet,
-        devices: ssh_devices.clone(),
-    };
+    let places = Places { remote, fleet };
     let (executor, feed, placer) = wire(harness, feed, places, (name.clone(), plan.clone(), rules));
     let stops = feed.stops();
     let mut driver = Driver::new(plan, name, inputs, settings, Vec::new(), executor, Box::new(feed)).with_host(host);
