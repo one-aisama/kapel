@@ -23695,3 +23695,15 @@ files = ["crates/kapel/src/reviews.rs"]
 size = 30
 check = "cargo test -p kapel"
 what = """R-008, R-057. Review note of the refused reviewer reason: for a version mismatch that also lacks required capabilities the failure text of the review names only the versions. In crates/kapel/src/reviews.rs add the missing capabilities to that text when the list is not empty. Test that fails today."""
+
+# ---------- units added by a sub-center for item P-058: SC-105b: flaky page_session test seen red in a gate
+
+[[unit]]
+id = "U-2112"
+item = "P-058"
+title = "kapel tests: the owner session test of page_session allows a loaded machine"
+deps = []
+files = ["crates/kapel/tests/page_session.rs"]
+size = 20
+check = "cargo test -p kapel --test page_session"
+what = """R-055, R-004, flaky test the_owner_creates_a_session_and_continues_it_through_the_socket (crates/kapel/tests/page_session.rs), red once in the gate of a unit that did not touch it. Suspected cause, to confirm with a temporary delay (reverted): the waits are bounded by 10 s and the client link by 5 s, which a loaded machine exceeds while it starts processes. Raise the limits generously (waits 120 s, the link 60 s), keep every assert, make a timed out wait say what it saw; never mark the test ignored, no retry that accepts a failure. PROOF: after the fix run the test at least 20 times in a row, all green, through the run limiter, one run at a time, in the foreground."""
