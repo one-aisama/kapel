@@ -405,7 +405,7 @@
 | `crates/kapel-tui/src/pages/mod.rs` | The page and window types of the interface (R-120, R-129). |
 | `crates/kapel-tui/src/pages/new_session.rs` | The new session panel: what a session starts with, or the number of one to continue (R-004). |
 | `crates/kapel-tui/src/pages/newproject.rs` | The new project form: the draft of its steps and their view (R-142). |
-| `crates/kapel-tui/src/pages/norms.rs` | The Norms page of a project: its setting groups, each opened in place into its settings (R-143, R-144). |
+| `crates/kapel-tui/src/pages/norms.rs` | The Norms page of a project: its setting groups, opened in place, and the norms with their marks (R-143, R-144). |
 | `crates/kapel-tui/src/pages/notices.rs` | The Notifications window: every item that waits for the owner, answered in place (R-124). |
 | `crates/kapel-tui/src/pages/pick.rs` | The pickers of additional connections and devices of a new project (R-142). |
 | `crates/kapel-tui/src/pages/processes.rs` | The processes page: the machines with their load, the live jobs and merges, the journal (R-120). |
