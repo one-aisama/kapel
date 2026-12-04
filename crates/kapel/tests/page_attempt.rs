@@ -1,7 +1,8 @@
-//! The Attempt and Run pages of a served project show the running test of a unit while its gate runs (R-104).
+//! The Attempt and Run pages of a served project show the running test of a unit, then the outcome (R-104).
 #![cfg(target_os = "linux")]
 
 use kapel_core::client::CoreLink;
+use kapel_journal::state::STATUS_KIND;
 use kapel_journal::{Recorded, read_all};
 use kapel_link::StepState::{Current, Done, Pending};
 use kapel_link::{AttemptPage, Link, Page, Query, RunPage, TestRow, TestState};
@@ -104,7 +105,7 @@ fn states(tests: &[TestRow]) -> Vec<(&str, TestState)> {
 }
 
 #[test]
-fn the_attempt_and_run_pages_show_the_running_test_of_a_unit_while_its_gate_waits() -> R {
+fn the_attempt_and_run_pages_show_the_running_test_of_a_unit_and_then_the_outcome() -> R {
     let dir = std::env::temp_dir().join(format!("kapel-page-attempt-{}", std::process::id()));
     let mut served = Served(None, dir.clone());
     let repo = dir.join("repo");
@@ -166,13 +167,34 @@ fn the_attempt_and_run_pages_show_the_running_test_of_a_unit_while_its_gate_wait
     assert_eq!(data(&entries, "gate_tests_planned"), [planned]);
     assert_eq!(data(&entries, "gate_test_started"), [json!({"test": "wait"})]);
 
-    // The gate is let go and ends before the program is stopped, so no waiting step is left behind.
+    // The gate is let go, and the unit gets to its end.
     for clone in std::fs::read_dir(dir.join("units"))? {
         let clone = clone?;
         if clone.file_name().to_string_lossy().starts_with("gate-U-1-") {
             std::fs::write(clone.path().join("go"), "")?;
         }
     }
-    pages(&mut link, |a, _| gate_is(Done)(a)).map_err(explained)?;
+    let gate = run.id;
+    let done = |a: &AttemptPage, _: &RunPage| a.status.as_deref() == Some("done");
+    let (attempt, run) = pages(&mut link, done).map_err(explained)?;
+    assert_eq!(run.id, gate, "{attempt:#?}");
+    assert!(attempt.steps.iter().all(|s| s.state == Done), "{attempt:#?}");
+    let passed = [("wait", TestState::Passed), ("unit check", TestState::Passed)];
+    assert_eq!(states(&attempt.tests), passed, "{attempt:#?}");
+    assert_eq!(states(&run.tests), passed, "{run:#?}");
+    let outcome = (run.state.as_str(), run.outcome.as_deref());
+    assert_eq!(outcome, ("finished", Some("green")), "{run:#?}");
+    // The same results, outcome and status as the journal has.
+    let entries = read_all(&journal)?.events;
+    let results = json!([{"name": "wait", "exit": 0}, {"name": "unit check", "exit": 0}]);
+    assert_eq!(data(&entries, "gate_tests_finished"), [json!({"tests": results})]);
+    let finished = entries
+        .iter()
+        .map(Recorded::event)
+        .filter(|e| e.kind == "run_finished" && e.run.as_deref() == Some(gate.as_str()));
+    let outcomes: Vec<_> = finished.filter_map(|e| e.outcome.map(|o| o.label())).collect();
+    assert_eq!(outcomes, ["green"]);
+    let statuses = data(&entries, STATUS_KIND);
+    assert_eq!(statuses.last().map(|d| &d["status"]), Some(&json!("done")));
     Ok(())
 }
