@@ -131,6 +131,10 @@ mod tests {
                 assert!(matches!(q, Query::Folders { device, path }
                     if device == "d" && (path.is_empty() || path.starts_with("/h"))));
             }
+            if matches!(self.page, Ok(Page::NewSessionDefaults(_))) {
+                assert!(matches!(q, Query::NewSessionDefaults { project }
+                    if project == "p"));
+            }
             self.page.clone()
         }
 
