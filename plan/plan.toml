@@ -24476,3 +24476,25 @@ files = ["crates/kapel/src/pageslive.rs"]
 size = 30
 check = "cargo test -p kapel"
 what = """R-051, R-004 (review finding). crates/kapel/src/pageslive.rs: HostLive session_defaults replaces model and effort by the creation parts only when the asked project is the served one; for another project the defaults stay as found. Test in the same file or beside the existing tests of HostLive: the defaults of another project are unchanged."""
+
+# ---------- cut of U-1666 by the center: over the size limit (about 200 added lines). U-1666 dropped; its draft is on unit/U-1666.
+
+[[unit]]
+id = "U-2186"
+item = "P-050"
+title = "Live test: a sent view comes back as the center's retelling to confirm"
+deps = ["U-2158"]
+files = ["crates/kapel/tests/view_change.rs"]
+size = 100
+check = "cargo test -p kapel --test view_change"
+what = """R-046. New integration test (Unix) crates/kapel/tests/view_change.rs through the real binary, the first half of the draft: the temp project with a center role, two plan items with different parent requirements and one running unit under each (stand-in executors keep the turn open and write their process ids), a stand-in center that answers DECISION: view with a retelling; send Action::ChangeView over the socket; wait for the notification inbox/view-1-confirm and check that its title holds the retelling and that both units are still running. Stop there, with a compact setup: the confirmation is the next unit, so leave out everything only it uses (also in the stand-in script). At most 140 added lines. Test only; if the program does not do this, report it and do not weaken the test."""
+
+[[unit]]
+id = "U-2187"
+item = "P-050"
+title = "Live test: a confirmed view redirects only the affected running unit"
+deps = ["U-2186"]
+files = ["crates/kapel/tests/view_change.rs"]
+size = 90
+check = "cargo test -p kapel --test view_change"
+what = """R-046. Extend crates/kapel/tests/view_change.rs, the second half of the draft: confirm the retelling with the first option of the notification; the stand-in center keeps the task of the redirected case. Check: view_impact names only the first unit and its item; only it is redirected; it waits for answer and the center is called for it with the new view in its task; the second unit stays running, its executor process is alive and its job is running. Test only; if the program does not do this, report it and do not weaken the test."""
