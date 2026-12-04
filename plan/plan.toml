@@ -26346,3 +26346,15 @@ files = ["crates/kapel/src/stepkeeper.rs", "crates/kapel/src/lib.rs", "docs/code
 size = 100
 check = "cargo test -p kapel"
 what = """R-109, R-124, R-010. New module crates/kapel/src/stepkeeper.rs on top of steprun.rs and stepmail.rs: pub struct StepKeeper::new(folder, claude, limiter) with a review limit of 600 s; turn_ended(session_number) marks the session due; advance(core, project, host) never blocks: it takes a returned attempt, starts a due one (due after a turn end, or when the owner words of the project grew), at most one at a time, then delivers the outboxes. Done: record only while the step is still next, then start the following step at once, or queue the line that all template steps are done and building starts. WaitsWord also calls wire_projectcli::raise_item. Add the module line to lib.rs and rebuild docs/code-map.md. One test, kept short, as in the draft: an unwritten step records nothing; written steps are recorded up to the one that waits for the word, with one inbox item. The whole unit, test included, must stay under 150 added lines. Draft: the dropped unit's code is on branch unit/U-2356 (git show unit/U-2356:crates/kapel/src/stepkeeper.rs); take only this part."""
+
+# ---------- units added by a sub-center for item P-058: flaky test that turned the gate of a unit red and blocks its merge
+
+[[unit]]
+id = "U-2361"
+item = "P-058"
+title = "serve: the fleet package test no longer turns gates red at random"
+deps = []
+files = ["crates/kapel/tests/fleet_package.rs", "crates/kapel/src/placer.rs", "crates/kapel/src/devdesk.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-055, flaky test a_device_with_a_newer_package_gets_a_line_only_after_its_repair (crates/kapel/tests/fleet_package.rs): red in two gates of a unit that did not touch it, then green on the same commit. In one of them the assert that no run_started event exists before the repair of the device package found one. First confirm the cause by reading the test and the code it drives; fix it where it is (the test, or the product code if a line really can reach a device whose package check has not passed) without weakening what the test proves. Run the test many times."""
