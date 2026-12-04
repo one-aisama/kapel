@@ -18894,7 +18894,7 @@ what = """R-046, R-014. Nothing produces the center's retelling. centerlaunch.rs
 id = "U-1666"
 item = "P-050"
 title = "Live test: a changed view redirects only the affected running unit"
-deps = ["U-1665"]
+deps = ["U-2158"]
 files = ["crates/kapel/tests/view_change.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -24158,3 +24158,35 @@ files = ["crates/kapel-tui/src/pages/newproject.rs"]
 size = 45
 check = "cargo test -p kapel-tui"
 what = """R-142: found by running the program: the link does not carry the device of a connection, so the device step of src/pages/newproject.rs starts empty and creation is refused until the arrows are used. When the primary connection has no home device and the source lists exactly one device that is not withdrawn, that device is the default; with several the step stays empty. A device chosen by hand wins. Tests. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+# ---------- cut of U-1665 by the center: over the size limit (about 193 added lines). U-1665 dropped; its draft is on unit/U-1665.
+
+[[unit]]
+id = "U-2156"
+item = "P-050"
+title = "The end of a view retelling turn: record it, ask once more or give up"
+deps = ["U-2107"]
+files = ["crates/kapel/src/viewdesk.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel --lib viewdesk"
+what = """R-046, R-014. New public module viewdesk.rs of crate kapel (public items, so nothing is dead code before it is wired): the format text of the answer (first line DECISION: view, then one JSON object with retelling and requirements, a list of numbers); the open call about a view request (session number, view id, nudged); oldest(events, project): the oldest pending request (kapel_wire::viewchange::pending) without an event view_gave_up; settle(core, project, call, is_error, text): parse and record with record_retelling, return the nudge message once on a bad answer, else record view_gave_up (data id, session, reason) and return none; a public give_up for that event. One compact test: a good answer records view_recorded; two bad answers give one nudge, then view_gave_up, and oldest no longer gives that request. No session launch and no change to centerdesk.rs here."""
+
+[[unit]]
+id = "U-2157"
+item = "P-050"
+title = "A center session can be launched to retell a pending view"
+deps = ["U-2156"]
+files = ["crates/kapel/src/centerlaunch.rs", "crates/kapel/src/viewdesk.rs"]
+size = 80
+check = "cargo test -p kapel --lib -- viewdesk center"
+what = """R-046, R-014. centerlaunch.rs: split launch_center so that a center session can be started with a given session number, folder name of the units (made if absent), unit name and prompt; launch_center keeps its behaviour. viewdesk.rs: a public launch(parts, events, number, request, connection) that builds the prompt (the owner's text verbatim, the requirements document of the project, the format text) and starts it through that function with the session number as the folder name and the view id as the unit. One short test with a stand-in claude, as in the desk tests, or a check of the built session record. No change to centerdesk.rs here."""
+
+[[unit]]
+id = "U-2158"
+item = "P-050"
+title = "The center desk has the center retell a pending view"
+deps = ["U-2157"]
+files = ["crates/kapel/src/centerdesk.rs", "crates/kapel/src/viewdesk.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel --lib center"
+what = """R-046, R-014. centerdesk.rs: an open view call beside the open case call, never both; when no unit case is open and the desk is free, take viewdesk::oldest, launch it (session number next_name of center-<view id>) and record its creation the same way as for a case (share that code); a failed launch gives the request up; turn_ended and dropped route that session to viewdesk (send the nudge, else close); a view call on a limited connection is ended and its request stays pending. One test with a stand-in claude as in the desk tests: a pending view gets one center session whose final text gives view_recorded and the confirmation item; a bad answer twice gives view_gave_up and no further session. Make viewdesk private again only if everything in it is used."""
