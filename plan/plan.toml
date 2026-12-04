@@ -25437,3 +25437,25 @@ files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_projectcli.rs"
 size = 60
 check = "cargo test -p kapel"
 what = """R-031: in the tests of crates/kapel/src/wire_steps.rs the Plan step recorded without a plan file is not compared with the journal plan's item count: assert it on the recorded event. Add one test in crates/kapel/src/wire_projectcli.rs that a step waiting for the owner's word, refused on a folder without plan.toml but with the plan record in the journal, still raises its inbox item. No product code change."""
+
+# ---------- units added by a sub-center for item P-048: SC-104b: review notes of U-2207 and U-2209 (R-051)
+
+[[unit]]
+id = "U-2276"
+item = "P-048"
+title = "Test: the probes of a repeated bisection run on the device"
+deps = []
+files = ["crates/kapel/src/fullrunner.rs"]
+size = 25
+check = "cargo test -p kapel"
+what = """Review note: the test a_bisection_with_no_result_here_finds_the_guilty_unit_on_a_device in crates/kapel/src/fullrunner.rs shows only indirectly that the probes ran on the device. Add a direct check: the steps of the second try reached the stand-in ssh (for example a stand-in that notes the commands it was given). Test only."""
+
+[[unit]]
+id = "U-2277"
+item = "P-048"
+title = "A cancelled remote gate does not start the prepare step"
+deps = ["U-2276"]
+files = ["crates/kapel/src/remoterun.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """R-055, review note: remote_gate in crates/kapel/src/remoterun.rs checks the cancel flag only before each gate step, so a flag already set still starts the prepare step of a Linux device. Check the flag before prepare: once it is set nothing starts and every step has no result. Test with the stand-in ssh: with the flag set no command of the prepare or of a step reaches the device."""
