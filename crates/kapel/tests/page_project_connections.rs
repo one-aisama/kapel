@@ -41,12 +41,12 @@ item = [{ id = "P-1", title = "t", parent = ["R-001"], wave = 1 }]
 unit = [{ id = "U-1", item = "P-1", title = "t", files = ["b.txt"], size = 10, check = "test -f b.txt", what = "w" }]
 "#;
 
-/// The stand-in claude: on a user message writes the config folder it sees to `$0.seen` and answers with an
-/// init, without a result: its session stays the only one.
+/// The stand-in claude: on a user message writes the config folder it sees to `$0.seen`, whole at once since
+/// several sessions write it, and answers with an init, without a result: its session does not end.
 const CLAUDE: &str = r#"#!/bin/sh
 while read -r line; do
     case "$line" in *'"type":"user"'*) ;; *) continue ;; esac
-    printf '%s' "$CLAUDE_CONFIG_DIR" > "$0.seen"
+    printf '%s' "$CLAUDE_CONFIG_DIR" > "$0.seen.$$" && mv "$0.seen.$$" "$0.seen"
     printf '%s\n' '{"type":"system","subtype":"init","session_id":"h-1","model":"m1","capabilities":[]}'
 done
 "#;
@@ -185,7 +185,16 @@ fn four_connections_are_offered_and_the_owner_changes_the_listing_of_a_project()
     let mut turns = Vec::new();
     wait_for("the session of the unit", || {
         turns.push(format!("{:?}", driver.turn(&mut core)));
-        core.events_after(0).iter().any(|r| r.event().kind == "session_init")
+        // Another session, a sub-center's, can show its init before the unit's session is even recorded.
+        let events: Vec<_> = core.events_after(0).iter().map(|r| r.event()).collect();
+        let mut created = events
+            .iter()
+            .filter(|e| e.kind == "session_created" && e.unit.as_deref() == Some("U-1"));
+        created.any(|c| {
+            events
+                .iter()
+                .any(|e| e.kind == "session_init" && e.who.session == c.who.session)
+        })
     })
     .map_err(|e| format!("{e}; last turn: {:?}", turns.last()))?;
     let events: Vec<_> = core.events_after(0).iter().map(|r| r.event()).collect();
