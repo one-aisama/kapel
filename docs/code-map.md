@@ -104,7 +104,7 @@
 | `crates/kapel-journal/src/stamp.rs` | Fields the journal fills in itself: the attempt of a unit, harness version and run times (R-100). |
 | `crates/kapel-journal/src/state.rs` | Unit state from the journal: status and time of the last move (R-099, R-101). |
 | `crates/kapel-journal/src/testdir.rs` | Test-only temp folder guard that removes the folder when dropped. |
-| `crates/kapel-journal/src/times.rs` | Open runs, active items and gates, and the times set on the entry that ends each (R-100). |
+| `crates/kapel-journal/src/times.rs` | Open runs, active items, gates, sessions and merges, and the times set on the entry that ends each (R-100). |
 | `crates/kapel-journal/src/write.rs` | Journal writing: JSONL, append only, time set by the journal, flush to disk after every line. |
 | `crates/kapel-link/src/action.rs` | Owner actions of the client link and the replies to notifications (R-124, R-125, R-120, R-134..R-138, R-142). |
 | `crates/kapel-link/src/attempt.rs` | Types of the Attempt and Run pages of a project in the client link: steps, runs and tests (R-104). |
