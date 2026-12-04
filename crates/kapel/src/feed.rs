@@ -352,6 +352,17 @@ impl Feed for LocalFeed {
                         self.turn_ended(core, &turn, None, &mut signals);
                     }
                 }
+                // The session goes on with a message of the owner: no turn end is handled (R-125).
+                Seen::Followed(line) => {
+                    for new in map_incoming(&tag.record, &self.parts.project.name, &line) {
+                        let mut event = new.into_event(0);
+                        event.unit = unit_of(&tag.unit);
+                        if event.kind == "session_result" {
+                            event.kind = "owner_turn".into();
+                        }
+                        write(core, event);
+                    }
+                }
                 Seen::Answered => {
                     if let Err(error) = record_permission_answered(core, &tag.record, &self.parts.project.name) {
                         eprintln!("kapel: an event is not recorded: {error}");

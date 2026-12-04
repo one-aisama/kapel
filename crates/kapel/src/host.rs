@@ -108,6 +108,16 @@ impl Host {
         self.order(number, Command::Send(text.into()));
     }
 
+    /// Gives a session a message of the owner (R-125); blocks until the session task has taken or
+    /// refused it. During a turn the message waits for the turn's end.
+    pub fn say(&self, number: &str, text: &str) -> Result<(), String> {
+        let (outcome, answer) = mpsc::channel();
+        let order = Order::To(number.into(), Command::Say(text.into(), outcome));
+        self.orders.send(order).map_err(|_| ENDED.to_string())?;
+        // A command for no session, or for an ended one, is dropped and its reply channel with it.
+        answer.recv().map_err(|_| format!("session {number} is finished"))?
+    }
+
     /// Answers the session's oldest open request with the owner's reply (R-139); blocks until the
     /// session task has answered. After an error the request, if any, stays open.
     pub fn answer(&self, number: &str, reply: kapel_sessions::OwnerReply) -> Result<(), String> {
