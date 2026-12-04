@@ -1,6 +1,7 @@
 //! Sample data of the Norms page.
 
 use super::Sample;
+use crate::data::Refusal;
 use crate::data::norms::{NormsSource, Setting, SettingChange, SettingGroup};
 
 /// Sample state of the Norms page: the same settings for every project.
@@ -54,6 +55,27 @@ impl NormsSource for Sample {
         } else {
             Vec::new()
         }
+    }
+
+    /// Refuses a change without a reason, to a value outside the list or of an unknown setting.
+    fn set_setting(&mut self, project: &str, name: &str, value: &str, why: &str) -> Result<(), Refusal> {
+        if self.setting_groups(project).is_empty() {
+            return Err(Refusal::NotFound);
+        }
+        let mut settings = self.norms.groups.iter_mut().flat_map(|g| &mut g.settings);
+        let setting = settings.find(|s| s.name == name).ok_or(Refusal::NotFound)?;
+        let listed = setting.choices.is_empty() || setting.choices.iter().any(|c| c == value);
+        if why.is_empty() || !listed {
+            return Err(Refusal::Invalid);
+        }
+        setting.value = value.to_owned();
+        setting.is_default = false;
+        setting.change = Some(SettingChange {
+            who: "owner".to_owned(),
+            when: "now".to_owned(),
+            why: why.to_owned(),
+        });
+        Ok(())
     }
 }
 
