@@ -492,8 +492,9 @@ impl Feed for LocalFeed {
                 let project = parts.project.name.clone();
                 let (started, suites) = (Some(started), Suites::of(&parts.project, events));
                 let findings = Some(self.findings.sender());
+                let mutants = parts.project.mutants.clone();
                 spawn_gate_telling(
-                    repo, units, unit, commit, steps, limiter, project, cancel, started, suites, findings,
+                    repo, units, unit, commit, steps, limiter, project, cancel, started, suites, findings, mutants,
                 )
             },
         ));

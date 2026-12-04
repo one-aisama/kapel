@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use kapel_code::judgments::{Judgment, fingerprint};
 use kapel_code::mutants::{Candidate, LineRef};
@@ -44,13 +45,15 @@ pub fn gate_exit(run: &Result<MutantRun, String>) -> Option<i32> {
 /// Runs the mutants not judged yet in a fresh clone of the commit, and removes the clone.
 pub fn run_mutants(ask: &MutantAsk) -> Result<MutantRun, String> {
     create_unit_folder(&ask.repo, &ask.folder, "mutants", &ask.commit).map_err(|error| error.to_string())?;
-    let run = judged(ask);
+    let run = run_in_clone(ask, &AtomicBool::new(false));
     // A failed removal must not change the answer.
     drop(fs::remove_dir_all(&ask.folder));
     run
 }
 
-fn judged(ask: &MutantAsk) -> Result<MutantRun, String> {
+/// [`run_mutants`] in the clone `ask.folder`, which has the commit checked out and is left in place.
+/// Setting `cancel` stops before the next mutant.
+pub fn run_in_clone(ask: &MutantAsk, cancel: &AtomicBool) -> Result<MutantRun, String> {
     let found = selected(&ask.list, &ask.folder, &ask.base, &ask.commit, &ask.commands)?;
     let found: Vec<(Candidate, String)> = found.into_iter().map(|one| (one.mutant, one.text)).collect();
     let mut store = load(&ask.store)?;
@@ -58,6 +61,9 @@ fn judged(ask: &MutantAsk) -> Result<MutantRun, String> {
     store.abandon(&ask.commit);
     let created = store.plan(&ask.commit, &found);
     for (mutant, text) in found.iter().filter(|(mutant, _)| created.contains(mutant)) {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("the mutants were stopped".to_owned());
+        }
         let judgment = judge(ask, mutant)?;
         store.record(fingerprint(mutant, text), judgment);
         save(&ask.store, &store)?;
