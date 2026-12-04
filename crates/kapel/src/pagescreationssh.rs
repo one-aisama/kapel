@@ -5,6 +5,7 @@ use crate::claudeargs::claude_flags;
 use crate::host::{Launching, Tag};
 use crate::pagescreation::{CreationParts, center_start};
 use crate::pagessshfolders;
+use crate::remoteharness::note_gift_skipped;
 use crate::remotelaunch::{linux_launch, login_launcher_text, windows_launch};
 use kapel_core::pages::Refusal;
 use kapel_device::{Os, SshDevice, SshRunError, run};
@@ -12,7 +13,6 @@ use kapel_journal::Recorded;
 use kapel_link::NewProject;
 use kapel_project::folders::FolderError;
 use kapel_sessions::{Notes, author_rules};
-use serde_json::json;
 use std::time::Duration;
 
 /// How long the folder check on a windows device may take.
@@ -65,9 +65,7 @@ pub fn creation_launching_ssh(
     let (launch, notes) = if os == Os::Windows {
         let launch = started.launch(os, author_rules());
         let notes = Notes::default();
-        let reason = "the cmd launcher of Windows takes no quoted JSON";
-        let data = json!({ "session": started.record.number, "reason": reason });
-        notes.add("session_gift_skipped", data);
+        note_gift_skipped(&notes, started.record.number.as_str());
         (launch.map_err(|e| Refusal::Refused(e.to_string()))?, notes)
     } else {
         gifted_launch(&started, events, os, author_rules(), String::new(), None).map_err(Refusal::Refused)?
@@ -119,6 +117,7 @@ mod tests {
     use kapel_pages::live::Live;
     use kapel_project::card::ProjectKind;
     use kapel_sessions::Effort;
+    use serde_json::json;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
