@@ -4,7 +4,6 @@ use crate::app::App;
 use crate::data::projects::{ProjectRow, ProjectState};
 use crate::draw::rows::{Align, Row, Table, c, cols, cs, item, matches, row_text};
 use crate::draw::view::{View, hints};
-use crate::pages::newproject::NewProjectDraft;
 use crate::pages::{Page, PageImpl, Win};
 use crate::text::{fill, t};
 use crate::theme;
@@ -104,10 +103,7 @@ impl PageImpl for Projects {
         // The position after the shown projects is the row of a new one.
         match shown(app, win).into_iter().nth(win.sel) {
             Some((name, _)) => app.open(Page::Project(name)),
-            None => {
-                app.pages.new_project = NewProjectDraft::default();
-                app.open(Page::NewProject);
-            }
+            None => app.open(Page::NewProject),
         }
     }
 
@@ -124,7 +120,7 @@ impl PageImpl for Projects {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shot::{press, sample_app, typed};
+    use crate::shot::{ctrl, press, sample_app, typed};
     use ratatui::crossterm::event::KeyCode;
 
     fn list() -> App {
@@ -201,11 +197,15 @@ mod tests {
     }
 
     #[test]
-    fn the_last_row_starts_a_new_project_with_an_empty_draft() {
+    fn the_new_project_draft_survives_leaving_the_form() {
         let mut app = list();
-        app.pages.new_project.name.push_str("old");
         press(&mut app, &[KeyCode::End, KeyCode::Enter]);
+        typed(&mut app, "site");
+        ctrl(&mut app, 'k');
+        assert!(app.home && app.stack.is_empty());
+        // The first item of the home menu is the projects page.
+        press(&mut app, &[KeyCode::Enter, KeyCode::End, KeyCode::Enter]);
         assert_eq!(app.win().map(|w| &w.page), Some(&Page::NewProject));
-        assert!(app.pages.new_project.name.is_empty());
+        assert_eq!(app.pages.new_project.name, "site");
     }
 }
