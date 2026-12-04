@@ -24131,7 +24131,7 @@ what = """R-004. In pageslive.rs answer the job forms of the Live trait for an s
 id = "U-2153"
 item = "P-056"
 title = "A remote owner session carries the config folder of its connection: test"
-deps = ["U-2152"]
+deps = ["U-2160"]
 files = ["crates/kapel/src/ownersessionssh.rs"]
 size = 50
 check = "cargo test -p kapel"
@@ -24190,3 +24190,25 @@ files = ["crates/kapel/src/centerdesk.rs", "crates/kapel/src/viewdesk.rs", "crat
 size = 100
 check = "cargo test -p kapel --lib center"
 what = """R-046, R-014. centerdesk.rs: an open view call beside the open case call, never both; when no unit case is open and the desk is free, take viewdesk::oldest, launch it (session number next_name of center-<view id>) and record its creation the same way as for a case (share that code); a failed launch gives the request up; turn_ended and dropped route that session to viewdesk (send the nudge, else close); a view call on a limited connection is ended and its request stays pending. One test with a stand-in claude as in the desk tests: a pending view gets one center session whose final text gives view_recorded and the confirmation item; a bad answer twice gives view_gave_up and no further session. Make viewdesk private again only if everything in it is used."""
+
+# ---------- cut of U-2152 by the center: over the size limit. U-2152 dropped; its draft is on unit/U-2152.
+
+[[unit]]
+id = "U-2159"
+item = "P-056"
+title = "kapel: an owner session on an ssh device is prepared without the core"
+deps = ["U-2151", "U-2150"]
+files = ["crates/kapel/src/ownersessionssh.rs", "crates/kapel/src/ownersession.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-004. Split launch in ownersession.rs so that a new prepare builds the launch from an events snapshot, and add to ownersessionssh.rs the functions that do the folder check and build the launch of a new and of a continued session without the core. Test with the stand-in ssh: the launch is prepared without the core and recording it journals the session; a missing folder journals nothing. The job hooks of kapel serve are the next unit."""
+
+[[unit]]
+id = "U-2160"
+item = "P-056"
+title = "kapel serve starts an owner session on an ssh device outside the core lock"
+deps = ["U-2159"]
+files = ["crates/kapel/src/pageslive.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-004. In pageslive.rs answer session_job and continuation_job of the Live trait for an ssh device with the preparation of ownersessionssh.rs in the job; its end only records and launches. A local device keeps the direct hooks. Test the job through the hooks."""
