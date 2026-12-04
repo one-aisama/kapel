@@ -25405,3 +25405,35 @@ files = ["crates/kapel-tui/src/pages/sessions.rs"]
 size = 70
 check = "cargo test -p kapel-tui"
 what = """R-051, R-004 (review finding). crates/kapel-tui/src/pages/sessions.rs, tests only: key n takes the project of the current session when no row gives one, the first project of the source when there is no current session either, and without any project says the text of work.new_no_project and opens no panel. Use small stand-in sources or the sample source; keep the added lines under the limit of 150. A case that cannot be reached through the page is left out and said in the report of the unit."""
+
+# ---------- units added by a sub-center for item P-055: SC-94b: non-blocking review notes of the journal fallback units (R-051)
+
+[[unit]]
+id = "U-2273"
+item = "P-055"
+title = "Test: a yes on a retelling without any plan is refused and records nothing"
+deps = []
+files = ["crates/kapel-pages/src/answer.rs"]
+size = 35
+check = "cargo test -p kapel-pages"
+what = """R-031: the refusal 'no plan for this project' of the yes on a retelling in crates/kapel-pages/src/answer.rs has no test. Add one: a Live without a plan and a journal without a plan record; the yes is refused with that text, nothing is recorded and the inbox item keeps waiting. No product code change."""
+
+[[unit]]
+id = "U-2274"
+item = "P-055"
+title = "Test: a system session starts on a project folder without its plan file"
+deps = []
+files = ["crates/kapel/src/pageslive.rs"]
+size = 45
+check = "cargo test -p kapel"
+what = """R-031: start_system_session in crates/kapel/src/pageslive.rs takes the journal's plan when the plan file is missing, but no test covers it. Add one with the helpers the tests of that file already have: the plan recorded in the journal, plan.toml deleted, the call gets past loading the project (it starts, or fails with an error that can only come after loading). No product code change."""
+
+[[unit]]
+id = "U-2275"
+item = "P-055"
+title = "Tests: item count of the Plan step and the journal plan in the inbox item of a refused step"
+deps = ["U-2234"]
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_projectcli.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-031: in the tests of crates/kapel/src/wire_steps.rs the Plan step recorded without a plan file is not compared with the journal plan's item count: assert it on the recorded event. Add one test in crates/kapel/src/wire_projectcli.rs that a step waiting for the owner's word, refused on a folder without plan.toml but with the plan record in the journal, still raises its inbox item. No product code change."""
