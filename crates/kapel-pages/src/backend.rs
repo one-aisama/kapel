@@ -760,6 +760,40 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn without_any_plan_the_structure_page_a_withdrawal_and_a_remark_are_refused() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-noplan-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        let before = core.events_after(0).len();
+        let mut backend = Backend::new(NoLive);
+        let query = Query::ProjectStructure { project: "p".into() };
+        let withdraw = Action::WithdrawUnit {
+            project: "p".into(),
+            unit: "U-1".into(),
+            reason: "no need".into(),
+        };
+        let remark = Action::Remark {
+            project: "p".into(),
+            version: None,
+            text: "too slow".into(),
+        };
+        let refusals = [
+            backend.page_at(&core, &query, 0).err(),
+            backend.act(&mut core, &withdraw).err(),
+            backend.act(&mut core, &remark).err(),
+        ];
+        for refused in refusals {
+            assert!(
+                matches!(&refused, Some(Refusal::Unavailable(m)) if m == "no plan for this project"),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(core.events_after(0).len(), before);
+        Ok(())
+    }
+
     /// Keeps the event numbers each device hook was handed.
     #[derive(Default)]
     struct Handed(Vec<Vec<u64>>);
