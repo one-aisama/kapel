@@ -22,7 +22,8 @@ pub struct Windows {
     pub runner_args: Vec<String>,
 }
 
-/// Whether a command that cannot fail by itself gives exit 0 as the gate user.
+/// Whether a command that cannot fail by itself gives exit 0 as the gate user. Only then does
+/// `local.rs` run the prepares of the sandbox, all before the first step and as on Linux.
 pub(crate) fn usable(folder: &Path, sandbox: &Sandbox) -> bool {
     run(folder, "exit 0", PROBE_TIMEOUT_SECS, sandbox, None) == Some(0)
 }
@@ -106,10 +107,9 @@ mod tests {
             runner_args: Vec::new(),
         };
         for windows in [None, Some(missing)] {
-            // Without a prepare, so that only the way to the gate user can stop the gate.
+            // The folder has no manifest, so only the way to the gate user can stop the gate.
             let sandbox = Sandbox {
                 windows,
-                prepare: Vec::new(),
                 ..Sandbox::default()
             };
             for heavy in [false, true] {
