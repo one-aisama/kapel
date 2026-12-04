@@ -99,6 +99,7 @@ pub(super) fn refused(app: &mut App, refusal: Refusal) {
         Refusal::Already => t("work.refused_already"),
         Refusal::UsedBy(names) => fill("work.refused_used_by", &[("names", &names.join(", "))]),
         Refusal::Invalid => t("work.refused_invalid"),
+        Refusal::Said(reason) => reason,
         Refusal::Unavailable => t("work.refused_unavailable"),
         Refusal::Finished => t("work.refused_finished"),
     });
