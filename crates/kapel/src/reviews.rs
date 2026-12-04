@@ -174,11 +174,15 @@ impl Reviews {
         why: &RejectReason,
     ) -> Option<Signal> {
         self.open_to(core, ctx, unit, reviewer)?;
+        let lacking = |missing: &[String]| format!("missing capabilities: {}", missing.join(", "));
         let why = match why {
-            RejectReason::VersionMismatch { pinned, seen, .. } => {
+            RejectReason::VersionMismatch { pinned, seen, missing } if missing.is_empty() => {
                 format!("version mismatch, pinned {pinned}, seen {seen}")
             }
-            RejectReason::MissingCapabilities(missing) => format!("missing capabilities: {}", missing.join(", ")),
+            RejectReason::VersionMismatch { pinned, seen, missing } => {
+                format!("version mismatch, pinned {pinned}, seen {seen}, {}", lacking(missing))
+            }
+            RejectReason::MissingCapabilities(missing) => lacking(missing),
         };
         let reason = format!("the reviewer session was rejected: {why}");
         Some(self.give_up(core, ctx, unit, &reason))
@@ -700,6 +704,24 @@ mod tests {
         let want = "the reviewer session was rejected: missing capabilities: a, b";
         assert_eq!(reason, Some(json!(want)));
         assert_eq!(reviews.refused(&mut temp.1, &ctx(), "U-1", "2", &why), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_reviewer_refused_for_its_version_also_names_the_missing_capabilities() -> R {
+        for (missing, tail) in [
+            (vec!["a".into(), "b".into()], ", missing capabilities: a, b"),
+            (Vec::new(), ""),
+        ] {
+            let (mut temp, mut reviews) = (Temp::new("refused-version")?, handed_in());
+            let (pinned, seen) = ("2".into(), "1".into());
+            let why = RejectReason::VersionMismatch { pinned, seen, missing };
+            reviews.refused(&mut temp.1, &ctx(), "U-1", "2", &why);
+            let last = temp.1.events_after(0).last().map(Recorded::event);
+            let reason = last.and_then(|e| e.data.as_ref()).map(|data| data["reason"].clone());
+            let want = format!("the reviewer session was rejected: version mismatch, pinned 2, seen 1{tail}");
+            assert_eq!(reason, Some(json!(want)));
+        }
         Ok(())
     }
 
