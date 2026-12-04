@@ -36,6 +36,8 @@ pub struct Host {
     orders: UnboundedSender<Order>,
     events: Mutex<mpsc::Receiver<HostEvent>>,
     asked: Asked,
+    /// The answers to questions not delivered yet, by session number, in the order they came (R-006).
+    kept: Mutex<Vec<(String, String)>>,
     /// The Claude Code config folders of this device, by connection name.
     connection_dirs: HashMap<String, String>,
 }
@@ -59,6 +61,7 @@ impl Host {
             orders,
             events: Mutex::new(events),
             asked,
+            kept: Mutex::default(),
             connection_dirs: HashMap::new(),
         })
     }
@@ -136,6 +139,32 @@ impl Host {
         // The map stays usable whatever a panicking holder of the lock did.
         let asked = self.asked.questions.lock().unwrap_or_else(PoisonError::into_inner);
         asked.get(number).cloned().unwrap_or_default()
+    }
+
+    /// Keeps `why`, the denial that answers a question of the session, until `deliver_kept`.
+    pub(crate) fn keep_answer(&self, number: &str, why: String) {
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.push((number.into(), why));
+    }
+
+    /// Delivers each kept answer whose session has a question as its oldest open request; one behind
+    /// an older request stays kept. Returns the sessions whose answer cannot be delivered, with why.
+    pub(crate) fn deliver_kept(&self) -> Vec<(String, String)> {
+        let waiting = std::mem::take(&mut *self.kept.lock().unwrap_or_else(PoisonError::into_inner));
+        let mut lost = Vec::new();
+        for (number, why) in waiting {
+            if !self.asks(&number).is_empty() {
+                if let Err(error) = self.answer(&number, kapel_sessions::OwnerReply::Deny(why)) {
+                    lost.push((number, error));
+                }
+            } else if self.talk(&number).is_some_and(|talk| talk.ask.is_some()) {
+                self.keep_answer(&number, why);
+            } else {
+                // An ended session has no open request either.
+                lost.push((number, "the session has no open request".into()));
+            }
+        }
+        lost
     }
 
     /// The conversation of a session this host has started, live or ended (R-125). It is open
