@@ -67,6 +67,7 @@
 | `crates/kapel-env/src/generalrules.rs` | The built-in general code rules of the new-project template (R-095). |
 | `crates/kapel-env/src/helpcount.rs` | The "did not help" count of a check and the verdict on whether it must be fixed. |
 | `crates/kapel-env/src/lib.rs` | Kapel environment elements: guards and checks with a security or quality class. |
+| `crates/kapel-env/src/normmark.rs` | The mark of each clause of a norm and the counts per setting group (R-143). |
 | `crates/kapel-env/src/norms.rs` | The declaration of a norm that a system applies, read from TOML text (R-143). |
 | `crates/kapel-env/src/onehome.rs` | One rule, one place: finds duplicated and contradicting rules (R-086). |
 | `crates/kapel-env/src/package.rs` | Package manifest of environment elements and docs, with validation. |
@@ -364,6 +365,7 @@
 | `crates/kapel-tui/src/live/card/environment.rs` | The mapping of the environment section of the link to the project card (R-107, R-084). |
 | `crates/kapel-tui/src/live/card/merge.rs` | The mapping of the merge section of the link to the project card (R-107). |
 | `crates/kapel-tui/src/live/devices.rs` | The live devices and Processes page: the devices and machines of the link, its jobs and their journal (R-120). |
+| `crates/kapel-tui/src/live/devices/run.rs` | The mapping of the Run page of the link to the details of a run (R-104, R-125). |
 | `crates/kapel-tui/src/live/newproject.rs` | The live new project steps: the folders of a device and the creation of folders and projects (R-142). |
 | `crates/kapel-tui/src/live/notices.rs` | The live Notifications window: the items of the link as items of the window (R-124). |
 | `crates/kapel-tui/src/live/other.rs` | The live connections and systems: the harness links and the systems of the client link (R-136, R-137). |

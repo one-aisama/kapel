@@ -12,6 +12,7 @@ pub mod declaredchange;
 pub mod devicecheck;
 pub mod generalrules;
 pub mod helpcount;
+pub mod normmark;
 pub mod norms;
 pub mod onehome;
 pub mod package;

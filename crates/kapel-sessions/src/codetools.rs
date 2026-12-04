@@ -93,11 +93,14 @@ impl CodeTools {
         fs::read_to_string(full).map_err(failed)
     }
 
-    /// The answer made from the source files, with a note when the walk was cut.
+    /// The answer made from the source files, with a note when it is empty or the walk was cut.
     fn over_sources(&self, answer: impl FnOnce(&[SourceFile]) -> String) -> Result<String, String> {
         let mut files = Vec::new();
         let cut = walk(&self.root, "", &mut files).map_err(|e| format!("cannot list the folder: {e}"))?;
         let mut text = answer(&files);
+        if text.is_empty() {
+            text.push_str("(no matches)\n");
+        }
         if cut {
             text.push_str(&format!("(cut: only the first {MAX_FILES} source files were read)\n"));
         }
@@ -105,21 +108,27 @@ impl CodeTools {
     }
 }
 
-/// Adds the source files below `folder`, symlinks left out; true when the cap cut the walk.
+/// Adds the source files below `folder`, symlinks and entries whose type or metadata cannot
+/// be read left out; true when the cap cut the walk.
 fn walk(folder: &Path, prefix: &str, files: &mut Vec<SourceFile>) -> std::io::Result<bool> {
     let mut entries = fs::read_dir(folder)?.collect::<std::io::Result<Vec<_>>>()?;
     entries.sort_by_key(fs::DirEntry::file_name);
     for entry in entries {
         let name = entry.file_name().to_string_lossy().into_owned();
         let path = format!("{prefix}{name}");
-        let kind = entry.file_type()?;
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
         if kind.is_dir() {
             let skipped = name.starts_with('.') || name == "target" || name == "node_modules";
             // An unreadable subfolder is left out, the rest of the walk goes on.
             if !skipped && walk(&entry.path(), &format!("{path}/"), files).unwrap_or(false) {
                 return Ok(true);
             }
-        } else if kind.is_file() && is_source(&entry.path()) && entry.metadata()?.len() <= MAX_BYTES {
+        } else if kind.is_file()
+            && is_source(&entry.path())
+            && entry.metadata().is_ok_and(|data| data.len() <= MAX_BYTES)
+        {
             if files.len() == MAX_FILES {
                 return Ok(true);
             }
@@ -217,6 +226,29 @@ mod tests {
         fs::write(set.root.join("big.rs"), big).unwrap();
         let map = set.call("code_map", &json!({}));
         assert_eq!(map, Ok("| `e/f.md` | (no header) |\n".into()));
+    }
+
+    #[test]
+    fn a_map_or_search_without_matches_says_so() {
+        let mut set = tools("nothing", &[("a.rs", "//! Rate limit.\n")]);
+        for name in ["code_map", "code_search"] {
+            let answer = set.call(name, &json!({"query": "absent"}));
+            assert_eq!(answer, Ok("(no matches)\n".into()), "{name}");
+        }
+    }
+
+    /// A folder that can be listed but not entered: names and types are read, metadata is not.
+    #[cfg(unix)]
+    #[test]
+    fn entries_with_unreadable_metadata_do_not_end_the_walk() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut set = tools("broken", &[("a.rs", ""), ("b.rs", "")]);
+        let root = set.root.clone();
+        let mode = |bits| fs::set_permissions(&root, fs::Permissions::from_mode(bits));
+        mode(0o600).unwrap();
+        let map = set.call("code_map", &json!({}));
+        mode(0o700).unwrap();
+        assert_eq!(map, Ok("(no matches)\n".into()));
     }
 
     #[test]
