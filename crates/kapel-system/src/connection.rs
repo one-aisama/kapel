@@ -96,23 +96,43 @@ pub fn added_event(c: &Connection) -> Event {
     }
 }
 
-/// The connections of the owner, in order of addition.
+/// The connection a new core offers from its first start: the fields of the window's first Connect.
+fn first() -> Connection {
+    Connection {
+        name: "claude_code".to_string(),
+        harness: "claude_code".to_string(),
+        login: "claude_code".to_string(),
+        device: "local".to_string(),
+    }
+}
+
+/// The journal event of the first connection, by the program; the writer sets `seq`.
+pub fn first_event() -> Event {
+    let mut event = added_event(&first());
+    event.who.role = Role::Program;
+    event
+}
+
+/// The connections of the owner and the first one, in order of addition.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Connections {
     list: Vec<Connection>,
 }
 
 impl Connections {
-    /// Folds the journal; non-owner, unreadable and refused additions are skipped.
+    /// Folds the journal; unreadable and refused additions are skipped, and so is every non-owner
+    /// addition except the program's addition of the first connection.
     pub fn from_events(events: &[Recorded]) -> Self {
         let mut folded = Self::default();
-        let added = events
-            .iter()
-            .map(Recorded::event)
-            .filter(|event| event.kind == ADDED && event.who.role == Role::Owner);
-        for c in added.filter_map(|event| event.data.as_ref().and_then(|data| Connection::deserialize(data).ok())) {
-            // A refused addition changes nothing.
-            let _ = folded.add(c);
+        for event in events.iter().map(Recorded::event).filter(|event| event.kind == ADDED) {
+            let Some(c) = event.data.as_ref().and_then(|data| Connection::deserialize(data).ok()) else {
+                continue;
+            };
+            let role = event.who.role;
+            if role == Role::Owner || (role == Role::Program && c == first()) {
+                // A refused addition changes nothing.
+                let _ = folded.add(c);
+            }
         }
         folded
     }
@@ -255,6 +275,33 @@ mod tests {
         let folded = Connections::from_events(&journaled("skipped", events));
         let kept = [["a", "h", "work", "d"], ["b", "h", "spare", "d"]].map(connection);
         assert_eq!(folded.list(), kept);
+    }
+
+    #[test]
+    fn the_fold_lists_the_first_connection_of_the_program() {
+        let events = journaled("first", vec![first_event()]);
+        let expected = connection(["claude_code", "claude_code", "claude_code", "local"]);
+        assert_eq!(Connections::from_events(&events).list(), [expected]);
+        let first = events[0].event();
+        assert_eq!((first.kind.as_str(), first.who.role), (ADDED, Role::Program));
+        assert_eq!(first.device.as_deref(), Some("local"));
+    }
+
+    #[test]
+    fn the_fold_skips_any_other_addition_of_the_program() {
+        let others = [
+            ["other", "claude_code", "claude_code", "local"],
+            ["claude_code", "other", "claude_code", "local"],
+            ["claude_code", "claude_code", "other", "local"],
+            ["claude_code", "claude_code", "claude_code", "other"],
+        ];
+        let events = others.map(|fields| {
+            let mut event = added_event(&connection(fields));
+            event.who.role = Role::Program;
+            event
+        });
+        let folded = Connections::from_events(&journaled("program", events.to_vec()));
+        assert_eq!(folded.list(), []);
     }
 
     #[test]
