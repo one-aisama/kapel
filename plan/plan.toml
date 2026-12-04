@@ -25349,3 +25349,25 @@ files = ["crates/kapel-journal/src/times.rs", "crates/kapel-journal/src/stamp.rs
 size = 70
 check = "cargo test -p kapel-journal"
 what = """R-100: crates/kapel-journal/src/times.rs: the memory of open runs is made permanent and taken back together with the other stamps (keep and undo, called from stamp.rs), so a rolled back batch leaves nothing. Tests: times survive a reopen and read back from the file; a rolled back batch leaves no trace. Draft: the dropped unit's code is on branch unit/U-2235 (`git show unit/U-2235:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-060: non-blocking review notes
+
+[[unit]]
+id = "U-2268"
+item = "P-060"
+title = "wire: a switched-off setting element declares nothing"
+deps = []
+files = ["crates/kapel-wire/src/declaredvalue.rs", "crates/kapel-wire/src/systemchecks.rs", "crates/kapel-wire/src/declaredhistory.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-144, R-145. A setting element of a system that is disabled is still listed among the declared settings, its value still switches checks and its default still appears in the history. Leave disabled setting elements out of the effective values (declaredvalue), of the switched-off settings (systemchecks) and of the system history (declaredhistory). Tests, with one that also covers the error for a declaration that cannot be read."""
+
+[[unit]]
+id = "U-2269"
+item = "P-060"
+title = "env: refuse a declaration with two defaults for one fact"
+deps = []
+files = ["crates/kapel-env/src/declared.rs"]
+size = 40
+check = "cargo test -p kapel-env"
+what = """R-144. In kapel-env declared a declaration that names the same fact in two further defaults is refused with an error naming the fact (now only the first ever counts). Test."""
