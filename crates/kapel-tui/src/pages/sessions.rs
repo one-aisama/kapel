@@ -62,20 +62,18 @@ fn columns(third: &str) -> Row {
     cols(&table(), &names.each_ref().map(String::as_str))
 }
 
-/// The tree rows of the found sessions and of every parent above them.
-fn found_tree(sessions: &[SessionInfo], project: &str, found: impl Fn(&SessionInfo) -> bool) -> Vec<(usize, String)> {
+/// The found sessions of a project's tree and every parent above them, in tree order.
+fn found_sessions(sessions: &[SessionInfo], project: &str, found: impl Fn(&SessionInfo) -> bool) -> Vec<SessionInfo> {
     let mut parents = HashSet::new();
-    let mut kept = tree(sessions, project);
+    let mut kept = Vec::new();
     // Children follow their parent in a tree, so from the end a match reaches all above it.
-    kept.reverse();
-    kept.retain(|(index, _)| {
-        let session = &sessions[*index];
-        let keep = found(session) || parents.contains(session.id.as_str());
-        if keep {
+    for (index, _) in tree(sessions, project).into_iter().rev() {
+        let session = &sessions[index];
+        if found(session) || parents.contains(session.id.as_str()) {
             parents.extend(session.parent.as_deref());
+            kept.push(session.clone());
         }
-        keep
-    });
+    }
     kept.reverse();
     kept
 }
@@ -90,8 +88,10 @@ fn build(sessions: &[SessionInfo], projects: &[String], query: &str) -> (Vec<Row
     let mut rows = vec![head(t("sessions.head_projects")), columns("sessions.col_context")];
     let mut ids = Vec::new();
     for project in projects {
-        for (index, prefix) in found_tree(sessions, project, found) {
-            let session = &sessions[index];
+        let shown = found_sessions(sessions, project, found);
+        // The branches are drawn over the shown rows only, so the last of them closes its branch.
+        for (index, prefix) in tree(&shown, project) {
+            let session = &shown[index];
             // Only the central session at the top of a tree names the project.
             let named = if prefix.is_empty() { project.as_str() } else { "" };
             rows.push(row_of(session, prefix, named.to_owned()));
@@ -405,7 +405,24 @@ mod tests {
         assert_eq!(ids, ["center", "sub", "needle"]);
         assert_eq!(
             lines(&rows)[1..4],
-            ["center | alpha | —", "├─ sub |  | —", "│  └─ needle |  | —",]
+            ["center | alpha | —", "└─ sub |  | —", "   └─ needle |  | —",]
+        );
+    }
+
+    #[test]
+    fn search_draws_the_branches_of_the_shown_rows() {
+        let sessions = [
+            session("center", Place::Central, None),
+            session("sub", Place::Sub, Some("center")),
+            session("needle-a", Place::Line, Some("sub")),
+            session("hidden", Place::Line, Some("sub")),
+            session("later", Place::Sub, Some("center")),
+        ];
+        let (rows, ids) = build(&sessions, &["alpha".to_owned()], "needle");
+        assert_eq!(ids, ["center", "sub", "needle-a"]);
+        assert_eq!(
+            lines(&rows)[1..4],
+            ["center | alpha | —", "└─ sub |  | —", "   └─ needle-a |  | —",]
         );
     }
 
