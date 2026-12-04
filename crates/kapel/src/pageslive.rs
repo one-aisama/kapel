@@ -7,7 +7,7 @@ use crate::ownersessionssh::{
     Far, continuation_launching_ssh, continue_owner_ssh, launch_owner_ssh, owner_launching_ssh,
 };
 use crate::ownerstops::OwnerStops;
-use crate::pagescreation::{CreationParts, launch_creation, launch_recorded};
+use crate::pagescreation::{CreationParts, continue_creation, continues_creation, launch_creation, launch_recorded};
 use crate::pagescreationssh::creation_launching_ssh;
 use crate::pagesdevices;
 use crate::pagesdocs;
@@ -529,6 +529,14 @@ impl Live for HostLive {
         closed: SessionRecord,
         message: &str,
     ) -> Result<u64, Refusal> {
+        // It needs no loaded project files: a new project may have none yet.
+        if continues_creation(&closed) {
+            let Some(parts) = self.creation_of(project) else {
+                return Err(Refusal::Unavailable("no live session host".to_string()));
+            };
+            let record = continue_creation(parts, core, project, closed, message).map_err(Refusal::Refused)?;
+            return created_seq(core, &record);
+        }
         let far = self.owner_far(core.events_after(0), &closed.device);
         self.owner_session(core, project, |parts, core, project| match far {
             Some(far) => continue_owner_ssh(parts, core, project, closed, message, &far),
@@ -583,6 +591,7 @@ impl Live for HostLive {
 mod tests {
     use super::*;
     use crate::host::Seen;
+    use crate::pagescreation::creation_start;
     use crate::remoteclone::tests::{Fixture, LOCAL_SH};
     use crate::serve::tests::sample;
     use crate::sessiontask::tests::launching;
@@ -840,6 +849,83 @@ mod tests {
         // Once served, the hook is not asked again: this live has no parts of a first driver.
         let again = live.start_creation_session(&mut core, &new);
         assert_eq!(again, Err(Refusal::Unavailable("no live session host".into())));
+        Ok(())
+    }
+
+    #[test]
+    fn a_continued_creation_session_is_a_creation_session_again() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, folder) = sample("pagescontinued")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let who = serde_json::from_value(serde_json::json!({"role": "owner"}))?;
+        let registered = register_event(core.events_after(0), "demo", ProjectKind::New, who)?;
+        core.record(registered.ok_or("already registered")?.1)?;
+        let created =
+            serde_json::json!({"seq": 0, "kind": "project_created", "project": "demo", "who": {"role": "owner"}});
+        core.record(serde_json::from_value(created)?)?;
+        let claude = dir.0.join("claude");
+        // It keeps its arguments and each user message, and ends a turn on each.
+        let script = r#"#!/bin/sh
+printf '%s\n' "$@" > "$0.args"
+while read -r line; do case "$line" in *'"type":"user"'*)
+    printf '%s\n' "$line" >> "$0.seen"
+    echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}'
+;; esac; done
+"#;
+        // A child writes the script: no handle of this process can keep it busy when it is run.
+        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
+        let mut sh = std::process::Command::new("sh");
+        sh.args(["-c", write, "sh", script]).arg(&claude);
+        assert!(sh.status()?.success());
+        let host = Arc::new(Host::new()?);
+        let parts = CreationParts {
+            host: host.clone(),
+            claude: claude.to_string_lossy().into_owned(),
+            model: "model-c".into(),
+            effort: Effort::Low,
+            pin: None,
+        };
+        let new = NewProject {
+            name: "demo".into(),
+            connection: "conn-a".into(),
+            device: "local".into(),
+            folder: folder.display().to_string(),
+            extra_connections: Vec::new(),
+            extra_devices: Vec::new(),
+            system: "web".into(),
+        };
+        let closed = creation_start(&parts, core.events_after(0), &new)?.record;
+        let mut init = created_event(&closed, "demo");
+        init.kind = "session_init".into();
+        init.data = serde_json::json!({"harness_session": "h-1"});
+        let seq = core.next_seq()?;
+        core.record(init.into_event(seq))?;
+        let mut live = HostLive::new(host.clone()).with_creation(Arc::new(parts));
+        let continued = live.continue_session(&mut core, "demo", closed.clone(), "go on");
+        let seq = continued.map_err(|e| format!("{e:?}"))?;
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        let event = events.find(|e| e.seq == seq && e.kind == "session_created");
+        let data = event.and_then(|e| e.data.clone()).ok_or("not journaled")?;
+        let next: SessionRecord = serde_json::from_value(data)?;
+        assert!(next.number.starts_with("creation-"), "{}", next.number);
+        assert_ne!(next.number, closed.number);
+        assert_eq!(next, SessionRecord::resume(&closed, next.number.clone()));
+        assert!(matches!(
+            polled(&host, 1).as_slice(),
+            [Seen::Line(Incoming::Result { .. })]
+        ));
+        let args = std::fs::read_to_string(dir.0.join("claude.args"))?;
+        let args: Vec<&str> = args.lines().collect();
+        assert!(args.windows(2).any(|pair| pair == ["--resume", "h-1"]), "{args:?}");
+        assert!(live.conversation(&next.number).is_some_and(|talk| talk.open));
+        assert_eq!(live.say(&next.number, "and then"), Ok(()));
+        assert!(matches!(
+            polled(&host, 1).as_slice(),
+            [Seen::Line(Incoming::Result { .. })]
+        ));
+        let seen = std::fs::read_to_string(dir.0.join("claude.seen"))?;
+        for part in ["go on", "current template step", "and then"] {
+            assert!(seen.contains(part), "{part}: {seen}");
+        }
         Ok(())
     }
 

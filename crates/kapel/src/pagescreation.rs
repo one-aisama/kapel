@@ -4,6 +4,7 @@ use crate::centerlaunch::gifted_launch;
 use crate::claudeargs::claude_args;
 use crate::host::{Host, Launching, Tag};
 use crate::localos::local_os;
+use crate::ownersession::continuation;
 use crate::sessionnumbers::next_name;
 use crate::sessiontask::Pin;
 use crate::stepnotes::step_note;
@@ -88,8 +89,49 @@ pub fn launch_creation(parts: &CreationParts, core: &mut Core, new: &NewProject)
 /// Builds, without launching it, the launch of the creation session of `new` on this device.
 fn creation_launching(parts: &CreationParts, events: &[Recorded], new: &NewProject) -> Result<Launching, String> {
     let started = creation_start(parts, events, new)?;
+    built(parts, events, started, Vec::new())
+}
+
+/// Whether `closed` is a creation session of this device: its continuation is a creation session again.
+pub(crate) fn continues_creation(closed: &SessionRecord) -> bool {
+    closed.device == "local" && closed.number.starts_with("creation-")
+}
+
+/// Continues the `closed` creation session of `project` with `message` (R-004, R-142): a new creation session
+/// that resumes its history in the harness, and records it.
+pub(crate) fn continue_creation(
+    parts: &CreationParts,
+    core: &mut Core,
+    project: &str,
+    closed: SessionRecord,
+    message: &str,
+) -> Result<SessionRecord, String> {
+    let events = core.events_after(0);
+    let (_, (closed, harness)) = continuation(events, closed)?;
+    ensure_folder(Path::new(&closed.folder), false).map_err(|e| format!("{}: {e}", closed.folder))?;
+    let seq = events.last().map_or(0, |r| r.event().seq);
+    let seq = seq.checked_add(1).ok_or("the journal has no free sequence number")?;
+    let record = SessionRecord::resume(&closed, next_name(&format!("creation-{seq}"), events));
+    let started = Started {
+        prompt: format!("{message}{}", step_note(project, events)),
+        write_roots: vec![PathBuf::from(&record.folder)],
+        record,
+    };
+    let resume = vec!["--resume".to_string(), harness];
+    let launching = built(parts, events, started, resume)?;
+    launch_recorded(parts, core, project, launching)
+}
+
+/// The launch of the creation session `started` on this device; `extra` ends the arguments of the harness.
+fn built(
+    parts: &CreationParts,
+    events: &[Recorded],
+    started: Started,
+    extra: Vec<String>,
+) -> Result<Launching, String> {
     let here = Some(Path::new(&started.record.folder));
-    let (launch, notes) = gifted_launch(&started, events, local_os(), author_rules(), String::new(), here)?;
+    let (mut launch, notes) = gifted_launch(&started, events, local_os(), author_rules(), String::new(), here)?;
+    launch.args.extend(extra);
     let record = started.record;
     let folder = Path::new(&record.folder);
     Ok(Launching {
