@@ -43,6 +43,7 @@ fn text(system: &System) -> String {
         let kind = match e.kind {
             ElementKind::Guard => "guard",
             ElementKind::Check => "check",
+            ElementKind::Rule => "rule",
         };
         format!("- {kind}: {}", e.text)
     });
@@ -149,6 +150,14 @@ mod tests {
         given.utilities = vec![part("tool")];
         let expected = "## Steps\n1. d\nb\n2. d\nb\n\n## Rules\n- d\nb\n\n## Utilities\n- d (l)";
         assert_eq!(ClaudeCode.feed(&given).unwrap().text, expected);
+    }
+
+    #[test]
+    fn a_rule_element_is_fed_as_a_rule_line() {
+        let mut given = system("web");
+        given.package.elements[0].kind = ElementKind::Rule;
+        let text = ClaudeCode.feed(&given).unwrap().text;
+        assert!(text.ends_with("\n- rule: no secrets"), "{text}");
     }
 
     #[test]

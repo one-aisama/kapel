@@ -891,6 +891,124 @@ The structure and look of the TUI follow the clickable template agreed with the 
 - Source: the owner's words 2026-12-01 (translation): "a name is set - the primary IDE is set, the one on which the start will happen - the device becomes the IDE's by default - a folder is chosen or created: typed in or a file browser opens - then additional IDEs are connected - additional devices with choosing or creating folders - the system is chosen"
 - Origin: owner's decision
 
+## Norms of a system
+
+### R-143 Norms of a system
+- What: a system lists the norms it applies, each with a name, a version, the clauses it covers and, for each clause, the elements that hold it (check, guard, rule) or the mark "text only" or "off"; a clause that the chosen level of a norm asks for and no check or rule holds is listed as a gap; the "Norms" page of a project shows the norms and the settings of the system by group: a group is one row with the number of clauses held by checks and the number switched off; a group opens to its settings, each with its value, "default" or "changed: who, when, why", its norm and clause.
+- Check: test: a system with a norm held by one check; the page shows the clause as held by that check; switching the check off changes the mark to "off" and the page shows the reason from the settings history; a clause with no element shows "text only"; the group row counts both.
+- Source: owner's words 2026-11-29 and 2026-12-03; R-084, R-013; docs/work-system-standards.md, draft R-NEW-5
+- Origin: owner's view
+
+### R-144 Settings declared by a system
+- What: a system may declare settings, each with a name, a closed list of values, a number or a list of words, a default with its reason, a group and a class "security" or "quality"; a default may depend on a recorded fact of the project (new or existing; serves a network or stores user data); a project may override a value; every change at the system level or the project level is recorded by R-106 together with the level; a setting of class "quality" is changed by the center only with a reason; a setting of class "security" is changed only by the owner (R-088); one setting changes one value, and there are no strictness levels that change several settings at once.
+- Check: test: a system declares a setting with the values off and on and the default on; a project override to off without a reason is refused; with a reason the history holds was, became, who, when, why and the level; a security setting changed by the center is refused and the same change by the owner passes; a value outside the list and an undeclared name are refused.
+- Source: R-106, R-088, R-013; owner's word 2026-12-03 on settings; center's decision 2026-12-03 (no strictness presets)
+- Origin: owner's view
+
+### R-145 A rule is not a check
+- What: an element of the environment package is a rule (text given to agents), a check (a command whose exit code decides) or a guard; a check names the step it runs at (skeleton, the gate of every unit, release) and the units it applies to (all, or those that touch listed paths), reports each finding with a place (file and line, or package name) and may be switched on and off by a setting of the system (R-144); the gate runs no rule; a check of the skeleton step must be green before the first unit (R-110).
+- Check: test: the default package holds the general code rules as rules and the gate runs none of them; a check limited to listed paths runs for a unit that touches them and not for another; a check of the release step does not run at the gate of a unit; a red check of the skeleton step keeps that step unpassed; a finding names a file and a line.
+- Source: R-083, R-085, R-110; docs/work-system-standards.md, drafts R-NEW-2 and R-NEW-15, and section 8 (the general code rules are stored as checks)
+- Origin: derived
+
+### R-146 Signs of a system by language
+- What: the signs of skipped, deleted and weakened tests (R-054), the signs of weakened types (R-052), the list of vague words and the list of words that say how and may not stand in "What" (R-025) are data of the project's system, given per language of the stack or of the requirements; the Skeleton step does not pass while a language of the chosen stack has no test signs; a language without type signs is named on the project card as "types not checked".
+- Check: test: a project whose system has test signs for a second language; an edit that adds a skip mark to a test and deletes an assertion gives a red gate naming both; a stack language without test signs is refused at the Skeleton step with the language named; a vague word of another requirements language and a word of the stack's library in "What" are findings.
+- Source: R-052, R-054, R-025; docs/work-system-standards.md, drafts R-NEW-1 and R-NEW-13
+- Origin: derived
+
+### R-147 Reviewer questions from the system
+- What: the questions the reviewer of a unit is asked besides the question of R-057 come from the project's system, each switched by a setting (R-144); the reviewer's task carries the texts of the project's code rules of class "security"; each finding of an added question names a rule or a requirement; style is not assessed.
+- Check: test: a system with two added questions; the reviewer's task holds both and the texts of the security rules; switching a question off by its setting removes it; a finding of an added question without a rule or a requirement is refused.
+- Source: R-057, R-058; docs/work-system-standards.md, draft R-NEW-4
+- Origin: derived
+
+### R-148 Topics the requirements cover
+- What: a project's system may give a list of topics the requirements must cover; the Requirements step passes only when each topic has at least one requirement that names it or a line "not relevant" with a reason; for an existing project the list is filled at the recovery of requirements (R-111), with the mark "gap" where nothing is known.
+- Check: test: a requirements file with neither a requirement nor a "not relevant" line for one topic is refused naming the topic; with the line it passes; with a requirement that names the topic it passes.
+- Source: R-109, R-025; docs/work-system-standards.md, draft R-NEW-7
+- Origin: derived
+
+### R-149 Requirement to test table
+- What: each test that checks a requirement carries the requirement's number in a form the project's system declares; Kapel builds from the code of the main branch a table "requirement to tests", shows the requirements of the baseline version that no test names and computes their share as a metric; the system sets whether the table is off, only reported, or closes the gate; when it closes the gate, a unit whose plan item has a parent requirement checked by a test is red unless it adds or changes a test that names that requirement.
+- Check: test: 3 requirements and tests naming two of them; the table lists the tests of two and shows the third as unchecked; the metric is 1 of 3; with the gate value a unit linked to such a requirement without a test naming it is red; with the report value it is green and the table shows the gap.
+- Source: R-025, R-037; docs/work-system-standards.md, draft R-NEW-3
+- Origin: derived
+
+### R-150 Unstable tests one by one
+- What: where the system switches quarantine on, Kapel records which test gave two outcomes on the same input; such a test leaves the gate only together with a plan item to fix it; the number of tests out of the gate is a metric and is shown on the project page.
+- Check: test: a test that passes and fails on the same commit is marked unstable by name; it is out of the gate and a plan item to fix it exists; taking a test out of the gate without a plan item is refused; with quarantine off no test leaves the gate.
+- Source: R-064, R-044; docs/work-system-standards.md, draft R-NEW-9
+- Origin: derived
+
+### R-151 Kind of change, version number and history
+- What: a unit carries a kind of change (fix, feature, breaking) and, when users see the change, a line for the list of changes with its group; the project's system sets how the number of a green snapshot (R-080) grows: the patch part only, or the major, minor or patch part by the highest kind among its units; when the system asks for it, a list of changes per version is built from these lines; the system gives a template of trailer lines of the merge commit that name the unit, its plan item, its requirements and its kind of change.
+- Check: test: with growth by kind, a snapshot of a fix and a feature after 1.2.3 gets 1.3.0, and with a breaking unit 2.0.0; the list of changes has both lines in their groups; with patch growth the snapshot gets 1.2.4; the merge commit of a unit linked to two requirements has trailer lines naming the unit, the item, both requirements and the kind.
+- Source: R-080; docs/work-system-standards.md, drafts R-NEW-11 and R-NEW-14
+- Origin: derived
+
+### R-152 What a released version keeps
+- What: a check of the release step (R-145) may give files; a version released to a channel for which the system asks for them keeps those files, the hashes of the released files and a record of how it was built (commit, environment package version, commands); when the setting is off, the release goes without them and the project card says so.
+- Check: test: release a version with a release check that gives a file; the version page has the file, the hashes and the build record, and the hash of a released file matches; with the setting off the version has none of them and the card says so.
+- Source: R-081, R-083; docs/work-system-standards.md, draft R-NEW-12
+- Origin: derived
+
+### R-153 Delivery metrics with their definitions
+- What: the metrics (R-105) add the time from the first commit of a unit to the release of its version in each channel, the number of releases per period, the number of tests out of the gate and the share of requirements that no test names; each metric states the definition it is computed by, and a metric that carries the name of an outside definition follows that definition or carries a different name.
+- Check: test: a sample journal with 2 units released at known times; the time to release and the number of releases match the reference; every metric shows its definition.
+- Source: R-105; docs/work-system-standards.md, drafts R-NEW-6, R-NEW-3 and R-NEW-9
+- Origin: derived
+
+### R-154 Mutants at the gate
+- What: the project's system sets which units get mutants on changed lines (R-056): none, the units that touch paths the project names as sensitive, or all; the list of paths is recorded at the Structure step; a surviving mutant is a finding of the gate with its line.
+- Check: test: a unit on a named path with a test that does not check the result: a surviving mutant closes the gate naming the line; the same unit outside the named paths gets no mutant run; with the value none no unit gets one.
+- Source: R-056, R-053; docs/work-system-standards.md, draft R-NEW-8
+- Origin: derived
+
+## The default system
+
+### R-155 The default system
+- What: Kapel ships with one system, the default system: a project registered without a named system gets its system and its default environment package (R-108) from it, and the owner may switch to another (R-135); it lists the norms of the table of the default system, each held by a check, a guard or a rule, or marked "text only"; its settings stand in five groups (requirements, quality of tests, security, release, observability); its general code rules (R-095) are rules, not checks; its settings of class "security" are changed only by the owner and the others by the center with a reason.
+- Check: test: register a project with no system named; its card shows the default system and the package version; the "Norms" page lists every norm of the table with its mark and the five groups; every general code rule of the package is of the kind rule.
+- Source: owner's word 2026-12-03 (the default system built with Kapel carries compliance with the standards); R-108, R-095, R-143; docs/work-system-standards.md, section 8
+- Origin: owner's decision
+
+### R-156 Default system: requirements norms
+- What: the default system has in the group requirements, all of class "quality": the nine product quality characteristics of ISO/IEC 25010:2023 as topics of the Requirements step (R-148), setting req_characteristics (off, on), on for a new project, shown as gaps for an existing one; lists of vague words and of words that say how, for English and Russian and per stack, after ISO/IEC/IEEE 29148:2018, 5.2.7, setting req_wording_language, by default the language of the project's requirements; the requirement to test table (R-149) after ISO/IEC/IEEE 29148:2018, 6.5.2, setting req_traceability (off, report, gate), by default gate for a new project and report for an existing one.
+- Check: test: a new project on the default system with a requirements file that has neither a performance requirement nor a "not relevant" line is refused naming the characteristic; its traceability value is gate; for an existing project it is report and a missing characteristic is shown as a gap.
+- Source: ISO/IEC 25010:2023, clause 1; ISO/IEC/IEEE 29148:2018, 5.2.7 and 6.5.2; docs/work-system-standards.md, drafts R-NEW-3, R-NEW-7, R-NEW-13
+- Origin: derived (draft approved by the center's decision of 2026-12-03 on the owner's word that all proposals are taken)
+
+### R-157 Default system: test quality norms
+- What: the default system has in the group quality of tests, all of class "quality": signs of weakened tests and types (R-146) for Rust, TypeScript and Python, setting weakening_check (off, on), on; mutants on changed lines (R-154), setting mutants (none, sensitive_paths, all), sensitive_paths, the paths being those of authentication, cryptography and permissions named by the rule sec-sensitive; quarantine of unstable tests (R-150), setting flaky_quarantine (off, on), on; the reviewer question whether the tests cover the boundary values and the invalid inputs of the requirement, after ISO/IEC/IEEE 29119-4:2021, 5.2.1 and 5.2.3, setting review_tests_question (off, on), on; for a project with a user interface a check of its accessibility after WCAG 2.2, setting ui_accessibility (off, text, check), check.
+- Check: test: a Python unit that adds a skip mark to a test is red at the gate; the reviewer's task holds the question on boundary values and invalid inputs; the five settings show the defaults named above; a project without a user interface gets no accessibility check.
+- Source: R-052, R-054; Petrovic et al., Practical Mutation Testing at Scale; Software Engineering at Google, chapter 23; ISO/IEC/IEEE 29119-4:2021; WCAG 2.2; docs/work-system-standards.md, drafts R-NEW-1, R-NEW-4, R-NEW-8, R-NEW-9
+- Origin: derived (draft approved by the center's decision of 2026-12-03 on the owner's word that all proposals are taken)
+
+### R-158 Default system: security norms
+- What: the default system has in the group security: an audit of dependencies for known vulnerabilities in the skeleton and the gate of every unit, which also refuses a new dependency that is missing from its registry or was published more recently than a limit in the settings, after NIST SP 800-218, PW.4.4 and RV.1.2, setting dependency_audit (off, high, any), high, class security; a search for secrets in the change, after PW.5.1 and the rule sec-secrets, setting secret_search (off, on), on, class security; the reviewer questions whether a security rule is broken and whether the change holds behaviour the task does not name, after PW.7.2, setting review_security_questions (off, on), on, class security; an OWASP ASVS 5.0.0 level chosen at the Principles step, with the security code rules linked to its requirements and the unheld ones listed as gaps, setting asvs_level (none, 1, 2, 3), 1 for a project that serves a network or stores user data and none otherwise, class security; a static security analysis of the code at the gate, after PW.7.2, setting static_analysis (off, on), on, class security; a requirements topic and rules on personal data, after the GDPR principles and ISO/IEC 27701, setting personal_data (none, on), on for a project that holds data of people, class security; for a product that calls language models, rules and a reviewer question after the OWASP list for such applications, setting llm_app (off, on), off, class security; a check of dependency licences against a list of allowed licences, setting licence_check (off, report, gate), report, class quality; in every project the rule for build agents that text from dependencies, tasks and pages is data and not instructions.
+- Check: test: a unit that adds a dependency with a known vulnerability from a test advisory list is red naming the package; a unit that adds a line with a test secret is red naming the file and line, and the value is absent from the journal (R-102); the center switching secret_search off is refused; by the owner it passes and the card shows it off with the reason; a web project without a chosen level gets level 1 and its gaps are visible.
+- Source: NIST SP 800-218; OWASP ASVS 5.0.0; R-088, R-102; docs/work-system-standards.md, drafts R-NEW-2, R-NEW-4, R-NEW-10, and section 8
+- Origin: derived (draft approved by the center's decision of 2026-12-03 on the owner's word that all proposals are taken)
+
+### R-159 Default system: release norms
+- What: the default system has in the group release, all of class "quality": the version number grows by the kind of change after Semantic Versioning 2.0.0, items 6-8, setting version_rule (patch_only, semver), semver; a list of changes grouped as in Keep a Changelog 1.1.0, setting changelog (off, on), on; trailer lines of the merge commit after the footers of Conventional Commits 1.0.0, setting commit_trailers (off, on), on; a component list in a standard format, hashes and a build record of a release, after NIST SP 800-218, PS.2.1, PS.3.1 and PS.3.2 and SLSA 1.2 Build L1, setting release_files (off, stable, all), stable; a committed lock file of dependencies and a build that follows it strictly, setting locked_build (off, on), on.
+- Check: test: on a new project of the default system a snapshot with a feature unit raises the minor part; its merge commit has the trailer lines; a release to the stable channel has the component list, hashes and build record; a build that would change the lock file is red; the five settings show the defaults named above.
+- Source: Semantic Versioning 2.0.0; Keep a Changelog 1.1.0; Conventional Commits 1.0.0; NIST SP 800-218; SLSA 1.2; docs/work-system-standards.md, drafts R-NEW-11, R-NEW-12, R-NEW-14
+- Origin: derived (draft approved by the center's decision of 2026-12-03 on the owner's word that all proposals are taken)
+
+### R-160 Default system: observability norms
+- What: the default system has in the group observability the setting telemetry_skeleton (off, on), off, class "quality"; when on, the system has rules and a check of the skeleton step that a sample run of the built program writes traces, metrics and logs by the OpenTelemetry semantic conventions.
+- Check: test: with the setting on, a skeleton without telemetry output fails the check; with it off the check is absent.
+- Source: OpenTelemetry semantic conventions; rules api-logging and err-context; docs/work-system-standards.md, draft R-NEW-15
+- Origin: derived (draft approved by the center's decision of 2026-12-03 on the owner's word that all proposals are taken)
+
+### R-161 Default system: profile and templates
+- What: the norms list of the default system names for each of the five DORA delivery metrics the Kapel metric that corresponds to it or says how it differs; the system gives a template of a decision record with its place in a project, and a sample requirement on performance with the test that checks it.
+- Check: inspection: the "Norms" page of a new project shows for each DORA metric the Kapel metric or the difference; the project has the template of a decision record and the sample performance requirement.
+- Source: dora.dev, five metrics; R-105, R-030; docs/work-system-standards.md, draft R-NEW-6 and section 8
+- Origin: derived (draft approved by the center's decision of 2026-12-03 on the owner's word that all proposals are taken)
+
 ## Not in the first version
 
 - Cloud integration: Kapel does not start cloud devices itself; the owner connects them as ordinary ones (R-073). Decision 10.1: "like an ordinary device - can be done later - not urgent now"; automatic start later, if the journal shows regular queue waiting while the owner's own machines are busy.

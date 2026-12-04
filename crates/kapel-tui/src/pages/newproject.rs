@@ -1,8 +1,10 @@
 //! The new project form: the draft of its steps and their view (R-142).
 
 use crate::app::App;
+use crate::data::Refusal;
 use crate::data::card::LinkState;
 use crate::data::harness::HarnessLink;
+use crate::data::newproject::NewProject;
 use crate::draw::rows::{Cell, Row, Table, blank, c, cs, info, item, text};
 use crate::draw::view::{View, hints};
 use crate::pages::{FolderTarget, Page, PageImpl, Win};
@@ -13,6 +15,8 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
 /// The folder the folders of new projects are proposed in.
 const WORK_FOLDER: &str = "~/work";
+/// The name of a project created without one.
+const UNNAMED: &str = "new-project";
 /// The positions of the typed steps, which show a cursor when selected.
 const NAME: usize = 0;
 const FOLDER: usize = 3;
@@ -189,6 +193,37 @@ fn change(app: &mut App, step: usize, forward: bool) {
     draft.tidy(source);
 }
 
+/// Creates the project of the draft, resets the draft and opens the creation session.
+/// A refused project leaves the draft as it is.
+fn create(app: &mut App) {
+    let (draft, source) = (&app.pages.new_project, app.source.as_ref());
+    let mut named = NewProjectDraft {
+        name: draft.name.trim().to_owned(),
+        folder: draft.folder.clone(),
+        ..NewProjectDraft::default()
+    };
+    if named.name.is_empty() {
+        named.name = UNNAMED.to_owned();
+    }
+    let project = NewProject {
+        folder: named.folder_path(),
+        name: named.name,
+        primary: draft.primary_link(source).map(|link| link.id).unwrap_or_default(),
+        device: draft.device_name(source),
+        extra_connections: draft.extra_connections.clone(),
+        extra: draft.extra.clone(),
+        system: draft.system_name(source),
+    };
+    match app.source.create_project(&project) {
+        Ok(id) => {
+            app.pages.new_project = NewProjectDraft::default();
+            app.open_session(&id);
+        }
+        Err(Refusal::Already) => app.say(t("newproject.create_taken")),
+        Err(_) => app.say(t("newproject.create_refused")),
+    }
+}
+
 /// The keys of the selected step.
 fn step_hints(selected: usize) -> Vec<(String, String)> {
     let (step, back) = (t("newproject.hint_step"), t("newproject.hint_back"));
@@ -205,9 +240,8 @@ fn step_hints(selected: usize) -> Vec<(String, String)> {
         DEVICES => pairs.extend([("→", &*device), ("Backspace", &*remove)]),
         _ => {}
     }
-    if selected <= SYSTEM {
-        pairs.push(("Enter", &*next));
-    }
+    let create = t("newproject.hint_create");
+    pairs.push(("Enter", if selected <= SYSTEM { &*next } else { &*create }));
     pairs.push(("Esc", &*back));
     hints(&pairs)
 }
@@ -225,6 +259,13 @@ impl PageImpl for Newproject {
             rows: form_rows(app, win.sel),
             hints: step_hints(win.sel),
             ..View::default()
+        }
+    }
+
+    fn enter(&self, app: &mut App, win: &Win) {
+        // The row after the last step is the create row.
+        if win.sel == SYSTEM + 1 {
+            create(app);
         }
     }
 
@@ -326,6 +367,19 @@ mod tests {
         assert_eq!(chosen(&app), expect("grok-1", "laptop-windows"));
         press(&mut app, &[KeyCode::End, KeyCode::Up, KeyCode::Left]);
         assert_eq!(app.pages.new_project.system.as_deref(), Some("Light build"));
+    }
+
+    #[test]
+    fn creation_opens_the_session_in_the_folder_and_resets_the_draft() {
+        let mut app = sample_app();
+        app.go(Page::NewProject);
+        typed(&mut app, "sample-app");
+        press(&mut app, &[KeyCode::End, KeyCode::Enter]);
+        let session = app.cur_session();
+        let place = session.as_ref().map(|s| (s.project.as_deref(), s.dir.as_str()));
+        assert_eq!(place, Some((Some("sample-app"), "~/work/sample-app")));
+        assert!(app.stack.is_empty() && !app.home);
+        assert!(app.pages.new_project.name.is_empty());
     }
 
     fn with_extras() -> App {

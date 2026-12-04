@@ -1,9 +1,21 @@
 //! A note of a session's rule is journaled as an event of that session (R-006, R-015, R-093).
 
 use kapel_core::core::Core;
-use kapel_sessions::{Note, created_event};
+use kapel_sessions::{Note, OwnerReply, created_event};
 
+use crate::host::Host;
 use crate::sessiontask::Tag;
+
+/// Answers the question the session waits on with a denial that says `why`. A session that has ended, or whose oldest
+/// open request is no question, is left alone. The feed records `permission_answered` when the host reports it.
+pub(crate) fn deny_question(host: &Host, session: &str, why: String) {
+    if host.asks(session).is_empty() {
+        return;
+    }
+    if let Err(error) = host.answer(session, OwnerReply::Deny(why)) {
+        eprintln!("kapel: the question of session {session} is not answered: {error}");
+    }
+}
 
 /// Records one note; a failed write is only printed, the fault stays set in the core.
 pub(crate) fn journal(core: &mut Core, tag: &Tag, project: &str, note: Note) {

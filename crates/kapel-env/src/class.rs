@@ -10,12 +10,14 @@ pub enum Class {
     Quality,
 }
 
-/// Whether an element is a guard or a check.
+/// Whether an element is a guard, a check or a rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ElementKind {
     Guard,
     Check,
+    /// Text given to agents, never run.
+    Rule,
 }
 
 /// Subject of the rule; the first four topics always make an element security-class.
@@ -36,7 +38,7 @@ impl Topic {
     }
 }
 
-/// A guard or check with its class.
+/// A guard, check or rule with its class.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Element {
     pub id: String,
@@ -151,6 +153,13 @@ mod tests {
         let text = "  rule\n";
         let r = create_element("G-1", ElementKind::Guard, Topic::Other, Some(Class::Quality), text);
         assert_eq!(r.map(|e| e.text), Ok(text.to_string()));
+    }
+
+    #[test]
+    fn a_rule_kind_is_named_rule() {
+        let s = serde_json::to_string(&ElementKind::Rule).unwrap_or_default();
+        assert_eq!(s, "\"rule\"");
+        assert_eq!(serde_json::from_str::<ElementKind>(&s).ok(), Some(ElementKind::Rule));
     }
 
     #[test]

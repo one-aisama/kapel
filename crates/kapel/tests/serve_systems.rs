@@ -33,8 +33,8 @@ item = [{ id = "P-1", title = "t", parent = ["R-001"], wave = 1 }]
 unit = [{ id = "U-1", item = "P-1", title = "t", files = ["b.txt"], size = 10, check = "test -f b.txt", what = "w" }]
 "#;
 
-/// A stand-in ssh answering like a Windows device: it fails every sh command, runs git and the marked
-/// step here, and while its marker `.red` exists it spoils the folder of the step first.
+/// A stand-in ssh answering like a Windows device: it fails every sh command, writes and removes files,
+/// runs git and the marked step here, and while its marker `.red` exists it spoils the folder of the step first.
 const SSH: &str = r#"#!/bin/sh
 for last; do :; done
 case "$last" in
@@ -48,6 +48,8 @@ powershell*program:*) name=${last#*program:}; name=${name%%=*}; echo "program:$n
 'cd /d '*) folder=${last#*\"}; run=${last#*/c \"}; cd "${folder%%\"*}" || exit 255
     [ -e "$0.red" ] && rm b.txt
     exec sh -c "${run%\"}";;
+powershell*'::Create('*) file=${last#*"Create('"}; cat > "${file%%\'*}";;
+powershell*Remove-Item*) file=${last#*"-LiteralPath '"}; rm -f "${file%%\'*}";;
 'rmdir '*) ;;
 *) exit 1;;
 esac

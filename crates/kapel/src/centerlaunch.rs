@@ -6,16 +6,25 @@ use crate::localos::local_os;
 use crate::sessionnumbers::next_name;
 use crate::sessiontask::Pin;
 use crate::unitdirs;
+use kapel_device::Os;
+use kapel_gate::reviewtask::ParentText;
 use kapel_journal::Recorded;
+use kapel_metrics::Settings;
 use kapel_model::Role;
 use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
+use kapel_reqs::doc::Heading;
+use kapel_sessions::hardguard::{Launch, ReadGuard};
+use kapel_sessions::start::Started;
 use kapel_sessions::workerinput::WorkerInput;
-use kapel_sessions::{NewSession, Permissions, SessionRecord, StartItem, SystemRef, WorkerRequest};
-use kapel_sessions::{center_rules, start_center};
-use kapel_wire::centercase::Case;
+use kapel_sessions::{CodeTools, NewSession, Notes, Permissions, SessionRecord, StartItem, SystemRef, WorkerRequest};
+use kapel_sessions::{PlanTools, SessionBrief, SessionExtras, brief_of, gift_args};
+use kapel_sessions::{center_rules, guard_main, start_center};
+use kapel_wire::centercase::{Case, CaseKind};
 use kapel_wire::centerfacts::case_prompt;
-use std::path::PathBuf;
+use kapel_wire::centerplan::with_cuts;
+use kapel_wire::systemgift::system_gift;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// What the launch of a center works with; `repo` and `units` are absolute.
@@ -30,8 +39,8 @@ pub struct CenterParts {
     pub pin: Option<Pin>,
 }
 
-/// Starts a fresh center session about `case` on `connection`, in the folder of its unit when there is one;
-/// `extra` follows the prompt of the case.
+/// Starts a fresh center session about `case` on `connection`, in the folder of its unit when there is one,
+/// else (always for an uncomposed case) in its own; `extra` follows the prompt of the case.
 pub fn launch_center(
     parts: &CenterParts,
     events: &[Recorded],
@@ -40,16 +49,20 @@ pub fn launch_center(
     extra: Option<&str>,
 ) -> Result<SessionRecord, String> {
     let project = &parts.project;
-    let setting = project.roles.center.as_ref();
-    let setting = setting.ok_or("the project has no setting for the center role")?;
+    let setting = project.roles.center.as_ref().unwrap_or(&project.roles.executor);
     let number = next_name(&format!("center-{}", case.seq), events);
     let mut folder = parts.units.join(&case.unit);
-    if !folder.is_dir() {
+    let uncomposed = case.kind == CaseKind::Uncomposed;
+    if uncomposed || !folder.is_dir() {
         folder = parts.units.join(&number);
         std::fs::create_dir_all(&folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
     }
     let shown = folder.to_string_lossy().into_owned();
-    let parents = unitdirs::parent_texts(&parts.plan, &parts.requirements, &case.unit);
+    let parents = if uncomposed {
+        item_parents(parts, events, &case.unit)
+    } else {
+        unitdirs::parent_texts(&parts.plan, &parts.requirements, &case.unit)
+    };
     let mut prompt = case_prompt(events, &project.name, &parts.plan, case, &parents, &shown);
     if let Some(extra) = extra {
         prompt = format!("{prompt}\n{extra}");
@@ -75,7 +88,8 @@ pub fn launch_center(
     let mut started =
         start_center(request, &project.name, &case.unit, prompt).map_err(|refused| refused.error.to_string())?;
     started.record.connection = connection;
-    let launch = started.launch(local_os(), center_rules()).map_err(|e| e.to_string())?;
+    let plan = brief_of(&parts.plan, None);
+    let (launch, notes) = gifted_launch(&started, events, local_os(), plan, Some(&folder))?;
     let record = started.record;
     parts.host.launch(Launching {
         tag: Tag {
@@ -85,18 +99,70 @@ pub fn launch_center(
         program: "sh".into(),
         args: claude_args(&record, &parts.claude, &folder, launch.args),
         hooks: launch.hooks,
-        rule: launch.rule,
+        rule: guard_main(project.main_branch.clone(), launch.rule),
         prompt: started.prompt,
         pin: parts.pin.clone(),
-        notes: Default::default(),
+        notes,
     })?;
     Ok(record)
+}
+
+/// The launch of a center or creation session on a device of `os`: it gets the gift of its system and the
+/// plan tool over `plan`, and with a `folder` of this device the code tools and the read guard (R-005, R-093).
+pub(crate) fn gifted_launch(
+    started: &Started,
+    events: &[Recorded],
+    os: Os,
+    plan: String,
+    folder: Option<&Path>,
+) -> Result<(Launch, Notes), String> {
+    let gift = system_gift(events, &started.record.system.name, Role::Center)?;
+    let notes = Notes::default();
+    let brief = SessionBrief {
+        unit: None,
+        plan: plan.clone(),
+        task: String::new(),
+        notes: notes.clone(),
+    };
+    let mut extras = SessionExtras {
+        tools: vec![Box::new(PlanTools(brief))],
+        notes: notes.clone(),
+        read: None,
+    };
+    if let Some(folder) = folder {
+        let root = folder.to_path_buf();
+        extras.tools.push(Box::new(CodeTools { root }));
+        extras.read = Settings::default_of("read_limit_lines").map(|lines| ReadGuard {
+            limit_lines: usize::try_from(lines).unwrap_or(usize::MAX),
+            folder: folder.to_path_buf(),
+        });
+    }
+    let launch = started.launch_with(os, center_rules(), extras);
+    let mut launch = launch.map_err(|e| e.to_string())?;
+    launch.args = gift_args(&gift, &plan, launch.args).map_err(|e| e.to_string())?;
+    Ok((launch, notes))
+}
+
+/// The texts of the parent requirements of an item without units; a gap item is only in the journal.
+fn item_parents(parts: &CenterParts, events: &[Recorded], item: &str) -> Vec<ParentText> {
+    let view = with_cuts(&parts.plan, events, &parts.project.name);
+    let blocks = kapel_reqs::doc::parse(&parts.requirements);
+    let text_of = |id: &String| {
+        let block = blocks.iter().find(
+            |block| matches!(&block.heading, Heading::Requirement { number, .. } if format!("R-{number:03}") == *id),
+        )?;
+        let (id, text) = (id.clone(), block.text.clone());
+        Some(ParentText { id, text })
+    };
+    let found = view.items.iter().filter(|entry| entry.id == item);
+    found.flat_map(|entry| &entry.parent).filter_map(text_of).collect()
 }
 
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use kapel_wire::centercase::CaseKind;
+    use kapel_system::record::Author;
+    use kapel_system::store::SystemStore;
     use std::time::{Duration, Instant};
 
     const PROJECT: &str = r#"
@@ -121,7 +187,7 @@ roles.reviewer = { model = "model-b", effort = "high" }
     }
 
     #[test]
-    fn a_center_starts_in_the_unit_folder_and_not_without_its_role() -> Result<(), Box<dyn std::error::Error>> {
+    fn a_center_starts_in_the_unit_folder_with_its_role_or_the_executors() -> Result<(), Box<dyn std::error::Error>> {
         let dir = Dir(std::env::temp_dir().join(format!("kapel-centerlaunch-{}", std::process::id())));
         let folder = dir.0.join("units").join("U-1");
         std::fs::create_dir_all(&folder)?;
@@ -150,13 +216,30 @@ cat > /dev/null
             kind: CaseKind::Stuck,
             seq: 4,
         };
-        assert!(launch_center(&parts, &[], &case, None, None).is_err());
+        let record = launch_center(&parts, &[], &case, None, None)?;
+        assert_eq!((record.model.as_str(), record.role), ("model-a", Role::Center));
         let seen_file = dir.0.join("claude.seen");
-        assert!(!seen_file.exists() && parts.host.drain().is_empty());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !seen_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::fs::remove_file(&seen_file)?;
         let center = "model = \"model-c\"\neffort = \"low\"";
         let text = format!("{PROJECT}[roles.center]\n{center}\n");
         parts.project = kapel_project::localproject::parse_project(&text)?;
-        let record = launch_center(&parts, &[], &case, None, None)?;
+        let mut core = kapel_core::core::Core::open(&dir.0.join("journal.jsonl"))?;
+        let rule = serde_json::json!({"id": "english", "description": "language", "location": "rules",
+            "body": "write English", "roles": []});
+        let system = serde_json::from_value(serde_json::json!({"name": "demo", "logic": "", "steps": [],
+            "rules": [rule], "utilities": [], "hooks": [], "watchers": [], "counters": [],
+            "plan_template": "template", "package": {"version": 1, "elements": [], "docs": []}}))?;
+        let who = serde_json::from_value(serde_json::json!({"role": "center", "session": "s1"}))?;
+        let author = Author::new(who).map_err(|e| format!("{e:?}"))?;
+        let made = SystemStore::default().create(system, &author);
+        let event = made.map_err(|e| format!("{e:?}"))?;
+        let seq = core.next_seq()?;
+        core.append(event.into_event(seq, "kapel"))?;
+        let record = launch_center(&parts, core.events_after(0), &case, None, None)?;
         assert!(record.number.starts_with("center-4"), "{}", record.number);
         assert_eq!(record.role, Role::Center);
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -167,6 +250,9 @@ cat > /dev/null
         let lines: Vec<&str> = seen.lines().collect();
         assert_eq!(lines.first().map(PathBuf::from), Some(folder));
         assert!(lines.windows(2).any(|pair| pair == ["--model", "model-c"]), "{seen}");
+        let appended = seen.split_once("--append-system-prompt\n").ok_or("no system prompt")?.1;
+        let (appended, _) = appended.split_once("\n--mcp-config\n").ok_or("no tool server")?;
+        assert!(appended.contains("### english: language\nwrite English"), "{seen}");
         Ok(())
     }
 }

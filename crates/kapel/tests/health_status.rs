@@ -5,7 +5,10 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// The upper limit of every wait and timeout here, generous for a loaded machine; a wait ends on its event.
+const LIMIT: Duration = Duration::from_secs(120);
 
 /// A served core that is killed when the test ends, also after a failed assert.
 struct Served(Child);
@@ -27,7 +30,8 @@ fn serve(journal: &Path, socket: &Path, limit: &str) -> std::io::Result<Served> 
         .stderr(Stdio::null())
         .spawn()?;
     let served = Served(child);
-    for _ in 0..500 {
+    let end = Instant::now() + LIMIT;
+    while Instant::now() < end {
         if UnixStream::connect(socket).is_ok() {
             return Ok(served);
         }
@@ -39,7 +43,7 @@ fn serve(journal: &Path, socket: &Path, limit: &str) -> std::io::Result<Served> 
 /// One command to the core; returns the reply line.
 fn command(socket: &Path) -> std::io::Result<String> {
     let mut stream = UnixStream::connect(socket)?;
-    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    stream.set_read_timeout(Some(LIMIT))?;
     writeln!(stream, "{{\"type\":\"hello\",\"version\":1}}")?;
     writeln!(stream, "{{\"type\":\"command\",\"command\":\"note\",\"args\":{{}}}}")?;
     let mut reader = BufReader::new(stream);
