@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
 use kapel_core::core::Core;
-use kapel_gate::steps::Gate;
 use kapel_journal::Event;
 use kapel_merge::bisect::{BisectError, Guilty};
 use kapel_metrics::settings::Settings;
@@ -25,14 +24,13 @@ use serde_json::json;
 
 use crate::feed::{FeedParts, program_event};
 use crate::fullrunjob::{full_steps, reused, spawn_full_run};
-use crate::limiterwait::wait_while_busy;
 use crate::localos::local_os;
 use crate::mergejob::{MergeAsk, Ran, Settled, merge_sandbox};
 use crate::redbisect::spawn_bisect;
 use crate::remoteclone::RemoteRepo;
-use crate::retryplace;
+use crate::retryplace::{self, SplitRun, run_split_gate};
 use crate::rollbackjob::{gave_no_result, settle_rollback, spawn_rollback};
-use crate::suite::Suites;
+use crate::suite::{Suites, unrun};
 use crate::wire_guard::record_full_crashes;
 use crate::wire_versions::{published, unversioned_green};
 
@@ -402,32 +400,22 @@ fn spawn_remote_try(
     suites: Suites,
 ) -> JoinHandle<GateRun> {
     std::thread::spawn(move || {
-        let unrun = |limiter_busy| GateRun {
-            gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
-            prepare_output: None,
-            crashed: Vec::new(),
-            limiter_busy,
-        };
         if let Err(error) = create_unit_folder(&ask.repo, &ask.folder, "full-run", &ask.head) {
             eprintln!("kapel: no full run for {:?}: {error}", ask.head);
-            return unrun(false);
+            return unrun(&steps, false);
         }
-        let units = ask.folder.parent().unwrap_or(&ask.folder);
         let run = match merge_sandbox(crate::wingate::sandbox(), &ask.project, &ask.folder) {
             Some(sandbox) => {
-                let attempt = || {
-                    let mut busy = false;
-                    let parts = suites.expand(steps.clone(), &ask.folder, units, &limiter, &sandbox, &mut busy);
-                    if busy {
-                        return unrun(true);
-                    }
-                    let (remote, repo) = (Arc::clone(&remote), ask.repo.clone());
-                    let thread = retryplace::spawn_retry_gate(remote, repo, ask.unit.clone(), ask.head.clone(), parts);
-                    thread.join().unwrap_or_else(|_| unrun(false))
+                let job = SplitRun {
+                    repo: &ask.repo,
+                    folder: &ask.folder,
+                    unit: &ask.unit,
+                    commit: &ask.head,
+                    suites: &suites,
                 };
-                wait_while_busy(attempt, std::thread::sleep, &waited)
+                run_split_gate(&remote, &job, &steps, (&limiter, &sandbox), &waited)
             }
-            None => unrun(false),
+            None => unrun(&steps, false),
         };
         // A failed removal must not change the result of the run.
         drop(std::fs::remove_dir_all(&ask.folder));
