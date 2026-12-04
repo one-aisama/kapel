@@ -17,7 +17,7 @@ use kapel_wire::fullrun::{
     FullRuns, fold, full_run_no_result, snapshot_green, snapshot_red, snapshot_taken, snapshot_unreproduced,
 };
 use kapel_wire::runevents::{last_full_run_ms, next_run_id, record_full_run_finished, record_full_run_started};
-use kapel_wire::settingslog::settings_from_events;
+use kapel_wire::settingslog::{device_loss_retries, settings_from_events};
 use serde_json::json;
 
 use crate::feed::{FeedParts, program_event};
@@ -339,7 +339,7 @@ fn full_kind(core: &Core, project: &str) -> RunKind {
 /// Journals one more try of what gave no result for snapshot `number`, after `done` further tries; false when
 /// the setting device_loss_retries allows no more, or the try cannot be journaled (R-064).
 fn retry(core: &mut Core, parts: &FeedParts, number: u64, done: u64) -> bool {
-    if done >= setting(core, &parts.project.name, "device_loss_retries") {
+    if done >= device_loss_retries(core.events_after(0), &parts.project.name) {
         return false;
     }
     let data = json!({"snapshot": number, "try": done + 1});

@@ -9,13 +9,12 @@ use crate::runevents::{
     next_run_id, record_run_finished, record_run_queued_with, record_run_refused, record_run_started,
 };
 use crate::session::record_created_for;
-use crate::settingslog::settings_from_events;
+use crate::settingslog::device_loss_retries;
 use crate::status::{MoveRecordError, record_move_in};
 use kapel_core::core::{Core, CoreError};
 use kapel_device::DeviceId;
 use kapel_journal::{Event, Recorded, State};
 use kapel_metrics::kind;
-use kapel_metrics::settings::Settings;
 use kapel_model::{Role, RunOutcome, UnitStatus};
 use kapel_plan::MoveProof;
 use kapel_runs::outcome::DEVICE_LOST;
@@ -283,12 +282,7 @@ fn start_failed(
         failed.device = target;
         core.record(failed)?;
         record_run_finished(core, project, run, unit, None, RunOutcome::NoResult)?;
-        let name = "device_loss_retries";
-        let retries = settings_from_events(core.events_after(0), project)
-            .ok()
-            .and_then(|settings| settings.get(name))
-            .or_else(|| Settings::default_of(name))
-            .unwrap_or_default();
+        let retries = device_loss_retries(core.events_after(0), project);
         if failures(core.events_after(0), project, unit) as u64 > retries {
             return leave_stuck(core, project, unit, reason);
         }

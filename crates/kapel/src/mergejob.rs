@@ -12,7 +12,6 @@ use kapel_core::core::Core;
 use kapel_gate::steps::Gate;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_merge::queue::{Check, Entry, Queue};
-use kapel_metrics::settings::Settings;
 use kapel_model::{Role, RunOutcome};
 use kapel_runs::local::{Crashed, GateRun, Limiter, Step};
 use kapel_runs::sandbox::{BuildDir, Sandbox};
@@ -21,7 +20,7 @@ use kapel_wire::buildloop::Signal;
 use kapel_wire::mergeadmit::MergeAdmitError;
 use kapel_wire::mergerun::{MapTree, MergeRunError, Prepared, admit_and_move};
 use kapel_wire::mergerun::{prepare_merge, remove_merge_folder};
-use kapel_wire::settingslog::settings_from_events;
+use kapel_wire::settingslog::device_loss_retries;
 
 /// What to merge: `change` is the unit commit held in the queue entry, `folder` a path that was
 /// never used.
@@ -274,12 +273,7 @@ fn settled(core: &mut Core, ran: Ran) -> Result<Settled, String> {
 /// often as the setting device_loss_retries allows; then the unit is held (R-064).
 fn no_result(core: &mut Core, ask: &MergeAsk) -> Result<Settled, String> {
     let why = "the merge gate gave no result";
-    let name = "device_loss_retries";
-    let limit = settings_from_events(core.events_after(0), &ask.project)
-        .ok()
-        .and_then(|settings| settings.get(name))
-        .or_else(|| Settings::default_of(name))
-        .unwrap_or_default();
+    let limit = device_loss_retries(core.events_after(0), &ask.project);
     let events = core.events_after(0).iter().rev().map(Recorded::event);
     let own = events.filter(|e| e.project == ask.project && e.unit.as_deref() == Some(&ask.unit));
     // Counted from the hand-in, not by commit: each try of a rollback makes a new revert commit.
