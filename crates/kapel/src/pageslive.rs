@@ -988,6 +988,53 @@ mod tests {
     }
 
     #[test]
+    fn an_owner_start_is_refused_when_the_project_files_cannot_be_loaded() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, folder) = sample("pagesunloadable")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let who = serde_json::from_value(serde_json::json!({"role": "owner"}))?;
+        let registered = register_event(core.events_after(0), "demo", ProjectKind::New, who)?;
+        core.record(registered.ok_or("already registered")?.1)?;
+        let host = Arc::new(Host::new()?);
+        let parts = CreationParts {
+            host: host.clone(),
+            claude: "stand-claude".into(),
+            model: "model-c".into(),
+            effort: Effort::Low,
+            pin: None,
+        };
+        let fixture = Fixture::new("pages-unloadable", LOCAL_SH);
+        let mut live = HostLive::new(host)
+            .with_project("demo".into(), folder.clone())
+            .with_creation(Arc::new(parts))
+            .with_ssh_devices(vec![fixture.remote().device]);
+        let here = Parameters {
+            device: "local".into(),
+            folder: folder.display().to_string(),
+            role: Role::Executor,
+            model: "model-o".into(),
+            effort: Effort::High,
+            permissions: Permissions::Plan,
+        };
+        let far = Parameters {
+            device: "dev-a".into(),
+            ..here.clone()
+        };
+        let events = core.events_after(0).to_vec();
+        assert!(live.session_job(&events, "demo", &far, "look").is_some());
+        // The journal holds no copy of the plan that would replace the file.
+        std::fs::remove_file(folder.join("plan.toml"))?;
+        let refused = live.start_session(&mut core, "demo", here, "look");
+        assert!(
+            matches!(&refused, Err(Refusal::Refused(why)) if why.contains("plan.toml")),
+            "{refused:?}"
+        );
+        assert!(live.session_job(&events, "demo", &far, "look").is_none());
+        // No record at all, so no session_created.
+        assert_eq!(core.events_after(0), events);
+        Ok(())
+    }
+
+    #[test]
     fn folders_are_listed_and_created_on_this_device_only() -> Result<(), Box<dyn std::error::Error>> {
         let (dir, _repo) = sample("pagesfolders")?;
         let root = dir.0.join("browsed");
