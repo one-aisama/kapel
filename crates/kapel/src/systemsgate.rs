@@ -22,9 +22,11 @@ use crate::remoterun::remote_gate;
 /// The longest the removal of the gate folder may take.
 const REMOVE_LIMIT: Duration = Duration::from_secs(600);
 
-/// The first device of the fleet, by id, with the system `os`.
-pub fn pick(fleet: &BTreeMap<String, Arc<RemoteRepo>>, os: Os) -> Option<Arc<RemoteRepo>> {
-    fleet.values().find(|remote| remote.os == os).cloned()
+/// The fleet device with the system `os` for a gate after `further` further tries: the devices
+/// with that system take turns in id order (R-064).
+pub fn pick(fleet: &BTreeMap<String, Arc<RemoteRepo>>, os: Os, further: u64) -> Option<Arc<RemoteRepo>> {
+    let mut turns = fleet.values().filter(|remote| remote.os == os).cycle();
+    turns.nth(usize::try_from(further).unwrap_or_default()).cloned()
 }
 
 /// The gate steps for a device with the system `os`, each with its mark for Windows. Windows gets
@@ -121,7 +123,7 @@ mod tests {
     use kapel_model::RunOutcome;
 
     #[test]
-    fn the_first_device_by_id_with_the_system_is_picked() -> Result<(), Box<dyn std::error::Error>> {
+    fn the_devices_with_the_system_take_turns_in_id_order() -> Result<(), Box<dyn std::error::Error>> {
         let fixture = Fixture::new("pick", LOCAL_SH);
         let mut fleet = BTreeMap::new();
         for (id, os) in [("c", Os::Windows), ("a", Os::Linux), ("b", Os::Windows)] {
@@ -129,9 +131,16 @@ mod tests {
             (remote.os, remote.device.id) = (os, DeviceId::new(id).map_err(|error| format!("{error:?}"))?);
             fleet.insert(id.to_owned(), Arc::new(remote));
         }
-        let found = pick(&fleet, Os::Windows).ok_or("no device")?;
-        assert_eq!(found.device.id.as_str(), "b");
-        assert!(pick(&fleet, Os::Macos).is_none());
+        for (os, further, id) in [
+            (Os::Windows, 0, "b"),
+            (Os::Windows, 1, "c"),
+            (Os::Windows, 2, "b"),
+            (Os::Linux, 1, "a"),
+        ] {
+            let found = pick(&fleet, os, further).ok_or("no device")?;
+            assert_eq!(found.device.id.as_str(), id, "{further}");
+        }
+        assert!(pick(&fleet, Os::Macos, 1).is_none());
         Ok(())
     }
 
