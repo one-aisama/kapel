@@ -94,10 +94,13 @@ pub enum DeclarationError {
     BlankReason,
     EmptyDomain,
     DefaultOutsideDomain,
+    /// Two further defaults name this fact.
+    RepeatedFact(Fact),
 }
 
 /// Reads a declaration; refuses unknown keys, a bad name, a blank group or reason, a list domain
-/// without values and a default outside the domain; further defaults are checked like the plain one.
+/// without values and a default outside the domain; further defaults are checked like the plain one,
+/// and no two of them may name the same fact.
 pub fn parse_declaration(text: &str) -> Result<Declaration, DeclarationError> {
     let declared: Declaration = toml::from_str(text).map_err(|e| DeclarationError::Syntax(e.to_string()))?;
     let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
@@ -117,6 +120,13 @@ pub fn parse_declaration(text: &str) -> Result<Declaration, DeclarationError> {
     let fits = |value| declared.domain.fits(value);
     if !fits(&declared.default) || !further.iter().all(|d| fits(&d.default)) {
         return Err(DeclarationError::DefaultOutsideDomain);
+    }
+    let mut earlier = Vec::new();
+    for d in further {
+        if earlier.contains(&d.fact) {
+            return Err(DeclarationError::RepeatedFact(d.fact));
+        }
+        earlier.push(d.fact);
     }
     Ok(declared)
 }
@@ -230,5 +240,7 @@ reason = "young"
         for (from, to) in [("\"new\"", "\"old\""), ("reason = \"young\"", "")] {
             assert!(matches!(refused(from, to), Err(DeclarationError::Syntax(_))));
         }
+        let twice = refused("\"new\"", "\"networked\"");
+        assert_eq!(twice, Err(DeclarationError::RepeatedFact(Fact::Networked)));
     }
 }
