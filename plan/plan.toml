@@ -23093,3 +23093,12 @@ parent = ["R-148", "R-146", "R-149", "R-156"]
 wave = 3
 
 # ---------- units added by a sub-center for item P-065: SC-102: norms of the default system, later steps (items only)
+
+# Item added by a sub-center for the center: SC-102: norms of the default system, later steps (items only)
+[[item]]
+id = "P-066"
+title = "Norms step 7: release: kind of change, version growth, list of changes, merge trailers, files of a released version"
+parent = ["R-151", "R-152", "R-159"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-066: SC-102: norms of the default system, later steps (items only)
