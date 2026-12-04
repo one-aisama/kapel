@@ -11,6 +11,7 @@ use crate::runevents::{
 use crate::session::record_created_for;
 use crate::settingslog::device_loss_retries;
 use crate::status::{MoveRecordError, record_move_in};
+use crate::unitdiff::UnitDiffError;
 use kapel_core::core::{Core, CoreError};
 use kapel_device::DeviceId;
 use kapel_journal::{Event, Recorded, State};
@@ -74,6 +75,20 @@ pub trait Executor {
 
     /// Starts a reviewer of a unit whose result was accepted; `None`: this executor starts no reviewers.
     fn review(&mut self, _unit: &str, _events: &[Recorded]) -> Option<Result<SessionRecord, Rejected>> {
+        None
+    }
+
+    /// The diff of the unit's `commit` from its base, as git prints it; by default this executor reads none (R-057).
+    fn unit_diff(&self, _unit: &str, _commit: &str) -> Result<String, UnitDiffError> {
+        let why = "this executor reads no unit diffs";
+        Err(UnitDiffError::Io(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            why,
+        )))
+    }
+
+    /// Starts one reviewer for several handed-in units; `None`: this executor starts no batch reviewers (R-057).
+    fn batch_review(&mut self, _units: &[String], _events: &[Recorded]) -> Option<Result<SessionRecord, Rejected>> {
         None
     }
 
