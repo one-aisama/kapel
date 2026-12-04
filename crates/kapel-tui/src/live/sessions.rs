@@ -8,9 +8,13 @@ use crate::data::sessions::{Place, SessionInfo, SessionState, SessionsSource};
 use crate::text::{fill, t};
 
 /// A session as its record tells it; the link carries no connection, and the age only for an
-/// active session.
+/// active session. The empty project name is that of a session writing a system: it belongs to
+/// no project.
 fn row(id: String, name: String, project: &str, state: SessionState, details: SessionDetails) -> SessionInfo {
-    let place = if details.parent.is_some() {
+    let system = project.is_empty();
+    let place = if system {
+        Place::System
+    } else if details.parent.is_some() {
         Place::Sub
     } else {
         Place::Central
@@ -18,7 +22,7 @@ fn row(id: String, name: String, project: &str, state: SessionState, details: Se
     SessionInfo {
         id,
         name,
-        project: Some(project.to_owned()),
+        project: (!system).then(|| project.to_owned()),
         place,
         parent: details.parent,
         device: details.device,
@@ -137,6 +141,10 @@ mod tests {
 
     use super::super::tests::live;
     use super::*;
+    use crate::app::App;
+    use crate::draw::rows::Kind;
+    use crate::pages::sessions::Sessions;
+    use crate::pages::{PageImpl, Win};
     use crate::tree::tree;
 
     fn node(number: &str, context: Option<(u64, u64)>, children: Vec<SessionNode>) -> SessionNode {
@@ -269,6 +277,37 @@ mod tests {
         assert_eq!((outside.place, outside.project.as_deref()), (Place::Outside, Some("p")));
         assert_eq!((outside.device.as_str(), outside.context), ("", None));
         assert_eq!(outside.ended, None);
+    }
+
+    #[test]
+    fn sessions_of_no_project_are_listed_as_system_sessions() {
+        let page = Page::Sessions(vec![ProjectSessions {
+            project: String::new(),
+            active: vec![node("1", None, vec![node("2", None, Vec::new())])],
+            finished: vec![entry("3", "finished")],
+            outside: Vec::new(),
+        }]);
+        let app = App::new(Box::new(live(Ok(page), Ok(Done { seq: None })).0));
+        let rows = app.source.sessions();
+        assert!(rows.iter().all(|s| s.place == Place::System && s.project.is_none()));
+        let view = Sessions.view(&app, &Win::new(crate::pages::Page::Sessions));
+        let shown: Vec<_> = view
+            .rows
+            .iter()
+            .filter(|r| matches!(r.kind, Kind::Head | Kind::Item))
+            .map(|r| r.cells.iter().take(2).map(|c| c.text.clone()).collect::<Vec<_>>())
+            .collect();
+        let system = t("sessions.system_project");
+        let live_row = vec!["n".to_owned(), system.clone()];
+        let expected = [
+            vec![t("sessions.head_projects")],
+            vec![t("sessions.head_systems")],
+            live_row.clone(),
+            live_row,
+            vec![t("sessions.head_journal")],
+            vec!["old".to_owned(), system],
+        ];
+        assert_eq!(shown, expected);
     }
 
     #[test]
