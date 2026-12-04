@@ -45,6 +45,7 @@ pub mod handinjobs;
 pub mod harness;
 pub mod host;
 pub mod hostprep;
+pub mod journaled;
 pub mod journalgate;
 pub mod limiterwait;
 mod linebatch;

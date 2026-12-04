@@ -13,12 +13,13 @@ use crate::fleet::FleetAlive;
 use crate::fleetpackages::FleetPackages;
 use crate::harness::{HarnessParts, LocalHarness};
 use crate::host::Host;
+use crate::journaled::journaled_folders;
 pub use crate::localconfig::local_config_text;
 use crate::localconfig::{connection_dirs, local_pin};
 use crate::newcomer::newcomer;
 use crate::pagescreation::CreationParts;
 use crate::pageslive::HostLive;
-use crate::projectfiles::{ProjectFiles, known_requirements, load_project_or};
+use crate::projectfiles::{ProjectFiles, known_requirements, load_project_or, read_local};
 use crate::recheck::Rechecker;
 use crate::remoteclone::RemoteRepo;
 use crate::remoteserve::{Places, desk_alive, wire};
@@ -186,6 +187,30 @@ pub fn local_drivers(core: &mut Core, projects: Vec<PathBuf>, device: Option<Str
     let mut drivers = built.collect::<Result<Vec<_>, _>>()?;
     share_stops(&mut drivers);
     Ok(drivers)
+}
+
+/// A [`local_driver`] per project of the journal that no driver of `served` serves (R-142, R-060); one that
+/// cannot be built is printed and left out.
+pub fn journaled_drivers(core: &mut Core, served: &[Driver]) -> Vec<Driver> {
+    let given: Vec<(String, PathBuf)> = served.iter().filter_map(Driver::served).collect();
+    let (names, folders): (HashSet<String>, Vec<PathBuf>) = given.into_iter().unzip();
+    let mut drivers = Vec::new();
+    for (name, folder) in journaled_folders(core.events_after(0), &folders) {
+        // A project given by --project from another folder is not served twice.
+        if names.contains(&name) {
+            continue;
+        }
+        // The build would register whatever other project the folder holds.
+        let built = read_local(&folder).and_then(|(_, file)| match file.name == name {
+            true => local_driver(core, folder.clone(), None),
+            false => Err(format!("the folder holds the project {}", file.name)),
+        });
+        match built {
+            Ok(driver) => drivers.push(driver),
+            Err(error) => eprintln!("kapel serve: {name} in {}: {error}", folder.display()),
+        }
+    }
+    drivers
 }
 
 /// The desk of `serve --project` without `--device`: this device runs the sessions, and the sign of life is
