@@ -37,6 +37,7 @@ use crate::reviews::{ReviewCtx, Reviews};
 use crate::subdesk::SubDesk;
 use crate::suite::Suites;
 use crate::systemsgate::steps_for;
+use crate::systemturn::Settled;
 use crate::turns::{TurnEnd, executor_turn};
 use crate::unitdirs::{base_of, main_tip};
 use crate::usage::usage_reading;
@@ -270,6 +271,16 @@ impl Feed for LocalFeed {
                     if owner && matches!(line, Incoming::Result { .. }) {
                         self.parts.host.close(&tag.record.number);
                         self.finished.insert(tag.record.number.clone());
+                    } else if let Incoming::Result { is_error, .. } = &line
+                        && tag.unit.is_empty()
+                        && !self.finished.contains(&tag.record.number)
+                        && !self.stopped.contains(&tag.record.number)
+                        && let Some(settled) = crate::systemturn::turn_ended(core, &self.parts.host, &tag, *is_error)
+                    {
+                        // A nudged system session lives on: only a closed one is finished (R-011).
+                        if settled == Settled::Closed {
+                            self.finished.insert(tag.record.number.clone());
+                        }
                     } else if let (Incoming::Result { is_error, text, .. }, Some(desk)) = (&line, &mut self.center)
                         && tag.record.role == Role::Center
                     {
