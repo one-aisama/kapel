@@ -26088,3 +26088,25 @@ files = ["crates/kapel/src/stop.rs"]
 size = 40
 check = "cargo test -p kapel --lib stop"
 what = """R-116. On Windows main was red in stop::tests::an_error_reply_fails_with_nothing_on_stdout: the stop got no reply within its 30 second wait (error code 10060) and the stand-in's own read timed out with the same code. Earlier the tests a_close_without_an_answer_fails and a_core_gone_without_a_reply_is_stopped failed on Windows with the same code, also after the stand-in's patience was raised. The stand-in in the tests of crates/kapel/src/stop.rs calls read_to_end on each accepted connection, so it replies only after it has seen the end of the client's stream; with both sides of the test timing out after 30 seconds, that end evidently did not arrive (which of the two connections hung is not known; it was not reproduced on Linux). The real server does not depend on it: crates/kapel-core/src/server.rs (serve_client) first calls channel::admit, which reads exactly the access key without a receive timeout, answers every complete line at once, and calls shutdown(Write) before dropping the handles (on Windows a client was seen to get a reset when they were only dropped). Make the stand-in behave the same; test code only, no change to stop() or stop_within. In the stand-in thread of fn against: for every accepted connection call kapel_core::channel::admit with the socket path (a no-op on Linux; on Windows it consumes the key). The first connection is the probe: ignore the result of its admit, read nothing more from it and write nothing to it. For the second connection propagate the admit error, then read exactly the two request lines (hello and the command) through one BufReader with read_line, failing with an UnexpectedEof error if the stream ends before both lines, and check that the second line contains the stop command. Then act as now: Reply writes the text, RemoveAndClose removes the socket, and in both cases call shutdown(Write) (ignoring its error, the client may be gone) before the connection is dropped. Hold keeps both connections open in the returned list. No read_to_end remains in the file. Keep every test and assertion as it is; update the doc comments of Then and of fn against to say what the stand-in now reads."""
+
+# ---------- cut of U-2030 by the center: over the size limit (179 added lines, limit 150). U-2030 dropped; its draft is on unit/U-2030.
+
+[[unit]]
+id = "U-2337"
+item = "P-061"
+title = "tui: the data of the norms on the Norms page"
+deps = ["U-2029", "U-2018"]
+files = ["crates/kapel-tui/src/data/norms.rs", "crates/kapel-tui/src/sample/norms.rs", "crates/kapel-tui/src/live/norms.rs", "crates/kapel-tui/src/pages/norms.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-143. In kapel-tui the data of the norms (mark of a clause: held with the kind and name of each holder, off with the reason, text only, gap; a norm with version and clauses; the clauses held by checks and switched off of a setting group) in data/norms, two norms in the sample and the mapping from the link in the live source, with their tests. The page does not show them yet. Take only this part of the draft."""
+
+[[unit]]
+id = "U-2338"
+item = "P-061"
+title = "tui: the Norms page shows the norms and their marks"
+deps = ["U-2337"]
+files = ["crates/kapel-tui/src/pages/norms.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """R-143. The Norms page shows in each group row the clauses held by checks and switched off, and below the groups each norm with its version and every clause with its mark; texts in both locales. Page tests. Take only this part of the draft."""
