@@ -251,6 +251,7 @@ impl Feed for LocalFeed {
         self.stops.apply(&self.parts.host, &mut self.stopped, &mut self.held);
         let (repo, host) = (&parts.repo, &parts.host);
         crate::dropped::close(core, repo, &parts.project.name, host, &mut self.stopped);
+        crate::silent::sweep(core, &parts.project.name, host, crate::silent::now_ms());
         for HostEvent { tag, seen } in self.parts.host.drain() {
             match seen {
                 Seen::Line(line) => {

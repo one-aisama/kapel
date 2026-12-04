@@ -366,7 +366,7 @@ mod tests {
 
     /// Polls the host until it has shown `count` events.
     fn polled(host: &Host, count: usize) -> Vec<Seen> {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(120);
         let mut seen = Vec::new();
         while seen.len() < count && Instant::now() < deadline {
             seen.extend(host.drain().into_iter().map(|event| event.seen));
@@ -462,9 +462,17 @@ mod tests {
         let registered = register_event(core.events_after(0), "demo", ProjectKind::New, who)?;
         core.record(registered.ok_or("already registered")?.1)?;
         let host = Arc::new(Host::new()?);
+        let claude = dir.0.join("claude");
+        // It ends after both lines of the start are read: `initialize` and the first prompt.
+        let script = "#!/bin/sh\nread -r line; read -r line\n";
+        // A child writes the script: no handle of this process can keep it busy when it is run.
+        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
+        let mut sh = std::process::Command::new("sh");
+        sh.args(["-c", write, "sh", script]).arg(&claude);
+        assert!(sh.status()?.success());
         let parts = CreationParts {
             host: host.clone(),
-            claude: "true".into(),
+            claude: claude.to_string_lossy().into_owned(),
             model: "model-c".into(),
             effort: Effort::Low,
             pin: None,

@@ -27,6 +27,7 @@ impl App {
             KeyCode::Char('k') if ctrl => self.go_home(),
             KeyCode::Char('w') if ctrl => self.go(Page::Notices),
             KeyCode::Char('s') if ctrl => self.open_switch(),
+            KeyCode::Char('r') if ctrl && self.waiting.is_some() => self.start_core(),
             KeyCode::F(1) => self.help = true,
             KeyCode::Left if alt => self.switch_session(-1),
             KeyCode::Right if alt => self.switch_session(1),
