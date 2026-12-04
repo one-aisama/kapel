@@ -403,10 +403,20 @@ decision = { owner = { option = 0 } }"#,
         let error = record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude")).err();
         assert!(error.as_ref().is_some_and(|e| e.contains("plan.toml: ")), "{error:?}");
         let mut core = Core::open(&dir.0.join("journal.jsonl")).map_err(|error| format!("{error:?}"))?;
+        // The event keeps no item count: a journal plan without items is refused, the one with an item passes.
+        let empty = parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?;
+        record_plan_file(&mut core, "demo", &empty).map_err(|error| format!("{error:?}"))?;
+        let error = record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude")).err();
+        assert!(
+            error.as_ref().is_some_and(|e| e.contains("CheckFailed(Plan)")),
+            "{error:?}"
+        );
         let plan = parse_plan(FILES[1].1).map_err(|error| format!("{error:?}"))?;
         record_plan_file(&mut core, "demo", &plan).map_err(|error| format!("{error:?}"))?;
         // The registration of the temp journal has seq 0: the events are read from the file.
         let event = record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude"))?;
+        assert_eq!(event.project, "demo");
+        assert_eq!(event.data, Some(serde_json::json!({ "step": Step::Plan })));
         core.record(event).map_err(|error| format!("{error:?}"))?;
         assert_eq!(progress("demo", &dir.events()?).next(), None);
         Ok(())

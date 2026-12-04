@@ -174,8 +174,10 @@ mod tests {
     use crate::wire_steps::tests::Dir;
     use kapel_core::channel::UnixListener;
     use kapel_journal::read_all;
+    use kapel_plan::parse_plan;
     use kapel_project::retelling::Retelling;
     use kapel_runs::local::Limiter;
+    use kapel_wire::planjournal::record_plan_file;
     use std::time::Duration;
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
@@ -240,6 +242,28 @@ mod tests {
         let data = added[0].event().data.clone().ok_or("no data")?;
         let text = std::fs::read_to_string(dir.0.join(".kapel/template/retelling.toml"))?;
         assert_eq!(data["subject"], toml::from_str::<Retelling>(&text)?.target());
+        Ok(())
+    }
+
+    #[test]
+    fn without_the_plan_file_a_refused_view_step_raises_its_item_from_the_journal_plan() -> Outcome {
+        let dir = Dir::new("cli-word-rebuilt")?;
+        let (journal, socket) = (dir.0.join("w.jsonl"), dir.0.join("s.sock"));
+        register(&journal, &socket, &dir.0, ProjectKind::New)?;
+        let text = std::fs::read_to_string(dir.0.join("plan.toml"))?;
+        let plan = parse_plan(&text).map_err(|e| format!("{e:?}"))?;
+        on_stopped_core(&journal, &socket, |core| {
+            record_plan_file(core, "demo", &plan).map_err(|e| format!("{e:?}"))?;
+            Ok(String::new())
+        })?;
+        std::fs::remove_file(dir.0.join("plan.toml"))?;
+        for name in ["description", "principles", "requirements"] {
+            step(&journal, &socket, &dir.0, name, &env())?;
+        }
+        let refused = step(&journal, &socket, &dir.0, "view_confirmation", &env());
+        assert!(refused.is_err_and(|e| e.contains("refused") && !e.contains("no inbox item")));
+        let added = kinds(&journal)?.into_iter().filter(|kind| kind == "inbox_item_added");
+        assert_eq!(added.count(), 1);
         Ok(())
     }
 
