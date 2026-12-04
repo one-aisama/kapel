@@ -16,6 +16,9 @@ type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 /// The upper limit of a wait for an event, generous for a loaded machine; the wait ends on the event.
 const LIMIT: Duration = Duration::from_secs(120);
 
+/// The longest a turn may take: it allows a loaded machine and is far below the time the blocked stand-in holds.
+const TURN_BOUND: Duration = Duration::from_secs(60);
+
 const PROJECT: &str = r#"
 name = "sample"
 plan = "plan.toml"
@@ -37,7 +40,8 @@ unit = [{ id = "U-1", item = "P-1", title = "t", files = ["b.txt"], size = 10, c
 
 /// A stand-in ssh: it answers the probe and the load like a Linux device and runs every other command here.
 /// The creation of the unit folder fails once if `.fail` lies beside it; else it notes `.blocked` and waits for
-/// the file `release`, and after about 30 s it gives up as unreachable, so a turn that waits for it fails.
+/// the file `release`. It gives up as unreachable after at least 600 s (counted pauses, so a slow machine only
+/// makes it longer), so a turn that waits for it fails, or at once when its folder is removed.
 const SSH: &str = r#"#!/bin/sh
 for last; do :; done
 case "$last" in
@@ -47,7 +51,7 @@ case "$last" in
     : > "$0.blocked"
     n=0
     while [ ! -e "${0%/*}/release" ]; do
-        n=$((n + 1)); [ "$n" -le 600 ] || exit 255
+        n=$((n + 1)); [ -d "${0%/*}" ] && [ "$n" -le 12000 ] || exit 255
         sleep 0.05
     done
     exec sh -c "$last";;
@@ -128,7 +132,7 @@ fn done(core: &Core) -> bool {
 fn turn(core: &mut Core, driver: &mut Driver) {
     let started = Instant::now();
     driver.turn(core);
-    assert!(started.elapsed() < Duration::from_secs(10), "a turn waited for ssh");
+    assert!(started.elapsed() < TURN_BOUND, "a turn waited for ssh");
     std::thread::sleep(Duration::from_millis(50));
 }
 
