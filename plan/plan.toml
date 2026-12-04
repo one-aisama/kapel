@@ -24032,3 +24032,65 @@ files = ["crates/kapel/tests/page_conversation.rs"]
 size = 60
 check = "cargo test -p kapel --test page_conversation"
 what = """R-125. Extend crates/kapel/tests/page_conversation.rs: while the question is open (before it is answered) the test sends Action::SendMessage; the stand-in on its second user message prints an assistant text and a result. After the answer the conversation shows the sent message and then the model's answer to it; after the session is in the finished journal of Query::ProjectSessions, the conversation page has open false and SendMessage is refused with a reason that contains "is finished". Draft: branch unit/U-2040 (`git show unit/U-2040:crates/kapel/tests/page_conversation.rs`); this part completes the draft."""
+
+# ---------- units added by a sub-center for item P-049: SC-105b: the owner's word lets a system session change a security element (R-088)
+
+[[unit]]
+id = "U-2144"
+item = "P-049"
+title = "wire: a rewritten system may change one security element by a cited owner word"
+deps = []
+files = ["crates/kapel-wire/src/systemauthored.rs", "crates/kapel/src/systemturn.rs"]
+size = 95
+check = "cargo test -p kapel-wire -p kapel"
+what = """R-088, R-021, R-011. crates/kapel-wire/src/systemauthored.rs: apply_authored returns on refusal a public struct NotApplied { reason: String, needs_word: bool }; needs_word is true exactly when a rewrite step is refused because it needs the owner's word (a guard or check: change::ChangeError::OwnerWordRequired; a hook: the class rule breach that says the same), and the reason then names the element or hook id and the change. Add pub fn apply_by_word(core, number, name, text, word: &str) -> Result<String, NotApplied>: the same rewrite, where a step that needs the word is recorded with Actor::OwnerWord of that journal reference under the project kapel (the project of the owner's words about systems, as in the pages system actions; an owner word cannot have the Kapel-wide empty project) and every other step stays as today. One word covers one step: a rewrite with two such steps is refused whole by the used-word check. Without the word nothing changes. Adapt the caller in crates/kapel/src/systemturn.rs by using the reason only. Tests: switching off a security element is refused with needs_word and records nothing; with a recorded yes of kind security ban about that system it is applied and cites the word; a second use of the word is refused; a word about another system is refused."""
+
+[[unit]]
+id = "U-2145"
+item = "P-049"
+title = "wire: a system change that needs the owner's word waits as a notification"
+deps = ["U-2144"]
+files = ["crates/kapel-wire/src/systemwaits.rs", "crates/kapel-wire/src/lib.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-088, R-021, R-017. New module crates/kapel-wire/src/systemwaits.rs: pub const ITEM_PREFIX: &str = "system-word/"; pub fn wait_for_word(core, number, system, text, reason) -> Result<(), String>: records a program event system_change_waits_word (Kapel-wide) with data {session, system, version: the stored system's package version now, text} and an inbox item of kind SecurityLoosening, id ITEM_PREFIX plus the session number, project kapel, subject the system name, title naming the system and the reason; both in one batch. An unknown system records nothing. Test on a real journal: both records, and the item waits."""
+
+[[unit]]
+id = "U-2146"
+item = "P-049"
+title = "wire: the owner's answer applies or drops the waiting system change"
+deps = ["U-2145"]
+files = ["crates/kapel-wire/src/systemwaits.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """R-088, R-021. In crates/kapel-wire/src/systemwaits.rs: pub fn answered(core, item_id) -> Result<(), String>: finds the waiting change of the session named by the item id and the latest owner word of the owner about (project kapel, that system) recorded after it. A yes: refused if the stored system's package version differs from the one recorded when it began to wait (the text is stale), otherwise systemauthored::apply_by_word with J-<seq of the word>; success records system_authored {session, system}. A no, a stale text or a refused apply records system_session_failed {session, reason}; nothing of the system changes then. Without a waiting change or word it is an error and records nothing. Tests: yes applies the switched off element; no changes nothing; a system changed in between is not overwritten."""
+
+[[unit]]
+id = "U-2147"
+item = "P-049"
+title = "serve: a system session that needs the owner's word leaves its change waiting"
+deps = ["U-2146"]
+files = ["crates/kapel/src/systemturn.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-088, R-011, R-010. crates/kapel/src/systemturn.rs: when applying the file written by a change session is refused with needs_word, the session is not nudged: the change is left waiting (kapel_wire::systemwaits::wait_for_word) and the session is closed; if that record fails, the refusal is recorded as a failure as today. A request for a new system and every other refusal stay as today. Test: a turn that switches off a security element closes the session, leaves a waiting item and does not change the system."""
+
+[[unit]]
+id = "U-2148"
+item = "P-049"
+title = "pages: the owner's yes or no on a waiting system change is carried out"
+deps = ["U-2146"]
+files = ["crates/kapel-pages/src/answer.rs"]
+size = 75
+check = "cargo test -p kapel-pages"
+what = """R-088, R-021, R-022. crates/kapel-pages/src/answer.rs: an inbox item whose id starts with kapel_wire::systemwaits::ITEM_PREFIX takes only a yes or a no (like the template step items, a first or second choice counts as yes or no); after the word and the answer are recorded kapel_wire::systemwaits::answered is called; its error is returned as a refusal saying that the answer is recorded. Test: yes applies the waiting change, no leaves the system, a free text reply is refused and records nothing."""
+
+[[unit]]
+id = "U-2149"
+item = "P-049"
+title = "Served program test: a session loosens a security element only by the owner's word"
+deps = ["U-2147", "U-2148"]
+files = ["crates/kapel/tests/system_word.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel --test system_word"
+what = """R-088, R-021, test only. New test crates/kapel/tests/system_word.rs, Linux only, built like tests/system_session.rs (served core on its socket, stand-in claude that writes the system file): a change session switches off a security element of a stored system; the system is unchanged and a security notification waits; the owner answers yes through the client link; the element is off and the journal's system change cites the owner word. A second session answered with no leaves its system unchanged. Keep it compact; if a check cannot pass, report the product defect and do not weaken it."""
