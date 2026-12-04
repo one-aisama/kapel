@@ -23102,3 +23102,12 @@ parent = ["R-151", "R-152", "R-159"]
 wave = 3
 
 # ---------- units added by a sub-center for item P-066: SC-102: norms of the default system, later steps (items only)
+
+# Item added by a sub-center for the center: SC-102: norms of the default system, later steps (items only)
+[[item]]
+id = "P-067"
+title = "Norms step 8: delivery metrics with their definitions"
+parent = ["R-153", "R-161"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-067: SC-102: norms of the default system, later steps (items only)
