@@ -5,8 +5,8 @@ use std::path::Path;
 
 use crate::remoteclone::plain_name;
 
-/// Removes from `units` the folder of `unit`, its review clones and last its base file; gives the
-/// removed names. An agent wrote in these folders: nothing runs in them and no link is followed.
+/// Removes from `units` the folder of `unit`, its review clones, its unfinished preparation records
+/// and last its base file; gives the removed names. An agent wrote in these folders: nothing runs in them and no link is followed.
 pub fn remove_unit_folders(units: &Path, unit: &str) -> Result<Vec<String>, String> {
     if !plain_name(unit) {
         return Err(format!("bad unit name {unit:?}"));
@@ -22,15 +22,23 @@ pub fn remove_unit_folders(units: &Path, unit: &str) -> Result<Vec<String>, Stri
         name.strip_prefix(&prefix)
             .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
     };
-    let mut names = Vec::new();
+    // The records `remoteprep` holds while a preparation on a device has not finished.
+    let record = format!("{unit}.making.");
+    let is_record = |name: &str| name.strip_prefix(&record).is_some_and(|id| !id.is_empty());
+    let (mut names, mut records) = (Vec::new(), Vec::new());
     for entry in entries {
         let name = entry.map_err(cannot_list)?.file_name();
-        if let Some(name) = name.to_str().filter(|name| is_clone(name)) {
+        let Some(name) = name.to_str() else { continue };
+        if is_clone(name) {
             names.push(name.to_string());
+        } else if is_record(name) {
+            records.push(name.to_string());
         }
     }
     names.sort();
+    records.sort();
     names.insert(0, unit.to_string());
+    names.append(&mut records);
     // The base file goes last: after a failure the unit folder is still recognised on the retry.
     names.push(format!("{unit}.base"));
     let mut removed = Vec::new();
@@ -73,7 +81,7 @@ mod tests {
     }
 
     #[test]
-    fn the_folder_its_review_clones_and_the_base_file_go_and_others_stay() -> Outcome {
+    fn the_folder_clones_records_and_the_base_file_go_and_others_stay() -> Outcome {
         let units = TestDir::new("kapel-coreremove", "all")?;
         for name in ["U-1", "review-U-1-2", "review-U-1-13"] {
             folder(&units.join(name))?;
@@ -85,20 +93,41 @@ mod tests {
             "review-U-1-2-3",
             "review-U-1-",
             "review-U-1-2a",
+            "U-1.making.",
         ];
         for name in others {
             folder(&units.join(name))?;
         }
         std::fs::write(units.join("U-1.base"), "abc")?;
         std::fs::write(units.join("U-10.base"), "abc")?;
-        let expected = ["U-1", "review-U-1-13", "review-U-1-2", "U-1.base"];
+        for name in ["U-1.making.dev-b", "U-1.making.dev-a", "U-10.making.dev-a"] {
+            std::fs::write(units.join(name), "folder\n")?;
+        }
+        let expected = [
+            "U-1",
+            "review-U-1-13",
+            "review-U-1-2",
+            "U-1.making.dev-a",
+            "U-1.making.dev-b",
+            "U-1.base",
+        ];
         assert_eq!(
             remove_unit_folders(&units, "U-1"),
             Ok(expected.map(String::from).to_vec())
         );
         assert!(expected.iter().all(|name| !units.join(name).exists()));
         assert!(others.iter().all(|name| units.join(name).join("sub/file").exists()));
-        assert!(units.join("U-10.base").exists());
+        assert!(units.join("U-10.base").exists() && units.join("U-10.making.dev-a").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_record_left_without_folder_or_base_goes() -> Outcome {
+        let units = TestDir::new("kapel-coreremove", "record")?;
+        std::fs::write(units.join("U-1.making.dev-a"), "folder\n")?;
+        let expected = vec!["U-1.making.dev-a".to_string()];
+        assert_eq!(remove_unit_folders(&units, "U-1"), Ok(expected));
+        assert_eq!(std::fs::read_dir(&*units)?.count(), 0);
         Ok(())
     }
 
@@ -134,8 +163,9 @@ mod tests {
         symlink(&target, units.join("U-1"))?;
         symlink(&target, units.join("review-U-1-1/inner"))?;
         symlink(target.join("sub/file"), units.join("U-1.base"))?;
+        symlink(&target, units.join("U-1.making.dev-a"))?;
         let removed = remove_unit_folders(&units, "U-1");
-        assert_eq!(removed.map(|names| names.len()), Ok(3));
+        assert_eq!(removed.map(|names| names.len()), Ok(4));
         assert_eq!(std::fs::read_dir(&units)?.count(), 0);
         assert!(target.join("sub/file").exists());
         Ok(())
