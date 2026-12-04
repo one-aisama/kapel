@@ -26020,3 +26020,15 @@ files = ["crates/kapel/src/gaterun.rs", "crates/kapel/src/fullrunner.rs"]
 size = 80
 check = "cargo test -p kapel"
 what = """R-065, R-078: the check of the revert of the guilty merge (spawn_rollback in fullrunner.rs) is a run that is not in the run list. Record its run through gaterun.rs for every try, on the device of the try, and end it when the thread is joined, with the outcome of its gate (no result when there is none or the thread panicked); a run left open by the previous process is ended with no result before a new one starts, and no run of another owner. Tests: the run list mirror sees the run of a revert start and leave; a left run is closed after a restart."""
+
+# ---------- units added by a sub-center for item P-055: SC-94b: non-blocking review note, device connect without the plan file (R-051)
+
+[[unit]]
+id = "U-2331"
+item = "P-055"
+title = "Test: device connect works on a project folder without its plan file"
+deps = []
+files = ["crates/kapel/src/main.rs"]
+size = 55
+check = "cargo test -p kapel"
+what = """R-031: device_connect in crates/kapel/src/main.rs loads the project inside the on_stopped_core closure with the journal's plan when the plan file is missing, but no test covers it. Add one compact test in the tests of main.rs: a project folder without plan.toml and a journal holding the plan record; the call gets past loading the project (it connects, or fails with an error that can only come after loading, without reaching any device over the network); without the record it fails with the plan file error. No product code change."""
