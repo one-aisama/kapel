@@ -12,6 +12,7 @@ use kapel_journal::Recorded;
 use kapel_link::NewProject;
 use kapel_project::folders::FolderError;
 use kapel_sessions::{Notes, author_rules};
+use serde_json::json;
 use std::time::Duration;
 
 /// How long the folder check on a windows device may take.
@@ -63,7 +64,11 @@ pub fn creation_launching_ssh(
     // A windows launcher cannot quote the JSON of the gift, so a session there starts without it.
     let (launch, notes) = if os == Os::Windows {
         let launch = started.launch(os, author_rules());
-        (launch.map_err(|e| Refusal::Refused(e.to_string()))?, Notes::default())
+        let notes = Notes::default();
+        let reason = "the cmd launcher of Windows takes no quoted JSON";
+        let data = json!({ "session": started.record.number, "reason": reason });
+        notes.add("session_gift_skipped", data);
+        (launch.map_err(|e| Refusal::Refused(e.to_string()))?, notes)
     } else {
         gifted_launch(&started, events, os, author_rules(), String::new(), None).map_err(Refusal::Refused)?
     };
@@ -114,7 +119,6 @@ mod tests {
     use kapel_pages::live::Live;
     use kapel_project::card::ProjectKind;
     use kapel_sessions::Effort;
-    use serde_json::json;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
@@ -208,16 +212,24 @@ exec sh -c "$last"
             }
         };
         let mut launching = build(&new, Os::Linux).map_err(|why| format!("{why:?}"))?;
-        guarded(&mut launching, &format!("{}/a.md", new.folder));
         assert_eq!(launching.program, ssh.to_string_lossy());
         let command = launching.args.last().ok_or("no command")?;
         assert!(command.contains(&new.folder), "{command}");
+        assert!(launching.notes.take().is_empty());
+        guarded(&mut launching, &format!("{}/a.md", new.folder));
         std::fs::remove_file(dir.0.join("ssh.commands"))?;
         let mut launching = build(&on_windows(r"C:\it's here"), Os::Windows).map_err(|why| format!("{why:?}"))?;
-        guarded(&mut launching, r"C:\it's here\a.md");
         let name = format!("{}.cmd", launching.tag.record.number);
         let run = format!("\"C:\\kapel\\{name}\"");
         assert_eq!(launching.args.last(), Some(&run));
+        let notes = launching.notes.take();
+        let [note] = notes.as_slice() else {
+            return Err(format!("{} notes", notes.len()).into());
+        };
+        assert_eq!(note.kind, "session_gift_skipped");
+        assert_eq!(note.data["session"], launching.tag.record.number.as_str());
+        assert!(note.data["reason"].is_string());
+        guarded(&mut launching, r"C:\it's here\a.md");
         let commands = std::fs::read_to_string(dir.0.join("ssh.commands"))?;
         let commands: Vec<&str> = commands.lines().collect();
         assert_eq!(commands.len(), 2, "{commands:?}");

@@ -5,7 +5,7 @@ use kapel::drive::serve_loop;
 use kapel::serve::{ServeOptions, build_driver, pages};
 use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
-use kapel_link::{Action, Conversation, ConversationEntry, Link, Page, Query};
+use kapel_link::{Action, Conversation, ConversationEntry, Link, Page, Query, Reply};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
@@ -27,12 +27,17 @@ roles.executor = { model = "m1", effort = "low" }
 roles.reviewer = { model = "m1", effort = "low" }
 "#;
 
-/// The stand-in claude: answers a user message with an init, then keeps reading, so its turn stays open.
+/// The stand-in claude: on the first user message it says a text, calls a tool and asks a question, and ends
+/// the turn after the answer.
 const CLAUDE: &str = r#"#!/bin/sh
+result='{"type":"result","subtype":"success","is_error":false,"session_id":"h-1","result":"done"}'
 while read -r line; do
     case "$line" in
+        *'"type":"control_response"'*) printf '%s\n' "$result" ;;
         *'"type":"user"'*)
-            printf '%s\n' '{"type":"system","subtype":"init","session_id":"h-1","model":"m1","capabilities":[]}' ;;
+            printf '%s\n' '{"type":"system","subtype":"init","session_id":"h-1","model":"m1","capabilities":[]}'
+            printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"looking"},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}'
+            printf '%s\n' '{"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"a?","options":[{"label":"Blue"}]}]}}}' ;;
     esac
 done
 "#;
@@ -80,7 +85,7 @@ fn read_until(
 }
 
 #[test]
-fn a_new_session_shows_the_owner_prompt_through_the_socket() -> R {
+fn the_owner_follows_a_conversation_and_answers_its_question_through_the_socket() -> R {
     let dir = std::env::temp_dir().join(format!("kapel-page-conversation-{}", std::process::id()));
     let _removed = TestDir(dir.clone());
     let repo = dir.join("repo");
@@ -135,9 +140,26 @@ fn a_new_session_shows_the_owner_prompt_through_the_socket() -> R {
     let mut numbers = page.active.iter().map(|node| node.number.clone());
     let number = numbers.find(|n| n.starts_with("owner-")).ok_or("no owner session")?;
 
-    let prompted = |talk: &Conversation| matches!(talk.entries.first(), Some(ConversationEntry::Owner { text }) if text.contains("look at the tests"));
-    let talk = read_until(&mut link, &number, prompted)?;
-    assert!(talk.open && talk.busy, "{talk:?}");
+    let asked = read_until(&mut link, &number, |talk| talk.ask.is_some() && talk.entries.len() >= 3)?;
+    let said = |text: &str| ConversationEntry::Model { text: text.into() };
+    let tool = ConversationEntry::Tool {
+        name: "Bash".into(),
+        line: "ls".into(),
+    };
+    assert!(
+        matches!(asked.entries.as_slice(), [ConversationEntry::Owner { text }, model, call]
+            if text.contains("look at the tests") && *model == said("looking") && *call == tool),
+        "{asked:?}"
+    );
+    assert!(asked.open && asked.busy);
+    let ask = asked.ask.ok_or("no ask")?;
+    assert_eq!(ask.tool, "AskUserQuestion");
+    link.act(&Action::Answer {
+        notification: ask.notification,
+        reply: Reply::Text { text: "Blue".into() },
+    })
+    .map_err(|e| format!("{e:?}"))?;
+    read_until(&mut link, &number, |talk| talk.ask.is_none())?;
 
     stop.store(true, SeqCst);
     served.join().map_err(|_| "server thread panicked")??;
