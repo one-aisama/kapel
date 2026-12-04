@@ -22765,3 +22765,15 @@ files = ["crates/kapel/src/pageslive.rs"]
 size = 30
 check = "cargo test -p kapel --lib pageslive"
 what = """R-055, flaky test pageslive::tests::the_owner_hooks_journal_the_session_of_the_served_project (crates/kapel/src/pageslive.rs): red and green on one commit, and red in the gate of another unit. Suspected cause, the same race as fixed in lostfeed, to confirm: its stand-in claude is the program `true`, which ends at once while the host still writes initialize and the first prompt, so the launch fails with a broken pipe. Reproduce (for example with a temporary delay before send_user_message in sessiontask::start, reverted) and read the error. Fix in the test module only: a stand-in that reads its input until it is closed or until it has both lines (a script that ignores the arguments; let a child process write the script file, as other tests of this crate do, so this process never holds it open). Check the other tests of the file for the same pattern and for short waits. Every assert stays; never mark a test ignored, no retry that accepts a failure. PROOF: after the fix run the tests of the module at least 20 times in a row, all green, through the run limiter, one run at a time."""
+
+# ---------- units added by a sub-center for item P-050: SC-89b: say in the journal that this system has no agent-origin check
+
+[[unit]]
+id = "U-2032"
+item = "P-050"
+title = "serve records that this system cannot check who is at the other end of the socket"
+deps = []
+files = ["crates/kapel-core/src/peer.rs", "crates/kapel-core/src/failures.rs", "crates/kapel/src/main.rs"]
+size = 45
+check = "cargo test -p kapel-core -p kapel"
+what = """R-021, R-100. Only Linux can tell an agent client of the core's socket from the owner (kapel-core peer.rs: elsewhere, Windows included, every client is taken as the owner), and nothing says so. Add to kapel-core a constant in peer.rs telling whether this system checks clients (true on Linux only) and in failures.rs a pure builder that takes that flag and returns None when clients are checked, else a program event of kind agent_check_unavailable, project KAPEL_WIDE, data with system (std::env::consts::OS) and a short English sentence: this system has no agent-origin check, every socket client counts as the owner. In crates/kapel/src/main.rs serve_core records the event, if any, right after the core is opened (once per start of serve); Core::open itself stays unchanged. Tests (run on Linux): with the flag false the event has that kind, role program, the system and the sentence; with it true there is none; the constant matches cfg!(target_os = "linux")."""
