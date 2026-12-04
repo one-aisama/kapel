@@ -48,6 +48,16 @@ impl Live {
             Err(LinkError::Unavailable { .. } | LinkError::Transport { .. }) => Err(Refusal::Unavailable),
         }
     }
+
+    /// Sends the action of a creation: the reason the core gave is kept.
+    fn act_saying(&mut self, action: &Action) -> Result<(), Refusal> {
+        match self.link.get_mut().act(action) {
+            Ok(_) => Ok(()),
+            Err(LinkError::Refused { reason }) => Err(Refusal::Said(reason)),
+            Err(LinkError::Unavailable { reason }) if !reason.is_empty() => Err(Refusal::Said(reason)),
+            Err(LinkError::Unavailable { .. } | LinkError::Transport { .. }) => Err(Refusal::Unavailable),
+        }
+    }
 }
 
 /// A row of the link as a row of the list.
