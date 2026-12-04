@@ -30,7 +30,7 @@ fn who(role: Role) -> Who {
 }
 
 /// Runs `work` on the journal of a stopped core and records the clean stop afterwards, whatever `work` returned.
-/// Secret values of the environment and the local config never reach that journal (R-102).
+/// Secret values of the environment and the local config never reach that journal or the stderr log (R-102).
 pub fn on_stopped_core(
     journal: &Path,
     socket: &Path,
@@ -48,6 +48,7 @@ pub fn on_stopped_core(
     let env = std::env::vars_os().filter_map(|(n, v)| Some((n.into_string().ok()?, v.into_string().ok()?)));
     let config = local_config_text(&|k| std::env::var(k).ok())?;
     let pairs = secrets(env, &config)?;
+    kapel_journal::corelog::set_secrets(pairs.clone());
     let mut core = Core::open_with_secrets(journal, pairs).map_err(|e| format!("{}: {e:?}", journal.display()))?;
     let result = work(&mut core);
     let stopped = core
