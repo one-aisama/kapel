@@ -19,7 +19,7 @@ use kapel_project::localproject::LocalProject;
 use kapel_runs::run::Requirements;
 use kapel_sessions::hardguard::ReadGuard;
 use kapel_sessions::workerinput::WorkerInput;
-use kapel_sessions::{CodeTools, NewSession, Notes, PermRule, Permissions, StartItem, Started};
+use kapel_sessions::{CodeTools, NewSession, Notes, PermRule, Permissions, SessionRecord, StartItem, Started};
 use kapel_sessions::{
     PlanTools, SessionBrief, SessionExtras, SessionGift, SystemRef, WorkerRequest, brief_of, gift_args,
 };
@@ -246,6 +246,13 @@ impl Harness for LocalHarness {
         self.worker_request(role, unit)
     }
 
+    /// A batch reviewer reads the commits of several units: only the project repository holds all (R-057).
+    fn batch_request(&mut self, first: &str) -> Result<WorkerRequest, String> {
+        let mut request = self.worker_request(Role::Reviewer, first)?;
+        request.session.folder = self.parts.repo.to_string_lossy().into_owned();
+        Ok(request)
+    }
+
     fn parents(&mut self, unit: &str) -> Vec<ParentText> {
         unitdirs::parent_texts(&self.parts.plan, &self.parts.requirements, unit)
     }
@@ -273,14 +280,19 @@ impl Harness for LocalHarness {
 }
 
 impl LocalHarness {
+    /// Whether the session is a batch reviewer: only `batch_request` asks for a reviewer in the project repository.
+    pub(crate) fn is_batch_review(&self, record: &SessionRecord) -> bool {
+        record.role == Role::Reviewer && Path::new(&record.folder) == self.parts.repo
+    }
+
     /// Finds the folder and rules of the asked-for session and starts it.
     fn launch_asked(&mut self, started: &Started) -> Result<(), String> {
         let (parts, record) = (&self.parts, &started.record);
+        let batch = self.is_batch_review(record);
         let unknown = || format!("session {} was not asked for", record.number);
         let unit = self.asked.remove(&record.number).ok_or_else(unknown)?;
         let (folder, rules) = match record.role {
-            // A batch reviewer reads the commits of several units: only the project repository holds all (R-057).
-            Role::Reviewer if started.prompt.starts_with("## UNIT ") => (parts.repo.clone(), reviewer_rules()),
+            Role::Reviewer if batch => (parts.repo.clone(), reviewer_rules()),
             Role::Executor => {
                 let main = &parts.project.main_branch;
                 let folder = unitdirs::ensure_unit_folder(&parts.repo, &parts.units, &unit, main)?;

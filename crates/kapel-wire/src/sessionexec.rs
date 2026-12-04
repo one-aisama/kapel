@@ -49,6 +49,12 @@ pub trait Harness {
     /// What to ask for when a worker of `role` starts on the unit.
     fn request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String>;
 
+    /// What to ask for when one reviewer starts over a batch of units, asked for as the unit `first` (R-057).
+    /// This call is what tells a harness that the start is a batch; a wrapping harness passes it on.
+    fn batch_request(&mut self, first: &str) -> Result<WorkerRequest, String> {
+        self.request(Role::Reviewer, first)
+    }
+
     /// The texts of the parent requirements of the unit's plan item, in the item's order.
     fn parents(&mut self, unit: &str) -> Vec<ParentText>;
 
@@ -74,6 +80,17 @@ fn rejected(refused: Box<Refused>) -> Rejected {
         reason: refused.error.to_string(),
         event: refused.event,
     }
+}
+
+/// The asked request; a refused one and a blank session number are refused without an event.
+#[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
+fn numbered(asked: Result<WorkerRequest, String>) -> Result<WorkerRequest, Rejected> {
+    let unrecorded = |reason| Rejected { reason, event: None };
+    let request = asked.map_err(unrecorded)?;
+    if request.number.trim().is_empty() {
+        return Err(unrecorded("the session number must not be blank".to_string()));
+    }
+    Ok(request)
 }
 
 /// Starts executor and reviewer sessions. For an executor, `admit` runs the start checks, `start` launches what they passed.
@@ -107,15 +124,10 @@ impl<H: Harness> SessionExecutor<H> {
         self
     }
 
-    /// What the harness asks for; a blank session number is refused without an event.
+    /// What the harness asks for a worker of `role` on the unit, if it passes `numbered`.
     #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
     fn requested(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, Rejected> {
-        let unrecorded = |reason| Rejected { reason, event: None };
-        let request = self.harness.request(role, unit).map_err(unrecorded)?;
-        if request.number.trim().is_empty() {
-            return Err(unrecorded("the session number must not be blank".to_string()));
-        }
-        Ok(request)
+        numbered(self.harness.request(role, unit))
     }
 
     /// Tells the harness the unit's system and that system's model of the role, for the next request.
@@ -218,7 +230,7 @@ impl<H: Harness> SessionExecutor<H> {
     fn start_batch(&mut self, units: &[String], events: &[Recorded]) -> Result<SessionRecord, Rejected> {
         let first = units.first().map_or("", String::as_str);
         self.tell_system(ModelRole::Reviewer, first, events);
-        let mut request = self.requested(Role::Reviewer, first)?;
+        let mut request = numbered(self.harness.batch_request(first))?;
         let owner = review_owner(events, &self.project, &self.plan, first);
         request.session.started_by = owner.or(request.session.started_by);
         let mut asked = Vec::new();
