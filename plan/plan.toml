@@ -25543,3 +25543,15 @@ files = ["crates/kapel/src/harness.rs", "crates/kapel/src/fleetharness.rs", "cra
 size = 70
 check = "cargo test -p kapel"
 what = """Requirement R-057: without it kapel serve never batches, because Harness::unit_diff defaults to an error. Implement unit_diff in the harness of crates/kapel (harness.rs) from the project repository and the unit's base, reusing the diff reading of kapel_wire::unitdiff, and pass it through the wrapping harnesses (fleetharness.rs, remoteharness.rs) where they must. Test on a real repository: the diff of a committed unit is returned; an unknown base is an error."""
+
+# ---------- units added by a sub-center for item P-048: SC-104b: retry of a gate of another required system goes to another device
+
+[[unit]]
+id = "U-2286"
+item = "P-048"
+title = "A gate of another required system without a result is retried on another device"
+deps = []
+files = ["crates/kapel/src/othersystems.rs", "crates/kapel/src/systemsgate.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-064, R-133: in crates/kapel/src/othersystems.rs a gate of another required system that gives no result is run again (system_gate_retried), but systemsgate::pick always takes the first fleet device of that system by id, so every further try goes to the same device. Place each try from the number of its further tries in the journal (the same count that retry uses: unit, commit, system, environment version): rotate over the fleet devices with that system in id order, so two tries in a row are never on the same device when the fleet holds another one; with one device it stays that device. Put the choice into crates/kapel/src/systemsgate.rs (pick takes the try number) and name the device in the data of system_gate_retried. Test with two stand-in ssh devices: a gate that gives no result on the first is green on the second."""
