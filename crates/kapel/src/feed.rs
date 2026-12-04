@@ -433,6 +433,7 @@ impl Feed for LocalFeed {
             }
         }
         lines.flush(core);
+        crate::sessionnotes::withdraw_requests(core, &self.parts.host, &self.parts.project.name);
         self.remote_ends(core, &mut signals);
         let (parts, ctx) = (&self.parts, context(&self.parts));
         let changed = self.reviews.changed(&parts.repo);
