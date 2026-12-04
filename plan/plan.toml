@@ -22684,3 +22684,72 @@ files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/backend.rs",
 size = 70
 check = "cargo test -p kapel-pages -p kapel-link"
 what = """R-033. Add Action::Remark { project, version, text } to the link (with the round-trip entry of the test), handle it in backend.rs act with the function of remarkaction.rs (the plan is the live plan, else the plan rebuilt from the journal, planrebuild::from_journal), and let the structure page show the effective plan (centerplan::with_cuts over the live plan). Test through Backend::act: the remark gives a part on the project structure page. Draft: the dropped unit's code is on branch unit/U-1659 (`git show unit/U-1659:crates/kapel-pages/src/remarkaction.rs`); take only this part."""
+
+# Item added by a sub-center for the center: SC-102: norms of the default system, step 3
+[[item]]
+id = "P-061"
+title = "Norms of a system and the Norms page (R-143)"
+parent = ["R-143", "R-084", "R-013"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-061: SC-102: norms of the default system, step 3
+
+[[unit]]
+id = "U-2025"
+item = "P-061"
+title = "env: a norm declared by a system"
+deps = []
+files = ["crates/kapel-env/src/norms.rs", "crates/kapel-env/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-env"
+what = """R-143. New module norms in kapel-env: the declaration of a norm read from TOML text: name, version, optional chosen level (the name of a setting that holds it), clauses each with an id, a short title, the ids of the elements that hold it and an optional lowest level that asks for it. Unknown keys, a blank name, version or clause id and a repeated clause id are refused. Tests."""
+
+[[unit]]
+id = "U-2026"
+item = "P-061"
+title = "env: a norm is an element of the package"
+deps = ["U-2005", "U-2025"]
+files = ["crates/kapel-env/src/class.rs", "crates/kapel-env/src/package.rs", "crates/kapel-system/src/view.rs", "crates/kapel-system/src/feed/claude_code.rs", "crates/kapel-wire/src/systemgift.rs"]
+size = 80
+check = "cargo test -p kapel-env"
+what = """R-143. Add the element kind Norm (serde name norm): its text is a norm declaration (module norms). Package validation refuses a norm element whose text does not parse or whose clause names an element id the package does not have. The system view sections, the feed and the system gift prompt do not list norm elements. Fix every match on the kind. Tests."""
+
+[[unit]]
+id = "U-2027"
+item = "P-061"
+title = "env: the mark of each clause of a norm"
+deps = ["U-2025", "U-1985", "U-2026"]
+files = ["crates/kapel-env/src/normmark.rs", "crates/kapel-env/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-env"
+what = """R-143. New module normmark in kapel-env: given the package and the effective values of the settings, the mark of each clause: held by (check, guard, rule with ids) when an element holds it and is on; off when all its holders are switched off by the element or by the setting its check scope names (value off or none); text only without a holder; a clause with no holder that the chosen level asks for is a gap. Count held by checks and off per setting group (a norm clause belongs to the group of the setting its holder names, else to no group). Tests."""
+
+[[unit]]
+id = "U-2028"
+item = "P-061"
+title = "link: the norms of the Norms page"
+deps = ["U-2012"]
+files = ["crates/kapel-link/src/declared.rs", "crates/kapel-link/src/lib.rs"]
+size = 60
+check = "cargo test -p kapel-link"
+what = """R-143. In kapel-link declared: types of a norm (name, version) with its clauses (id, title, mark: held with holder kinds and ids, off with the reason, text only, gap) and, per setting group, the number of clauses held by checks and switched off; the Norms page carries the norms. Round-trip test."""
+
+[[unit]]
+id = "U-2029"
+item = "P-061"
+title = "pages: the Norms page marks what holds each norm"
+deps = ["U-2027", "U-2028", "U-2014"]
+files = ["crates/kapel-pages/src/norms.rs", "crates/kapel-pages/src/declared.rs", "crates/kapel-pages/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-143. The core fills the norms of the Norms page from the norm elements of the project's system and the effective settings (kapel_env normmark); a clause that is off shows the reason of the latest change that switched it off from the settings history. Test of R-143: a norm held by one check; switching the check's setting off makes the clause off with that reason; a clause without an element shows text only; the group row counts both."""
+
+[[unit]]
+id = "U-2030"
+item = "P-061"
+title = "tui: the Norms page shows the norms and their marks"
+deps = ["U-2029", "U-2018"]
+files = ["crates/kapel-tui/src/pages/norms.rs", "crates/kapel-tui/src/data/norms.rs", "crates/kapel-tui/src/sample/norms.rs", "crates/kapel-tui/src/live/norms.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-143. The TUI Norms page shows, for each setting group row, the number of clauses held by checks and switched off, and below the groups the norms with their version and each clause with its mark; the sample data gets two norms, and the live source maps them from the link. Texts in both locale files. Tests."""
