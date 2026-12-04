@@ -26064,3 +26064,15 @@ files = ["crates/kapel-wire/src/sessionexec.rs"]
 size = 30
 check = "cargo test -p kapel-wire"
 what = """R-005. Review note of U-1969: in the tests of kapel-wire sessionexec.rs, check what gift the start with no stored system hands to the harness. Test only."""
+
+# ---------- units added by a sub-center for item P-071: SC-110: check of the first start with the program
+
+[[unit]]
+id = "U-2335"
+item = "P-071"
+title = "tui: a creation without a session says its reason once"
+deps = ["U-2316"]
+files = ["crates/kapel-tui/src/pages/newproject.rs", "locales/tui/newproject.en.toml", "locales/tui/newproject.ru.toml"]
+size = 40
+check = "cargo test -p kapel-tui"
+what = """R-142. Seen in a check with the program: when the creation session does not start, the message of the window repeats itself (project created; the creation session did not start: the project was created, but its creation session did not start: ...) and the line is cut before the reason. The core's refusal already says that the project was created. Change the key newproject.created_no_session in locales/tui/newproject.en.toml and .ru.toml to the name followed by the reason only, and in pages/newproject.rs drop from the reason the leading words of the core up to and including 'did not start: ' when they are there, so the cause itself comes first. Test: with the core's text as reason the message holds the cause once and not the core's preamble."""
