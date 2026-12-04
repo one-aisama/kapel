@@ -8,6 +8,7 @@ use crate::sessionconn::on_connection;
 use crate::subcenterhandoff::{center_number, handover};
 use crate::subcenterlines::{line_owner, review_owner};
 use crate::systemgift::{started_version, system_gift};
+use crate::unitdiff::UnitDiffError;
 use kapel_env::codeprompt::prompt_section;
 use kapel_env::coderules::CodeRules;
 use kapel_gate::reviewtask::ParentText;
@@ -18,6 +19,7 @@ use kapel_project::projectsystem::current_system;
 use kapel_project::systemuse::system_of_unit;
 use kapel_runs::run::{RequirementError, Requirements, RunKind};
 use kapel_sessions::rolemodel::ModelRole;
+use kapel_sessions::startreview::{BatchReview, start_batch_reviewer};
 use kapel_sessions::{
     NewEvent, Refused, RunCap, Scope, SessionGift, SessionRecord, Started, WorkerRequest, created_event,
     start_executor, start_reviewer, start_subcenter,
@@ -52,6 +54,15 @@ pub trait Harness {
 
     /// The commit the unit's work started from, if known.
     fn base(&mut self, unit: &str) -> Option<String>;
+
+    /// The diff of the unit's `commit` from its base, as git prints it; by default this harness reads none (R-057).
+    fn unit_diff(&self, _unit: &str, _commit: &str) -> Result<String, UnitDiffError> {
+        let why = "this harness reads no unit diffs";
+        Err(UnitDiffError::Io(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            why,
+        )))
+    }
 
     /// Launches a start that passed every check; the error is the reason it did not start.
     fn launch(&mut self, started: &Started) -> Result<(), String>;
@@ -199,6 +210,35 @@ impl<H: Harness> SessionExecutor<H> {
         self.hand_gift(&mut request, Some(unit), events)?;
         let started = start_reviewer(request, &self.project, unit, &self.plan, &parents, &base, &commit);
         self.launch_review(started.map_err(rejected)?, Some(unit), events, extra)
+    }
+
+    /// One reviewer for the units, asked for as the first one's, over the latest handed-in commit of each (R-057).
+    /// Refused as a whole as `start_review` refuses a single unit.
+    #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
+    fn start_batch(&mut self, units: &[String], events: &[Recorded]) -> Result<SessionRecord, Rejected> {
+        let first = units.first().map_or("", String::as_str);
+        self.tell_system(ModelRole::Reviewer, first, events);
+        let mut request = self.requested(Role::Reviewer, first)?;
+        let owner = review_owner(events, &self.project, &self.plan, first);
+        request.session.started_by = owner.or(request.session.started_by);
+        let mut asked = Vec::new();
+        for unit in units {
+            self.under_unit_system(&request, unit, events)?;
+            let (base, commit) = self.review_range(unit, events)?;
+            asked.push((unit, self.harness.parents(unit), base, commit));
+        }
+        self.hand_gift(&mut request, None, events)?;
+        let reviews: Vec<_> = asked
+            .iter()
+            .map(|(unit, parents, base, commit)| BatchReview {
+                unit_id: unit,
+                parents,
+                base,
+                commit,
+            })
+            .collect();
+        let started = start_batch_reviewer(request, &self.project, &self.plan, &reviews);
+        self.launch_review(started.map_err(rejected)?, None, events, "")
     }
 
     /// The base and the latest handed-in commit of the unit; without either the refusal has no event.
@@ -364,6 +404,14 @@ impl<H: Harness> Executor for SessionExecutor<H> {
 
     fn review(&mut self, unit: &str, events: &[Recorded]) -> Option<Result<SessionRecord, Rejected>> {
         Some(self.start_review(unit, events, ""))
+    }
+
+    fn unit_diff(&self, unit: &str, commit: &str) -> Result<String, UnitDiffError> {
+        self.harness.unit_diff(unit, commit)
+    }
+
+    fn batch_review(&mut self, units: &[String], events: &[Recorded]) -> Option<Result<SessionRecord, Rejected>> {
+        Some(self.start_batch(units, events))
     }
 
     fn weakening_review(
@@ -811,6 +859,41 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             let refused = refused.ok_or("reviewed")?;
             assert_eq!((refused.reason.as_str(), refused.event), (reason, None));
             assert_eq!(executor.harness.launched.len(), 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_batch_review_launches_one_reviewer_for_both_units_with_no_write_root() -> R {
+        let dir = TestDir::new("sessionexec", "batch")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for (unit, commit) in [("U-001", "c1"), ("U-002", "c2")] {
+            let data = serde_json::json!({"unit": unit, "commit": commit});
+            let mut event = crate::base::draft_in("p", "result_handed_in", Role::Executor, Some(unit), data);
+            event.seq = core.next_seq()?;
+            core.append(event)?;
+        }
+        let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let second = r#"  { id = "U-002", item = "P-001", title = "Two", files = [], size = 10, what = "two" },
+]"#;
+        let text = PLAN.replace(r#"what = "one" }]"#, &format!("what = \"one\" }},\n{second}"));
+        let plan = parse_plan(&text).map_err(|e| format!("{e:?}"))?;
+        let harness = StandIn {
+            folder: dir.to_string_lossy().into_owned(),
+            number: "S-1".into(),
+            launched: Vec::new(),
+            write_roots: 0,
+            gifts: Vec::new(),
+        };
+        let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
+        let units = ["U-001".to_string(), "U-002".to_string()];
+        let started = executor.batch_review(&units, core.events_after(0));
+        let record = started.ok_or("no batch reviews")?.map_err(|refused| refused.reason)?;
+        assert_eq!((record.number.as_str(), record.role), ("S-2", Role::Reviewer));
+        assert_eq!((executor.harness.launched.len(), executor.harness.write_roots), (1, 0));
+        let prompt = executor.harness.launched.first().ok_or("not launched")?;
+        for part in ["## UNIT U-001\n", "`b0..c1`", "## UNIT U-002\n", "`b0..c2`"] {
+            assert!(prompt.contains(part), "{prompt}");
         }
         Ok(())
     }
