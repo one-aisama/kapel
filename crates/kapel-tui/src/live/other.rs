@@ -29,6 +29,17 @@ fn harness(row: ConnectionRow) -> HarnessLink {
     }
 }
 
+/// The link with the IDE, the account and the device of a connection row (R-140, R-142).
+fn of_connection(link: HarnessLink, row: ConnectionRow) -> HarnessLink {
+    let device = Some(row.device).filter(|device| !device.is_empty());
+    HarnessLink {
+        harness: row.harness,
+        account: row.login,
+        devices: device.into_iter().collect(),
+        ..link
+    }
+}
+
 /// The device a new connection is recorded on when the link lists it in use.
 const LOCAL_DEVICE: &str = "local";
 
@@ -58,16 +69,22 @@ impl HarnessSource for Live {
         };
         let mut others = choices.connections;
         let environments = environments.into_iter().map(|mut row| {
-            let before = others.len();
-            others.retain(|added| added.name != row.name);
-            row.connected &= others.len() < before;
-            harness(row)
+            let at = others.iter().position(|added| added.name == row.name);
+            let added = at.map(|at| others.remove(at));
+            row.connected &= added.is_some();
+            let link = harness(row);
+            match added {
+                Some(added) => of_connection(link, added),
+                None => link,
+            }
         });
         let mut links: Vec<_> = environments.collect();
-        links.extend(others.into_iter().map(|row| HarnessLink {
-            harness: String::new(),
-            state: LinkState::Connected,
-            ..harness(row)
+        links.extend(others.into_iter().map(|row| {
+            let link = HarnessLink {
+                state: LinkState::Connected,
+                ..harness(row.clone())
+            };
+            of_connection(link, row)
         }));
         links
     }
@@ -226,7 +243,7 @@ mod tests {
             connected,
             projects: vec!["p".to_owned()],
             open_sessions: 1,
-            harness: String::new(),
+            harness: name.to_owned(),
             device: String::new(),
             login: String::new(),
         }
@@ -300,7 +317,7 @@ mod tests {
             ("a", "a", LinkState::Connected),
             ("b", "b", LinkState::Disconnected),
             ("c", "c", LinkState::Disconnected),
-            ("other", "", LinkState::Connected),
+            ("other", "other", LinkState::Connected),
         ];
         assert_eq!(shown, expected);
         assert!(links.iter().all(|l| l.projects == ["p"]));
@@ -315,6 +332,36 @@ mod tests {
         assert_eq!(source.disconnect("a"), Ok(()));
         let name = "a".to_owned();
         assert_eq!(*sent.borrow(), [Action::DisconnectEnvironment { name }]);
+    }
+
+    #[test]
+    fn two_connections_of_one_ide_are_two_links_of_it() {
+        let added = |name: &str, login: &str, device: &str| ConnectionRow {
+            harness: "a".to_owned(),
+            login: login.to_owned(),
+            device: device.to_owned(),
+            ..row(name, true)
+        };
+        let link = Harnesses {
+            environments: vec![row("a", true)],
+            choices: NewProjectChoices {
+                connections: vec![added("a", "work", "d1"), added("second", "home", "d2")],
+                devices: Vec::new(),
+                systems: Vec::new(),
+            },
+            sent: Rc::default(),
+        };
+        let links = Live::new(Box::new(link)).links();
+        let shown: Vec<_> = links
+            .iter()
+            .map(|l| (l.id.as_str(), l.label(), l.home_device()))
+            .collect();
+        let expected = [
+            ("a", "a · work".to_owned(), Some("d1")),
+            ("second", "a · home".to_owned(), Some("d2")),
+        ];
+        assert_eq!(shown, expected);
+        assert!(links.iter().all(|l| l.harness == "a"));
     }
 
     #[test]
