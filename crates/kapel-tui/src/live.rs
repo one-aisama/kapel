@@ -2,6 +2,7 @@
 
 mod card;
 mod devices;
+mod newproject;
 mod notices;
 mod other;
 mod sessions;
@@ -11,7 +12,6 @@ use std::cell::RefCell;
 use kapel_link::{Action, Link, LinkError, Page, Query};
 
 use crate::data::Refusal;
-use crate::data::newproject::NewProjectSource;
 use crate::data::projects::{ProjectRow, ProjectState, ProjectsSource};
 use crate::data::work::WorkSource;
 
@@ -83,7 +83,6 @@ impl WorkSource for Live {
         }
     }
 }
-impl NewProjectSource for Live {}
 
 #[cfg(test)]
 mod tests {
@@ -111,6 +110,10 @@ mod tests {
             }
             if matches!(self.page, Ok(Page::Systems(_))) {
                 assert_eq!(*q, Query::Systems);
+            }
+            if matches!(self.page, Ok(Page::Folders(_))) {
+                assert!(matches!(q, Query::Folders { device, path }
+                    if device == "d" && (path.is_empty() || path.starts_with("/h"))));
             }
             self.page.clone()
         }
