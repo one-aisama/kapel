@@ -1,5 +1,6 @@
 //! The live project card: the structure and information of a project and the choice of its system (R-127).
 
+mod environment;
 mod merge;
 
 use kapel_link::{Action, ConnectionRow, DeviceFolder, ModelTokens, Page, Part, Query};
@@ -7,7 +8,8 @@ use kapel_link::{Action, ConnectionRow, DeviceFolder, ModelTokens, Page, Part, Q
 use super::Live;
 use crate::data::Refusal;
 use crate::data::card::{
-    CardInfo, CardSource, Folder, Link, LinkState, MergeState, Section, Structure, TokenUse, Work, WorkState,
+    CardInfo, CardSource, Environment, Folder, Link, LinkState, MergeState, Section, Structure, TokenUse, Work,
+    WorkState,
 };
 
 /// A work of the link; of the statuses of a work in the tree only "in list" is waiting.
@@ -130,6 +132,14 @@ impl CardSource for Live {
         let project = project.to_owned();
         match self.page(&Query::ProjectMerge { project })? {
             Page::ProjectMerge(section) => Some(merge::state(section)),
+            _ => None,
+        }
+    }
+
+    fn environment(&self, project: &str) -> Option<Environment> {
+        let project = project.to_owned();
+        match self.page(&Query::ProjectEnvironment { project })? {
+            Page::ProjectEnvironment(section) => Some(environment::environment(section)),
             _ => None,
         }
     }

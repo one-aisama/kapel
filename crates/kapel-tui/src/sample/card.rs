@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 
 use super::Sample;
 use crate::data::Refusal;
-use crate::data::card::{CardInfo, CardSource, MergeState, Section, Structure, WaitingUnit, Work, WorkState};
+use crate::data::card::{
+    CardInfo, CardSource, Document, Environment, MergeState, Section, Structure, WaitingUnit, Work, WorkState,
+};
 use crate::text;
 
 /// Sample state of the project card: the structure of every project.
@@ -163,6 +165,21 @@ impl CardSource for Sample {
         })
     }
 
+    fn environment(&self, project: &str) -> Option<Environment> {
+        let document = |name: &str, path: &str| Document {
+            name: name.to_owned(),
+            path: path.to_owned(),
+        };
+        (project == "shop-bot").then(|| Environment {
+            package_version: Some("3".to_owned()),
+            rules: vec!["English only".to_owned(), "Tests before merge".to_owned()],
+            documents: vec![
+                document("Requirements", "docs/requirements.md"),
+                document("Code map", "docs/code-map.md"),
+            ],
+        })
+    }
+
     fn systems_to_choose(&self) -> Vec<(String, String)> {
         self.card.info.systems.clone()
     }
@@ -242,6 +259,17 @@ mod tests {
         });
         assert_eq!(shown, Some((None, vec![false, true])));
         assert_eq!(sample.merge_state("crm-sync"), None);
+    }
+
+    #[test]
+    fn only_shop_bot_has_a_sample_environment() {
+        let sample = Sample::default();
+        let shown = sample.environment("shop-bot").map(|env| {
+            let sizes = (env.rules.len(), env.documents.len());
+            (env.package_version, sizes)
+        });
+        assert_eq!(shown, Some((Some("3".to_owned()), (2, 2))));
+        assert_eq!(sample.environment("crm-sync"), None);
     }
 
     #[test]
