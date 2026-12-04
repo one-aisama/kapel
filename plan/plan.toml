@@ -21235,7 +21235,7 @@ what = """R-010, R-058, R-064. In crates/kapel/src/feed.rs, when an executor tur
 id = "U-1887"
 item = "P-047"
 title = "End to end: the core keeps serving while a remote hand-in is read"
-deps = ["U-1886"]
+deps = ["U-2075"]
 files = ["crates/kapel/tests/handin_slow.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -23271,3 +23271,35 @@ files = ["crates/kapel-tui/src/live/other.rs"]
 size = 85
 check = "cargo test -p kapel-tui"
 what = """R-136: in src/live/other.rs copy_system, archive_system (a system used by projects is refused with their names, an unknown one is not found) and start_system_session of Live through the link actions; the session id stays empty because the link answers with the request. Tests: the actions sent, the refusals and a failed link. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A figure the link does not carry stays absent or empty; never invent data. A failed query shows nothing as real (empty values); a failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+# ---------- cut of U-1886 by the center: over the size limit: 203 added lines against 150. U-1886 dropped; its draft is on unit/U-1886.
+
+[[unit]]
+id = "U-2073"
+item = "P-047"
+title = "The ended turns kept while a remote hand-in is read"
+deps = ["U-1884", "U-1885"]
+files = ["crates/kapel/src/handin_end.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-058, R-064. New module crates/kapel/src/handin_end.rs: EndedTurn (tag, text, error flag, why the session closed meanwhile, the open run of the unit when asked; lost(events) tells whether that run was returned since) and HandInEnds over handinjobs::HandInJobs: ask(core, project, turn, job) queues the read by the session's device, closed(session number, why) notes the end of a session and tells whether its read is pending, finished() gives the turns with what was read without blocking. Short unit tests with jobs that wait on a channel (every wait with a time limit): a turn comes back with its read, a close during the read is noted, a returned run reads as lost. The wiring into the feed and the stand-in ssh test of the draft are the next unit. Draft: the dropped unit's code is on branch unit/U-1886 (`git show unit/U-1886:crates/kapel/src/handin_end.rs`, `git diff $(git merge-base main unit/U-1886) unit/U-1886`); take only this part."""
+
+[[unit]]
+id = "U-2074"
+item = "P-047"
+title = "The feed asks for a remote hand-in and takes it later"
+deps = ["U-2073"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/handin_end.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-058. In crates/kapel/src/feed.rs an executor turn that ends on an ssh device (remotefeed::source gives Some) no longer reads in place: the read (remotefeed::read_unit with owned values) is asked from handin_end::HandInEnds, and a later signals call takes the finished read and goes on exactly as now; a local read stays in place; a read of a session stopped by the owner or already finished is discarded. One short test through LocalFeed with a stand-in ssh that blocks until released: signals returns meanwhile, afterwards the hand-in signal comes (keep the setup tight; the end-to-end case is a later unit). A session that closes during the read is the next unit. Draft: the dropped unit's code is on branch unit/U-1886 (`git show unit/U-1886:crates/kapel/src/handin_end.rs`, `git diff $(git merge-base main unit/U-1886) unit/U-1886`); take only this part."""
+
+[[unit]]
+id = "U-2075"
+item = "P-047"
+title = "A session that ends while its remote hand-in is read"
+deps = ["U-2074"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/handin_end.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-064, R-058. In crates/kapel/src/feed.rs a session that closes while its remote read is pending is not treated as dropped at once (HandInEnds::closed): when the read gives a commit or an unclear question it counts; otherwise the session is handled as ended before its result (a broken connection for an ssh executor). A read whose run was returned meanwhile as lost with its device (EndedTurn::lost) closes the session and gives nothing. Short tests for both ends of a closed session, every wait with a time limit. Draft: the dropped unit's code is on branch unit/U-1886 (`git show unit/U-1886:crates/kapel/src/handin_end.rs`, `git diff $(git merge-base main unit/U-1886) unit/U-1886`); take only this part."""
