@@ -161,6 +161,8 @@ pub(crate) fn spawn_gate_telling(
 mod tests {
     use super::*;
     #[cfg(target_os = "linux")]
+    use kapel_gate::steps::Gate;
+    #[cfg(target_os = "linux")]
     use kapel_model::RunOutcome;
     use kapel_project::localproject::{GateStep, parse_project};
 
