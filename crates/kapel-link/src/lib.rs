@@ -33,8 +33,8 @@ pub use limits::{LimitChange, LimitRow};
 pub use metrics::{MetricEntry, MetricFigure, MetricLine};
 pub use newproject::{Draft, STEPS, Step};
 pub use other::{
-    Ask, ConnectionRow, DeviceRow, Folders, NewProjectChoices, Notification, NotificationKind, ProjectSettings,
-    SettingRow, SystemRow,
+    Ask, ConnectionRecordRow, ConnectionRow, DeviceRow, Folders, NewProjectChoices, Notification, NotificationKind,
+    ProjectSettings, SettingRow, SystemRow,
 };
 pub use page::Page;
 pub use projects::{

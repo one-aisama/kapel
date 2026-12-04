@@ -60,6 +60,9 @@ pub enum Query {
     Processes,
     Devices,
     Connections,
+    ConnectionRecords {
+        project: String,
+    },
     Systems,
     System {
         name: String,
@@ -120,6 +123,7 @@ mod tests {
             Query::Processes,
             Query::Devices,
             Query::Connections,
+            Query::ConnectionRecords { project: project() },
             Query::Systems,
             Query::System { name: "s".to_string() },
             Query::Notifications,
