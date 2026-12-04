@@ -22,4 +22,6 @@ pub enum Refusal {
     UsedBy(Vec<String>),
     Invalid,
     Unavailable,
+    /// The session is finished and takes no message.
+    Finished,
 }

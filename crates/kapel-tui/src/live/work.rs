@@ -1,8 +1,9 @@
-//! The live work area: the conversation with a session (R-125).
+//! The live work area: the conversation with a session and the message sent to it (R-125).
 
-use kapel_link::{ConversationEntry, OpenAsk, Page, Query};
+use kapel_link::{Action, Conversation, ConversationEntry, OpenAsk, Page, Query, Reply};
 
 use super::Live;
+use crate::data::Refusal;
 use crate::data::work::{Message, WorkSource};
 use crate::text::{fill, t};
 
@@ -36,14 +37,24 @@ fn question(ask: OpenAsk) -> Message {
     }
 }
 
-impl WorkSource for Live {
-    fn conversation(&self, id: &str) -> Vec<Message> {
+impl Live {
+    /// The end of the conversation of the session; `None` when the query fails.
+    fn conversation_page(&self, id: &str) -> Option<Conversation> {
         let query = Query::Conversation {
             session: id.to_owned(),
             before: None,
             limit: 500,
         };
-        let Some(Page::Conversation(page)) = self.page(&query) else {
+        match self.page(&query) {
+            Some(Page::Conversation(page)) => Some(page),
+            _ => None,
+        }
+    }
+}
+
+impl WorkSource for Live {
+    fn conversation(&self, id: &str) -> Vec<Message> {
+        let Some(page) = self.conversation_page(id) else {
             return Vec::new();
         };
         let count = page.first.to_string();
@@ -62,11 +73,32 @@ impl WorkSource for Live {
             _ => None,
         }
     }
+
+    fn send(&mut self, id: &str, text: &str) -> Result<(), Refusal> {
+        let page = self.conversation_page(id);
+        let open = page.as_ref().is_none_or(|page| page.open);
+        let asked = page.and_then(|page| page.ask).filter(|ask| !ask.questions.is_empty());
+        let text = text.to_owned();
+        let action = match asked {
+            Some(ask) => Action::Answer {
+                notification: ask.notification,
+                reply: Reply::Text { text },
+            },
+            None => Action::SendMessage {
+                session: id.to_owned(),
+                text,
+            },
+        };
+        match self.act(&action) {
+            Err(Refusal::Invalid) if !open => Err(Refusal::Finished),
+            done => done,
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use kapel_link::{Ask, Conversation, Done};
+    use kapel_link::{Ask, Done, LinkError};
 
     use super::super::tests::live;
     use super::*;
@@ -147,5 +179,55 @@ mod tests {
         let earlier = Message::Note(fill("work.earlier", &[("count", "3")]));
         assert_eq!(got.first(), Some(&earlier));
         assert_eq!(got.get(1..), Some(&entries[..]));
+    }
+
+    #[test]
+    fn send_gives_a_message_or_the_answer_to_a_question() {
+        let message = Action::SendMessage {
+            session: "1".to_owned(),
+            text: "go".to_owned(),
+        };
+        let answer = Action::Answer {
+            notification: "i".to_owned(),
+            reply: Reply::Text { text: "go".to_owned() },
+        };
+        let asked = Ask {
+            question: "which?".to_owned(),
+            options: vec!["c".to_owned()],
+            multi: false,
+        };
+        let cases = [
+            (None, &message),
+            (Some(Vec::new()), &message),
+            (Some(vec![asked]), &answer),
+        ];
+        for (questions, expected) in cases {
+            let Page::Conversation(mut conversation) = page(0) else {
+                unreachable!()
+            };
+            conversation.ask = questions.map(|questions| OpenAsk {
+                notification: "i".to_owned(),
+                tool: "run".to_owned(),
+                line: "ls".to_owned(),
+                questions,
+            });
+            let (mut source, sent) = live(Ok(Page::Conversation(conversation)), Ok(Done { seq: None }));
+            assert_eq!(source.send("1", "go"), Ok(()));
+            assert_eq!(*sent.borrow(), std::slice::from_ref(expected));
+        }
+    }
+
+    #[test]
+    fn a_refused_send_gives_finished_when_the_session_is_not_open() {
+        for (open, refusal) in [(false, Refusal::Finished), (true, Refusal::Invalid)] {
+            let Page::Conversation(mut conversation) = page(0) else {
+                unreachable!()
+            };
+            conversation.open = open;
+            let reason = "no".to_owned();
+            let refused = Err(LinkError::Refused { reason });
+            let (mut source, _) = live(Ok(Page::Conversation(conversation)), refused);
+            assert_eq!(source.send("1", "go"), Err(refusal));
+        }
     }
 }
