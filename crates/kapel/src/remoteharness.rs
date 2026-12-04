@@ -91,6 +91,13 @@ impl Harness for RemoteHarness {
     }
 }
 
+/// Notes that the session on Windows starts without its gift: a Windows launcher cannot quote the JSON of the gift.
+pub(crate) fn note_gift_skipped(notes: &Notes, session: &str) {
+    let reason = "the cmd launcher of Windows takes no quoted JSON";
+    let data = json!({ "session": session, "reason": reason });
+    notes.add("session_gift_skipped", data);
+}
+
 /// An executor's folder is made on the device, or reused for a rework; a reviewer starts in a clone on the core.
 /// The turn does the local work only: the ssh work prepares the session off it, and its failure ends the session
 /// before its result (R-010, R-064). With `package` the preparation first installs that project's environment
@@ -137,9 +144,7 @@ pub(crate) fn launch_remote(
         .launch_with(remote.os, executor_rules(), extras)
         .map_err(|e| e.to_string())?;
     let args = if windows {
-        let reason = "the cmd launcher of Windows takes no quoted JSON";
-        let data = json!({ "session": record.number, "reason": reason });
-        notes.add("session_gift_skipped", data);
+        note_gift_skipped(&notes, record.number.as_str());
         launch.args
     } else {
         gift_args(&gift, &plan, launch.args).map_err(|e| e.to_string())?
