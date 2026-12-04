@@ -1,4 +1,4 @@
-//! The unit gate of a handed-in commit and the merge gate of a queued unit as entries of the common run list (R-065).
+//! The unit gate of a handed-in commit and the merge gates of units and rollbacks as entries of the common run list (R-065).
 
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Event, Recorded};
@@ -14,6 +14,8 @@ use crate::recover::program_event;
 const MARK: &str = "gate";
 /// The mark of a merge gate run: its own, so that neither owner ends the live run of the other.
 const MERGE_MARK: &str = "merge_gate";
+/// The mark of the merge gate run of a rollback (R-082), apart for the same reason.
+const ROLLBACK_MARK: &str = "rollback_gate";
 
 /// A run event of a gate. It has no unit in the envelope: the open run of a unit is its line.
 fn event(project: &str, kind: &str, run: RunId, data: Value) -> Event {
@@ -32,6 +34,11 @@ pub fn begin(core: &mut Core, project: &str, unit: &str, device: &str) -> Result
 /// [`begin`] for the merge gate of `unit`, which holds other work.
 pub fn begin_merge(core: &mut Core, project: &str, unit: &str, device: &str) -> Result<RunId, CoreError> {
     queue(core, project, (unit, device), (MERGE_MARK, RunKind::HoldsOtherWork))
+}
+
+/// [`begin_merge`] for the merge that takes a version back (R-082).
+pub fn begin_rollback(core: &mut Core, project: &str, unit: &str, device: &str) -> Result<RunId, CoreError> {
+    queue(core, project, (unit, device), (ROLLBACK_MARK, RunKind::HoldsOtherWork))
 }
 
 fn queue(
@@ -71,6 +78,11 @@ pub fn end_left(core: &mut Core, project: &str) -> Result<(), CoreError> {
 /// [`end_left`] for the merge gate runs.
 pub fn end_left_merges(core: &mut Core, project: &str) -> Result<(), CoreError> {
     sweep(core, project, MERGE_MARK)
+}
+
+/// [`end_left`] for the rollback merge gate runs.
+pub fn end_left_rollbacks(core: &mut Core, project: &str) -> Result<(), CoreError> {
+    sweep(core, project, ROLLBACK_MARK)
 }
 
 fn sweep(core: &mut Core, project: &str, mark: &str) -> Result<(), CoreError> {
