@@ -68,9 +68,8 @@ fn harness_session(events: &[Recorded], number: &str) -> Option<String> {
     Some(id.to_string()).filter(|id| !id.is_empty())
 }
 
-/// The launch of both kinds of owner session; `resumed` is the closed session and its harness id.
-/// `far` is the ssh device the session runs on, whose folder the caller has checked; without it, this device.
-pub(crate) fn launch(
+/// The launch of both kinds of owner session, with what `prepare` builds from the journal of `core`.
+fn launch(
     parts: &CreationParts,
     core: &mut Core,
     project: &str,
@@ -79,6 +78,23 @@ pub(crate) fn launch(
     resumed: Option<(SessionRecord, String)>,
     far: Option<&Far>,
 ) -> Result<SessionRecord, String> {
+    let events = core.events_after(0);
+    let launching = prepare(parts, events, project, parameters, message, resumed, far)?;
+    launch_recorded(parts, core, project, launching)
+}
+
+/// Builds, without launching it, the owner session of `project`; `resumed` is the closed session and its harness id.
+/// `far` is the ssh device the session runs on, whose folder the caller has checked; without it, this device.
+/// A windows device gets its launcher uploaded here.
+pub(crate) fn prepare(
+    parts: &CreationParts,
+    events: &[Recorded],
+    project: &str,
+    parameters: NewSession,
+    message: &str,
+    resumed: Option<(SessionRecord, String)>,
+    far: Option<&Far>,
+) -> Result<Launching, String> {
     let place = far.map_or("local", |far| far.device.id.as_str());
     if parameters.device != place {
         return Err(format!(
@@ -89,8 +105,8 @@ pub(crate) fn launch(
     if far.is_none() {
         ensure_folder(Path::new(&parameters.folder), false).map_err(|e| format!("{}: {e}", parameters.folder))?;
     }
-    let seq = core.next_seq().map_err(|e| e.to_string())?;
-    let events = core.events_after(0);
+    let last = events.last().map_or(0, |r| r.event().seq);
+    let seq = last.checked_add(1).ok_or("the journal has no free sequence number")?;
     let registration = registry(events).into_iter().find(|reg| reg.card.name == project);
     let registration = registration.ok_or("the project is not registered")?;
     let request = WorkerRequest {
@@ -126,7 +142,7 @@ pub(crate) fn launch(
             ("sh".to_string(), args)
         }
     };
-    let launching = Launching {
+    Ok(Launching {
         tag: Tag {
             record: record.clone(),
             unit: String::new(),
@@ -138,8 +154,7 @@ pub(crate) fn launch(
         prompt: started.prompt,
         pin: parts.pin.clone(),
         notes: Default::default(),
-    };
-    launch_recorded(parts, core, project, launching)
+    })
 }
 
 #[cfg(all(test, unix))]
