@@ -385,8 +385,12 @@ impl Pending {
                 eprintln!("kapel: the verdict file of unit {unit} is not written: {error}");
             }
         }
+        // Other systems are judged only for a unit that could pass: a refused or red one returns at once.
+        let could_pass = verdict.accepted() && gate.outcome() == RunOutcome::Green;
         // A list that cannot be read is refused where the unit is settled.
-        let settings = settings_from_events(core.events_after(0), project).ok();
+        let settings = settings_from_events(core.events_after(0), project)
+            .ok()
+            .filter(|_| could_pass);
         if let Some(required) = settings.and_then(|settings| required_systems(&settings).ok()) {
             let changed = self.paths(ctx.repo);
             let steps = |system| steps(system, unit, touched::applying(checks.clone(), changed));
@@ -1186,9 +1190,9 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn a_second_required_system_without_a_device_keeps_the_unit_pending() -> R {
-        let (mut temp, mut reviews) = (Temp::new("second-system")?, handed_in());
+    /// U-1 handed in under two required systems with no device for the second, answered by reviewer 2.
+    fn two_systems(label: &str, answer: &str) -> Result<(Temp, Reviews), Box<dyn Error>> {
+        let (mut temp, mut reviews) = (Temp::new(label)?, handed_in());
         let both = ["linux".to_owned(), "windows".to_owned()];
         let mut settings = Default::default();
         change_list_setting(
@@ -1207,13 +1211,52 @@ mod tests {
             "reviewer",
             json!({"number": "2", "role": "reviewer"}),
         )?;
-        reviews.answer(&mut temp.1, &ctx(), "U-1", "2", Some("VERDICT: pass\nfine"));
+        reviews.answer(&mut temp.1, &ctx(), "U-1", "2", Some(answer));
+        Ok((temp, reviews))
+    }
+
+    #[test]
+    fn a_second_required_system_without_a_device_keeps_the_unit_pending() -> R {
+        let (mut temp, mut reviews) = two_systems("second-system", "VERDICT: pass\nfine")?;
         while reviews.pending["U-1"].gate.is_none() {
             assert_eq!(advance(&mut temp, &mut reviews, false), []);
             std::thread::yield_now();
         }
         assert_eq!(advance(&mut temp, &mut reviews, false), []);
         assert!(reviews.pending.contains_key("U-1"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_or_red_unit_does_not_wait_for_a_second_system() -> R {
+        let cases = [
+            ("other-refused", "VERDICT: fail\nno", 0),
+            ("other-red", "VERDICT: pass\nfine", 1),
+        ];
+        for (label, answer, exit) in cases {
+            let (mut temp, mut reviews) = two_systems(label, answer)?;
+            let mut spawn = |_: &[Recorded], _: &str, _: &str, _: Arc<AtomicBool>| {
+                std::thread::spawn(move || {
+                    let mut run = green_run();
+                    run.gate.steps[0].exit = Some(exit);
+                    run
+                })
+            };
+            let dir = temp.0.clone();
+            let ctx = ReviewCtx { repo: &dir, ..ctx() };
+            let mut signals = reviews.advance(&mut temp.1, &ctx, &mut spawn);
+            while reviews.pending.get("U-1").is_some_and(|review| review.gate.is_none()) {
+                std::thread::yield_now();
+                signals = reviews.advance(&mut temp.1, &ctx, &mut spawn);
+            }
+            assert!(
+                matches!(signals.as_slice(), [Signal::Gated { .. }]),
+                "{label}: {signals:?}"
+            );
+            assert!(reviews.pending.is_empty(), "{label}");
+            let mut events = temp.1.events_after(0).iter().map(Recorded::event);
+            assert!(!events.any(|e| e.kind == "inbox_item_added"), "{label}");
+        }
         Ok(())
     }
 }
