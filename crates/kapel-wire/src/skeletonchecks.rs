@@ -55,14 +55,17 @@ mod tests {
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
     use kapel_env::change::Actor;
+    use kapel_env::checkscope::ScopeProblem;
     use kapel_env::class::{Class, Element, Topic};
     use kapel_env::package::{Package, Version};
-    use kapel_journal::Who;
+    use kapel_journal::{Event, Who};
     use kapel_model::Role;
     use kapel_project::card::{ProjectKind, register};
+    use kapel_project::projectsystem::SWITCHED;
     use kapel_project::registry::registration_event;
     use kapel_system::record::Author;
     use kapel_system::system::System;
+    use serde_json::json;
 
     fn element(id: &str, kind: ElementKind, text: &str) -> Element {
         Element {
@@ -154,6 +157,65 @@ mod tests {
                 .collect();
             assert_eq!(got, want);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn an_unreadable_scope_an_unknown_system_and_a_refused_history_each_give_their_error()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("skeletonchecks", "refusals")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let who = |role| Who {
+            role,
+            session: Some("s7".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "kapel",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let bad = element("bad", ElementKind::Check, "#kapel step: nowhere\ntrue");
+        create_system(&mut core, asked, system("web", vec![bad])).map_err(|e| format!("{e:?}"))?;
+        let guard = element("guard", ElementKind::Guard, "x");
+        let reg = register(1, "p", ProjectKind::New, &package(vec![guard])).map_err(|e| format!("{e:?}"))?;
+        core.record(registration_event(&reg, who(Role::Owner))?)?;
+        switch_project_system(&mut core, "p", who(Role::Owner), "web")?;
+
+        let got = skeleton_checks("p", core.events_after(0));
+        let unread = ScopeError {
+            line: 1,
+            problem: ScopeProblem::UnknownStep,
+        };
+        assert!(
+            matches!(&got, Err(SkeletonChecksError::Scope { check, error }) if check == "bad" && *error == unread),
+            "{got:?}"
+        );
+
+        // The live switch refuses an unknown system, so its event is written past that check.
+        let find = |core: &Core, kind: &str| -> Option<Event> {
+            let mut events = core.events_after(0).iter().map(Recorded::event);
+            events.find(|event| event.kind == kind).cloned()
+        };
+        let mut switched = find(&core, SWITCHED).ok_or("no switch")?;
+        switched.data = Some(json!({"system": "gone", "from": "web"}));
+        core.record(switched)?;
+        let got = skeleton_checks("p", core.events_after(0));
+        assert!(
+            matches!(&got, Err(SkeletonChecksError::Unknown(name)) if name == "gone"),
+            "{got:?}"
+        );
+
+        // A system created twice is a history the replay refuses.
+        let created = find(&core, "system_created").ok_or("no creation")?;
+        core.record(created)?;
+        let got = skeleton_checks("p", core.events_after(0));
+        assert!(
+            matches!(&got, Err(SkeletonChecksError::History(JournalSystemsError::Replay(_)))),
+            "{got:?}"
+        );
         Ok(())
     }
 }
