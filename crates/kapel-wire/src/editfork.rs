@@ -24,7 +24,7 @@ pub struct Mark {
 }
 
 /// Applies the mark to the open proposal `id`: a unit or a return to the project, and the center's decision that
-/// closes the proposal, in one batch. `plan` is the view that holds the origin unit of the proposal.
+/// closes the proposal, in one batch. A proposal that the center decided or gave up on is refused. `plan` is the view that holds the origin unit of the proposal.
 pub fn apply_mark(
     core: &mut Core,
     project: &str,
@@ -43,7 +43,8 @@ pub fn apply_mark(
             .find(|e| e.kind == "edit_proposed" && e.data.as_ref().is_some_and(|d| d["id"] == id))
             .ok_or_else(|| refused("no such proposal"))?;
         let seq = proposal.seq;
-        if ours().any(|e| e.kind == "center_decision" && e.cause == Some(seq)) {
+        let closes = |kind: &str| matches!(kind, "center_decision" | "center_gave_up");
+        if ours().any(|e| closes(&e.kind) && e.cause == Some(seq)) {
             return Err(refused("already closed"));
         }
         let settings = settings_from_events(core.events_after(0), project);
@@ -92,6 +93,8 @@ pub fn apply_mark(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::centerapply::give_up;
+    use crate::centercase::open_cases;
     use crate::findings::record_findings;
     use crate::settingslog::change_setting;
     use crate::testdir::TestDir;
@@ -174,6 +177,21 @@ mod tests {
         let again = apply_mark(&mut core, "web", "s-1", &plan, "U-1-F1", &thirty);
         assert!(matches!(&again, Err(ApplyError::Refused(r)) if r.contains("already")));
         assert_eq!(core.events_after(0).len(), 5);
+        Ok(())
+    }
+
+    #[test]
+    fn a_given_up_proposal_is_closed_for_the_fork() -> R {
+        let (dir, mut core, plan) = journal("gave-up")?;
+        let open = open_cases(core.events_after(0), "web", &plan);
+        let case = open.iter().find(|c| c.unit == "U-1-F1").ok_or("no open case")?;
+        give_up(&mut core, "web", "s-1", case, "no answer")?;
+        drop(core);
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let before = core.events_after(0).len();
+        let got = apply_mark(&mut core, "web", "s-1", &plan, "U-1-F1", &mark(30, &["a.rs"], "c"));
+        assert!(matches!(&got, Err(ApplyError::Refused(r)) if r.contains("already")));
+        assert_eq!(core.events_after(0).len(), before);
         Ok(())
     }
 
