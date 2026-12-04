@@ -25371,3 +25371,15 @@ files = ["crates/kapel-env/src/declared.rs"]
 size = 40
 check = "cargo test -p kapel-env"
 what = """R-144. In kapel-env declared a declaration that names the same fact in two further defaults is refused with an error naming the fact (now only the first ever counts). Test."""
+
+# ---------- units added by a sub-center for item P-061: non-blocking review notes
+
+[[unit]]
+id = "U-2270"
+item = "P-061"
+title = "env: refuse a blank clause title and clause ids that differ only by spaces"
+deps = []
+files = ["crates/kapel-env/src/norms.rs"]
+size = 35
+check = "cargo test -p kapel-env"
+what = """R-143. In kapel-env norms a clause with a blank title is refused, and two clause ids that differ only by surrounding spaces count as a repeated id. Tests."""
