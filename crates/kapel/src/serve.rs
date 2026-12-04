@@ -13,15 +13,18 @@ use crate::fleet::FleetAlive;
 use crate::fleetpackages::FleetPackages;
 use crate::harness::{HarnessParts, LocalHarness};
 use crate::host::Host;
+use crate::journaled::journaled_folders;
 pub use crate::localconfig::local_config_text;
 use crate::localconfig::{connection_dirs, local_pin};
+use crate::newcomer::newcomer;
 use crate::pagescreation::CreationParts;
 use crate::pageslive::HostLive;
-use crate::projectfiles::{ProjectFiles, known_requirements, load_project_or};
+use crate::projectfiles::{ProjectFiles, known_requirements, load_project_or, read_local};
 use crate::recheck::Rechecker;
 use crate::remoteclone::RemoteRepo;
 use crate::remoteserve::{Places, desk_alive, wire};
 use crate::remover::Remover;
+use crate::serving::Serving;
 use crate::wire_devices::local_device_added;
 use crate::wire_register::register_event;
 use kapel_core::core::Core;
@@ -53,12 +56,49 @@ pub struct ServeOptions {
     pub claude: String,
 }
 
-/// The pages of a served core: live facts come from the session hosts of the drivers, none without one (R-125).
-/// What belongs to no one project is the first driver's (R-060).
+/// The pages of a served core: live facts come from the session hosts of the drivers, without one from a host
+/// of their own (R-125). What belongs to no one project is the first driver's (R-060).
 pub fn pages<'a>(drivers: impl IntoIterator<Item = &'a Driver>) -> Box<dyn Pages> {
+    match live(drivers, "") {
+        Ok(live) => Box::new(Backend::new(live)),
+        Err(error) => {
+            eprintln!("kapel serve: the pages have no live facts: {error}");
+            Box::new(Backend::new(NoLive))
+        }
+    }
+}
+
+/// [`pages`] of a core whose loop drains `serving`: the owner stops are its own, and a new project of this
+/// device is served by a [`local_driver`] without a restart (R-142, R-004).
+pub fn serving_pages<'a>(
+    drivers: impl IntoIterator<Item = &'a Driver>,
+    serving: &Serving,
+    config_text: &str,
+) -> Result<Box<dyn Pages>, String> {
+    pages_built(drivers, serving, config_text, |core, folder| {
+        local_driver(core, folder, None)
+    })
+}
+
+/// [`serving_pages`] with `build` making the driver of a new project's folder.
+pub(crate) fn pages_built<'a>(
+    drivers: impl IntoIterator<Item = &'a Driver>,
+    serving: &Serving,
+    config_text: &str,
+    build: impl FnMut(&mut Core, PathBuf) -> Result<Driver, String> + Send + 'static,
+) -> Result<Box<dyn Pages>, String> {
+    let live = live(drivers, config_text)?.with_stops(serving.stops());
+    Ok(Box::new(Backend::new(
+        live.with_newcomer(newcomer(serving.clone(), build)),
+    )))
+}
+
+/// The live facts of the drivers; `config_text` names the ssh devices when there is no driver.
+fn live<'a>(drivers: impl IntoIterator<Item = &'a Driver>, config_text: &str) -> Result<HostLive, String> {
     let mut hosted = drivers.into_iter().filter_map(|driver| Some((driver, driver.host()?)));
     let Some((driver, host)) = hosted.next() else {
-        return Box::new(Backend::new(NoLive));
+        let devices = parse_ssh_devices(config_text).map_err(named("the ssh devices of the local config"))?;
+        return Ok(HostLive::new(Arc::new(Host::new()?)).with_ssh_devices(devices));
     };
     let mut live = HostLive::new(host).with_ssh_devices(driver.ssh_devices().to_vec());
     if let Some(loads) = driver.measured_loads() {
@@ -76,7 +116,7 @@ pub fn pages<'a>(drivers: impl IntoIterator<Item = &'a Driver>) -> Box<dyn Pages
     for (other, host) in hosted {
         live = live.with_further(host, other.served(), other.creation());
     }
-    Box::new(Backend::new(live))
+    Ok(live)
 }
 
 /// The driver of `kapel serve --project`: checks this device, then builds with the local config and `claude`.
@@ -147,6 +187,30 @@ pub fn local_drivers(core: &mut Core, projects: Vec<PathBuf>, device: Option<Str
     let mut drivers = built.collect::<Result<Vec<_>, _>>()?;
     share_stops(&mut drivers);
     Ok(drivers)
+}
+
+/// A [`local_driver`] per project of the journal that no driver of `served` serves (R-142, R-060); one that
+/// cannot be built is printed and left out.
+pub fn journaled_drivers(core: &mut Core, served: &[Driver]) -> Vec<Driver> {
+    let given: Vec<(String, PathBuf)> = served.iter().filter_map(Driver::served).collect();
+    let (names, folders): (HashSet<String>, Vec<PathBuf>) = given.into_iter().unzip();
+    let mut drivers = Vec::new();
+    for (name, folder) in journaled_folders(core.events_after(0), &folders) {
+        // A project given by --project from another folder is not served twice.
+        if names.contains(&name) {
+            continue;
+        }
+        // The build would register whatever other project the folder holds.
+        let built = read_local(&folder).and_then(|(_, file)| match file.name == name {
+            true => local_driver(core, folder.clone(), None),
+            false => Err(format!("the folder holds the project {}", file.name)),
+        });
+        match built {
+            Ok(driver) => drivers.push(driver),
+            Err(error) => eprintln!("kapel serve: {name} in {}: {error}", folder.display()),
+        }
+    }
+    drivers
 }
 
 /// The desk of `serve --project` without `--device`: this device runs the sessions, and the sign of life is
@@ -326,6 +390,7 @@ pub fn build_with(
     let harness = LocalHarness::new(parts, next)
         .with_read_limit(read_limit)
         .with_device_cards(&cards);
+    let card_versions = harness.card_versions();
     let remote = remote.map(Arc::new);
     // The package of a pinned device is the desk's to check, off the turn: no install over ssh here (R-010).
     let env_check = match &remote {
@@ -365,7 +430,7 @@ pub fn build_with(
         driver = driver.with_placer(placer);
     }
     let driver = driver.with_stops(stops).with_creation(creation).with_remover(remover);
-    let mut driver = driver.with_folder(project);
+    let mut driver = driver.with_folder(project).with_card_versions(card_versions);
     if let Some(check) = env_check {
         driver = driver.with_env_check("local", check);
     }
@@ -500,6 +565,36 @@ what = "w"
         );
         assert!(!turn.contains("Started { unit"), "{turn}");
         assert!(!stand.0.join("root").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_turn_of_the_built_driver_follows_a_rechecked_card() -> Outcome {
+        let (dir, repo) = sample("rechecked")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let stand = crate::remoteclone::tests::Fixture::new("rechecked", crate::remoteclone::tests::LOCAL_SH);
+        let id = kapel_device::DeviceId::new("dev-a").map_err(|error| format!("{error:?}"))?;
+        let added = |version: &str| {
+            let card = serde_json::json!({"os": "linux", "os_version": "6", "memory_mib": 4096, "cores": 8,
+                "cpu_model": "m", "programs": {"claude": version}, "env_version": "3", "projects": ["demo"],
+                "kind": "own"});
+            kapel_wire::device::device_event("device_added", &id, card)
+        };
+        core.record(added("2.1.1"))?;
+        let options = ServeOptions {
+            project: repo,
+            config_text: "usage_assumed_percent = 10".into(),
+            claude: "claude".into(),
+        };
+        let mut driver = build_with(&mut core, options, None, Some(stand.remote()))?;
+        let versions = driver
+            .card_versions
+            .clone()
+            .ok_or("the driver follows no card versions")?;
+        assert_eq!(versions.get("dev-a").as_deref(), Some("2.1.1"));
+        core.record(added("2.1.3"))?;
+        driver.turn(&mut core);
+        assert_eq!(versions.get("dev-a").as_deref(), Some("2.1.3"));
         Ok(())
     }
 

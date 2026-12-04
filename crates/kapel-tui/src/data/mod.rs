@@ -21,6 +21,8 @@ pub enum Refusal {
     /// The names of what still uses the item.
     UsedBy(Vec<String>),
     Invalid,
+    /// The reason the core gave, in its own words.
+    Said(String),
     Unavailable,
     /// The session is finished and takes no message.
     Finished,

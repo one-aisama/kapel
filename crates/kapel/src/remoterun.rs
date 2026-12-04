@@ -1,5 +1,6 @@
 //! The sandbox prefix and the gate of a remote device: prepare, steps, Windows (R-077, R-053, R-064, R-133).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use kapel_device::sshrun::{self, SshOutput};
@@ -106,14 +107,18 @@ fn run_windows_step(remote: &RemoteRepo, folder: &str, step: &Step) -> Option<i3
 
 /// The gate of `steps` (each with its mark for Windows) in `folder` on the device. It stops at
 /// the first step that is not green. On Linux a cargo project is prepared first; on Windows a
-/// step without the mark has no result (R-064, R-133).
-pub fn remote_gate(remote: &RemoteRepo, folder: &str, steps: &[(Step, bool)]) -> Gate {
+/// step without the mark has no result (R-064, R-133). Once `cancel` is set nothing further
+/// starts, neither the prepare nor a step, and the rest has no result (R-055).
+pub fn remote_gate(remote: &RemoteRepo, folder: &str, steps: &[(Step, bool)], cancel: &AtomicBool) -> Gate {
     let mut gate = Gate::planned(steps.iter().map(|(step, _)| step.name.as_str()));
     let windows = remote.os == Os::Windows;
-    if !windows && !prepare(remote, folder) {
+    if cancel.load(Ordering::Relaxed) || (!windows && !prepare(remote, folder)) {
         return gate;
     }
     for (result, (step, marked)) in gate.steps.iter_mut().zip(steps) {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
         result.exit = match (windows, marked) {
             (false, _) => run_step(remote, folder, step),
             (true, true) => run_windows_step(remote, folder, step),
@@ -301,6 +306,7 @@ mod tests {
             &remote,
             "C:/w/U-1",
             &[(step(false, 60), false), (step(false, 60), true)],
+            &AtomicBool::default(),
         );
         assert_eq!(gate.steps.iter().map(|s| s.exit).collect::<Vec<_>>(), [None, None]);
         assert!(!dir.join("log").exists());
@@ -313,7 +319,10 @@ mod tests {
         let mut remote = ending(&dir, 0);
         remote.os = Os::Windows;
         let marked = [(step(false, 60), true)];
-        assert_eq!(remote_gate(&remote, "C:/w/U-1", &marked).outcome(), RunOutcome::Green);
+        assert_eq!(
+            remote_gate(&remote, "C:/w/U-1", &marked, &AtomicBool::default()).outcome(),
+            RunOutcome::Green
+        );
         let log = std::fs::read_to_string(dir.join("log")).unwrap();
         assert!(
             log.contains("cd /d \"C:/w/U-1\" && cmd /d /s /c \"echo it's\""),
@@ -321,12 +330,28 @@ mod tests {
         );
         let mut red = ending(&dir, 1);
         red.os = Os::Windows;
-        assert_eq!(remote_gate(&red, "C:/w/U-1", &marked).outcome(), RunOutcome::Red);
+        assert_eq!(
+            remote_gate(&red, "C:/w/U-1", &marked, &AtomicBool::default()).outcome(),
+            RunOutcome::Red
+        );
         let quoted = Step {
             run: "echo \"x\"".into(),
             ..step(false, 60)
         };
-        assert_eq!(remote_gate(&remote, "C:/w/U-1", &[(quoted, true)]).steps[0].exit, None);
+        assert_eq!(
+            remote_gate(&remote, "C:/w/U-1", &[(quoted, true)], &AtomicBool::default()).steps[0].exit,
+            None
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_cancelled_gate_sends_neither_the_prepare_nor_a_step() {
+        let dir = temp("cancelled");
+        let steps = [(step(false, 60), false), (step(false, 60), false)];
+        let gate = remote_gate(&ending(&dir, 0), "/srv/root/proj-a/U-1", &steps, &AtomicBool::new(true));
+        assert_eq!(gate.steps.iter().map(|s| s.exit).collect::<Vec<_>>(), [None, None]);
+        assert!(!dir.join("log").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -335,7 +360,12 @@ mod tests {
         let dir = temp("prepare");
         let probe = "case \"$last\" in *fetch*) exit 1;; esac; exit 0";
         let remote = remote(&dir, "/home/u", probe);
-        let gate = remote_gate(&remote, "/srv/root/proj-a/U-1", &[(step(false, 60), false)]);
+        let gate = remote_gate(
+            &remote,
+            "/srv/root/proj-a/U-1",
+            &[(step(false, 60), false)],
+            &AtomicBool::default(),
+        );
         assert_eq!(gate.outcome(), RunOutcome::NoResult);
         let log = std::fs::read_to_string(dir.join("log")).unwrap();
         assert_eq!(log.lines().count(), 1, "{log}");

@@ -5,7 +5,7 @@ use crate::data::sessions::{Place, SessionInfo, SessionState};
 use crate::draw::rows::{Align, Cell, Row, Table, blank, c, cols, cs, head, item, keys, matches, text, text_cells};
 use crate::draw::view::{View, hints};
 use crate::draw::widgets::trunc;
-use crate::pages::{PageImpl, Win};
+use crate::pages::{PageImpl, Win, new_session};
 use crate::text::{fill, t};
 use crate::theme;
 use crate::tree::tree;
@@ -48,6 +48,14 @@ fn row_of(session: &SessionInfo, prefix: String, project: String) -> Row {
     item(vec![name, c(project), context, state_cell(session.state)])
         .t(&table())
         .pre(prefix)
+}
+
+/// The project column of a session outside the project trees.
+fn project_text(session: &SessionInfo) -> String {
+    match session.place {
+        Place::System => t("sessions.system_project"),
+        _ => session.project.clone().unwrap_or_default(),
+    }
 }
 
 /// The column names; the third column differs between the live list and the journal.
@@ -112,12 +120,8 @@ fn build(sessions: &[SessionInfo], projects: &[String], query: &str) -> (Vec<Row
         }
         rows.extend([blank(), head(t(title))]);
         rows.extend(live.map(|s| {
-            let project = match place {
-                Place::System => t("sessions.system_project"),
-                _ => s.project.clone().unwrap_or_default(),
-            };
             ids.push(s.id.clone());
-            row_of(s, String::new(), project)
+            row_of(s, String::new(), project_text(s))
         }));
     }
     // Ids so far are those of every live row: the project trees, system and outside sessions.
@@ -127,7 +131,7 @@ fn build(sessions: &[SessionInfo], projects: &[String], query: &str) -> (Vec<Row
     rows.extend([blank(), head(t("sessions.head_journal")), columns("sessions.col_when")]);
     let before = ids.len();
     for s in sessions.iter().filter(|s| s.state == SessionState::Done && found(s)) {
-        let project = c(s.project.clone().unwrap_or_default());
+        let project = c(project_text(s));
         let cells = vec![c(&s.name), project, c(&s.age), ending_cell(s)];
         rows.push(item(cells).t(&table()));
         ids.push(s.id.clone());
@@ -183,6 +187,19 @@ fn answer(app: &mut App, session: &SessionInfo, option: usize) {
     }
 }
 
+/// Opens the New session panel for the project of the selected session, else of the current
+/// one, else for the first project of the source.
+fn start_new(app: &mut App, win: &Win) {
+    let project = selected(app, win)
+        .and_then(|s| s.project)
+        .or_else(|| app.cur_session().and_then(|s| s.project))
+        .or_else(|| app.source.projects().into_iter().next().map(|p| p.name));
+    match project {
+        Some(name) => new_session::open(app, &name),
+        None => app.say(t("work.new_no_project")),
+    }
+}
+
 /// The keys of the window, which differ while peeking.
 fn page_hints(peek: bool) -> Vec<(String, String)> {
     if peek {
@@ -190,6 +207,7 @@ fn page_hints(peek: bool) -> Vec<(String, String)> {
             ("1–9", &t("sessions.hint_answer")),
             ("Space", &t("sessions.hint_hide")),
             ("Enter", &t("sessions.hint_open")),
+            ("n", &t("work.new_hint")),
             ("Esc", &t("sessions.hint_back")),
         ]);
     }
@@ -197,6 +215,7 @@ fn page_hints(peek: bool) -> Vec<(String, String)> {
         ("↑↓", &t("sessions.hint_select")),
         ("Space", &t("sessions.hint_peek")),
         ("Enter", &t("sessions.hint_open")),
+        ("n", &t("work.new_hint")),
         ("/", &t("sessions.hint_search")),
         ("Esc", &t("sessions.hint_close")),
     ])
@@ -227,7 +246,8 @@ impl PageImpl for Sessions {
         }
     }
 
-    /// Space shows or hides the peek; while it is shown, digits answer its question.
+    /// Space shows or hides the peek; while it is shown, digits answer its question. The key n
+    /// opens the New session panel.
     fn action(&self, app: &mut App, win: &Win, key: char) {
         match key {
             ' ' => {
@@ -240,6 +260,7 @@ impl PageImpl for Sessions {
                     answer(app, &session, usize::from(key as u8 - b'1'));
                 }
             }
+            'n' => start_new(app, win),
             _ => {}
         }
     }
@@ -251,7 +272,9 @@ mod tests {
     use crate::data::sessions::tests::session;
     use crate::draw::rows::Kind;
     use crate::pages::Page;
+    use crate::sample::Sample;
     use crate::shot::{press, sample_app, typed};
+    use crate::source::Offline;
     use ratatui::crossterm::event::KeyCode;
 
     /// Every section title, and every session row as prefix with name, project and context.
@@ -317,7 +340,7 @@ mod tests {
                 "center | alpha | —".to_owned(),
                 t("sessions.head_journal"),
                 "line | alpha | ".to_owned(),
-                "system | alpha | ".to_owned(),
+                format!("system | {} | ", t("sessions.system_project")),
                 "outside | alpha | ".to_owned(),
             ]
         );
@@ -439,6 +462,60 @@ mod tests {
         assert!(app.stack.is_empty());
         assert_eq!(app.session.as_ref(), ids.get(1));
         assert_eq!(app.cur_session().map(|s| s.name), Some("Warehouse".to_owned()));
+    }
+
+    #[test]
+    fn n_opens_the_new_session_panel_for_the_project_of_the_selected_row() {
+        for keys in ["n", " n"] {
+            let mut app = sample_app();
+            app.go(Page::Sessions);
+            // The eighth row is of another project than the current session.
+            press(&mut app, &[KeyCode::Down; 7]);
+            typed(&mut app, keys);
+            assert_eq!(app.win().map(|w| &w.page), Some(&Page::NewSession));
+            assert_eq!(app.pages.new_session.draft.project, "crm-sync");
+        }
+    }
+
+    /// Presses n on the Sessions page with the cursor on the system session, whose row gives no
+    /// project.
+    fn n_on_the_system_row(app: &mut App) {
+        app.go(Page::Sessions);
+        press(app, &[KeyCode::Down; 9]);
+        let row = app.win().and_then(|w| selected(app, w));
+        assert_eq!(row.map(|s| (s.place, s.project)), Some((Place::System, None)));
+        typed(app, "n");
+        assert_eq!(app.win().map(|w| &w.page), Some(&Page::NewSession));
+    }
+
+    #[test]
+    fn n_takes_the_project_of_the_current_session_when_the_row_gives_none() {
+        let mut app = sample_app();
+        app.open_session("crm-sync");
+        // The first project of the source is another one.
+        let first = app.source.projects().into_iter().next().map(|p| p.name);
+        assert_ne!(first.as_deref(), Some("crm-sync"));
+        n_on_the_system_row(&mut app);
+        assert_eq!(app.pages.new_session.draft.project, "crm-sync");
+    }
+
+    #[test]
+    fn n_takes_the_first_project_of_the_source_without_a_current_session() {
+        let mut app = App::new(Box::new(Sample::default()));
+        assert!(app.cur_session().is_none());
+        let first = app.source.projects().into_iter().next().map(|p| p.name);
+        n_on_the_system_row(&mut app);
+        assert_eq!(Some(app.pages.new_session.draft.project.clone()), first);
+    }
+
+    #[test]
+    fn n_without_any_project_says_so_and_opens_no_panel() {
+        let mut app = App::new(Box::new(Offline));
+        app.go(Page::Sessions);
+        typed(&mut app, "n");
+        assert_eq!(app.toast, Some(t("work.new_no_project")));
+        assert_eq!(app.stack.len(), 1);
+        assert_eq!(app.win().map(|w| &w.page), Some(&Page::Sessions));
     }
 
     #[test]

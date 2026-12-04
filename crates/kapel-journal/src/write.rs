@@ -141,8 +141,8 @@ impl Journal {
             serde_json::from_value(v)?
         };
         // After scrubbing: the stamps must match what a reopen reads from the file.
-        self.stamps.stamp(&mut event);
-        let recorded = Recorded::stamp(event, at_ms);
+        let times = self.stamps.stamp(&mut event, at_ms);
+        let recorded = Recorded::stamp(event, at_ms).timed(times);
         let encoded = serde_json::to_value(&recorded)?;
         match &mut self.staged {
             Some(staged) => staged.push(encoded),

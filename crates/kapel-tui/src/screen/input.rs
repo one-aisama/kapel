@@ -3,6 +3,7 @@
 use super::{home, slash};
 use crate::app::App;
 use crate::data::Refusal;
+use crate::data::work::Message;
 use crate::text::{fill, t};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -63,15 +64,17 @@ fn char_key(app: &mut App, c: char) {
 }
 
 /// The current session, if a digit answers it now: empty input, its work area, an open question.
-fn asking_session(app: &App) -> Option<String> {
+pub(super) fn asking_session(app: &App) -> Option<String> {
     if app.home || !app.input.is_empty() {
         return None;
     }
     let id = app.session.clone()?;
-    app.source.peek(&id).question.map(|_| id)
+    let open = |message: &Message| matches!(message, Message::Question { answered: None, .. });
+    app.source.conversation(&id).iter().any(open).then_some(id)
 }
 
 /// Sends the typed text to the current session; a refused text stays in the input line.
+/// A finished session is continued with the text on a second Enter.
 fn send(app: &mut App) {
     let text = app.input.trim().to_owned();
     if text.is_empty() {
@@ -83,13 +86,27 @@ fn send(app: &mut App) {
         return;
     };
     match app.source.send(&id, &text) {
-        Ok(()) => {
-            app.input.clear();
-            app.scroll = 0;
-            app.home = false;
+        Ok(()) => sent(app),
+        Err(Refusal::Finished) => {
+            if app.dangerous("work.continue_confirm") {
+                match app.source.continue_session(&id, &text) {
+                    Ok(next) => {
+                        app.session = Some(next);
+                        sent(app);
+                    }
+                    Err(refusal) => refused(app, refusal),
+                }
+            }
         }
         Err(refusal) => refused(app, refusal),
     }
+}
+
+/// The text is taken: the input line is emptied and the end of the work area is shown.
+fn sent(app: &mut App) {
+    app.input.clear();
+    app.scroll = 0;
+    app.home = false;
 }
 
 /// Shows why the source did not do the action.
@@ -99,6 +116,7 @@ pub(super) fn refused(app: &mut App, refusal: Refusal) {
         Refusal::Already => t("work.refused_already"),
         Refusal::UsedBy(names) => fill("work.refused_used_by", &[("names", &names.join(", "))]),
         Refusal::Invalid => t("work.refused_invalid"),
+        Refusal::Said(reason) => reason,
         Refusal::Unavailable => t("work.refused_unavailable"),
         Refusal::Finished => t("work.refused_finished"),
     });
@@ -107,7 +125,7 @@ pub(super) fn refused(app: &mut App, refusal: Refusal) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::work::Message;
+    use crate::data::work::WorkSource;
     use crate::sample::Sample;
 
     fn sample_app() -> App {
@@ -118,6 +136,47 @@ mod tests {
 
     fn press(app: &mut App, code: KeyCode) {
         app.handle_key(KeyEvent::from(code));
+    }
+
+    /// A source whose only session is finished and is continued as session "2".
+    struct Closed;
+
+    impl WorkSource for Closed {
+        fn send(&mut self, _: &str, _: &str) -> Result<(), Refusal> {
+            Err(Refusal::Finished)
+        }
+
+        fn continue_session(&mut self, id: &str, text: &str) -> Result<String, Refusal> {
+            assert_eq!((id, text), ("1", "go"));
+            Ok("2".to_owned())
+        }
+    }
+
+    impl crate::data::sessions::SessionsSource for Closed {}
+    impl crate::data::notices::NoticeSource for Closed {}
+    impl crate::data::projects::ProjectsSource for Closed {}
+    impl crate::data::card::CardSource for Closed {}
+    impl crate::data::newproject::NewProjectSource for Closed {}
+    impl crate::data::processes::ProcessSource for Closed {}
+    impl crate::data::devices::DeviceSource for Closed {}
+    impl crate::data::harness::HarnessSource for Closed {}
+    impl crate::data::systems::SystemsSource for Closed {}
+    impl crate::data::norms::NormsSource for Closed {}
+    impl crate::data::settings::SettingsSource for Closed {}
+
+    #[test]
+    fn a_finished_session_is_continued_on_a_second_enter() {
+        let mut app = App::new(Box::new(Closed));
+        app.session = Some("1".to_owned());
+        app.home = false;
+        app.scroll = PAGE;
+        app.input = "go".to_owned();
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.confirm, Some(t("work.continue_confirm")));
+        assert_eq!((app.input.as_str(), app.session.as_deref()), ("go", Some("1")));
+        press(&mut app, KeyCode::Enter);
+        assert_eq!((app.input.as_str(), app.session.as_deref()), ("", Some("2")));
+        assert_eq!((app.scroll, app.confirm, app.toast), (0, None, None));
     }
 
     #[test]

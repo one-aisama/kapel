@@ -30,8 +30,29 @@ const RETRIED: &str = "system_gate_retried";
 struct Gating {
     system: Os,
     fingerprint: Fingerprint,
-    /// `None` once the gate ended and its mark is recorded: it is not run again.
-    thread: Option<JoinHandle<Gate>>,
+    progress: Progress,
+}
+
+/// How far a gate of another system got.
+enum Progress {
+    Running(JoinHandle<Gate>),
+    /// The result is kept until the journal takes its mark or one more try.
+    Ended(Gate),
+    /// The mark is recorded: the gate is not run again.
+    Recorded,
+}
+
+impl Progress {
+    /// Takes the result of a thread that finished.
+    fn advanced(self) -> Self {
+        match self {
+            // A panicked thread leaves no steps, which is no result.
+            Self::Running(thread) if thread.is_finished() => {
+                Self::Ended(thread.join().unwrap_or_else(|_| Gate::planned(Vec::<String>::new())))
+            }
+            other => other,
+        }
+    }
 }
 
 /// The fleet and the gates running on it, per unit and commit.
@@ -100,20 +121,22 @@ impl OtherSystems {
             .iter()
             .position(|gating| gating.system == system && gating.fingerprint == fingerprint);
         if let Some(index) = found {
-            let Some(thread) = gates[index].thread.take_if(|thread| thread.is_finished()) else {
+            let gating = &mut gates[index];
+            gating.progress = std::mem::replace(&mut gating.progress, Progress::Recorded).advanced();
+            let Progress::Ended(gate) = &gating.progress else {
                 return Ok(false);
             };
-            // A panicked thread leaves no steps, which is no result.
-            let gate = thread.join().unwrap_or_else(|_| Gate::planned(Vec::<String>::new()));
-            if gate.outcome() != RunOutcome::NoResult || !retry(core, ctx.project, (unit, commit), system)? {
-                let mark = GateMark::from_gate(&gate, fingerprint.clone());
+            if gate.outcome() != RunOutcome::NoResult || !retry(core, ctx, &self.fleet, (unit, commit), system)? {
+                let mark = GateMark::from_gate(gate, fingerprint.clone());
                 record_system_mark(core, ctx.project, &mut store, unit, system, mark)?;
+                gating.progress = Progress::Recorded;
                 // The store keeps no mark with no result.
                 return Ok(matches!(store.decide(system, &fingerprint), RunDecision::Reuse(_)));
             }
             gates.swap_remove(index);
         }
-        let Some(remote) = pick(&self.fleet, system) else {
+        let further = further_tries(core, ctx, (unit, commit), system);
+        let Some(remote) = pick(&self.fleet, system, further) else {
             ask_for_system(core, ctx.project, unit, system)?;
             return Ok(false);
         };
@@ -123,29 +146,44 @@ impl OtherSystems {
         gates.push(Gating {
             system,
             fingerprint,
-            thread: Some(thread),
+            progress: Progress::Running(thread),
         });
         Ok(false)
     }
 }
 
-/// Journals one more try of the gate of `system` for the unit and commit; false when the setting
-/// device_loss_retries allows no more (R-064).
-fn retry(core: &mut Core, project: &str, (unit, commit): (&str, &str), system: Os) -> Result<bool, CoreError> {
-    let limit = device_loss_retries(core.events_after(0), project);
+/// The further tries of the gate of `system` journalled for the unit and commit under the
+/// environment version of `ctx`.
+fn further_tries(core: &Core, ctx: &ReviewCtx, (unit, commit): (&str, &str), system: Os) -> u64 {
+    let (project, version) = (ctx.project, ctx.env_version);
     let system = system_name(system);
     let events = core.events_after(0).iter().map(Recorded::event);
     let own = events.filter(|e| e.kind == RETRIED && e.project == project);
     let same = own.filter(|e| e.unit.as_deref() == Some(unit) && e.commit.as_deref() == Some(commit));
-    let done = same
+    same.filter(|e| e.package_version.as_deref() == Some(version))
         .filter(|e| e.data.as_ref().is_some_and(|data| data["system"] == system))
-        .count() as u64;
+        .count() as u64
+}
+
+/// Journals one more try of the gate of `system`, naming the device of `fleet` it goes to; false
+/// when the setting device_loss_retries allows no more under this environment version (R-064).
+fn retry(
+    core: &mut Core,
+    ctx: &ReviewCtx,
+    fleet: &BTreeMap<String, Arc<RemoteRepo>>,
+    (unit, commit): (&str, &str),
+    system: Os,
+) -> Result<bool, CoreError> {
+    let limit = device_loss_retries(core.events_after(0), ctx.project);
+    let done = further_tries(core, ctx, (unit, commit), system);
     if done >= limit {
         return Ok(false);
     }
-    let mut event = program_event(project, RETRIED, Some(unit));
+    let device = pick(fleet, system, done + 1).map(|remote| remote.device.id.as_str().to_owned());
+    let mut event = program_event(ctx.project, RETRIED, Some(unit));
     event.commit = Some(commit.to_owned());
-    event.data = Some(json!({"system": system, "try": done + 1}));
+    event.package_version = Some(ctx.env_version.to_owned());
+    event.data = Some(json!({"system": system_name(system), "try": done + 1, "device": device}));
     core.record(event)?;
     Ok(true)
 }
@@ -155,6 +193,7 @@ fn retry(core: &mut Core, project: &str, (unit, commit): (&str, &str), system: O
 mod tests {
     use super::*;
     use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+    use kapel_device::DeviceId;
     use std::cell::Cell;
     use std::time::{Duration, Instant};
 
@@ -167,17 +206,25 @@ mod tests {
             ("exit 255", RunOutcome::NoResult, 3),
         ];
         for (number, (run, expected, runs)) in cases.into_iter().enumerate() {
-            check(number, run, expected, runs)?;
+            check(&number.to_string(), run, expected, runs, false)?;
+            // Each ended gate first meets a journal that refuses the write.
+            check(&format!("{number}-lost"), run, expected, runs, true)?;
         }
         Ok(())
     }
 
-    fn check(number: usize, run: &str, expected: RunOutcome, runs: u64) -> Result<(), Box<dyn std::error::Error>> {
+    fn check(
+        name: &str,
+        run: &str,
+        expected: RunOutcome,
+        runs: u64,
+        lost: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         // The stand-in loses the connection the first time it is asked to run the step "true once".
         let ssh = format!(
             r#"for last; do :; done; case "$last" in *"true once"*) mkdir "$0.lost" 2>/dev/null && exit 255;; esac; {LOCAL_SH}"#
         );
-        let fixture = Fixture::new(&format!("othersystems-{number}"), &ssh);
+        let fixture = Fixture::new(&format!("othersystems-{name}"), &ssh);
         let (commit, repo) = (fixture.commit(), fixture.0.join("repo"));
         let mut core = Core::open(&fixture.0.join("j.jsonl"))?;
         let fleet = BTreeMap::from([("dev-a".to_owned(), Arc::new(fixture.remote()))]);
@@ -207,9 +254,19 @@ mod tests {
                 .any(|r| r.event().kind == "system_gate_result")
         };
         while !marked(&core) {
+            let busy = |gating: &Gating| matches!(&gating.progress, Progress::Running(t) if !t.is_finished());
+            while others.running.values().flatten().any(busy) {
+                assert!(started.elapsed() < Duration::from_secs(60), "the gate does not end");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if lost {
+                core.fail_journal_for_tests("disk full");
+                others.ready(&mut core, &ctx, "U-1", &commit, &required, Os::Windows, &steps);
+                core.retry_journal()?;
+                assert!(!marked(&core), "{run}");
+            }
             others.ready(&mut core, &ctx, "U-1", &commit, &required, Os::Windows, &steps);
             assert!(started.elapsed() < Duration::from_secs(60), "no mark");
-            std::thread::sleep(Duration::from_millis(20));
         }
         let ready = others.ready(&mut core, &ctx, "U-1", &commit, &required, Os::Windows, &steps);
         assert_eq!(ready, expected != RunOutcome::NoResult, "{run}");
@@ -217,7 +274,12 @@ mod tests {
         let events = core.events_after(0).iter().map(|recorded| recorded.event());
         let retried = events.clone().filter(|e| e.kind == RETRIED);
         let tries: Vec<_> = retried.map(|e| (e.unit.clone(), e.data.clone())).collect();
-        let wanted = (1..runs).map(|n| (Some("U-1".to_owned()), Some(json!({"system": "linux", "try": n}))));
+        let wanted = (1..runs).map(|n| {
+            (
+                Some("U-1".to_owned()),
+                Some(json!({"system": "linux", "try": n, "device": "dev-a"})),
+            )
+        });
         assert_eq!(tries, wanted.collect::<Vec<_>>(), "{run}");
         let marks: Vec<_> = events.filter(|e| e.kind == "system_gate_result").collect();
         assert_eq!(marks.len(), 1, "{run}");
@@ -226,6 +288,63 @@ mod tests {
         assert_eq!(data["mark"]["outcome"], json!(expected), "{run}");
         let fingerprint = Fingerprint::of(&commit, "env-1");
         assert_eq!(data["mark"]["fingerprint"], json!(fingerprint));
+        Ok(())
+    }
+
+    #[test]
+    fn a_gate_with_no_result_on_one_device_is_green_on_the_next() -> Result<(), Box<dyn std::error::Error>> {
+        let lost = Fixture::new("othersystems-lost", "exit 255");
+        let fixture = Fixture::new("othersystems-next", LOCAL_SH);
+        let (commit, repo) = (fixture.commit(), fixture.0.join("repo"));
+        let mut core = Core::open(&fixture.0.join("j.jsonl"))?;
+        let mut next = fixture.remote();
+        next.device.id = DeviceId::new("dev-b").map_err(|error| format!("{error:?}"))?;
+        let fleet = [("dev-a", lost.remote()), ("dev-b", next)];
+        let fleet = fleet.map(|(id, remote)| (id.to_owned(), Arc::new(remote)));
+        let mut others = OtherSystems::new(BTreeMap::from(fleet));
+        let ctx = ReviewCtx {
+            repo: &repo,
+            project: "proj-a",
+            env_version: "env-1",
+            system: Os::Windows,
+        };
+        let steps = |_| {
+            let step = Step {
+                name: "s".into(),
+                run: "true".into(),
+                heavy: false,
+                timeout_secs: 60,
+            };
+            vec![(step, false)]
+        };
+        let started = Instant::now();
+        while !others.ready(&mut core, &ctx, "U-1", &commit, &[Os::Linux], Os::Windows, &steps) {
+            assert!(started.elapsed() < Duration::from_secs(60), "no green mark");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let retried: Vec<_> = events.filter(|e| e.kind == RETRIED).map(|e| e.data.clone()).collect();
+        assert_eq!(retried, [Some(json!({"system": "linux", "try": 1, "device": "dev-b"}))]);
+        Ok(())
+    }
+
+    #[test]
+    fn tries_are_counted_under_the_same_environment_version_only() -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new("othersystems-versions", LOCAL_SH);
+        let mut core = Core::open(&fixture.0.join("j.jsonl"))?;
+        // The default setting allows two more tries.
+        for (version, expected) in [("env-1", [true, true, false]), ("env-2", [true, true, false])] {
+            let ctx = ReviewCtx {
+                repo: &fixture.0,
+                project: "proj-a",
+                env_version: version,
+                system: Os::Windows,
+            };
+            for allowed in expected {
+                let got = retry(&mut core, &ctx, &BTreeMap::new(), ("U-1", "abc"), Os::Linux)?;
+                assert_eq!(got, allowed, "{version}");
+            }
+        }
         Ok(())
     }
 }

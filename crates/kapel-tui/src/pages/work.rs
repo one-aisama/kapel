@@ -1,4 +1,4 @@
-//! The page of one work: title, state, section path and owner's word; removal, postponing, the word and remarks (R-127).
+//! The page of one work: title, state, section path, owner's word, attempt and journal; removal, postponing, the word and remarks (R-127).
 
 use crate::app::{App, Edit, EditKind};
 use crate::data::card::{Section, Work as Item, WorkState};
@@ -7,6 +7,9 @@ use crate::draw::view::{View, hints};
 use crate::pages::{Page, PageImpl, Win};
 use crate::text::{fill, t};
 use crate::theme;
+
+mod attempt;
+mod journal;
 
 /// The name of a state.
 fn label(state: WorkState) -> String {
@@ -50,13 +53,18 @@ impl PageImpl for Work {
             Some(note) => kv(&t("card.detail_word"), note),
             None => kv_styled(&t("card.detail_word"), t("card.detail_no_word"), theme::dim()),
         };
+        let mut rows = vec![
+            kv(&t("card.detail_title"), &found.title),
+            kv(&t("card.detail_state"), label(found.state)),
+            kv(&t("card.detail_path"), path),
+            word,
+        ];
+        let current = app.source.attempt(project, work);
+        rows.extend(current.iter().flat_map(attempt::lines));
+        let events = app.source.unit_journal(project, work);
+        rows.extend(events.iter().flat_map(journal::lines));
         View {
-            rows: vec![
-                kv(&t("card.detail_title"), &found.title),
-                kv(&t("card.detail_state"), label(found.state)),
-                kv(&t("card.detail_path"), path),
-                word,
-            ],
+            rows,
             hints: hints(&[
                 ("s", &t("card.hint_remove")),
                 ("d", &t("card.hint_postpone")),
@@ -122,7 +130,7 @@ fn enter_text(app: &mut App, kind: EditKind, label: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shot::{press, sample_app};
+    use crate::shot::{press, render_text, sample_app};
     use ratatui::crossterm::event::KeyCode;
 
     /// The page of the only work of the Channels section, opened from the Structure tab.
@@ -151,6 +159,26 @@ mod tests {
         let set = app.source.set_owner_word("crm-sync", "contact-channels", "keep");
         assert_eq!(set, Ok(()));
         assert_eq!(values(&app)[3], "keep");
+    }
+
+    #[test]
+    fn up_and_down_scroll_to_the_journal_below_the_fields() {
+        let mut app = sample_app();
+        app.project_page("crm-sync", 2);
+        app.open(Page::Work {
+            project: "crm-sync".to_owned(),
+            work: "deals-report".to_owned(),
+        });
+        let last = t("processes.unit_journal_older");
+        let first = render_text(&mut app, 100, 20);
+        assert!(first.contains("Deals report") && !first.contains(&last), "{first}");
+        let below = app.win().map(|w| crate::pages::implementation(&w.page).view(&app, w));
+        let steps = below.map_or(0, |v| v.rows.len() - 1);
+        press(&mut app, &vec![KeyCode::Down; steps]);
+        let end = render_text(&mut app, 100, 20);
+        assert!(end.contains(&last), "{end}");
+        press(&mut app, &vec![KeyCode::Up; steps]);
+        assert_eq!(render_text(&mut app, 100, 20), first);
     }
 
     #[test]

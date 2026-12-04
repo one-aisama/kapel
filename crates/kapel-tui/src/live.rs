@@ -3,6 +3,7 @@
 mod card;
 mod devices;
 mod newproject;
+mod norms;
 mod notices;
 mod other;
 mod sessions;
@@ -10,17 +11,19 @@ mod settings;
 mod work;
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 use kapel_link::{Action, Link, LinkError, Page, Query};
 
 use crate::data::Refusal;
-use crate::data::norms::NormsSource;
 use crate::data::projects::{ProjectRow, ProjectState, ProjectsSource};
 
 /// The source while a core is linked.
 pub struct Live {
     /// In a cell: a page query changes the link, and sources are read through `&self`.
     link: RefCell<Box<dyn Link>>,
+    /// The answers to asks with questions still open, by notification.
+    answers: BTreeMap<String, work::Answers>,
 }
 
 impl Live {
@@ -28,6 +31,7 @@ impl Live {
     pub fn new(link: Box<dyn Link>) -> Self {
         Self {
             link: RefCell::new(link),
+            answers: BTreeMap::new(),
         }
     }
 
@@ -41,6 +45,16 @@ impl Live {
         match self.link.get_mut().act(action) {
             Ok(_) => Ok(()),
             Err(LinkError::Refused { .. }) => Err(Refusal::Invalid),
+            Err(LinkError::Unavailable { .. } | LinkError::Transport { .. }) => Err(Refusal::Unavailable),
+        }
+    }
+
+    /// Sends the action of a creation: the reason the core gave is kept.
+    fn act_saying(&mut self, action: &Action) -> Result<(), Refusal> {
+        match self.link.get_mut().act(action) {
+            Ok(_) => Ok(()),
+            Err(LinkError::Refused { reason }) => Err(Refusal::Said(reason)),
+            Err(LinkError::Unavailable { reason }) if !reason.is_empty() => Err(Refusal::Said(reason)),
             Err(LinkError::Unavailable { .. } | LinkError::Transport { .. }) => Err(Refusal::Unavailable),
         }
     }
@@ -83,8 +97,6 @@ impl ProjectsSource for Live {
     }
 }
 
-impl NormsSource for Live {}
-
 #[cfg(test)]
 mod tests {
     use std::rc::Rc;
@@ -117,6 +129,9 @@ mod tests {
                     }
                 ));
             }
+            if matches!(self.page, Ok(Page::Norms(_))) {
+                assert!(matches!(q, Query::Norms { project } if project == "p"));
+            }
             if matches!(self.page, Ok(Page::Devices(_))) {
                 assert_eq!(*q, Query::Devices);
             }
@@ -126,6 +141,10 @@ mod tests {
             if matches!(self.page, Ok(Page::Folders(_))) {
                 assert!(matches!(q, Query::Folders { device, path }
                     if device == "d" && (path.is_empty() || path.starts_with("/h"))));
+            }
+            if matches!(self.page, Ok(Page::NewSessionDefaults(_))) {
+                assert!(matches!(q, Query::NewSessionDefaults { project }
+                    if project == "p"));
             }
             self.page.clone()
         }

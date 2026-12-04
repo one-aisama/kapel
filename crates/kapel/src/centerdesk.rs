@@ -1,6 +1,6 @@
-//! The center desk: one center session at a time answers the units that wait for it (R-014, R-091, R-039).
+//! The center desk: one center session at a time answers waiting units and ended waves (R-014, R-091, R-039, R-043).
 
-use crate::centerlaunch::{CenterParts, launch_center};
+use crate::centerlaunch::{CenterParts, launch_center, launch_prompted};
 use crate::sessionnumbers::next_name;
 use crate::viewdesk::{self, ViewCall};
 use kapel_core::core::Core;
@@ -9,7 +9,7 @@ use kapel_journal::{Event, Recorded};
 use kapel_plan::{PlanFile, UsageReading};
 use kapel_sessions::{SessionRecord, SessionState, created_event};
 use kapel_wire::buildloop::Signal;
-use kapel_wire::centerapply::give_up;
+use kapel_wire::centerapply::{ApplyError, give_up};
 use kapel_wire::centercase::{Case, open_cases};
 use kapel_wire::centerfacts::case_prompt;
 use kapel_wire::centerhandover::start_next_center;
@@ -20,15 +20,23 @@ use kapel_wire::handovertext::handover_text;
 use kapel_wire::session::{record_created, registry_of};
 use kapel_wire::subcentercase::case_owner;
 use kapel_wire::viewchange::ViewRequest;
+use kapel_wire::waveanswer;
+use kapel_wire::wavereview::{self, Review};
 use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Starts a center session for a waiting unit and takes its answer; never more than one at a time.
+/// What a center session is called about.
+enum Subject {
+    Unit(Case),
+    Wave(Review),
+}
+
+/// Starts a center session for a waiting unit or an ended wave and takes its answer; never more than one at a time.
 pub struct CenterDesk {
     parts: CenterParts,
     stop_percent: u32,
-    /// The one open call: the session number, its case and whether it was nudged once.
-    open: Option<(String, Case, bool)>,
+    /// The one open call: the session number, its subject and whether it was nudged once.
+    open: Option<(String, Subject, bool)>,
     /// The open call about a changed view; never open beside a case call.
     view: Option<ViewCall>,
 }
@@ -65,9 +73,10 @@ impl CenterDesk {
         case_prompt(events, &parts.project.name, &parts.plan, case, &parents, &folder)
     }
 
-    /// Calls the center for the first open case that is not a sub-center's, else for the oldest pending view, unless it is busy or absent, or it is not its turn: with listed
-    /// connections one of them has to be free, without them the usage has to be low enough. A busy center whose
-    /// connection is limited is ended: its case goes to a successor, or stays open until a connection is free.
+    /// Calls the center for the first open case that is not a sub-center's, else for a pending wave review, else for
+    /// the oldest pending view, unless it is busy or absent, or it is not its turn: with listed connections one of them
+    /// has to be free, without them the usage has to be low enough. A busy center whose connection is limited is
+    /// ended: its case or review goes to a successor, or stays open until a connection is free.
     pub fn advance(&mut self, core: &mut Core, reading: UsageReading) {
         let project = self.parts.project.name.clone();
         if self.parts.project.roles.center.is_none() {
@@ -93,11 +102,11 @@ impl CenterDesk {
                 CenterTurn::Wait { .. } => None,
                 CenterTurn::NoConnection | CenterTurn::Keep(_) => return,
             };
-            if let Some((number, case, _)) = self.open.take() {
+            if let Some((number, subject, _)) = self.open.take() {
                 self.parts.host.close(&number);
                 record_limit_end(core, &project, &number);
                 if let Some(connection) = next {
-                    self.call(core, &events, case, Some((connection, Some(old))));
+                    self.call(core, &events, subject, Some((connection, Some(old))));
                 }
             }
             return;
@@ -107,45 +116,73 @@ impl CenterDesk {
             CenterTurn::Start { connection, after } => Some((connection, after)),
             CenterTurn::NoConnection | CenterTurn::Wait { .. } | CenterTurn::Keep(_) => return,
         };
-        let mut cases = open_cases(&events, &project, &self.parts.plan).into_iter();
+        let cases = open_cases(&events, &project, &self.parts.plan);
+        // A wave is reviewed only when no unit case is open, whoever owns it (R-043).
+        let review = cases.is_empty().then(|| wavereview::pending(&events, &project));
         // A case of a live sub-center is the sub-center's until it escalates it (R-016).
-        let Some(case) = cases.find(|case| case_owner(core, &project, &self.parts.plan, case).is_none()) else {
-            if let Some(request) = viewdesk::oldest(&events, &project) {
-                self.retell(core, &events, request, next);
-            }
-            return;
-        };
-        self.call(core, &events, case, next);
+        let mut cases = cases.into_iter();
+        let case = cases.find(|case| case_owner(core, &project, &self.parts.plan, case).is_none());
+        if let Some(subject) = case.map(Subject::Unit).or(review.flatten().map(Subject::Wave)) {
+            self.call(core, &events, subject, next);
+        } else if let Some(request) = viewdesk::oldest(&events, &project) {
+            self.retell(core, &events, request, next);
+        }
     }
 
-    /// Launches a center session for `case`; `next` is its connection and the session it follows.
-    fn call(&mut self, core: &mut Core, events: &[Recorded], case: Case, next: Option<(String, Option<CenterRef>)>) {
+    /// Launches a center session for `subject`; `next` is its connection and the session it follows.
+    fn call(
+        &mut self,
+        core: &mut Core,
+        events: &[Recorded],
+        subject: Subject,
+        next: Option<(String, Option<CenterRef>)>,
+    ) {
         let project = self.parts.project.name.clone();
         let connection = next.as_ref().map(|(connection, _)| connection.clone());
         let after = next.as_ref().and_then(|(_, after)| after.as_ref());
         let moved = after.filter(|a| a.connection.is_some() && a.connection != connection);
         let text = moved.and_then(|a| handover_text(events, &project, &a.number));
-        let started = launch_center(&self.parts, events, &case, connection, text.as_deref())
-            .and_then(|record| self.record_launched(core, record, next.as_ref()));
+        let launched = match &subject {
+            Subject::Unit(case) => launch_center(&self.parts, events, case, connection, text.as_deref()),
+            Subject::Wave(review) => {
+                let mut prompt = wavereview::prompt(events, &project, &self.parts.plan, review);
+                if let Some(extra) = &text {
+                    prompt = format!("{prompt}\n{extra}");
+                }
+                let unit = format!("wave-{}", review.wave);
+                launch_prompted(&self.parts, events, (review.seq, &unit), true, connection, |_| prompt)
+            }
+        };
+        let started = launched.and_then(|record| self.record_launched(core, record, next.as_ref()));
         let number = match started {
             Ok(number) => number,
             Err(reason) => {
-                self.record_give_up(core, "", &case, &reason);
+                self.record_give_up(core, "", &subject, &reason);
                 return;
+            }
+        };
+        let (unit, cause, data) = match &subject {
+            Subject::Unit(case) => {
+                let data = json!({"case": case.kind.name(), "session": number});
+                (Some(case.unit.clone()), case.seq, data)
+            }
+            Subject::Wave(review) => {
+                let data = json!({"case": "wave", "wave": review.wave, "session": number});
+                (None, review.seq, data)
             }
         };
         let called = Event {
             kind: "center_called".into(),
             project,
-            unit: Some(case.unit.clone()),
-            cause: Some(case.seq),
-            data: Some(json!({"case": case.kind.name(), "session": number})),
+            unit,
+            cause: Some(cause),
+            data: Some(data),
             ..core_started(false)
         };
         if let Err(e) = core.record(called) {
             eprintln!("kapel: cannot record the call of the center: {e}");
         }
-        self.open = Some((number, case, false));
+        self.open = Some((number, subject, false));
     }
 
     /// Records a launched center session, as the next central one when `next` names a connection, and returns its
@@ -217,8 +254,32 @@ impl CenterDesk {
         };
         let project = &self.parts.project.name;
         let plan = &self.parts.plan;
+        let case = match &call.1 {
+            Subject::Unit(case) => case,
+            Subject::Wave(review) => {
+                let applied = match is_error {
+                    true => Err(ApplyError::Failed(format!("the center's turn failed: {text}"))),
+                    false => waveanswer::apply(core, project, plan, number, review, text),
+                };
+                match applied {
+                    Err(ApplyError::Refused(reason)) if !call.2 => {
+                        let message = format!("Your decision is not accepted: {reason}");
+                        self.parts.host.send(number, &message);
+                        call.2 = true;
+                    }
+                    applied => {
+                        if let Err(ApplyError::Refused(reason) | ApplyError::Failed(reason)) = applied {
+                            record_review_give_up(core, project, review, &reason);
+                        }
+                        self.parts.host.close(number);
+                        self.open = None;
+                    }
+                }
+                return Vec::new();
+            }
+        };
         let seen = core.events_after(0).len();
-        let reply = handle_answer(core, project, plan, number, &call.1, call.2, is_error, text);
+        let reply = handle_answer(core, project, plan, number, case, call.2, is_error, text);
         if let Reply::Retry(message) = reply {
             self.parts.host.send(number, &message);
             call.2 = true;
@@ -233,7 +294,7 @@ impl CenterDesk {
         }
     }
 
-    /// The open call's session ended without an answer: the case or the view request is given up.
+    /// The open call's session ended without an answer: its subject or the view request is given up.
     pub fn dropped(&mut self, core: &mut Core, number: &str, why: Option<String>) {
         let why = why.unwrap_or("the center session ended".into());
         if self.view_ended(core, number, true, &why) {
@@ -245,7 +306,11 @@ impl CenterDesk {
         }
     }
 
-    fn record_give_up(&self, core: &mut Core, number: &str, case: &Case, reason: &str) {
+    fn record_give_up(&self, core: &mut Core, number: &str, subject: &Subject, reason: &str) {
+        let case = match subject {
+            Subject::Unit(case) => case,
+            Subject::Wave(review) => return record_review_give_up(core, &self.parts.project.name, review, reason),
+        };
         let seen = core.events_after(0).len();
         if let Err(e) = give_up(core, &self.parts.project.name, number, case, reason) {
             eprintln!("kapel: cannot record the give-up of {}: {e}", case.unit);
@@ -263,6 +328,23 @@ impl CenterDesk {
                 crate::sessionnotes::deny_question(&self.parts.host, session, why);
             }
         }
+    }
+}
+
+/// Records that the review of an ended wave is given up.
+fn record_review_give_up(core: &mut Core, project: &str, review: &Review, reason: &str) {
+    let event = Event {
+        kind: "wave_review_gave_up".into(),
+        project: project.into(),
+        cause: Some(review.seq),
+        data: Some(json!({"wave": review.wave, "reason": reason})),
+        ..core_started(false)
+    };
+    if let Err(e) = core.record(event) {
+        eprintln!(
+            "kapel: cannot record the give-up of the review of wave {}: {e}",
+            review.wave
+        );
     }
 }
 
@@ -482,6 +564,56 @@ done
             feed.signals(&mut core);
             assert_eq!(called(&core, "center_called"), 1);
         }
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn an_ended_wave_is_reviewed_after_the_cases_and_given_up_on_each_failure() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let (dir, mut core, mut parts) = stuck_unit("wave")?;
+        let item = "[[item]]\nid='P'\ntitle='t'\nwave=1\n";
+        parts.plan = kapel_plan::parse_plan(&PLAN.replace("wave=1\n", &format!("wave=2\n{item}")))
+            .map_err(|e| format!("{e:?}"))?;
+        let mut desk = CenterDesk::new(parts, 80);
+        let ended = json!({"wave": 1, "open_items": ["P"]});
+        let wave = event("demo", "wave_ended", Role::Program, None, ended);
+        core.record(wave.clone())?;
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        let case = desk.open.as_ref().map(|call| call.0.clone()).ok_or("no case call")?;
+        assert!(matches!(&desk.open, Some((_, Subject::Unit(_), _))));
+        desk.turn_ended(&mut core, &case, false, "DECISION: rework\n{\"note\":\"try again\"}");
+        let good = "DECISION: wave\n{\"items\":[{\"item\":\"P\",\"outcome\":\"continue\"}]}";
+        // The turns of each call as (is_error, text); no turn means that the session is dropped.
+        let rows: [(&[(bool, &str)], &str); 4] = [
+            (&[(false, "no"), (false, good)], "wave_reviewed"),
+            (&[(false, "no"), (false, "no")], "wave_review_gave_up"),
+            (&[(true, good)], "wave_review_gave_up"),
+            (&[], "wave_review_gave_up"),
+        ];
+        for (turns, outcome) in rows {
+            let before = called(&core, outcome);
+            desk.advance(&mut core, UsageReading { percent: 10 });
+            let number = desk.open.as_ref().map(|call| call.0.clone()).ok_or("no review call")?;
+            let last = core.events_after(0).last().ok_or("no event")?.event();
+            let data = json!({"case": "wave", "wave": 1, "session": number});
+            assert_eq!((last.kind.as_str(), &last.data), ("center_called", &Some(data)));
+            for (is_error, text) in turns {
+                assert!(desk.open.is_some());
+                desk.turn_ended(&mut core, &number, *is_error, text);
+            }
+            if turns.is_empty() {
+                desk.dropped(&mut core, &number, None);
+            }
+            assert_eq!((called(&core, outcome), desk.open.is_none()), (before + 1, true));
+            core.record(wave.clone())?;
+        }
+        // A file in place of the units folder fails the launch.
+        desk.parts.units = desk.parts.claude.clone().into();
+        let calls = called(&core, "center_called");
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!(called(&core, "wave_review_gave_up"), 4);
+        assert_eq!(called(&core, "center_called"), calls);
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }

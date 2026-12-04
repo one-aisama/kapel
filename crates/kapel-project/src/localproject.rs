@@ -1,6 +1,6 @@
 //! The types of a project's run settings and the parsing of the text of .kapel/project.toml (R-013, R-106, R-133).
 
-use crate::fastchecks::{FastChecks, check_fast};
+use crate::fastchecks::{FastChecks, Mutants, check_fast, check_mutants};
 use kapel_merge::ownerno::NoOnStable;
 use kapel_sessions::Effort;
 use serde::Deserialize;
@@ -44,6 +44,8 @@ pub struct LocalProject {
     pub gate: Vec<GateStep>,
     /// The `[fast]` table; no fast checks when absent (R-053).
     pub fast: Option<FastChecks>,
+    /// The `[mutants]` table; no mutant runs when absent (R-056).
+    pub mutants: Option<Mutants>,
     pub roles: Roles,
     /// What the owner's no on a stable version does; there is no default (R-106).
     pub on_stable_no: Option<String>,
@@ -207,6 +209,9 @@ fn check_values(project: &LocalProject) -> Result<(), ProjectFileError> {
     if let Some(fast) = &project.fast {
         check_fast(fast)?;
     }
+    if let Some(mutants) = &project.mutants {
+        check_mutants(mutants)?;
+    }
     check_steps(step_fields!("gate"), &project.gate)
 }
 
@@ -357,6 +362,7 @@ effort = "high"
                 step("test", "cargo test", true, 600),
             ],
             fast: None,
+            mutants: None,
             roles: Roles {
                 executor: role("model-a", Effort::Medium),
                 reviewer: role("model-b", Effort::High),

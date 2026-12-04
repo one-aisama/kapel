@@ -86,7 +86,8 @@ impl SystemStore {
         self.save_new(system, actor, author.who())
     }
 
-    /// The body of `create_with`, shared with a copy, whose writer may be the owner (R-136).
+    /// The body of `create_with`, shared with a copy, whose writer may be the owner (R-136),
+    /// and with the shipped system, whose writer is the program (R-155). The caller checks the writer.
     pub(crate) fn save_new(&mut self, system: System, actor: &Actor, who: &Who) -> Result<SystemEvent, StoreError> {
         system.validate().map_err(StoreError::Invalid)?;
         if system.name.trim() != system.name {
@@ -104,7 +105,7 @@ impl SystemStore {
         record_owner_word(&mut event, actor);
         let revision = Revision {
             system: system.clone(),
-            // Only the owner may have no session.
+            // Only the owner and the shipped record have no session.
             session: who.session.clone().unwrap_or_default(),
             restored: false,
         };

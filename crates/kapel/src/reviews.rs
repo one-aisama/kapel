@@ -33,7 +33,7 @@ use crate::gatetests;
 use crate::limiterwait::{SlotDesk, is_busy};
 use crate::othersystems::OtherSystems;
 use crate::remoteclone::RemoteRepo;
-use crate::retryplace;
+use crate::retryplace::{self, LOCAL_DEVICE, device_name};
 use crate::reviewjournal::accepted_hand_in;
 use crate::touched;
 use crate::verdictfile;
@@ -41,9 +41,6 @@ use crate::wire_weakening::{Next, next, second_reviewer};
 
 /// Seconds after a busy limiter before the gate is started again; also the threshold of the wait.
 const RETRY_SECS: u64 = 5;
-
-/// The device the unit gate runs on, by the name session events carry for it.
-const DEVICE: &str = "local";
 
 /// The ssh devices, by id.
 type Fleet = BTreeMap<String, Arc<RemoteRepo>>;
@@ -133,7 +130,7 @@ impl Reviews {
             cancel: Arc::default(),
             started: None,
             run: None,
-            device: DEVICE.to_owned(),
+            device: LOCAL_DEVICE.to_owned(),
             wait: None,
             gate: None,
             input: None,
@@ -323,7 +320,7 @@ impl Pending {
                 && e.commit.as_deref() == Some(self.commit.as_str())
         });
         let remote = retryplace::place(fleet, ctx.system, tries.count() as u64);
-        self.device = device_name(remote.as_deref());
+        self.device = device_name(remote.as_deref()).to_owned();
         let Some(remote) = remote else {
             let (sender, started) = channel();
             self.thread = Some(spawn(events, unit, &self.commit, self.cancel.clone(), sender));
@@ -340,6 +337,7 @@ impl Pending {
             unit.to_owned(),
             commit,
             steps,
+            self.cancel.clone(),
         ));
         self.started = None;
         Ok(())
@@ -380,7 +378,10 @@ impl Pending {
                     let ended = joined.as_ref().ok().filter(|run| !is_busy(run));
                     let outcome = ended.map_or(RunOutcome::NoResult, |run| run.gate.outcome());
                     self.end_run(core, ctx.project, outcome);
-                    let run = joined.map_err(|_| "the gate thread panicked")?;
+                    let Ok(run) = joined else {
+                        gatetests::panicked(core, ctx, unit, &self.commit);
+                        return Err("the gate thread panicked".to_owned());
+                    };
                     gatetests::finished(core, ctx, unit, &self.commit, &run.gate);
                     if is_busy(&run) {
                         self.slot_busy(core, ctx, unit);
@@ -485,7 +486,7 @@ impl Pending {
         let data = serde_json::json!({"try": number});
         let mut event = program_event(ctx, gatecache::RETRIED, unit, data);
         event.commit = Some(self.commit.clone());
-        event.device = Some(device_name(retryplace::place(fleet, ctx.system, number).as_deref()));
+        event.device = Some(device_name(retryplace::place(fleet, ctx.system, number).as_deref()).to_owned());
         record(core, event)
     }
 
@@ -509,11 +510,6 @@ impl Pending {
         desk.free(run);
         desk.busy(run, now_secs());
     }
-}
-
-/// The name events carry for the device of a try; `None` is this device.
-fn device_name(remote: Option<&RemoteRepo>) -> String {
-    remote.map_or(DEVICE, |remote| remote.device.id.as_str()).to_owned()
 }
 
 fn now_secs() -> u64 {

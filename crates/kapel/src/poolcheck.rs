@@ -49,7 +49,7 @@ impl PoolChecks {
 
     /// R-062: journals the checks that have ended and starts those that are due: the regular one `every`
     /// seconds after the last one, and one for an unconfirmed return; the local device is not checked here.
-    /// True when a rejection or a confirmation was recorded.
+    /// True when a rejection, a confirmation or a changed card was recorded.
     pub fn tick(&mut self, core: &mut Core, pool: &Pool, now: u64, every: u64) -> Result<bool, CoreError> {
         self.note_returns(core.events_after(0), now);
         let mut recorded = false;
@@ -117,7 +117,8 @@ impl PoolChecks {
     }
 
     /// For a device still in the pool: a passed check confirms the return it was started for, if that is
-    /// still the latest one; a failed regular check records `device_rejected`.
+    /// still the latest one; a passed regular check with no open return records card data that changed;
+    /// a failed regular check records `device_rejected`.
     fn journal(&mut self, core: &mut Core, pool: &Pool, name: &str, ended: Ended) -> Result<bool, CoreError> {
         let (regular, confirms, answer) = ended;
         let (Ok(id), Some(outcome)) = (DeviceId::new(name), answer) else {
@@ -126,8 +127,12 @@ impl PoolChecks {
         if pool.state(&id) != Some(PoolState::InPool) {
             return Ok(false);
         }
+        let open = self.returned.get(name).map(|r| r.seq);
         match outcome {
-            Ok(data) if confirms.is_some() && confirms == self.returned.get(name).map(|r| r.seq) => {
+            Ok(data)
+                if (confirms.is_some() && confirms == open)
+                    || (regular && open.is_none() && added(core.events_after(0), name) != Some(&data)) =>
+            {
                 core.batch(|core| {
                     core.record(device_event("device_added", &id, data))?;
                     core.record(device_event("device_confirmed", &id, json!({})))?;
@@ -142,6 +147,13 @@ impl PoolChecks {
         }
         Ok(true)
     }
+}
+
+/// The card data of the latest `device_added` of the device.
+fn added<'a>(events: &'a [Recorded], name: &str) -> Option<&'a Value> {
+    let mut events = events.iter().rev().map(Recorded::event);
+    let last = events.find(|e| e.kind == "device_added" && e.device.as_deref() == Some(name));
+    last.and_then(|e| e.data.as_ref())
 }
 
 #[cfg(test)]
@@ -291,6 +303,41 @@ mod tests {
             // The regular check keeps its cadence and still rejects.
             assert!(round(&mut checks, &mut core, &cards, 110)?);
             assert_eq!(rebuild_pool(&cards, core.events_after(0)).in_pool_ids(), ["local"]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_changed_card_is_recorded_once_and_the_device_stays() -> R {
+        for as_job in [false, true] {
+            let (mut core, cards) = setup(&format!("changed-{as_job}"))?;
+            let before = core.events_after(0).len();
+            let data = json!({"programs": {"claude": "2"}});
+            let (mut checks, asked) = checks(Some(Ok(data.clone())), as_job);
+            assert!(round(&mut checks, &mut core, &cards, 10)?);
+            assert!(!round(&mut checks, &mut core, &cards, 110)?);
+            assert_eq!(asked.load(Ordering::SeqCst), 2);
+            let events = core.events_after(0).iter().skip(before).map(|r| r.event());
+            let new: Vec<_> = events
+                .map(|e| (e.kind.as_str(), e.device.as_deref(), e.data.clone()))
+                .collect();
+            let added = ("device_added", Some("a"), Some(data));
+            assert_eq!(new, [added, ("device_confirmed", Some("a"), Some(json!({})))]);
+            assert_eq!(rebuild_pool(&cards, core.events_after(0)).in_pool_ids(), ["a", "local"]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_changed_card_waits_while_a_return_is_not_yet_due() -> R {
+        for as_job in [false, true] {
+            let (mut core, cards) = setup(&format!("changed-returned-{as_job}"))?;
+            run_returns(&mut core, &cards)?;
+            let before = core.events_after(0).len();
+            let (mut checks, asked) = checks(Some(Ok(json!({"card": 2}))), as_job);
+            assert!(!round(&mut checks, &mut core, &cards, 10)?);
+            assert_eq!(asked.load(Ordering::SeqCst), 1);
+            assert_eq!(core.events_after(0).len(), before);
         }
         Ok(())
     }

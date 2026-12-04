@@ -1,5 +1,6 @@
 //! Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091).
 
+use crate::cardversions::CardVersions;
 use crate::cleaning::Cleaner;
 use crate::devdesk::{DeviceDesk, Verdict};
 use crate::devload::MeasuredLoads;
@@ -9,6 +10,7 @@ use crate::ownerstops::OwnerStops;
 use crate::pagescreation::CreationParts;
 use crate::placer::Placer;
 use crate::remover::Remover;
+use crate::serving::Serving;
 use crate::wire_health::{HealthWatch, health_tick};
 use kapel_core::core::Core;
 use kapel_core::pages::Pages;
@@ -46,10 +48,25 @@ pub fn serve_loop(
     drivers: impl IntoIterator<Item = Driver>,
     pages: Box<dyn Pages>,
 ) -> io::Result<()> {
+    serve_loop_serving(core, socket, stop, every, drivers, pages, Serving::default())
+}
+
+/// [`serve_loop`] that also drains `serving` at every tick: the drivers added there are turned with the others,
+/// and its owner stops reach the feeds of all of them (R-060, R-134).
+pub fn serve_loop_serving(
+    core: Core,
+    socket: &Path,
+    stop: Arc<AtomicBool>,
+    every: Duration,
+    drivers: impl IntoIterator<Item = Driver>,
+    pages: Box<dyn Pages>,
+    serving: Serving,
+) -> io::Result<()> {
     let mut drivers: Vec<Driver> = drivers.into_iter().collect();
     let mut watch = HealthWatch::default();
     let tick = move |core: &mut Core| {
         health_tick(core, &mut watch);
+        serving.drain(&mut drivers);
         for driver in &mut drivers {
             report(&driver.turn(core));
         }
@@ -234,10 +251,14 @@ pub struct Driver {
     clock: Box<dyn Fn() -> u64 + Send>,
     /// Set only by [`Driver::with_env_check`]; without it `inputs.env_version_checked` stays as built.
     env: Option<EnvGate>,
+    /// Set only by [`Driver::with_card_versions`]; each turn they follow the journal.
+    pub(crate) card_versions: Option<CardVersions>,
     /// The session host the executor and the feed run on, if they run on one.
     host: Option<Arc<Host>>,
     /// The owner stops of the feed, if given to [`Driver::with_stops`].
     stops: Option<OwnerStops>,
+    /// The same stops as given, which [`share_stops`] leaves in place, for [`Serving`].
+    feed_stops: Option<OwnerStops>,
     /// The owner stops of all feeds that `stops` is handed on to, set by [`share_stops`].
     feeds: Vec<OwnerStops>,
     /// The folder of the project, if given to [`Driver::with_folder`].
@@ -284,8 +305,10 @@ impl Driver {
             remover: None,
             clock: Box::new(system_secs),
             env: None,
+            card_versions: None,
             host: None,
             stops: None,
+            feed_stops: None,
             feeds: Vec::new(),
             folder: None,
             ssh_devices: Vec::new(),
@@ -308,6 +331,12 @@ impl Driver {
     pub fn without_env_check(mut self) -> Self {
         self.env = None;
         self.inputs.env_version_checked = true;
+        self
+    }
+
+    /// Has `versions` follow the device cards of the journal, so that a later launch pins by a rechecked card (R-083).
+    pub fn with_card_versions(mut self, versions: CardVersions) -> Self {
+        self.card_versions = Some(versions);
         self
     }
 
@@ -342,6 +371,7 @@ impl Driver {
 
     /// Keeps the owner stops of the feed, for the pages of the served core (R-134).
     pub fn with_stops(mut self, stops: OwnerStops) -> Self {
+        self.feed_stops = Some(stops.clone());
         self.stops = Some(stops);
         self
     }
@@ -349,6 +379,11 @@ impl Driver {
     /// The owner stops given to [`Driver::with_stops`].
     pub fn stops(&self) -> Option<OwnerStops> {
         self.stops.clone()
+    }
+
+    /// The owner stops of this driver's own feed.
+    pub(crate) fn feed_stops(&self) -> Option<OwnerStops> {
+        self.feed_stops.clone()
     }
 
     /// Moves the shared owner stops to the feeds of [`share_stops`]; without them `stops` is the feed's own.
@@ -519,9 +554,15 @@ impl Driver {
             settings: &self.settings,
             running_subcenters: &self.running_subcenters,
         };
+        if let Some(versions) = &self.card_versions {
+            versions.follow(core.events_after(0), &self.project);
+        }
         let executor = self.executor.as_mut();
         let steps = signals.into_iter().map(|s| step(core, &ctx, executor, reading, s));
         let mut results: Vec<_> = steps.collect();
+        if let Err(e) = crate::deadruns::close(core, &self.project) {
+            eprintln!("kapel serve: a run that will never start is not closed: {e}");
+        }
         if let Some(desk) = self.desk.as_mut().filter(|_| !held) {
             let waiting = start_first(desk, self.env.as_mut(), core, &ctx, executor, reading);
             results.push(waiting);
@@ -1151,6 +1192,56 @@ mod tests {
         let unit = units.iter().find(|u| u.id == "U-1").unwrap();
         assert_eq!(serde_json::to_value(unit.status).unwrap(), "running");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_driver_added_while_the_loop_runs_is_turned_and_gets_the_shared_stops() {
+        let dir = crate::testdir::TestDir::new("kapel-drive", "serving").unwrap();
+        let journal = dir.join("journal.jsonl");
+        let core = Core::open(&journal).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let feed = OwnerStops::default();
+        let driver = Driver::new(
+            kapel_plan::parse_plan(PLAN).unwrap(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Script([Some(10)].into(), Vec::new())),
+        );
+        let driver = driver.with_stops(feed.clone());
+        let serving = Serving::default();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (socket, flag, handle) = (dir.join("core.sock"), stop.clone(), serving.clone());
+        let every = Duration::from_millis(10);
+        let server =
+            std::thread::spawn(move || serve_loop_serving(core, &socket, flag, every, None, Box::new(NoPages), handle));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let waits = |done: &mut dyn FnMut() -> bool| {
+            while !done() && !server.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(every);
+            }
+        };
+        // The socket shows that the loop runs.
+        waits(&mut || dir.join("core.sock").exists());
+        serving.add(driver);
+        let shows_running = || std::fs::read_to_string(&journal).is_ok_and(|t| t.contains(r#""status":"running""#));
+        waits(&mut || shows_running());
+        assert!(shows_running());
+        serving.stops().close_sessions(&["7".to_owned()]);
+        let mut reached = Vec::new();
+        waits(&mut || {
+            reached.extend(feed.take().0);
+            !reached.is_empty()
+        });
+        stop.store(true, Ordering::Relaxed);
+        server.join().unwrap().unwrap();
+        assert_eq!(reached, ["7"]);
     }
 
     #[test]

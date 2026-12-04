@@ -1,10 +1,15 @@
 //! Library of the `kapel` program: what the binary drives.
 
+#[macro_use]
+mod logline;
+
+pub mod cardversions;
 pub mod centerdesk;
 pub mod centerlaunch;
 mod claudeargs;
 pub mod cleaning;
 pub mod coreremove;
+pub mod deadruns;
 pub mod detach;
 pub mod devbeat;
 pub mod devcard;
@@ -25,6 +30,7 @@ pub mod fastselect;
 pub mod fastverdict;
 pub mod feed;
 mod findingsjournal;
+pub mod firststart;
 pub mod fleet;
 pub mod fleetharness;
 pub mod fleetpackages;
@@ -40,6 +46,7 @@ pub mod handinjobs;
 pub mod harness;
 pub mod host;
 pub mod hostprep;
+pub mod journaled;
 pub mod journalgate;
 pub mod limiterwait;
 mod linebatch;
@@ -50,6 +57,7 @@ pub mod lostfeed;
 pub mod lostline;
 pub mod mergejob;
 mod mergestack;
+mod newcomer;
 pub mod offturn;
 pub mod othersystems;
 pub mod ownersession;
@@ -98,11 +106,14 @@ pub mod runorder;
 pub mod runparts;
 pub mod runplace;
 pub mod runwait;
+pub mod seedfolder;
 pub mod serve;
+pub mod serving;
 mod sessionnotes;
 pub mod sessionnumbers;
 pub mod sessiontask;
 mod silent;
+mod skeletonrun;
 pub mod stepoutput;
 pub mod stop;
 mod subdesk;

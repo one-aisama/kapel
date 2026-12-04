@@ -6,6 +6,7 @@ use crate::draw::modal::Marks;
 use crate::nocore::CoreAccess;
 use crate::pages::device_new::DeviceForm;
 use crate::pages::folders::Browse;
+use crate::pages::new_session::NewSessionForm;
 use crate::pages::newproject::NewProjectDraft;
 use crate::pages::{Page, Win, implementation, switch};
 use crate::source::Source;
@@ -33,6 +34,7 @@ pub struct Edit {
 #[derive(Default)]
 pub struct PageStates {
     pub new_project: NewProjectDraft,
+    pub new_session: NewSessionForm,
     pub device_form: DeviceForm,
     pub folders: Browse,
 }
@@ -61,6 +63,8 @@ pub struct App {
     pub pages: PageStates,
     /// Set while no core is linked and one is awaited.
     pub waiting: Option<Box<dyn CoreAccess>>,
+    /// The awaited core accepted the last try to connect but did not answer it.
+    pub(crate) core_busy: bool,
     /// The time of the last try to connect to the awaited core.
     pub(crate) tried: Option<Instant>,
 }
@@ -89,6 +93,7 @@ impl App {
             marks: Marks::default(),
             pages: PageStates::default(),
             waiting: None,
+            core_busy: false,
             tried: None,
         }
     }

@@ -5,6 +5,7 @@ use crate::systemprompt::FILE;
 use kapel_core::core::Core;
 use kapel_journal::KAPEL_WIDE;
 use kapel_wire::systemauthored::{apply_authored, request_of};
+use kapel_wire::systemwaits::wait_for_word;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -22,6 +23,7 @@ pub enum Settled {
 }
 
 /// Records the saved system the session wrote; a first failure asks it to fix the file, a second one is final.
+/// A change that only lacks the owner's word is left waiting for it and the session is closed (R-088).
 /// None, with nothing recorded, for a session that is not a system session.
 pub fn settle(core: &mut Core, tag: &Tag, is_error: bool) -> Option<Settled> {
     let number = &tag.record.number;
@@ -32,13 +34,25 @@ pub fn settle(core: &mut Core, tag: &Tag, is_error: bool) -> Option<Settled> {
         let file = Path::new(&tag.record.folder).join(FILE);
         let text = std::fs::read_to_string(file).map_err(|e| format!("{FILE} is not read: {e}"));
         text.and_then(|text| {
-            let applied = apply_authored(core, number, request.system.as_deref(), &text);
-            applied.map_err(|refused| refused.reason)
+            let name = request.system.as_deref();
+            match (apply_authored(core, number, name, &text), name) {
+                (Ok(system), _) => Ok(Some((AUTHORED, json!({"session": number, "system": system})))),
+                (Err(refused), Some(system)) if refused.needs_word => {
+                    let waits = wait_for_word(core, number, system, &text, &refused.reason);
+                    Ok(waits.err().map(|error| {
+                        eprintln!("kapel: a change is not left waiting: {error}");
+                        (FAILED, json!({"session": number, "reason": refused.reason}))
+                    }))
+                }
+                (Err(refused), _) => Err(refused.reason),
+            }
         })
     };
     Some(match written {
-        Ok(system) => {
-            record(core, AUTHORED, json!({"session": number, "system": system}));
+        Ok(last) => {
+            if let Some((kind, data)) = last {
+                record(core, kind, data);
+            }
             Settled::Closed
         }
         Err(reason) if !nudged(core, number) => {
@@ -90,7 +104,9 @@ mod tests {
     use crate::systemprompt::system_prompt;
     use crate::testdir::TestDir;
     use kapel_claude::Incoming;
+    use kapel_wire::inbox::waiting_from_events;
     use kapel_wire::systemauthored::{request_event, session_number};
+    use kapel_wire::systemwaits::ITEM_PREFIX;
     use kapel_wire::systemword::systems_from_journal;
     use std::time::{Duration, Instant};
 
@@ -155,6 +171,35 @@ mod tests {
         assert_eq!(settle(&mut core, &tag, true), Some(Settled::Closed));
         let expected = json!({"session": tag.record.number, "reason": "the turn ended in an error"});
         assert_eq!(last(&core)?, (FAILED, expected));
+        Ok(())
+    }
+
+    #[test]
+    fn a_switched_off_security_element_closes_the_session_and_leaves_the_change_waiting() -> R {
+        let dir = TestDir::new("kapel-systemturn", "waiting")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let mut file = json!({
+            "name": "web", "logic": "build in steps", "plan_template": "template",
+            "steps": [], "rules": [], "utilities": [], "hooks": [], "watchers": [], "counters": [],
+            "package": {"version": 1, "docs": [], "elements": [{"id": "secrets", "kind": "guard",
+                "class": "security", "topic": "secrets", "enabled": true, "text": "no secrets"}]},
+        });
+        apply_authored(&mut core, "system-1", None, &file.to_string())?;
+        let mut tag = requested(&mut core, &dir)?;
+        let seq = core.record(request_event(Some("web"), "no guard"))?.event().seq;
+        tag.record.number = session_number(seq);
+        file["package"]["elements"][0]["enabled"] = json!(false);
+        std::fs::write(dir.join(FILE), file.to_string())?;
+        assert_eq!(settle(&mut core, &tag, false), Some(Settled::Closed));
+        assert!(!nudged(&core, &tag.record.number));
+        let waiting = waiting_from_events(core.events_after(seq));
+        let [item] = waiting.as_slice() else {
+            return Err("not one waiting item".into());
+        };
+        assert_eq!(item.id, format!("{ITEM_PREFIX}{}", tag.record.number));
+        let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
+        let web = store.get("web").ok_or("no web")?.system();
+        assert!(web.package.elements[0].enabled);
         Ok(())
     }
 

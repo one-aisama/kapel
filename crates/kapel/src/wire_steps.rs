@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use crate::projectfiles::load_project;
+use crate::projectfiles::load_project_or;
 use crate::wire_basereview::review_requirements;
 use crate::wire_skeleton::run_skeleton;
 use kapel_journal::{Event, Recorded, Who};
@@ -18,7 +18,9 @@ use kapel_project::structure::Structure;
 use kapel_project::template::Step;
 use kapel_reqs::form;
 use kapel_runs::local::Limiter;
+use kapel_wire::planrebuild::from_journal;
 use kapel_wire::settingslog::settings_from_events;
+use kapel_wire::skeletonchecks::skeleton_checks;
 use kapel_wire::word::words_from_events;
 use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
 use sha2::{Digest, Sha256};
@@ -50,7 +52,7 @@ pub fn record_step(
     step: Step,
     env: &StepEnv,
 ) -> Result<Event, String> {
-    let files = load_project(project_dir)?;
+    let files = load_project_or(project_dir, |name| from_journal(events, name))?;
     let project = files.file.name.as_str();
     let record = |evidence: Evidence| {
         steplog::record(project, events, who, &evidence)
@@ -147,7 +149,13 @@ pub fn record_step(
             })
         }
         Step::Skeleton => {
-            let skeleton = run_skeleton(&files, &env.limiter)?;
+            let refused = |error: String| format!("step {} refused: {error}", step.label());
+            let checks = skeleton_checks(project, events).map_err(|error| refused(error.to_string()))?;
+            let (skeleton, failed) = run_skeleton(&files, &env.limiter, &checks)?;
+            if !failed.is_empty() {
+                let (ids, problems) = (failed.join(", "), skeleton.problems());
+                return Err(refused(format!("skeleton checks not green: {ids}; {problems:?}")));
+            }
             record(Evidence::Skeleton(&skeleton)).map_err(|error| format!("{error}: {:?}", skeleton.problems()))
         }
         Step::Plan => record(Evidence::Plan {
@@ -159,7 +167,7 @@ pub fn record_step(
 /// The target and title of the item to raise when the step is refused now and the owner's yes on that
 /// target alone would let it pass; the yes is only tried, never recorded.
 pub fn waits_for_word(project_dir: &Path, events: &[Recorded], step: Step) -> Option<(String, String)> {
-    let files = load_project(project_dir).ok()?;
+    let files = load_project_or(project_dir, |name| from_journal(events, name)).ok()?;
     let project = files.file.name.as_str();
     let said = words_from_events(events);
     let with_yes = |kind: WordKind, target: &str| {
@@ -217,9 +225,12 @@ pub fn waits_for_word(project_dir: &Path, events: &[Recorded], step: Step) -> Op
 pub(crate) mod tests {
     use super::*;
     use crate::wire_register::register_event;
+    use kapel_core::core::Core;
     use kapel_journal::{Journal, read_all};
+    use kapel_plan::parse_plan;
     use kapel_project::card::ProjectKind;
     use kapel_project::steplog::{progress, step_event};
+    use kapel_wire::planjournal::record_plan_file;
     use kapel_wire::word::word_event;
     use std::path::PathBuf;
 
@@ -385,6 +396,33 @@ decision = { owner = { option = 0 } }"#,
     }
 
     #[test]
+    fn without_the_plan_file_the_plan_step_takes_the_plan_of_the_journal() -> Outcome {
+        let mut dir = Dir::new("rebuilt")?;
+        walk(&mut dir, Step::Plan)?;
+        std::fs::remove_file(dir.0.join("plan.toml"))?;
+        let error = record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude")).err();
+        assert!(error.as_ref().is_some_and(|e| e.contains("plan.toml: ")), "{error:?}");
+        let mut core = Core::open(&dir.0.join("journal.jsonl")).map_err(|error| format!("{error:?}"))?;
+        // The event keeps no item count: a journal plan without items is refused, the one with an item passes.
+        let empty = parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?;
+        record_plan_file(&mut core, "demo", &empty).map_err(|error| format!("{error:?}"))?;
+        let error = record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude")).err();
+        assert!(
+            error.as_ref().is_some_and(|e| e.contains("CheckFailed(Plan)")),
+            "{error:?}"
+        );
+        let plan = parse_plan(FILES[1].1).map_err(|error| format!("{error:?}"))?;
+        record_plan_file(&mut core, "demo", &plan).map_err(|error| format!("{error:?}"))?;
+        // The registration of the temp journal has seq 0: the events are read from the file.
+        let event = record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude"))?;
+        assert_eq!(event.project, "demo");
+        assert_eq!(event.data, Some(serde_json::json!({ "step": Step::Plan })));
+        core.record(event).map_err(|error| format!("{error:?}"))?;
+        assert_eq!(progress("demo", &dir.events()?).next(), None);
+        Ok(())
+    }
+
+    #[test]
     fn a_requirements_finding_and_an_empty_plan_are_refused() -> Outcome {
         // The file to replace, its new text, the step, and what the error holds.
         let cases = [
@@ -473,6 +511,76 @@ decision = { owner = { option = 0 } }"#,
             walk(&mut dir, Step::Skeleton)?;
             commit_skeleton(&dir.0, ["true", linter, "true"])?;
             let error = record_step(&dir.0, &dir.events()?, who(), Step::Skeleton, &env("claude")).err();
+            assert_eq!(error.is_none(), expected.is_empty(), "{error:?}");
+            assert!(error.is_none_or(|error| error.contains(expected)));
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_red_skeleton_check_of_the_system_keeps_the_skeleton_step_unpassed() -> Outcome {
+        use crate::wire_skeleton::tests::commit_skeleton;
+        use kapel_core::core::Core;
+        use kapel_env::change::Actor;
+        use kapel_env::class::{Class, Element, ElementKind, Topic};
+        use kapel_env::package::{Package, Version};
+        use kapel_system::record::Author;
+        use kapel_system::system::System;
+        use kapel_wire::projectlife::switch_project_system;
+        use kapel_wire::systemword::{Asked, create_system};
+        // The command of the second check, and what the error holds.
+        let cases = [("true", ""), ("exit 4", "skeleton checks not green: second;")];
+        for (index, (command, expected)) in cases.into_iter().enumerate() {
+            let mut dir = Dir::new(&format!("step-check-{index}"))?;
+            walk(&mut dir, Step::Skeleton)?;
+            commit_skeleton(&dir.0, ["true", "true", "true"])?;
+            let mut core = Core::open(&dir.0.join("core.jsonl"))?;
+            for recorded in dir.events()? {
+                core.record(recorded.event().clone())?;
+            }
+            let author = Who {
+                role: kapel_model::Role::Center,
+                session: Some("s1".into()),
+                ..who()
+            };
+            let author = Author::new(author).map_err(|e| format!("{e:?}"))?;
+            let asked = Asked {
+                project: "demo",
+                actor: &Actor::Center,
+                author: &author,
+            };
+            let check = |(id, command): (&str, &str)| Element {
+                id: id.into(),
+                kind: ElementKind::Check,
+                class: Class::Quality,
+                topic: Topic::Other,
+                enabled: true,
+                text: format!("#kapel step: skeleton\n{command}"),
+            };
+            let system = System {
+                name: "web".into(),
+                logic: "build in steps".into(),
+                steps: vec![],
+                rules: vec![],
+                utilities: vec![],
+                hooks: vec![],
+                watchers: vec![],
+                counters: vec![],
+                plan_template: "template".into(),
+                package: Package {
+                    version: Version(1),
+                    elements: [("first", "test -f plan.toml"), ("second", command)].map(check).into(),
+                    docs: vec![],
+                },
+            };
+            create_system(&mut core, asked, system).map_err(|e| format!("{e:?}"))?;
+            let owner = Who {
+                role: kapel_model::Role::Owner,
+                ..who()
+            };
+            switch_project_system(&mut core, "demo", owner, "web")?;
+            let error = record_step(&dir.0, core.events_after(0), who(), Step::Skeleton, &env("claude")).err();
             assert_eq!(error.is_none(), expected.is_empty(), "{error:?}");
             assert!(error.is_none_or(|error| error.contains(expected)));
         }

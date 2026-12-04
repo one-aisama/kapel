@@ -1,11 +1,15 @@
 //! Entry point of the `kapel` program: parses the command line and resolves the default paths.
 
+#[macro_use]
+mod logline;
+
 use kapel::detach::{RELAY, relay};
-use kapel::drive::{Driver, TURN, serve_loop};
+use kapel::drive::{Driver, TURN, serve_loop_serving};
 use kapel::localconfig::local_config_text;
 use kapel::localdevices::{connect_device, list_devices};
-use kapel::projectfiles::load_project;
-use kapel::serve::{local_drivers, pages};
+use kapel::projectfiles::load_project_or;
+use kapel::serve::{journaled_drivers, local_drivers, serving_pages};
+use kapel::serving::Serving;
 use kapel::stop::stop;
 use kapel::tuicore::{TuiCore, launch};
 use kapel::wingate::RUNNER;
@@ -21,6 +25,7 @@ use kapel_core::server::request;
 use kapel_project::card::ProjectKind;
 use kapel_tui::nocore::CoreAccess;
 use kapel_tui::source::Offline;
+use kapel_wire::planrebuild::from_journal;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -191,9 +196,11 @@ fn device_list(env: &dyn Fn(&str) -> Option<String>, out: &mut impl Write) -> i3
 
 /// Connects the device for the project of `project` on the journal of a stopped core, as `register` does.
 fn device_connect(journal: &Path, socket: &Path, id: &str, project: &Path) -> Result<String, String> {
-    let name = load_project(project)?.file.name;
     let config = local_config_text(&|k| std::env::var(k).ok())?;
-    on_stopped_core(journal, socket, |core| connect_device(core, &config, id, &name))
+    on_stopped_core(journal, socket, |core| {
+        let files = load_project_or(project, |name| from_journal(core.events_after(0), name))?;
+        connect_device(core, &config, id, &files.file.name)
+    })
 }
 
 /// Journal and socket paths by the rules of this system; `None` without a home directory.
@@ -240,14 +247,20 @@ fn serve_core(
     let env = std::env::vars_os().filter_map(|(n, v)| Some((n.into_string().ok()?, v.into_string().ok()?)));
     let config = local_config_text(&|name| std::env::var(name).ok())?;
     let pairs = kapel::wire_secrets::secrets(env, &config)?;
+    kapel_journal::corelog::set_secrets(pairs.clone());
     let mut core = Core::open_with_secrets(journal, pairs).map_err(|e| e.to_string())?;
     if let Some(mut event) = agent_check_unavailable(CHECKS_CLIENTS) {
         event.seq = core.next_seq().map_err(|e| e.to_string())?;
         core.append(event).map_err(|e| e.to_string())?;
     }
+    kapel::firststart::prepare(&mut core)?;
     let drivers = build.map(|build| build(&mut core)).transpose()?.unwrap_or_default();
-    let pages = pages(&drivers);
-    serve_loop(core, socket, stop, TURN, drivers, pages).map_err(|e| e.to_string())
+    let restored = journaled_drivers(&mut core, &drivers);
+    let serving = Serving::default();
+    // The pages know the restored projects from the start; the loop takes their drivers from the handle.
+    let pages = serving_pages(drivers.iter().chain(&restored), &serving, &config)?;
+    restored.into_iter().for_each(|driver| serving.add(driver));
+    serve_loop_serving(core, socket, stop, TURN, drivers, pages, serving).map_err(|e| e.to_string())
 }
 
 /// Gives this process `KAPEL_CORE=<own process id>`, so every process it starts later carries the mark (R-021).
@@ -432,6 +445,7 @@ fn main() {
                     program,
                     journal,
                     socket,
+                    busy: false,
                 }) as Box<dyn CoreAccess>
             });
             kapel_tui::cli::main_with(&list, Box::new(Offline), access).map_or_else(

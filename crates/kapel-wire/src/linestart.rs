@@ -135,7 +135,8 @@ impl From<CoreError> for StartLineError {
 /// not admitted launches nothing, queues no run and leaves the unit stuck too (R-015). What is written after the launch,
 /// and what a failed or refused start writes, is each one all-or-nothing batch (R-099). A run that must wait, or whose
 /// sole device has no room for it, is only queued and its unit stays running; `start_waiting` launches it later
-/// (R-068, R-115). A unit that already has a queued run gets no second one: that run is started as by `start_waiting`.
+/// (R-068, R-115). A unit with a queued run gets no second one: the latest of its `queued_runs` is handed to
+/// `start_waiting`.
 pub fn start_line(
     core: &mut Core,
     project: &str,
@@ -143,7 +144,7 @@ pub fn start_line(
     unit: &str,
 ) -> Result<LineStart, StartLineError> {
     require_running(core, project, unit)?;
-    if let Some(&run) = queued_runs(core.events_after(0), project, unit).first() {
+    if let Some(run) = queued_runs(core.events_after(0), project, unit).pop() {
         return start_waiting(core, project, executor, unit, run);
     }
     let (run_kind, needs) = match executor.needs(unit) {
@@ -192,8 +193,8 @@ pub fn start_waiting(
     }
 }
 
-/// In queue order, the runs queued for the unit that were not started, finished or cancelled since (R-068).
-fn queued_runs(events: &[Recorded], project: &str, unit: &str) -> Vec<RunId> {
+/// In queue order, the runs queued for the unit that were not started, finished or cancelled since (R-065, R-068).
+pub fn queued_runs(events: &[Recorded], project: &str, unit: &str) -> Vec<RunId> {
     let mut queued = Vec::new();
     for event in events.iter().map(Recorded::event).filter(|e| e.project == project) {
         let named = event.run.as_deref().and_then(|run| run.parse().ok());
@@ -318,7 +319,7 @@ fn start_failed(
 }
 
 /// The failed starts of the unit plus its runs returned because their device was lost.
-fn failures(events: &[Recorded], project: &str, unit: &str) -> usize {
+pub fn failures(events: &[Recorded], project: &str, unit: &str) -> usize {
     let all = || events.iter().map(Recorded::event);
     let own = || all().filter(|e| e.project == project && e.unit.as_deref() == Some(unit));
     let queued = |run: u64| own().any(|e| e.kind == kind::RUN_QUEUED && e.run == Some(run.to_string()));
@@ -465,7 +466,7 @@ mod tests {
         Ok(())
     }
 
-    /// Makes runs wait while it is `true`.
+    /// Holds its runs back while `true`.
     struct Busy(bool);
 
     impl Executor for Busy {
@@ -476,6 +477,28 @@ mod tests {
         fn start(&mut self, _unit: &str) -> Result<ExecutorStart, String> {
             Ok(started(Some("S-1")))
         }
+    }
+
+    #[test]
+    fn a_unit_with_a_queued_run_gets_no_second_one() -> R {
+        let (_dir, mut core, first, _kinds) = run("twice", &mut Busy(true))?;
+        let again = |core: &mut Core, held| start_line(core, "p", &mut Busy(held), "U-1").map_err(|e| format!("{e:?}"));
+        let second = again(&mut core, true)?;
+        assert_eq!(
+            (first, second),
+            (LineStart::Waiting(RunId(1)), LineStart::Waiting(RunId(1)))
+        );
+        let queued = |core: &Core| {
+            let events = core.events_after(0).iter().map(Recorded::event);
+            events.filter(|e| e.kind == kind::RUN_QUEUED).count()
+        };
+        assert_eq!(queued(&core), 1);
+        assert_eq!(again(&mut core, false)?, LineStart::Started(RunId(1)));
+        assert_eq!(queued(&core), 1);
+        record_run_finished(&mut core, "p", RunId(1), "U-1", Some("dev-a"), RunOutcome::NoResult)?;
+        assert_eq!(again(&mut core, true)?, LineStart::Waiting(RunId(2)));
+        assert_eq!(queued(&core), 2);
+        Ok(())
     }
 
     #[test]

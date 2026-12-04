@@ -3,7 +3,7 @@
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{KAPEL_WIDE, Recorded};
 use kapel_model::Role;
-use kapel_word::{InboxItem, InboxKind, OwnerWord, Verdict};
+use kapel_word::{InboxItem, InboxKind, OwnerWord, Verdict, WordKind};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -48,8 +48,8 @@ pub fn wait_for_word(core: &mut Core, number: &str, system: &str, text: &str, re
     recorded.map_err(|e: CoreError| format!("{e:?}"))
 }
 
-/// Settles the waiting change named by the item id by the owner's latest answer about its system: a yes applies
-/// it, a no drops it. A yes that cannot be applied is recorded as a failure and returned as the error.
+/// Settles the waiting change named by the item id by the owner's latest security answer about its system: a yes
+/// applies it, a no drops it. A yes that cannot be applied is recorded as a failure and returned as the error.
 /// Without a waiting change or an answer it is an error and records nothing (R-021, R-088).
 pub fn answered(core: &mut Core, item_id: &str) -> Result<(), String> {
     let number = item_id
@@ -83,15 +83,16 @@ fn waiting_of(events: &[Recorded], number: &str) -> Option<(u64, Waiting)> {
     Some((last.seq, serde_json::from_value(data).ok()?))
 }
 
-/// The seq and verdict of the owner's latest yes or no about the system.
+/// The seq and verdict of the owner's latest security yes or no about the system.
 fn answer_about(events: &[Recorded], system: &str) -> Option<(u64, Verdict)> {
     events.iter().map(Recorded::event).rev().find_map(|e| {
         if e.kind != "owner_word" || e.who.role != Role::Owner {
             return None;
         }
         let word: OwnerWord = serde_json::from_value(e.data.clone()?).ok()?;
+        let security = matches!(word.kind, WordKind::SecurityBan | WordKind::SecurityClassChange);
         let about = word.subject.project == WORD_PROJECT && word.subject.target == system;
-        Some((e.seq, word.verdict.filter(|_| about)?))
+        Some((e.seq, word.verdict.filter(|_| security && about)?))
     })
 }
 
@@ -127,7 +128,7 @@ mod tests {
     use crate::systemauthored::apply_authored;
     use crate::testdir::TestDir;
     use crate::word::word_event;
-    use kapel_word::{Subject, WordKind};
+    use kapel_word::Subject;
 
     type R = Result<(), Box<dyn std::error::Error>>;
     const ITEM: &str = "system-word/system-2";
@@ -156,13 +157,13 @@ mod tests {
         Ok((dir, core))
     }
 
-    fn say(core: &mut Core, verdict: Verdict) -> Result<(), CoreError> {
+    fn say(core: &mut Core, kind: WordKind, verdict: Verdict) -> Result<(), CoreError> {
         let subject = Subject {
             project: "kapel".into(),
             target: "web".into(),
         };
         let word = OwnerWord {
-            kind: WordKind::SecurityBan,
+            kind,
             text: "answer".into(),
             subject,
             at_ms: 7,
@@ -190,7 +191,7 @@ mod tests {
         let silent = answered(&mut core, ITEM);
         assert_eq!(silent, Err("the owner has not answered about system web".to_string()));
         assert_eq!(core.events_after(0), before);
-        say(&mut core, Verdict::Yes)?;
+        say(&mut core, WordKind::SecurityBan, Verdict::Yes)?;
         answered(&mut core, ITEM)?;
         assert!(!enabled(&core)?);
         let data = json!({"session": "system-2", "system": "web"});
@@ -199,6 +200,53 @@ mod tests {
         let again = answered(&mut core, ITEM);
         assert_eq!(again, Err("no system change of system-2 waits".to_string()));
         assert_eq!(core.events_after(0), before);
+        Ok(())
+    }
+
+    #[test]
+    fn a_no_records_the_failure_with_the_reason_and_leaves_the_system() -> R {
+        let (_dir, mut core) = waits("no")?;
+        say(&mut core, WordKind::SecurityBan, Verdict::No)?;
+        let before = core.events_after(0).to_vec();
+        answered(&mut core, ITEM)?;
+        assert!(enabled(&core)?);
+        assert_eq!(core.events_after(0).len(), before.len() + 1);
+        let data = json!({"session": "system-2", "reason": "the owner said no"});
+        assert_eq!(last(&core)?, (FAILED, Some(data)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_no_of_another_kind_settles_nothing_and_a_class_change_yes_still_answers() -> R {
+        let (_dir, mut core) = waits("kind")?;
+        say(&mut core, WordKind::PlanItem, Verdict::No)?;
+        let before = core.events_after(0).to_vec();
+        let other = answered(&mut core, ITEM);
+        assert_eq!(other, Err("the owner has not answered about system web".to_string()));
+        assert_eq!(core.events_after(0), before);
+        say(&mut core, WordKind::SecurityClassChange, Verdict::Yes)?;
+        answered(&mut core, ITEM)?;
+        assert!(!enabled(&core)?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_yes_after_the_system_changed_records_a_stale_failure_and_does_not_overwrite() -> R {
+        let (_dir, mut core) = waits("stale")?;
+        let mut between = file(true);
+        between["logic"] = json!("build in small steps");
+        apply_authored(&mut core, "system-3", Some("web"), &between.to_string())?;
+        say(&mut core, WordKind::SecurityBan, Verdict::Yes)?;
+        let before = core.events_after(0).to_vec();
+        let reason = "the text is stale: system web changed while it waited";
+        assert_eq!(answered(&mut core, ITEM), Err(reason.to_string()));
+        assert_eq!(core.events_after(0).len(), before.len() + 1);
+        let data = json!({"session": "system-2", "reason": reason});
+        assert_eq!(last(&core)?, (FAILED, Some(data)));
+        let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
+        let system = store.get("web").ok_or("no web")?.system();
+        assert_eq!(system.logic, "build in small steps");
+        assert!(system.package.elements[0].enabled);
         Ok(())
     }
 

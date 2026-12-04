@@ -14,6 +14,7 @@ use kapel_project::registry::{register_next, registration_event, registry};
 use kapel_sessions::Registry;
 use kapel_system::connection::Connections;
 use kapel_system::envlink::Environments;
+use kapel_system::shipped::DEFAULT_SYSTEM;
 use kapel_wire::{projectlife::switch_project_system, systemword::systems_from_journal};
 use serde_json::json;
 
@@ -45,9 +46,10 @@ fn connected_records(events: &[Recorded]) -> Vec<ConnectionRow> {
     row.collect()
 }
 
-/// Connected connections, devices not withdrawn, systems not archived.
+/// Connected connections, devices not withdrawn, systems not archived with the default one first.
 pub fn choices(events: &[Recorded]) -> NewProjectChoices {
-    let systems = systems(events).unwrap_or_default();
+    let mut systems = systems(events).unwrap_or_default();
+    systems.sort_by_key(|s| s.name != DEFAULT_SYSTEM);
     NewProjectChoices {
         connections: connected_records(events),
         devices: devices(events).into_iter().filter(|d| d.state != "retired").collect(),
@@ -178,7 +180,7 @@ mod tests {
         std::fs::create_dir_all(&dir.0)?;
         let mut core = Core::open(&dir.0.join("j.jsonl"))?;
         let package = json!({"version": 1, "elements": [], "docs": []});
-        for name in ["web", "old"] {
+        for name in ["web", "old", "default", "alpha"] {
             let content = json!({"name": name, "logic": "l", "steps": [], "rules": [], "utilities": [], "hooks": [],
                 "watchers": [], "counters": [], "plan_template": "t", "package": package});
             put(
@@ -194,17 +196,18 @@ mod tests {
         add(&mut core, "conn-a")?;
         core.record(link_event(LinkKind::Connected, "claude_code"))?;
         let chosen = choices(core.events_after(0));
+        let listed = ["default", "alpha", "web"].map(String::from).to_vec();
         let names: Vec<&str> = chosen.connections.iter().map(|c| c.name.as_str()).collect();
         let ids: Vec<&str> = chosen.devices.iter().map(|d| d.id.as_str()).collect();
         assert_eq!(
             (names, ids, chosen.systems),
-            (["conn-a"].into(), ["d1"].into(), ["web".to_string()].into())
+            (["conn-a"].into(), ["d1"].into(), listed.clone())
         );
         core.record(link_event(LinkKind::Disconnected, "claude_code"))?;
         let chosen = choices(core.events_after(0));
         assert_eq!(
             (chosen.connections.len(), chosen.devices.len(), chosen.systems),
-            (0, 1, ["web".to_string()].into())
+            (0, 1, listed)
         );
         Ok(())
     }
