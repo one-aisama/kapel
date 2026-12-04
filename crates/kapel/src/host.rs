@@ -11,9 +11,19 @@ use kapel_link::{Ask, Conversation};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::task::JoinSet;
 
 const ENDED: &str = "the session host thread has ended";
+
+/// The longest an ending host gives its sessions to close, before it drops their tasks.
+const CLOSING: Duration = Duration::from_secs(5);
+/// The longest it then waits for the running preparations.
+const PREPARING: Duration = Duration::from_secs(1);
+/// The longest the drop of a Host waits for its thread: a stuck task must not hang the stop of the core.
+const JOINING: Duration = Duration::from_secs(10);
 
 /// What the host thread is asked to do: start a session, prepare one on a device first,
 /// or command the one with this number.
@@ -31,9 +41,11 @@ fn drop_ended(sessions: &mut Sessions) {
     sessions.retain(|_, commands| !commands.is_closed());
 }
 
-/// The handle of the host thread. Dropping it ends the thread and kills every session.
+/// The handle of the host thread. Dropping it kills every session and waits for the thread to end (R-101).
 pub struct Host {
     orders: UnboundedSender<Order>,
+    /// None once the drop has taken it.
+    thread: Option<JoinHandle<()>>,
     events: Mutex<mpsc::Receiver<HostEvent>>,
     asked: Asked,
     /// The answers to questions not delivered yet, by session number, in the order they came (R-006).
@@ -53,12 +65,16 @@ impl Host {
         let (seen, events) = mpsc::channel();
         let asked = Asked::default();
         let shared = asked.clone();
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("session-host".into())
-            .spawn(move || runtime.block_on(serve(received, seen, shared)))
+            .spawn(move || {
+                runtime.block_on(serve(received, seen, shared));
+                runtime.shutdown_timeout(PREPARING);
+            })
             .map_err(|e| format!("the session host thread: {e}"))?;
         Ok(Host {
             orders,
+            thread: Some(thread),
             events: Mutex::new(events),
             asked,
             kept: Mutex::default(),
@@ -195,25 +211,46 @@ impl Host {
     }
 }
 
-/// Runs the orders until the Host is dropped; the runtime then drops every session task,
-/// and a dropped session kills its process.
+impl Drop for Host {
+    fn drop(&mut self) {
+        // Closes the order channel, which ends the host thread.
+        self.orders = unbounded_channel().0;
+        let Some(thread) = self.thread.take() else {
+            return;
+        };
+        let deadline = Instant::now() + JOINING;
+        while !thread.is_finished() {
+            if Instant::now() >= deadline {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // A thread that panicked has dropped its sessions on the way out.
+        drop(thread.join());
+    }
+}
+
+/// Runs the orders until the Host is dropped, then closes every session; the task of one that does
+/// not close in time is dropped, and a dropped session kills its process.
 async fn serve(mut orders: UnboundedReceiver<Order>, seen: mpsc::Sender<HostEvent>, asked: Asked) {
     let mut sessions = Sessions::new();
+    let mut tasks = JoinSet::new();
     // The preparation locks, by device.
     let mut devices = HashMap::new();
     while let Some(order) = orders.recv().await {
         drop_ended(&mut sessions);
+        while tasks.try_join_next().is_some() {}
         match order {
             Order::Launch(l, reply) => {
                 let (commands, received) = unbounded_channel();
                 sessions.insert(l.tag.record.number.clone(), commands);
-                tokio::spawn(run(*l, reply, received, seen.clone(), asked.clone()));
+                tasks.spawn(run(*l, reply, received, seen.clone(), asked.clone()));
             }
             Order::Prepared(l, device, prepare) => {
                 let (commands, received) = unbounded_channel();
                 sessions.insert(l.tag.record.number.clone(), commands);
                 let lock = Arc::clone(devices.entry(device).or_default());
-                tokio::spawn(run_prepared(*l, lock, prepare, received, seen.clone(), asked.clone()));
+                tasks.spawn(run_prepared(*l, lock, prepare, received, seen.clone(), asked.clone()));
             }
             Order::To(number, command) => {
                 if let Some(session) = sessions.get(&number) {
@@ -222,6 +259,12 @@ async fn serve(mut orders: UnboundedReceiver<Order>, seen: mpsc::Sender<HostEven
                 }
             }
         }
+    }
+    // A session whose command sender is gone closes itself and reaps its process.
+    drop(sessions);
+    let closed = async { while tasks.join_next().await.is_some() {} };
+    if tokio::time::timeout(CLOSING, closed).await.is_err() {
+        tasks.shutdown().await;
     }
 }
 
@@ -233,7 +276,6 @@ mod tests {
     use kapel_link::{ConversationEntry, OpenAsk};
     use kapel_sessions::OwnerReply;
     use serde_json::{Value, json};
-    use std::time::{Duration, Instant};
 
     /// The upper limit of a wait for session events; generous for a loaded machine.
     const LIMIT: Duration = Duration::from_secs(120);
@@ -278,6 +320,40 @@ mod tests {
         host.close("7");
         assert!(matches!(polled(&host, 1).as_slice(), [Seen::Closed(None)]));
         assert!(host.launch(launching("no-such-program")?).is_err());
+        Ok(())
+    }
+
+    /// A stand-in that starts a background sleep, tells both process ids and waits.
+    const SLEEPING: &str = r#"sleep 30 & printf '{"type":"echo","shell":"%s","sleep":"%s"}\n' $$ $!; wait"#;
+
+    fn alive(pid: &str) -> std::io::Result<bool> {
+        let probe = std::process::Command::new("sh")
+            .args(["-c", r#"kill -0 "$0" 2>/dev/null"#, pid])
+            .status()?;
+        Ok(probe.success())
+    }
+
+    #[test]
+    fn a_dropped_host_has_ended_its_sessions_and_their_helpers() -> Result<(), Box<dyn std::error::Error>> {
+        let host = Host::new()?;
+        let mut l = launching("sh")?;
+        l.args = vec!["-c".into(), SLEEPING.into()];
+        host.launch(l)?;
+        let seen = polled(&host, 1);
+        let [Seen::Line(Incoming::Other(echo))] = seen.as_slice() else {
+            return Err("no process ids".into());
+        };
+        let shell = echo["shell"].as_str().ok_or("no shell id")?;
+        let helper = echo["sleep"].as_str().ok_or("no sleep id")?;
+        assert!(alive(shell)? && alive(helper)?);
+        drop(host);
+        assert!(!alive(shell)?);
+        // The killed helper is not a child of this process: init reaps it a moment later.
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while alive(helper)? && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!alive(helper)?);
         Ok(())
     }
 
