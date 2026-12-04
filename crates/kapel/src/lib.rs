@@ -99,6 +99,7 @@ pub mod runparts;
 pub mod runplace;
 pub mod runwait;
 pub mod serve;
+pub mod serving;
 mod sessionnotes;
 pub mod sessionnumbers;
 pub mod sessiontask;
