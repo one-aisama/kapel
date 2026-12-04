@@ -28,6 +28,9 @@ pub enum Query {
     ProjectMetrics {
         project: String,
     },
+    ProjectVersions {
+        project: String,
+    },
     ProjectLimits {
         project: String,
     },
@@ -35,6 +38,17 @@ pub enum Query {
         project: String,
     },
     ProjectEnvironment {
+        project: String,
+    },
+    ProjectAttempt {
+        project: String,
+        unit: String,
+    },
+    ProjectRun {
+        project: String,
+        run: String,
+    },
+    Norms {
         project: String,
     },
     Sessions,
@@ -76,9 +90,19 @@ mod tests {
             Query::ProjectInfo { project: project() },
             Query::ProjectSettings { project: project() },
             Query::ProjectMetrics { project: project() },
+            Query::ProjectVersions { project: project() },
             Query::ProjectLimits { project: project() },
             Query::ProjectMerge { project: project() },
             Query::ProjectEnvironment { project: project() },
+            Query::ProjectAttempt {
+                project: project(),
+                unit: "u".to_string(),
+            },
+            Query::ProjectRun {
+                project: project(),
+                run: "r".to_string(),
+            },
+            Query::Norms { project: project() },
             Query::Sessions,
             Query::Processes,
             Query::Devices,

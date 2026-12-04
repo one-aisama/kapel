@@ -57,32 +57,31 @@ pub struct Places {
 }
 
 /// The session executor of those places and the feed that reads from them; a fleet also gives the placer
-/// for the driver. A session cut off from its silent ssh device is retried (R-060, R-063, R-064).
+/// for the driver (R-060).
 pub fn wire(
     local: LocalHarness,
     feed: LocalFeed,
     places: Places,
     (name, plan, rules): (String, PlanFile, CodeRules),
 ) -> (Box<dyn Executor + Send>, LocalFeed, Option<Placer>) {
-    let Places { remote, fleet, devices } = places;
-    let ssh = SshAlive { devices };
+    let Places { remote, fleet, .. } = places;
     if let Some(remote) = remote {
         let harness = RemoteHarness {
             local,
             remote: remote.clone(),
         };
-        let executor = Box::new(SessionExecutor::new(harness, name, plan, rules, None));
-        return (executor, feed.with_remote(remote).with_alive(Box::new(ssh)), None);
+        let executor = SessionExecutor::new(harness, name, plan, rules, None);
+        let executor = Box::new(executor.with_sole_device(remote.device.id.as_str()));
+        return (executor, feed.with_remote(remote), None);
     }
     if fleet.is_empty() {
-        let executor = Box::new(SessionExecutor::new(local, name, plan, rules, None));
-        return (executor, feed, None);
+        let executor = SessionExecutor::new(local, name, plan, rules, None);
+        return (Box::new(executor.with_sole_device("local")), feed, None);
     }
     let placer = Placer::default();
     let harness = FleetHarness::new(local, fleet.clone(), placer.clone());
     let executor = Box::new(SessionExecutor::new(harness, name, plan, rules, None));
-    let feed = feed.with_fleet(fleet).with_alive(Box::new(FleetAlive { ssh }));
-    (executor, feed, Some(placer))
+    (executor, feed.with_fleet(fleet), Some(placer))
 }
 
 /// The desk's sign of life of a serve without a pinned device: the fleet's when the driver places lines (R-063).
@@ -110,7 +109,7 @@ case "$last" in
 *os_version*) echo os=linux; echo os_version=6.1;;
 *MemTotal*) echo memory_mib=8192;;
 *nproc*) echo cores=4; echo cpu_model=cpu-x;;
-*claude_version*) echo claude_version=2.1.0;;
+*claude_version*) echo 'claude_version=2.1.0 (Claude Code)';;
 *program:*) name=${last#*program:}; name=${name%%=*}; echo "program:$name=$name 1.0";;
 esac"#;
 

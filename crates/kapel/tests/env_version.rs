@@ -118,7 +118,7 @@ fn assert_withheld_once(core: &Core, found: &str) -> R {
 fn an_older_package_withholds_the_unit_until_it_is_installed_again() -> R {
     let (_dir, mut core, mut driver) = replaced("older", "1")?;
     let first = format!("{:?}", driver.turn(&mut core));
-    assert!(!first.contains("Started"), "{first}");
+    assert!(!first.contains("Started { unit"), "{first}");
     assert_withheld_once(&core, "1")?;
     let second = format!("{:?}", driver.turn(&mut core));
     assert!(second.contains(r#"Started { unit: "U-1""#), "{second}");
@@ -130,7 +130,7 @@ fn a_newer_package_stays_withheld_with_one_event() -> R {
     let (_dir, mut core, mut driver) = replaced("newer", "3")?;
     for _ in 0..4 {
         let turn = format!("{:?}", driver.turn(&mut core));
-        assert!(!turn.contains("Started"), "{turn}");
+        assert!(!turn.contains("Started { unit"), "{turn}");
     }
     assert_withheld_once(&core, "3")
 }

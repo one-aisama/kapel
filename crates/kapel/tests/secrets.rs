@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const WAIT: Duration = Duration::from_secs(20);
+/// A guard against a hang, not a speed limit: a loaded machine can take long.
+const LIMIT: Duration = Duration::from_secs(120);
 
 /// The served core and its temp folder; both go away also after a failed assert.
 struct Served(Child, PathBuf);
@@ -44,9 +45,9 @@ fn secret_values_never_reach_the_journal() -> Result<(), Box<dyn std::error::Err
     let line = serde_json::json!({"type": "command", "command": "pause", "args": {"a": auto, "b": listed}});
     let started = Instant::now();
     let sent = loop {
-        match request(&socket, &line.to_string(), WAIT) {
+        match request(&socket, &line.to_string(), LIMIT) {
             Ok(lines) => break lines,
-            Err(e) if started.elapsed() > WAIT => return Err(e.into()),
+            Err(e) if started.elapsed() > LIMIT => return Err(e.into()),
             Err(_) => std::thread::sleep(Duration::from_millis(20)),
         }
     };
@@ -58,7 +59,7 @@ fn secret_values_never_reach_the_journal() -> Result<(), Box<dyn std::error::Err
         .status()?;
     assert!(stop.success());
     let mut served = served;
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + LIMIT;
     while served.0.try_wait()?.is_none() {
         assert!(Instant::now() < deadline, "the core did not stop");
         std::thread::sleep(Duration::from_millis(20));

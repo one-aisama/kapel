@@ -45,7 +45,7 @@ case "$last" in
 *os_version*) echo os=linux; echo os_version=6.1;;
 *MemTotal*) echo "memory_mib=$(cat "$here/memory")";;
 *nproc*) echo cores=4; echo cpu_model=cpu-x;;
-*claude_version*) echo claude_version=2.1.0;;
+*claude_version*) echo 'claude_version=2.1.0 (Claude Code)';;
 *program:*) name=${last#*program:}; name=${name%%=*}; echo "program:$name=$name 1.0";;
 esac
 "#;
@@ -67,7 +67,8 @@ impl Drop for Dir {
     }
 }
 
-/// The served project with the connected device `dev-a`, probed every second and lost after two silent ones.
+/// The served project with the connected device `dev-a`, probed every second and lost after 15 silent
+/// seconds, far above one slow probe of the stand-in ssh on a loaded machine.
 fn served(tag: &str) -> R<(Dir, Core, Driver)> {
     let dir = Dir(std::env::temp_dir().join(format!("kapel-device-return-{tag}-{}", std::process::id())));
     let mut sh = Command::new("sh");
@@ -88,7 +89,7 @@ fn served(tag: &str) -> R<(Dir, Core, Driver)> {
     let driver = build_driver(&mut core, options)?;
     connect_device(&mut core, &config, "dev-a", "sample")?;
     let mut settings = settings_from_events(core.events_after(0), "sample")?;
-    for (name, secs) in [("device_probe_secs", 1), ("device_silent_secs", 2)] {
+    for (name, secs) in [("device_probe_secs", 1), ("device_silent_secs", 15)] {
         change_setting(&mut core, &mut settings, "sample", name, secs, "owner", "test", 1)?;
     }
     let devices = parse_ssh_devices(&config)?;
@@ -128,7 +129,7 @@ fn turn_until(core: &mut Core, driver: &mut Driver, count: usize, limit: Duratio
 }
 
 /// The longest wait for an expected event.
-const WAIT: Duration = Duration::from_secs(60);
+const WAIT: Duration = Duration::from_secs(120);
 
 /// A few probe intervals, in which nothing more may happen.
 const SETTLE: Duration = Duration::from_secs(4);

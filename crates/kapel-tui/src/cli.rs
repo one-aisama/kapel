@@ -2,6 +2,11 @@
 
 use std::io::{self, Write};
 
+use kapel_link::{Link, Query};
+
+use crate::linkcache::LinkCache;
+use crate::live::Live;
+use crate::nocore::CoreAccess;
 use crate::run::run;
 use crate::sample::Sample;
 use crate::screen::home::MENU;
@@ -86,8 +91,21 @@ fn shot_text(id: &str, width: u16, height: u16) -> Result<String, String> {
     Ok(render_text(&mut app, width, height))
 }
 
-/// Runs the interface, or prints a shot, as the arguments ask.
-pub fn main(list: &[String]) -> Result<(), String> {
+/// A live source over the link when a core answers on it; the offline source otherwise and without a link.
+pub fn source(link: Option<impl Link + 'static>) -> Box<dyn Source> {
+    match link.map(|mut link| (link.page(&Query::Health).is_ok(), link)) {
+        Some((true, link)) => Box::new(Live::new(Box::new(LinkCache::new(link)))),
+        _ => Box::new(Offline),
+    }
+}
+
+/// Runs the interface over the caller's source, or prints a shot, as the arguments ask.
+pub fn main(list: &[String], source: Box<dyn Source>) -> Result<(), String> {
+    main_with(list, source, None)
+}
+
+/// As `main`; with an access, a run over the offline source awaits a core and offers to start it.
+pub fn main_with(list: &[String], source: Box<dyn Source>, access: Option<Box<dyn CoreAccess>>) -> Result<(), String> {
     let failed = |e: io::Error| fill("common.cli_terminal", &[("error", &e.to_string())]);
     match args(list)? {
         Command::Shot { id, width, height } => {
@@ -97,12 +115,16 @@ pub fn main(list: &[String]) -> Result<(), String> {
         Command::Run { sample, lang } => {
             set_lang(lang);
             // Sample data only on request, so that none of it is shown as real.
-            let source: Box<dyn Source> = if sample {
-                Box::new(Sample::default())
-            } else {
-                Box::new(Offline)
+            let (source, access): (Box<dyn Source>, _) = match access {
+                _ if sample => (Box::new(Sample::default()), None),
+                // A core that answers gives the source; otherwise the caller's source is the offline one.
+                Some(mut access) => match access.connect() {
+                    Some(live) => (live, None),
+                    None => (source, Some(access)),
+                },
+                None => (source, None),
             };
-            run(source).map_err(failed)
+            run(source, access).map_err(failed)
         }
     }
 }
@@ -142,7 +164,7 @@ mod tests {
 
     #[test]
     fn a_bad_shot_id_is_an_error() {
-        let result = main(&list("--shot nowhere --lang en"));
+        let result = main(&list("--shot nowhere --lang en"), Box::new(Offline));
         set_lang(Lang::En);
         let error = fill("common.cli_bad_shot", &[("id", "nowhere")]);
         assert!(error.contains("nowhere"));

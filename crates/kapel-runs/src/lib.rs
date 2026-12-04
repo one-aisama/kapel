@@ -18,3 +18,6 @@ pub mod store;
 pub mod storeuse;
 pub mod toolchain;
 pub mod unpin;
+pub mod winconfig;
+pub mod winenv;
+pub mod wingrant;

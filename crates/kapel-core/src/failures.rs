@@ -41,6 +41,14 @@ pub fn core_stopped_cleanly() -> Event {
     base("core_stopped", Role::Program, json!({}))
 }
 
+/// R-021, R-100: this system cannot tell an agent client of the socket from the owner; `None` when it can
+/// (`checked`, see [`crate::peer::CHECKS_CLIENTS`]).
+pub fn agent_check_unavailable(checked: bool) -> Option<Event> {
+    let note = "this system has no agent-origin check, every socket client counts as the owner";
+    let data = json!({"system": std::env::consts::OS, "note": note});
+    (!checked).then(|| base("agent_check_unavailable", Role::Program, data))
+}
+
 /// R-117: a guard process crashed; only the record, supervision is another unit.
 pub fn guard_crashed(guard: &str, exit: Option<i32>) -> Event {
     base("guard_crashed", Role::Program, json!({"guard": guard, "exit": exit}))
@@ -83,6 +91,19 @@ mod tests {
             assert_eq!(e.data, Some(data));
             assert_eq!(e.project, KAPEL_WIDE);
         }
+    }
+
+    #[test]
+    fn only_a_system_without_the_client_check_gets_a_record() -> R {
+        assert!(agent_check_unavailable(true).is_none());
+        let e = agent_check_unavailable(false).ok_or("no record")?;
+        assert_eq!(
+            (e.kind.as_str(), e.who.role, e.project.as_str()),
+            ("agent_check_unavailable", Role::Program, KAPEL_WIDE)
+        );
+        let note = "this system has no agent-origin check, every socket client counts as the owner";
+        assert_eq!(e.data, Some(json!({"system": std::env::consts::OS, "note": note})));
+        Ok(())
     }
 
     #[test]

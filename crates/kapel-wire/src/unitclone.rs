@@ -8,6 +8,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// The work files hold exactly the committed bytes, whatever the user's git config says.
 const BYTE_EXACT: [&str; 4] = ["-c", "core.autocrlf=false", "-c", "core.eol=lf"];
 
+/// The git setting of every unit folder that makes a plain `git push` to its origin fail (R-077):
+/// no git transport serves this address, and fetching keeps the real one. This is a second layer
+/// only: an agent can edit the config of its own clone; the sandbox and the session push guard
+/// hold that case.
+pub const NO_PUSH: &str = "remote.origin.pushurl=kapel-queue-only://push-refused";
+
 /// Why the unit folder could not be made; a failing git is never ignored.
 #[derive(Debug, thiserror::Error)]
 pub enum CloneError {
@@ -49,7 +55,7 @@ pub fn create_unit_folder(repo: &Path, folder: &Path, unit: &str, base: &str) ->
 fn clone_and_checkout(repo: &Path, folder: &Path, unit: &str, base: &str) -> Result<(), CloneError> {
     let mut clone = Command::new("git");
     // After `clone`, `-c` also writes into the config of the clone: later git runs there keep it.
-    clone.arg("clone").args(BYTE_EXACT);
+    clone.arg("clone").args(BYTE_EXACT).args(["-c", NO_PUSH]);
     clone.args(["-q", "--no-checkout", "--"]);
     let repo = std::path::absolute(repo)?;
     clone.arg(upload_address(&repo)?).arg(folder);
@@ -265,6 +271,34 @@ mod tests {
         fs::write(folder.join("unit.rs"), "unit\n")?;
         assert_ne!(commit(&folder)?, base);
         assert_eq!(read(&repo, &["show-ref", "--head"])?, before);
+        Ok(())
+    }
+
+    #[test]
+    fn push_from_the_clone_to_main_is_refused_and_fetch_still_works() -> Outcome {
+        let repo = repository("clone-push")?;
+        fs::write(repo.join("lib.rs"), "start\n")?;
+        let base = commit(&repo)?;
+        // Main is not checked out there, so only the clone's config stands against the push.
+        read(&repo, &["branch", "-q", "-M", "main"])?;
+        read(&repo, &["checkout", "-q", "-b", "aside"])?;
+        let work = TestDir::new("unitclone", "push")?;
+        let folder = work.join("U-1");
+        create_unit_folder(&repo, &folder, "U-1", &base)?;
+        fs::write(folder.join("unit.rs"), "unit\n")?;
+        commit(&folder)?;
+        let mut push = Command::new("git");
+        push.arg("-C").arg(&folder).args(["push", "origin", "HEAD:main"]);
+        let refused = push.output()?;
+        assert!(!refused.status.success());
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert!(stderr.contains("kapel-queue-only"), "{stderr}");
+        assert_eq!(read(&repo, &["rev-parse", "refs/heads/main"])?, base);
+        read(&repo, &["checkout", "-q", "main"])?;
+        fs::write(repo.join("main_only.rs"), "later\n")?;
+        let later = commit(&repo)?;
+        read(&folder, &["fetch", "-q", "origin"])?;
+        assert_eq!(read(&folder, &["rev-parse", "refs/remotes/origin/main"])?, later);
         Ok(())
     }
 
