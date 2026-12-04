@@ -219,18 +219,21 @@ mod tests {
     fn a_hanging_claude_is_refused_and_named() -> Result<(), Box<dyn std::error::Error>> {
         let path = std::env::temp_dir().join(format!("kapel-devcheck-hang-{}", std::process::id()));
         // A child writes the script: a writer open here could be inherited by a parallel spawn
-        // and make the script busy.
-        let script = r#"printf '#!/bin/sh\nexec sleep 30\n' > "$1" && chmod +x "$1""#;
+        // and make the script busy. `exec` makes the hang the very process the check kills and
+        // waits for, so nothing of the stand-in outlives the test.
+        let script = r#"printf '#!/bin/sh\nexec sleep 600\n' > "$1" && chmod +x "$1""#;
         let written = Command::new("sh").args(["-c", script, "sh"]).arg(&path).status()?;
         assert!(written.success());
         let stand_in = path.to_string_lossy();
         let started = Instant::now();
-        let limit = Duration::from_secs(3);
+        // The limit bounds every harmless step too, so it leaves a loaded machine room for them.
+        let limit = Duration::from_secs(15);
         let found = check_commands([&stand_in, "true", "true", "true"], "proj-a", "3", "", limit);
         let elapsed = started.elapsed();
         std::fs::remove_file(&path)?;
         assert_eq!(found?.verdict, Verdict::Rejected(vec![Mismatch::ClaudeMissing]));
-        assert!(elapsed >= limit && elapsed < Duration::from_secs(20), "{elapsed:?}");
+        // Far below the hang: the limit ended the check, not the end of the hanging program.
+        assert!(elapsed >= limit && elapsed < Duration::from_secs(120), "{elapsed:?}");
         Ok(())
     }
 }
