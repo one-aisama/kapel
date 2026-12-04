@@ -47,7 +47,7 @@ mod tests {
     use kapel_env::coderules::CodeRules;
     use kapel_env::package::{Package, Version};
     use kapel_journal::{KAPEL_WIDE, Who};
-    use kapel_model::{Role, UnitStatus};
+    use kapel_model::{EnvValue, Role, UnitStatus};
     use kapel_plan::{MoveProof, parse_plan};
     use kapel_project::card::{ProjectCard, ProjectKind, Registration};
     use kapel_project::connections::set_connections;
@@ -178,7 +178,15 @@ mod tests {
         assert_eq!(reviewed.connection.as_deref(), Some("c"));
         core.record(draft("unit_given_out", json!({"system": "old"})))?;
         let refused = executor.admit("U-001", core.events_after(0)).err().ok_or("admitted")?;
-        assert_eq!(refused.event.ok_or("no event")?.data["connection"], "c");
+        let rejected = refused.event.ok_or("no event")?;
+        assert_eq!(rejected.data["connection"], "c");
+        // Every event of a session names the harness; the events of no session name none (R-100).
+        let harness = Some(EnvValue::Value("claude-code".to_string()));
+        assert_eq!(rejected.who.env, harness);
+        let recorded = core.events_after(0).iter().map(Recorded::event);
+        let (of_sessions, others): (Vec<_>, Vec<_>) = recorded.partition(|e| e.who.session.is_some());
+        assert!(!of_sessions.is_empty() && of_sessions.iter().all(|e| e.who.env == harness));
+        assert!(!others.is_empty() && others.iter().all(|e| e.who.env.is_none()));
         Ok(())
     }
 }

@@ -8,6 +8,7 @@ pub mod folders;
 pub mod harness;
 pub mod harness_new;
 pub mod newproject;
+pub mod norms;
 pub mod notices;
 pub mod pick;
 pub mod processes;
@@ -24,6 +25,7 @@ pub mod work;
 use crate::app::{App, EditKind};
 use crate::draw::view::View;
 use ratatui::crossterm::event::KeyEvent;
+use std::collections::BTreeSet;
 
 /// Where the folder browser puts the chosen folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +43,7 @@ pub enum Page {
     Quit,
     Projects,
     Project(String),
+    Norms(String),
     Work { project: String, work: String },
     SystemPicker(String),
     NewProject,
@@ -68,6 +71,8 @@ pub struct Win {
     pub query: String,
     pub searching: bool,
     pub filter: usize,
+    /// The names of the rows that are opened in place.
+    pub open: BTreeSet<String>,
 }
 
 impl Win {
@@ -80,6 +85,7 @@ impl Win {
             query: String::new(),
             searching: false,
             filter: 0,
+            open: BTreeSet::new(),
         }
     }
 }
@@ -134,6 +140,7 @@ pub fn implementation(page: &Page) -> &'static dyn PageImpl {
         Page::System(_) => &system::System,
         Page::Settings => &settings::Settings,
         Page::Project(_) => &card::Card,
+        Page::Norms(_) => &norms::Norms,
         Page::NewProject => &newproject::Newproject,
         Page::Folders(_) => &folders::Folders,
         Page::Connect => &connect::Connect,
@@ -157,6 +164,7 @@ mod tests {
             Page::Quit,
             Page::Projects,
             Page::Project(name()),
+            Page::Norms(name()),
             Page::Work {
                 project: name(),
                 work: name(),

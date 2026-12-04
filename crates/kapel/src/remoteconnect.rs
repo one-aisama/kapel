@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use kapel_core::core::Core;
 use kapel_device::{
-    ClaudePin, DeviceCard, Mismatch, Probed, Verdict, card_from_probe, confirm, missing_for_sessions,
-    parse_ssh_devices, probe_over_ssh,
+    ClaudePin, DeviceCard, Mismatch, Probed, Verdict, bare_version, card_from_probe, confirm, device_claude_version,
+    missing_for_sessions, parse_ssh_devices, probe_over_ssh,
 };
 use kapel_wire::device::device_event;
 use serde_json::json;
@@ -17,10 +17,17 @@ use crate::remoteclone::RemoteRepo;
 /// The longest one probe step may take.
 const STEP: Duration = Duration::from_secs(60);
 
-/// R-062, R-008: the card confirmed against what its device reported, with the Claude Code version the local config
-/// pins (else the probed one). A missing session program and a card without memory are mismatches too.
+/// R-062, R-008: the card confirmed against what its device reported, with the Claude Code version its own
+/// `[[ssh_device]]` table pins, else the one the local config pins, else the bare version of the probed line. The local
+/// device has no table of its own. A missing session program and a card without memory are mismatches too.
 pub(crate) fn judge(card: &DeviceCard, probed: &Probed, config_text: &str) -> Result<Verdict, String> {
-    let pin = local_pin(config_text, probed.claude_version.clone())?.and_then(|pin| pin.version);
+    let probed_version = probed.claude_version.as_deref().map(bare_version);
+    let general = local_pin(config_text, probed_version)?.and_then(|pin| pin.version);
+    let own = match card.id.as_str() {
+        "local" => None,
+        id => device_claude_version(config_text, id).map_err(|error| error.to_string())?,
+    };
+    let pin = own.or(general);
     // With no version to pin there is no claude either, which is a mismatch of its own.
     let mut found = match confirm(card, probed, &ClaudePin(pin.unwrap_or_default())) {
         Verdict::Confirmed => Vec::new(),
@@ -103,6 +110,9 @@ mod tests {
 *program:*) name=${last#*program:}; name=${name%%=*}; echo "program:$name=$name 1.0";;
 esac"#;
 
+    /// The claude line as a real device answers it.
+    const CLAUDE_LINE: &str = "echo 'claude_version=2.1.334 (Claude Code)'";
+
     /// A stand-in ssh and a journal in a temp folder, removed on drop.
     struct Stand(PathBuf);
 
@@ -153,8 +163,8 @@ esac"#;
     }
 
     #[test]
-    fn a_linux_device_is_journaled_with_its_card_and_no_secret() {
-        let stand = Stand::new("ok", "echo claude_version=2.1.0");
+    fn a_linux_device_is_confirmed_without_a_configured_pin_and_journaled_with_no_secret() {
+        let stand = Stand::new("ok", CLAUDE_LINE);
         let mut core = stand.journal();
         let config = stand.config("'proj-a'", stand.0.join("ssh").to_str().unwrap());
         let repo = connect(&mut core, &config, "dev-a", "proj-a").unwrap();
@@ -171,7 +181,7 @@ esac"#;
 
     #[test]
     fn a_project_not_admitted_records_nothing_and_runs_no_ssh() {
-        let stand = Stand::new("closed", "echo claude_version=2.1.0");
+        let stand = Stand::new("closed", CLAUDE_LINE);
         let mut core = stand.journal();
         let config = stand.config("'proj-b'", "/nonexistent/ssh");
         let error = connect(&mut core, &config, "dev-a", "proj-a").unwrap_err();
@@ -189,19 +199,19 @@ esac"#;
         assert_eq!(all_kinds(&core), ["device_added", "device_rejected"]);
     }
 
-    /// Connects a stand-in device that runs claude 2.1.0 under a config that pins `pin`.
-    fn pinned(name: &str, pin: &str) -> (Stand, Core, Result<RemoteRepo, String>) {
-        let stand = Stand::new(name, "echo claude_version=2.1.0");
+    /// Connects a stand-in device that runs claude 2.1.334 under a config that pins `pin`; `own` ends its table.
+    fn pinned(name: &str, pin: &str, own: &str) -> (Stand, Core, Result<RemoteRepo, String>) {
+        let stand = Stand::new(name, CLAUDE_LINE);
         let mut core = stand.journal();
         let devices = stand.config("'proj-a'", stand.0.join("ssh").to_str().unwrap());
-        let config = format!("claude_version = '{pin}'\n{devices}");
+        let config = format!("claude_version = '{pin}'\n{devices}{own}");
         let outcome = connect(&mut core, &config, "dev-a", "proj-a");
         (stand, core, outcome)
     }
 
     #[test]
     fn a_claude_equal_to_the_configured_pin_is_confirmed() {
-        let (_stand, core, outcome) = pinned("pinned", "2.1.0");
+        let (_stand, core, outcome) = pinned("pinned", "2.1.334", "");
         assert!(outcome.is_ok());
         assert_eq!(all_kinds(&core), ["device_added", "device_confirmed"]);
         let pool = DevicePool::rebuild(core.events_after(0), "proj-a").pool;
@@ -210,7 +220,7 @@ esac"#;
 
     #[test]
     fn a_claude_other_than_the_configured_pin_is_refused_and_stays_out_of_the_pool() {
-        let (_stand, core, outcome) = pinned("unpinned", "2.0.0");
+        let (_stand, core, outcome) = pinned("unpinned", "2.0.0", "");
         let error = outcome.err().unwrap();
         assert!(error.contains("not the pinned version"), "{error}");
         assert_eq!(all_kinds(&core), ["device_added", "device_rejected"]);
@@ -225,9 +235,33 @@ esac"#;
     }
 
     #[test]
+    fn the_pin_of_the_device_table_wins_over_the_global_one() {
+        let (_stand, core, outcome) = pinned("own", "2.0.0", "claude_version = '2.1.334'\n");
+        assert!(outcome.is_ok(), "{:?}", outcome.err());
+        assert_eq!(all_kinds(&core), ["device_added", "device_confirmed"]);
+        let (_stand, _core, outcome) = pinned("ownother", "2.1.334", "claude_version = '2.0.0'\n");
+        let error = outcome.err().unwrap();
+        assert!(error.contains("not the pinned version"), "{error}");
+    }
+
+    #[test]
+    fn the_local_device_is_not_judged_by_a_device_table() {
+        let stand = Stand::new("localpin", CLAUDE_LINE);
+        let table = stand.config("'proj-a'", "ssh").replace("dev-a", "local");
+        let config = format!("claude_version = '2.1.334'\n{table}claude_version = '2.0.0'\n");
+        let probe = "os=linux\nos_version=6.1\nmemory_mib=8192\ncores=4\ncpu_model=cpu-x\n\
+            program:git=git version 2.50\nprogram:bwrap=bwrap 1.0\nprogram:socat=socat 1.0\n\
+            claude_version=2.1.334 (Claude Code)\n";
+        let probed = parse_probe(probe).unwrap();
+        let id = kapel_device::DeviceId::new("local").unwrap();
+        let card = card_from_probe(id, &probed, "0.1", &[], kapel_device::Kind::Own);
+        assert_eq!(judge(&card, &probed, &config), Ok(Verdict::Confirmed));
+    }
+
+    #[test]
     fn a_card_without_memory_is_rejected() {
         let probe = "os=windows\nos_version=10.0\nmemory_mib=8192\ncores=4\ncpu_model=cpu-y\n\
-            program:git=git version 2.50\nclaude_version=2.1.0\n";
+            program:git=git version 2.50\nclaude_version=2.1.334 (Claude Code)\n";
         let probed = parse_probe(probe).unwrap();
         let id = kapel_device::DeviceId::new("dev-a").unwrap();
         let mut card = card_from_probe(id, &probed, "0.1", &[], kapel_device::Kind::Own);

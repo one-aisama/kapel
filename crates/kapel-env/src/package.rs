@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::class::{Class, Element, is_blank_text};
+use crate::class::{Class, Element, ElementKind, is_blank_text};
+use crate::declared::{DeclarationError, parse_declaration};
+use crate::norms::{NormError, parse_norm};
 
 /// Package version; a higher number is newer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -35,6 +37,33 @@ pub enum PackageError {
     BadDocPath(String),
     /// Carries the id of the element whose text is blank.
     EmptyText(String),
+    /// The text of this setting element is not a declaration.
+    BadSetting(String, DeclarationError),
+    /// Carries the id of the setting element that differs from its declared name.
+    SettingNameDiffers(String),
+    /// The text of this norm element is not a norm declaration.
+    BadNorm(String, NormError),
+    /// A clause of this norm element names an element id (second) the package does not have.
+    UnknownNormElement(String, String),
+}
+
+/// A setting element holds a declaration of the name that is its id.
+fn check_setting(e: &Element) -> Result<(), PackageError> {
+    let declared = parse_declaration(&e.text).map_err(|error| PackageError::BadSetting(e.id.clone(), error))?;
+    if declared.name != e.id {
+        return Err(PackageError::SettingNameDiffers(e.id.clone()));
+    }
+    Ok(())
+}
+
+/// A norm element holds a norm whose clauses name only ids of the package.
+fn check_norm(e: &Element, elements: &[Element]) -> Result<(), PackageError> {
+    let norm = parse_norm(&e.text).map_err(|error| PackageError::BadNorm(e.id.clone(), error))?;
+    let mut named = norm.clauses.iter().flat_map(|c| &c.elements);
+    match named.find(|id| !elements.iter().any(|known| &known.id == *id)) {
+        Some(id) => Err(PackageError::UnknownNormElement(e.id.clone(), id.clone())),
+        None => Ok(()),
+    }
 }
 
 /// Pure string rule, independent of the host OS: both `/` and `\\` separate,
@@ -45,7 +74,7 @@ fn is_relative(path: &str) -> bool {
 }
 
 impl Package {
-    /// Checks unique ids, the class rule, non-blank element texts, relative doc paths and at least one element.
+    /// Checks unique ids, the class rule, non-blank element texts, setting and norm declarations, relative doc paths and at least one element.
     pub fn validate(&self) -> Result<(), PackageError> {
         if self.elements.is_empty() {
             return Err(PackageError::NoElements);
@@ -60,6 +89,11 @@ impl Package {
             }
             if is_blank_text(&e.text) {
                 return Err(PackageError::EmptyText(e.id.clone()));
+            }
+            match e.kind {
+                ElementKind::Setting => check_setting(e)?,
+                ElementKind::Norm => check_norm(e, &self.elements)?,
+                ElementKind::Guard | ElementKind::Check | ElementKind::Rule => {}
             }
         }
         let mut doc_ids = BTreeSet::new();
@@ -351,6 +385,43 @@ mod tests {
             let err = InstallError::Invalid(PackageError::EmptyText("b".into()));
             assert_eq!(plan_install(&later, None), Err(err));
         }
+    }
+
+    #[test]
+    fn a_setting_element_holds_the_declaration_of_its_id() {
+        let text = "name = \"tls\"\ngroup = \"net\"\ndomain = \"number\"\ndefault = 1\nreason = \"safe\"\n";
+        let setting = |id: &str, class, text: &str| Element {
+            kind: ElementKind::Setting,
+            ..el(id, class, text)
+        };
+        for class in [Class::Quality, Class::Security] {
+            assert_eq!(pkg(1, vec![setting("tls", class, text)]).validate(), Ok(()));
+        }
+        let other = pkg(1, vec![setting("ssl", Class::Quality, text)]);
+        assert_eq!(other.validate(), Err(PackageError::SettingNameDiffers("ssl".into())));
+        let broken = pkg(1, vec![setting("tls", Class::Quality, "run tls")]);
+        assert!(matches!(
+            broken.validate(),
+            Err(PackageError::BadSetting(id, DeclarationError::Syntax(_))) if id == "tls"
+        ));
+    }
+
+    #[test]
+    fn a_norm_element_parses_and_names_only_elements_of_the_package() {
+        let text = "name = \"n\"\nversion = \"1\"\n[[clauses]]\nid = \"c\"\ntitle = \"t\"\nelements = [\"a\", \"b\"]\n";
+        let norm = |text: &str| Element {
+            kind: ElementKind::Norm,
+            ..el("n", Class::Quality, text)
+        };
+        let (a, b) = (el("a", Class::Quality, "x"), el("b", Class::Quality, "x"));
+        let whole = pkg(1, vec![norm(text), a.clone(), b]);
+        assert_eq!(whole.validate(), Ok(()));
+        let missing = PackageError::UnknownNormElement("n".into(), "b".into());
+        assert_eq!(pkg(1, vec![norm(text), a]).validate(), Err(missing));
+        assert!(matches!(
+            pkg(1, vec![norm("run n")]).validate(),
+            Err(PackageError::BadNorm(id, NormError::Syntax(_))) if id == "n"
+        ));
     }
 
     #[test]

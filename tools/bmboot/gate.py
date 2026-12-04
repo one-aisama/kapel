@@ -2,6 +2,7 @@
 the current worktree; the result is stored under that commit. Outcomes: green, red, no_result (no slot, time out:
 not counted as an attempt). Heavy steps go through the machine limiter if the local config names one
 (see config.py); otherwise they run directly under `timeout`."""
+import json
 import os
 import re
 import subprocess
@@ -176,6 +177,32 @@ def windows_lint(changed):
     return f"cargo clippy {' '.join('-p ' + c for c in crates)} --all-targets --target {WINDOWS} -- -D warnings"
 
 
+def affected_tests(changed, unit_check):
+    """The tests a unit can have changed: its crates and every crate that depends on them, as one `cargo test -p` command;
+    None means the whole workspace. The merge runs the whole workspace before main moves, so nothing reaches main with
+    fewer tests. 164 of 188 units touched at most 3 of 23 crates; the whole run took 303 s of a gate (2026-12-04)."""
+    dirs = set()
+    for f in changed:
+        m = re.match(r"crates/([^/]+)/", f)
+        if not m and f != "docs/code-map.md":  # a manifest, a template, the lock file: anything may depend on it
+            return None
+        if m:
+            dirs.add(m.group(1))
+    meta = subprocess.run(["cargo", "metadata", "--no-deps", "--offline", "--format-version", "1"], capture_output=True,
+                          text=True, env=ENV)
+    if meta.returncode or not dirs:
+        return None
+    packages = json.loads(meta.stdout)["packages"]
+    chosen = {p["name"] for p in packages if os.path.basename(os.path.dirname(p["manifest_path"])) in dirs}
+    if len(chosen) != len(dirs):
+        return None
+    while more := {p["name"] for p in packages if chosen & {d["name"] for d in p["dependencies"]}} - chosen:
+        chosen |= more
+    if unit_check and covered_by_workspace_tests(unit_check):  # the unit's own check counts as run by this step
+        chosen |= set(re.findall(r" -p ([A-Za-z0-9_-]+)", unit_check))
+    return "cargo test" + "".join(f" -p {c}" for c in sorted(chosen))
+
+
 def run(unit, who="program", allow_test_removal=False, tries=15, check=None, size=True):
     """`check` replaces the unit's own check (a merge batch joins the checks of its units); size=False skips the unit
     size steps (a merge batch adds several units at once, each already passed its own size check)."""
@@ -188,6 +215,9 @@ def run(unit, who="program", allow_test_removal=False, tries=15, check=None, siz
     if check is None and os.path.exists("Cargo.toml"):  # the unit's own gate; merges do not repeat it
         base = subprocess.run(["git", "merge-base", "HEAD", "main"], capture_output=True, text=True).stdout.strip()
         files = subprocess.run(["git", "diff", "--name-only", base, "HEAD", "--", "*.rs"], capture_output=True, text=True)
+        every = subprocess.run(["git", "diff", "--name-only", base, "HEAD"], capture_output=True, text=True).stdout.split()
+        narrow = affected_tests(every, u.get("check"))
+        todo = [(n, narrow if n == "tests" and narrow else c, h) for n, c, h in todo]
         lint = windows_lint(files.stdout.split())
         if lint:
             todo.insert(3, ("lint for Windows", lint, True))

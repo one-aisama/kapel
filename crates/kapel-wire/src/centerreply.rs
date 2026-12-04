@@ -8,13 +8,15 @@ use crate::centerask::apply_ask;
 use crate::centercase::{Case, CaseKind};
 use crate::centercompose::apply_compose;
 use crate::centercutapply::apply_cut;
-use crate::centergap::{record_gaps, split_gaps};
+use crate::centergap::{record_gaps, split_lines};
 use crate::centerwithdraw::apply_center_withdraw;
 use crate::duplicate::{DuplicateError, mark};
 use crate::fixplan::with_fixes;
 use crate::itemoutcome::{self, ItemOutcomeError, OutcomeAsk};
+use crate::research::record_asked;
 use crate::scripting::after_decision;
 use crate::status::record_move_in;
+use crate::waveend;
 use kapel_core::core::Core;
 use kapel_journal::{Recorded, State};
 use kapel_model::{Role, UnitStatus};
@@ -57,11 +59,18 @@ pub fn handle_answer(
         return gave_up(core, &format!("the center's turn failed: {text}"));
     }
     let none = |applied: Result<(), ApplyError>| applied.map(|()| Vec::new());
-    // The gaps of a well-formed answer are kept even when the rules then refuse its decision.
-    let applied = split_gaps(text)
-        .and_then(|(gaps, rest)| Ok((gaps, parse_decision(rest)?)))
+    // The gaps and researches of a well-formed answer are kept even when the rules then refuse its decision.
+    let applied = split_lines(text)
+        .and_then(|(gaps, asked, end, rest)| Ok((gaps, asked, end, parse_decision(rest)?)))
         .map_err(ApplyError::Refused)
-        .and_then(|(gaps, decision)| record_gaps(core, project, session, &gaps).map(|()| decision))
+        .and_then(|(gaps, asked, end, decision)| {
+            record_gaps(core, project, session, &gaps)?;
+            record_asked(core, project, session, plan, &asked)?;
+            if let Some(reason) = end {
+                waveend::ask(core, project, session, &reason)?;
+            }
+            Ok(decision)
+        })
         .and_then(|decision| match decision {
             Decision::Answer { text } if case.kind == CaseKind::NoRule => {
                 none(apply_proposal(core, project, session, case, &text))
@@ -262,10 +271,12 @@ mod tests {
     use super::*;
     use crate::centerapply::NO_ANSWER;
     use crate::centercase::open_cases;
+    use crate::research::pending;
     use crate::testdir::TestDir;
+    use crate::wave::record_wave;
     use kapel_journal::State;
     use kapel_model::UnitStatus::{Dropped, InList, Running, Stuck};
-    use kapel_plan::parse_plan;
+    use kapel_plan::{WaveEvent, WaveEventKind, parse_plan};
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -354,6 +365,39 @@ mod tests {
         assert!(matches!(got, Reply::Done(_)));
         let mut events = core.events_after(0).iter();
         assert!(events.any(|r| r.event().kind == "plan_item_added"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_research_line_is_recorded_and_an_unknown_reliance_refuses_the_answer() -> R {
+        let (_dir, mut core, plan, case) = stuck("research", &[InList, Running])?;
+        let text = "RESEARCH: {\"question\":\"q\",\"relies_on\":\"P-9\"}\nDECISION: rework\n{\"note\": \"again\"}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, text);
+        assert!(matches!(&got, Reply::Retry(m) if m.contains("P-9")));
+        assert_eq!(pending(core.events_after(0), "web"), []);
+        let text = text.replace("P-9", "R-016");
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, &text);
+        assert!(matches!(got, Reply::Done(_)));
+        assert_eq!(pending(core.events_after(0), "web").len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn an_end_wave_line_asks_to_end_the_started_wave_and_without_one_refuses_the_answer() -> R {
+        let (_dir, mut core, plan, case) = stuck("endwave", &[InList, Running])?;
+        let text = "END_WAVE: {\"reason\":\"enough\"}\nDECISION: rework\n{\"note\": \"again\"}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, text);
+        assert!(matches!(&got, Reply::Retry(m) if m.contains("no started wave")));
+        let started = WaveEvent {
+            kind: WaveEventKind::Started,
+            wave: 3,
+        };
+        record_wave(&mut core, "web", started, &[])?;
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, text);
+        assert_eq!(got, Reply::Done(vec![Signal::Rework { unit: "U-1".into() }]));
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        let asked = events.find(|e| e.kind == "wave_end_asked").ok_or("not asked")?;
+        assert_eq!(asked.data, Some(json!({"wave": 3, "reason": "enough"})));
         Ok(())
     }
 

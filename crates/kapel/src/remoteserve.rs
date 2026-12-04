@@ -14,7 +14,6 @@ use crate::remoteconnect::connect;
 use crate::remoteharness::RemoteHarness;
 use crate::serve::{ServeOptions, build_with};
 use kapel_core::core::Core;
-use kapel_device::SshDevice;
 use kapel_env::coderules::CodeRules;
 use kapel_plan::PlanFile;
 use kapel_wire::linestart::Executor;
@@ -52,8 +51,6 @@ pub struct Places {
     pub remote: Option<Arc<RemoteRepo>>,
     /// Empty with a pinned device.
     pub fleet: BTreeMap<String, Arc<RemoteRepo>>,
-    /// The ssh devices of the local config.
-    pub devices: Vec<SshDevice>,
 }
 
 /// The session executor of those places and the feed that reads from them; a fleet also gives the placer
@@ -64,18 +61,19 @@ pub fn wire(
     places: Places,
     (name, plan, rules): (String, PlanFile, CodeRules),
 ) -> (Box<dyn Executor + Send>, LocalFeed, Option<Placer>) {
-    let Places { remote, fleet, .. } = places;
+    let Places { remote, fleet } = places;
     if let Some(remote) = remote {
         let harness = RemoteHarness {
             local,
             remote: remote.clone(),
         };
-        let executor = Box::new(SessionExecutor::new(harness, name, plan, rules, None));
+        let executor = SessionExecutor::new(harness, name, plan, rules, None);
+        let executor = Box::new(executor.with_sole_device(remote.device.id.as_str()));
         return (executor, feed.with_remote(remote), None);
     }
     if fleet.is_empty() {
-        let executor = Box::new(SessionExecutor::new(local, name, plan, rules, None));
-        return (executor, feed, None);
+        let executor = SessionExecutor::new(local, name, plan, rules, None);
+        return (Box::new(executor.with_sole_device("local")), feed, None);
     }
     let placer = Placer::default();
     let harness = FleetHarness::new(local, fleet.clone(), placer.clone());
@@ -108,7 +106,7 @@ case "$last" in
 *os_version*) echo os=linux; echo os_version=6.1;;
 *MemTotal*) echo memory_mib=8192;;
 *nproc*) echo cores=4; echo cpu_model=cpu-x;;
-*claude_version*) echo claude_version=2.1.0;;
+*claude_version*) echo 'claude_version=2.1.0 (Claude Code)';;
 *program:*) name=${last#*program:}; name=${name%%=*}; echo "program:$name=$name 1.0";;
 esac"#;
 
@@ -154,9 +152,7 @@ esac"#;
     fn a_pinned_device_serve_without_the_plan_file_builds_from_the_journal() -> Result<(), Box<dyn std::error::Error>> {
         let (dir, repo) = sample("pinned-journal")?;
         let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
-        // The build also installs the environment package: its git commands run here, under the stand-in's root.
-        let script = SWITCHED.replace("esac", "*git*) exec sh -c \"$last\";;\nesac");
-        let stand = Fixture::new("pinned-journal", &script);
+        let stand = Fixture::new("pinned-journal", SWITCHED);
         let config = config(&stand);
         let plan = std::fs::read_to_string(repo.join("plan.toml"))?;
         std::fs::remove_file(repo.join("plan.toml"))?;

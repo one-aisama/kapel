@@ -6,12 +6,12 @@ use kapel_journal::{Event, Recorded, Who};
 use kapel_project::card::{ProjectKind, Registration};
 use kapel_project::registry::{register_next, registration_event, registry};
 
-/// The environment package of a project that has chosen no system: a check per general code rule, no docs.
+/// The environment package of a project that has chosen no system: a rule per general code rule, no docs.
 pub fn default_package() -> Result<Package, String> {
     let rules = kapel_env::generalrules::general_code_rules().map_err(|e| format!("the general code rules: {e:?}"))?;
     let elements = rules.rules().iter().map(|rule| Element {
         id: rule.id.clone(),
-        kind: ElementKind::Check,
+        kind: ElementKind::Rule,
         class: Class::Quality,
         topic: Topic::Other,
         enabled: true,
@@ -50,6 +50,14 @@ mod tests {
         let package = default_package()?;
         assert_eq!(package.validate(), Ok(()));
         assert_eq!((package.version, package.docs.len()), (Version(1), 0));
+        Ok(())
+    }
+
+    #[test]
+    fn every_element_of_the_default_package_is_a_rule() -> Result<(), String> {
+        let elements = default_package()?.elements;
+        assert!(!elements.is_empty());
+        assert!(elements.iter().all(|e| e.kind == ElementKind::Rule));
         Ok(())
     }
 }

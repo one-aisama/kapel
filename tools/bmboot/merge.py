@@ -78,10 +78,9 @@ def run(unit, tries=18, batch_size=None):
     if outcome == "batch_red":
         heads = [head_of(u) for u in extra]
         outcome, why = attempt(unit, [], root, tries)
-        if outcome in ("green", "red"):
-            sure = outcome == "green" and len(heads) == 1  # green alone: the others broke the batch
-            journal.append("merge_suspect", unit=unit, heads=heads, points=2 if sure else 1)
-        if outcome == "red":
+        if outcome == "green":  # green alone: the others broke the batch
+            journal.append("merge_suspect", unit=unit, heads=heads, points=2 if len(heads) == 1 else 1)
+        if outcome == "red":  # red alone explains the batch: nothing is known against the others
             journal.append("merge_suspect", unit=unit, heads=[head], points=2)
     return outcome, why
 
