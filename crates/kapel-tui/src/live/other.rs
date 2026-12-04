@@ -95,26 +95,32 @@ impl HarnessSource for Live {
         environments.into_iter().map(|row| row.name).collect()
     }
 
-    /// Connects the environment and records the connection of its name, whichever is missing.
-    fn connect_harness(&mut self, kind: &str) -> Result<(), Refusal> {
+    /// Connects the environment if needed and records a connection: without a label the one of its name,
+    /// with a label one more login, named by the label when the name of the environment is taken.
+    fn connect_harness(&mut self, kind: &str, account: &str) -> Result<(), Refusal> {
         let environments = self.environments().ok_or(Refusal::Unavailable)?;
         let connected = environments.iter().any(|row| row.name == kind && row.connected);
-        let name = kind.to_owned();
         if !connected {
-            self.act(&Action::ConnectEnvironment { name: name.clone() })?;
+            let name = kind.to_owned();
+            self.act(&Action::ConnectEnvironment { name })?;
         }
         let choices = self.choices().ok_or(Refusal::Unavailable)?;
-        if choices.connections.iter().any(|row| row.name == kind) {
+        let taken = |name: &str| choices.connections.iter().any(|row| row.name == name);
+        if account.is_empty() && taken(kind) {
             return if connected { Err(Refusal::Already) } else { Ok(()) };
+        }
+        let name = if taken(kind) { account } else { kind };
+        if taken(name) {
+            return Err(Refusal::Already);
         }
         let used = || choices.devices.iter().filter(|device| device.state != "retired");
         let local = used().find(|device| device.id == LOCAL_DEVICE);
         let device = local.or_else(|| used().next()).ok_or(Refusal::NotFound)?;
         self.act(&Action::AddConnection {
-            name: name.clone(),
-            harness: name.clone(),
+            name: name.to_owned(),
+            harness: kind.to_owned(),
             // The login is a label of the account.
-            login: name,
+            login: if account.is_empty() { kind } else { account }.to_owned(),
             device: device.id.clone(),
         })
     }
@@ -368,26 +374,49 @@ mod tests {
     fn a_new_connection_is_recorded_on_a_device_in_use() {
         let devices = [("old", "retired"), ("d", "in_pool"), ("local", "in_pool")];
         let (mut source, sent) = harnesses(&[], &devices);
-        assert_eq!(source.connect_harness("b"), Ok(()));
+        assert_eq!(source.connect_harness("b", ""), Ok(()));
         assert_eq!(*sent.borrow(), [connect("b"), add("b", "local")]);
         let (mut source, sent) = harnesses(&[], &[("local", "retired"), ("d", "checking")]);
-        assert_eq!(source.connect_harness("a"), Ok(()));
+        assert_eq!(source.connect_harness("a", ""), Ok(()));
         assert_eq!(*sent.borrow(), [add("a", "d")]);
     }
 
     #[test]
     fn a_listed_connection_is_not_added_again() {
         let (mut source, sent) = harnesses(&["a", "b"], &[("local", "in_pool")]);
-        assert_eq!(source.connect_harness("a"), Err(Refusal::Already));
+        assert_eq!(source.connect_harness("a", ""), Err(Refusal::Already));
         assert!(sent.borrow().is_empty());
-        assert_eq!(source.connect_harness("b"), Ok(()));
+        assert_eq!(source.connect_harness("b", ""), Ok(()));
         assert_eq!(*sent.borrow(), [connect("b")]);
+    }
+
+    #[test]
+    fn a_second_account_is_recorded_under_its_label() {
+        let (mut source, sent) = harnesses(&["a"], &[("local", "in_pool")]);
+        assert_eq!(source.connect_harness("a", "work"), Ok(()));
+        assert_eq!(source.connect_harness("c", "home"), Ok(()));
+        let labelled = |name: &str, harness: &str, login: &str| Action::AddConnection {
+            name: name.to_owned(),
+            harness: harness.to_owned(),
+            login: login.to_owned(),
+            device: "local".to_owned(),
+        };
+        let expected = [labelled("work", "a", "work"), labelled("c", "c", "home")];
+        assert_eq!(*sent.borrow(), expected);
+    }
+
+    #[test]
+    fn a_taken_name_is_refused_unsent() {
+        let (mut source, sent) = harnesses(&["a", "work"], &[("local", "in_pool")]);
+        assert_eq!(source.connect_harness("a", "work"), Err(Refusal::Already));
+        assert_eq!(source.connect_harness("a", "a"), Err(Refusal::Already));
+        assert!(sent.borrow().is_empty());
     }
 
     #[test]
     fn no_device_in_use_refuses_a_new_connection() {
         let (mut source, sent) = harnesses(&[], &[("local", "retired")]);
-        assert_eq!(source.connect_harness("a"), Err(Refusal::NotFound));
+        assert_eq!(source.connect_harness("a", ""), Err(Refusal::NotFound));
         assert!(sent.borrow().is_empty());
     }
 
@@ -396,7 +425,7 @@ mod tests {
         let reason = "no".to_owned();
         let page = Page::Connections(Vec::new());
         let (mut source, _) = live(Ok(page), Err(LinkError::Refused { reason }));
-        assert_eq!(source.connect_harness("a"), Err(Refusal::Invalid));
+        assert_eq!(source.connect_harness("a", ""), Err(Refusal::Invalid));
         assert_eq!(source.disconnect("a"), Err(Refusal::Invalid));
     }
 
@@ -407,7 +436,7 @@ mod tests {
         };
         let (mut source, _) = live(Err(error.clone()), Err(error));
         assert!(source.links().is_empty() && source.harness_kinds().is_empty());
-        assert_eq!(source.connect_harness("a"), Err(Refusal::Unavailable));
+        assert_eq!(source.connect_harness("a", ""), Err(Refusal::Unavailable));
         assert_eq!(source.disconnect("a"), Err(Refusal::Unavailable));
     }
 
