@@ -39,13 +39,14 @@ fn text(system: &System) -> String {
     let steps = steps.map(|(i, p)| format!("{}. {}", i + 1, described(p)));
     let rules = system.rules.iter().map(|p| format!("- {}", described(p)));
     let elements = system.package.elements.iter().filter(|e| e.enabled);
-    let elements = elements.map(|e| {
+    let elements = elements.filter_map(|e| {
         let kind = match e.kind {
             ElementKind::Guard => "guard",
             ElementKind::Check => "check",
             ElementKind::Rule => "rule",
+            ElementKind::Setting => return None,
         };
-        format!("- {kind}: {}", e.text)
+        Some(format!("- {kind}: {}", e.text))
     });
     let utilities = system.utilities.iter();
     let utilities = utilities.map(|p| format!("- {} ({})", p.description, p.location));
@@ -158,6 +159,16 @@ mod tests {
         given.package.elements[0].kind = ElementKind::Rule;
         let text = ClaudeCode.feed(&given).unwrap().text;
         assert!(text.ends_with("\n- rule: no secrets"), "{text}");
+    }
+
+    #[test]
+    fn a_setting_element_is_not_fed() {
+        let mut given = system("web");
+        let element = &mut given.package.elements[0];
+        element.kind = ElementKind::Setting;
+        element.text = "name = 'secrets'\ngroup = 'net'\ndomain = 'number'\ndefault = 1\nreason = 'safe'".into();
+        let text = ClaudeCode.feed(&given).unwrap().text;
+        assert_eq!(text, "## Logic\nlogic of web");
     }
 
     #[test]

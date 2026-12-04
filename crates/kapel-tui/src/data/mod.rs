@@ -9,6 +9,7 @@ pub mod notices;
 pub mod processes;
 pub mod projects;
 pub mod sessions;
+pub mod settings;
 pub mod systems;
 pub mod work;
 

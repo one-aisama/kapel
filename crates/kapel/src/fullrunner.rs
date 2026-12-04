@@ -17,7 +17,7 @@ use kapel_wire::fullrun::{
     FullRuns, fold, full_run_no_result, snapshot_green, snapshot_red, snapshot_taken, snapshot_unreproduced,
 };
 use kapel_wire::runevents::{last_full_run_ms, next_run_id, record_full_run_finished, record_full_run_started};
-use kapel_wire::settingslog::settings_from_events;
+use kapel_wire::settingslog::{device_loss_retries, settings_from_events};
 use serde_json::json;
 
 use crate::feed::{FeedParts, program_event};
@@ -36,8 +36,6 @@ struct Going {
     run: RunId,
     head: String,
     units: Vec<String>,
-    /// The further tries of this snapshot that were made.
-    tries: u64,
     thread: JoinHandle<GateRun>,
     /// The length of the journal when the steps of this try were read from it.
     seen: usize,
@@ -60,8 +58,6 @@ pub struct FullRunner {
     no_result: Option<String>,
     /// The number of the open red that was tried: only a restart tries it again.
     tried: Option<u64>,
-    /// The number of the red whose bisection was last repeated, and how often.
-    repeated: (u64, u64),
     bisecting: Option<Bisecting>,
     /// The commit whose version publish was refused with no journal fault: only a restart tries it again.
     unpublished: Option<String>,
@@ -119,7 +115,7 @@ impl FullRunner {
                 &mut self.unpublished,
             );
         }
-        self.going = Some(start(core, parts, number, head, units, 0, steps));
+        self.going = Some(start(core, parts, number, head, units, steps));
         Vec::new()
     }
 
@@ -177,9 +173,9 @@ impl FullRunner {
                     let mut event = program_event(parts, "snapshot_bisect_failed", "", data);
                     event.unit = None;
                     record(core, event);
-                    let done = if self.repeated.0 == number { self.repeated.1 } else { 0 };
-                    if inconclusive && retry(core, parts, number, done) {
-                        self.repeated = (number, done + 1);
+                    let done = bisect_tries(core, &parts.project.name, number);
+                    let data = json!({"snapshot": number, "bisection": true});
+                    if inconclusive && retry(core, parts, done, data) {
                         self.tried = None;
                     }
                 }
@@ -242,7 +238,6 @@ impl FullRunner {
             run,
             head,
             units,
-            tries,
             thread,
             seen,
             ..
@@ -263,9 +258,10 @@ impl FullRunner {
             eprintln!("kapel: an event is not recorded: {error}");
         }
         if outcome == RunOutcome::NoResult {
-            if retry(core, parts, number, tries) {
+            let done = full_tries(core, &parts.project.name, &head);
+            if retry(core, parts, done, json!({"snapshot": number, "head": head})) {
                 let steps = full_steps(&parts.project, &parts.plan, &units, core.events_after(0));
-                self.going = Some(start(core, parts, number, head, units, tries + 1, steps));
+                self.going = Some(start(core, parts, number, head, units, steps));
             } else {
                 self.no_result = Some(head);
             }
@@ -275,16 +271,9 @@ impl FullRunner {
 }
 
 /// Enters one try of the full run of a snapshot into the run list and starts its thread.
-fn start(
-    core: &mut Core,
-    parts: &FeedParts,
-    number: u64,
-    head: String,
-    units: Vec<String>,
-    tries: u64,
-    steps: Vec<Step>,
-) -> Going {
+fn start(core: &mut Core, parts: &FeedParts, number: u64, head: String, units: Vec<String>, steps: Vec<Step>) -> Going {
     let seen = core.events_after(0).len();
+    let tries = full_tries(core, &parts.project.name, &head);
     let name = format!("full-{number}-{}-{tries}", std::process::id());
     let (repo, folder, limiter) = (parts.repo.clone(), parts.units.join(name), parts.limiter.clone());
     let project = parts.project.name.clone();
@@ -311,7 +300,6 @@ fn start(
         run,
         head,
         units,
-        tries,
         thread,
         seen,
         waited: Some(waited),
@@ -336,13 +324,35 @@ fn full_kind(core: &Core, project: &str) -> RunKind {
     }
 }
 
-/// Journals one more try of what gave no result for snapshot `number`, after `done` further tries; false when
+/// The further tries of the full run of `head` that the journal holds after its last green or red result.
+fn full_tries(core: &Core, project: &str, head: &str) -> u64 {
+    let events = core.events_after(0).iter().map(|r| r.event());
+    events.filter(|e| e.project == project).fold(0, |done, event| {
+        let of_head = event.data.as_ref().is_some_and(|data| data["head"] == head);
+        match event.kind.as_str() {
+            "snapshot_green" | "snapshot_red" if of_head => 0,
+            "full_run_retried" if of_head => done + 1,
+            _ => done,
+        }
+    })
+}
+
+/// The further tries of the bisection of the red snapshot `number` that the journal holds.
+fn bisect_tries(core: &Core, project: &str, number: u64) -> u64 {
+    let events = core.events_after(0).iter().map(|r| r.event());
+    let retried = events.filter(|e| e.project == project && e.kind == "full_run_retried");
+    let data = retried.filter_map(|e| e.data.as_ref());
+    data.filter(|data| data["bisection"] == true && data["snapshot"] == number)
+        .fold(0, |done, _| done + 1)
+}
+
+/// Journals one more try, described by `data`, of what gave no result, after `done` further tries; false when
 /// the setting device_loss_retries allows no more, or the try cannot be journaled (R-064).
-fn retry(core: &mut Core, parts: &FeedParts, number: u64, done: u64) -> bool {
-    if done >= setting(core, &parts.project.name, "device_loss_retries") {
+fn retry(core: &mut Core, parts: &FeedParts, done: u64, mut data: serde_json::Value) -> bool {
+    if done >= device_loss_retries(core.events_after(0), &parts.project.name) {
         return false;
     }
-    let data = json!({"snapshot": number, "try": done + 1});
+    data["try"] = json!(done + 1);
     let mut event = program_event(parts, "full_run_retried", "", data);
     event.unit = None;
     let written = core.record(event);
@@ -643,7 +653,7 @@ mod tests {
         let heavy = PROJECT.replace("timeout = 60 }", "timeout = 60, heavy = true }");
         // The first call ends like a timeout, which is no result.
         let script = r#"echo >> "$0"; [ "$(wc -l < "$0")" -gt 1 ] || exit 124; exec "$@""#;
-        let (_temp, parts, mut core) = merged("fullrun-once", &heavy, script)?;
+        let (temp, parts, mut core) = merged("fullrun-once", &heavy, script)?;
         let mut runner = FullRunner::default();
         let deadline = Instant::now() + Duration::from_secs(60);
         let mut signals = Vec::new();
@@ -653,7 +663,9 @@ mod tests {
         }
         assert!(matches!(&signals[..], [Signal::FullRun { unit, green: true }] if unit == "U-1"));
         assert_eq!(of_kind(&core, "full_run_no_result").len(), 1);
-        assert_eq!(of_kind(&core, "full_run_retried"), [json!({"snapshot": 1, "try": 1})]);
+        let head = temp.git(&["rev-parse", "main"])?;
+        let retried = json!({"snapshot": 1, "head": head, "try": 1});
+        assert_eq!(of_kind(&core, "full_run_retried"), [retried]);
         assert_eq!(of_kind(&core, "snapshot_taken").len(), 1);
         Ok(())
     }
@@ -675,15 +687,60 @@ mod tests {
             assert!(runner.going.is_none() && runner.bisecting.is_none());
             assert_eq!(core.events_after(0).len(), written);
         };
-        let tries = |number: u64| [1, 2].map(|try_| json!({"snapshot": number, "try": try_}));
-        until(&mut core, "full_run_no_result", 3);
-        assert_eq!(of_kind(&core, "full_run_retried"), tries(1));
-        assert!(of_kind(&core, "snapshot_red").is_empty());
         let head = temp.git(&["rev-parse", "main"])?;
+        let full = |try_: u64| json!({"snapshot": 1, "head": head, "try": try_});
+        until(&mut core, "full_run_no_result", 3);
+        assert_eq!(of_kind(&core, "full_run_retried"), [full(1), full(2)]);
+        assert!(of_kind(&core, "snapshot_red").is_empty());
         snapshot_red(&mut core, &parts.project.name, 2, &head, &["U-1".to_owned()])?;
         until(&mut core, "snapshot_bisect_failed", 3);
-        assert_eq!(of_kind(&core, "full_run_retried")[2..], tries(2));
+        let bisection = |try_: u64| json!({"snapshot": 2, "bisection": true, "try": try_});
+        assert_eq!(of_kind(&core, "full_run_retried")[2..], [bisection(1), bisection(2)]);
         assert_eq!(of_kind(&core, "snapshot_bisect_failed")[2]["reason"], "Inconclusive");
+        Ok(())
+    }
+
+    #[test]
+    fn a_restart_keeps_the_count_of_the_tries_of_a_full_run_and_of_a_bisection() -> Outcome {
+        let heavy = PROJECT.replace("timeout = 60 }", "timeout = 60, heavy = true }");
+        // Every call ends like a timeout.
+        let (temp, parts, mut core) = merged("fullrun-restart", &heavy, "exit 124")?;
+        let head = temp.git(&["rev-parse", "main"])?;
+        let until = |runner: &mut FullRunner, core: &mut Core, kind: &str, count: usize| {
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while of_kind(core, kind).len() < count && Instant::now() < deadline {
+                assert!(runner.advance(core, &parts).is_empty());
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(of_kind(core, kind).len(), count);
+        };
+        let mut first = FullRunner::default();
+        until(&mut first, &mut core, "full_run_retried", 1);
+        // The try that is going ends before the restart, so that its folder is free again.
+        first
+            .going
+            .take()
+            .ok_or("no try is going")?
+            .thread
+            .join()
+            .map_err(|_| "panic")?;
+        // The restarted runner has one further try left, the next one only its fresh try.
+        for no_results in [3, 4] {
+            let mut runner = FullRunner::default();
+            until(&mut runner, &mut core, "full_run_no_result", no_results);
+            assert!(runner.going.is_none());
+            assert_eq!(of_kind(&core, "full_run_retried").len(), 2);
+        }
+        // The red has the number of a snapshot with a full run try, which the bisection does not count.
+        snapshot_red(&mut core, &parts.project.name, 1, &head, &["U-1".to_owned()])?;
+        until(&mut FullRunner::default(), &mut core, "full_run_retried", 3);
+        for failures in [3, 4] {
+            let mut runner = FullRunner::default();
+            until(&mut runner, &mut core, "snapshot_bisect_failed", failures);
+            assert!(runner.advance(&mut core, &parts).is_empty());
+            assert!(runner.bisecting.is_none());
+            assert_eq!(of_kind(&core, "full_run_retried").len(), 4);
+        }
         Ok(())
     }
 

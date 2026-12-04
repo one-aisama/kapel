@@ -140,6 +140,8 @@ mod tests {
             restored_of: Some("0.1.0".into()),
         };
         assert_eq!(page.versions.first(), Some(&restored));
+        let stable: Vec<bool> = page.versions.iter().map(|row| row.stable).collect();
+        assert_eq!(stable, [true, false, true]);
         assert_eq!(page.current_stable.as_deref(), Some("0.1.2"));
         Ok(())
     }

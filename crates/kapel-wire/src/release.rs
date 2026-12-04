@@ -150,6 +150,13 @@ pub fn replay_releases(channels: &mut Channels, project: &str, events: &[Recorde
         let approved = match e.kind.as_str() {
             RELEASED => true,
             DECLINED => false,
+            // A restore takes its bad version out of stable, so a new yes can release it again.
+            "version_restored" => {
+                let bad = e.data.as_ref().and_then(|d| d.get("bad")?.as_str()?.parse().ok());
+                let bad: Version = bad.ok_or(ReplayError::Unreadable { seq: e.seq })?;
+                next.stable.retain(|v| *v != bad);
+                continue;
+            }
             _ => continue,
         };
         let seq = e.seq;

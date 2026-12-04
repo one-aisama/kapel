@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use crate::centerdesk::CenterDesk;
 use crate::drive::Feed;
+use crate::findingsjournal::FindingsJournal;
 use crate::fullrunner::FullRunner;
 use crate::gatejob::{gate_steps, spawn_gate_telling, with_system_checks};
 use crate::handin_end::{EndedTurn, HandInEnds, Read};
@@ -40,6 +41,7 @@ use crate::subdesk::SubDesk;
 use crate::suite::Suites;
 use crate::systemsgate::steps_for;
 use crate::systemturn::Settled;
+use crate::touched;
 use crate::turns::{TurnEnd, executor_turn};
 use crate::unitdirs::{base_of, main_tip};
 use crate::usage::usage_reading;
@@ -76,6 +78,8 @@ pub struct LocalFeed {
     /// The ended turns whose hand-in is being read from a remote device (R-010).
     pub(crate) handins: HandInEnds,
     full: FullRunner,
+    /// What the red system checks of the gates of handed-in units found (R-145).
+    findings: FindingsJournal,
     rollbacks: Rollbacks,
     center: Option<CenterDesk>,
     subcenters: SubDesk,
@@ -100,6 +104,7 @@ impl LocalFeed {
             resume: Resume::default(),
             handins: HandInEnds::default(),
             full: FullRunner::default(),
+            findings: FindingsJournal::default(),
             rollbacks: Rollbacks::default(),
             center: None,
             subcenters: SubDesk::default(),
@@ -432,10 +437,16 @@ impl Feed for LocalFeed {
             }
         }
         lines.flush(core);
+        crate::sessionnotes::withdraw_requests(core, &self.parts.host, &self.parts.project.name);
         self.remote_ends(core, &mut signals);
         let (parts, ctx) = (&self.parts, context(&self.parts));
+        let changed = self.reviews.changed(&parts.repo);
+        let handed_steps = |events: &[Recorded], unit: &str| {
+            let changed = changed.get(unit).map(Vec::as_slice);
+            steps_of_change(parts, unit, events, changed)
+        };
         let commands = |events: &[Recorded], unit: &str| {
-            let steps = steps(parts, unit, events).into_iter();
+            let steps = handed_steps(events, unit).into_iter();
             steps.map(|s| (s.name, s.run)).collect()
         };
         let elsewhere =
@@ -447,15 +458,17 @@ impl Feed for LocalFeed {
             &elsewhere,
             &mut |events, unit, commit, cancel, started| {
                 let (repo, units) = (parts.repo.clone(), parts.units.clone());
-                let (steps, limiter) = (steps(parts, unit, events), parts.limiter.clone());
+                let (steps, limiter) = (handed_steps(events, unit), parts.limiter.clone());
                 let (unit, commit) = (unit.to_owned(), commit.to_owned());
                 let project = parts.project.name.clone();
                 let (started, suites) = (Some(started), Suites::of(&parts.project, events));
+                let findings = Some(self.findings.sender());
                 spawn_gate_telling(
-                    repo, units, unit, commit, steps, limiter, project, cancel, started, suites,
+                    repo, units, unit, commit, steps, limiter, project, cancel, started, suites, findings,
                 )
             },
         ));
+        self.findings.record(core, &self.parts.project.name);
         signals.extend(self.merges(core));
         crate::wire_help::apply_not_helped(core, &self.parts.project.name);
         signals.extend(self.full.advance(core, &self.parts));
@@ -523,8 +536,13 @@ pub(crate) fn check_timeout(parts: &FeedParts, events: &[Recorded]) -> u64 {
 
 /// The gate steps of the project, the checks of the unit's system and the unit's check from the plan.
 pub(crate) fn steps(parts: &FeedParts, unit: &str, events: &[Recorded]) -> Vec<Step> {
+    steps_of_change(parts, unit, events, None)
+}
+
+/// [`steps`] without the system checks limited to paths that are not among the `changed` ones (R-145).
+fn steps_of_change(parts: &FeedParts, unit: &str, events: &[Recorded], changed: Option<&[String]>) -> Vec<Step> {
     let check = check_of(parts, unit);
-    let system = system_checks(&parts.project.name, unit, events);
+    let system = system_checks(&parts.project.name, unit, events).map(|checks| touched::applying(checks, changed));
     let limit = check_timeout(parts, events);
     let mut all = rules_steps(&parts.project.name, events);
     let project_steps = gate_steps(&parts.project, check, limit);
@@ -1095,6 +1113,7 @@ mod tests {
         let (repo, commit) = (fixture.0.join("repo"), fixture.commit());
         let mut remote = fixture.remote();
         remote.os = kapel_device::Os::Windows;
+        // The local gate is green: only then are the other systems judged.
         let project = r#"
             name = "demo"
             plan = "plan.toml"
@@ -1105,6 +1124,7 @@ mod tests {
             env_version = "1"
             roles.executor = { model = "model-a", effort = "medium" }
             roles.reviewer = { model = "model-b", effort = "high" }
+            gate = [{ name = "ok", run = "true", timeout = 60 }]
         "#;
         let plan = kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?;
         let feed = LocalFeed::new(FeedParts {

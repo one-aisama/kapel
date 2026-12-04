@@ -3,8 +3,8 @@
 use crate::live::{Job, Live};
 use crate::{
     answer, attemptpage, card, connect, connectionactions, conversationpage, create, deviceactions, envpage, jobs,
-    journalpage, lifecycle, limits, mergepage, metrics, notices, ownerword, projects, remarkaction, runpage,
-    sessionactions, stepword, structure, systemactions, systempage, tree, tuisettings, usageaction, versions,
+    journalpage, lifecycle, limits, mergepage, metrics, newdefaults, notices, ownerword, projects, remarkaction,
+    runpage, sessionactions, stepword, structure, systemactions, systempage, tree, tuisettings, usageaction, versions,
     viewaction, withdrawunit,
 };
 use kapel_core::core::Core;
@@ -160,7 +160,8 @@ impl<L: Live> Backend<L> {
             | Query::ProjectEnvironment { project }
             | Query::ProjectVersions { project }
             | Query::ProjectAttempt { project, .. }
-            | Query::ProjectRun { project, .. } => Some(project.as_str()),
+            | Query::ProjectRun { project, .. }
+            | Query::NewSessionDefaults { project } => Some(project.as_str()),
             Query::Journal { project, .. } => project.as_deref(),
             _ => None,
         };
@@ -238,6 +239,10 @@ impl<L: Live> Backend<L> {
             (Query::Connections, _) => Page::Connections(connect::connections(events)),
             (Query::Systems, _) => Page::Systems(connect::systems(events).map_err(Refusal::Refused)?),
             (Query::System { name }, _) => Page::System(systempage::page(events, name).map_err(Refusal::Refused)?),
+            (Query::NewSessionDefaults { .. }, Some(p)) => {
+                let found = newdefaults::defaults(events, p, now_ms);
+                Page::NewSessionDefaults(self.live.session_defaults(p, found))
+            }
             (Query::NewProjectChoices, _) => Page::NewProjectChoices(create::choices(events)),
             (Query::Notifications, _) => {
                 let mut items = notices::notifications(events, now_ms);
@@ -286,8 +291,35 @@ fn start_system(
     Ok(Done { seq: Some(seq) })
 }
 
+/// The texts of a new session action; `None` for any other action.
+fn session_texts(action: &Action) -> Option<sessionactions::Texts<'_>> {
+    let Action::NewSession {
+        project,
+        device,
+        folder,
+        role,
+        model,
+        effort,
+        permissions,
+        message,
+    } = action
+    else {
+        return None;
+    };
+    Some(sessionactions::Texts {
+        project,
+        device,
+        folder,
+        role,
+        model,
+        effort,
+        permissions,
+        message,
+    })
+}
+
 /// A slow action that is already answered.
-fn ready(answer: Result<Done, Refusal>) -> ActLater {
+pub(crate) fn ready(answer: Result<Done, Refusal>) -> ActLater {
     Box::new(move || Box::new(move |_: &mut Core| answer))
 }
 
@@ -308,6 +340,12 @@ impl<L: Live> Pages for Backend<L> {
     fn act_later(&mut self, core: &mut Core, action: &Action) -> Option<ActLater> {
         if let Action::CreateProject { project } = action {
             return Some(self.create_later(core, project));
+        }
+        if let Some(texts) = session_texts(action) {
+            return Some(sessionactions::start_later(core, &mut self.live, texts));
+        }
+        if let Action::ContinueSession { number, message } = action {
+            return Some(sessionactions::resume_later(core, &mut self.live, number, message));
         }
         let Action::CreateFolder { device, path } = action else {
             return None;
@@ -386,26 +424,9 @@ impl<L: Live> Pages for Backend<L> {
                 value,
                 why,
             } => limits::change(core, project, name, *value, why, now_ms()),
-            Action::NewSession {
-                project,
-                device,
-                folder,
-                role,
-                model,
-                effort,
-                permissions,
-                message,
-            } => {
-                let texts = sessionactions::Texts {
-                    project,
-                    device,
-                    folder,
-                    role,
-                    model,
-                    effort,
-                    permissions,
-                    message,
-                };
+            Action::NewSession { .. } => {
+                let texts = session_texts(action);
+                let texts = texts.ok_or_else(|| Refusal::Unavailable("not served yet".to_string()))?;
                 sessionactions::start(core, live, texts)
             }
             Action::ContinueSession { number, message } => sessionactions::resume(core, live, number, message),

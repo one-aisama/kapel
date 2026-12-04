@@ -23,7 +23,7 @@ use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_device::{DeviceCard, Os, SshDevice};
 use kapel_journal::Recorded;
-use kapel_link::{Ask, Document, Folders, Machine, NewProject};
+use kapel_link::{Ask, Conversation, Document, Folders, Machine, NewProject};
 use kapel_pages::live::{CreationEnd, Job, Live};
 use kapel_pages::sessionactions::Parameters;
 use kapel_plan::PlanFile;
@@ -230,6 +230,14 @@ impl Live for HostLive {
         self.host.asks(session)
     }
 
+    fn conversation(&mut self, session: &str) -> Option<Conversation> {
+        self.host.talk(session)
+    }
+
+    fn say(&mut self, session: &str, text: &str) -> Result<(), Refusal> {
+        self.host.say(session, text).map_err(Refusal::Refused)
+    }
+
     fn machines(&mut self, events: &[Recorded]) -> Vec<Machine> {
         pagesdevices::machines(events, self.served_name(), &self.loads.snapshot())
     }
@@ -317,7 +325,10 @@ impl Live for HostLive {
             permissions: parameters.permissions,
             started_by: None,
         };
-        let far = self.far(core.events_after(0), &new.device);
+        // A session on this device never goes over ssh, even if the local config has an ssh device of that id.
+        let far = (new.device != "local")
+            .then(|| self.far(core.events_after(0), &new.device))
+            .flatten();
         // Without an ssh device of that name the local launch refuses every device but this one.
         self.owner_session(core, project, |parts, core| match far {
             Some(far) => launch_owner_ssh(parts, core, project, new, message, &far),
@@ -332,7 +343,9 @@ impl Live for HostLive {
         closed: SessionRecord,
         message: &str,
     ) -> Result<u64, Refusal> {
-        let far = self.far(core.events_after(0), &closed.device);
+        let far = (closed.device != "local")
+            .then(|| self.far(core.events_after(0), &closed.device))
+            .flatten();
         self.owner_session(core, project, |parts, core| match far {
             Some(far) => continue_owner_ssh(parts, core, project, closed, message, &far),
             None => continue_owner(parts, core, project, closed, message).map_err(Refusal::Refused),
@@ -563,6 +576,15 @@ mod tests {
         let continued = live.continue_session(&mut core, "demo", first.clone(), "go on");
         let next = created(&core, continued.map_err(|e| format!("{e:?}"))?).ok_or("not journaled")?;
         assert_eq!(next, SessionRecord::resume(&first, next.number.clone()));
+
+        // An ssh device of the id local, whose stand-in ssh only fails: the session starts here.
+        let failing = Fixture::new("pages-here", "exit 255");
+        let mut device = failing.remote().device;
+        device.id = "local".to_string().try_into().map_err(|e| format!("{e:?}"))?;
+        let mut live = live.with_ssh_devices(vec![device, fixture.remote().device]);
+        let started = live.start_session(&mut core, "demo", asked.clone(), "look");
+        let here = created(&core, started.map_err(|e| format!("{e:?}"))?).ok_or("not journaled")?;
+        assert_eq!(here.device, "local");
 
         let other = Parameters {
             device: "other".into(),
