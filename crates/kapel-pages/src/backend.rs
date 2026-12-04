@@ -3,8 +3,8 @@
 use crate::live::{Job, Live};
 use crate::{
     answer, attemptpage, card, connect, connectionactions, create, deviceactions, envpage, jobs, journalpage,
-    lifecycle, limits, mergepage, metrics, notices, ownerword, projects, runpage, sessionactions, stepword, structure,
-    systemactions, systempage, tree, tuisettings, usageaction, versions, withdrawunit,
+    lifecycle, limits, mergepage, metrics, notices, ownerword, projects, remarkaction, runpage, sessionactions,
+    stepword, structure, systemactions, systempage, tree, tuisettings, usageaction, versions, withdrawunit,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{ActLater, Later, Pages, Refusal};
@@ -391,6 +391,13 @@ impl<L: Live> Pages for Backend<L> {
                 live.left_queue(std::slice::from_ref(unit));
                 withdrawunit::close_open_sessions(live, core.events_after(0), project, unit);
                 Ok(done)
+            }
+            Action::Remark { project, version, text } => {
+                let plan = live
+                    .plan(project)
+                    .or_else(|| from_journal(core.events_after(0), project));
+                let plan = plan.ok_or_else(|| Refusal::Unavailable("no plan for this project".to_string()))?;
+                remarkaction::remark(core, &plan, project, version.as_deref(), text)
             }
         }
     }

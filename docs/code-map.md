@@ -256,6 +256,7 @@
 | `crates/kapel-runs/src/winconfig.rs` | Windows gate settings of the local config and the synthetic SID of one run (R-077, R-133, R-053). |
 | `crates/kapel-runs/src/winenv.rs` | The explicit environment of a Windows gate step: nothing is taken from the caller (R-077, R-133, R-053). |
 | `crates/kapel-runs/src/wingrant.rs` | Rights of one Windows gate run on its folders, given with icacls and removed by a guard (R-077, R-133, R-053). |
+| `crates/kapel-runs/src/winparts.rs` | The pieces of the owner side of a Windows gate step: credential text, account SID, run folder, runner wait (R-077, R-133, R-053). |
 | `crates/kapel-runs/src/winrunner.rs` | The runner of one Windows gate step inside the gate user: its request, its run and its result (R-077, R-133, R-053). |
 | `crates/kapel-sessions/src/assigned.rs` | An executor's task is a given-out unit, in the plan and running; the hand-in of its result is checked (R-015). |
 | `crates/kapel-sessions/src/bashguard.rs` | Bash guard: a command may not name a path outside the write roots (R-057, R-016). |
@@ -327,6 +328,7 @@
 | `crates/kapel-tui/src/data/harness.rs` | Data and actions of the harness (R-125). |
 | `crates/kapel-tui/src/data/mod.rs` | What the pages read and send, one trait per area (R-125). |
 | `crates/kapel-tui/src/data/newproject.rs` | Data and actions of the new project steps (R-125). |
+| `crates/kapel-tui/src/data/norms.rs` | Data of the Norms page: the declared settings of a project by group (R-143, R-144). |
 | `crates/kapel-tui/src/data/notices.rs` | Data and actions of the Notifications window (R-124). |
 | `crates/kapel-tui/src/data/processes.rs` | Data and actions of the Processes page (R-125). |
 | `crates/kapel-tui/src/data/projects.rs` | Data and actions of the list of projects (R-125). |
@@ -350,7 +352,7 @@
 | `crates/kapel-tui/src/live/card.rs` | The live project card: the structure and information of a project and the choice of its system (R-127). |
 | `crates/kapel-tui/src/live/devices.rs` | The live devices and Processes page: the devices and machines of the link, its jobs and their journal (R-120). |
 | `crates/kapel-tui/src/live/notices.rs` | The live Notifications window: the items of the link as items of the window (R-124). |
-| `crates/kapel-tui/src/live/other.rs` | The live connections: the harness links of the client link (R-137). |
+| `crates/kapel-tui/src/live/other.rs` | The live connections and systems: the harness links and the systems of the client link (R-136, R-137). |
 | `crates/kapel-tui/src/live/sessions.rs` | The live Sessions page: the sessions of the link as session rows (R-126). |
 | `crates/kapel-tui/src/mouse.rs` | The mouse: a click on a drawn place and the wheel (R-121, R-123). |
 | `crates/kapel-tui/src/nocore.rs` | The interface without a running core: it retries the connection and offers to start the core (R-125, R-129). |
@@ -390,6 +392,7 @@
 | `crates/kapel-tui/src/sample/harness.rs` | Sample data of the harness. |
 | `crates/kapel-tui/src/sample/mod.rs` | Sample data: stand-in content for every area. |
 | `crates/kapel-tui/src/sample/newproject.rs` | Sample data of the new project steps. |
+| `crates/kapel-tui/src/sample/norms.rs` | Sample data of the Norms page. |
 | `crates/kapel-tui/src/sample/notices.rs` | Sample data of the Notifications window. |
 | `crates/kapel-tui/src/sample/processes.rs` | Sample data of the Processes page. |
 | `crates/kapel-tui/src/sample/projects.rs` | Sample data of the list of projects. |
@@ -596,6 +599,7 @@
 | `crates/kapel/src/gaterun.rs` | The unit gate of a handed-in commit as an entry of the common run list (R-065). |
 | `crates/kapel/src/gatetests.rs` | The journal entries on the tests of a unit gate: which are planned, start and how they ended (R-104). |
 | `crates/kapel/src/guardseen.rs` | A denial by a session's rule is journaled as a guard trigger of that session (R-105, R-098). |
+| `crates/kapel/src/handin_end.rs` | The ended turns whose hand-in is being read from a remote device, off the core's turn (R-010, R-058, R-064). |
 | `crates/kapel/src/handinjobs.rs` | Hand-in reads run off the core's turn, one at a time per device (R-010, R-058). |
 | `crates/kapel/src/harness.rs` | The harness of a local run: workers are sessions of the session host on this device (R-005, R-013). |
 | `crates/kapel/src/host.rs` | The session host: one thread runs every hosted session for the synchronous build loop (R-005, R-010). |

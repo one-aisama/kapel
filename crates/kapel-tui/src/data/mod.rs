@@ -4,6 +4,7 @@ pub mod card;
 pub mod devices;
 pub mod harness;
 pub mod newproject;
+pub mod norms;
 pub mod notices;
 pub mod processes;
 pub mod projects;

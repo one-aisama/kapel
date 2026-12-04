@@ -5,6 +5,7 @@ use crate::data::processes::{Job, JobState, Machine};
 use crate::data::sessions::{SessionInfo, SessionState};
 use crate::draw::rows::{Align, Cell, Row, Table, blank, c, cols, cs, head, info, item};
 use crate::draw::view::{View, hints};
+use crate::draw::widgets::width;
 use crate::pages::{Page, PageImpl, Win};
 use crate::text::{fill, t};
 use crate::theme;
@@ -59,10 +60,24 @@ fn rows_of(machines: &[Machine]) -> Vec<Row> {
     rows
 }
 
+/// The state of a job as drawn: a waiting job with a known reason shows it after the state.
+pub(crate) fn state_text(job: &Job) -> String {
+    match &job.waits {
+        Some(reason) if job.state == JobState::Queued => format!("{}: {reason}", job.state.label()),
+        _ => job.state.label(),
+    }
+}
+
+/// The width of the state column: the usual one, or that of the longest state of these jobs.
+pub(crate) fn state_width<'a>(jobs: impl IntoIterator<Item = &'a Job>) -> u16 {
+    let widths = jobs.into_iter().map(|j| width(&state_text(j)));
+    widths.fold(10, u16::max)
+}
+
 /// The project, the machine and the time between the job and its state.
-fn job_table() -> Table {
+fn job_table(state: u16) -> Table {
     let mids = [(10, Align::Left), (14, Align::Left), (6, Align::Right)];
-    Table::new(&[], &mids, 10)
+    Table::new(&[], &mids, state)
 }
 
 fn job_cells(job: &Job) -> Vec<Cell> {
@@ -71,7 +86,7 @@ fn job_cells(job: &Job) -> Vec<Cell> {
         JobState::Queued => theme::text(),
         JobState::Done => theme::dim(),
     };
-    let state = cs(job.state.label(), style);
+    let state = cs(state_text(job), style);
     vec![c(&job.what), c(&job.project), c(&job.device), c(&job.time), state]
 }
 
@@ -92,12 +107,13 @@ fn job_rows(jobs: &[Job]) -> Vec<Row> {
         "processes.col_state",
     ]
     .map(t);
-    let columns = cols(&job_table(), &names.each_ref().map(String::as_str));
+    let table = job_table(state_width(jobs));
+    let columns = cols(&table, &names.each_ref().map(String::as_str));
     let mut rows = vec![blank(), head(t("processes.head_jobs")), columns];
-    rows.extend(live_jobs(jobs).into_iter().map(|j| item(job_cells(j)).t(&job_table())));
+    rows.extend(live_jobs(jobs).into_iter().map(|j| item(job_cells(j)).t(&table)));
     rows.extend([blank(), head(t("processes.head_journal"))]);
     let finished = jobs.iter().filter(|j| !j.state.live());
-    rows.extend(finished.map(|j| info(job_cells(j)).t(&job_table())));
+    rows.extend(finished.map(|j| info(job_cells(j)).t(&table)));
     rows
 }
 
@@ -145,13 +161,43 @@ impl PageImpl for Processes {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::data::sessions::Place;
     use crate::data::sessions::tests::session;
     use crate::draw::rows::Kind;
+    use crate::draw::table::draw_row;
+    use crate::draw::window::Frame;
     use crate::shot::{press, sample_app};
+    use ratatui::buffer::Buffer;
     use ratatui::crossterm::event::KeyCode;
+    use ratatui::layout::Rect;
+
+    /// The lines of the table rows as drawn in a wide window.
+    pub(crate) fn drawn(rows: &[Row]) -> Vec<String> {
+        let line = |row| {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 94, 1));
+            draw_row(&mut buf, &Frame { cx0: 1, cx1: 90 }, 0, row, false);
+            let line: String = (0..94).map(|x| buf[(x, 0)].symbol()).collect();
+            line.trim_end().to_owned()
+        };
+        let table = rows.iter().filter(|r| matches!(r.kind, Kind::Item | Kind::Info));
+        table.map(line).collect()
+    }
+
+    #[test]
+    fn a_waiting_job_shows_why_it_waits() {
+        let mut jobs = sample_app().source.jobs();
+        jobs.retain(|j| j.id == "207" || j.id == "208");
+        jobs[0].waits = Some("limiter busy".to_owned());
+        let lines = drawn(&job_rows(&jobs));
+        let queued = JobState::Queued.label();
+        assert!(lines[0].ends_with(&format!("—   {queued}: limiter busy")), "{lines:?}");
+        assert!(lines[1].ends_with(&format!(" {queued}")), "{lines:?}");
+        jobs[0].state = JobState::Active;
+        assert_eq!(state_text(&jobs[0]), JobState::Active.label());
+        assert_eq!(state_width(&jobs[1..]), 10);
+    }
 
     #[test]
     fn every_machine_is_a_row_with_its_load_and_state() {
