@@ -17894,7 +17894,7 @@ what = """Requirements R-056, R-055. New module mutantrun.rs: in a clone of the 
 id = "U-1570"
 item = "P-051"
 title = "R-056: the unit gate runs the mutants step"
-deps = ["U-1569"]
+deps = ["U-2345"]
 files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/mutantrun.rs"]
 size = 85
 check = "cargo test -p kapel"
@@ -26144,3 +26144,45 @@ files = ["crates/kapel-env/src/normmark.rs"]
 size = 30
 check = "cargo test -p kapel-env"
 what = """R-143, R-144. In kapel-env normmark the group of a clause is taken from the setting named by a holder even when that setting element is disabled and so declares nothing. Skip disabled setting elements there. Test."""
+
+# ---------- cut of U-1569 by the center: draft over the size limit (214 added lines). U-1569 dropped; its draft is on unit/U-1569.
+
+[[unit]]
+id = "U-2342"
+item = "P-051"
+title = "R-056: a mutant list command runs in a clone and its lines are read"
+deps = ["U-1568"]
+files = ["crates/kapel/src/mutantlist.rs", "crates/kapel/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel mutant"
+what = """Requirement R-056. New module mutantlist.rs, first part, from the draft's mutantrun.rs: sandbox, exit_of (a command that does not run is an error), listed (every non-blank line a green command prints, read by a parser, the output file never taken from the clone) and line_ref. Take only what these need from MutantAsk, as a small input struct in this module. Tests with shell commands: a list is read; a failing command and a bad line are errors."""
+
+[[unit]]
+id = "U-2343"
+item = "P-051"
+title = "R-056: the mutants of a commit are selected on changed covered lines"
+deps = ["U-2342"]
+files = ["crates/kapel/src/mutantlist.rs"]
+size = 85
+check = "cargo test -p kapel mutant"
+what = """Requirements R-056, R-055. In mutantlist.rs: in a given clone folder, read the diff base..commit, run the coverage and candidates commands (candidate lines 'path:line:change'), select with kapel_code::mutants (changed and covered lines, one per line) and give each selected mutant with its line text. Test on a real repository with shell commands: 10 changed lines, 6 covered, 6 mutants selected."""
+
+[[unit]]
+id = "U-2344"
+item = "P-051"
+title = "R-056: the judgment store file is loaded and replaced whole"
+deps = ["U-2343"]
+files = ["crates/kapel/src/mutantstore.rs", "crates/kapel/src/lib.rs"]
+size = 60
+check = "cargo test -p kapel mutant"
+what = """Requirements R-056, R-055. New module mutantstore.rs from the draft's load and save: the kapel_code::judgments JudgmentStore as a JSON file at a path owned by the program; a missing file is an empty store, an unreadable one is an error and is never overwritten; save replaces the file atomically. Tests."""
+
+[[unit]]
+id = "U-2345"
+item = "P-051"
+title = "R-056: mutants on changed covered lines, judgments kept by fingerprint"
+deps = ["U-2344"]
+files = ["crates/kapel/src/mutantrun.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel mutant"
+what = """Requirements R-056, R-055. New module mutantrun.rs from the draft, on top of mutantlist and mutantstore: run_mutants makes a clone of the commit (removed again), selects, abandons unjudged marks of the tip (a stopped run), plans with the store keyed by the tip, runs only the planned mutants with the variables KAPEL_MUTANT_PATH, KAPEL_MUTANT_LINE and KAPEL_MUTANT_CHANGE and saves each judgment; answer MutantRun (created count, survivors by path and line) and gate_exit (survivor = red, a command that does not run = no result). Tests: a second start on the same tip creates no mutant and keeps the answer; a command that does not run gives no result and keeps the earlier judgments."""
