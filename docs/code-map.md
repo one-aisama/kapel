@@ -343,6 +343,7 @@
 | `crates/kapel-tui/src/data/notices.rs` | Data and actions of the Notifications window (R-124). |
 | `crates/kapel-tui/src/data/processes.rs` | Data and actions of the Processes page (R-125). |
 | `crates/kapel-tui/src/data/processes/attempt.rs` | The attempt of a unit: its steps, runs and tests (R-104, R-125). |
+| `crates/kapel-tui/src/data/processes/journal.rs` | The journal of a unit: its events in journal order (R-098, R-125). |
 | `crates/kapel-tui/src/data/processes/run.rs` | The details of one run: where it stands and its tests (R-104, R-125). |
 | `crates/kapel-tui/src/data/projects.rs` | Data and actions of the list of projects (R-125). |
 | `crates/kapel-tui/src/data/sessions.rs` | Data and actions of the Sessions page (R-125). |
@@ -369,6 +370,7 @@
 | `crates/kapel-tui/src/live/card/merge.rs` | The mapping of the merge section of the link to the project card (R-107). |
 | `crates/kapel-tui/src/live/devices.rs` | The live devices and Processes page: the devices and machines of the link, its jobs and their journal (R-120). |
 | `crates/kapel-tui/src/live/devices/attempt.rs` | The mapping of the Attempt page of the link to the attempt of a unit (R-104, R-125). |
+| `crates/kapel-tui/src/live/devices/journal.rs` | The mapping of the journal page of the link to the journal of a unit (R-098, R-125). |
 | `crates/kapel-tui/src/live/devices/run.rs` | The mapping of the Run page of the link to the details of a run (R-104, R-125). |
 | `crates/kapel-tui/src/live/newproject.rs` | The live new project steps: the folders of a device and the creation of folders and projects (R-142). |
 | `crates/kapel-tui/src/live/notices.rs` | The live Notifications window: the items of the link as items of the window (R-124). |
