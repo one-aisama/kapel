@@ -30,19 +30,22 @@ pub fn place(fleet: &BTreeMap<String, Arc<RemoteRepo>>, local: Os, attempt: u64)
 
 /// Runs the plain gate steps of `commit` on `remote`, a device of the local system, in a thread.
 /// See [`system_gate`]; the remote gate reports no crashed steps, prepare output or busy
-/// limiter.
+/// limiter. Once `cancel` is set no further step starts.
 pub fn spawn_retry_gate(
     remote: Arc<RemoteRepo>,
     repo: PathBuf,
     unit: String,
     commit: String,
     steps: Vec<Step>,
+    cancel: Arc<AtomicBool>,
 ) -> JoinHandle<GateRun> {
     // The steps are those of the local system, so on Windows all of them are meant for it.
     let windows = remote.os == Os::Windows;
     let steps: Vec<_> = steps.into_iter().map(|step| (step, windows)).collect();
     std::thread::spawn(move || {
-        let gate = catch_unwind(AssertUnwindSafe(|| system_gate(&remote, &repo, &unit, &commit, &steps)));
+        let gate = catch_unwind(AssertUnwindSafe(|| {
+            system_gate(&remote, &repo, &unit, &commit, &steps, &cancel)
+        }));
         GateRun {
             // A panicked gate leaves no steps, which is no result.
             gate: gate.unwrap_or_else(|_| Gate::planned(Vec::<String>::new())),
@@ -84,7 +87,7 @@ pub(crate) fn run_split_gate(
         }
         let (remote, repo) = (Arc::clone(remote), job.repo.to_path_buf());
         let (unit, commit) = (job.unit.to_owned(), job.commit.to_owned());
-        let thread = spawn_retry_gate(remote, repo, unit, commit, parts.clone());
+        let thread = spawn_retry_gate(remote, repo, unit, commit, parts.clone(), Arc::default());
         thread.join().unwrap_or_else(|_| unrun(&parts, false))
     };
     wait_while_busy(run, std::thread::sleep, waited)
@@ -97,6 +100,7 @@ mod tests {
     use crate::remoteclone::tests::{Fixture, LOCAL_SH};
     use kapel_device::DeviceId;
     use kapel_model::RunOutcome;
+    use std::sync::atomic::Ordering;
 
     #[test]
     fn further_tries_rotate_over_the_devices_of_the_local_system_and_this_one() -> Result<(), Box<dyn std::error::Error>>
@@ -137,12 +141,50 @@ mod tests {
                 heavy: false,
                 timeout_secs: 60,
             };
-            let thread = spawn_retry_gate(Arc::new(fixture.remote()), repo, "U-1".into(), commit, vec![step]);
+            let thread = spawn_retry_gate(
+                Arc::new(fixture.remote()),
+                repo,
+                "U-1".into(),
+                commit,
+                vec![step],
+                Arc::default(),
+            );
             let done = thread.join().map_err(|_| "the gate thread failed")?;
             assert_eq!(done.gate.outcome(), expected, "{ssh} {run}");
             assert_eq!(done.gate.steps.len(), 1);
             assert!(done.crashed.is_empty() && done.prepare_output.is_none() && !done.limiter_busy);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_flag_set_during_the_first_step_keeps_the_second_from_starting() -> Result<(), Box<dyn std::error::Error>> {
+        // The stand-in holds the first step until the test lets it go, and notes a second one.
+        let ssh = format!(
+            r#"for last; do :; done; case "$last" in *"true first"*) touch "$0.first"; while test -d "${{0%/*}}" && ! test -e "$0.go"; do sleep 0.02; done;; *"true second"*) touch "$0.second";; esac; {LOCAL_SH}"#
+        );
+        let fixture = Fixture::new("retrygate-cancel", &ssh);
+        let (commit, repo) = (fixture.commit(), fixture.0.join("repo"));
+        let steps = ["true first", "true second"].map(|run| Step {
+            name: run.into(),
+            run: run.into(),
+            heavy: false,
+            timeout_secs: 60,
+        });
+        let cancel = Arc::new(AtomicBool::new(false));
+        let remote = Arc::new(fixture.remote());
+        let thread = spawn_retry_gate(remote, repo, "U-1".into(), commit, steps.to_vec(), cancel.clone());
+        while !fixture.0.join("ssh.first").exists() {
+            assert!(!thread.is_finished(), "the first step never started");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        cancel.store(true, Ordering::Relaxed);
+        std::fs::write(fixture.0.join("ssh.go"), "")?;
+        let done = thread.join().map_err(|_| "the gate thread failed")?;
+        let exits: Vec<_> = done.gate.steps.iter().map(|step| step.exit).collect();
+        assert_eq!(exits, [Some(0), None]);
+        assert!(!fixture.0.join("ssh.second").exists());
+        assert_eq!(std::fs::read_dir(fixture.0.join("root/proj-a"))?.count(), 0);
         Ok(())
     }
 }
