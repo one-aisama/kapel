@@ -1,5 +1,6 @@
 //! The final text of a center session, parsed into its decision (R-043).
 
+use crate::editfork::Mark;
 use kapel_plan::Settings;
 use kapel_word::PlanChange;
 use serde::de::DeserializeOwned;
@@ -37,6 +38,10 @@ Two more fields of ask may be added. "about" is what the question is about: "vie
 Only for a case of kind question, which accepts only answer or ask: answer the executor's question; the text is not blank:
 DECISION: answer
 {"text":"keep the old name"}
+
+Only for a case of kind edit, which accepts only edit: mark the proposed edit; title and what are not blank. small says that the solution is obvious and the edit small; files, size (estimated added lines of code and tests) and check describe it. The program makes it a unit only if small is true, the size is not above small_edit_lines, one file is edited and the check is not blank; else it goes to the project:
+DECISION: edit
+{"small":true,"title":"bounds check","what":"check the index","files":["src/parse.rs"],"size":9,"check":"cargo test"}
 
 You do not make process rules. A gap in the rules found during this work is written before the DECISION line, one line each, with a title and the rule it is a gap in; it becomes a plan item, and while the item is open the existing rule holds. A gap that changes how the product is built is also asked of the owner with DECISION: ask:
 GAP: {"title":"no rule for a check that fails at random","rule":"R-014"}
@@ -111,6 +116,8 @@ pub enum Decision {
     Answer {
         text: String,
     },
+    /// The mark on a proposed edit (R-051).
+    Edit(Mark),
 }
 
 #[derive(Deserialize)]
@@ -204,8 +211,14 @@ pub fn parse_decision(text: &str) -> Result<Decision, String> {
                 text: filled("text", text)?,
             })
         }
+        "DECISION: edit" => {
+            let mark: Mark = object(rest)?;
+            filled("title", mark.title.clone())?;
+            filled("what", mark.what.clone())?;
+            Ok(Decision::Edit(mark))
+        }
         other => Err(format!(
-            "the first line must be `DECISION: rework`, `DECISION: cut`, `DECISION: withdraw`, `DECISION: duplicate`, `DECISION: compose`, `DECISION: ask` or `DECISION: answer`, got `{other}`"
+            "the first line must be `DECISION: rework`, `DECISION: cut`, `DECISION: withdraw`, `DECISION: duplicate`, `DECISION: compose`, `DECISION: ask`, `DECISION: answer` or `DECISION: edit`, got `{other}`"
         )),
     }
 }
@@ -399,8 +412,17 @@ mod tests {
             assert!(got.is_ok(), "{pair:?}: {got:?}");
             read.push(pair[0]);
         }
-        let want =
-            ["rework", "cut", "compose", "withdraw", "duplicate", "ask", "answer"].map(|v| format!("DECISION: {v}"));
+        let variants = [
+            "rework",
+            "cut",
+            "compose",
+            "withdraw",
+            "duplicate",
+            "ask",
+            "answer",
+            "edit",
+        ];
+        let want = variants.map(|v| format!("DECISION: {v}"));
         assert_eq!(read, want);
     }
 
@@ -517,5 +539,13 @@ mod tests {
         refused(&["DECISION: rework\n{\"note\":\"\"}"], "note is blank");
         refused(&["DECISION: withdraw\n{\"reason\":\" \\n\\t\"}"], "reason is blank");
         refused(&["DECISION: answer\n{\"text\":\" \"}"], "text is blank");
+        let edit = r#"{"small":true,"title":"t","what":"w","files":[],"size":1,"check":""}"#;
+        for field in ["title", "what"] {
+            let blank = edit.replace(
+                &format!("\"{field}\":\"{}\"", &field[..1]),
+                &format!("\"{field}\":\" \""),
+            );
+            refused(&[&format!("DECISION: edit\n{blank}")], &format!("{field} is blank"));
+        }
     }
 }
