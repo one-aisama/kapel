@@ -7,7 +7,7 @@ use crate::devcheck::check_local_device;
 use crate::devdesk::DeviceDesk;
 use crate::devjournal::record_local_check;
 use crate::devload::Meters;
-use crate::drive::Driver;
+use crate::drive::{Driver, share_stops};
 use crate::feed::{FeedParts, LocalFeed};
 use crate::fleet::FleetAlive;
 use crate::fleetpackages::FleetPackages;
@@ -37,6 +37,7 @@ use kapel_wire::giveout::GiveOutInputs;
 use kapel_wire::planjournal::record_plan_file;
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::settingslog::{change_list_setting, settings_from_events};
+use std::collections::HashSet;
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -101,6 +102,24 @@ pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -
     check.accepted()?;
     let driver = driver.with_cleaning(kapel_runs::sandbox::Sandbox::default().host.data_home);
     with_local_desk(core, driver, &name, &config_text)
+}
+
+/// One [`local_driver`] per project folder, in the order given, on the one core, with one set of owner stops
+/// (R-060). Two folders of one project name are refused before any driver is built.
+pub fn local_drivers(core: &mut Core, projects: Vec<PathBuf>, device: Option<String>) -> Result<Vec<Driver>, String> {
+    let mut names = HashSet::new();
+    for project in &projects {
+        let name = read_project(core, project)?.0.file.name;
+        if !names.insert(name.clone()) {
+            return Err(format!("two project folders have the project name {name}"));
+        }
+    }
+    let built = projects
+        .into_iter()
+        .map(|project| local_driver(core, project, device.clone()));
+    let mut drivers = built.collect::<Result<Vec<_>, _>>()?;
+    share_stops(&mut drivers);
+    Ok(drivers)
 }
 
 /// The desk of `serve --project` without `--device`: this device runs the sessions, and the sign of life is
