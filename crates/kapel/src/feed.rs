@@ -553,7 +553,12 @@ pub(crate) fn steps(parts: &FeedParts, unit: &str, events: &[Recorded]) -> Vec<S
 }
 
 /// [`steps`] without the system checks limited to paths that are not among the `changed` ones (R-145).
-fn steps_of_change(parts: &FeedParts, unit: &str, events: &[Recorded], changed: Option<&[String]>) -> Vec<Step> {
+pub(crate) fn steps_of_change(
+    parts: &FeedParts,
+    unit: &str,
+    events: &[Recorded],
+    changed: Option<&[String]>,
+) -> Vec<Step> {
     let check = check_of(parts, unit);
     let system = system_checks(&parts.project.name, unit, events).map(|checks| touched::applying(checks, changed));
     let limit = check_timeout(parts, events);
