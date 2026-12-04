@@ -39,6 +39,9 @@ use crate::wire_weakening::{Next, next, second_reviewer};
 /// Seconds after a busy limiter before the gate is started again; also the threshold of the wait.
 const RETRY_SECS: u64 = 5;
 
+/// The device the unit gate runs on, by the name session events carry for it.
+const DEVICE: &str = "local";
+
 /// What every pending review of one project shares.
 pub struct ReviewCtx<'a> {
     pub repo: &'a Path,
@@ -321,6 +324,7 @@ impl Pending {
                     if let Some(data) = self.input.as_ref().and_then(|input| input.data(&run.gate)) {
                         let mut event = program_event(ctx, "unit_gate_ran", unit, data);
                         event.commit = Some(self.commit.clone());
+                        event.device = Some(DEVICE.to_owned());
                         record(core, event);
                     }
                     if run.gate.outcome() == RunOutcome::NoResult && self.retried(core, ctx, unit) {
@@ -1136,6 +1140,10 @@ mod tests {
             assert!(matches!(signals.as_slice(), [Signal::Gated { gate, .. }] if *gate == green()));
         }
         assert_eq!(spawned, 2);
+        let events = temp.1.events_after(0).iter().map(Recorded::event);
+        let ran = events.filter(|e| e.kind == "unit_gate_ran");
+        let devices: Vec<_> = ran.map(|e| e.device.as_deref()).collect();
+        assert_eq!(devices, [Some("local"); 2]);
         Ok(())
     }
 
