@@ -35,24 +35,37 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// How often the serving command turns the driver.
 pub const TURN: Duration = Duration::from_secs(2);
 
-/// Serves the core until `stop` is set; a driver is also turned every `every`, with or without clients (R-010).
+/// Serves the core until `stop` is set; the drivers, one per project, are also turned every `every` in the order
+/// given, with or without clients (R-010, R-060).
 /// `pages` answers the page queries and owner actions of the clients (R-125).
 pub fn serve_loop(
     core: Core,
     socket: &Path,
     stop: Arc<AtomicBool>,
     every: Duration,
-    driver: Option<Driver>,
+    drivers: impl IntoIterator<Item = Driver>,
     pages: Box<dyn Pages>,
 ) -> io::Result<()> {
-    let (mut driver, mut watch) = (driver, HealthWatch::default());
+    let mut drivers: Vec<Driver> = drivers.into_iter().collect();
+    let mut watch = HealthWatch::default();
     let tick = move |core: &mut Core| {
         health_tick(core, &mut watch);
-        if let Some(driver) = driver.as_mut() {
+        for driver in &mut drivers {
             report(&driver.turn(core));
         }
     };
     serve_pages(core, socket, stop, every, tick, pages)
+}
+
+/// Gives the projects one set of owner stops, kept by the first driver for the pages: at its turn what an owner
+/// action wrote there is handed to the feed of every project, so that an archive reaches the right one
+/// (R-060, R-134). Session numbers are unique over the projects, and a feed passes over those of others.
+pub fn share_stops(drivers: &mut [Driver]) {
+    let feeds: Vec<OwnerStops> = drivers.iter().filter_map(Driver::stops).collect();
+    if let Some(first) = drivers.first_mut() {
+        first.stops = Some(OwnerStops::default());
+        first.feeds = feeds;
+    }
 }
 
 /// Prints to stderr, one line each, what a turn could not do or leaves to the center.
@@ -225,6 +238,8 @@ pub struct Driver {
     host: Option<Arc<Host>>,
     /// The owner stops of the feed, if given to [`Driver::with_stops`].
     stops: Option<OwnerStops>,
+    /// The owner stops of all feeds that `stops` is handed on to, set by [`share_stops`].
+    feeds: Vec<OwnerStops>,
     /// The folder of the project, if given to [`Driver::with_folder`].
     folder: Option<PathBuf>,
     /// The ssh devices given to [`Driver::with_ssh_devices`].
@@ -271,6 +286,7 @@ impl Driver {
             env: None,
             host: None,
             stops: None,
+            feeds: Vec::new(),
             folder: None,
             ssh_devices: Vec::new(),
             creation: None,
@@ -333,6 +349,18 @@ impl Driver {
     /// The owner stops given to [`Driver::with_stops`].
     pub fn stops(&self) -> Option<OwnerStops> {
         self.stops.clone()
+    }
+
+    /// Moves the shared owner stops to the feeds of [`share_stops`]; without them `stops` is the feed's own.
+    fn hand_on_stops(&self) {
+        let Some(shared) = self.stops.as_ref().filter(|_| !self.feeds.is_empty()) else {
+            return;
+        };
+        let (numbers, units) = shared.take();
+        for feed in &self.feeds {
+            feed.close_sessions(&numbers);
+            feed.left_queue(&units);
+        }
     }
 
     /// Keeps the folder of the project, for the pages of the served core (R-127).
@@ -424,6 +452,7 @@ impl Driver {
     /// so that a usage stop is recorded once (R-039). While the desk holds the start back, `Next` is skipped and the
     /// ready units wait for a place.
     pub fn turn(&mut self, core: &mut Core) -> Vec<Result<Vec<StepOutcome>, LoopError>> {
+        self.hand_on_stops();
         if !self.journal.open(core, &self.project) {
             return Vec::new();
         }
@@ -1121,6 +1150,54 @@ mod tests {
         let units = Core::open(&journal).unwrap().units();
         let unit = units.iter().find(|u| u.id == "U-1").unwrap();
         assert_eq!(serde_json::to_value(unit.status).unwrap(), "running");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn two_drivers_of_one_loop_each_give_out_a_unit_of_their_own_project() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-two-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let journal = dir.join("journal.jsonl");
+        let core = Core::open(&journal).unwrap();
+        let drivers = [("demo", "U-1"), ("other", "U-2")].map(|(project, unit)| {
+            let inputs = GiveOutInputs {
+                base_tip: Some("abc".into()),
+                env_version_checked: true,
+                known_requirements: vec!["R-1".into()],
+            };
+            Driver::new(
+                kapel_plan::parse_plan(&PLAN.replace("U-1", unit)).unwrap(),
+                project.into(),
+                inputs,
+                Settings::default(),
+                Vec::new(),
+                Box::new(StandIn),
+                Box::new(Script([Some(10)].into(), Vec::new())),
+            )
+        });
+        let stop = Arc::new(AtomicBool::new(false));
+        let (socket, flag) = (dir.join("core.sock"), stop.clone());
+        let every = Duration::from_millis(10);
+        let server = std::thread::spawn(move || serve_loop(core, &socket, flag, every, drivers, Box::new(NoPages)));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let running = || {
+            let text = std::fs::read_to_string(&journal).unwrap_or_default();
+            let mut found: Vec<(String, String)> = text
+                .lines()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .filter(|event| event["data"]["status"] == "running")
+                .map(|event| (event["project"].to_string(), event["unit"].to_string()))
+                .collect();
+            found.sort();
+            found
+        };
+        while running().len() < 2 && !server.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(every);
+        }
+        stop.store(true, Ordering::Relaxed);
+        server.join().unwrap().unwrap();
+        let own = [(r#""demo""#, r#""U-1""#), (r#""other""#, r#""U-2""#)];
+        assert_eq!(running(), own.map(|(p, u)| (p.to_string(), u.to_string())));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
