@@ -10,6 +10,8 @@ use crate::pages::{Page, PageImpl, Win};
 use crate::text::{fill, t};
 use crate::theme;
 
+pub(crate) mod run;
+
 /// Busy places, memory and processor between the machine and its state.
 fn machine_table() -> Table {
     let mids = [(7, Align::Right), (11, Align::Right), (4, Align::Right)];
@@ -97,8 +99,9 @@ fn live_jobs(jobs: &[Job]) -> Vec<&Job> {
     live
 }
 
-/// The running then waiting jobs and merges, then the journal of finished and failed ones.
-fn job_rows(jobs: &[Job]) -> Vec<Row> {
+/// The running then waiting jobs and merges, each with the lines under it, then the journal of
+/// finished and failed ones.
+fn job_rows(jobs: &[Job], under: impl Fn(&Job) -> Vec<Row>) -> Vec<Row> {
     let names = [
         "processes.col_job",
         "processes.col_project",
@@ -110,7 +113,10 @@ fn job_rows(jobs: &[Job]) -> Vec<Row> {
     let table = job_table(state_width(jobs));
     let columns = cols(&table, &names.each_ref().map(String::as_str));
     let mut rows = vec![blank(), head(t("processes.head_jobs")), columns];
-    rows.extend(live_jobs(jobs).into_iter().map(|j| item(job_cells(j)).t(&table)));
+    for job in live_jobs(jobs) {
+        rows.push(item(job_cells(job)).t(&table));
+        rows.extend(under(job));
+    }
     rows.extend([blank(), head(t("processes.head_journal"))]);
     let finished = jobs.iter().filter(|j| !j.state.live());
     rows.extend(finished.map(|j| info(job_cells(j)).t(&table)));
@@ -124,6 +130,11 @@ fn session_of(jobs: &[Job], sessions: &[SessionInfo], index: usize) -> Option<St
     found.map(|s| s.id.clone())
 }
 
+/// The live job at this place unless it is a merge: without a session it opens in place.
+fn plain_job(jobs: &[Job], index: usize) -> Option<&Job> {
+    live_jobs(jobs).get(index).copied().filter(|j| !j.merge)
+}
+
 /// The page.
 pub struct Processes;
 
@@ -132,9 +143,10 @@ impl PageImpl for Processes {
         t("processes.crumb")
     }
 
-    fn view(&self, app: &App, _win: &Win) -> View {
+    fn view(&self, app: &App, win: &Win) -> View {
         let mut rows = rows_of(&app.source.machines());
-        rows.extend(job_rows(&app.source.jobs()));
+        let under = |job: &Job| run::under(app, win, job);
+        rows.extend(job_rows(&app.source.jobs(), under));
         View {
             rows,
             hints: hints(&[
@@ -154,8 +166,11 @@ impl PageImpl for Processes {
             return;
         }
         let index = win.sel - machines.len();
-        if let Some(id) = session_of(&app.source.jobs(), &app.source.sessions(), index) {
+        let jobs = app.source.jobs();
+        if let Some(id) = session_of(&jobs, &app.source.sessions(), index) {
             app.open_session(&id);
+        } else if let Some(job) = plain_job(&jobs, index) {
+            run::toggle(app, job);
         }
     }
 }
@@ -190,7 +205,7 @@ pub(crate) mod tests {
         let mut jobs = sample_app().source.jobs();
         jobs.retain(|j| j.id == "207" || j.id == "208");
         jobs[0].waits = Some("limiter busy".to_owned());
-        let lines = drawn(&job_rows(&jobs));
+        let lines = drawn(&job_rows(&jobs, |_| Vec::new()));
         let queued = JobState::Queued.label();
         assert!(lines[0].ends_with(&format!("—   {queued}: limiter busy")), "{lines:?}");
         assert!(lines[1].ends_with(&format!(" {queued}")), "{lines:?}");
@@ -297,6 +312,31 @@ pub(crate) mod tests {
         press(&mut app, &[KeyCode::Enter]);
         assert!(app.stack.is_empty());
         assert_eq!(app.session.as_deref(), Some("crm-sync"));
+    }
+
+    #[test]
+    fn enter_on_a_job_without_a_session_opens_it_in_place_and_closes_it_again() {
+        let mut app = sample_app();
+        app.go(Page::Processes);
+        let rows = |app: &App| app.win().map(|w| Processes.view(app, w).rows).unwrap_or_default();
+        let closed = drawn(&rows(&app));
+        press(&mut app, &[KeyCode::Down; 4]);
+        press(&mut app, &[KeyCode::Enter]);
+        let open = drawn(&rows(&app));
+        assert_eq!(open.len(), closed.len() + 6);
+        let at = closed.iter().position(|line| line.contains("return check"));
+        let under = at.and_then(|at| open.get(at + 4));
+        assert!(
+            under.is_some_and(|line| line.contains("a paid order is returned")),
+            "{open:?}"
+        );
+        let selectable = |app: &App| app.win().map(|w| Processes.view(app, w).selectable());
+        assert_eq!(selectable(&app), Some(10));
+        press(&mut app, &[KeyCode::Enter]);
+        assert_eq!(drawn(&rows(&app)), closed);
+        let jobs = app.source.jobs();
+        assert_eq!(plain_job(&jobs, 1).map(|j| j.id.as_str()), Some("209"));
+        assert_eq!(plain_job(&jobs, 2), None, "a merge");
     }
 
     #[test]
