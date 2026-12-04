@@ -32,8 +32,13 @@ impl Drop for Guard {
     }
 }
 
-/// Runs the interface over the source until the owner closes it; with an access it awaits a core.
-pub fn run(source: Box<dyn Source>, access: Option<Box<dyn CoreAccess>>) -> io::Result<()> {
+/// Runs the interface over the source until the owner closes it. With `waiting` it awaits a core;
+/// `linked` is the access of the core that gave the source.
+pub fn run(
+    source: Box<dyn Source>,
+    waiting: Option<Box<dyn CoreAccess>>,
+    linked: Option<Box<dyn CoreAccess>>,
+) -> io::Result<()> {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         // Before the previous hook, so that its message stays on the normal screen.
@@ -45,7 +50,8 @@ pub fn run(source: Box<dyn Source>, access: Option<Box<dyn CoreAccess>>) -> io::
     execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut app = App::new(source);
-    app.waiting = access;
+    app.waiting = waiting;
+    app.linked = linked;
     // The caller has made the first try already.
     app.core_busy = app.waiting.as_mut().is_some_and(|access| access.busy());
     while !app.quit {
