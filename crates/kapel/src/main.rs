@@ -1,5 +1,8 @@
 //! Entry point of the `kapel` program: parses the command line and resolves the default paths.
 
+#[macro_use]
+mod logline;
+
 use kapel::detach::{RELAY, relay};
 use kapel::drive::{Driver, TURN, serve_loop};
 use kapel::localconfig::local_config_text;
@@ -240,6 +243,7 @@ fn serve_core(
     let env = std::env::vars_os().filter_map(|(n, v)| Some((n.into_string().ok()?, v.into_string().ok()?)));
     let config = local_config_text(&|name| std::env::var(name).ok())?;
     let pairs = kapel::wire_secrets::secrets(env, &config)?;
+    kapel_journal::corelog::set_secrets(pairs.clone());
     let mut core = Core::open_with_secrets(journal, pairs).map_err(|e| e.to_string())?;
     if let Some(mut event) = agent_check_unavailable(CHECKS_CLIENTS) {
         event.seq = core.next_seq().map_err(|e| e.to_string())?;

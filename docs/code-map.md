@@ -648,6 +648,7 @@
 | `crates/kapel/src/localconfig.rs` | The local machine config of `kapel serve`: its text and the Claude Code pin (R-008, R-053, R-106). |
 | `crates/kapel/src/localdevices.rs` | The owner's device commands: connect an ssh device and list the configured ones (R-061, R-073). |
 | `crates/kapel/src/localos.rs` | The operating system of this device (R-007, R-061). |
+| `crates/kapel/src/logline.rs` | The `eprintln` of the `kapel` program: every line for stderr is scrubbed of secret values (R-102). |
 | `crates/kapel/src/lostfeed.rs` | What the feed does about a line lost with its device: its sessions are closed, its unit retried (R-063, R-064, R-115). |
 | `crates/kapel/src/lostline.rs` | A line lost with its device: its run is closed with no result and its unit orphaned (R-063, R-064, R-115). |
 | `crates/kapel/src/main.rs` | Entry point of the `kapel` program: parses the command line and resolves the default paths. |

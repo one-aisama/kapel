@@ -1,5 +1,8 @@
 //! Library of the `kapel` program: what the binary drives.
 
+#[macro_use]
+mod logline;
+
 pub mod centerdesk;
 pub mod centerlaunch;
 mod claudeargs;
