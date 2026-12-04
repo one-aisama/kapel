@@ -7,6 +7,7 @@ use kapel::localdevices::{connect_device, list_devices};
 use kapel::projectfiles::load_project;
 use kapel::serve::{local_driver, pages};
 use kapel::stop::stop;
+use kapel::wingate::RUNNER;
 use kapel::wire_projectcli::{on_stopped_core, register, run, run_step};
 use kapel_core::channel::{UnixStream, connect};
 use kapel_core::client::CoreLink;
@@ -70,6 +71,8 @@ enum Command {
     Tui(Vec<String>),
     /// Hidden: how `start` launches the core on Windows.
     Relay,
+    /// Hidden: runs the gate step of a request file inside the Windows gate user.
+    GateRunner(PathBuf),
 }
 
 /// Parses the arguments after the program name; the error is the usage text.
@@ -81,6 +84,12 @@ fn parse(args: &[String]) -> Result<Command, &'static str> {
     }
     if name == Some("tui") {
         return Ok(Command::Tui(rest.map(String::from).collect()));
+    }
+    if name == Some(RUNNER) {
+        return match (rest.next(), rest.next()) {
+            (Some(request), None) => Ok(Command::GateRunner(request.into())),
+            _ => Err(USAGE),
+        };
     }
     let step = if name == Some("step") {
         rest.next().map(String::from)
@@ -422,6 +431,14 @@ fn main() {
             device_connect(j, s, &id, &project)
         }),
         Command::Relay => relay().map_or(1, |()| 0),
+        // Exit 0 only when the result file was written.
+        Command::GateRunner(request) => kapel_runs::winrunner::run_request(&request).map_or_else(
+            |e| {
+                eprintln!("kapel gate-runner: {e}");
+                1
+            },
+            |()| 0,
+        ),
         Command::Tui(list) => {
             let link = default_socket.map(|socket| CoreLink::new(socket, Duration::from_secs(5)));
             kapel_tui::cli::main(&list, kapel_tui::cli::source(link)).map_or_else(
@@ -450,6 +467,15 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_hidden_gate_runner_takes_one_request_path() {
+        let runner = parse(&args(&["kapel", "gate-runner", "request.json"]));
+        assert_eq!(runner, Ok(Command::GateRunner("request.json".into())));
+        assert_eq!(parse(&args(&["kapel", "gate-runner"])), Err(USAGE));
+        assert_eq!(parse(&args(&["kapel", "gate-runner", "a", "b"])), Err(USAGE));
+        assert!(!USAGE.contains(RUNNER));
     }
 
     #[test]
