@@ -21,6 +21,7 @@ use kapel_wire::settingslog::settings_from_events;
 use kapel_wire::systemchecks::system_checks;
 use serde_json::{Value, json};
 
+use crate::batchanswer;
 use crate::centerdesk::CenterDesk;
 use crate::drive::Feed;
 use crate::fastdesk::FastDesk;
@@ -164,10 +165,12 @@ impl LocalFeed {
         let (number, unit) = (&tag.record.number, &tag.unit);
         if tag.record.role == Role::Reviewer {
             let (ctx, text) = (context(&self.parts), (!is_error).then_some(text.as_str()));
-            if let Some(text) = text.filter(|text| parse_verdict(text).is_some()) {
-                report_violations(core, ctx.project, &self.parts.plan, &self.rules, text);
+            for (unit, text) in batchanswer::answers(core.events_after(0), ctx.project, number, unit, text) {
+                if let Some(text) = text.as_deref().filter(|text| parse_verdict(text).is_some()) {
+                    report_violations(core, ctx.project, &self.parts.plan, &self.rules, text);
+                }
+                signals.extend(self.reviews.answer(core, &ctx, &unit, number, text.as_deref()));
             }
-            signals.extend(self.reviews.answer(core, &ctx, unit, number, text));
         } else {
             self.fast.forget(number);
             let parts = &self.parts;
@@ -276,12 +279,16 @@ impl LocalFeed {
         }
         if tag.record.role != Role::Reviewer {
             signals.push(Signal::NoHandIn { unit: unit.clone() });
-        } else if self.reviews.waits_for_review(unit) {
+        } else {
             let ctx = context(&self.parts);
-            signals.extend(match rejected {
-                Some(why) => self.reviews.refused(core, &ctx, unit, number, why),
-                None => self.reviews.answer(core, &ctx, unit, number, None),
-            });
+            for unit in batchanswer::units(core.events_after(0), ctx.project, number, unit) {
+                if self.reviews.waits_for_review(&unit) {
+                    signals.extend(match rejected {
+                        Some(why) => self.reviews.refused(core, &ctx, &unit, number, why),
+                        None => self.reviews.answer(core, &ctx, &unit, number, None),
+                    });
+                }
+            }
         }
     }
 
