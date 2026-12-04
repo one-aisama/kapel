@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use super::Sample;
 use crate::data::Refusal;
-use crate::data::card::{CardInfo, CardSource, Section, Structure, Work, WorkState};
+use crate::data::card::{CardInfo, CardSource, MergeState, Section, Structure, WaitingUnit, Work, WorkState};
 use crate::text;
 
 /// Sample state of the project card: the structure of every project.
@@ -152,6 +152,17 @@ impl CardSource for Sample {
         self.card.info.infos.get(project).cloned()
     }
 
+    fn merge_state(&self, project: &str) -> Option<MergeState> {
+        let unit = |unit: &str, blocked: Option<&str>| WaitingUnit {
+            unit: unit.to_owned(),
+            blocked: blocked.map(str::to_owned),
+        };
+        (project == "shop-bot").then(|| MergeState {
+            red_head: None,
+            waiting: vec![unit("U-14", None), unit("U-15", Some("conflict with the main branch"))],
+        })
+    }
+
     fn systems_to_choose(&self) -> Vec<(String, String)> {
         self.card.info.systems.clone()
     }
@@ -220,6 +231,17 @@ mod tests {
         assert_eq!(effort(&sample), Some("medium".to_owned()));
         assert_eq!(sample.cycle_link_effort("shop-bot", "claude-3"), Ok(()));
         assert_eq!(effort(&sample), Some("high".to_owned()));
+    }
+
+    #[test]
+    fn only_shop_bot_has_a_merge_section_with_one_blocked_unit() {
+        let sample = Sample::default();
+        let shown = sample.merge_state("shop-bot").map(|state| {
+            let blocked: Vec<_> = state.waiting.iter().map(|u| u.blocked.is_some()).collect();
+            (state.red_head, blocked)
+        });
+        assert_eq!(shown, Some((None, vec![false, true])));
+        assert_eq!(sample.merge_state("crm-sync"), None);
     }
 
     #[test]
