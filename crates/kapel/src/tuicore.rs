@@ -42,6 +42,10 @@ impl CoreAccess for TuiCore {
         self.busy
     }
 
+    fn alive(&mut self) -> bool {
+        UnixStream::connect(&self.socket).is_ok()
+    }
+
     fn start(&mut self) -> Result<(), String> {
         if UnixStream::connect(&self.socket).is_ok() {
             return Ok(());

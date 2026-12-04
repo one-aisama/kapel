@@ -122,17 +122,17 @@ pub fn main_with(list: &[String], source: Box<dyn Source>, access: Option<Box<dy
         }
         Command::Run { sample, lang } => {
             // Sample data only on request, so that none of it is shown as real.
-            let (source, access): (Box<dyn Source>, _) = match access {
-                _ if sample => (Box::new(Sample::default()), None),
+            let (source, waiting, linked): (Box<dyn Source>, _, _) = match access {
+                _ if sample => (Box::new(Sample::default()), None, None),
                 // A core that answers gives the source; otherwise the caller's source is the offline one.
                 Some(mut access) => match access.connect() {
-                    Some(live) => (live, None),
-                    None => (source, Some(access)),
+                    Some(live) => (live, None, Some(access)),
+                    None => (source, Some(access), None),
                 },
-                None => (source, None),
+                None => (source, None, None),
             };
             set_lang(start_lang(lang, source.as_ref()));
-            run(source, access).map_err(failed)
+            run(source, waiting, linked).map_err(failed)
         }
     }
 }
