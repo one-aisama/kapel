@@ -22278,7 +22278,7 @@ what = """R-145. New module checkscope: the leading lines of a check's script of
 id = "U-1986"
 item = "P-059"
 title = "wire: the gate takes only the checks of the gate step"
-deps = ["U-1982", "U-1985"]
+deps = ["U-1982", "U-2061"]
 files = ["crates/kapel-wire/src/systemchecks.rs"]
 size = 60
 check = "cargo test -p kapel-wire"
@@ -22718,7 +22718,7 @@ what = """R-143. Add the element kind Norm (serde name norm): its text is a norm
 id = "U-2027"
 item = "P-061"
 title = "env: the mark of each clause of a norm"
-deps = ["U-2025", "U-1985", "U-2026"]
+deps = ["U-2025", "U-2061", "U-2026"]
 files = ["crates/kapel-env/src/normmark.rs", "crates/kapel-env/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel-env"
@@ -23129,3 +23129,25 @@ parent = ["R-157", "R-158", "R-159", "R-145"]
 wave = 3
 
 # ---------- units added by a sub-center for item P-069: SC-102: norms of the default system, later steps (items only)
+
+# ---------- cut of U-1985 by the center: over the size limit (164 added lines, limit 150). U-1985 dropped; its draft is on unit/U-1985.
+
+[[unit]]
+id = "U-2060"
+item = "P-059"
+title = "env: the scope of a check and where it applies"
+deps = []
+files = ["crates/kapel-env/src/checkscope.rs", "crates/kapel-env/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-env"
+what = """R-145. New module checkscope in kapel-env: the types of the scope of a check: step (skeleton, gate, release; default gate), paths (each a file or a folder without a final slash; empty means all), setting (optional name of a setting that switches the check); the error of a bad scope line with its line number and problem (unknown key, unknown step, repeated key, empty value) and its text; a function that says whether a check applies to a list of touched paths (no paths: always; a folder entry matches whole path components only). Tests. No parsing yet. Draft: the dropped unit's code is on branch unit/U-1985 (`git show unit/U-1985:crates/kapel-env/src/checkscope.rs`); take only this part."""
+
+[[unit]]
+id = "U-2061"
+item = "P-059"
+title = "env: read the scope of a check from its text"
+deps = ["U-2060"]
+files = ["crates/kapel-env/src/checkscope.rs"]
+size = 95
+check = "cargo test -p kapel-env"
+what = """R-145. In kapel-env checkscope: read the scope from a check's script: the lines of the form '#kapel <key>: <value>' (shell comments, so the script runs unchanged) in the leading block of comment and blank lines give step, paths (comma separated, a final slash dropped) and setting; a line that only starts like it (another word) is a plain comment; an unknown key, an unknown step, a repeated key or an empty value is an error naming the line. Tests, with Windows line ends. Draft: the dropped unit's code is on branch unit/U-1985 (`git show unit/U-1985:crates/kapel-env/src/checkscope.rs`); take only this part."""
