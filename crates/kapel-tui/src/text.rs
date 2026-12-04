@@ -47,7 +47,8 @@ areas!(
     "keys"
 );
 
-type Texts = BTreeMap<String, String>;
+/// A file: a text or a list of words under each key.
+type Texts = toml::Table;
 
 /// Parsed files by area: Russian, then English. A broken file gives no texts; the tests reject it.
 static TABLES: LazyLock<BTreeMap<&str, [Texts; 2]>> = LazyLock::new(|| {
@@ -60,10 +61,19 @@ static TABLES: LazyLock<BTreeMap<&str, [Texts; 2]>> = LazyLock::new(|| {
 
 /// The text of the key `area.name` in the current language; an unknown key returns itself.
 pub fn t(key: &str) -> String {
-    key.split_once('.')
-        .and_then(|(area, name)| TABLES.get(area)?[CURRENT.get() as usize].get(name))
-        .map_or(key, String::as_str)
-        .to_owned()
+    value(key).and_then(toml::Value::as_str).unwrap_or(key).to_owned()
+}
+
+/// The words of the list `area.name` in the current language; an unknown key gives none.
+pub fn list(key: &str) -> Vec<String> {
+    let words = value(key).and_then(toml::Value::as_array).into_iter().flatten();
+    words.filter_map(toml::Value::as_str).map(str::to_owned).collect()
+}
+
+/// What the file of the area holds under the name in the current language.
+fn value(key: &str) -> Option<&'static toml::Value> {
+    let (area, name) = key.split_once('.')?;
+    TABLES.get(area)?[CURRENT.get() as usize].get(name)
 }
 
 /// The text of `key` with every `{name}` placeholder replaced by its value.
@@ -97,7 +107,9 @@ mod tests {
         for (area, ru, en) in AREAS {
             let keys = |file: &str| {
                 let texts: Texts = toml::from_str(file).expect(area);
-                texts.into_keys().collect::<Vec<_>>()
+                let word_list = |v: &toml::Value| v.as_array().is_some_and(|a| a.iter().all(toml::Value::is_str));
+                assert!(texts.values().all(|v| v.is_str() || word_list(v)), "{area}");
+                texts.keys().cloned().collect::<Vec<_>>()
             };
             assert_eq!(keys(ru), keys(en), "{area}");
         }
