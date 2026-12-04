@@ -1,29 +1,36 @@
 //! The full run on a snapshot of the main branch after merges, run in a thread of the feed (R-078, R-055).
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
 use kapel_core::core::Core;
+use kapel_gate::steps::Gate;
 use kapel_journal::Event;
 use kapel_merge::bisect::{BisectError, Guilty};
 use kapel_metrics::settings::Settings;
 use kapel_model::RunOutcome;
-use kapel_runs::local::{GateRun, Step};
+use kapel_runs::local::{GateRun, Limiter, Step};
 use kapel_runs::run::{RunId, RunKind};
 use kapel_wire::buildloop::Signal;
 use kapel_wire::fullrun::{
     FullRuns, fold, full_run_no_result, snapshot_green, snapshot_red, snapshot_taken, snapshot_unreproduced,
 };
-use kapel_wire::runevents::{last_full_run_ms, next_run_id, record_full_run_finished, record_full_run_started};
+use kapel_wire::runevents::{last_full_run_ms, next_run_id, record_full_run_finished, record_full_run_started_on};
 use kapel_wire::settingslog::{device_loss_retries, settings_from_events};
+use kapel_wire::unitclone::create_unit_folder;
 use serde_json::json;
 
 use crate::feed::{FeedParts, program_event};
 use crate::fullrunjob::{full_steps, reused, spawn_full_run};
-use crate::mergejob::{MergeAsk, Ran, Settled};
+use crate::limiterwait::wait_while_busy;
+use crate::localos::local_os;
+use crate::mergejob::{MergeAsk, Ran, Settled, merge_sandbox};
 use crate::redbisect::spawn_bisect;
+use crate::remoteclone::RemoteRepo;
+use crate::retryplace;
 use crate::rollbackjob::{settle_rollback, spawn_rollback};
 use crate::suite::Suites;
 use crate::wire_guard::record_full_crashes;
@@ -62,6 +69,8 @@ pub struct FullRunner {
     /// The commit whose version publish was refused with no journal fault: only a restart tries it again.
     unpublished: Option<String>,
     rolling: Option<(String, JoinHandle<Ran>)>,
+    /// The devices a further try of a full run may run on; bisections and rollbacks stay here (R-064).
+    pub(crate) fleet: BTreeMap<String, Arc<RemoteRepo>>,
 }
 
 impl FullRunner {
@@ -115,7 +124,7 @@ impl FullRunner {
                 &mut self.unpublished,
             );
         }
-        self.going = Some(start(core, parts, number, head, units, steps));
+        self.going = Some(start(core, parts, &self.fleet, number, head, units, steps));
         Vec::new()
     }
 
@@ -261,7 +270,7 @@ impl FullRunner {
             let done = full_tries(core, &parts.project.name, &head);
             if retry(core, parts, done, json!({"snapshot": number, "head": head})) {
                 let steps = full_steps(&parts.project, &parts.plan, &units, core.events_after(0));
-                self.going = Some(start(core, parts, number, head, units, steps));
+                self.going = Some(start(core, parts, &self.fleet, number, head, units, steps));
             } else {
                 self.no_result = Some(head);
             }
@@ -270,31 +279,56 @@ impl FullRunner {
     }
 }
 
-/// Enters one try of the full run of a snapshot into the run list and starts its thread.
-fn start(core: &mut Core, parts: &FeedParts, number: u64, head: String, units: Vec<String>, steps: Vec<Step>) -> Going {
+/// Enters one try of the full run of a snapshot into the run list and starts its thread; the number
+/// of the try places it on this device or on a device of `fleet` (R-064).
+fn start(
+    core: &mut Core,
+    parts: &FeedParts,
+    fleet: &BTreeMap<String, Arc<RemoteRepo>>,
+    number: u64,
+    head: String,
+    units: Vec<String>,
+    steps: Vec<Step>,
+) -> Going {
     let seen = core.events_after(0).len();
     let tries = full_tries(core, &parts.project.name, &head);
     let name = format!("full-{number}-{}-{tries}", std::process::id());
     let (repo, folder, limiter) = (parts.repo.clone(), parts.units.join(name), parts.limiter.clone());
     let project = parts.project.name.clone();
     let run = next_run_id(core.events_after(0));
-    if let Err(error) = record_full_run_started(core, &project, run, number, full_kind(core, &project)) {
+    let remote = retryplace::place(fleet, local_os(), tries);
+    let device = remote.as_ref().map_or("local", |remote| remote.device.id.as_str());
+    let kind = full_kind(core, &project);
+    if let Err(error) = record_full_run_started_on(core, &project, run, number, kind, device) {
         eprintln!("kapel: an event is not recorded: {error}");
     }
     let waited = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&waited);
     let suites = Suites::of(&parts.project, core.events_after(0));
-    let thread = spawn_full_run(
-        repo,
-        folder,
-        head.clone(),
-        Vec::new(),
-        steps,
-        limiter,
-        project,
-        flag,
-        suites,
-    );
+    let thread = match remote {
+        Some(remote) => {
+            let unit = format!("full-{number}");
+            let ask = RemoteTry {
+                repo,
+                folder,
+                head: head.clone(),
+                project,
+                unit,
+            };
+            spawn_remote_try(remote, ask, steps, limiter, flag, suites)
+        }
+        None => spawn_full_run(
+            repo,
+            folder,
+            head.clone(),
+            Vec::new(),
+            steps,
+            limiter,
+            project,
+            flag,
+            suites,
+        ),
+    };
     Going {
         number,
         run,
@@ -304,6 +338,60 @@ fn start(core: &mut Core, parts: &FeedParts, number: u64, head: String, units: V
         seen,
         waited: Some(waited),
     }
+}
+
+/// What a try of a full run on another device is made of.
+struct RemoteTry {
+    repo: PathBuf,
+    folder: PathBuf,
+    head: String,
+    project: String,
+    /// The name the gate folder on the device is made from.
+    unit: String,
+}
+
+/// Runs `steps` on the snapshot head on `remote`, in a thread. Listed suites are first split into
+/// their parts in a clone here, as for a merge gate; no clone or sandbox gives no result (R-064, R-071).
+fn spawn_remote_try(
+    remote: Arc<RemoteRepo>,
+    ask: RemoteTry,
+    steps: Vec<Step>,
+    limiter: Limiter,
+    waited: Arc<AtomicBool>,
+    suites: Suites,
+) -> JoinHandle<GateRun> {
+    std::thread::spawn(move || {
+        let unrun = |limiter_busy| GateRun {
+            gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
+            prepare_output: None,
+            crashed: Vec::new(),
+            limiter_busy,
+        };
+        if let Err(error) = create_unit_folder(&ask.repo, &ask.folder, "full-run", &ask.head) {
+            eprintln!("kapel: no full run for {:?}: {error}", ask.head);
+            return unrun(false);
+        }
+        let units = ask.folder.parent().unwrap_or(&ask.folder);
+        let run = match merge_sandbox(crate::wingate::sandbox(), &ask.project, &ask.folder) {
+            Some(sandbox) => {
+                let attempt = || {
+                    let mut busy = false;
+                    let parts = suites.expand(steps.clone(), &ask.folder, units, &limiter, &sandbox, &mut busy);
+                    if busy {
+                        return unrun(true);
+                    }
+                    let (remote, repo) = (Arc::clone(&remote), ask.repo.clone());
+                    let thread = retryplace::spawn_retry_gate(remote, repo, ask.unit.clone(), ask.head.clone(), parts);
+                    thread.join().unwrap_or_else(|_| unrun(false))
+                };
+                wait_while_busy(attempt, std::thread::sleep, &waited)
+            }
+            None => unrun(false),
+        };
+        // A failed removal must not change the result of the run.
+        drop(std::fs::remove_dir_all(&ask.folder));
+        run
+    })
 }
 
 /// The value of the setting `name` for the project, or its default.
@@ -667,6 +755,34 @@ mod tests {
         let retried = json!({"snapshot": 1, "head": head, "try": 1});
         assert_eq!(of_kind(&core, "full_run_retried"), [retried]);
         assert_eq!(of_kind(&core, "snapshot_taken").len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_full_run_with_no_result_here_is_green_on_a_device() -> Outcome {
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+        let heavy = PROJECT.replace("timeout = 60 }", "timeout = 60, heavy = true }");
+        // Every heavy run on this device ends like a timeout, which is no result.
+        let (temp, parts, mut core) = merged("fullrun-device", &heavy, "exit 124")?;
+        let fixture = Fixture::new("fullrun-device", LOCAL_SH);
+        let fleet = BTreeMap::from([("dev-a".to_owned(), Arc::new(fixture.remote()))]);
+        let mut runner = FullRunner {
+            fleet,
+            ..FullRunner::default()
+        };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut signals = Vec::new();
+        while signals.is_empty() && Instant::now() < deadline {
+            signals = runner.advance(&mut core, &parts);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(matches!(&signals[..], [Signal::FullRun { unit, green: true }] if unit == "U-1"));
+        let head = temp.git(&["rev-parse", "main"])?;
+        assert_eq!(fold(&core, "demo").last_green_head, Some(head));
+        let events = core.events_after(0).iter().map(|r| r.event());
+        let runs = events.filter(|e| e.kind == "run_started" || e.kind == "run_finished");
+        let devices: Vec<_> = runs.filter_map(|e| e.device.as_deref()).collect();
+        assert_eq!(devices, ["local", "local", "dev-a", "dev-a"]);
         Ok(())
     }
 

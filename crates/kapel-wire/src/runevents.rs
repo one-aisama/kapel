@@ -93,16 +93,29 @@ pub fn record_run_finished(
     record(core, event)
 }
 
-/// The device of the full run: it runs where Kapel runs.
+/// The device of a full run that runs where Kapel runs.
 const FULL_RUN_DEVICE: &str = "local";
 
-/// Records that the full run of snapshot `snapshot` was queued and started; it belongs to no unit (R-078).
+/// [`record_full_run_started_on`] for a full run where Kapel runs.
 pub fn record_full_run_started(
     core: &mut Core,
     project: &str,
     run: RunId,
     snapshot: u64,
     run_kind: RunKind,
+) -> Result<(), CoreError> {
+    record_full_run_started_on(core, project, run, snapshot, run_kind, FULL_RUN_DEVICE)
+}
+
+/// Records that the full run of snapshot `snapshot` was queued and started on `device`; it belongs to
+/// no unit (R-078).
+pub fn record_full_run_started_on(
+    core: &mut Core,
+    project: &str,
+    run: RunId,
+    snapshot: u64,
+    run_kind: RunKind,
+    device: &str,
 ) -> Result<(), CoreError> {
     let run = Some(run.0.to_string());
     let queued = Event {
@@ -113,22 +126,26 @@ pub fn record_full_run_started(
     record(core, queued)?;
     let started = Event {
         run,
-        device: Some(FULL_RUN_DEVICE.to_owned()),
+        device: Some(device.to_owned()),
         ..event(kind::RUN_STARTED, project, None)
     };
     record(core, started)
 }
 
-/// Records that a full run finished with `outcome`.
+/// Records that a full run finished with `outcome`, on the device its start names.
 pub fn record_full_run_finished(
     core: &mut Core,
     project: &str,
     run: RunId,
     outcome: RunOutcome,
 ) -> Result<(), CoreError> {
+    let run = Some(run.0.to_string());
+    let mut events = core.events_after(0).iter().rev().map(Recorded::event);
+    let started = events.find(|e| e.kind == kind::RUN_STARTED && e.project == project && e.run == run);
+    let device = started.and_then(|e| e.device.clone());
     let finished = Event {
-        run: Some(run.0.to_string()),
-        device: Some(FULL_RUN_DEVICE.to_owned()),
+        run,
+        device: device.or_else(|| Some(FULL_RUN_DEVICE.to_owned())),
         outcome: Some(outcome),
         ..event(kind::RUN_FINISHED, project, None)
     };
