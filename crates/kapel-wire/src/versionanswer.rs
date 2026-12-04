@@ -3,7 +3,7 @@
 use crate::base::draft_in;
 use crate::owneritems::{OwnerItem, OwnerItemError, record_owner_item};
 use crate::release::{ReleaseAnswer, ReleaseError, release_version};
-use crate::versions::{ROLLBACK_ASKED, VersionsError, channels_from_journal, pending_rollbacks};
+use crate::versions::{ROLLBACK_ASKED, VersionsError, channels_from_journal, commit_of, pending_rollbacks};
 use kapel_core::core::{Core, CoreError};
 use kapel_merge::ownerno::NoOnStable;
 use kapel_merge::version::Version;
@@ -53,9 +53,9 @@ impl From<CoreError> for AnswerVersionError {
 
 /// Applies the owner's recorded word on `version`: a yes releases it; a no keeps it in fast and adds the
 /// correction item to `plan` in its wave, with the version as parent (R-081). A no on a stable version follows `on_no` (R-082):
-/// without a setting only the event `version_no_setting_missing` is recorded; the rollback asks for the
-/// previous stable version when `version` is the latest stable one, and a no while it is pending records
-/// nothing. All records of one answer are one batch.
+/// without a setting only the event `version_no_setting_missing` is recorded; when `version` is the latest
+/// stable one, the rollback asks for the latest earlier stable version with another commit (with none, the
+/// correction item is added), and a no while it is pending records nothing. All records of one answer are one batch.
 /// Without the word nothing changes and nothing is recorded.
 pub fn answer_version(
     core: &mut Core,
@@ -67,7 +67,12 @@ pub fn answer_version(
     let mut channels = channels_from_journal(core.events_after(0), project).map_err(AnswerVersionError::Versions)?;
     let was_stable = channels.stable.contains(&version);
     let previous = match channels.stable.as_slice() {
-        [.., previous, last] if *last == version => Some(*previous),
+        [earlier @ .., last] if *last == version => {
+            // A restored version holds the code of an earlier one: returning there would change nothing.
+            let commit = |v| commit_of(core.events_after(0), project, v);
+            let judged = commit(version);
+            earlier.iter().rev().copied().find(|v| commit(*v) != judged)
+        }
         _ => None,
     };
     let asked = pending_rollbacks(core.events_after(0), project).find(|(_, bad)| *bad == version);
@@ -120,7 +125,7 @@ mod tests {
     use super::*;
     use crate::centerplan::with_cuts;
     use crate::testdir::TestDir;
-    use crate::versions::publish_version;
+    use crate::versions::{publish_version, restore_version};
     use crate::word::record_word;
     use kapel_metrics::kind::PLAN_CHANGE;
     use kapel_plan::{Item, parse_plan};
@@ -261,6 +266,54 @@ mod tests {
         let channels = channels_from_journal(core.events_after(0), "p")?;
         assert_eq!(channels.stable, [v(0), v(1)]);
         assert!(plan_events(&core).is_empty());
+        Ok(())
+    }
+
+    /// Releases "aaa" and the `later` commits, restores the one before the last in place of the last, and
+    /// applies the owner's no on the restored version with the setting rollback.
+    fn no_on_restored(name: &str, later: &[&str]) -> Result<Answered, Box<dyn std::error::Error>> {
+        let (_dir, mut core, first) = setup(name)?;
+        let mut stable = vec![first];
+        for commit in later {
+            stable.push(publish_version(&mut core, "p", commit)?);
+        }
+        for v in &stable {
+            say(&mut core, *v, Verdict::Yes, None)?;
+            answer_version(&mut core, &plan()?, "p", *v, None).map_err(|e| format!("{e:?}"))?;
+        }
+        let [.., of, bad] = stable[..] else {
+            return Err("two versions are needed".into());
+        };
+        restore_version(&mut core, "p", bad, of)?;
+        let restored = Version {
+            patch: bad.patch + 1,
+            ..bad
+        };
+        say(&mut core, restored, Verdict::No, Some("bad"))?;
+        let answer = answer_version(&mut core, &plan()?, "p", restored, Some(NoOnStable::Rollback));
+        Ok(answer.map_err(|e| format!("{e:?}"))?)
+    }
+
+    #[test]
+    fn no_on_a_restored_version_never_returns_to_the_same_code() -> R {
+        let answer = no_on_restored("samecode", &["bbb"])?;
+        assert!(matches!(answer, Answered::Corrected { ref item, .. } if item == "fix-0.1.2"));
+        Ok(())
+    }
+
+    #[test]
+    fn no_on_a_restored_version_returns_to_the_latest_other_code() -> R {
+        let answer = no_on_restored("othercode", &["bbb", "ddd"])?;
+        let v = |patch| Version {
+            major: 0,
+            minor: 1,
+            patch,
+        };
+        let want = Answered::RollbackAsked {
+            bad: v(3),
+            restored: v(0),
+        };
+        assert_eq!(answer, want);
         Ok(())
     }
 

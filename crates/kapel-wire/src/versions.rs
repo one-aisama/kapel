@@ -66,6 +66,13 @@ fn recorded<'a>(events: &'a [Recorded], project: &'a str) -> impl Iterator<Item 
     all.filter(move |e| (e.kind == PUBLISHED || e.kind == RESTORED) && e.project == project)
 }
 
+/// The commit whose code `version` holds, from its published or restored record.
+pub(crate) fn commit_of<'a>(events: &'a [Recorded], project: &'a str, version: Version) -> Option<&'a str> {
+    let records = recorded(events, project).filter_map(|e| read_record(e.data.as_ref()));
+    let mut of_version = records.filter(|(r, _)| r.version == version);
+    of_version.next().map(|(_, commit)| commit)
+}
+
 /// The channels of a project rebuilt from the journal: published and restored versions, then the
 /// recorded answers; stable holds released and restored versions in journal order, without the bad ones a
 /// restore took out and no later release put back.
@@ -177,11 +184,8 @@ pub fn restore_version(core: &mut Core, project: &str, bad: Version, of: Version
     };
     let patch = newest.patch.checked_add(1).ok_or(VersionsError::VersionsExhausted)?;
     let release_as = Version { patch, ..newest };
-    let holds = |e: &&Event| read_record(e.data.as_ref()).is_some_and(|(r, _)| r.version == of);
-    let commit = recorded(events, project)
-        .find(holds)
-        .and_then(|e| read_record(e.data.as_ref()));
-    let commit = commit.ok_or(VersionsError::NotStable { of })?.1.to_string();
+    let commit = commit_of(events, project, of).ok_or(VersionsError::NotStable { of })?;
+    let commit = commit.to_string();
     let highest = channels.versions.iter().map(|r| r.snapshot).max();
     let snapshot = highest
         .unwrap_or(0)
