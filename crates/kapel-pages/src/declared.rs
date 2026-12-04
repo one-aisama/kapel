@@ -7,6 +7,7 @@ use kapel_core::pages::Refusal;
 use kapel_env::change::Actor;
 use kapel_env::class::Class;
 use kapel_env::declared::{Domain, Value};
+use kapel_env::declaredchange;
 use kapel_journal::Recorded;
 use kapel_link::{DeclaredChange, DeclaredGroup, DeclaredRow, Done, NormsPage, SettingClass, SettingLevel};
 use kapel_wire::declaredhistory::{Level, declared_history};
@@ -91,8 +92,20 @@ pub fn page(events: &[Recorded], project: &str) -> Result<NormsPage, Refusal> {
     })
 }
 
-/// Records the owner's override of a declared setting of a registered project. A change of a security setting
-/// also records the owner's word and cites it. A refusal records nothing.
+/// Why `value` is refused as outside the domain of the setting `name`.
+fn outside(name: &str, value: &str, domain: &Domain) -> String {
+    match domain {
+        Domain::Values(list) => format!(
+            "{value} is not a choice of {name}; the choices are: {}",
+            list.join(", ")
+        ),
+        // Any text splits into words, so only a number is left to refuse.
+        Domain::Number | Domain::Words => format!("{name} takes a finite number, and {value} is not one"),
+    }
+}
+
+/// Records the owner's override of a declared setting of a registered project, with the owner's word that
+/// the override cites. A refusal records nothing.
 pub fn set(core: &mut Core, project: &str, name: &str, value: &str, why: &str, at_ms: u64) -> Result<Done, Refusal> {
     let refused = |text: String| Refusal::Refused(text);
     if !registered(core.events_after(0), project) {
@@ -119,24 +132,29 @@ pub fn set(core: &mut Core, project: &str, name: &str, value: &str, why: &str, a
         target: name.into(),
     };
     let origin = Origin::OwnerPanel { panel: "tui".into() };
-    let (kind, verdict) = (WordKind::SecurityBan, Some(Verdict::Yes));
+    // A word on a quality setting is of a kind that authorizes nothing protected.
+    let kind = match found.class {
+        Class::Security => WordKind::SecurityBan,
+        Class::Quality => WordKind::CenterAnswer,
+    };
+    let verdict = Some(Verdict::Yes);
     let word = WordRecorder::new()
         .record(origin, kind, why.into(), subject, at_ms, verdict, None, None)
         .map_err(|e| refused(format!("{e:?}")))?;
     core.batch(|core| {
-        let mut reference = "owner panel".to_string();
-        if found.class == Class::Security {
-            record_word(core, &word)?;
-            let seq = core.events_after(0).last().map(|r| r.event().seq);
-            reference = format!("J-{}", seq.unwrap_or_default());
-        }
+        record_word(core, &word)?;
+        let seq = core.events_after(0).last().map(|r| r.event().seq);
+        let reference = format!("J-{}", seq.unwrap_or_default());
         // A blank reference is refused, never recorded as the center's change.
-        let missing = DeclaredLogError::Refused(kapel_env::declaredchange::Refusal::OwnerWordRequired);
+        let missing = DeclaredLogError::Refused(declaredchange::Refusal::OwnerWordRequired);
         let actor = Actor::owner_word(&reference).ok_or(missing)?;
         override_setting(core, project, &settings, name, typed, &actor, why)
     })
     .map_err(|error| match error {
         DeclaredLogError::Core(e) => Refusal::Unavailable(e.to_string()),
+        DeclaredLogError::Refused(declaredchange::Refusal::OutsideDomain) => {
+            refused(outside(name, value, &found.declaration.domain))
+        }
         other => refused(other.to_string()),
     })?;
     Ok(Done {
@@ -160,6 +178,7 @@ mod tests {
     use kapel_wire::declaredvalue::effective_settings;
     use kapel_wire::systemword::{Asked, change_system_guard, create_system};
     use kapel_wire::word::words_from_events;
+    use kapel_word::WordKind;
     use serde_json::{Value as Json, json};
 
     type R = Result<(), Box<dyn std::error::Error>>;
@@ -290,7 +309,10 @@ mod tests {
         };
         let before = core.events_after(0).len();
         for (action, text) in [
-            (set("p", "auth", "strict", "x"), "OutsideDomain"),
+            (
+                set("p", "auth", "strict", "x"),
+                "strict is not a choice of auth; the choices are: off, on",
+            ),
             (set("p", "auth", "on", "x"), "SameValue"),
             (set("p", "auth", "off", " "), "why must not be empty"),
             (set("p", "nope", "off", "x"), "no declared setting nope"),
@@ -320,6 +342,22 @@ mod tests {
             (auth.value.as_str(), changes.collect::<Vec<_>>()),
             ("off", expected.to_vec())
         );
+        let quality = backend.act(&mut core, &set("p", "log", "off", "noisy"));
+        quality.map_err(|e| format!("{e:?}"))?;
+        let events: Vec<_> = core.events_after(0).iter().map(|r| r.event()).collect();
+        let changed = events.last().and_then(|e| e.data.as_ref()).ok_or("no change")?;
+        assert_eq!((&changed["name"], &changed["who"]), (&json!("log"), &json!("owner")));
+        let cited = events.iter().find(|e| changed["owner_word"] == format!("J-{}", e.seq));
+        let cited = cited.ok_or("the cited entry is not in the journal")?;
+        assert_eq!((cited.kind.as_str(), cited.who.role), ("owner_word", Role::Owner));
+        let words = words_from_events(core.events_after(0));
+        let said: Vec<_> = words.iter().map(|w| (w.kind, &*w.subject.target, &*w.text)).collect();
+        let expected = [
+            (WordKind::SecurityBan, "auth", "trusted"),
+            (WordKind::CenterAnswer, "log", "noisy"),
+        ];
+        assert_eq!(said, expected);
+        assert_eq!(cited.data, serde_json::to_value(&words[1]).ok());
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
