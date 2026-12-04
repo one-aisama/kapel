@@ -135,6 +135,11 @@ impl DeviceSource for Live {
         // The link does not carry the number of jobs moved off the device.
         self.act(&Action::WithdrawDevice { device }).map(|()| None)
     }
+
+    fn reconnect_device(&mut self, name: &str) -> Result<(), Refusal> {
+        let device = name.to_owned();
+        self.act(&Action::ReconnectDevice { device })
+    }
 }
 
 #[cfg(test)]
@@ -253,6 +258,22 @@ mod tests {
         assert_eq!(source.withdraw_device("a"), Ok(None));
         let device = "a".to_owned();
         assert_eq!(*sent.borrow(), [Action::WithdrawDevice { device }]);
+    }
+
+    #[test]
+    fn a_reconnection_is_sent() {
+        let (mut source, sent) = live(Ok(Page::Devices(Vec::new())), Ok(Done { seq: None }));
+        assert_eq!(source.reconnect_device("a"), Ok(()));
+        let device = "a".to_owned();
+        assert_eq!(*sent.borrow(), [Action::ReconnectDevice { device }]);
+    }
+
+    #[test]
+    fn a_refused_reconnection_gives_a_refusal() {
+        let reason = "no".to_owned();
+        let refused = Err(LinkError::Refused { reason });
+        let (mut source, _) = live(Ok(Page::Devices(Vec::new())), refused);
+        assert_eq!(source.reconnect_device("a"), Err(Refusal::Invalid));
     }
 
     #[test]
