@@ -5,7 +5,7 @@ use crate::status::{MoveRecordError, record_move_in};
 use kapel_core::core::{Core, CoreError};
 use kapel_gate::mark::{Fingerprint, GateMark};
 use kapel_gate::review::Verdict;
-use kapel_journal::Recorded;
+use kapel_journal::{Event, Recorded};
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::MoveProof;
 use serde_json::json;
@@ -48,9 +48,27 @@ pub fn record_gate_result(
     Ok(())
 }
 
+/// The `session_created` event of the reviewer started last for the unit. A batch reviewer session has
+/// no unit: the unit's `batch_review_started` event names it by number.
+fn latest_reviewer<'a>(events: &'a [Recorded], project: &str, unit: &str) -> Option<&'a Event> {
+    let mut earlier = events
+        .iter()
+        .rev()
+        .map(Recorded::event)
+        .filter(|e| e.project == project);
+    let created = |e: &Event| e.kind == "session_created" && e.who.role == Role::Reviewer;
+    let start =
+        earlier.find(|e| e.unit.as_deref() == Some(unit) && (created(e) || e.kind == "batch_review_started"))?;
+    if created(start) {
+        return Some(start);
+    }
+    let number = start.data.as_ref()?["session"].as_str()?;
+    earlier.find(|e| created(e) && e.who.session.as_deref() == Some(number))
+}
+
 /// Records the verdict of a fresh reviewer; `current` is false once the tip has changed.
-/// Session, harness, model, device and package version are those of the latest reviewer session
-/// created for the unit; with none they stay empty (R-100).
+/// Session, harness, model, device and package version are those of the reviewer session started last
+/// for the unit, alone or in a batch; with none they stay empty (R-100).
 pub fn record_review(
     core: &mut Core,
     project: &str,
@@ -65,11 +83,7 @@ pub fn record_review(
         "text": verdict.text(),
     });
     let mut event = draft_in(project, "review_verdict", Role::Reviewer, Some(unit), data);
-    let reviewer = core.events_after(0).iter().rev().map(Recorded::event).find(|e| {
-        let of_unit = e.project == project && e.unit.as_deref() == Some(unit);
-        of_unit && e.kind == "session_created" && e.who.role == Role::Reviewer
-    });
-    if let Some(created) = reviewer {
+    if let Some(created) = latest_reviewer(core.events_after(0), project, unit) {
         event.who = created.who.clone();
         event.device = created.device.clone();
         event.package_version = created.package_version.clone();
@@ -107,7 +121,7 @@ pub fn settle_at_gate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::record_created_for;
+    use crate::session::{record_created, record_created_for};
     use crate::status::{record_move_in, status_event_in};
     use crate::systemgate::record_system_mark;
     use crate::testdir::TestDir;
@@ -115,7 +129,7 @@ mod tests {
     use kapel_gate::review::ReviewerFacts;
     use kapel_gate::steps::{Gate, StepResult};
     use kapel_gate::systemstore::OsResultStore;
-    use kapel_journal::{Event, State};
+    use kapel_journal::State;
     use kapel_model::EnvValue;
     use kapel_sessions::{Effort, Permissions, RoleVariant, SessionRecord, SystemRef};
     use serde_json::Value;
@@ -267,6 +281,32 @@ mod tests {
         assert_eq!(event.who.model, Some(EnvValue::Value("model-2".into())));
         assert_eq!(event.device.as_deref(), Some("dev-2"));
         assert_eq!(event.package_version.as_deref(), Some("1.2"));
+        Ok(())
+    }
+
+    #[test]
+    fn verdict_of_a_batch_unit_names_the_batch_reviewer_session() -> Result<(), CoreError> {
+        let (_dir, mut core) = core("batch-reviewer")?;
+        record_created_for(&mut core, &session("1", Role::Reviewer), "demo", "U-1")?;
+        record_created(&mut core, &session("2", Role::Reviewer), "demo")?;
+        record_created(&mut core, &session("3", Role::Reviewer), "demo")?;
+        for (project, unit, number) in [("demo", "U-1", "2"), ("demo", "U-2", "3"), ("other", "U-1", "3")] {
+            let data = json!({"session": number});
+            core.record(draft_in(
+                project,
+                "batch_review_started",
+                Role::Program,
+                Some(unit),
+                data,
+            ))?;
+        }
+        let event = last_verdict(&mut core)?;
+        assert_eq!(event.who.session.as_deref(), Some("2"));
+        assert_eq!(event.who.model, Some(EnvValue::Value("model-2".into())));
+        assert_eq!(event.device.as_deref(), Some("dev-2"));
+        assert_eq!(event.package_version.as_deref(), Some("1.2"));
+        record_created_for(&mut core, &session("4", Role::Reviewer), "demo", "U-1")?;
+        assert_eq!(last_verdict(&mut core)?.who.session.as_deref(), Some("4"));
         Ok(())
     }
 
