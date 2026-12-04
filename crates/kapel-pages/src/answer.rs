@@ -1,6 +1,7 @@
 //! The owner's answer to a session permission notification (R-124, R-139).
 
 use crate::live::Live;
+use crate::viewaction::asked_view;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_journal::Recorded;
@@ -171,12 +172,12 @@ fn answer_inbox(core: &mut Core, live: &mut dyn Live, id: &str, reply: &Reply, n
             ..rebuilt.map_err(|e| refused(format!("{e:?}")))?
         };
     }
-    // The owner's word on a template step, like a plan item change, is a yes or a no, not an option.
-    let step = id.starts_with("step/");
-    if step {
+    // The owner's word on a template step or a retold view, like a plan item change, is a yes or a no, not an option.
+    let confirms = id.starts_with("step/") || asked_view(events, &item).is_some();
+    if confirms {
         item.options.clear();
     }
-    if step || kind == InboxKind::PlanItemChange {
+    if confirms || kind == InboxKind::PlanItemChange {
         reply = verdict_reply(reply)?;
     }
     let seen = item.options.is_empty() && crate::notices::acknowledged(kind.machine_name());
@@ -453,6 +454,31 @@ mod tests {
             assert_eq!(word.verdict, Some(if yes { Verdict::Yes } else { Verdict::No }));
             assert_eq!(confirmed("p", &told, &words), yes);
             assert!(crate::notices::notifications(core.events_after(0), 0).is_empty());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_retold_view_is_answered_as_the_owners_yes_or_no() -> R {
+        use kapel_wire::viewchange::{record_request, record_retelling, view_record};
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-view-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut host = Host::default();
+        for (index, text, verdict, reason) in [(1, "No", Verdict::No, Some("No")), (0, "Yes", Verdict::Yes, None)] {
+            let id = record_request(&mut core, "p", "a new view").map_err(|e| format!("{e:?}"))?;
+            record_retelling(&mut core, "p", &id, "retold", &[46]).map_err(|e| format!("{e:?}"))?;
+            let choice = Reply::Choice {
+                index,
+                text: text.into(),
+            };
+            let asked = format!("inbox/{id}-confirm");
+            answer(&mut core, &mut host, &asked, &choice, 5).map_err(|e| format!("{e:?}"))?;
+            let words = kapel_wire::word::words_from_events(core.events_after(0));
+            let word = words.last().ok_or("no owner word")?;
+            let record = view_record(core.events_after(0), "p", &id).ok_or("no record")?;
+            assert_eq!((word.kind, &word.subject.target), (WordKind::View, &record.target()));
+            assert_eq!((word.verdict, word.reason.as_deref()), (Some(verdict), reason));
         }
         Ok(())
     }

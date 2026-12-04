@@ -3,9 +3,11 @@
 use crate::backend::registered;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
+use kapel_journal::Recorded;
 use kapel_link::Done;
 use kapel_wire::centerapply::ApplyError;
-use kapel_wire::viewchange::record_request;
+use kapel_wire::viewchange::{record_request, view_record};
+use kapel_word::{InboxItem, InboxKind};
 
 fn refusal(error: ApplyError) -> Refusal {
     match error {
@@ -22,6 +24,16 @@ pub fn change(core: &mut Core, project: &str, text: &str) -> Result<Done, Refusa
     record_request(core, project, text).map_err(refusal)?;
     let seq = core.events_after(0).last().map(|r| r.event().seq);
     Ok(Done { seq })
+}
+
+/// The view id whose recorded retelling this inbox item asks the owner to confirm, if it is such an item.
+pub fn asked_view<'a>(events: &[Recorded], item: &'a InboxItem) -> Option<&'a str> {
+    let id = item.id.strip_suffix("-confirm")?;
+    if item.kind != InboxKind::ViewQuestion {
+        return None;
+    }
+    let record = view_record(events, &item.project, id)?;
+    (record.target() == item.subject).then_some(id)
 }
 
 #[cfg(test)]
