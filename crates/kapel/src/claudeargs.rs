@@ -37,16 +37,19 @@ pub(crate) fn claude_flags(record: &SessionRecord, extra: Vec<String>) -> Vec<St
         "--permission-prompt-tool",
         "stdio",
         "--permission-mode",
-        "default",
+        record.permissions.flag(),
         "--setting-sources=",
     ]
     .map(String::from)
     .into();
+    // The write guard cannot judge PowerShell commands as strictly as Bash lines, so no role gets the tool (R-006).
+    let mut banned = vec!["PowerShell"];
     if record.role == Role::Reviewer {
         // The ban lives in the tool set of the session, not in the text of its task (R-057).
-        let banned = [&WRITE_TOOLS[..], &["MultiEdit"]].concat().join(",");
-        flags.extend(["--disallowedTools".to_string(), banned]);
+        banned.extend(WRITE_TOOLS);
+        banned.push("MultiEdit");
     }
+    flags.extend(["--disallowedTools".to_string(), banned.join(",")]);
     flags.extend(extra);
     flags
 }
@@ -54,6 +57,7 @@ pub(crate) fn claude_flags(record: &SessionRecord, extra: Vec<String>) -> Vec<St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::remotelaunch::launcher_text;
     use kapel_sessions::{NewSession, Permissions, SystemRef};
 
     fn record(role: Role) -> Result<SessionRecord, kapel_sessions::SessionError> {
@@ -98,6 +102,8 @@ mod tests {
             "--permission-mode",
             "default",
             "--setting-sources=",
+            "--disallowedTools",
+            "PowerShell",
             "--settings",
             "{}",
         ];
@@ -106,13 +112,19 @@ mod tests {
     }
 
     #[test]
-    fn only_the_reviewer_flags_ban_the_write_tools() -> Result<(), kapel_sessions::SessionError> {
-        let flags = claude_flags(&record(Role::Reviewer)?, vec!["--settings".into()]);
-        let ban = ["--disallowedTools", "Edit,Write,NotebookEdit,MultiEdit", "--settings"];
-        assert!(flags.ends_with(&ban.map(String::from)), "{flags:?}");
-        for role in [Role::Executor, Role::Center] {
-            let flags = claude_flags(&record(role)?, Vec::new());
-            assert!(!flags.iter().any(|flag| flag == "--disallowedTools"), "{flags:?}");
+    fn every_role_bans_powershell_and_only_the_reviewer_the_write_tools() -> Result<(), kapel_sessions::SessionError> {
+        for (role, banned) in [
+            (Role::Executor, "PowerShell"),
+            (Role::Center, "PowerShell"),
+            (Role::Reviewer, "PowerShell,Edit,Write,NotebookEdit,MultiEdit"),
+        ] {
+            let flags = claude_flags(&record(role)?, vec!["--settings".into()]);
+            let ban = ["--disallowedTools", banned, "--settings"];
+            assert!(flags.ends_with(&ban.map(String::from)), "{flags:?}");
+            assert_eq!(flags.iter().filter(|flag| *flag == "--disallowedTools").count(), 1);
+            let text = launcher_text("C:\\work", "claude", &flags);
+            let quoted = format!("\"--disallowedTools\" \"{banned}\"");
+            assert!(text.as_ref().is_ok_and(|text| text.contains(&quoted)), "{text:?}");
         }
         Ok(())
     }

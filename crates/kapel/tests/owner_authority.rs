@@ -34,6 +34,7 @@ const CLAUDE: &str = r#"#!/bin/sh
 [ "$1" = --version ] && { echo 1.0.0; exit 0; }
 while read -r line; do
     case "$line" in *'"type":"user"'*) ;; *) continue ;; esac
+    case "$PWD" in */U-1) ;; *) continue ;; esac
     echo '{"type":"system","subtype":"init","session_id":"s","model":"m1","claude_code_version":"1.0.0","capabilities":[]}'
     "$KAPEL" stop --socket "$SOCKET" > "$OUT.part" 2>&1
     echo "exit $? mark $KAPEL_CORE" >> "$OUT.part"

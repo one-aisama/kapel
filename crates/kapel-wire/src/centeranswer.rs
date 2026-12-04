@@ -6,7 +6,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// Tells the center how to write the final text that [`parse_decision`] reads.
-pub const ANSWER_FORMAT: &str = r#"Your final text is your decision: the first line is `DECISION: <variant>` (only GAP lines may come before it), then one JSON object and nothing after it.
+pub const ANSWER_FORMAT: &str = r#"Your final text is your decision: the first line is `DECISION: <variant>` (only GAP and RESEARCH lines may come before it), then one JSON object and nothing after it.
 
 Do the unit again; the note is not blank:
 DECISION: rework
@@ -25,6 +25,10 @@ Withdraw the unit; the reason is not blank:
 DECISION: withdraw
 {"reason":"another unit already does this"}
 
+The item of this unit duplicates another item of the plan; of is the id of the item to keep; both are not blank:
+DECISION: duplicate
+{"of":"P-2","reason":"both ask for the same parser"}
+
 Ask the owner: 2 or 3 options; recommended is the index of one, from 0. With "withdraw_item":true (the question is whether to withdraw the item) both may be left out:
 DECISION: ask
 {"question":"which store?","options":["a file","the journal"],"recommended":1,"withdraw_item":false}
@@ -36,6 +40,9 @@ DECISION: answer
 
 You do not make process rules. A gap in the rules found during this work is written before the DECISION line, one line each, with a title and the rule it is a gap in; it becomes a plan item, and while the item is open the existing rule holds. A gap that changes how the product is built is also asked of the owner with DECISION: ask:
 GAP: {"title":"no rule for a check that fails at random","rule":"R-014"}
+
+A research sub-session is asked for before the DECISION line, one line each, with a question that is not blank and relies_on, the id of the plan item or requirement it relies on:
+RESEARCH: {"question":"which parsers read this format?","relies_on":"R-016"}
 "#;
 
 /// What an ask of the center is about (R-017).
@@ -77,6 +84,11 @@ pub enum Decision {
         parts: Vec<Part>,
     },
     Withdraw {
+        reason: String,
+    },
+    /// The item of the unit duplicates item `of` (R-032).
+    Duplicate {
+        of: String,
         reason: String,
     },
     /// The units of a plan item that has none (R-014).
@@ -125,6 +137,13 @@ struct Withdraw {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Duplicate {
+    of: String,
+    reason: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Answer {
     text: String,
 }
@@ -160,6 +179,13 @@ pub fn parse_decision(text: &str) -> Result<Decision, String> {
                 reason: filled("reason", reason)?,
             })
         }
+        "DECISION: duplicate" => {
+            let Duplicate { of, reason } = object(rest)?;
+            Ok(Decision::Duplicate {
+                of: filled("of", of)?,
+                reason: filled("reason", reason)?,
+            })
+        }
         "DECISION: compose" => {
             let Compose { units } = object(rest)?;
             if units.is_empty() {
@@ -176,7 +202,7 @@ pub fn parse_decision(text: &str) -> Result<Decision, String> {
             })
         }
         other => Err(format!(
-            "the first line must be `DECISION: rework`, `DECISION: cut`, `DECISION: withdraw`, `DECISION: compose`, `DECISION: ask` or `DECISION: answer`, got `{other}`"
+            "the first line must be `DECISION: rework`, `DECISION: cut`, `DECISION: withdraw`, `DECISION: duplicate`, `DECISION: compose`, `DECISION: ask` or `DECISION: answer`, got `{other}`"
         )),
     }
 }
@@ -370,8 +396,18 @@ mod tests {
             assert!(got.is_ok(), "{pair:?}: {got:?}");
             read.push(pair[0]);
         }
-        let want = ["rework", "cut", "compose", "withdraw", "ask", "answer"].map(|v| format!("DECISION: {v}"));
+        let want =
+            ["rework", "cut", "compose", "withdraw", "duplicate", "ask", "answer"].map(|v| format!("DECISION: {v}"));
         assert_eq!(read, want);
+    }
+
+    #[test]
+    fn a_duplicate_is_read_and_a_blank_one_refused() {
+        let (of, reason) = ("P-2".to_string(), "same".to_string());
+        let text = "DECISION: duplicate\n{\"of\":\"P-2\",\"reason\":\"same\"}";
+        assert_eq!(parse_decision(text), Ok(Decision::Duplicate { of, reason }));
+        refused(&[&text.replace("P-2", " ")], "of is blank");
+        refused(&[&text.replace("same", "")], "reason is blank");
     }
 
     #[test]

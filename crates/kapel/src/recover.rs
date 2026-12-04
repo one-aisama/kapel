@@ -8,14 +8,15 @@ use kapel_plan::PlanFile;
 use kapel_runs::run::RunId;
 use kapel_sessions::Registry;
 use kapel_wire::active::{ActiveKind, active_now, record_active_ended};
-use kapel_wire::runevents::record_run_finished;
+use kapel_wire::runevents::{record_full_run_finished, record_run_finished};
 use serde_json::json;
 
 const DROPPED: &str = "session_dropped";
 const ORPHANED: &str = "unit_orphaned";
 
 /// Called once at start, all-or-nothing: no session of the previous process is alive. A running unit with nobody on
-/// it is orphaned, to be given out again (R-015); one whose last run is finished waits for the center.
+/// it is orphaned, to be given out again (R-015); one whose last run is finished waits for the center. A full run
+/// left open is closed with no result (R-078).
 pub fn recover(core: &mut Core, project: &str, plan: &PlanFile) -> Result<(), CoreError> {
     core.batch(|core| {
         let registry = Registry::from_events(core.events_after(0));
@@ -33,8 +34,23 @@ pub fn recover(core: &mut Core, project: &str, plan: &PlanFile) -> Result<(), Co
                 core.record(event)?;
             }
         }
+        close_full_runs(core, project)?;
         orphan_units(core, project, plan)
     })
+}
+
+/// Closes with no result the runs of the project queued without a unit, the full runs, that have no finish.
+fn close_full_runs(core: &mut Core, project: &str) -> Result<(), CoreError> {
+    let before = core.events_after(0).to_vec();
+    let open: Vec<RunId> = (before.iter().map(Recorded::event))
+        .filter(|e| e.kind == kind::RUN_QUEUED && e.project == project && e.unit.is_none())
+        .filter(|e| run_event(&before, project, kind::RUN_FINISHED, &e.run).is_none())
+        .filter_map(|e| e.run.as_deref()?.parse().ok().map(RunId))
+        .collect();
+    for run in open {
+        record_full_run_finished(core, project, run, RunOutcome::NoResult)?;
+    }
+    Ok(())
 }
 
 /// Closes the open runs and active lines of the running units with nobody on them and records them as orphaned.
@@ -119,9 +135,10 @@ pub(crate) fn program_event(project: &str, kind: &str, unit: Option<&str>) -> Ev
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_runs::run::RunKind;
     use kapel_sessions::{Effort, NewSession, Permissions, SessionRecord, SystemRef, created_event};
     use kapel_wire::active::record_active_started;
-    use kapel_wire::runevents::{record_run_queued, record_run_started};
+    use kapel_wire::runevents::{record_full_run_started, record_run_queued, record_run_started};
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
@@ -255,6 +272,35 @@ mod tests {
             record_run_queued(&mut core, "p", RunId(run), unit)?;
         }
         assert!(to_give_out(core.events_after(0), "p", &plan).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_restart_closes_the_open_full_run_of_the_project_once() -> R {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-recover-full-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let journal = dir.0.join("journal.jsonl");
+        let mut core = Core::open(&journal)?;
+        let plan = kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?;
+        record_full_run_started(&mut core, "p", RunId(1), 1, RunKind::Long)?;
+        record_full_run_finished(&mut core, "p", RunId(1), RunOutcome::Green)?;
+        record_full_run_started(&mut core, "p", RunId(2), 2, RunKind::Long)?;
+        record_full_run_started(&mut core, "other", RunId(3), 1, RunKind::Long)?;
+        let start = core.events_after(0).len();
+        recover(&mut core, "p", &plan)?;
+        let added: Vec<_> = (core.events_after(0).iter().skip(start).map(Recorded::event))
+            .map(|e| {
+                let (project, unit, run) = (e.project.as_str(), e.unit.as_deref(), e.run.as_deref());
+                (e.kind.as_str(), project, unit, run, e.outcome)
+            })
+            .collect();
+        let none = Some(RunOutcome::NoResult);
+        assert_eq!(added, [(kind::RUN_FINISHED, "p", None, Some("2"), none)]);
+        drop(core);
+        let mut core = Core::open(&journal)?;
+        let reopened = core.events_after(0).len();
+        recover(&mut core, "p", &plan)?;
+        assert_eq!(core.events_after(0).len(), reopened);
         Ok(())
     }
 
