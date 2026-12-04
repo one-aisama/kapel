@@ -30,7 +30,7 @@ pub enum SystemChecksError {
     Settings(#[from] DeclaredValueError),
 }
 
-/// The names of the settings declared among a system's elements whose effective value for the
+/// The names of the settings declared among a system's enabled elements whose effective value for the
 /// project is off or none: the override when it fits the declaration, else the default.
 pub(crate) fn switched_off(
     elements: &[Element],
@@ -40,7 +40,7 @@ pub(crate) fn switched_off(
     let overrides = replay_overrides(events, project)?;
     let facts = project_facts(events, project);
     let mut off = Vec::new();
-    for element in elements.iter().filter(|element| element.kind == ElementKind::Setting) {
+    for element in elements.iter().filter(|e| e.kind == ElementKind::Setting && e.enabled) {
         let declaration = parse_declaration(&element.text).map_err(|error| DeclaredValueError::Declaration {
             id: element.id.clone(),
             error,
@@ -259,6 +259,26 @@ mod tests {
         let got = ids(&core, "U-1");
         assert!(
             matches!(&got, Err(SystemChecksError::Unknown(name)) if name == "ghost"),
+            "{got:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_disabled_setting_switches_nothing_and_an_unreadable_enabled_one_is_an_error()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let text = "name = 'tls'\ngroup = 'g'\ndomain = { values = ['off', 'on'] }\ndefault = 'off'\nreason = 'r'";
+        let tls = scoped("tls", ElementKind::Setting, text);
+        let bad = scoped("bad", ElementKind::Setting, "name =");
+        let disabled = |element: &Element| Element {
+            enabled: false,
+            ..element.clone()
+        };
+        assert!(switched_off(&[disabled(&tls), disabled(&bad)], "p", &[])?.is_empty());
+        assert_eq!(switched_off(std::slice::from_ref(&tls), "p", &[])?, ["tls"]);
+        let got = switched_off(&[tls, bad], "p", &[]);
+        assert!(
+            matches!(&got, Err(DeclaredValueError::Declaration { id, .. }) if id == "bad"),
             "{got:?}"
         );
         Ok(())

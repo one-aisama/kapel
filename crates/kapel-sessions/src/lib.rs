@@ -8,6 +8,7 @@ pub mod decision;
 pub mod folderrule;
 pub mod guarded;
 pub mod hardguard;
+pub mod keptrules;
 pub mod launchargs;
 pub mod note;
 pub mod openrequest;
@@ -52,6 +53,7 @@ pub use decision::{
 pub use folderrule::{RootInFolder, check_folder_on};
 pub use guarded::decide_guarded;
 pub use hardguard::{Launch, SessionExtras, answer_hook, guard_hooks, session_rule, session_rule_with};
+pub use keptrules::keep_rules;
 pub use launchargs::launch_args;
 pub use note::{Note, Notes};
 pub use openrequest::{OpenAnswerError, OpenRequests, OwnerReply, ReplyError, answer_for, answer_open};

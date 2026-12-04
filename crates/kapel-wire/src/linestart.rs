@@ -11,6 +11,7 @@ use crate::runevents::{
 use crate::session::record_created_for;
 use crate::settingslog::device_loss_retries;
 use crate::status::{MoveRecordError, record_move_in};
+use crate::unitdiff::UnitDiffError;
 use kapel_core::core::{Core, CoreError};
 use kapel_device::DeviceId;
 use kapel_journal::{Event, Recorded, State};
@@ -77,6 +78,20 @@ pub trait Executor {
         None
     }
 
+    /// The diff of the unit's `commit` from its base, as git prints it; by default this executor reads none (R-057).
+    fn unit_diff(&self, _unit: &str, _commit: &str) -> Result<String, UnitDiffError> {
+        let why = "this executor reads no unit diffs";
+        Err(UnitDiffError::Io(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            why,
+        )))
+    }
+
+    /// Starts one reviewer for several handed-in units; `None`: this executor starts no batch reviewers (R-057).
+    fn batch_review(&mut self, _units: &[String], _events: &[Recorded]) -> Option<Result<SessionRecord, Rejected>> {
+        None
+    }
+
     /// Starts the separate reviewer of weakened tests of a unit's latest hand-in; `None`: this executor starts none.
     fn weakening_review(
         &mut self,
@@ -135,8 +150,8 @@ impl From<CoreError> for StartLineError {
 /// not admitted launches nothing, queues no run and leaves the unit stuck too (R-015). What is written after the launch,
 /// and what a failed or refused start writes, is each one all-or-nothing batch (R-099). A run that must wait, or whose
 /// sole device has no room for it, is only queued and its unit stays running; `start_waiting` launches it later
-/// (R-068, R-115). A unit with a queued run gets no second one: the run of `waiting_run`, or else an earlier one still
-/// queued, is handed to `start_waiting`.
+/// (R-068, R-115). A unit with a queued run gets no second one: the latest of its `queued_runs` is handed to
+/// `start_waiting`.
 pub fn start_line(
     core: &mut Core,
     project: &str,
@@ -144,9 +159,7 @@ pub fn start_line(
     unit: &str,
 ) -> Result<LineStart, StartLineError> {
     require_running(core, project, unit)?;
-    let events = core.events_after(0);
-    let earlier = || queued_runs(events, project, unit).first().copied();
-    if let Some(run) = waiting_run(events, project, unit).or_else(earlier) {
+    if let Some(run) = queued_runs(core.events_after(0), project, unit).pop() {
         return start_waiting(core, project, executor, unit, run);
     }
     let (run_kind, needs) = match executor.needs(unit) {
@@ -195,8 +208,8 @@ pub fn start_waiting(
     }
 }
 
-/// In queue order, the runs queued for the unit that were not started, finished or cancelled since (R-068).
-fn queued_runs(events: &[Recorded], project: &str, unit: &str) -> Vec<RunId> {
+/// In queue order, the runs queued for the unit that were not started, finished or cancelled since (R-065, R-068).
+pub fn queued_runs(events: &[Recorded], project: &str, unit: &str) -> Vec<RunId> {
     let mut queued = Vec::new();
     for event in events.iter().map(Recorded::event).filter(|e| e.project == project) {
         let named = event.run.as_deref().and_then(|run| run.parse().ok());
@@ -321,7 +334,7 @@ fn start_failed(
 }
 
 /// The failed starts of the unit plus its runs returned because their device was lost.
-fn failures(events: &[Recorded], project: &str, unit: &str) -> usize {
+pub fn failures(events: &[Recorded], project: &str, unit: &str) -> usize {
     let all = || events.iter().map(Recorded::event);
     let own = || all().filter(|e| e.project == project && e.unit.as_deref() == Some(unit));
     let queued = |run: u64| own().any(|e| e.kind == kind::RUN_QUEUED && e.run == Some(run.to_string()));
@@ -361,28 +374,6 @@ pub fn open_run(events: &[Recorded], project: &str, unit: &str) -> Option<(RunId
         {
             let run = event.run.as_deref()?.parse().ok()?;
             return Some((RunId(run), event.device.clone()?));
-        }
-    }
-    None
-}
-
-/// The latest queued run of the unit, if it has not been started, finished or cancelled since (R-065).
-pub fn waiting_run(events: &[Recorded], project: &str, unit: &str) -> Option<RunId> {
-    let mut gone = Vec::new();
-    for event in events
-        .iter()
-        .rev()
-        .map(Recorded::event)
-        .filter(|e| e.project == project)
-    {
-        let run = || event.run.as_deref()?.parse::<u64>().ok();
-        match event.kind.as_str() {
-            kind::RUN_STARTED | kind::RUN_FINISHED => gone.extend(run()),
-            "run_cancelled" => gone.extend(event.data.as_ref().and_then(|data| data.get("run")?.as_u64())),
-            kind::RUN_QUEUED if event.unit.as_deref() == Some(unit) => {
-                return run().filter(|run| !gone.contains(run)).map(RunId);
-            }
-            _ => {}
         }
     }
     None

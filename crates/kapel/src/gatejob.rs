@@ -6,6 +6,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::thread::JoinHandle;
 
+use kapel_gate::steps::StepResult;
+use kapel_model::RunOutcome;
+use kapel_project::fastchecks::Mutants;
 use kapel_project::localproject::LocalProject;
 use kapel_runs::local::{GateRun, Limiter, Step, run_gate_telling};
 use kapel_runs::sandbox::Sandbox;
@@ -13,7 +16,10 @@ use kapel_wire::systemchecks::{SystemCheck, SystemChecksError};
 use kapel_wire::unitclone::create_unit_folder;
 
 use crate::findingsjournal::{self, CheckFindings};
+use crate::mutantlist::ListAsk;
+use crate::mutantrun::{MutantAsk, gate_exit, run_in_clone};
 use crate::suite::{Suites, unrun};
+use crate::unitdirs::base_of;
 
 /// What the name of the step of a system check starts with; the id of the check follows.
 pub(crate) const SYSTEM_CHECK: &str = "system check ";
@@ -98,7 +104,7 @@ pub fn spawn_gate(
 ) -> JoinHandle<GateRun> {
     let suites = Suites::default();
     spawn_gate_telling(
-        repo, units, unit, commit, steps, limiter, project, cancel, None, suites, None,
+        repo, units, unit, commit, steps, limiter, project, cancel, None, suites, None, None,
     )
 }
 
@@ -106,7 +112,8 @@ pub fn spawn_gate(
 /// just before it starts (R-104). The channel closes when the gate thread ends. Each of the
 /// `suites` among the steps runs in parts, and their times are kept in `units` (R-071). The
 /// findings of a red system check are sent to `findings` (R-145). A limiter too busy to run a
-/// list command gives a busy report with no step run, as a busy step does (R-072).
+/// list command gives a busy report with no step run, as a busy step does (R-072). With
+/// `mutants`, a green gate gets one more step that runs them in the same clone (R-056).
 #[allow(clippy::too_many_arguments, reason = "each is one input of the gate thread")]
 pub(crate) fn spawn_gate_telling(
     repo: PathBuf,
@@ -120,6 +127,7 @@ pub(crate) fn spawn_gate_telling(
     started: Option<Sender<String>>,
     suites: Suites,
     findings: Option<Sender<CheckFindings>>,
+    mutants: Option<Mutants>,
 ) -> JoinHandle<GateRun> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     std::thread::spawn(move || {
@@ -130,7 +138,7 @@ pub(crate) fn spawn_gate_telling(
             return unrun(&steps, false);
         }
         let sandbox = Sandbox {
-            project: Some(project),
+            project: Some(project.clone()),
             ..crate::wingate::sandbox()
         };
         let mut busy = false;
@@ -144,12 +152,43 @@ pub(crate) fn spawn_gate_telling(
         if findings.is_some() {
             steps = findingsjournal::keeping_output(steps);
         }
-        let (cancel, started) = (Some(&*cancel), started.as_ref());
-        let run = run_gate_telling(&folder, &steps, &limiter, &sandbox, cancel, started);
+        let (stop, started) = (Some(&*cancel), started.as_ref());
+        let mut run = run_gate_telling(&folder, &steps, &limiter, &sandbox, stop, started);
         suites.keep_times(&folder, &units);
         if let Some(to) = &findings {
             let of = (unit.as_str(), commit.as_str());
             findingsjournal::tell(to, of, &folder, &run.gate, &limiter, &sandbox);
+        }
+        if let Some(commands) = mutants.filter(|_| run.gate.outcome() == RunOutcome::Green) {
+            let name = "mutants".to_owned();
+            if let Some(started) = started {
+                drop(started.send(name.clone()));
+            }
+            let list = ListAsk {
+                project,
+                limiter,
+                timeout: commands.timeout,
+            };
+            let exit = match base_of(&units, &unit) {
+                Some(base) => mutants_exit(
+                    &MutantAsk {
+                        list,
+                        repo,
+                        folder: folder.clone(),
+                        base,
+                        commit,
+                        commands,
+                        // Beside the unit folders, outside every agent's write root.
+                        store: units.join(format!("{unit}.mutants.json")),
+                    },
+                    &cancel,
+                ),
+                None => {
+                    eprintln!("kapel: no mutants for unit {unit:?}: it has no base");
+                    None
+                }
+            };
+            run.gate.steps.push(StepResult { name, exit });
         }
         // A failed removal must not change the result of the gate.
         drop(std::fs::remove_dir_all(&folder));
@@ -157,13 +196,24 @@ pub(crate) fn spawn_gate_telling(
     })
 }
 
+/// The exit of the `mutants` step; what survived or failed is told on standard error.
+fn mutants_exit(ask: &MutantAsk, cancel: &AtomicBool) -> Option<i32> {
+    let judged = run_in_clone(ask, cancel);
+    match &judged {
+        Err(error) => eprintln!("kapel: no result for the mutants of {}: {error}", ask.commit),
+        Ok(run) if !run.survivors.is_empty() => {
+            eprintln!("kapel: mutants of {} survived: {:?}", ask.commit, run.survivors);
+        }
+        Ok(_) => {}
+    }
+    gate_exit(&judged)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[cfg(target_os = "linux")]
     use kapel_gate::steps::Gate;
-    #[cfg(target_os = "linux")]
-    use kapel_model::RunOutcome;
     use kapel_project::localproject::{GateStep, parse_project};
 
     fn project(gate: &[(&str, bool, u64)]) -> Result<LocalProject, Box<dyn std::error::Error>> {
@@ -358,6 +408,55 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn a_green_gate_runs_the_mutants_and_a_second_one_runs_none_again() -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new("mutants")?;
+        let base = temp.git(&["rev-parse", "HEAD"])?;
+        std::fs::write(temp.0.join("repo/x"), "one\n")?;
+        temp.git(&["add", "x"])?;
+        temp.git(&["commit", "-q", "-m", "x"])?;
+        let commit = temp.git(&["rev-parse", "HEAD"])?;
+        let units = temp.0.join("units");
+        std::fs::create_dir_all(&units)?;
+        std::fs::write(units.join("U-1.base"), base)?;
+        // The mutant survives the first run; a second run of the command would give no result.
+        for (check, run, want) in [
+            ("false", "true", vec![("check", Some(1))]),
+            ("true", "true", vec![("check", Some(0)), ("mutants", Some(1))]),
+            (
+                "true",
+                "no-such-command",
+                vec![("check", Some(0)), ("mutants", Some(1))],
+            ),
+        ] {
+            let mutants = Mutants {
+                coverage: "echo x:1".to_owned(),
+                candidates: "echo x:1:c".to_owned(),
+                run: run.to_owned(),
+                timeout: 30,
+            };
+            let thread = spawn_gate_telling(
+                temp.0.join("repo"),
+                units.clone(),
+                "U-1".to_owned(),
+                commit.clone(),
+                vec![step("check", check, false, 30)],
+                Limiter::default(),
+                "demo".to_owned(),
+                Arc::default(),
+                None,
+                Suites::default(),
+                None,
+                Some(mutants),
+            );
+            let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
+            let got: Vec<_> = gate.steps.iter().map(|one| (one.name.as_str(), one.exit)).collect();
+            assert_eq!(got, want);
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn an_unknown_commit_is_no_result() -> std::io::Result<()> {
         let temp = Temp::new("unknown")?;
         let outcome = temp.gate("no-such-commit").map(|gate| gate.outcome());
@@ -401,6 +500,7 @@ mod tests {
                 None,
                 Suites::of(&project, &[]),
                 None,
+                None,
             );
             let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
             assert_eq!(gate.outcome(), want);
@@ -441,6 +541,7 @@ mod tests {
                 Arc::default(),
                 None,
                 Suites::of(&project, &[]),
+                None,
                 None,
             );
             let run = thread.join().map_err(|_| "the gate thread panicked")?;

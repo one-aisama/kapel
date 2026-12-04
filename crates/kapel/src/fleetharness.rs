@@ -12,6 +12,7 @@ use kapel_runs::run::Requirements;
 use kapel_sessions::{SessionGift, Started, WorkerRequest, reviewer_rules};
 use kapel_wire::sessionexec::Harness;
 use kapel_wire::unitclone::create_unit_folder;
+use kapel_wire::unitdiff::UnitDiffError;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::Arc;
@@ -143,6 +144,10 @@ impl Harness for FleetHarness {
 
     fn base(&mut self, unit: &str) -> Option<String> {
         self.local.base(unit)
+    }
+
+    fn unit_diff(&self, unit: &str, commit: &str) -> Result<String, UnitDiffError> {
+        self.local.unit_diff(unit, commit)
     }
 
     fn launch(&mut self, started: &Started) -> Result<(), String> {
@@ -386,6 +391,8 @@ mod tests {
         let HandInRead::Commit(tip) = handed else {
             return Err(format!("not handed in: {handed:?}").into());
         };
+        // The handed-in commit is empty; the trait's default would be an error.
+        assert_eq!(harness.unit_diff("U-1", &tip)?, "");
         std::fs::remove_file(fixture.0.join("claude.seen"))?;
         let request = harness.request(Role::Reviewer, "U-1")?;
         let clone = fixture.0.join("units").join(format!("review-U-1-{}", request.number));

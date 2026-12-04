@@ -13,6 +13,7 @@ use kapel_plan::{PlanFile, UsageReading};
 use kapel_project::localproject::LocalProject;
 use kapel_runs::local::{Limiter, Step};
 use kapel_sessions::{RejectReason, map_incoming, rejected_event};
+use kapel_system::connection::Connections;
 use kapel_wire::buildloop::Signal;
 use kapel_wire::guardcrash::guard_crashed_without_package;
 use kapel_wire::session::record_permission_answered;
@@ -20,6 +21,7 @@ use kapel_wire::settingslog::settings_from_events;
 use kapel_wire::systemchecks::system_checks;
 use serde_json::{Value, json};
 
+use crate::batchanswer;
 use crate::centerdesk::CenterDesk;
 use crate::drive::Feed;
 use crate::fastdesk::FastDesk;
@@ -38,6 +40,7 @@ use crate::remoteclone::RemoteRepo;
 use crate::remotefeed::{read_unit, source};
 use crate::resume::Resume;
 use crate::reviews::{ReviewCtx, Reviews};
+use crate::stepkeeper::StepKeeper;
 use crate::subdesk::SubDesk;
 use crate::suite::Suites;
 use crate::systemsgate::steps_for;
@@ -90,6 +93,8 @@ pub struct LocalFeed {
     rules: Vec<(String, Option<String>)>,
     remote: Option<Arc<RemoteRepo>>,
     fleet: BTreeMap<String, Arc<RemoteRepo>>,
+    /// Keeps the template steps of a new project going (R-109).
+    steps: Option<StepKeeper>,
 }
 
 impl LocalFeed {
@@ -115,6 +120,7 @@ impl LocalFeed {
             rules: Vec::new(),
             remote: None,
             fleet: BTreeMap::new(),
+            steps: None,
         }
     }
 
@@ -144,6 +150,12 @@ impl LocalFeed {
         self
     }
 
+    /// Records the template steps of the creation sessions with `keeper` (R-109, R-142).
+    pub fn with_steps(mut self, keeper: StepKeeper) -> Self {
+        self.steps = Some(keeper);
+        self
+    }
+
     /// Lets the center desk answer the units that wait for the center.
     pub fn with_center(mut self, desk: CenterDesk) -> Self {
         self.center = Some(desk);
@@ -163,10 +175,12 @@ impl LocalFeed {
         let (number, unit) = (&tag.record.number, &tag.unit);
         if tag.record.role == Role::Reviewer {
             let (ctx, text) = (context(&self.parts), (!is_error).then_some(text.as_str()));
-            if let Some(text) = text.filter(|text| parse_verdict(text).is_some()) {
-                report_violations(core, ctx.project, &self.parts.plan, &self.rules, text);
+            for (unit, text) in batchanswer::answers(core.events_after(0), ctx.project, number, unit, text) {
+                if let Some(text) = text.as_deref().filter(|text| parse_verdict(text).is_some()) {
+                    report_violations(core, ctx.project, &self.parts.plan, &self.rules, text);
+                }
+                signals.extend(self.reviews.answer(core, &ctx, &unit, number, text.as_deref()));
             }
-            signals.extend(self.reviews.answer(core, &ctx, unit, number, text));
         } else {
             self.fast.forget(number);
             let parts = &self.parts;
@@ -275,12 +289,16 @@ impl LocalFeed {
         }
         if tag.record.role != Role::Reviewer {
             signals.push(Signal::NoHandIn { unit: unit.clone() });
-        } else if self.reviews.waits_for_review(unit) {
+        } else {
             let ctx = context(&self.parts);
-            signals.extend(match rejected {
-                Some(why) => self.reviews.refused(core, &ctx, unit, number, why),
-                None => self.reviews.answer(core, &ctx, unit, number, None),
-            });
+            for (unit, none) in batchanswer::answers(core.events_after(0), ctx.project, number, unit, None) {
+                if self.reviews.waits_for_review(&unit) {
+                    signals.extend(match rejected {
+                        Some(why) => self.reviews.refused(core, &ctx, &unit, number, why),
+                        None => self.reviews.answer(core, &ctx, &unit, number, none.as_deref()),
+                    });
+                }
+            }
         }
     }
 
@@ -296,7 +314,13 @@ impl LocalFeed {
 
 impl Feed for LocalFeed {
     fn reading(&mut self, core: &mut Core) -> Option<UsageReading> {
-        let reading = usage_reading(core, &self.parts.project.name, self.parts.assumed).ok();
+        let connections = Connections::from_events(core.events_after(0));
+        // The connections whose sessions run under the default login of this device.
+        let runs_default = |name: &str| {
+            connections.get(name).is_some_and(|c| c.device == "local")
+                && self.parts.host.connection_dir(Some(name)).is_none()
+        };
+        let reading = usage_reading(core, &self.parts.project.name, self.parts.assumed, runs_default).ok();
         self.resume.reading(reading.as_ref());
         if let Some(UsageReading { percent }) = reading {
             let now_secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -339,6 +363,13 @@ impl Feed for LocalFeed {
                     // A result is handled on a journal that holds every line so far.
                     if matches!(line, Incoming::Result { .. }) {
                         lines.flush(core);
+                    }
+                    // A creation session that ended its turn is due for its next template step (R-109).
+                    if let (Incoming::Result { is_error: false, .. }, Some(keeper)) = (&line, &mut self.steps)
+                        && tag.unit.is_empty()
+                        && tag.record.number.starts_with("creation-")
+                    {
+                        keeper.turn_ended(&tag.record.number);
                     }
                     if owner && matches!(line, Incoming::Result { .. }) {
                         self.parts.host.close(&tag.record.number);
@@ -417,10 +448,12 @@ impl Feed for LocalFeed {
                 Seen::Denied(reason) => crate::guardseen::denied(core, &tag, &self.parts.project.name, &reason),
                 Seen::Note(note) => {
                     let unheard = note.kind == "executor_question" && self.parts.project.roles.center.is_none();
+                    let request = note.data["request"].as_str().unwrap_or_default().to_string();
                     crate::sessionnotes::journal(core, &tag, &self.parts.project.name, note);
                     if unheard {
                         let why = "there is no center; decide within your unit or end the turn";
-                        crate::sessionnotes::deny_question(&self.parts.host, &tag.record.number, why.into());
+                        let number = &tag.record.number;
+                        crate::sessionnotes::deny_question(&self.parts.host, number, &request, why.into());
                     }
                 }
                 // An archive that stopped a session of no unit has recorded its end (R-134).
@@ -448,6 +481,11 @@ impl Feed for LocalFeed {
             }
         }
         lines.flush(core);
+        if let Some(keeper) = &mut self.steps
+            && let Err(error) = keeper.advance(core, &self.parts.project.name, &self.parts.host)
+        {
+            eprintln!("kapel: the template steps are not kept: {error}");
+        }
         crate::sessionnotes::withdraw_requests(core, &self.parts.host, &self.parts.project.name);
         self.remote_ends(core, &mut signals);
         let (reviews, finished) = (&mut self.reviews, &mut self.finished);
@@ -476,8 +514,9 @@ impl Feed for LocalFeed {
                 let project = parts.project.name.clone();
                 let (started, suites) = (Some(started), Suites::of(&parts.project, events));
                 let findings = Some(self.findings.sender());
+                let mutants = parts.project.mutants.clone();
                 spawn_gate_telling(
-                    repo, units, unit, commit, steps, limiter, project, cancel, started, suites, findings,
+                    repo, units, unit, commit, steps, limiter, project, cancel, started, suites, findings, mutants,
                 )
             },
         ));
@@ -553,7 +592,12 @@ pub(crate) fn steps(parts: &FeedParts, unit: &str, events: &[Recorded]) -> Vec<S
 }
 
 /// [`steps`] without the system checks limited to paths that are not among the `changed` ones (R-145).
-fn steps_of_change(parts: &FeedParts, unit: &str, events: &[Recorded], changed: Option<&[String]>) -> Vec<Step> {
+pub(crate) fn steps_of_change(
+    parts: &FeedParts,
+    unit: &str,
+    events: &[Recorded],
+    changed: Option<&[String]>,
+) -> Vec<Step> {
     let check = check_of(parts, unit);
     let system = system_checks(&parts.project.name, unit, events).map(|checks| touched::applying(checks, changed));
     let limit = check_timeout(parts, events);
@@ -1245,7 +1289,7 @@ mod tests {
             feed.signals(&mut core);
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        let retried = json!({"system": "windows", "try": 1});
+        let retried = json!({"system": "windows", "try": 1, "device": "dev-a"});
         assert_eq!(found(&core), Some(("system_gate_retried".to_owned(), Some(retried))));
         Ok(())
     }

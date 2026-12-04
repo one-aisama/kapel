@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::localconfig::local_config_text;
-use crate::projectfiles::load_project;
+use crate::projectfiles::{load_project, load_project_or};
 use crate::wire_register::register_event;
 use crate::wire_secrets::secrets;
 use crate::wire_steps::{StepEnv, record_step, waits_for_word};
@@ -18,6 +18,7 @@ use kapel_project::steplog::progress;
 use kapel_project::template::Step;
 use kapel_runs::local::parse_limiter;
 use kapel_wire::inbox::{record_item, waiting_from_events};
+use kapel_wire::planrebuild::from_journal;
 use kapel_word::{InboxItem, InboxKind};
 
 fn who(role: Role) -> Who {
@@ -96,12 +97,14 @@ pub fn step(journal: &Path, socket: &Path, project: &Path, step_name: &str, env:
 }
 
 /// Records an inbox item for a refused step that waits for the owner's word, unless one is open on its subject.
-fn raise_item(core: &mut Core, project_dir: &Path, step: Step) -> Result<(), String> {
+pub(crate) fn raise_item(core: &mut Core, project_dir: &Path, step: Step) -> Result<(), String> {
     let events = core.events_after(0);
     let Some((target, title)) = waits_for_word(project_dir, events, step) else {
         return Ok(());
     };
-    let project = load_project(project_dir)?.file.name;
+    let project = load_project_or(project_dir, |name| from_journal(events, name))?
+        .file
+        .name;
     let waiting = waiting_from_events(events);
     let open = events.iter().map(|r| r.event()).any(|event| {
         let data = |key: &str| event.data.as_ref()?.get(key)?.as_str();
@@ -171,8 +174,10 @@ mod tests {
     use crate::wire_steps::tests::Dir;
     use kapel_core::channel::UnixListener;
     use kapel_journal::read_all;
+    use kapel_plan::parse_plan;
     use kapel_project::retelling::Retelling;
     use kapel_runs::local::Limiter;
+    use kapel_wire::planjournal::record_plan_file;
     use std::time::Duration;
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
@@ -191,6 +196,17 @@ mod tests {
             .iter()
             .map(|r| r.event().kind.clone())
             .collect())
+    }
+
+    /// The journal holds exactly one raised inbox item, and its subject is the retelling target.
+    fn assert_one_item_on_the_target(project: &Path, journal: &Path) -> Outcome {
+        let events = read_all(journal)?.events;
+        let added: Vec<_> = events.iter().filter(|r| r.event().kind == "inbox_item_added").collect();
+        assert_eq!(added.len(), 1);
+        let data = added[0].event().data.clone().ok_or("no data")?;
+        let text = std::fs::read_to_string(project.join(".kapel/template/retelling.toml"))?;
+        assert_eq!(data["subject"], toml::from_str::<Retelling>(&text)?.target());
+        Ok(())
     }
 
     #[test]
@@ -231,13 +247,27 @@ mod tests {
             let refused = step(&journal, &socket, &dir.0, "view_confirmation", &env());
             assert!(refused.is_err_and(|e| e.contains("refused")));
         }
-        let events = read_all(&journal)?.events;
-        let added: Vec<_> = events.iter().filter(|r| r.event().kind == "inbox_item_added").collect();
-        assert_eq!(added.len(), 1);
-        let data = added[0].event().data.clone().ok_or("no data")?;
-        let text = std::fs::read_to_string(dir.0.join(".kapel/template/retelling.toml"))?;
-        assert_eq!(data["subject"], toml::from_str::<Retelling>(&text)?.target());
-        Ok(())
+        assert_one_item_on_the_target(&dir.0, &journal)
+    }
+
+    #[test]
+    fn without_the_plan_file_a_refused_view_step_raises_its_item_from_the_journal_plan() -> Outcome {
+        let dir = Dir::new("cli-word-rebuilt")?;
+        let (journal, socket) = (dir.0.join("w.jsonl"), dir.0.join("s.sock"));
+        register(&journal, &socket, &dir.0, ProjectKind::New)?;
+        let text = std::fs::read_to_string(dir.0.join("plan.toml"))?;
+        let plan = parse_plan(&text).map_err(|e| format!("{e:?}"))?;
+        on_stopped_core(&journal, &socket, |core| {
+            record_plan_file(core, "demo", &plan).map_err(|e| format!("{e:?}"))?;
+            Ok(String::new())
+        })?;
+        std::fs::remove_file(dir.0.join("plan.toml"))?;
+        for name in ["description", "principles", "requirements"] {
+            step(&journal, &socket, &dir.0, name, &env())?;
+        }
+        let refused = step(&journal, &socket, &dir.0, "view_confirmation", &env());
+        assert!(refused.is_err_and(|e| e.contains("refused") && !e.contains("no inbox item")));
+        assert_one_item_on_the_target(&dir.0, &journal)
     }
 
     #[test]

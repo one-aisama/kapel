@@ -5,6 +5,7 @@ use kapel_link::{Action, DeviceFolder, Folders, Page, Query};
 use super::Live;
 use crate::data::Refusal;
 use crate::data::newproject::{NewProject, NewProjectSource};
+use crate::data::sessions::SessionsSource;
 
 /// The name the pages give to the home folder of a device.
 const HOME: &str = "~";
@@ -54,11 +55,12 @@ impl NewProjectSource for Live {
     fn create_folder(&mut self, device: &str, parent: &str, name: &str) -> Result<String, Refusal> {
         let path = format!("{}/{name}", self.full(device, parent)?);
         let device = device.to_owned();
-        self.act(&Action::CreateFolder { device, path })?;
+        self.act_saying(&Action::CreateFolder { device, path })?;
         Ok(format!("{parent}/{name}"))
     }
 
-    /// The link answers with the request, not with a session, so the id stays empty.
+    /// The link answers with the request, not with a session: the creation session is looked up
+    /// among the sessions after it, and the id is empty when the project has none.
     fn create_project(&mut self, project: &NewProject) -> Result<String, Refusal> {
         let extra = project.extra.iter().map(|(device, folder)| {
             Ok(DeviceFolder {
@@ -75,14 +77,20 @@ impl NewProjectSource for Live {
             extra_devices: extra.collect::<Result<_, Refusal>>()?,
             system: project.system.clone(),
         };
-        self.act(&Action::CreateProject { project: linked })?;
-        Ok(String::new())
+        self.act_saying(&Action::CreateProject { project: linked })?;
+        let created = self.sessions().into_iter().find(|session| {
+            session.project.as_deref() == Some(project.name.as_str()) && session.id.starts_with("creation-")
+        });
+        Ok(created.map(|session| session.id).unwrap_or_default())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use kapel_link::{Done, LinkError};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use kapel_link::{Done, FinishedSession, Link, LinkError, ProjectSessions, projects::SessionDetails};
 
     use super::super::tests::live;
     use super::*;
@@ -92,6 +100,36 @@ mod tests {
             path: "/h".to_owned(),
             entries: vec!["work".to_owned()],
         }))
+    }
+
+    /// A stand-in core: it lists the home folder, and these sessions once it was sent an action.
+    struct Core {
+        sessions: Vec<ProjectSessions>,
+        sent: Rc<RefCell<Vec<Action>>>,
+    }
+
+    impl Link for Core {
+        fn page(&mut self, q: &Query) -> Result<Page, LinkError> {
+            match q {
+                Query::Folders { .. } => home(),
+                Query::Sessions if !self.sent.borrow().is_empty() => Ok(Page::Sessions(self.sessions.clone())),
+                _ => Ok(Page::Sessions(Vec::new())),
+            }
+        }
+
+        fn act(&mut self, a: &Action) -> Result<Done, LinkError> {
+            self.sent.borrow_mut().push(a.clone());
+            Ok(Done { seq: None })
+        }
+    }
+
+    fn core(sessions: Vec<ProjectSessions>) -> (Live, Rc<RefCell<Vec<Action>>>) {
+        let sent = Rc::default();
+        let link = Core {
+            sessions,
+            sent: Rc::clone(&sent),
+        };
+        (Live::new(Box::new(link)), sent)
     }
 
     #[test]
@@ -110,7 +148,7 @@ mod tests {
 
     #[test]
     fn a_project_is_sent_with_full_folders() {
-        let (mut source, sent) = live(home(), Ok(Done { seq: None }));
+        let (mut source, sent) = core(Vec::new());
         let project = NewProject {
             name: "p".to_owned(),
             primary: "c".to_owned(),
@@ -136,12 +174,55 @@ mod tests {
         assert_eq!(*sent.borrow(), [Action::CreateProject { project: linked }]);
     }
 
+    fn journal(project: &str, numbers: &[&str]) -> ProjectSessions {
+        let entry = |number: &&str| FinishedSession {
+            number: (*number).to_owned(),
+            name: "n".to_owned(),
+            at_ms: 0,
+            details: SessionDetails {
+                device: "d".to_owned(),
+                folder: "/h".to_owned(),
+                model: "m".to_owned(),
+                effort: "e".to_owned(),
+                role: "r".to_owned(),
+                permissions: "a".to_owned(),
+                parent: None,
+            },
+            ended: "finished".to_owned(),
+        };
+        ProjectSessions {
+            project: project.to_owned(),
+            active: Vec::new(),
+            finished: numbers.iter().map(entry).collect(),
+            outside: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_id_of_the_creation_session_of_the_project_is_returned() {
+        let project = NewProject {
+            name: "p".to_owned(),
+            folder: "/h".to_owned(),
+            ..NewProject::default()
+        };
+        let cases: [(&[&str], &str); 2] = [(&["owner-1", "creation-3"], "creation-3"), (&["owner-1"], "")];
+        for (numbers, id) in cases {
+            let (mut source, _) = core(vec![journal("other", &["creation-2"]), journal("p", numbers)]);
+            assert_eq!(source.create_project(&project), Ok(id.to_owned()));
+        }
+    }
+
     #[test]
     fn a_failed_link_shows_no_folders_and_refuses() {
         let reason = "no".to_owned();
-        let (mut source, _) = live(home(), Err(LinkError::Refused { reason }));
-        assert_eq!(source.create_folder("d", "/h", "a"), Err(Refusal::Invalid));
-        assert_eq!(source.create_project(&NewProject::default()), Err(Refusal::Invalid));
+        let refused = LinkError::Refused { reason: reason.clone() };
+        let unavailable = LinkError::Unavailable { reason: reason.clone() };
+        for error in [refused, unavailable] {
+            let (mut source, _) = live(home(), Err(error));
+            let said = Refusal::Said(reason.clone());
+            assert_eq!(source.create_folder("d", "/h", "a"), Err(said.clone()));
+            assert_eq!(source.create_project(&NewProject::default()), Err(said));
+        }
         let error = LinkError::Transport {
             reason: "down".to_owned(),
         };
@@ -150,5 +231,10 @@ mod tests {
         assert_eq!(source.create_folder("d", "~", "a"), Err(Refusal::Unavailable));
         assert!(sent.borrow().is_empty());
         assert_eq!(source.create_folder("d", "/h", "a"), Err(Refusal::Unavailable));
+        let project = NewProject {
+            folder: "/h".to_owned(),
+            ..NewProject::default()
+        };
+        assert_eq!(source.create_project(&project), Err(Refusal::Unavailable));
     }
 }

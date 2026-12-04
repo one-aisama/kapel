@@ -1,6 +1,6 @@
 //! The owner's creation of a project step by step, and what it can be created with (R-142).
 
-use crate::connect::{devices, systems};
+use crate::connect::{devices, missing_here, systems};
 use crate::live::Live;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
@@ -14,6 +14,7 @@ use kapel_project::registry::{register_next, registration_event, registry};
 use kapel_sessions::Registry;
 use kapel_system::connection::Connections;
 use kapel_system::envlink::Environments;
+use kapel_system::shipped::DEFAULT_SYSTEM;
 use kapel_wire::{projectlife::switch_project_system, systemword::systems_from_journal};
 use serde_json::json;
 
@@ -22,7 +23,10 @@ fn connected_records(events: &[Recorded]) -> Vec<ConnectionRow> {
     let links = Environments::from_events(events);
     let (projects, sessions) = (registry(events), Registry::from_events(events));
     let added = Connections::from_events(events);
-    let usable = added.list().iter().filter(|c| links.is_connected(&c.harness));
+    let usable = added
+        .list()
+        .iter()
+        .filter(|c| links.is_connected(&c.harness) && !missing_here(events, &c.harness, &c.device));
     let row = usable.map(|c| {
         let lists = |project: &&String| {
             project_connections(project, events).is_some_and(|set| set.connections.contains(&c.name))
@@ -40,14 +44,18 @@ fn connected_records(events: &[Recorded]) -> Vec<ConnectionRow> {
                 .cloned()
                 .collect(),
             open_sessions: open.map(|_| 1).sum(),
+            harness: c.harness.clone(),
+            device: c.device.clone(),
+            login: c.login.clone(),
         }
     });
     row.collect()
 }
 
-/// Connected connections, devices not withdrawn, systems not archived.
+/// Connected connections, devices not withdrawn, systems not archived with the default one first.
 pub fn choices(events: &[Recorded]) -> NewProjectChoices {
-    let systems = systems(events).unwrap_or_default();
+    let mut systems = systems(events).unwrap_or_default();
+    systems.sort_by_key(|s| s.name != DEFAULT_SYSTEM);
     NewProjectChoices {
         connections: connected_records(events),
         devices: devices(events).into_iter().filter(|d| d.state != "retired").collect(),
@@ -66,9 +74,19 @@ pub fn create(core: &mut Core, live: &mut dyn Live, new: &NewProject) -> Result<
 /// gives the seq of the registration.
 pub fn record(core: &mut Core, new: &NewProject) -> Result<u64, Refusal> {
     let refused = |why: &str| Refusal::Refused(why.to_string());
-    let steps = [&new.name, &new.connection, &new.device, &new.folder, &new.system];
-    if steps.iter().any(|step| step.trim().is_empty()) {
-        return Err(refused("a step of the new project is blank"));
+    let steps = [
+        ("name", &new.name),
+        ("connection", &new.connection),
+        ("device", &new.device),
+        ("folder", &new.folder),
+        ("system", &new.system),
+    ];
+    if let Some((step, _)) = steps.iter().find(|(_, value)| value.trim().is_empty()) {
+        let why = match *step {
+            "connection" => "no connection is chosen, connect an IDE on the Connect page".to_string(),
+            step => format!("the step {step} of the new project is blank"),
+        };
+        return Err(Refusal::Refused(why));
     }
     let events = core.events_after(0);
     let listed: Vec<String> = std::iter::once(&new.connection)
@@ -121,16 +139,24 @@ pub fn record(core: &mut Core, new: &NewProject) -> Result<u64, Refusal> {
     seq.map_err(|e| Refusal::Unavailable(e.to_string()))
 }
 
-/// Answers the creation with its seq; a refused session start is journaled and the project stays created.
+/// Answers the creation with its seq; a session that did not start is journaled and answered as a refusal of the same
+/// kind with its reason, and the project stays created.
 pub fn finish(core: &mut Core, project: &str, seq: u64, started: Result<(), Refusal>) -> Result<Done, Refusal> {
-    if let Err(Refusal::Refused(reason) | Refusal::Unavailable(reason)) = started {
-        let failed = json!({"seq": 0, "kind": "creation_session_failed", "project": project,
-            "who": {"role": "program"}, "data": {"reason": reason}});
-        let failed = serde_json::from_value::<Event>(failed).map_err(|e| Refusal::Unavailable(e.to_string()))?;
-        // The project is created; a failed append sets the journal fault, which the core keeps.
-        drop(core.record(failed));
-    }
-    Ok(Done { seq: Some(seq) })
+    let Err(refusal) = started else {
+        return Ok(Done { seq: Some(seq) });
+    };
+    let (kind, reason): (fn(String) -> Refusal, String) = match refusal {
+        Refusal::Refused(reason) => (Refusal::Refused, reason),
+        Refusal::Unavailable(reason) => (Refusal::Unavailable, reason),
+    };
+    let failed = json!({"seq": 0, "kind": "creation_session_failed", "project": project,
+        "who": {"role": "program"}, "data": {"reason": reason}});
+    let failed = serde_json::from_value::<Event>(failed).map_err(|e| Refusal::Unavailable(e.to_string()))?;
+    // The project is created; a failed append sets the journal fault, which the core keeps.
+    drop(core.record(failed));
+    Err(kind(format!(
+        "the project was created, but its creation session did not start: {reason}"
+    )))
 }
 
 #[cfg(test)]
@@ -178,7 +204,7 @@ mod tests {
         std::fs::create_dir_all(&dir.0)?;
         let mut core = Core::open(&dir.0.join("j.jsonl"))?;
         let package = json!({"version": 1, "elements": [], "docs": []});
-        for name in ["web", "old"] {
+        for name in ["web", "old", "default", "alpha"] {
             let content = json!({"name": name, "logic": "l", "steps": [], "rules": [], "utilities": [], "hooks": [],
                 "watchers": [], "counters": [], "plan_template": "t", "package": package});
             put(
@@ -194,18 +220,136 @@ mod tests {
         add(&mut core, "conn-a")?;
         core.record(link_event(LinkKind::Connected, "claude_code"))?;
         let chosen = choices(core.events_after(0));
+        let listed = ["default", "alpha", "web"].map(String::from).to_vec();
         let names: Vec<&str> = chosen.connections.iter().map(|c| c.name.as_str()).collect();
         let ids: Vec<&str> = chosen.devices.iter().map(|d| d.id.as_str()).collect();
         assert_eq!(
             (names, ids, chosen.systems),
-            (["conn-a"].into(), ["d1"].into(), ["web".to_string()].into())
+            (["conn-a"].into(), ["d1"].into(), listed.clone())
         );
         core.record(link_event(LinkKind::Disconnected, "claude_code"))?;
         let chosen = choices(core.events_after(0));
         assert_eq!(
             (chosen.connections.len(), chosen.devices.len(), chosen.systems),
-            (0, 1, ["web".to_string()].into())
+            (0, 1, listed)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn choices_of_two_accounts_of_one_harness_give_their_devices_and_labels() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-accounts-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        for (name, login, device) in [("conn-a", "work", "d1"), ("conn-b", "home", "d2")] {
+            core.record(added_event(&Connection {
+                name: name.into(),
+                harness: "claude_code".into(),
+                login: login.into(),
+                device: device.into(),
+            }))?;
+        }
+        core.record(link_event(LinkKind::Connected, "claude_code"))?;
+        let rows = choices(core.events_after(0)).connections;
+        let got: Vec<[&str; 4]> = rows
+            .iter()
+            .map(|c| [&*c.name, &*c.harness, &*c.device, &*c.login])
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ["conn-a", "claude_code", "d1", "work"],
+                ["conn-b", "claude_code", "d2", "home"],
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn choices_leave_out_claude_on_this_device_while_it_is_missing() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-missing-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        for (name, device) in [("here", "local"), ("there", "d1")] {
+            core.record(added_event(&Connection {
+                name: name.into(),
+                harness: "claude_code".into(),
+                login: name.into(),
+                device: device.into(),
+            }))?;
+        }
+        core.record(link_event(LinkKind::Connected, "claude_code"))?;
+        let names = |core: &Core| -> Vec<String> {
+            let rows = choices(core.events_after(0)).connections;
+            rows.into_iter().map(|row| row.name).collect()
+        };
+        put(
+            &mut core,
+            "device_rejected",
+            Some("local"),
+            json!({"reason": "claude_missing"}),
+        )?;
+        assert_eq!(names(&core), ["there"]);
+        put(&mut core, "device_confirmed", Some("local"), json!({}))?;
+        assert_eq!(names(&core), ["here", "there"]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_refusal_of_a_blank_step_names_it() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-blank-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let full = NewProject {
+            name: "p".into(),
+            connection: "conn-a".into(),
+            device: "d1".into(),
+            folder: "/work/p".into(),
+            extra_connections: Vec::new(),
+            extra_devices: Vec::new(),
+            system: "web".into(),
+        };
+        let blank = |step: &str| format!("the step {step} of the new project is blank");
+        let connection = "no connection is chosen, connect an IDE on the Connect page".to_string();
+        for (new, why) in [
+            (
+                NewProject {
+                    name: " ".into(),
+                    ..full.clone()
+                },
+                blank("name"),
+            ),
+            (
+                NewProject {
+                    connection: String::new(),
+                    ..full.clone()
+                },
+                connection,
+            ),
+            (
+                NewProject {
+                    device: String::new(),
+                    ..full.clone()
+                },
+                blank("device"),
+            ),
+            (
+                NewProject {
+                    folder: " ".into(),
+                    ..full.clone()
+                },
+                blank("folder"),
+            ),
+            (
+                NewProject {
+                    system: String::new(),
+                    ..full
+                },
+                blank("system"),
+            ),
+        ] {
+            assert_eq!(record(&mut core, &new), Err(Refusal::Refused(why)));
+        }
         Ok(())
     }
 
@@ -260,7 +404,9 @@ mod tests {
         let seq = registered.ok_or("not registered")?.event().seq;
         let last = events.last().ok_or("empty journal")?.event();
         assert_eq!(last.kind, "project_created");
-        assert_eq!(slow()(&mut core), Ok(Done { seq: Some(seq) }));
+        let why = "the project was created, but its creation session did not start: no start";
+        assert_eq!(slow()(&mut core), Err(Refusal::Refused(why.to_string())));
+        assert!(core.events_after(0).iter().any(|r| r.event().seq == seq));
         let last = core.events_after(0).last().ok_or("empty journal")?.event();
         assert_eq!(
             (last.kind.as_str(), &last.data),
@@ -287,7 +433,8 @@ mod tests {
                 &Some(json!({"reason": "no live session host"}))
             )
         );
-        assert!(matches!(at_once()(&mut core), Ok(Done { seq: Some(_) })));
+        let why = "the project was created, but its creation session did not start: no live session host";
+        assert_eq!(at_once()(&mut core), Err(Refusal::Unavailable(why.to_string())));
         Ok(())
     }
 
@@ -393,8 +540,8 @@ mod tests {
             name: "q".into(),
             ..new
         };
-        let done = create(&mut core, &mut NoLive, &unhosted).map_err(|e| format!("{e:?}"))?;
-        assert!(done.seq.is_some());
+        let done = create(&mut core, &mut NoLive, &unhosted);
+        assert!(matches!(done, Err(Refusal::Unavailable(_))), "{done:?}");
         let last = core.events_after(0).last().ok_or("empty journal")?.event();
         assert_eq!(
             (last.kind.as_str(), last.project.as_str(), &last.data),

@@ -21,6 +21,7 @@ use kapel_sessions::{
     gift_args, guard_main,
 };
 use kapel_wire::sessionexec::Harness;
+use kapel_wire::unitdiff::UnitDiffError;
 use serde_json::json;
 use std::sync::Arc;
 
@@ -79,6 +80,10 @@ impl Harness for RemoteHarness {
         self.local.base(unit)
     }
 
+    fn unit_diff(&self, unit: &str, commit: &str) -> Result<String, UnitDiffError> {
+        self.local.unit_diff(unit, commit)
+    }
+
     fn launch(&mut self, started: &Started) -> Result<(), String> {
         // A sub-center runs on this device (R-016).
         if started.record.role == Role::Center {
@@ -89,6 +94,13 @@ impl Harness for RemoteHarness {
         self.local.take_gift();
         launched
     }
+}
+
+/// Notes that the session on Windows starts without its gift: a Windows launcher cannot quote the JSON of the gift.
+pub(crate) fn note_gift_skipped(notes: &Notes, session: &str) {
+    let reason = "the cmd launcher of Windows takes no quoted JSON";
+    let data = json!({ "session": session, "reason": reason });
+    notes.add("session_gift_skipped", data);
 }
 
 /// An executor's folder is made on the device, or reused for a rework; a reviewer starts in a clone on the core.
@@ -137,9 +149,7 @@ pub(crate) fn launch_remote(
         .launch_with(remote.os, executor_rules(), extras)
         .map_err(|e| e.to_string())?;
     let args = if windows {
-        let reason = "the cmd launcher of Windows takes no quoted JSON";
-        let data = json!({ "session": record.number, "reason": reason });
-        notes.add("session_gift_skipped", data);
+        note_gift_skipped(&notes, record.number.as_str());
         launch.args
     } else {
         gift_args(&gift, &plan, launch.args).map_err(|e| e.to_string())?
@@ -416,6 +426,8 @@ mod tests {
             .trim()
             .to_string();
         core_git(&repo, &["checkout", "-q", "main"])?;
+        // The handed-in commit is empty; the trait's default would be an error.
+        assert_eq!(harness.unit_diff("U-1", &tip)?, "");
         let request = harness.request(Role::Reviewer, "U-1")?;
         let clone = units.join(format!("review-U-1-{}", request.number));
         let session = &request.session;

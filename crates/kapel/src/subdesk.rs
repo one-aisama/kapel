@@ -42,13 +42,21 @@ impl SubDesk {
             let own = |case: &Case| case_owner(core, project, plan, case).as_ref() == Some(&number);
             let Some(case) = cases.find(own) else { continue };
             host.send(&number, &desk.case_text(events, &case));
+            record_sent(core, project, &number);
             self.ready.remove(&number);
             self.open.insert(number, case);
         }
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let send = |number: &str, text: &str| host.send(number, text);
+        let mut woken = Vec::new();
+        let send = |number: &str, text: &str| {
+            host.send(number, text);
+            woken.push(number.to_owned());
+        };
         if let Err(e) = crate::subwake::sweep(core, project, &mut self.ready, now, send) {
             eprintln!("kapel: the waiting sub-centers are not woken: {e}");
+        }
+        for number in woken {
+            record_sent(core, project, &number);
         }
     }
 
@@ -70,6 +78,16 @@ impl SubDesk {
             eprintln!("kapel: cannot record the answer of the sub-center {number}: {e}");
             Vec::new()
         })
+    }
+}
+
+/// Records that the sub-center was sent a message: its silence is measured from here (R-101).
+fn record_sent(core: &mut Core, project: &str, number: &str) {
+    let mut event = crate::recover::program_event(project, "subcenter_sent", None);
+    event.who.session = Some(number.into());
+    event.data = Some(json!({"session": number}));
+    if let Err(e) = core.record(event) {
+        eprintln!("kapel: the message to the sub-center {number} is not recorded: {e}");
     }
 }
 
@@ -133,10 +151,12 @@ mod tests {
     use crate::serve::{ServeOptions, build_driver, tests::Dir, tests::sample};
     use kapel_core::core::Core;
     use kapel_journal::Recorded;
+    use kapel_metrics::settings::Settings;
     use kapel_model::{Role, UnitStatus};
     use kapel_plan::MoveProof;
     use kapel_sessions::SessionState;
     use kapel_wire::session::registry_of;
+    use kapel_wire::settingslog::change_setting;
     use serde_json::json;
     use std::time::{Duration, Instant};
 
@@ -204,6 +224,15 @@ exec cat > /dev/null
         assert!(done(core), "{:#?}", core.events_after(0));
     }
 
+    /// The sub-centers started for the plan item, in journal order.
+    fn owners(core: &Core, item: &str) -> Vec<String> {
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let scopes = events.filter(|e| e.kind == "subcenter_scope");
+        let data = scopes.filter_map(|e| e.data.as_ref());
+        let own = data.filter(|d| d["items"] == json!([item]));
+        own.filter_map(|d| d["owner"].as_str().map(String::from)).collect()
+    }
+
     /// The sessions and reasons of the reports, in journal order.
     fn reports(core: &Core) -> Vec<(String, String)> {
         let events = core.events_after(0).iter().map(Recorded::event);
@@ -264,6 +293,26 @@ exec cat > /dev/null
         Ok(())
     }
 
+    #[test]
+    fn a_silent_subcenter_is_broken_off_and_its_item_gets_a_new_one() -> R {
+        let (_dir, mut core, mut driver) = desk("subdesk-silent", STARTED)?;
+        let mut settings = Settings::default();
+        let name = "session_silent_secs";
+        change_setting(&mut core, &mut settings, "demo", name, 1, "owner", "test", 1)?;
+        turn_until(&mut core, &mut driver, |core| owners(core, "P-1").len() >= 2);
+        let first = owners(&core, "P-1").swap_remove(0);
+        for kind in ["session_broke_off", "session_dropped"] {
+            let mut events = core.events_after(0).iter().map(Recorded::event);
+            let of_first = |data: &serde_json::Value| data["session"] == first.as_str();
+            let found = events.any(|e| {
+                let named = e.who.session.as_ref() == Some(&first) || e.data.as_ref().is_some_and(of_first);
+                e.kind == kind && named
+            });
+            assert!(found, "no {kind} of {first}");
+        }
+        Ok(())
+    }
+
     /// A stand-in claude that ends its first turn and answers a stuck case with a rework.
     const ANSWERING: &str = r#"#!/bin/sh
 echo '{"type":"system","subtype":"init","session_id":"s","model":"model-c"}'
@@ -318,6 +367,13 @@ exec cat > /dev/null
         let by = decision.who.session.clone().ok_or("no session")?;
         assert_eq!(decision.data.as_ref().map(|d| &d["outcome"]), Some(&json!("rework")));
         assert_eq!(count(&core, "center_called"), 0);
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let mut before = events.take_while(|e| e.kind != "center_decision");
+        let sent = before.any(|e| {
+            let named = e.data == Some(json!({"session": by}));
+            e.kind == "subcenter_sent" && e.who.session.as_ref() == Some(&by) && named
+        });
+        assert!(sent, "no subcenter_sent of {by} before the decision");
         let registry = registry_of(&core);
         let entry = registry.get(&by).ok_or("not registered")?;
         assert!(entry.record.started_by.is_some(), "{by}");

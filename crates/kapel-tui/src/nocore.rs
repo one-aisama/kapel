@@ -3,13 +3,13 @@
 use std::time::{Duration, Instant};
 
 use crate::app::App;
-use crate::source::Source;
-use crate::text::fill;
+use crate::source::{Offline, Source};
+use crate::text::{fill, t};
 
 /// The shortest time between two tries to connect.
 const RETRY: Duration = Duration::from_secs(2);
 
-/// How the interface reaches the core while none is linked.
+/// How the interface reaches the core: while none is linked, and to learn that the linked one stopped.
 pub trait CoreAccess {
     /// A source over the core, when one answers.
     fn connect(&mut self) -> Option<Box<dyn Source>>;
@@ -19,25 +19,47 @@ pub trait CoreAccess {
     fn busy(&mut self) -> bool {
         false
     }
+    /// Asked about a linked core: false when it has stopped.
+    fn alive(&mut self) -> bool {
+        true
+    }
 }
 
 impl App {
-    /// While a core is awaited, tries to connect, at most once in `RETRY`.
+    /// At most once in `RETRY`: tries to connect to an awaited core, or asks whether the linked one is alive.
     pub fn retry(&mut self, now: Instant) {
         if self.tried.is_some_and(|at| now.duration_since(at) < RETRY) {
             return;
         }
-        let Some(access) = self.waiting.as_mut() else {
-            return;
-        };
-        self.tried = Some(now);
-        if let Some(source) = access.connect() {
-            self.source = source;
-            self.waiting = None;
-            self.core_busy = false;
-        } else {
-            self.core_busy = access.busy();
+        if let Some(access) = self.waiting.as_mut() {
+            self.tried = Some(now);
+            if let Some(source) = access.connect() {
+                self.source = source;
+                self.linked = self.waiting.take();
+                self.core_busy = false;
+            } else {
+                self.core_busy = access.busy();
+            }
+        } else if let Some(access) = self.linked.as_mut() {
+            self.tried = Some(now);
+            if !access.alive() {
+                self.core_stopped();
+            }
         }
+    }
+
+    /// Awaits the stopped core again from the home page, which keeps the typed input and says what happened.
+    fn core_stopped(&mut self) {
+        self.source = Box::new(Offline);
+        self.waiting = self.linked.take();
+        let input = std::mem::take(&mut self.input);
+        self.go_home();
+        self.input = input;
+        self.session = None;
+        self.scroll = 0;
+        self.edit = None;
+        self.confirm = None;
+        self.say(t("shell.core_stopped"));
     }
 
     /// Starts the awaited core; after a success the next try is made at once.
@@ -60,8 +82,6 @@ mod tests {
     use super::*;
     use crate::sample::Sample;
     use crate::shot::{ctrl, render_text};
-    use crate::source::Offline;
-    use crate::text::t;
     use std::cell::Cell;
     use std::rc::Rc;
 
@@ -92,6 +112,10 @@ mod tests {
 
         fn busy(&mut self) -> bool {
             self.busy.get()
+        }
+
+        fn alive(&mut self) -> bool {
+            self.up.get()
         }
     }
 
@@ -133,6 +157,27 @@ mod tests {
         app.retry(first + RETRY);
         assert!(app.waiting.is_none() && !app.source.notices().is_empty());
         assert!(!render_text(&mut app, 160, 48).contains(&t("shell.no_core")));
+    }
+
+    #[test]
+    fn a_stopped_core_is_awaited_again_and_ctrl_r_starts_it() {
+        let (mut app, core) = waiting();
+        core.up.set(true);
+        let first = Instant::now();
+        app.retry(first);
+        let id = app.source.sessions().first().map(|s| s.id.clone()).unwrap_or_default();
+        app.open_session(&id);
+        app.input = "draft".to_owned();
+        core.up.set(false);
+        app.retry(first + RETRY / 2);
+        assert!(app.waiting.is_none() && app.session.is_some());
+        app.retry(first + RETRY);
+        assert!(app.waiting.is_some() && app.source.sessions().is_empty());
+        assert!(app.home && app.session.is_none() && app.input == "draft");
+        assert!(render_text(&mut app, 160, 48).contains(&t("shell.core_stopped")));
+        ctrl(&mut app, 'r');
+        assert!(app.waiting.is_none() && core.starts.get() == 1 && core.tries.get() == 2);
+        assert!(!app.source.sessions().is_empty());
     }
 
     #[test]

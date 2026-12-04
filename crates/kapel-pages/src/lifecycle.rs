@@ -36,7 +36,7 @@ fn done(core: &Core, project: &str, kind: &str) -> Done {
 pub fn archive(core: &mut Core, list: &mut RunList, live: &mut dyn Live, project: &str) -> Result<Done, Refusal> {
     let archived = archive_project(core, list, project, owner()).map_err(refusal)?;
     live.close_sessions(&archived.closed_sessions);
-    live.left_queue(&archived.left_queue);
+    live.left_queue(project, &archived.left_queue);
     Ok(done(core, project, "project_archived"))
 }
 
@@ -83,8 +83,8 @@ mod tests {
         fn close_sessions(&mut self, numbers: &[String]) {
             self.0.extend(numbers.iter().cloned());
         }
-        fn left_queue(&mut self, units: &[String]) {
-            self.1.extend(units.iter().cloned());
+        fn left_queue(&mut self, project: &str, units: &[String]) {
+            self.1.extend(units.iter().map(|unit| format!("{project}/{unit}")));
         }
     }
 
@@ -140,7 +140,7 @@ mod tests {
         }
         let mut spy = Spy(Vec::new(), Vec::new());
         archive(&mut core, &mut RunList::default(), &mut spy, "p").map_err(|e| format!("{e:?}"))?;
-        assert_eq!(spy.1, ["U-1"]);
+        assert_eq!(spy.1, ["p/U-1"]);
         Ok(())
     }
 

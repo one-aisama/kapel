@@ -191,6 +191,7 @@ mod tests {
     use super::*;
     use crate::inbox::{record_answer, record_item};
     use crate::testdir::TestDir;
+    use crate::versions::RESTORED;
     use kapel_core::core::Core;
     use kapel_journal::{Event, Journal, read_all};
     use kapel_word::{Inbox, InboxItem, Origin, WordRecorder};
@@ -258,7 +259,7 @@ mod tests {
                 main("green"),
                 kind("version_released"),
                 kind("version_released"),
-                kind("version_restored"),
+                kind(RESTORED),
                 plan("added", ""),
                 plan("added", "R-1"),
                 plan("removed", ""),

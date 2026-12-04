@@ -1,5 +1,6 @@
 //! Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091).
 
+use crate::cardversions::CardVersions;
 use crate::cleaning::Cleaner;
 use crate::devdesk::{DeviceDesk, Verdict};
 use crate::devload::MeasuredLoads;
@@ -250,6 +251,8 @@ pub struct Driver {
     clock: Box<dyn Fn() -> u64 + Send>,
     /// Set only by [`Driver::with_env_check`]; without it `inputs.env_version_checked` stays as built.
     env: Option<EnvGate>,
+    /// Set only by [`Driver::with_card_versions`]; each turn they follow the journal.
+    pub(crate) card_versions: Option<CardVersions>,
     /// The session host the executor and the feed run on, if they run on one.
     host: Option<Arc<Host>>,
     /// The owner stops of the feed, if given to [`Driver::with_stops`].
@@ -302,6 +305,7 @@ impl Driver {
             remover: None,
             clock: Box::new(system_secs),
             env: None,
+            card_versions: None,
             host: None,
             stops: None,
             feed_stops: None,
@@ -327,6 +331,12 @@ impl Driver {
     pub fn without_env_check(mut self) -> Self {
         self.env = None;
         self.inputs.env_version_checked = true;
+        self
+    }
+
+    /// Has `versions` follow the device cards of the journal, so that a later launch pins by a rechecked card (R-083).
+    pub fn with_card_versions(mut self, versions: CardVersions) -> Self {
+        self.card_versions = Some(versions);
         self
     }
 
@@ -361,6 +371,7 @@ impl Driver {
 
     /// Keeps the owner stops of the feed, for the pages of the served core (R-134).
     pub fn with_stops(mut self, stops: OwnerStops) -> Self {
+        stops.serve(&self.project);
         self.feed_stops = Some(stops.clone());
         self.stops = Some(stops);
         self
@@ -544,9 +555,15 @@ impl Driver {
             settings: &self.settings,
             running_subcenters: &self.running_subcenters,
         };
+        if let Some(versions) = &self.card_versions {
+            versions.follow(core.events_after(0), &self.project);
+        }
         let executor = self.executor.as_mut();
         let steps = signals.into_iter().map(|s| step(core, &ctx, executor, reading, s));
         let mut results: Vec<_> = steps.collect();
+        if let Err(e) = crate::deadruns::close(core, &self.project) {
+            eprintln!("kapel serve: a run that will never start is not closed: {e}");
+        }
         if let Some(desk) = self.desk.as_mut().filter(|_| !held) {
             let waiting = start_first(desk, self.env.as_mut(), core, &ctx, executor, reading);
             results.push(waiting);
@@ -1226,6 +1243,39 @@ mod tests {
         stop.store(true, Ordering::Relaxed);
         server.join().unwrap().unwrap();
         assert_eq!(reached, ["7"]);
+    }
+
+    #[test]
+    fn of_two_held_units_with_one_id_only_the_one_of_the_named_project_is_released() {
+        let feeds = [OwnerStops::default(), OwnerStops::default()];
+        let mut drivers = [("demo", &feeds[0]), ("other", &feeds[1])].map(|(project, feed)| {
+            let inputs = GiveOutInputs {
+                base_tip: None,
+                env_version_checked: true,
+                known_requirements: Vec::new(),
+            };
+            let driver = Driver::new(
+                kapel_plan::parse_plan(PLAN).unwrap(),
+                project.into(),
+                inputs,
+                Settings::default(),
+                Vec::new(),
+                Box::new(StandIn),
+                Box::new(Script(VecDeque::new(), Vec::new())),
+            );
+            driver.with_stops(feed.clone())
+        });
+        share_stops(&mut drivers);
+        let shared = drivers[0].stops().unwrap();
+        shared.left_queue(&[("other".to_owned(), "U-1".to_owned())]);
+        drivers[0].hand_on_stops();
+        let host = Host::new().unwrap();
+        let held = feeds.map(|feed| {
+            let mut held = std::collections::HashSet::from(["U-1".to_owned()]);
+            feed.apply(&host, &mut std::collections::HashSet::new(), &mut held);
+            held.len()
+        });
+        assert_eq!(held, [1, 0]);
     }
 
     #[test]

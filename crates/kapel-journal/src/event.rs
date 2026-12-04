@@ -51,11 +51,24 @@ pub struct Event {
     pub data: Option<Value>,
 }
 
+/// Times of an ended entry (ms since epoch), set by the program (R-100).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Times {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queued_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_ms: Option<u64>,
+    pub finished_ms: u64,
+}
+
 /// An event as stored: the event plus the write time (ms since epoch) set by the journal.
 /// It is `Serialize` only: no public way to build it from JSON, so time cannot be set from outside.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Recorded {
     at_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    times: Option<Times>,
     #[serde(flatten)]
     event: Event,
 }
@@ -63,18 +76,31 @@ pub struct Recorded {
 #[derive(Deserialize)]
 struct Stored {
     at_ms: u64,
+    times: Option<Times>,
     #[serde(flatten)]
     event: Event,
 }
 
 /// Reads a stored line back (journal internals only).
 pub(crate) fn parse_stored(text: &str) -> Result<Recorded, serde_json::Error> {
-    serde_json::from_str(text).map(|s: Stored| Recorded::stamp(s.event, s.at_ms))
+    serde_json::from_str(text).map(|s: Stored| Recorded {
+        times: s.times,
+        ..Recorded::stamp(s.event, s.at_ms)
+    })
 }
 
 impl Recorded {
     pub(crate) fn stamp(event: Event, at_ms: u64) -> Self {
-        Self { at_ms, event }
+        Self {
+            at_ms,
+            times: None,
+            event,
+        }
+    }
+
+    pub(crate) fn timed(mut self, times: Option<Times>) -> Self {
+        self.times = times;
+        self
     }
 
     pub fn at_ms(&self) -> u64 {
@@ -83,6 +109,10 @@ impl Recorded {
 
     pub fn event(&self) -> &Event {
         &self.event
+    }
+
+    pub fn times(&self) -> Option<&Times> {
+        self.times.as_ref()
     }
 }
 
@@ -131,6 +161,46 @@ mod tests {
         keys.sort_unstable();
         assert_eq!(keys, ["kind", "project", "seq", "who"]);
         assert_eq!(v["who"], serde_json::json!({"role": "program"}));
+    }
+
+    #[test]
+    fn record_with_times_is_written_and_parsed_back() {
+        let times = Times {
+            queued_ms: Some(10),
+            started_ms: None,
+            finished_ms: 30,
+        };
+        let mut r = Recorded::stamp(full(), 30);
+        r.times = Some(times.clone());
+        let v = serde_json::to_value(&r).unwrap();
+        assert_eq!(v["times"], serde_json::json!({"queued_ms": 10, "finished_ms": 30}));
+        let back = parse_stored(&v.to_string()).unwrap();
+        assert_eq!(back.times(), Some(&times));
+        assert_eq!(back, r);
+    }
+
+    #[test]
+    fn record_without_times_writes_no_times_key() {
+        let v = serde_json::to_value(Recorded::stamp(minimal(), 5)).unwrap();
+        assert!(v.get("times").is_none());
+        let back = parse_stored(&v.to_string()).unwrap();
+        assert_eq!(back.times(), None);
+    }
+
+    #[test]
+    fn stored_times_with_unknown_field_are_not_read() {
+        let mut v = serde_json::to_value(Recorded::stamp(minimal(), 5)).unwrap();
+        v["times"] = serde_json::json!({"finished_ms": 5});
+        assert!(parse_stored(&v.to_string()).is_ok());
+        v["times"]["paused_ms"] = serde_json::json!(1);
+        assert!(parse_stored(&v.to_string()).is_err());
+    }
+
+    #[test]
+    fn input_event_with_times_is_rejected() {
+        let mut v = serde_json::to_value(minimal()).unwrap();
+        v["times"] = serde_json::json!({"finished_ms": 5});
+        assert!(serde_json::from_value::<Event>(v).is_err());
     }
 
     #[test]

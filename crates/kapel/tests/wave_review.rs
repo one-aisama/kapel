@@ -32,9 +32,11 @@ unit = [{ id = "U-1", item = "P-1", title = "t", files = ["b.txt"], size = 10, c
 "#;
 
 /// The center's first answer to the wave review is refused; its second one is good.
+/// Each message it is asked with is kept as one line in the file `<program>.asked`.
 const CLAUDE: &str = r#"#!/bin/sh
 while read -r line; do
     case "$line" in *'"type":"user"'*) ;; *) continue ;; esac
+    printf '%s\n' "$line" >> "$0.asked"
     case "$line" in
         *'not accepted'*) answer='DECISION: wave\n{\"items\":[{\"item\":\"P-1\",\"outcome\":\"continue\"}]}' ;;
         *) answer='later' ;;
@@ -114,6 +116,11 @@ fn an_ended_wave_with_an_open_item_is_reviewed_by_the_center() -> R {
         driver.turn(&mut core);
         std::thread::sleep(Duration::from_millis(50));
     }
+    // A few more turns: a second review of the same wave end would show up here.
+    for _ in 0..10 {
+        driver.turn(&mut core);
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let events: Vec<_> = core.events_after(0).iter().map(|r| r.event()).collect();
     let kinds: Vec<_> = events.iter().map(|e| (e.kind.as_str(), &e.data)).collect();
     let of = |kind: &str| events.iter().find(|e| e.kind == kind);
@@ -124,6 +131,14 @@ fn an_ended_wave_with_an_open_item_is_reviewed_by_the_center() -> R {
     }
     let outcome = of("item_outcome").and_then(|e| e.data.as_ref());
     assert_eq!(outcome.map(|d| &d["item"]), Some(&"P-1".into()), "{kinds:#?}");
+    assert_eq!(outcome.map(|d| &d["outcome"]), Some(&"continue".into()), "{kinds:#?}");
+    let count = |kind: &str| events.iter().filter(|e| e.kind == kind).count();
+    assert_eq!(count("wave_reviewed"), 1, "{kinds:#?}");
+    assert_eq!(count("wave_review_gave_up"), 0, "{kinds:#?}");
+    // The first answer was refused: the same stand-in was asked again, with the refusal.
+    let asked = std::fs::read_to_string(dir.0.join("claude.asked"))?;
+    let refused: Vec<_> = asked.lines().map(|line| line.contains("not accepted")).collect();
+    assert_eq!(refused, [false, true], "{asked}");
     let called = of("center_called").and_then(|e| e.data.as_ref());
     assert_eq!(called.map(|d| &d["case"]), Some(&"wave".into()));
     Ok(())

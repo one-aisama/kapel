@@ -1,12 +1,14 @@
 //! The findings of a red system check of a handed-in unit, journaled with their place (R-145).
 
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use kapel_core::core::Core;
 use kapel_gate::place::{Finding, Place, findings};
 use kapel_gate::steps::Gate;
-use kapel_runs::local::{Limiter, Step};
+use kapel_runs::local::{Limiter, Step, run_gate_report};
 use kapel_runs::sandbox::Sandbox;
 use serde_json::{Value, json};
 
@@ -18,14 +20,83 @@ use crate::stepoutput::run_step;
 /// Where each system check of a gate leaves its output: in the clone, outside its work tree.
 const OUTPUT: &str = ".git/kapel-check-output";
 
+/// [`OUTPUT`] as the Windows command shell takes it.
+const WINDOWS_OUTPUT: &str = r".git\kapel-check-output";
+
+/// Where the Windows read of the output leaves its copy.
+const WINDOWS_COPY: &str = r".git\kapel-check-copy";
+
+/// How much of the end of that copy is read.
+const COPY_BYTES: u64 = 16 * 1024;
+
 /// `steps` where each system check sends both its streams to [`OUTPUT`]; its exit code stays.
-pub(crate) fn keeping_output(mut steps: Vec<Step>) -> Vec<Step> {
-    // On Windows a step is one line of `cmd.exe`, so it is left as it is.
-    let checks = steps.iter_mut().filter(|step| step.name.starts_with(SYSTEM_CHECK));
-    for step in checks.filter(|_| !cfg!(windows)) {
-        step.run = format!("exec > {OUTPUT} 2>&1\n{}", step.run);
+pub(crate) fn keeping_output(steps: Vec<Step>) -> Vec<Step> {
+    keeping_output_on(cfg!(windows), steps)
+}
+
+fn keeping_output_on(windows: bool, mut steps: Vec<Step>) -> Vec<Step> {
+    for step in steps.iter_mut().filter(|step| step.name.starts_with(SYSTEM_CHECK)) {
+        step.run = if windows {
+            windows_keeping(&step.run)
+        } else {
+            format!("exec > {OUTPUT} 2>&1\n{}", step.run)
+        };
     }
     steps
+}
+
+/// One line of `cmd.exe` that runs `script` in a `cmd.exe` of its own, with both streams kept.
+/// Every character the outer shell would act on is escaped, so the inner one gets the script as
+/// it is, and its exit code is that of the line. More lines than one stay more, so do not run.
+fn windows_keeping(script: &str) -> String {
+    let mut escaped = String::new();
+    for next in script.trim_end().chars() {
+        if r#"()<>&|^""#.contains(next) {
+            escaped.push('^');
+        }
+        escaped.push(next);
+    }
+    format!(r#"cmd.exe /d /s /c ^"{escaped}^" > {WINDOWS_OUTPUT} 2>&1"#)
+}
+
+/// The step that reads the kept output; on Windows into [`WINDOWS_COPY`], as a step there hands
+/// no output back.
+fn read_step(windows: bool) -> Step {
+    let run = if windows {
+        format!("type {WINDOWS_OUTPUT} > {WINDOWS_COPY}")
+    } else {
+        format!("cat {OUTPUT}")
+    };
+    Step {
+        name: "findings".to_owned(),
+        run,
+        heavy: false,
+        timeout_secs: 30,
+    }
+}
+
+/// The end of the kept output, read by a step in `sandbox`; `None` if it cannot be had.
+fn kept_output(folder: &Path, limiter: &Limiter, sandbox: &Sandbox) -> Option<String> {
+    if !cfg!(windows) {
+        let ended = run_step(folder, read_step(false), limiter, sandbox);
+        return (ended.exit == Some(0)).then(|| ended.output.unwrap_or_default());
+    }
+    let copy = folder.join(WINDOWS_COPY);
+    // A file by this name, even a link, must not pass for the copy.
+    if fs::remove_file(&copy).is_err() && copy.symlink_metadata().is_ok() {
+        return None;
+    }
+    let run = run_gate_report(folder, &[read_step(true)], limiter, sandbox);
+    // A link could lead out of the sandbox, so only a regular file is read.
+    if run.gate.steps.first()?.exit != Some(0) || !copy.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut file = File::open(&copy).ok()?;
+    let length = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(length.saturating_sub(COPY_BYTES))).ok()?;
+    let mut bytes = Vec::new();
+    file.take(COPY_BYTES).read_to_end(&mut bytes).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// What one red system check found in a commit of a unit.
@@ -50,21 +121,14 @@ pub(crate) fn tell(
     let Some(check) = failed.iter().find_map(|name| name.strip_prefix(SYSTEM_CHECK)) else {
         return;
     };
-    let read = Step {
-        name: "findings".to_owned(),
-        run: format!("cat {OUTPUT}"),
-        heavy: false,
-        timeout_secs: 30,
-    };
     // Read inside the sandbox, so a link left there leads nowhere outside; nothing to prepare.
     let mut sandbox = sandbox.clone();
     sandbox.prepare.clear();
-    let ended = run_step(folder, read, limiter, &sandbox);
-    if ended.exit != Some(0) {
+    let Some(output) = kept_output(folder, limiter, &sandbox) else {
         eprintln!("kapel: no findings of the check {check:?}: its output cannot be had");
         return;
-    }
-    let findings = findings(&ended.output.unwrap_or_default());
+    };
+    let findings = findings(&output);
     if findings.is_empty() {
         return;
     }
@@ -155,6 +219,55 @@ mod tests {
         assert_eq!(found[0].commit.as_deref(), Some("abc"));
         let places = json!([{"file": "src/a.rs", "line": 12, "text": "long line"}]);
         assert_eq!(found[0].data, Some(json!({"check": "size", "findings": places})));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::*;
+
+    fn step(name: &str, run: &str) -> Step {
+        Step {
+            name: name.to_owned(),
+            run: run.to_owned(),
+            heavy: true,
+            timeout_secs: 30,
+        }
+    }
+
+    #[test]
+    fn a_windows_system_check_is_one_line_that_keeps_both_streams() {
+        let check = format!("{SYSTEM_CHECK}size");
+        let steps = vec![step("tests", "a & b"), step(&check, "a \"b|c\" && (d <e >f ^g)\r\n")];
+        let built = keeping_output_on(true, steps);
+        assert_eq!(built[0].run, "a & b");
+        let line = r#"cmd.exe /d /s /c ^"a ^"b^|c^" ^&^& ^(d ^<e ^>f ^^g^)^" > .git\kapel-check-output 2>&1"#;
+        assert_eq!(built[1].run, line);
+        let two = keeping_output_on(true, vec![step(&check, "a\nb")]);
+        assert!(two[0].run.contains('\n'));
+        let read = r"type .git\kapel-check-output > .git\kapel-check-copy";
+        assert_eq!(read_step(true).run, read);
+        assert_eq!(read_step(false).run, "cat .git/kapel-check-output");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_shell_keeps_both_streams_and_the_exit_code() -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::windows::process::CommandExt;
+
+        let dir = crate::testdir::TestDir::new("kapel-findings", "cmd")?;
+        fs::create_dir(dir.join(".git"))?;
+        let shell = |line: &str| {
+            let mut command = std::process::Command::new("cmd.exe");
+            command.raw_arg(format!(r#"/d /s /c "{line}""#));
+            command.current_dir(&*dir).status()
+        };
+        let script = r#"echo "a & (b)"& (echo err)>&2& exit 3"#;
+        assert_eq!(shell(&windows_keeping(script))?.code(), Some(3));
+        assert_eq!(shell(&read_step(true).run)?.code(), Some(0));
+        let copy = fs::read_to_string(dir.join(WINDOWS_COPY))?;
+        assert_eq!(copy.lines().collect::<Vec<_>>(), [r#""a & (b)""#, "err"]);
         Ok(())
     }
 }

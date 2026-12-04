@@ -237,18 +237,56 @@ mod tests {
         }
     }
 
-    /// A folder that can be listed but not entered: names and types are read, metadata is not.
+    /// A folder that can be listed but not entered (names and types are read, metadata is not);
+    /// its permissions come back on drop, so also when the test fails.
+    #[cfg(unix)]
+    struct Unenterable(PathBuf, fs::Permissions);
+
+    #[cfg(unix)]
+    impl Unenterable {
+        fn new(folder: PathBuf) -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            let before = fs::metadata(&folder).unwrap().permissions();
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o600)).unwrap();
+            Self(folder, before)
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Unenterable {
+        fn drop(&mut self) {
+            // A panic here, during a failing test, would abort the whole test run.
+            let _ = fs::set_permissions(&self.0, self.1.clone());
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn entries_with_unreadable_metadata_do_not_end_the_walk() {
-        use std::os::unix::fs::PermissionsExt;
-        let mut set = tools("broken", &[("a.rs", ""), ("b.rs", "")]);
-        let root = set.root.clone();
-        let mode = |bits| fs::set_permissions(&root, fs::Permissions::from_mode(bits));
-        mode(0o600).unwrap();
-        let map = set.call("code_map", &json!({}));
-        mode(0o700).unwrap();
-        assert_eq!(map, Ok("(no matches)\n".into()));
+        let mut set = tools("broken", &[("a/b.rs", ""), ("c.rs", "")]);
+        let both = "| `a/b.rs` | (no header) |\n| `c.rs` | (no header) |\n";
+        for (folder, left) in [("a", "| `c.rs` | (no header) |\n"), ("", "(no matches)\n")] {
+            let _locked = Unenterable::new(set.root.join(folder));
+            // A privileged user enters the folder all the same, so nothing is broken for it.
+            let privileged = fs::metadata(set.root.join("a/b.rs")).is_ok();
+            let map = set.call("code_map", &json!({}));
+            assert_eq!(map, Ok(if privileged { both } else { left }.into()), "{folder:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failing_test_gets_the_folder_permissions_back() {
+        let set = tools("restored", &[("a.rs", "")]);
+        let permissions = || fs::metadata(&set.root).unwrap().permissions();
+        let before = permissions();
+        let failed = std::panic::catch_unwind(|| {
+            let _locked = Unenterable::new(set.root.clone());
+            // Unwinds like a failed assertion, without printing a panic message.
+            std::panic::resume_unwind(Box::new(()));
+        });
+        assert!(failed.is_err());
+        assert_eq!(permissions(), before);
     }
 
     #[test]

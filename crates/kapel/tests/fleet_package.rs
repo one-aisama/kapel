@@ -108,10 +108,11 @@ fn a_device_with_a_newer_package_gets_a_line_only_after_its_repair() -> R {
         claude: dir.0.join("claude").to_string_lossy().into_owned(),
     };
     let driver = build_driver(&mut core, options)?;
-    // The local device admits another project only, so that every line of this one needs the fleet.
+    // The local device admits every project that asks (R-060) and its load is the real one of this machine. Its card
+    // has less memory than a new line needs free, so that every line needs the fleet however idle this machine is.
     let local = DeviceId::new("local").map_err(|e| e.to_string())?;
-    let card = json!({"os": "linux", "os_version": "6", "memory_mib": 8192, "cores": 4, "cpu_model": "m",
-        "programs": {}, "env_version": "1", "projects": ["other"], "kind": "own"});
+    let card = json!({"os": "linux", "os_version": "6", "memory_mib": 1, "cores": 4, "cpu_model": "m",
+        "programs": {}, "env_version": "1", "projects": ["sample"], "kind": "own"});
     core.record(device_event("device_added", &local, card))?;
     core.record(device_event("device_confirmed", &local, json!({})))?;
     let mut driver = with_local_desk(&mut core, driver, "sample", &config)?;
@@ -126,7 +127,9 @@ fn a_device_with_a_newer_package_gets_a_line_only_after_its_repair() -> R {
     assert_eq!(withheld, [(Some("dev-a"), Some("2"))]);
     assert_eq!(events(&core, "run_started").count(), 0);
 
-    std::fs::remove_dir_all(dir.0.join("root/sample/.environment.git"))?;
+    // The owner's repair, in one step: a check that still runs never sees half a repository.
+    let environment = dir.0.join("root/sample/.environment.git");
+    std::fs::rename(environment, dir.0.join("root/sample/.environment.old"))?;
     turn_until(&mut core, &mut driver, |core| events(core, "run_started").count() > 0);
     let devices: Vec<_> = events(&core, "run_started").map(|e| e.device.as_deref()).collect();
     assert_eq!(devices, [Some("dev-a")]);

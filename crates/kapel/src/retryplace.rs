@@ -17,6 +17,14 @@ use crate::remoteclone::RemoteRepo;
 use crate::suite::{Suites, unrun};
 use crate::systemsgate::system_gate;
 
+/// The name run and retry events carry for this device.
+pub const LOCAL_DEVICE: &str = "local";
+
+/// The name events carry for the device of a retry placement; `None` is this device.
+pub fn device_name(remote: Option<&RemoteRepo>) -> &str {
+    remote.map_or(LOCAL_DEVICE, |remote| remote.device.id.as_str())
+}
+
 /// The device of the try number `attempt` of a run, where 0 is the first run; `None` is this
 /// device. Further tries rotate over the fleet devices with the system `local`, by id, and then
 /// this device, so with another device two tries in a row are never on the same one.

@@ -13,17 +13,19 @@ use crate::fleet::FleetAlive;
 use crate::fleetpackages::FleetPackages;
 use crate::harness::{HarnessParts, LocalHarness};
 use crate::host::Host;
+use crate::journaled::journaled_folders;
 pub use crate::localconfig::local_config_text;
 use crate::localconfig::{connection_dirs, local_pin};
 use crate::newcomer::newcomer;
 use crate::pagescreation::CreationParts;
 use crate::pageslive::HostLive;
-use crate::projectfiles::{ProjectFiles, known_requirements, load_project_or};
+use crate::projectfiles::{ProjectFiles, known_requirements, load_project_or, read_local};
 use crate::recheck::Rechecker;
 use crate::remoteclone::RemoteRepo;
 use crate::remoteserve::{Places, desk_alive, wire};
 use crate::remover::Remover;
 use crate::serving::Serving;
+use crate::stepkeeper::StepKeeper;
 use crate::wire_devices::local_device_added;
 use crate::wire_register::register_event;
 use kapel_core::core::Core;
@@ -188,6 +190,30 @@ pub fn local_drivers(core: &mut Core, projects: Vec<PathBuf>, device: Option<Str
     Ok(drivers)
 }
 
+/// A [`local_driver`] per project of the journal that no driver of `served` serves (R-142, R-060); one that
+/// cannot be built is printed and left out.
+pub fn journaled_drivers(core: &mut Core, served: &[Driver]) -> Vec<Driver> {
+    let given: Vec<(String, PathBuf)> = served.iter().filter_map(Driver::served).collect();
+    let (names, folders): (HashSet<String>, Vec<PathBuf>) = given.into_iter().unzip();
+    let mut drivers = Vec::new();
+    for (name, folder) in journaled_folders(core.events_after(0), &folders) {
+        // A project given by --project from another folder is not served twice.
+        if names.contains(&name) {
+            continue;
+        }
+        // The build would register whatever other project the folder holds.
+        let built = read_local(&folder).and_then(|(_, file)| match file.name == name {
+            true => local_driver(core, folder.clone(), None),
+            false => Err(format!("the folder holds the project {}", file.name)),
+        });
+        match built {
+            Ok(driver) => drivers.push(driver),
+            Err(error) => eprintln!("kapel serve: {name} in {}: {error}", folder.display()),
+        }
+    }
+    drivers
+}
+
 /// The desk of `serve --project` without `--device`: this device runs the sessions, and the sign of life is
 /// the fleet's when the driver places lines; the packages of a fleet are checked (R-062, R-063, R-067, R-083).
 pub fn with_local_desk(core: &mut Core, driver: Driver, name: &str, config_text: &str) -> Result<Driver, String> {
@@ -336,6 +362,10 @@ pub fn build_with(
         host: host.clone(),
         pin: pin.clone(),
     };
+    // The steps are read from the files of this device: a pinned driver's sessions write elsewhere.
+    let keeper = remote
+        .is_none()
+        .then(|| StepKeeper::new(project.clone(), claude.clone(), limiter.clone()));
     let desk = CenterDesk::new(desk_parts, u32::try_from(stop).unwrap_or(99));
     // The creation session of a new project is a center.
     let creation = CreationParts {
@@ -365,6 +395,7 @@ pub fn build_with(
     let harness = LocalHarness::new(parts, next)
         .with_read_limit(read_limit)
         .with_device_cards(&cards);
+    let card_versions = harness.card_versions();
     let remote = remote.map(Arc::new);
     // The package of a pinned device is the desk's to check, off the turn: no install over ssh here (R-010).
     let env_check = match &remote {
@@ -389,6 +420,9 @@ pub fn build_with(
         assumed,
     });
     feed = feed.with_rules(known).with_center(desk);
+    if let Some(keeper) = keeper {
+        feed = feed.with_steps(keeper);
+    }
     let inputs = GiveOutInputs {
         // The driver takes the tip from the feed at every turn.
         base_tip: None,
@@ -404,7 +438,7 @@ pub fn build_with(
         driver = driver.with_placer(placer);
     }
     let driver = driver.with_stops(stops).with_creation(creation).with_remover(remover);
-    let mut driver = driver.with_folder(project);
+    let mut driver = driver.with_folder(project).with_card_versions(card_versions);
     if let Some(check) = env_check {
         driver = driver.with_env_check("local", check);
     }
@@ -445,6 +479,7 @@ fn named<E: Display>(what: impl Display) -> impl FnOnce(E) -> String {
 pub(crate) mod tests {
     use super::*;
     use kapel_model::UnitStatus;
+    use kapel_project::template::Step;
     use std::time::{Duration, Instant};
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
@@ -539,6 +574,36 @@ what = "w"
         );
         assert!(!turn.contains("Started { unit"), "{turn}");
         assert!(!stand.0.join("root").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_turn_of_the_built_driver_follows_a_rechecked_card() -> Outcome {
+        let (dir, repo) = sample("rechecked")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let stand = crate::remoteclone::tests::Fixture::new("rechecked", crate::remoteclone::tests::LOCAL_SH);
+        let id = kapel_device::DeviceId::new("dev-a").map_err(|error| format!("{error:?}"))?;
+        let added = |version: &str| {
+            let card = serde_json::json!({"os": "linux", "os_version": "6", "memory_mib": 4096, "cores": 8,
+                "cpu_model": "m", "programs": {"claude": version}, "env_version": "3", "projects": ["demo"],
+                "kind": "own"});
+            kapel_wire::device::device_event("device_added", &id, card)
+        };
+        core.record(added("2.1.1"))?;
+        let options = ServeOptions {
+            project: repo,
+            config_text: "usage_assumed_percent = 10".into(),
+            claude: "claude".into(),
+        };
+        let mut driver = build_with(&mut core, options, None, Some(stand.remote()))?;
+        let versions = driver
+            .card_versions
+            .clone()
+            .ok_or("the driver follows no card versions")?;
+        assert_eq!(versions.get("dev-a").as_deref(), Some("2.1.1"));
+        core.record(added("2.1.3"))?;
+        driver.turn(&mut core);
+        assert_eq!(versions.get("dev-a").as_deref(), Some("2.1.3"));
         Ok(())
     }
 
@@ -679,6 +744,55 @@ done
         let id = kapel_device::DeviceId::new("local").map_err(|error| format!("{error:?}"))?;
         let pool = crate::devpool::DevicePool::rebuild(core.events_after(0), "demo").pool;
         assert_eq!(pool.state(&id), Some(kapel_device::PoolState::InPool), "{outcome:?}");
+        Ok(())
+    }
+
+    /// A stand-in creation session: writes the description into the project `$0` and ends its turn.
+    const CREATION: &str = r#"read -r line
+mkdir -p "$0/.kapel/template"
+cat > "$0/.kapel/template/description.toml" <<'END'
+task = "a list"
+goal = "track"
+in_scope = ["add"]
+out_of_scope = ["share"]
+scenarios = [{ text = "add", check = "listed" }]
+constraints = ["offline"]
+unclear = []
+END
+echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}'
+cat > /dev/null
+"#;
+
+    #[test]
+    fn a_served_core_records_the_step_a_creation_session_wrote() -> Outcome {
+        let (dir, repo) = sample("creationstep")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let who = serde_json::from_value(serde_json::json!({"role": "program"}))?;
+        let made = register_event(core.events_after(0), "demo", ProjectKind::New, who)?;
+        core.record(made.ok_or("already registered")?.1)?;
+        let options = ServeOptions {
+            project: repo.clone(),
+            config_text: String::new(),
+            claude: "false".into(),
+        };
+        let mut driver = build_driver(&mut core, options)?;
+        let mut launching = crate::sessiontask::tests::launching("sh")?;
+        launching.tag.record.number = "creation-1".into();
+        launching.tag.record.role = Role::Center;
+        launching.tag.unit = String::new();
+        launching.args = vec!["-c".into(), CREATION.into(), repo.display().to_string()];
+        driver.host().ok_or("no host")?.launch(launching)?;
+        let done = |core: &Core| {
+            let mut events = core.events_after(0).iter().map(|r| r.event());
+            events.any(|e| e.kind == "project_step_done")
+        };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !done(&core) && Instant::now() < deadline {
+            driver.turn(&mut core);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let next = kapel_project::steplog::progress("demo", core.events_after(0)).next();
+        assert_eq!(next, Some(Step::Principles), "{:#?}", core.events_after(0));
         Ok(())
     }
 

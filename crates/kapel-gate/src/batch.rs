@@ -1,5 +1,7 @@
 //! One review for a batch of small units of one module, one verdict each (R-057).
 
+use crate::reviewtask::parse_verdict;
+
 /// A unit offered for a batch review.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BatchUnit {
@@ -43,6 +45,30 @@ pub fn check_batch(units: &[BatchUnit], small_lines: u32) -> Result<(), BatchRef
 /// The unit ids, one verdict slot each, in order.
 pub fn verdict_slots(units: &[BatchUnit]) -> Vec<String> {
     units.iter().map(|u| u.id.clone()).collect()
+}
+
+/// A unit id with its verdict (passed, reasons), if the answer holds a readable one.
+pub type UnitVerdict = (String, Option<(bool, String)>);
+
+/// Reads the answer of a batch reviewer: one entry per id, in order. A unit's verdict is the one
+/// under its only `UNIT <id>` line; a missing, repeated or unreadable block gives none (R-058).
+pub fn parse_batch_verdicts(answer: &str, ids: &[String]) -> Vec<UnitVerdict> {
+    let mut blocks: Vec<(&str, Vec<&str>)> = Vec::new();
+    for line in answer.lines() {
+        if let Some(id) = line.strip_prefix("UNIT ") {
+            blocks.push((id.trim_end(), Vec::new()));
+        } else if let Some((_, body)) = blocks.last_mut() {
+            body.push(line);
+        }
+    }
+    let verdict = |id: &String| {
+        let mut own = blocks.iter().filter(|(found, _)| found == id);
+        match (own.next(), own.next()) {
+            (Some((_, body)), None) => parse_verdict(&body.join("\n")),
+            _ => None,
+        }
+    };
+    ids.iter().map(|id| (id.clone(), verdict(id))).collect()
 }
 
 #[cfg(test)]
@@ -98,6 +124,34 @@ mod tests {
             check_batch(&units, 40),
             Err(BatchRefusal::NotSmallKind { unit: "U-1".into() })
         );
+    }
+
+    fn read(answer: &str) -> Vec<UnitVerdict> {
+        parse_batch_verdicts(answer, &["U-1".into(), "U-2".into(), "U-3".into()])
+    }
+
+    fn got(id: &str, passed: bool, reasons: &str) -> UnitVerdict {
+        (id.into(), Some((passed, reasons.into())))
+    }
+
+    #[test]
+    fn three_units_get_three_verdicts_in_the_order_of_the_ids() {
+        let answer = "Done.\nUNIT U-2\nVERDICT: fail\ntoo complex\nUNIT U-1\nVERDICT: pass\nsmall\n\nUNIT U-3\r\nVERDICT: pass\r\n";
+        let want = [
+            got("U-1", true, "small"),
+            got("U-2", false, "too complex"),
+            got("U-3", true, ""),
+        ];
+        assert_eq!(read(answer), want);
+    }
+
+    #[test]
+    fn a_missing_unreadable_or_repeated_verdict_is_none() {
+        let answer = "UNIT U-1\nVERDICT: pass\nUNIT U-2\nlooks fine\nVERDICT: pass";
+        let none = |id: &str| (id.to_string(), None);
+        assert_eq!(read(answer), [got("U-1", true, ""), none("U-2"), none("U-3")]);
+        let twice = "UNIT U-1\nVERDICT: pass\nUNIT U-1\nVERDICT: fail";
+        assert_eq!(read(twice), [none("U-1"), none("U-2"), none("U-3")]);
     }
 
     #[test]

@@ -10,7 +10,7 @@ use std::thread::JoinHandle;
 use crate::fullrunjob::record_merge_checked;
 use crate::localos::local_os;
 use crate::remoteclone::RemoteRepo;
-use crate::retryplace::{self, SplitRun, run_split_gate};
+use crate::retryplace::{self, SplitRun, device_name, run_split_gate};
 use crate::suite::{Suites, unrun};
 use kapel_core::core::Core;
 use kapel_gate::steps::Gate;
@@ -308,7 +308,7 @@ fn no_result(core: &mut Core, ask: &MergeAsk, fleet: &BTreeMap<String, Arc<Remot
     let data = serde_json::json!({"try": done + 1});
     // A faulted journal is never a hold: the merge runs again after recovery.
     let next = retryplace::place(fleet, local_os(), done + 1);
-    let device = next.as_ref().map_or("local", |remote| remote.device.id.as_str());
+    let device = device_name(next.as_deref());
     let written = record(core, ask, "merge_retried", data, Some(device.to_owned()));
     Ok(Settled::Retry(written.err().unwrap_or_else(|| why.to_owned())))
 }

@@ -10,8 +10,8 @@ use kapel_project::projectseed::seed_files;
 use crate::localos::local_os;
 use crate::remoteclone::core_git;
 
-/// The git settings of the first commit: it needs no git config and runs no hooks.
-const AS_KAPEL: [&str; 8] = [
+/// The git settings of a commit by Kapel: it needs no git config and runs no hooks.
+pub(crate) const AS_KAPEL: [&str; 8] = [
     "-c",
     "user.name=Kapel",
     "-c",

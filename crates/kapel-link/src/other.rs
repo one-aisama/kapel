@@ -2,13 +2,37 @@
 
 use serde::{Deserialize, Serialize};
 
-/// A connection of an environment.
+/// A connection of an environment, or one the owner added (R-140).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConnectionRow {
     pub name: String,
     pub connected: bool,
     pub projects: Vec<String>,
+    pub open_sessions: u32,
+    /// The harness, the IDE of the connection.
+    #[serde(default)]
+    pub harness: String,
+    /// The device of an added connection; empty for an environment.
+    #[serde(default)]
+    pub device: String,
+    /// The owner's label of the account, never a secret; empty for an environment.
+    #[serde(default)]
+    pub login: String,
+}
+
+/// A connection record of a project: one harness with one login on one device (R-140).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectionRecordRow {
+    pub name: String,
+    pub harness: String,
+    /// The account label of the login, never a secret.
+    pub login: String,
+    pub device: String,
+    pub connected: bool,
+    /// Whether this is the primary connection of the project.
+    pub primary: bool,
     pub open_sessions: u32,
 }
 
@@ -38,6 +62,8 @@ pub enum NotificationKind {
     Question,
     VersionRelease,
     Security,
+    /// The usage of a subscription reached its threshold.
+    Usage,
     Other,
 }
 

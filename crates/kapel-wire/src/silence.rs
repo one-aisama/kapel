@@ -9,6 +9,10 @@ use kapel_sessions::{Registry, SessionState};
 use serde_json::json;
 
 const BROKE_OFF: &str = "session_broke_off";
+/// A sub-center ended its turn and waits for the next case.
+const TURN: &str = "subcenter_turn";
+/// A case or a keep-alive was sent to a sub-center.
+const SENT: &str = "subcenter_sent";
 
 /// A working session that has been silent longer than the threshold.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,7 +33,8 @@ pub fn last_movement(events: &[Recorded], project: &str, unit: &str) -> Option<u
 }
 
 /// The working sessions of the project whose latest event is older at `now_ms` than `session_silent_secs`
-/// and that have not broken off yet, in list order; a threshold of 0 finds none.
+/// and that have not broken off yet, in list order; a threshold of 0 finds none. A sub-center that ended
+/// its turn and was sent nothing since waits and is not silent.
 pub fn silent(events: &[Recorded], project: &str, now_ms: u64) -> Result<Vec<Silent>, SettingsLogError> {
     let settings = settings_from_events(events, project)?;
     let secs = settings.get("session_silent_secs").unwrap_or(1800);
@@ -53,7 +58,9 @@ pub fn silent(events: &[Recorded], project: &str, now_ms: u64) -> Result<Vec<Sil
             continue;
         };
         let silent_ms = now_ms.saturating_sub(last.at_ms());
-        if broke_off || silent_ms <= limit_ms {
+        let mut kinds = events.iter().filter(of_session).map(|r| r.event().kind.as_str());
+        let waiting = kinds.rfind(|kind| [TURN, SENT].contains(kind)) == Some(TURN);
+        if broke_off || waiting || silent_ms <= limit_ms {
             continue;
         }
         let created = events
@@ -178,6 +185,25 @@ mod tests {
         assert_eq!(silent(core.events_after(0), "p", later + 9_000_000)?.len(), 1);
         event(&mut core, "1", "session_result")?;
         assert_eq!(silent(core.events_after(0), "p", later + 9_000_000)?, []);
+        Ok(())
+    }
+
+    #[test]
+    fn a_subcenter_after_its_turn_is_silent_only_after_a_later_send() -> R {
+        let (_dir, mut core) = working("turn")?;
+        event(&mut core, "1", TURN)?;
+        event(&mut core, "1", "tokens_used")?;
+        let later = last_at(&core) + 9_000_000;
+        assert_eq!(silent(core.events_after(0), "p", later)?, []);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        event(&mut core, "1", SENT)?;
+        let at = last_at(&core);
+        assert_eq!(silent(core.events_after(0), "p", at + 1_800_000)?, []);
+        let found = silent(core.events_after(0), "p", at + 1_800_001)?;
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].last_movement_ms, at);
+        event(&mut core, "1", TURN)?;
+        assert_eq!(silent(core.events_after(0), "p", at + 9_000_000)?, []);
         Ok(())
     }
 
