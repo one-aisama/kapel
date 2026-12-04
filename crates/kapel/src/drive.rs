@@ -185,6 +185,12 @@ fn withdraw_items(core: &mut Core, project: &str, device: &str) {
     }
 }
 
+/// The system clock in seconds since the Unix epoch; 0 when it is before the epoch.
+fn system_secs() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |since| since.as_secs())
+}
+
 /// Drives the build loop of one project, one scheduled turn at a time.
 pub struct Driver {
     /// The view of `base` the loop builds from.
@@ -211,6 +217,8 @@ pub struct Driver {
     cleaner: Option<Cleaner>,
     /// Set only by [`Driver::with_remover`]; without it no unit folder is removed.
     remover: Option<Remover>,
+    /// The seconds handed to the remover; the system clock unless [`Driver::with_clock`] set another.
+    clock: Box<dyn Fn() -> u64 + Send>,
     /// Set only by [`Driver::with_env_check`]; without it `inputs.env_version_checked` stays as built.
     env: Option<EnvGate>,
     /// The session host the executor and the feed run on, if they run on one.
@@ -257,6 +265,7 @@ impl Driver {
             unchanged: None,
             cleaner: None,
             remover: None,
+            clock: Box::new(system_secs),
             env: None,
             host: None,
             stops: None,
@@ -292,6 +301,12 @@ impl Driver {
     /// Has the folders of merged and dropped units removed, ticked once each turn (R-015, R-063, R-077).
     pub fn with_remover(mut self, remover: Remover) -> Self {
         self.remover = Some(remover);
+        self
+    }
+
+    /// Sets the clock, in seconds, whose time the remover is ticked with; the system clock by default (R-063).
+    pub fn with_clock(mut self, clock: impl Fn() -> u64 + Send + 'static) -> Self {
+        self.clock = Box::new(clock);
         self
     }
 
@@ -412,9 +427,7 @@ impl Driver {
             cleaner.tick(core.events_after(0), &self.project, &self.settings, SystemTime::now());
         }
         if let Some(remover) = &mut self.remover {
-            let since = SystemTime::now().duration_since(UNIX_EPOCH);
-            let now = since.map_or(0, |since| since.as_secs());
-            if let Err(e) = remover.tick(core, &self.project, &self.settings, now) {
+            if let Err(e) = remover.tick(core, &self.project, &self.settings, (self.clock)()) {
                 eprintln!("kapel serve: a removal of unit folders is not recorded: {e}");
             }
         }
