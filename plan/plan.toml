@@ -25195,3 +25195,15 @@ files = ["crates/kapel-tui/src/pages/new_session.rs"]
 size = 100
 check = "cargo test -p kapel-tui"
 what = """R-004. crates/kapel-tui/src/pages/new_session.rs: left and right change project (names of source.projects(), round the ends; another project refills the whole draft from its defaults), role (center, executor, reviewer), effort (low, medium, high, max) and permissions (default, accept_edits, plan, bypass); the hint of the arrows shows on these rows. Test with a stand-in source with two projects: the arrows change the choices and the draft of another project comes from its defaults. Draft: branch unit/U-2054 (`git show unit/U-2054:crates/kapel-tui/src/pages/new_session.rs`); this part completes the draft. Keep the added lines under the limit of 150."""
+
+# ---------- units added by a sub-center for item P-055: SC-94b: non-blocking review note of the served wave review test (R-051)
+
+[[unit]]
+id = "U-2254"
+item = "P-055"
+title = "The served wave review test checks the outcome value and the refused first answer"
+deps = []
+files = ["crates/kapel/tests/wave_review.rs"]
+size = 25
+check = "cargo test -p kapel"
+what = """R-043: in crates/kapel/tests/wave_review.rs the accepted answer is checked only by the item of the recorded item_outcome, and the refusal of the first answer only indirectly. Assert also the recorded outcome value of P-1 (the one the stand-in claude answers), and that exactly one wave_reviewed is recorded and no wave_review_gave_up, and that the stand-in was asked a second time (two sessions' worth of input or the retry message seen, whatever the test can observe without product changes). No product code change."""
