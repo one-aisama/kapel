@@ -1,14 +1,15 @@
 //! The start of one hosted session: what it is started with and what it shows (R-005, R-010).
 
+use crate::transcript::Transcripts;
 use kapel_claude::Incoming;
 use kapel_claude::outgoing::HookSpec;
 use kapel_claude::session::{Answer, Rule, Session, SessionError};
-use kapel_link::Ask;
+use kapel_link::{Ask, ConversationEntry, OpenAsk};
 use kapel_sessions::{
     DeviceCaps, Note, Notes, OpenRequests, OwnerReply, QUESTION_TOOL, RejectReason, SessionRecord, StartCheck,
     answer_open, check_start,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
@@ -130,9 +131,17 @@ fn watched(mut rule: Rule, answered: Arc<AtomicBool>, reports: mpsc::Sender<Seen
     })
 }
 
-/// The questions of each live session's oldest open request, by session number (R-124, R-139).
-/// A session whose oldest open request is no question, or that has none, has no entry.
-pub(crate) type Asked = Arc<Mutex<HashMap<String, Vec<Ask>>>>;
+/// What the host shows of its sessions, by session number; clones share it.
+#[derive(Clone, Default)]
+pub(crate) struct Asked {
+    /// The questions of each live session's oldest open request (R-124, R-139). A session whose
+    /// oldest open request is no question, or that has none, has no entry.
+    pub(crate) questions: Arc<Mutex<HashMap<String, Vec<Ask>>>>,
+    /// The conversations (R-125).
+    pub(crate) transcripts: Transcripts,
+    /// The started sessions that have no unit.
+    pub(crate) unitless: Arc<Mutex<HashSet<String>>>,
+}
 
 /// The questions of `request`; none if it is not a question.
 fn questions(request: Option<&Incoming>) -> Vec<Ask> {
@@ -154,11 +163,32 @@ fn questions(request: Option<&Incoming>) -> Vec<Ask> {
     .collect()
 }
 
-/// Brings the entry of session `number` in `asked` up to date with its open requests.
+/// What the conversation of session `number` shows of `request`, with its `questions`.
+fn open_ask(number: &str, request: Option<&Incoming>, questions: Vec<Ask>) -> Option<OpenAsk> {
+    let Some(Incoming::CanUseTool { tool_name, input, .. }) = request else {
+        return None;
+    };
+    let keys = ["command", "file_path", "path", "pattern", "url", "description"];
+    let mut texts = keys.iter().filter_map(|key| input[*key].as_str().map(str::trim));
+    let text = texts.find(|text| !text.is_empty()).unwrap_or_default();
+    let first = text.lines().next().unwrap_or_default();
+    Some(OpenAsk {
+        notification: format!("session/{number}"),
+        tool: tool_name.clone(),
+        line: first.chars().take(120).collect(),
+        questions,
+    })
+}
+
+/// Brings what `asked` shows of session `number` up to date with its open requests.
 fn publish(asked: &Asked, number: &str, open: &OpenRequests) {
-    let now = questions(open.oldest(number));
+    let request = open.oldest(number);
+    let now = questions(request);
+    asked
+        .transcripts
+        .set_ask(number, open_ask(number, request, now.clone()));
     // The map stays usable whatever a panicking holder of the lock did.
-    let mut asked = asked.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut asked = asked.questions.lock().unwrap_or_else(PoisonError::into_inner);
     if now.is_empty() {
         asked.remove(number);
     } else {
@@ -179,10 +209,30 @@ pub(crate) async fn run(
     let (reports, reported) = mpsc::channel();
     l.rule = watched(l.rule, answered.clone(), reports);
     let mut open = OpenRequests::default();
+    let prompt = l.prompt.clone();
     let mut session = match start(l).await {
         Ok(session) => session,
         Err(e) => return drop(reply.send(Err(e))),
     };
+    let number = tag.record.number.as_str();
+    let talk = &asked.transcripts;
+    {
+        let mut unitless = asked.unitless.lock().unwrap_or_else(PoisonError::into_inner);
+        if tag.unit.is_empty() {
+            unitless.insert(number.to_string());
+        } else {
+            unitless.remove(number);
+        }
+    }
+    talk.begin(number, tag.record.resumes.as_deref());
+    let first = if tag.unit.is_empty() && number.starts_with("owner-") {
+        ConversationEntry::Owner { text: prompt }
+    } else {
+        ConversationEntry::Note { text: prompt }
+    };
+    talk.push(number, first);
+    talk.set_busy(number);
+    // Before the reply: the conversation is there when the caller goes on.
     drop(reply.send(Ok(())));
     let emit = |what| {
         let tag = tag.clone();
@@ -201,6 +251,8 @@ pub(crate) async fn run(
                     if let Err(e) = session.send_user_message(&text).await {
                         break Some(e.to_string());
                     }
+                    talk.push(number, ConversationEntry::Note { text });
+                    talk.set_busy(number);
                 }
                 Some(Command::Answer(owner, reply)) => {
                     let outcome = answer_open(&mut open, &tag.record.number, &owner, &mut session).await;
@@ -225,6 +277,7 @@ pub(crate) async fn run(
                     }
                     // `next()` has run the rule: its notes go out before the line is acted on.
                     drain();
+                    talk.line(number, &line);
                     emit(Seen::Line(line));
                     if ruled {
                         emit(Seen::Answered);
@@ -249,6 +302,7 @@ pub(crate) async fn run(
     drain();
     // The process may have exited already; there is nothing to do about a failed kill.
     drop(session.close().await);
+    talk.end(number);
     emit(Seen::Closed(error));
 }
 
