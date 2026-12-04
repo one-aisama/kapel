@@ -25641,7 +25641,7 @@ what = """R-039, R-140. Defect: a project given by serve --project lists no conn
 id = "U-2294"
 item = "P-072"
 title = "serve: the running core records the template steps of a creation session"
-deps = ["U-2356", "U-2293"]
+deps = ["U-2360", "U-2293"]
 files = ["crates/kapel/src/feed.rs", "crates/kapel/src/serve.rs"]
 size = 80
 check = "cargo test -p kapel"
@@ -26324,3 +26324,25 @@ files = ["crates/kapel/src/host.rs"]
 size = 40
 check = "cargo test -p kapel"
 what = """R-006. Review note of U-2332: in crates/kapel host.rs the journal record answer_not_delivered for a kept center answer that is dropped carries the id of the question request it was for. Test."""
+
+# ---------- cut of U-2356 by the center: SC-111: 168 added lines, over the size limit. U-2356 dropped; its draft is on unit/U-2356.
+
+[[unit]]
+id = "U-2359"
+item = "P-072"
+title = "kapel: one attempt on a creation step runs on its own thread"
+deps = ["U-2355"]
+files = ["crates/kapel/src/steprun.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-109, R-010. First part of the step keeper's thread work. New module crates/kapel/src/steprun.rs: pub(crate) struct Running { number, step, words, the join handle } and a function that starts it from (folder, Arc of wire_steps::StepEnv, a clone of the events, session number, step, owner words, the last refused (step, tip, words)): the thread runs stepattempt::commit_folder, reads the main tip, and gives (tip, None) when step, tip and words equal the last refused one, else (tip, Some(stepattempt::attempt(..))). Plus is_finished and join (a panicked thread is an error text). Add the module line to lib.rs and rebuild docs/code-map.md. A small test on a temp repository (wire_steps::tests::Dir): an unwritten step gives NotWritten, and the same refused triple gives None. Draft: the dropped unit's code is on branch unit/U-2356 (git show unit/U-2356:crates/kapel/src/stepkeeper.rs); take only this part."""
+
+[[unit]]
+id = "U-2360"
+item = "P-072"
+title = "kapel: the step keeper records the creation session's steps and sends the next one"
+deps = ["U-2359"]
+files = ["crates/kapel/src/stepkeeper.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-109, R-124, R-010. New module crates/kapel/src/stepkeeper.rs on top of steprun.rs and stepmail.rs: pub struct StepKeeper::new(folder, claude, limiter) with a review limit of 600 s; turn_ended(session_number) marks the session due; advance(core, project, host) never blocks: it takes a returned attempt, starts a due one (due after a turn end, or when the owner words of the project grew), at most one at a time, then delivers the outboxes. Done: record only while the step is still next, then start the following step at once, or queue the line that all template steps are done and building starts. WaitsWord also calls wire_projectcli::raise_item. Add the module line to lib.rs and rebuild docs/code-map.md. One test, kept short, as in the draft: an unwritten step records nothing; written steps are recorded up to the one that waits for the word, with one inbox item. The whole unit, test included, must stay under 150 added lines. Draft: the dropped unit's code is on branch unit/U-2356 (git show unit/U-2356:crates/kapel/src/stepkeeper.rs); take only this part."""
