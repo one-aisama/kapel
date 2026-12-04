@@ -24410,3 +24410,15 @@ files = ["crates/kapel-tui/src/nocore.rs", "crates/kapel-tui/src/app.rs", "crate
 size = 100
 check = "cargo test -p kapel-tui -p kapel"
 what = """When the core is busy, kapel tui shows the home screen of a missing core: No core is running. In crates/kapel-tui/src/nocore.rs give the trait CoreAccess a method busy(&mut self) -> bool with the default false: true when the last connect found a core that accepted the connection but did not answer. App keeps that flag from its last try (and the first try in cli::main_with sets it too), and crates/kapel-tui/src/screen/home.rs shows the new text shell.core_busy (English: The core is busy; trying again) instead of shell.no_core when it is set; add the key to locales/tui/shell.en.toml and locales/tui/shell.ru.toml. In crates/kapel/src/tuicore.rs TuiCore sets it when the socket connects but the health request fails. Tests: a stand-in access that is busy renders core_busy and not no_core, one that is absent renders no_core; TuiCore over a socket that accepts and never answers is busy, over no socket it is not."""
+
+# ---------- units added by a sub-center for item P-038: SC-73e: found by running the program, the saved interface language is not used at start
+
+[[unit]]
+id = "U-2180"
+item = "P-038"
+title = "TUI starts in the saved interface language"
+deps = ["U-2000", "U-1864"]
+files = ["crates/kapel-tui/src/cli.rs"]
+size = 55
+check = "cargo test -p kapel-tui"
+what = """R-120, R-125: found by running the program: after the language is set to English in the settings window, the next start without --lang is Russian again while the window shows English. In src/cli.rs the run command keeps whether --lang was given; without it the run takes the language from the setting with the key 'language' of the chosen source (values ru and en), and Russian when the source has no such row; --lang wins. Shots keep their behaviour. Tests with the sample source and the offline source. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
