@@ -84,15 +84,22 @@ impl HandInEnds {
 
 #[cfg(all(test, unix))]
 mod tests {
+    use std::sync::Arc;
     use std::sync::mpsc::{self, Sender};
     use std::time::{Duration, Instant};
 
     use crate::recover::program_event;
     use kapel_runs::run::RunId;
+    use kapel_wire::buildloop::Signal;
     use kapel_wire::runevents::{record_run_queued, record_run_started};
     use serde_json::json;
 
     use super::*;
+    use crate::drive::Feed;
+    use crate::feed::{FeedParts, LocalFeed};
+    use crate::host::Host;
+    use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+    use crate::remoteclone::{core_git, create};
     use crate::sessiontask::tests::launching;
     use crate::testdir::TestDir;
 
@@ -160,6 +167,77 @@ mod tests {
         returned.data = Some(json!({"run": 1}));
         core.record(returned)?;
         assert!(turn.lost(core.events_after(0)));
+        Ok(())
+    }
+
+    #[test]
+    fn signals_returns_while_a_remote_hand_in_is_read_and_gives_it_afterwards() -> Result<(), Box<dyn std::error::Error>>
+    {
+        // The stand-in answers only after it is released, or after a minute.
+        let blocked =
+            format!(r#"n=0; while [ ! -e "$0.go" ] && [ $n -lt 1200 ]; do sleep 0.05; n=$((n+1)); done; {LOCAL_SH}"#);
+        let fixture = Fixture::new("handin-end", &blocked);
+        let (repo, base) = (fixture.0.join("repo"), fixture.commit());
+        let (units, go) = (fixture.0.join("units"), fixture.0.join("ssh.go"));
+        std::fs::create_dir(&units)?;
+        std::fs::write(units.join("U-001.base"), &base)?;
+        std::fs::write(&go, "")?;
+        let remote = Arc::new(fixture.remote());
+        create(&remote, &repo, "U-001", &base)?;
+        let folder = remote.folder("U-001");
+        let commit = [
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "work",
+        ];
+        let identity = ["-c", "user.name=t", "-c", "user.email=t@localhost"];
+        core_git(folder.as_ref(), &[&identity[..], &commit[..]].concat())?;
+        let tip = String::from_utf8(core_git(folder.as_ref(), &["rev-parse", "HEAD"])?)?;
+        std::fs::remove_file(&go)?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let host = Arc::new(Host::new()?);
+        let mut feed = LocalFeed::new(FeedParts {
+            repo,
+            units,
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: Arc::clone(&host),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        })
+        .with_remote(remote);
+        let mut core = Core::open(&fixture.0.join("journal.jsonl"))?;
+        host.launch(launching("sh")?)?;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let ended = |core: &Core| core.events_after(0).iter().any(|r| r.event().kind == "session_result");
+        while !ended(&core) && Instant::now() < deadline {
+            assert!(feed.signals(&mut core).is_empty());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(ended(&core));
+        assert!(feed.signals(&mut core).is_empty());
+        std::fs::write(&go, "")?;
+        let mut given = Vec::new();
+        while given.is_empty() && Instant::now() < deadline {
+            given = feed.signals(&mut core);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (session, unit, commit) = ("7".to_owned(), "U-001".to_owned(), tip.trim().to_owned());
+        assert_eq!(given.first(), Some(&Signal::HandedIn { session, unit, commit }));
         Ok(())
     }
 }

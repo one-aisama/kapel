@@ -24,6 +24,7 @@ use crate::centerdesk::CenterDesk;
 use crate::drive::Feed;
 use crate::fullrunner::FullRunner;
 use crate::gatejob::{gate_steps, spawn_gate_telling, with_system_checks};
+use crate::handin_end::{EndedTurn, HandInEnds, Read};
 use crate::host::{Host, HostEvent, Seen, Tag};
 use crate::localos::local_os;
 use crate::lostfeed;
@@ -71,6 +72,8 @@ pub struct LocalFeed {
     stack: MergeStack,
     pub(crate) held: HashSet<String>,
     resume: Resume,
+    /// The ended turns whose hand-in is being read from a remote device (R-010).
+    handins: HandInEnds,
     full: FullRunner,
     rollbacks: Rollbacks,
     center: Option<CenterDesk>,
@@ -94,6 +97,7 @@ impl LocalFeed {
             stack: MergeStack::default(),
             held: HashSet::new(),
             resume: Resume::default(),
+            handins: HandInEnds::default(),
             full: FullRunner::default(),
             rollbacks: Rollbacks::default(),
             center: None,
@@ -135,11 +139,14 @@ impl LocalFeed {
         self.stops.clone()
     }
 
-    /// The end of a turn of a session that is not finished yet.
-    fn turn_ended(&mut self, core: &mut Core, tag: &Tag, is_error: bool, text: &str, signals: &mut Vec<Signal>) {
+    /// The end of a turn of a session that is not finished yet; `ready` is its hand-in, once read off the turn.
+    fn turn_ended(&mut self, core: &mut Core, turn: &EndedTurn, ready: Option<Read>, signals: &mut Vec<Signal>) {
+        let EndedTurn {
+            tag, text, is_error, ..
+        } = turn;
         let (number, unit) = (&tag.record.number, &tag.unit);
         if tag.record.role == Role::Reviewer {
-            let (ctx, text) = (context(&self.parts), (!is_error).then_some(text));
+            let (ctx, text) = (context(&self.parts), (!is_error).then_some(text.as_str()));
             if let Some(text) = text.filter(|text| parse_verdict(text).is_some()) {
                 report_violations(core, ctx.project, &self.parts.plan, &self.rules, text);
             }
@@ -147,13 +154,23 @@ impl LocalFeed {
         } else {
             let parts = &self.parts;
             let base = base_of(&parts.units, unit);
-            let read = base.as_deref().ok_or_else(|| format!("unit {unit} has no base"));
-            let read = read.and_then(|base| {
-                let remote = source(self.remote.as_ref(), &self.fleet, &tag.record.device)?;
-                read_unit(remote, &parts.repo, &parts.units, unit, base)
-            });
+            let known = base.as_deref().ok_or_else(|| format!("unit {unit} has no base"));
+            let from =
+                known.and_then(|base| Ok((base, source(self.remote.as_ref(), &self.fleet, &tag.record.device)?)));
+            let read = match (ready, from) {
+                (Some(read), _) => read,
+                (None, Ok((base, Some(remote)))) => {
+                    let (remote, base, unit) = (Arc::clone(remote), base.to_owned(), unit.clone());
+                    let (repo, units) = (parts.repo.clone(), parts.units.clone());
+                    let job = move || read_unit(Some(&remote), &repo, &units, &unit, &base);
+                    self.handins.ask(core, &parts.project.name, turn.clone(), Box::new(job));
+                    return;
+                }
+                (None, Ok((base, None))) => read_unit(None, &parts.repo, &parts.units, unit, base),
+                (None, Err(error)) => Err(error),
+            };
             // The text of a turn that ended in an error is not read as unclear.
-            let said = if is_error { "" } else { text };
+            let said = if *is_error { "" } else { text };
             match executor_turn(read, self.nudged.contains(number), said) {
                 TurnEnd::HandIn(commit) => {
                     crate::reportcheck::check(core, &parts.project.name, unit, &commit, text);
@@ -188,6 +205,16 @@ impl LocalFeed {
         }
         self.parts.host.close(number);
         self.finished.insert(number.clone());
+    }
+
+    /// Goes on with the turns whose remote hand-in is read now.
+    fn remote_ends(&mut self, core: &mut Core, signals: &mut Vec<Signal>) {
+        for (turn, read) in self.handins.finished() {
+            let number = &turn.tag.record.number;
+            if !self.finished.contains(number) && !self.stopped.contains(number) {
+                self.turn_ended(core, &turn, Some(read), signals);
+            }
+        }
     }
 
     /// A session that ended before its turn did.
@@ -305,7 +332,8 @@ impl Feed for LocalFeed {
                         && !self.finished.contains(&tag.record.number)
                         && !self.stopped.contains(&tag.record.number)
                     {
-                        self.turn_ended(core, &tag, *is_error, text, &mut signals);
+                        let turn = EndedTurn::new(&tag, text, *is_error);
+                        self.turn_ended(core, &turn, None, &mut signals);
                     }
                 }
                 Seen::Answered => {
@@ -360,6 +388,7 @@ impl Feed for LocalFeed {
                 Seen::Closed(_) => {}
             }
         }
+        self.remote_ends(core, &mut signals);
         let (parts, ctx) = (&self.parts, context(&self.parts));
         let commands = |events: &[Recorded], unit: &str| {
             let steps = steps(parts, unit, events).into_iter();
