@@ -103,6 +103,7 @@ pub mod runorder;
 pub mod runparts;
 pub mod runplace;
 pub mod runwait;
+pub mod seedfolder;
 pub mod serve;
 pub mod serving;
 mod sessionnotes;
