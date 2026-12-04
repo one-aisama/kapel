@@ -692,6 +692,7 @@ dependencies = [
  "kapel-core",
  "kapel-device",
  "kapel-env",
+ "kapel-gate",
  "kapel-journal",
  "kapel-link",
  "kapel-metrics",
