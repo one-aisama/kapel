@@ -8,6 +8,7 @@ pub mod coderules;
 pub mod counter;
 pub mod countersignal;
 pub mod declared;
+pub mod declaredchange;
 pub mod devicecheck;
 pub mod generalrules;
 pub mod helpcount;
