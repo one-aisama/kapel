@@ -275,7 +275,10 @@ pub fn build_with(
     let known = ids.map(|(rule, (_, check))| (rule.id.clone(), check.clone())).collect();
     let rules = loaded.rules;
     let read_limit = settings.get("read_limit_lines");
-    let harness = LocalHarness::new(parts, next).with_read_limit(read_limit);
+    let cards = crate::devcard::cards_from_events(core.events_after(0), &name);
+    let harness = LocalHarness::new(parts, next)
+        .with_read_limit(read_limit)
+        .with_device_cards(&cards);
     let remote = remote.map(Arc::new);
     // The package of a pinned device is the desk's to check, off the turn: no install over ssh here (R-010).
     let env_check = match &remote {
