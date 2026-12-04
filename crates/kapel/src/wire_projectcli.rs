@@ -97,7 +97,7 @@ pub fn step(journal: &Path, socket: &Path, project: &Path, step_name: &str, env:
 }
 
 /// Records an inbox item for a refused step that waits for the owner's word, unless one is open on its subject.
-fn raise_item(core: &mut Core, project_dir: &Path, step: Step) -> Result<(), String> {
+pub(crate) fn raise_item(core: &mut Core, project_dir: &Path, step: Step) -> Result<(), String> {
     let events = core.events_after(0);
     let Some((target, title)) = waits_for_word(project_dir, events, step) else {
         return Ok(());
