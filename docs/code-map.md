@@ -670,6 +670,7 @@
 | `crates/kapel/src/systemsgate.rs` | The gate of a commit on a fleet device of another required system, in a folder of its own (R-133, R-053). |
 | `crates/kapel/src/systemwait.rs` | A handed-in unit waiting for a required system that no fleet device has asks the owner once (R-133, R-068). |
 | `crates/kapel/src/testdir.rs` | Test-only temp folder guard that removes the folder when dropped. |
+| `crates/kapel/src/tuicore.rs` | The core as `kapel tui` reaches it: connects when it answers and starts it detached (R-125, R-010). |
 | `crates/kapel/src/turns.rs` | What the end of an executor's turn means: hand-in, unclear view, one nudge, or give up (R-015, R-019, R-058). |
 | `crates/kapel/src/unitdirs.rs` | The unit folders of a local run and the base each one was made from (R-015, R-077). |
 | `crates/kapel/src/unitgone.rs` | Which unit folders are due for removal, folded from the journal (R-015, R-077). |

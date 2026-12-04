@@ -112,6 +112,7 @@ pub mod systemsgate;
 mod systemwait;
 #[cfg(test)]
 mod testdir;
+pub mod tuicore;
 pub mod turns;
 pub mod unitdirs;
 pub mod unitgone;
