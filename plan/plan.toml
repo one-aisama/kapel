@@ -26218,3 +26218,65 @@ files = ["crates/kapel-pages/src/connect.rs"]
 size = 70
 check = "cargo test -p kapel-pages"
 what = """R-140, from a review note: add one test in connect.rs (or the test of the connection records in backend.rs): a project whose listing names a connection with no added record shows a row with that name, empty harness, login and device and connected false; an added connection whose harness environment is disconnected shows its harness, login and device with connected false."""
+
+# ---------- units added by a sub-center for item P-051: SC-92b review notes of the edit fork and batch review
+
+[[unit]]
+id = "U-2349"
+item = "P-051"
+title = "R-051: a given-up edit proposal counts as closed for the fork"
+deps = []
+files = ["crates/kapel-wire/src/editfork.rs"]
+size = 35
+check = "cargo test -p kapel-wire"
+what = """Requirement R-051, review note. In editfork.rs apply_mark treats a proposal as already closed only after a center_decision. A center_gave_up caused by the proposal closes it too: refuse the mark then. Test on a real journal."""
+
+[[unit]]
+id = "U-2350"
+item = "P-051"
+title = "R-057: one unreadable unit does not spoil the review group of a module"
+deps = []
+files = ["crates/kapel-wire/src/smallreview.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """Requirement R-057, review notes. In smallreview.rs, when the diff of one other handed-in unit of the module cannot be read, leave that unit out of the group instead of failing the whole answer (the asked unit's own read error stays an error). Say in the doc comment that the module comes from the planned files and the size and the tests-only mark from the touched ones. Tests: an unreadable other unit is left out; a handed-in unit above the setting is left out; an unknown unit is an error."""
+
+[[unit]]
+id = "U-2351"
+item = "P-051"
+title = "R-057: a rejected batch is journaled and its units are not grouped again"
+deps = ["U-2350"]
+files = ["crates/kapel-wire/src/batchstart.rs", "crates/kapel-wire/src/smallreview.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Requirement R-057, review notes. (1) In batchstart.rs, when smallreview fails for a handed-in unit (for example its diff cannot be read) the unit is reviewed alone without any trace: record a journal event review_batch_unreadable with the reason, except for the ordinary refusal of a unit that is not eligible. (2) After batch_review_rejected, smallreview must not take that hand-in of the unit into a later group. Tests for both, and for a group of one: it is an ordinary review with a session of the unit."""
+
+[[unit]]
+id = "U-2352"
+item = "P-051"
+title = "R-057: the batch verdict parser takes the header style of the prompt"
+deps = []
+files = ["crates/kapel-gate/src/batch.rs", "crates/kapel-sessions/src/startreview.rs"]
+size = 50
+check = "cargo test -p kapel-sessions -p kapel-gate"
+what = """Requirement R-057, review notes. The batch reviewer prompt writes headers '## UNIT <id>' while the parser in batch.rs accepts only a bare 'UNIT <id>' line, so a reviewer who copies the header style gets no verdict: accept both forms. In startreview.rs refuse an empty batch with a dedicated error instead of an unknown unit with an empty id. Tests for both."""
+
+[[unit]]
+id = "U-2353"
+item = "P-051"
+title = "R-057: the verdict of a batch unit names its reviewer session"
+deps = []
+files = ["crates/kapel-wire/src/gateresult.rs"]
+size = 75
+check = "cargo test -p kapel-wire"
+what = """Requirements R-057, R-100. record_review in gateresult.rs takes who, device and package version from the latest reviewer session created for the unit; a batch reviewer session has no unit, so the review_verdict of a batch unit lacks them. When the unit's latest reviewer start is a batch_review_started event, take them from the session_created event of the session it names. Test on a real journal."""
+
+[[unit]]
+id = "U-2354"
+item = "P-051"
+title = "R-057: a batch reviewer is recognised by its batch and starts in the repository on every harness"
+deps = ["U-2352"]
+files = ["crates/kapel/src/harness.rs", "crates/kapel/src/fleetharness.rs", "crates/kapel/src/remoteharness.rs", "crates/kapel-wire/src/sessionexec.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """Requirement R-057. harness.rs recognises a batch reviewer by the prefix of its prompt, and fleetharness.rs and remoteharness.rs can still start it in a clone of the first unit's branch only, which does not hold the other units' commits. Give the harness a firm signal that the start is a batch (not the prompt text, unless nothing smaller exists) and make the fleet and remote harnesses start a batch reviewer in the project repository like the local one, without making a review clone. If this does not fit the size limit, stop and propose the cut. Test: through a wrapping harness a batch reviewer starts in the project repository."""
