@@ -9,7 +9,7 @@ use kapel_sessions::{
     DeviceCaps, Note, Notes, OpenRequests, OwnerReply, QUESTION_TOOL, RejectReason, SessionRecord, StartCheck,
     answer_open, check_start,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
@@ -67,6 +67,8 @@ pub struct Launching {
 /// What a session showed: a stream line, or its end with the error text, if any.
 pub enum Seen {
     Line(Incoming),
+    /// A result line after which the session goes on with a queued message of the owner (R-125).
+    Followed(Incoming),
     /// A permission request was answered: by the session's rule the one just shown, or by the
     /// owner the oldest open one.
     Answered,
@@ -93,6 +95,8 @@ pub type Reply = mpsc::Sender<Result<(), String>>;
 /// A command to one session task.
 pub enum Command {
     Send(String),
+    /// A message of the owner (R-125); the `Reply` tells whether the session takes it.
+    Say(String, Reply),
     /// The owner's reply to the oldest open request; the `Reply` gets the outcome.
     Answer(OwnerReply, Reply),
     Close,
@@ -196,6 +200,20 @@ fn publish(asked: &Asked, number: &str, open: &OpenRequests) {
     }
 }
 
+/// Why the session of `tag` takes no message of the owner now; `busy` tells that a turn runs.
+fn takes(tag: &Tag, busy: bool) -> Result<(), String> {
+    let number = &tag.record.number;
+    let owner = number.starts_with("owner-");
+    if !tag.unit.is_empty() || !(owner || number.starts_with("creation-")) {
+        return Err(format!("session {number} takes no messages of the owner"));
+    }
+    // An owner session is closed after its turn.
+    if owner && !busy {
+        return Err(format!("session {number} is finished"));
+    }
+    Ok(())
+}
+
 /// The life of one session: from its start to its Closed event.
 pub(crate) async fn run(
     mut l: Launching,
@@ -239,9 +257,11 @@ pub(crate) async fn run(
         drop(seen.send(HostEvent { tag, seen: what }));
     };
     let drain = || notes.take().into_iter().for_each(|note| emit(Seen::Note(note)));
+    // Whether a turn runs, and the messages of the owner that wait for its end.
+    let (mut busy, mut queued) = (true, VecDeque::new());
     let error = loop {
         // A command cancels `next()`. `Send` is only sent between turns (after a result line),
-        // when `next()` is not in the middle of answering a request. `Answer` comes within a turn,
+        // when `next()` is not in the middle of answering a request; `Say` writes only then too. `Answer` comes within a turn,
         // while the session waits for it: `next()` then waits for the next line in a channel
         // receive, and cancelling that loses no line. `next()` also suspends while it writes a
         // rule's answer to another request; that is one short line into a pipe the harness reads.
@@ -253,6 +273,22 @@ pub(crate) async fn run(
                     }
                     talk.push(number, ConversationEntry::Note { text });
                     talk.set_busy(number);
+                    busy = true;
+                }
+                Some(Command::Say(text, reply)) => {
+                    let mut outcome = takes(&tag, busy);
+                    if outcome.is_ok() && !busy {
+                        outcome = session.send_user_message(&text).await.map_err(|e| e.to_string());
+                    }
+                    if outcome.is_ok() {
+                        talk.push(number, ConversationEntry::Owner { text: text.clone() });
+                        talk.set_busy(number);
+                        if busy {
+                            queued.push_back(text);
+                        }
+                        busy = true;
+                    }
+                    drop(reply.send(outcome));
                 }
                 Some(Command::Answer(owner, reply)) => {
                     let outcome = answer_open(&mut open, &tag.record.number, &owner, &mut session).await;
@@ -277,14 +313,27 @@ pub(crate) async fn run(
                     }
                     // `next()` has run the rule: its notes go out before the line is acted on.
                     drain();
+                    let ended = matches!(line, Incoming::Result { .. });
+                    let follows = if ended { queued.pop_front() } else { None };
+                    busy = follows.is_some() || busy && !ended;
                     talk.line(number, &line);
-                    emit(Seen::Line(line));
+                    if follows.is_some() {
+                        talk.set_busy(number);
+                        emit(Seen::Followed(line));
+                    } else {
+                        emit(Seen::Line(line));
+                    }
                     if ruled {
                         emit(Seen::Answered);
                     }
                     if let Some(reason) = rejected {
                         emit(Seen::Rejected(reason));
                         break None;
+                    }
+                    if let Some(text) = follows
+                        && let Err(e) = session.send_user_message(&text).await
+                    {
+                        break Some(e.to_string());
                     }
                 }
                 Some(Err(SessionError::Parse(_))) => {}
@@ -309,6 +358,7 @@ pub(crate) async fn run(
 #[cfg(all(test, unix))]
 pub(crate) mod tests {
     use super::*;
+    use crate::testdir::TestDir;
     use kapel_sessions::{Effort, NewSession, Permissions, SystemRef};
     use std::thread::JoinHandle;
     use std::time::Duration;
@@ -399,7 +449,7 @@ pub(crate) mod tests {
 
     fn next(session: &Hosted) -> Result<Seen, mpsc::RecvTimeoutError> {
         let event = session.events.recv_timeout(LIMIT)?;
-        assert_eq!(event.tag.record.number, "7");
+        assert!(event.tag.record.number.ends_with('7'));
         Ok(event.seen)
     }
 
@@ -419,6 +469,46 @@ pub(crate) mod tests {
         session.commands.send(Command::Close)?;
         assert!(matches!(next(&session)?, Seen::Closed(None)));
         assert!(session.task.join().is_ok());
+        Ok(())
+    }
+
+    /// A stand-in that answers each user message once the file `$0` is there.
+    const GATED: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
+        while [ ! -e "$0" ]; do sleep 0.01; done
+        case "$line" in *more*) text=heard ;; *) text=done ;; esac
+        echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"'$text'"}'
+    ;; esac; done"#;
+
+    fn say(session: &Hosted) -> Result<Result<(), String>, Box<dyn std::error::Error>> {
+        let (reply, answer) = mpsc::channel();
+        session.commands.send(Command::Say("more".into(), reply))?;
+        Ok(answer.recv_timeout(LIMIT)?)
+    }
+
+    #[test]
+    fn a_message_said_during_a_turn_follows_its_result_and_an_idle_owner_session_refuses()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-sessiontask", "said")?;
+        let gate = dir.join("gate");
+        let mut l = launching("sh")?;
+        l.tag.record.number = "owner-7".into();
+        l.tag.unit = String::new();
+        l.args = vec!["-c".into(), GATED.into(), gate.to_string_lossy().into_owned()];
+        let session = hosted(l)?;
+        session.reply.recv_timeout(LIMIT)??;
+        say(&session)??;
+        std::fs::write(gate, "")?;
+        assert!(matches!(next(&session)?, Seen::Followed(Incoming::Result { text, .. }) if text == "done"));
+        assert!(matches!(next(&session)?, Seen::Line(Incoming::Result { text, .. }) if text == "heard"));
+        assert_eq!(say(&session)?, Err("session owner-7 is finished".into()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_session_takes_no_messages_of_the_owner() -> Result<(), Box<dyn std::error::Error>> {
+        let session = hosted(launching("sh")?)?;
+        session.reply.recv_timeout(LIMIT)??;
+        assert_eq!(say(&session)?, Err("session 7 takes no messages of the owner".into()));
         Ok(())
     }
 

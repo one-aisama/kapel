@@ -41,6 +41,7 @@ pub mod host;
 pub mod hostprep;
 pub mod journalgate;
 pub mod limiterwait;
+mod linebatch;
 pub mod localconfig;
 pub mod localdevices;
 mod localos;
@@ -115,6 +116,7 @@ mod systemwait;
 #[cfg(test)]
 mod testdir;
 pub mod transcript;
+pub mod tuicore;
 pub mod turns;
 pub mod unitdirs;
 pub mod unitgone;
