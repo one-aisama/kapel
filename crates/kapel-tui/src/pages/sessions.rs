@@ -268,7 +268,9 @@ mod tests {
     use crate::data::sessions::tests::session;
     use crate::draw::rows::Kind;
     use crate::pages::Page;
+    use crate::sample::Sample;
     use crate::shot::{press, sample_app, typed};
+    use crate::source::Offline;
     use ratatui::crossterm::event::KeyCode;
 
     /// Every section title, and every session row as prefix with name, project and context.
@@ -469,6 +471,47 @@ mod tests {
             assert_eq!(app.win().map(|w| &w.page), Some(&Page::NewSession));
             assert_eq!(app.pages.new_session.draft.project, "crm-sync");
         }
+    }
+
+    /// Presses n on the Sessions page with the cursor on the system session, whose row gives no
+    /// project.
+    fn n_on_the_system_row(app: &mut App) {
+        app.go(Page::Sessions);
+        press(app, &[KeyCode::Down; 9]);
+        let row = app.win().and_then(|w| selected(app, w));
+        assert_eq!(row.map(|s| (s.place, s.project)), Some((Place::System, None)));
+        typed(app, "n");
+        assert_eq!(app.win().map(|w| &w.page), Some(&Page::NewSession));
+    }
+
+    #[test]
+    fn n_takes_the_project_of_the_current_session_when_the_row_gives_none() {
+        let mut app = sample_app();
+        app.open_session("crm-sync");
+        // The first project of the source is another one.
+        let first = app.source.projects().into_iter().next().map(|p| p.name);
+        assert_ne!(first.as_deref(), Some("crm-sync"));
+        n_on_the_system_row(&mut app);
+        assert_eq!(app.pages.new_session.draft.project, "crm-sync");
+    }
+
+    #[test]
+    fn n_takes_the_first_project_of_the_source_without_a_current_session() {
+        let mut app = App::new(Box::new(Sample::default()));
+        assert!(app.cur_session().is_none());
+        let first = app.source.projects().into_iter().next().map(|p| p.name);
+        n_on_the_system_row(&mut app);
+        assert_eq!(Some(app.pages.new_session.draft.project.clone()), first);
+    }
+
+    #[test]
+    fn n_without_any_project_says_so_and_opens_no_panel() {
+        let mut app = App::new(Box::new(Offline));
+        app.go(Page::Sessions);
+        typed(&mut app, "n");
+        assert_eq!(app.toast, Some(t("work.new_no_project")));
+        assert_eq!(app.stack.len(), 1);
+        assert_eq!(app.win().map(|w| &w.page), Some(&Page::Sessions));
     }
 
     #[test]
