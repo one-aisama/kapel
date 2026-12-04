@@ -1,14 +1,11 @@
 //! The environment package of a project on an ssh device, kept in a bare repository there (R-083, R-037, R-061).
 
-use std::sync::Arc;
-
 use kapel_device::sshrun::SshOutput;
 use kapel_env::devicecheck::{DeviceReport, Gate, check_device};
 use kapel_env::package::{Package, Version, plan_install};
 use kapel_journal::Event;
 use kapel_project::localproject::LocalProject;
 
-use crate::drive::EnvCheck;
 use crate::envcheck;
 use crate::remoteclone::{RemoteRepo, plain_name};
 
@@ -124,13 +121,6 @@ fn judge(remote: &RemoteRepo, expected: Version, version: Option<Version>) -> Ga
     check_device(expected, &report)
 }
 
-/// [`envcheck::driver_check`] for the package on the device; the event names the device.
-pub(crate) fn driver_check(remote: Arc<RemoteRepo>, project: LocalProject) -> Result<EnvCheck, String> {
-    ensure(&remote, &project)?;
-    let expected = envcheck::package(&project)?.version;
-    Ok(Box::new(move || answer(&remote, &project, expected)))
-}
-
 /// `None` when the device holds `expected`, otherwise the event that says why not; a blocked device is
 /// installed again so that a later answer passes.
 pub(crate) fn answer(remote: &RemoteRepo, project: &LocalProject, expected: Version) -> Option<Event> {
@@ -207,10 +197,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_driver_check_withholds_once_for_an_older_version() {
-        let fixture = Fixture::new("env-driver", LOCAL_SH);
-        let remote = Arc::new(fixture.remote());
-        let mut check = driver_check(remote.clone(), project(2)).unwrap();
+    fn the_package_answer_withholds_once_for_an_older_version() {
+        let fixture = Fixture::new("env-answer", LOCAL_SH);
+        let remote = fixture.remote();
+        assert_eq!(ensure(&remote, &project(2)), Ok(()));
+        let check = || answer(&remote, &project(2), Version(2));
         assert_eq!(check(), None);
         // The device goes back to an older package.
         std::fs::remove_dir_all(repository(&remote).unwrap()).unwrap();
@@ -222,12 +213,12 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_driver_check_marks_a_newer_or_damaged_package_but_not_an_unreachable_device() {
+    fn the_package_answer_marks_a_newer_or_damaged_package_but_not_an_unreachable_device() {
         let script = format!(r#"[ -e "$0.down" ] && {{ echo 'no route' >&2; exit 255; }}; {LOCAL_SH}"#);
         let fixture = Fixture::new("env-owner", &script);
-        let remote = Arc::new(fixture.remote());
-        let mut check = driver_check(remote.clone(), project(2)).unwrap();
-        let mut needs_owner = || check().unwrap().data.unwrap()["needs_owner"].clone();
+        let remote = fixture.remote();
+        assert_eq!(ensure(&remote, &project(2)), Ok(()));
+        let needs_owner = || answer(&remote, &project(2), Version(2)).unwrap().data.unwrap()["needs_owner"].clone();
         std::fs::remove_dir_all(repository(&remote).unwrap()).unwrap();
         assert_eq!(ensure(&remote, &project(3)), Ok(()));
         assert_eq!(needs_owner(), "newer");

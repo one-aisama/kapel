@@ -24,7 +24,15 @@ pub fn jobs(events: &[Recorded], project: Option<&str>) -> Jobs {
                         state: JobState::Waiting,
                         device: None,
                         since_ms: rec.at_ms(),
+                        waits: None,
                     });
+                }
+            }
+            "run_waits" => {
+                let Some(at) = run_job(&active, event) else { continue };
+                if active[at].state == JobState::Waiting {
+                    let reason = event.data.as_ref().and_then(|data| data.get("reason"));
+                    active[at].waits = reason.and_then(|reason| reason.as_str()).map(str::to_owned);
                 }
             }
             "run_finished" => {
@@ -51,6 +59,7 @@ pub fn jobs(events: &[Recorded], project: Option<&str>) -> Jobs {
                     "run_started" => {
                         active[at].state = JobState::Running;
                         active[at].device.clone_from(&event.device);
+                        active[at].waits = None;
                     }
                     _ => {
                         active[at].state = JobState::Waiting;
@@ -75,6 +84,7 @@ pub fn jobs(events: &[Recorded], project: Option<&str>) -> Jobs {
                             state: JobState::Waiting,
                             device: None,
                             since_ms: rec.at_ms(),
+                            waits: None,
                         });
                     }
                 } else if let Some(at) = open {
@@ -172,6 +182,25 @@ mod tests {
         let returned = jobs(core.events_after(0), Some("q"));
         assert_eq!(returned.active[0].state, JobState::Waiting);
         assert_eq!(returned.active[0].device, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_queued_run_shows_why_it_waits_until_it_starts() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-jobs-waits-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        put(&mut core, "p", "run_queued", Some("U-1"), json!({"run": "1"}))?;
+        let busy = json!({"run": "1", "data": {"reason": "busy"}});
+        put(&mut core, "p", "run_waits", Some("U-1"), busy.clone())?;
+        let waiting = jobs(core.events_after(0), None);
+        assert_eq!(waiting.active[0].waits.as_deref(), Some("busy"));
+
+        put(&mut core, "p", "run_started", None, json!({"run": "1", "device": "d"}))?;
+        assert_eq!(jobs(core.events_after(0), None).active[0].waits, None);
+        // A wait journaled for a running run is not a reason the job waits.
+        put(&mut core, "p", "run_waits", Some("U-1"), busy)?;
+        assert_eq!(jobs(core.events_after(0), None).active[0].waits, None);
         Ok(())
     }
 

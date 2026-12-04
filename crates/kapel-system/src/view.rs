@@ -111,7 +111,10 @@ pub fn items(system: &System, section: ViewSection) -> Vec<Item> {
         ViewSection::Utilities => parts(&system.utilities),
         ViewSection::Watchers => parts(&system.watchers),
         ViewSection::Counters => parts(&system.counters),
-        ViewSection::Rules => parts(&system.rules),
+        ViewSection::Rules => {
+            let own: Vec<Item> = parts(&system.rules);
+            own.into_iter().chain(elements(system, ElementKind::Rule)).collect()
+        }
         ViewSection::GuardsAndHooks => {
             let hooks = system
                 .hooks
@@ -257,6 +260,36 @@ mod tests {
         for (section, expected) in expected {
             assert_eq!(items(&web, section), expected, "{}", section.label());
         }
+    }
+
+    #[test]
+    fn rule_elements_follow_the_rule_parts_and_stay_out_of_guards_and_checks() {
+        let mut web = packaged();
+        web.rules = vec![part("english")];
+        let guards = items(&web, ViewSection::GuardsAndHooks);
+        let checks = items(&web, ViewSection::Checks);
+        web.package
+            .elements
+            .insert(0, element("naming", ElementKind::Rule, true));
+        web.package.elements.push(element("tone", ElementKind::Rule, false));
+        let rules = [
+            about("english"),
+            item("naming", "about naming", "web/package/naming"),
+            item("tone", "about tone (off)", "web/package/tone"),
+        ];
+        assert_eq!(items(&web, ViewSection::Rules), rules);
+        assert_eq!(items(&web, ViewSection::GuardsAndHooks), guards);
+        assert_eq!(items(&web, ViewSection::Checks), checks);
+    }
+
+    #[test]
+    fn setting_and_norm_elements_are_listed_in_no_section() {
+        let mut web = packaged();
+        let listed = |web: &System| ViewSection::ALL.map(|s| items(web, s));
+        let before = listed(&web);
+        web.package.elements.push(element("tls", ElementKind::Setting, true));
+        web.package.elements.push(element("asvs", ElementKind::Norm, true));
+        assert_eq!(listed(&web), before);
     }
 
     #[test]

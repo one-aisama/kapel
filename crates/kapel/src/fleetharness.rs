@@ -3,14 +3,13 @@
 use crate::harness::LocalHarness;
 use crate::placer::Placer;
 use crate::remoteclone::RemoteRepo;
-use crate::remoteenv;
 use crate::remoteharness::launch_remote;
 use crate::unitdirs;
 use kapel_gate::reviewtask::ParentText;
 use kapel_model::Role;
 use kapel_plan::PlanFile;
 use kapel_runs::run::Requirements;
-use kapel_sessions::{Started, WorkerRequest, reviewer_rules};
+use kapel_sessions::{SessionGift, Started, WorkerRequest, reviewer_rules};
 use kapel_wire::sessionexec::Harness;
 use kapel_wire::unitclone::create_unit_folder;
 use std::collections::{BTreeMap, HashMap};
@@ -81,16 +80,12 @@ impl FleetHarness {
     }
 
     /// Starts an executor on the ssh device it was placed on, or on this one.
-    fn launch_placed(&mut self, started: &Started, remote: Option<&RemoteRepo>) -> Result<(), String> {
+    fn launch_placed(&mut self, started: &Started, remote: Option<&Arc<RemoteRepo>>) -> Result<(), String> {
         let Some(remote) = remote else {
             return self.local.launch(started);
         };
-        if let Err(error) = remoteenv::ensure(remote, &self.local.parts().project) {
-            // A number is launched once, also when the launch fails.
-            drop(self.local.take_asked(&started.record.number));
-            return Err(error);
-        }
-        launch_remote(&mut self.local, remote, started)
+        let project = self.local.parts().project.clone();
+        launch_remote(&mut self.local, remote, started, Some(project))
     }
 }
 
@@ -113,8 +108,18 @@ impl Harness for FleetHarness {
         self.local.role_model(model);
     }
 
+    fn gift(&mut self, gift: SessionGift) {
+        self.local.gift(gift);
+    }
+
     fn replan(&mut self, plan: &PlanFile) {
         self.local.replan(plan);
+    }
+
+    fn must_wait(&mut self, unit: &str, needs: &Requirements) -> bool {
+        let project = &self.local.parts().project.name;
+        let lacking = *needs != Requirements::default() && !self.placer.can_take(project, needs);
+        lacking || self.placer.must_hold(project, unit, needs)
     }
 
     fn request(&mut self, role: Role, unit: &str) -> Result<WorkerRequest, String> {
@@ -141,6 +146,16 @@ impl Harness for FleetHarness {
     }
 
     fn launch(&mut self, started: &Started) -> Result<(), String> {
+        let launched = self.launch_routed(started);
+        // A gift serves one launch: a refused one forgets it too.
+        self.local.take_gift();
+        launched
+    }
+}
+
+impl FleetHarness {
+    /// Starts the session where its request sent it.
+    fn launch_routed(&mut self, started: &Started) -> Result<(), String> {
         let number = &started.record.number;
         if let Some(unit) = self.reviews.remove(number) {
             // A number is launched once, also when the launch fails.
@@ -150,7 +165,7 @@ impl Harness for FleetHarness {
         let Some((unit, remote)) = self.placed.remove(number) else {
             return self.local.launch(started);
         };
-        self.launch_placed(started, remote.as_deref())?;
+        self.launch_placed(started, remote.as_ref())?;
         self.on_ssh.insert(unit, remote.is_some());
         Ok(())
     }
@@ -161,12 +176,22 @@ impl Harness for FleetHarness {
 mod tests {
     use super::*;
     use crate::harness::tests::{Dir, harness};
+    use crate::host::Seen;
     use crate::placer::Offer;
     use crate::remoteclone::core_git;
     use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+    use crate::remoteenv;
     use crate::remotehandin::read_remote_hand_in;
+    use kapel_core::core::Core;
+    use kapel_env::class::{Class, ElementKind, Topic, create_element};
+    use kapel_env::package::{Package, Version};
+    use kapel_model::UnitStatus;
+    use kapel_plan::MoveProof;
     use kapel_runs::device::DeviceView;
-    use kapel_runs::run::Os;
+    use kapel_runs::run::{Os, RunId};
+    use kapel_wire::linestart::{LineStart, start_line, start_waiting};
+    use kapel_wire::sessionexec::SessionExecutor;
+    use kapel_wire::status::record_move_in;
     use kapel_wire::unitclone::HandInRead;
     use std::process::Command;
     use std::time::{Duration, Instant};
@@ -175,11 +200,21 @@ mod tests {
 
     /// A fleet of the stand-in ssh device `dev-a`; the placer is offered the device `offered` only.
     fn setup(name: &str, offered: Option<&str>) -> Result<(Fixture, FleetHarness), Box<dyn std::error::Error>> {
-        let fixture = Fixture::new(name, LOCAL_SH);
+        setup_over(name, offered, LOCAL_SH)
+    }
+
+    /// [`setup`] with this body of the stand-in ssh.
+    fn setup_over(
+        name: &str,
+        offered: Option<&str>,
+        ssh: &str,
+    ) -> Result<(Fixture, FleetHarness), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new(name, ssh);
         fixture.commit();
         core_git(&fixture.0.join("repo"), &["branch", "-M", "main"])?;
         let claude = fixture.0.join("claude");
-        let script = "#!/bin/sh\npwd > \"$0.part\" && mv \"$0.part\" \"$0.seen\"\ncat > /dev/null\n";
+        let script =
+            "#!/bin/sh\n{ pwd; printf '%s\\n' \"$@\"; } > \"$0.part\" && mv \"$0.part\" \"$0.seen\"\ncat > /dev/null\n";
         // A child writes the script, so it is never busy when run.
         let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
         let mut sh = Command::new("sh");
@@ -211,8 +246,8 @@ mod tests {
         Ok((fixture, FleetHarness::new(local, fleet, placer)))
     }
 
-    /// Starts an executor of U-1, checks where it was asked for and where the stand-in claude ran.
-    fn runs_on(fixture: &Fixture, harness: &mut FleetHarness, device: &str, folder: &str) -> Outcome {
+    /// Asks for an executor of U-1, checks where it was asked for, and launches it.
+    fn launched(harness: &mut FleetHarness, device: &str, folder: &str) -> Outcome {
         let request = harness.request(Role::Executor, "U-1")?;
         let session = &request.session;
         assert_eq!((session.device.as_str(), session.folder.as_str()), (device, folder));
@@ -222,26 +257,101 @@ mod tests {
         let started = kapel_sessions::start_executor(request, "demo", "U-1", plan, &statuses, &rules, None)
             .map_err(|refused| refused.error)?;
         harness.launch(&started)?;
+        Ok(())
+    }
+
+    /// [`launched`], then checks where the stand-in claude ran.
+    fn runs_on(fixture: &Fixture, harness: &mut FleetHarness, device: &str, folder: &str) -> Outcome {
+        launched(harness, device, folder)?;
         assert_eq!(seen(fixture)?, folder);
         Ok(())
     }
 
-    /// The folder the stand-in claude ran in, once it has written it.
+    /// The folder the stand-in claude ran in, once the prepared session has started it and it has written it.
     fn seen(fixture: &Fixture) -> Result<String, std::io::Error> {
         let seen_file = fixture.0.join("claude.seen");
         let deadline = Instant::now() + Duration::from_secs(10);
         while !seen_file.exists() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
-        Ok(std::fs::read_to_string(seen_file)?.trim().to_string())
+        let words = std::fs::read_to_string(seen_file)?;
+        Ok(words.lines().next().unwrap_or_default().to_string())
     }
 
     #[test]
     fn a_pick_of_the_ssh_device_installs_the_package_and_launches_there() -> Outcome {
         let (fixture, mut harness) = setup("fleet-ssh", Some("dev-a"))?;
         let remote = fixture.remote();
+        harness.gift(SessionGift::default());
         runs_on(&fixture, &mut harness, "dev-a", &remote.folder("U-1"))?;
+        let words = std::fs::read_to_string(fixture.0.join("claude.seen"))?;
+        for flag in ["--append-system-prompt", "--mcp-config"] {
+            assert!(words.lines().any(|line| line == flag), "{flag}: {words}");
+        }
         assert!(remoteenv::installed(&remote)?.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn a_launch_returns_while_ssh_blocks_and_an_unreachable_device_ends_the_session_with_the_reason() -> Outcome {
+        // Blocked while the file `block` lies beside it (about ten seconds at most), then unreachable.
+        let ssh = r#"n=0; while [ -e "${0%/*}/block" ] && [ $n -lt 1000 ]; do n=$((n+1)); sleep 0.01; done
+            echo 'no route' >&2; exit 255"#;
+        let (fixture, mut harness) = setup_over("fleet-down", Some("dev-a"), ssh)?;
+        std::fs::write(fixture.0.join("block"), "")?;
+        let folder = harness.fleet["dev-a"].folder("U-1");
+        let before = Instant::now();
+        launched(&mut harness, "dev-a", &folder)?;
+        assert!(before.elapsed() < Duration::from_secs(5));
+        std::fs::remove_file(fixture.0.join("block"))?;
+        let host = &harness.local.parts().host;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut events = Vec::new();
+        while events.is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+            events = host.drain();
+        }
+        let reason = "the device is unreachable: no route";
+        assert!(matches!(&events[..], [event] if matches!(&event.seen, Seen::Closed(Some(e)) if e == reason)));
+        assert!(!fixture.0.join("claude.seen").exists());
+        assert_eq!(harness.base("U-1"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_install_on_a_reachable_device_ends_the_session_with_its_reason_before_any_folder() -> Outcome {
+        let (fixture, mut harness) = setup("fleet-refused", Some("dev-a"))?;
+        let remote = fixture.remote();
+        // The device holds an older package with a security rule that the project's one drops.
+        let (topic, class) = (Topic::Secrets, Some(Class::Security));
+        let rule = create_element("s", ElementKind::Rule, topic, class, "x").map_err(|e| format!("{e:?}"))?;
+        let old = Package {
+            version: Version(2),
+            elements: vec![rule],
+            docs: Vec::new(),
+        };
+        let repository = format!("{}/{}/.environment.git", remote.device.root, remote.project);
+        let dir = format!("--git-dir={repository}");
+        remote.git(&["init", "-q", "--bare", &repository], &[], b"")?;
+        let text = serde_json::to_vec(&old)?;
+        let id = remote.git(&[&dir, "hash-object", "-w", "--stdin"], &[], &text)?.stdout;
+        let id = String::from_utf8(id)?;
+        remote.git(&[&dir, "update-ref", "refs/kapel/environment", id.trim()], &[], b"")?;
+        let folder = remote.folder("U-1");
+        launched(&mut harness, "dev-a", &folder)?;
+        let host = &harness.local.parts().host;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut events = Vec::new();
+        while events.is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+            events = host.drain();
+        }
+        let reason = "install needs the owner's word";
+        assert!(matches!(&events[..], [event] if matches!(&event.seen, Seen::Closed(Some(e)) if e == reason)));
+        assert!(!Path::new(&folder).exists() && !Path::new(&remote.judge("U-1")).exists());
+        assert!(!fixture.0.join("claude.seen").exists());
+        assert_eq!(harness.base("U-1"), None);
+        assert_eq!(remoteenv::installed(&remote)?, Some(old));
         Ok(())
     }
 
@@ -316,6 +426,69 @@ mod tests {
         plan.units[0].needs = Some(r#"{"os":"linux","device":"dev-a"}"#.into());
         harness.replan(&plan);
         assert_eq!(harness.request(Role::Executor, "U-1")?.session.device, "dev-a");
+        Ok(())
+    }
+
+    #[test]
+    fn a_run_with_needs_waits_while_no_offered_device_fits_it() -> Outcome {
+        let (_fixture, mut harness) = setup("fleet-wait", Some("dev-a"))?;
+        let needs = |text| Requirements::from_json(text).map_err(|e| format!("{e:?}"));
+        let linux = needs(r#"{"os":"linux"}"#)?;
+        assert!(!harness.must_wait("U-1", &linux));
+        assert!(harness.must_wait("U-1", &needs(r#"{"os":"windows"}"#)?));
+        // A device that fits but is busy does not count.
+        let mut busy = std::mem::take(&mut *harness.placer.offer());
+        busy.min_free_cpu = 90;
+        harness.placer.publish(busy);
+        assert!(harness.must_wait("U-1", &linux));
+        harness.placer.publish(Offer::default());
+        assert!(harness.must_wait("U-1", &linux));
+        assert!(!harness.must_wait("U-1", &Requirements::default()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_back_from_the_only_device_waits_until_it_is_confirmed_again() -> Outcome {
+        let (fixture, harness) = setup("fleet-held", Some("dev-a"))?;
+        let placer = harness.placer.clone();
+        placer.offer().avoid.insert("U-1".into(), vec!["dev-a".into()]);
+        let plan = harness.local.parts().plan.clone();
+        let rules = kapel_env::coderules::CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let mut executor = SessionExecutor::new(harness, "demo".into(), plan, rules, None);
+        let mut core = Core::open(&fixture.0.join("journal.jsonl"))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move_in(&mut core, "demo", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let before = core.events_after(0).len();
+        let held = start_line(&mut core, "demo", &mut executor, "U-1").map_err(|e| format!("{e:?}"))?;
+        assert_eq!(held, LineStart::Waiting(RunId(1)));
+        let recorded = core.events_after(0).iter().skip(before);
+        let kinds: Vec<_> = recorded.map(|r| r.event().kind.as_str()).collect();
+        assert_eq!(kinds, ["run_queued"]);
+        placer.offer().avoid.clear();
+        let later = start_waiting(&mut core, "demo", &mut executor, "U-1", RunId(1)).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(later, LineStart::Started(RunId(1)));
+        assert_eq!(seen(&fixture)?, fixture.remote().folder("U-1"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_waits_once_the_picks_filled_the_places_of_the_only_device() -> Outcome {
+        let (_fixture, mut harness) = setup("fleet-full", Some("dev-a"))?;
+        harness.placer.offer().places.insert("dev-a".into(), 1);
+        let needs = Requirements::default();
+        assert!(!harness.must_wait("U-1", &needs));
+        assert_eq!(harness.request(Role::Executor, "U-1")?.session.device, "dev-a");
+        assert!(harness.must_wait("U-2", &needs));
+        let refused = harness.request(Role::Executor, "U-1").err();
+        assert_eq!(
+            refused,
+            Some("no device can take the line of unit U-1 of demo".to_string())
+        );
         Ok(())
     }
 

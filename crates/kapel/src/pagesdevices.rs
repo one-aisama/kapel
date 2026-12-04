@@ -23,11 +23,10 @@ fn recorded_cores(events: &[Recorded], device: &str) -> Option<u32> {
 /// One machine for every device of the journal; a figure that nothing measures stays absent.
 pub fn machines(events: &[Recorded], served: Option<&str>, loads: &BTreeMap<String, Load>) -> Vec<Machine> {
     let cards = cards(events, served);
-    let runs = served.map(|project| RunMirror::from_events(events, project).list);
+    // R-060: the devices are common to all projects, so the runs of all of them are counted.
+    let runs = RunMirror::of_all_projects(events).list;
     let machine = |row: kapel_link::DeviceRow| {
-        let busy = runs
-            .as_ref()
-            .and_then(|list| u32::try_from(list.running_on(&row.id).len()).ok());
+        let busy = u32::try_from(runs.running_on(&row.id).len()).ok();
         // The short card of the local device holds placeholders.
         let card = cards
             .iter()
@@ -92,13 +91,15 @@ mod tests {
         }
         record_run_queued(&mut core, "demo", RunId(1), "U-1")?;
         record_run_started(&mut core, "demo", RunId(1), "U-1", "far")?;
+        record_run_queued(&mut core, "second", RunId(2), "U-2")?;
+        record_run_started(&mut core, "second", RunId(2), "U-2", "far")?;
         let events = core.events_after(0);
         let found: Vec<_> = machines(events, Some("demo"), &BTreeMap::new())
             .into_iter()
             .map(|m| (m.name, m.state, m.busy, m.memory_total_mb))
             .collect();
         let row = |name: &str, busy, memory| (name.to_string(), "checking".to_string(), Some(busy), memory);
-        assert_eq!(found, [row("far", 1, Some(4096)), row("local", 0, None)]);
+        assert_eq!(found, [row("far", 2, Some(4096)), row("local", 0, None)]);
         assert_eq!(cards(events, Some("demo")).len(), 2);
         std::fs::remove_file(&path)?;
         Ok(())

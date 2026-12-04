@@ -1,0 +1,147 @@
+//! The Merge section of a project: its merge queue, merged units and red head, from the journal (R-107).
+
+use kapel_core::core::Core;
+use kapel_journal::state::STATUS_KIND;
+use kapel_link::{MergeSection, MergedUnit, QueuedUnit};
+use kapel_model::UnitStatus;
+use kapel_wire::fullrun::fold;
+use serde_json::Value;
+
+/// The queue is in the order of entering it, each unit with the latest block written since; merged is
+/// newest first; the red head is that of the project's open red snapshot.
+pub fn section(core: &Core, project: &str) -> MergeSection {
+    let mut queue: Vec<QueuedUnit> = Vec::new();
+    let mut merged = Vec::new();
+    for rec in core.events_after(0) {
+        let event = rec.event();
+        let Some(unit) = event.unit.as_deref().filter(|_| event.project == project) else {
+            continue;
+        };
+        let field = |key: &str| event.data.as_ref().and_then(|data| data.get(key));
+        match event.kind.as_str() {
+            STATUS_KIND => {
+                let status = field("status").and_then(|raw| serde_json::from_value::<UnitStatus>(raw.clone()).ok());
+                let Some(status) = status else { continue };
+                queue.retain(|waiting| waiting.unit != unit);
+                if status == UnitStatus::InMergeQueue {
+                    queue.push(QueuedUnit {
+                        unit: unit.to_string(),
+                        since_ms: rec.at_ms(),
+                        blocked: None,
+                    });
+                }
+            }
+            "merge_blocked" => {
+                if let Some(waiting) = queue.iter_mut().find(|waiting| waiting.unit == unit) {
+                    waiting.blocked = field("reason").and_then(Value::as_str).map(str::to_string);
+                }
+            }
+            // A withdraw keeps the status; the unit is back only when it enters the queue again (R-134).
+            "queue_left" => queue.retain(|waiting| waiting.unit != unit),
+            "merged" => merged.push(MergedUnit {
+                unit: unit.to_string(),
+                at_ms: rec.at_ms(),
+                commit: event.commit.clone(),
+            }),
+            _ => {}
+        }
+    }
+    merged.reverse();
+    MergeSection {
+        queue,
+        merged,
+        red_head: fold(core, project).open_red.and_then(|red| red.commit),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    type R = Result<(), Box<dyn std::error::Error>>;
+
+    /// A temp folder that is removed on drop.
+    struct TestDir(PathBuf);
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            drop(std::fs::remove_dir_all(&self.0));
+        }
+    }
+
+    fn put(core: &mut Core, project: &str, kind: &str, unit: Option<&str>, more: Value) -> R {
+        let mut event = more;
+        event["seq"] = 0.into();
+        event["kind"] = kind.into();
+        event["project"] = project.into();
+        event["unit"] = unit.into();
+        event["who"] = json!({"role": "program"});
+        core.record(serde_json::from_value(event)?)?;
+        Ok(())
+    }
+
+    #[test]
+    fn each_project_is_answered_with_its_own_queue_merges_and_red_head() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-merge-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let queued = json!({"data": {"status": "in_merge_queue"}});
+        let blocked = |why: &str| json!({"data": {"reason": why}});
+        put(
+            &mut core,
+            "p",
+            "merge_blocked",
+            Some("U-2"),
+            blocked("before it entered"),
+        )?;
+        for unit in ["U-3", "U-2", "U-7", "U-1"] {
+            put(&mut core, "p", STATUS_KIND, Some(unit), queued.clone())?;
+        }
+        put(&mut core, "q", STATUS_KIND, Some("U-1"), queued.clone())?;
+        put(&mut core, "p", "merge_blocked", Some("U-1"), blocked("first"))?;
+        put(&mut core, "p", "merge_blocked", Some("U-1"), blocked("dirty main"))?;
+        put(&mut core, "q", "merge_blocked", Some("U-3"), blocked("foreign"))?;
+        // U-3 leaves the queue and enters it again: it is last now and its old block is gone.
+        put(&mut core, "p", "merge_blocked", Some("U-3"), blocked("old"))?;
+        put(
+            &mut core,
+            "p",
+            STATUS_KIND,
+            Some("U-3"),
+            json!({"data": {"status": "running"}}),
+        )?;
+        put(&mut core, "p", STATUS_KIND, Some("U-3"), queued)?;
+        put(&mut core, "p", "queue_left", Some("U-7"), json!({}))?;
+        for (project, unit, commit) in [("p", "U-4", "c4"), ("q", "U-6", "c6"), ("p", "U-5", "c5")] {
+            put(&mut core, project, "merged", Some(unit), json!({"commit": commit}))?;
+        }
+        let red = json!({"commit": "head", "data": {"number": 1, "units": ["U-4"]}});
+        put(&mut core, "p", "snapshot_red", None, red)?;
+        let (p, q) = (section(&core, "p"), section(&core, "q"));
+        let queue: Vec<_> = p
+            .queue
+            .iter()
+            .map(|w| (w.unit.as_str(), w.blocked.as_deref()))
+            .collect();
+        assert_eq!(queue, [("U-2", None), ("U-1", Some("dirty main")), ("U-3", None)]);
+        assert!(p.queue.iter().all(|w| w.since_ms > 0));
+        let merged: Vec<_> = p
+            .merged
+            .iter()
+            .map(|m| (m.unit.as_str(), m.commit.as_deref()))
+            .collect();
+        assert_eq!(merged, [("U-5", Some("c5")), ("U-4", Some("c4"))]);
+        assert_eq!(p.red_head.as_deref(), Some("head"));
+        let other: Vec<_> = q
+            .queue
+            .iter()
+            .map(|w| (w.unit.as_str(), w.blocked.as_deref()))
+            .collect();
+        assert_eq!(other, [("U-1", None)]);
+        assert_eq!(q.merged.iter().map(|m| m.unit.as_str()).collect::<Vec<_>>(), ["U-6"]);
+        assert_eq!(q.red_head, None);
+        Ok(())
+    }
+}

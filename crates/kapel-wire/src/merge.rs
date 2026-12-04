@@ -1,6 +1,7 @@
 //! Merge outcomes recorded in the journal.
 
 use crate::base::draft_in;
+use crate::gateresult::LOCAL_DEVICE;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::Event;
 use kapel_merge::queue::{Admitted, Entry, Failed};
@@ -14,12 +15,16 @@ fn entry_event(project: &str, kind: &str, entry: &Entry, data: Value) -> Event {
     event
 }
 
+/// The `merged` event of one entry; the merge runs on the device Kapel itself runs on (R-100).
+fn merged_event(project: &str, entry: &Entry, data: Value) -> Event {
+    let mut event = entry_event(project, "merged", entry, data);
+    event.device = Some(LOCAL_DEVICE.to_owned());
+    event
+}
+
 /// One `merged` event per admitted entry, in merge order (R-075).
 pub fn merged_events(project: &str, adm: &Admitted) -> Vec<Event> {
-    adm.merged
-        .iter()
-        .map(|e| entry_event(project, "merged", e, json!({})))
-        .collect()
+    adm.merged.iter().map(|e| merged_event(project, e, json!({}))).collect()
 }
 
 /// The `merge_failed` event of a red check: the counter step and the units to re-check (R-075).
@@ -42,7 +47,7 @@ pub fn merged_events_by(project: &str, adm: &Admitted, starters: &HashMap<String
                 Some(s) => json!({"started_by": s}),
                 None => json!({}),
             };
-            entry_event(project, "merged", e, data)
+            merged_event(project, e, data)
         })
         .collect()
 }
@@ -137,6 +142,8 @@ mod tests {
             .map(|i| ("merged".to_string(), Some(format!("U-{i}")), Some(format!("c{i}"))))
             .collect();
         assert_eq!(got, want);
+        let mut written = core.events_after(1).iter();
+        assert!(written.all(|r| r.event().device.as_deref() == Some("local")));
         Ok(())
     }
 
@@ -176,6 +183,8 @@ mod tests {
             .into_iter()
             .map(|e| e.data)
             .collect();
+        let mut events = merged_events_by("p", &adm, &starters()).into_iter();
+        assert!(events.all(|e| e.device.as_deref() == Some("local")));
         assert_eq!(got[0], Some(json!({"started_by": "s-a"})));
         assert_eq!(got[1], Some(json!({})));
         Ok(())

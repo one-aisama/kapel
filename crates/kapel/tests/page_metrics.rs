@@ -18,6 +18,9 @@ use std::time::{Duration, Instant};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
+/// The upper limit of every wait and client timeout here; generous for a loaded machine.
+const LIMIT: Duration = Duration::from_secs(120);
+
 const PROJECT: &str = r#"
 name = "sample"
 plan = "plan.toml"
@@ -96,7 +99,7 @@ fn the_loaded_rules_share_counts_the_rule_of_the_served_project() -> R {
         serve_loop(core, &path, stop, every, Some(driver), live)
     }));
 
-    let mut link = CoreLink::new(socket, Duration::from_secs(5));
+    let mut link = CoreLink::new(socket, LIMIT);
     let query = Query::ProjectMetrics {
         project: "sample".into(),
     };
@@ -104,7 +107,7 @@ fn the_loaded_rules_share_counts_the_rule_of_the_served_project() -> R {
     let lines = loop {
         match link.page(&query) {
             Ok(Page::ProjectMetrics(lines)) => break lines,
-            other if started.elapsed() > Duration::from_secs(10) => return Err(format!("{other:?}").into()),
+            other if started.elapsed() > LIMIT => return Err(format!("{other:?}").into()),
             _ => std::thread::sleep(Duration::from_millis(10)),
         }
     };

@@ -16,5 +16,8 @@ tokio = { version = "1", features = ["process", "io-util", "rt", "sync", "macros
 [dev-dependencies]
 filedescriptor = "0.8"
 
+[target.'cfg(windows)'.dev-dependencies]
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+
 [lints]
 workspace = true

@@ -1,9 +1,37 @@
-//! The live Sessions page: the active sessions of the link as session rows (R-126).
+//! The live Sessions page: the sessions of the link as session rows (R-126).
 
-use kapel_link::{ContextUse, Page, Query, SessionNode};
+use kapel_link::projects::SessionDetails;
+use kapel_link::{ContextUse, FinishedSession, Page, ProjectSessions, Query, SessionNode};
 
 use super::Live;
 use crate::data::sessions::{Place, SessionInfo, SessionState, SessionsSource};
+use crate::text::{fill, t};
+
+/// A session as its record tells it; the link carries no connection, and the age only for an
+/// active session.
+fn row(id: String, name: String, project: &str, state: SessionState, details: SessionDetails) -> SessionInfo {
+    let place = if details.parent.is_some() {
+        Place::Sub
+    } else {
+        Place::Central
+    };
+    SessionInfo {
+        id,
+        name,
+        project: Some(project.to_owned()),
+        place,
+        parent: details.parent,
+        device: details.device,
+        dir: details.folder,
+        age: String::new(),
+        state,
+        model: details.model,
+        effort: details.effort,
+        connection: String::new(),
+        context: None,
+        ended: None,
+    }
+}
 
 /// The context in thousands of tokens.
 fn thousands(context: ContextUse) -> Option<(u32, u32)> {
@@ -11,36 +39,84 @@ fn thousands(context: ContextUse) -> Option<(u32, u32)> {
     Some((part(context.used)?, part(context.available)?))
 }
 
+/// An age as a short text in its largest whole unit: minutes, hours or days.
+fn age(age_ms: u64) -> String {
+    let minutes = age_ms / 60_000;
+    let (key, count) = match minutes {
+        0..60 => ("sessions.age_minutes", minutes),
+        60..1440 => ("sessions.age_hours", minutes / 60),
+        _ => ("sessions.age_days", minutes / 1440),
+    };
+    fill(key, &[("count", &count.to_string())])
+}
+
 /// Adds an active session and all under it. The parent is the node above in the tree: a root
 /// is central and has none, even when its record names a finished one.
-fn add_node(node: SessionNode, project: &str, parent: Option<&str>, out: &mut Vec<SessionInfo>) {
+fn add_node(mut node: SessionNode, project: &str, parent: Option<&str>, out: &mut Vec<SessionInfo>) {
     let state = match node.state {
         kapel_link::SessionState::NeedsOwner => SessionState::Approval,
         kapel_link::SessionState::Working => SessionState::Active,
         kapel_link::SessionState::Waiting => SessionState::Waiting,
         kapel_link::SessionState::Finished => SessionState::Done,
     };
+    node.details.parent = parent.map(str::to_owned);
     let id = node.number.clone();
     out.push(SessionInfo {
-        id: node.number,
-        name: node.name,
-        project: Some(project.to_owned()),
-        place: if parent.is_some() { Place::Sub } else { Place::Central },
-        parent: parent.map(str::to_owned),
-        device: node.details.device,
-        dir: node.details.folder,
-        // The age stays empty, and the link carries no connection.
-        age: String::new(),
-        state,
-        model: node.details.model,
-        effort: node.details.effort,
-        connection: String::new(),
+        age: age(node.age_ms),
         context: node.context.and_then(thousands),
-        ended: None,
+        ..row(node.number, node.name, project, state, node.details)
     });
     for child in node.children {
         add_node(child, project, Some(&id), out);
     }
+}
+
+/// How a session ended: a known word of the link as its text, another word as it is.
+fn ending(word: String) -> String {
+    match word.as_str() {
+        "finished" => t("sessions.ended_finished"),
+        "error" => t("sessions.ended_error"),
+        "dropped" => t("sessions.ended_dropped"),
+        _ => word,
+    }
+}
+
+/// An entry of the journal as a session.
+fn finished(entry: FinishedSession, project: &str) -> SessionInfo {
+    SessionInfo {
+        ended: Some(ending(entry.ended)),
+        ..row(entry.number, entry.name, project, SessionState::Done, entry.details)
+    }
+}
+
+/// An outside session is only a line of text for an open session: its id is made from its
+/// position, and nothing else is known of it.
+fn outside(index: usize, line: String, project: &str) -> SessionInfo {
+    let unknown = SessionDetails {
+        device: String::new(),
+        folder: String::new(),
+        model: String::new(),
+        effort: String::new(),
+        role: String::new(),
+        permissions: String::new(),
+        parent: None,
+    };
+    let id = format!("outside/{project}/{index}");
+    SessionInfo {
+        place: Place::Outside,
+        ..row(id, line, project, SessionState::Active, unknown)
+    }
+}
+
+/// Adds the sessions of one project: the active trees, the journal, then the outside ones.
+fn add_project(sessions: ProjectSessions, out: &mut Vec<SessionInfo>) {
+    let project = sessions.project;
+    for node in sessions.active {
+        add_node(node, &project, None, out);
+    }
+    out.extend(sessions.finished.into_iter().map(|entry| finished(entry, &project)));
+    let lines = sessions.outside.into_iter().enumerate();
+    out.extend(lines.map(|(index, line)| outside(index, line, &project)));
 }
 
 impl SessionsSource for Live {
@@ -48,9 +124,7 @@ impl SessionsSource for Live {
         let mut out = Vec::new();
         if let Some(Page::Sessions(projects)) = self.page(&Query::Sessions) {
             for sessions in projects {
-                for node in sessions.active {
-                    add_node(node, &sessions.project, None, &mut out);
-                }
+                add_project(sessions, &mut out);
             }
         }
         out
@@ -59,8 +133,7 @@ impl SessionsSource for Live {
 
 #[cfg(test)]
 mod tests {
-    use kapel_link::projects::SessionDetails;
-    use kapel_link::{Done, LinkError, ProjectSessions};
+    use kapel_link::{Done, LinkError};
 
     use super::super::tests::live;
     use super::*;
@@ -111,6 +184,91 @@ mod tests {
         assert_eq!(rows[0].state, SessionState::Approval);
         let record = [&rows[0].device, &rows[0].dir, &rows[0].model, &rows[0].effort];
         assert_eq!(record, ["d", "f", "m", "e"]);
+        assert_eq!(rows[0].age, age(5));
+    }
+
+    #[test]
+    fn the_other_states_are_mapped() {
+        use kapel_link::SessionState as Link;
+        let states = [Link::Working, Link::Waiting, Link::Finished];
+        let active = states.map(|state| SessionNode {
+            state,
+            ..node("1", None, Vec::new())
+        });
+        let page = Page::Sessions(vec![ProjectSessions {
+            project: "p".to_owned(),
+            active: active.to_vec(),
+            finished: Vec::new(),
+            outside: Vec::new(),
+        }]);
+        let rows = live(Ok(page), Ok(Done { seq: None })).0.sessions();
+        let shown: Vec<_> = rows.iter().map(|s| s.state).collect();
+        let expected = [SessionState::Active, SessionState::Waiting, SessionState::Done];
+        assert_eq!(shown, expected);
+    }
+
+    #[test]
+    fn an_age_is_a_text_in_its_largest_whole_unit() {
+        let minute = 60_000;
+        let hour = 60 * minute;
+        let day = 24 * hour;
+        let cases = [
+            (0, "sessions.age_minutes", "0"),
+            (minute - 1, "sessions.age_minutes", "0"),
+            (hour - 1, "sessions.age_minutes", "59"),
+            (hour, "sessions.age_hours", "1"),
+            (day - 1, "sessions.age_hours", "23"),
+            (day, "sessions.age_days", "1"),
+            (40 * day, "sessions.age_days", "40"),
+        ];
+        for (age_ms, key, count) in cases {
+            let text = age(age_ms);
+            assert_eq!(text, fill(key, &[("count", count)]), "{age_ms}");
+            assert!(text.contains(count) && text != key, "{age_ms}");
+        }
+    }
+
+    fn entry(number: &str, ended: &str) -> FinishedSession {
+        FinishedSession {
+            number: number.to_owned(),
+            name: "old".to_owned(),
+            at_ms: 5,
+            details: node(number, None, Vec::new()).details,
+            ended: ended.to_owned(),
+        }
+    }
+
+    #[test]
+    fn finished_and_outside_sessions_are_mapped() {
+        let words = ["finished", "error", "dropped", "other word"];
+        let page = Page::Sessions(vec![ProjectSessions {
+            project: "p".to_owned(),
+            active: Vec::new(),
+            finished: words.iter().map(|word| entry(word, word)).collect(),
+            outside: vec!["fix in f".to_owned()],
+        }]);
+        let rows = live(Ok(page), Ok(Done { seq: None })).0.sessions();
+        assert_eq!(rows.len(), 5);
+        let ended: Vec<_> = rows[..4].iter().filter_map(|s| s.ended.clone()).collect();
+        let keys = [
+            "sessions.ended_finished",
+            "sessions.ended_error",
+            "sessions.ended_dropped",
+        ];
+        let mut expected = keys.map(t).to_vec();
+        assert!(keys.iter().zip(&expected).all(|(key, text)| key != text));
+        expected.push("other word".to_owned());
+        assert_eq!(ended, expected);
+        let old = &rows[0];
+        assert_eq!((old.id.as_str(), old.name.as_str()), ("finished", "old"));
+        assert_eq!((old.state, old.parent.as_deref()), (SessionState::Done, Some("0")));
+        assert_eq!((old.age.as_str(), old.context), ("", None));
+        let outside = &rows[4];
+        let named = (outside.id.as_str(), outside.name.as_str());
+        assert_eq!(named, ("outside/p/0", "fix in f"));
+        assert_eq!((outside.place, outside.project.as_deref()), (Place::Outside, Some("p")));
+        assert_eq!((outside.device.as_str(), outside.context), ("", None));
+        assert_eq!(outside.ended, None);
     }
 
     #[test]

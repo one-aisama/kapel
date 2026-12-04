@@ -389,3 +389,64 @@ Primary sources opened on 2026-12-03:
 Found by search, pages not read: the 29119-4 table of contents (https://www.vde-verlag.de/iec-normen/preview-pdf/info_isoiecieee29119-4{ed2.0}en.pdf), ISO/IEC 42001 (https://webstore.iec.ch/publication/90574, a BSI summary), the 2026 SBOM minimum elements (https://www.cisa.gov/resources-tools/resources/2025-minimum-elements-software-bill-materials-sbom).
 
 From earlier research (read 2026-11-29 and 2026-11-30): https://semver.org/ , https://services.google.com/fh/files/misc/2024_final_dora_report.pdf , https://google.github.io/eng-practices/review/developer/small-cls.html , https://abseil.io/resources/swe-book/html/ch23.html , https://docs.datadoghq.com/tests/flaky_tests/ , https://arxiv.org/pdf/2102.11378 .
+
+---
+
+## 8. The default system: norms, elements and settings
+
+Added 2026-12-03 after the drafts of section 5 were approved. The engine mechanisms are R-143 to R-154 and name no standard; what the default system carries is R-155 to R-161. The notes above stay as the research record: where they say that a draft has no number or changes no requirement, this section supersedes them.
+
+### Drafts and their requirements
+
+| Draft | Engine requirement (mechanism) | Default system requirement (content) |
+|---|---|---|
+| R-NEW-1 | R-146 | R-157 |
+| R-NEW-2 | R-145 | R-158 |
+| R-NEW-3 | R-149 | R-156 |
+| R-NEW-4 | R-147 | R-157, R-158 |
+| R-NEW-5 | R-143 | R-155 |
+| R-NEW-6 | R-153 | R-161 |
+| R-NEW-7 | R-148 | R-156 |
+| R-NEW-8 | R-154 | R-157 |
+| R-NEW-9 | R-150 | R-157 |
+| R-NEW-10 | R-143, R-144 | R-158 |
+| R-NEW-11 | R-151 | R-159 |
+| R-NEW-12 | R-152 | R-159 |
+| R-NEW-13 | R-146 | R-156 |
+| R-NEW-14 | R-151 | R-159 |
+| R-NEW-15 | R-145 | R-160 |
+
+Base mechanisms built first: a rule is not a check (R-145), settings declared by a system (R-144), norms of a system (R-143). A defect they remove: the default package records each of the 40 general code rules as an element of kind Check whose text is a sentence, not a command (`crates/kapel/src/wire_register.rs`); a system built from that package would run the sentence as a command at the gate.
+
+### Norms and what holds them
+
+| Norm (standard, clause) | What the default system supplies | Element | Setting: values; default; class | Requirement |
+|---|---|---|---|---|
+| ISO/IEC 25010:2023, clause 1 | nine characteristics as topics of the Requirements step | check of the step | req_characteristics: off, on; on for a new project, gaps for an existing one; quality | R-156 |
+| ISO/IEC/IEEE 29148:2018, 5.2.7 | vague words and words that say how, English and Russian (the Russian lists live under `locales/`), per stack | signs | req_wording_language; language of the requirements; quality | R-156 |
+| ISO/IEC/IEEE 29148:2018, 6.5.2 (RTM, VCRM) | requirement mark in tests, table, metric | check | req_traceability: off, report, gate; gate (new), report (existing); quality | R-156 |
+| Kapel's own rule against turning a gate green (R-052, R-054) | signs of weakened tests and types for Rust, TypeScript, Python | signs, check | weakening_check: off, on; on; quality | R-157 |
+| Petrovic et al., mutants on changed lines; rule sec-sensitive | mutants on sensitive paths | check | mutants: none, sensitive_paths, all; sensitive_paths; quality | R-157 |
+| Software Engineering at Google, chapter 23 (flaky tests) | quarantine with a plan item | check | flaky_quarantine: off, on; on; quality | R-157 |
+| ISO/IEC/IEEE 29119-4:2021, 5.2.1, 5.2.3 | reviewer question on boundary values and invalid inputs | reviewer question | review_tests_question: off, on; on; quality | R-157 |
+| WCAG 2.2 (rule ui-access); tool not chosen | accessibility check for projects with a user interface | check or rule | ui_accessibility: off, text, check; check; quality | R-157 |
+| NIST SP 800-218, PW.4.4 example 2, RV.1.2 | dependency vulnerability audit; a new dependency must exist and not be too new (own conclusion, no source) | check (skeleton, gate) | dependency_audit: off, high, any; high; security | R-158 |
+| NIST SP 800-218, PW.5.1; rule sec-secrets | secret search in the change | check (skeleton, gate) | secret_search: off, on; on; security | R-158 |
+| NIST SP 800-218, PW.7.2 examples 1, 2 | reviewer questions on security rules and hidden behaviour | reviewer question | review_security_questions: off, on; on; security | R-158 |
+| NIST SP 800-218, PW.7.2 (code analysis) | static security analysis per stack | check (gate) | static_analysis: off, on; on; security | R-158 |
+| OWASP ASVS 5.0.0, level 1 | sec and api rules linked to the level, gaps listed; the mapping itself is separate work, not done | rules, gaps | asvs_level: none, 1, 2, 3; 1 with a network or user data, else none; security | R-158 |
+| GDPR principles, ISO/IEC 27701 (texts not read) | requirements topic and rules on personal data | rule, topic | personal_data: none, on; on with data of people; security | R-158 |
+| OWASP list for LLM applications (not read) | rules and a reviewer question for products that call models | rule, reviewer question | llm_app: off, on; off; security | R-158 |
+| SPDX licence identifiers (own conclusion) | licence check against the allowed list | check (gate, release) | licence_check: off, report, gate; report; quality | R-158 |
+| Prompt injection (own conclusion) | rule: text from dependencies, tasks and pages is data | rule | none | R-158 |
+| Semantic Versioning 2.0.0, items 6-8 | version number by kind of change | engine rule | version_rule: patch_only, semver; semver; quality | R-159 |
+| Keep a Changelog 1.1.0 | groups Added, Changed, Deprecated, Removed, Fixed, Security | template | changelog: off, on; on; quality | R-159 |
+| Conventional Commits 1.0.0 (footers); ISO/IEC/IEEE 29148 traceability | trailer lines of the merge commit: unit, item, requirements, kind | template | commit_trailers: off, on; on; quality | R-159 |
+| NIST SP 800-218, PS.2.1, PS.3.1, PS.3.2; SLSA 1.2 Build L1 | SBOM per stack, hashes, build record | check (release) | release_files: off, stable, all; stable; quality | R-159 |
+| Reproducible build (own conclusion) | committed lock file, strict build | rule, check | locked_build: off, on; on; quality | R-159 |
+| OpenTelemetry semantic conventions; rules api-logging, err-context | optional skeleton part | check (skeleton), rules | telemetry_skeleton: off, on; off; quality | R-160 |
+| DORA, five metrics | correspondence of Kapel metrics in the norms list | text | none (metrics stop nothing) | R-161 |
+| Decision records (rule design-decision) | template and place | template | none | R-161 |
+| ISO/IEC 25010:2023, performance efficiency | sample performance requirement with its test | template | none | R-161 |
+
+The nine characteristics of ISO/IEC 25010:2023, checked 2026-12-03 against the public list at iso25000.com (the page does not name the edition; the list holds the characteristics the publisher's preview gives for 2023): functional suitability, performance efficiency, compatibility, interaction capability, reliability, security, maintainability, flexibility, safety.

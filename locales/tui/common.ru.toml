@@ -14,3 +14,13 @@ link_limit = "лимит исчерпан"
 link_no_login = "нет входа"
 link_off = "отключено"
 journal_fault = "сбой записи журнала"
+cli_unknown = "неизвестный аргумент: {arg}"
+cli_bad_lang = "язык после --lang: ru или en"
+cli_no_shot = "после --shot нужен экран (список: --shot list)"
+cli_bad_size = "неверный размер: {size} (нужно ШxВ, от 1 до 1000)"
+cli_bad_shot = "неизвестный экран: {id} (список: --shot list)"
+cli_terminal = "ошибка терминала: {error}"
+# Words no visible text holds: addresses to the owner, replaced old names, roles in session trees.
+words_address = ["тебя", "нужен ты", "ждёт тебя", "ждут своей очереди", "твоё", "твоего"]
+words_old = ["План", "Прогоны", "работает"]
+words_role = ["центр", "подцентр", "исполнитель", "ревьюер"]

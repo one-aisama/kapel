@@ -2,9 +2,11 @@
 
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use crate::mergejob::{Checked, MergeAsk, Ran, Settled, check};
+use crate::remoteclone::RemoteRepo;
 use kapel_core::core::Core;
 use kapel_journal::{Event, State};
 use kapel_merge::queue::{Check, Entry, Queue};
@@ -31,14 +33,16 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 /// Reverts the merge commit `guilty` in a fresh clone of the main tip, fetches the branch
-/// `unit/<unit>-rollback` into the repository and checks its merge with `steps`. A conflict, a red
-/// gate or a gate with no result is an error result, never a pass.
+/// `unit/<unit>-rollback` into the repository and checks its merge with `steps`, on the device
+/// `place` when there is one (R-064). A conflict or a red gate is an error result; a gate with no
+/// result is kept as such for [`gave_no_result`], and [`settle_rollback`] never passes it.
 pub fn spawn_rollback(
     mut ask: MergeAsk,
     unit: &str,
     guilty: &str,
     steps: Vec<Step>,
     limiter: Limiter,
+    place: Option<Arc<RemoteRepo>>,
 ) -> JoinHandle<Ran> {
     let (unit, guilty) = (unit.to_owned(), guilty.to_owned());
     std::thread::spawn(move || {
@@ -61,16 +65,21 @@ pub fn spawn_rollback(
         ask.unit = format!("{unit}-rollback");
         let result = reverted.and_then(|change| {
             ask.change = change;
-            match check(&ask, &steps, &limiter).map_err(|error| error.to_string())? {
+            match check(&ask, &steps, &limiter, place.as_ref()).map_err(|error| error.to_string())? {
                 Checked::Conflict { .. } => Err("the revert conflicts with main".to_owned()),
-                Checked::Merged { gate, .. } if gate.outcome() != RunOutcome::Green => {
-                    Err("the merge gate is red or gave no result".to_owned())
+                Checked::Merged { gate, .. } if gate.outcome() == RunOutcome::Red => {
+                    Err("the merge gate is red".to_owned())
                 }
                 merged => Ok(merged),
             }
         });
         Ran { ask, result }
     })
+}
+
+/// Whether the gate of the checked revert gave no result: only such a rollback runs again (R-064).
+pub(crate) fn gave_no_result(ran: &Ran) -> bool {
+    matches!(&ran.result, Ok(Checked::Merged { gate, .. }) if gate.outcome() == RunOutcome::NoResult)
 }
 
 /// Moves main to the green merge of the revert through the journal gate.
@@ -184,6 +193,9 @@ mod tests {
             unit: String::new(),
             change: guilty.to_owned(),
             code_map: None,
+            base: None,
+            prepared: Default::default(),
+            suites: Default::default(),
         };
         let step = Step {
             name: "gone".to_owned(),
@@ -191,7 +203,7 @@ mod tests {
             heavy: false,
             timeout_secs: 30,
         };
-        let ran = spawn_rollback(ask, "U-1", guilty, vec![step], Limiter::default()).join();
+        let ran = spawn_rollback(ask, "U-1", guilty, vec![step], Limiter::default(), None).join();
         ran.map_err(|_| "the thread panicked".into())
     }
 

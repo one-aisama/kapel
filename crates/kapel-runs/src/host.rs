@@ -23,7 +23,9 @@ impl Host {
     /// Reads the variables through `lookup`; an empty value counts as unset.
     pub fn from_vars(lookup: impl Fn(&str) -> Option<OsString>) -> Self {
         let var = |name: &str| lookup(name).filter(|value| !value.is_empty());
-        let home = var("HOME").map(PathBuf::from);
+        // Windows names the home in USERPROFILE.
+        let profile = || var("USERPROFILE").filter(|_| cfg!(windows));
+        let home = var("HOME").or_else(profile).map(PathBuf::from);
         // Without HOME a default stays empty, never relative to the current folder.
         let folder = |name: &str, default: &str| match var(name) {
             Some(value) => PathBuf::from(value),
@@ -160,6 +162,16 @@ mod tests {
         assert_eq!(found.cargo_home, empty);
         assert_eq!(found.rustup_home, empty);
         assert_eq!(found.data_home, empty);
+    }
+
+    #[test]
+    fn on_windows_the_profile_stands_in_for_an_unset_home() {
+        let (home, profile) = (Path::new("h"), Path::new("p"));
+        let expected = if cfg!(windows) { profile } else { Path::new("") };
+        assert_eq!(host(&[("USERPROFILE", profile)]).home, expected);
+        let empty = [("HOME", Path::new("")), ("USERPROFILE", profile)];
+        assert_eq!(host(&empty).home, expected);
+        assert_eq!(host(&[("HOME", home), ("USERPROFILE", profile)]).home, home);
     }
 
     #[test]

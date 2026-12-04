@@ -5,17 +5,21 @@
 
 pub use crate::sessiontask::{HostEvent, Launching, Seen, Tag};
 
+use crate::hostprep::{Prepare, run_prepared};
 use crate::sessiontask::{Asked, Command, Reply, run};
-use kapel_link::Ask;
+use kapel_link::{Ask, Conversation};
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError, mpsc};
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 const ENDED: &str = "the session host thread has ended";
 
-/// What the host thread is asked to do: start a session, or command the one with this number.
+/// What the host thread is asked to do: start a session, prepare one on a device first,
+/// or command the one with this number.
 enum Order {
     Launch(Box<Launching>, Reply),
+    Prepared(Box<Launching>, String, Prepare),
     To(String, Command),
 }
 
@@ -32,6 +36,10 @@ pub struct Host {
     orders: UnboundedSender<Order>,
     events: Mutex<mpsc::Receiver<HostEvent>>,
     asked: Asked,
+    /// The answers to questions not delivered yet, by session number, in the order they came (R-006).
+    kept: Mutex<Vec<(String, String)>>,
+    /// The Claude Code config folders of this device, by connection name.
+    connection_dirs: HashMap<String, String>,
 }
 
 impl Host {
@@ -53,20 +61,64 @@ impl Host {
             orders,
             events: Mutex::new(events),
             asked,
+            kept: Mutex::default(),
+            connection_dirs: HashMap::new(),
         })
     }
 
+    /// Gives the host the config folder of each connection's login on this device (R-140).
+    pub fn with_connection_dirs(mut self, dirs: HashMap<String, String>) -> Host {
+        self.connection_dirs = dirs;
+        self
+    }
+
+    /// The config folder of the login of `connection`, a path on the device of that connection (R-140).
+    pub fn connection_dir(&self, connection: Option<&str>) -> Option<&str> {
+        self.connection_dirs.get(connection?).map(String::as_str)
+    }
+
+    /// Runs a local session of a mapped connection under that login; over ssh the variable would not arrive,
+    /// so a remote command sets it itself.
+    fn log_in(&self, l: &mut Launching) {
+        let Some(dir) = self.connection_dir(l.tag.record.connection.as_deref()) else {
+            return;
+        };
+        if Path::new(&l.program).file_stem().is_some_and(|stem| stem == "ssh") {
+            return;
+        }
+        let program = std::mem::replace(&mut l.program, "env".into());
+        l.args.splice(0..0, [format!("CLAUDE_CONFIG_DIR={dir}"), program]);
+    }
+
     /// Starts a session; blocks until its process runs and has the first prompt, or failed to.
-    pub fn launch(&self, l: Launching) -> Result<(), String> {
+    pub fn launch(&self, mut l: Launching) -> Result<(), String> {
+        self.log_in(&mut l);
         let (reply, answer) = mpsc::channel();
         let order = Order::Launch(Box::new(l), reply);
         self.orders.send(order).map_err(|_| ENDED.to_string())?;
         answer.recv().map_err(|_| ENDED.to_string())?
     }
 
+    /// Starts a session after `prepare` has given its program and arguments, and returns at
+    /// once; one preparation per device runs at a time. A failure shows as a Closed event.
+    pub fn launch_prepared(&self, l: Launching, device: &str, prepare: Prepare) -> Result<(), String> {
+        let order = Order::Prepared(Box::new(l), device.into(), prepare);
+        self.orders.send(order).map_err(|_| ENDED.to_string())
+    }
+
     /// Sends a user message to a session; only between its turns (after a result line).
     pub fn send(&self, number: &str, text: &str) {
         self.order(number, Command::Send(text.into()));
+    }
+
+    /// Gives a session a message of the owner (R-125); blocks until the session task has taken or
+    /// refused it. During a turn the message waits for the turn's end.
+    pub fn say(&self, number: &str, text: &str) -> Result<(), String> {
+        let (outcome, answer) = mpsc::channel();
+        let order = Order::To(number.into(), Command::Say(text.into(), outcome));
+        self.orders.send(order).map_err(|_| ENDED.to_string())?;
+        // A command for no session, or for an ended one, is dropped and its reply channel with it.
+        answer.recv().map_err(|_| format!("session {number} is finished"))?
     }
 
     /// Answers the session's oldest open request with the owner's reply (R-139); blocks until the
@@ -85,8 +137,44 @@ impl Host {
     /// the session has no open request or has ended (R-124, R-139).
     pub fn asks(&self, number: &str) -> Vec<Ask> {
         // The map stays usable whatever a panicking holder of the lock did.
-        let asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        let asked = self.asked.questions.lock().unwrap_or_else(PoisonError::into_inner);
         asked.get(number).cloned().unwrap_or_default()
+    }
+
+    /// Keeps `why`, the denial that answers a question of the session, until `deliver_kept`.
+    pub(crate) fn keep_answer(&self, number: &str, why: String) {
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.push((number.into(), why));
+    }
+
+    /// Delivers each kept answer whose session has a question as its oldest open request; one behind
+    /// an older request stays kept. Returns the sessions whose answer cannot be delivered, with why.
+    pub(crate) fn deliver_kept(&self) -> Vec<(String, String)> {
+        let waiting = std::mem::take(&mut *self.kept.lock().unwrap_or_else(PoisonError::into_inner));
+        let mut lost = Vec::new();
+        for (number, why) in waiting {
+            if !self.asks(&number).is_empty() {
+                if let Err(error) = self.answer(&number, kapel_sessions::OwnerReply::Deny(why)) {
+                    lost.push((number, error));
+                }
+            } else if self.talk(&number).is_some_and(|talk| talk.ask.is_some()) {
+                self.keep_answer(&number, why);
+            } else {
+                // An ended session has no open request either.
+                lost.push((number, "the session has no open request".into()));
+            }
+        }
+        lost
+    }
+
+    /// The conversation of a session this host has started, live or ended (R-125). It is open
+    /// for a live session without a unit: a creation one, or an owner one while its turn runs.
+    pub fn talk(&self, number: &str) -> Option<Conversation> {
+        let mut talk = self.asked.transcripts.get(number)?;
+        let unitless = self.asked.unitless.lock().unwrap_or_else(PoisonError::into_inner);
+        let takes = number.starts_with("creation-") || number.starts_with("owner-") && talk.busy;
+        talk.open = takes && unitless.contains(number) && self.asked.transcripts.live(number);
+        Some(talk)
     }
 
     /// Closes a session; its Closed event follows.
@@ -111,6 +199,8 @@ impl Host {
 /// and a dropped session kills its process.
 async fn serve(mut orders: UnboundedReceiver<Order>, seen: mpsc::Sender<HostEvent>, asked: Asked) {
     let mut sessions = Sessions::new();
+    // The preparation locks, by device.
+    let mut devices = HashMap::new();
     while let Some(order) = orders.recv().await {
         drop_ended(&mut sessions);
         match order {
@@ -118,6 +208,12 @@ async fn serve(mut orders: UnboundedReceiver<Order>, seen: mpsc::Sender<HostEven
                 let (commands, received) = unbounded_channel();
                 sessions.insert(l.tag.record.number.clone(), commands);
                 tokio::spawn(run(*l, reply, received, seen.clone(), asked.clone()));
+            }
+            Order::Prepared(l, device, prepare) => {
+                let (commands, received) = unbounded_channel();
+                sessions.insert(l.tag.record.number.clone(), commands);
+                let lock = Arc::clone(devices.entry(device).or_default());
+                tokio::spawn(run_prepared(*l, lock, prepare, received, seen.clone(), asked.clone()));
             }
             Order::To(number, command) => {
                 if let Some(session) = sessions.get(&number) {
@@ -134,17 +230,21 @@ mod tests {
     use super::*;
     use crate::sessiontask::tests::launching;
     use kapel_claude::{Incoming, outgoing};
+    use kapel_link::{ConversationEntry, OpenAsk};
     use kapel_sessions::OwnerReply;
     use serde_json::{Value, json};
     use std::time::{Duration, Instant};
 
-    /// Polls the host until it has shown `count` events of session 7.
+    /// The upper limit of a wait for session events; generous for a loaded machine.
+    const LIMIT: Duration = Duration::from_secs(120);
+
+    /// Polls the host until it has shown `count` events of session 7 or owner-7.
     fn polled(host: &Host, count: usize) -> Vec<Seen> {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + LIMIT;
         let mut seen = Vec::new();
         while seen.len() < count && Instant::now() < deadline {
             for event in host.drain() {
-                assert_eq!(event.tag.record.number, "7");
+                assert!(event.tag.record.number.ends_with('7'));
                 seen.push(event.seen);
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -178,6 +278,27 @@ mod tests {
         host.close("7");
         assert!(matches!(polled(&host, 1).as_slice(), [Seen::Closed(None)]));
         assert!(host.launch(launching("no-such-program")?).is_err());
+        Ok(())
+    }
+
+    /// A stand-in that tells its config folder on a user message.
+    const TELLING: &str = r#"while read -r line; do case "$line" in
+        *'"type":"user"'*) printf '{"type":"echo","dir":"%s"}\n' "$CLAUDE_CONFIG_DIR" ;;
+    esac; done"#;
+
+    #[test]
+    fn only_a_session_of_a_mapped_connection_sees_its_config_folder() -> Result<(), Box<dyn std::error::Error>> {
+        let dirs = HashMap::from([("mapped".to_string(), "/logins/mapped".to_string())]);
+        let inherited = std::env::var("CLAUDE_CONFIG_DIR").unwrap_or_default();
+        for (connection, want) in [("mapped", "/logins/mapped"), ("other", inherited.as_str())] {
+            let host = Host::new()?.with_connection_dirs(dirs.clone());
+            let mut l = launching("sh")?;
+            l.tag.record.connection = Some(connection.into());
+            l.args = vec!["-c".into(), TELLING.into()];
+            host.launch(l)?;
+            let seen = polled(&host, 1);
+            assert!(matches!(seen.as_slice(), [Seen::Line(Incoming::Other(echo))] if echo["dir"] == want));
+        }
         Ok(())
     }
 
@@ -246,6 +367,33 @@ mod tests {
         assert_eq!(host.asks("7"), []);
         let input = json!({"questions": [{"question": "a?"}], "answers": {"a?": "Blue"}});
         assert!(reached(&host, &input)?);
+        Ok(())
+    }
+
+    #[test]
+    fn an_owner_session_keeps_its_conversation_and_its_ask() -> Result<(), Box<dyn std::error::Error>> {
+        let host = Host::new()?;
+        let mut l = launching("sh")?;
+        l.args = vec!["-c".into(), ASKING.into(), "AskUserQuestion".into()];
+        l.tag.record.number = "owner-7".into();
+        l.tag.unit = String::new();
+        host.launch(l)?;
+        assert_eq!(polled(&host, 1).len(), 1);
+        let prompt = [ConversationEntry::Owner { text: "go".into() }];
+        let ask = OpenAsk {
+            notification: "session/owner-7".into(),
+            tool: "AskUserQuestion".into(),
+            line: String::new(),
+            questions: the_question(),
+        };
+        let talk = host.talk("owner-7").ok_or("no conversation")?;
+        assert_eq!((talk.entries.as_slice(), talk.open), (prompt.as_slice(), true));
+        assert_eq!(talk.ask, Some(ask));
+        host.close("owner-7");
+        assert!(matches!(polled(&host, 1).as_slice(), [Seen::Closed(None)]));
+        let talk = host.talk("owner-7").ok_or("no conversation")?;
+        assert_eq!((talk.entries.as_slice(), talk.open), (prompt.as_slice(), false));
+        assert_eq!(talk.ask, None);
         Ok(())
     }
 }

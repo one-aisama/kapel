@@ -1,8 +1,10 @@
 //! The creation session of a new project: its start, what is refused, and its launch (R-142).
 
+use crate::centerlaunch::gifted_launch;
 use crate::claudeargs::claude_args;
 use crate::host::{Host, Launching, Tag};
 use crate::localos::local_os;
+use crate::sessionnumbers::next_name;
 use crate::sessiontask::Pin;
 use kapel_core::core::Core;
 use kapel_journal::Recorded;
@@ -10,12 +12,17 @@ use kapel_link::NewProject;
 use kapel_model::Role;
 use kapel_project::folders::ensure_folder;
 use kapel_project::registry::registry;
+use kapel_project::steplog;
+use kapel_project::template::Step;
+use kapel_sessions::rolemodel::ModelRole;
 use kapel_sessions::start::Started;
 use kapel_sessions::workerinput::WorkerInput;
 use kapel_sessions::{Effort, NewSession, Permissions, SessionRecord, StartItem, SystemRef, WorkerRequest};
-use kapel_sessions::{center_rules, start_center};
+use kapel_sessions::{author_rules, start_center};
+use kapel_wire::rolemodel::system_role_models;
 use kapel_wire::session::record_created;
-use std::path::Path;
+use kapel_wire::systemgift::started_version;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// What the start of a creation session works with.
@@ -43,36 +50,50 @@ pub(crate) fn center_start(parts: &CreationParts, events: &[Recorded], new: &New
     let seq = created.ok_or("the project is not created in the journal")?.seq;
     let registration = registry(events).into_iter().find(|reg| reg.card.name == new.name);
     let registration = registration.ok_or("the project is not registered")?;
+    let models = system_role_models(events, &new.system);
+    let model = models.get(ModelRole::Center).unwrap_or(&parts.model).to_string();
+    let version = started_version(events, &new.system)?;
+    let version = version.unwrap_or_else(|| registration.package.version.0.to_string());
     let request = WorkerRequest {
         session: NewSession {
             device: new.device.clone(),
             folder: new.folder.clone(),
             role: Role::Center,
-            model: parts.model.clone(),
+            model,
             effort: parts.effort,
             permissions: Permissions::Default,
             started_by: None,
         },
         system: SystemRef {
             name: new.system.clone(),
-            package_version: registration.package.version.0.to_string(),
+            package_version: version,
         },
-        number: format!("creation-{seq}"),
+        number: next_name(&format!("creation-{seq}"), events),
         inputs: vec![WorkerInput::Task],
         items: vec![StartItem::Rules],
     };
-    let mut started = start_center(request, &new.name, "", prompt(new)).map_err(|refused| refused.error.to_string())?;
+    let mut started =
+        start_center(request, &new.name, "", prompt(events, new)).map_err(|refused| refused.error.to_string())?;
     started.record.connection = Some(new.connection.clone());
+    // The session writes the new project, so its folder is its only write root (R-023).
+    started.write_roots = vec![PathBuf::from(&new.folder)];
     Ok(started)
 }
 
 /// Launches the creation session of `new` on this device and records it; a session that cannot be recorded is closed.
 pub fn launch_creation(parts: &CreationParts, core: &mut Core, new: &NewProject) -> Result<SessionRecord, String> {
-    let started = creation_start(parts, core.events_after(0), new)?;
-    let launch = started.launch(local_os(), center_rules()).map_err(|e| e.to_string())?;
+    let launching = creation_launching(parts, core.events_after(0), new)?;
+    launch_recorded(parts, core, &new.name, launching)
+}
+
+/// Builds, without launching it, the launch of the creation session of `new` on this device.
+fn creation_launching(parts: &CreationParts, events: &[Recorded], new: &NewProject) -> Result<Launching, String> {
+    let started = creation_start(parts, events, new)?;
+    let here = Some(Path::new(&started.record.folder));
+    let (launch, notes) = gifted_launch(&started, events, local_os(), author_rules(), String::new(), here)?;
     let record = started.record;
     let folder = Path::new(&record.folder);
-    let launching = Launching {
+    Ok(Launching {
         tag: Tag {
             record: record.clone(),
             unit: String::new(),
@@ -83,8 +104,8 @@ pub fn launch_creation(parts: &CreationParts, core: &mut Core, new: &NewProject)
         rule: launch.rule,
         prompt: started.prompt,
         pin: parts.pin.clone(),
-    };
-    launch_recorded(parts, core, &new.name, launching)
+        notes,
+    })
 }
 
 /// Launches the session of `project` on the host and records it; one that cannot be recorded is closed.
@@ -106,17 +127,55 @@ pub(crate) fn launch_recorded(
 }
 
 /// The first prompt of the creation session.
-fn prompt(new: &NewProject) -> String {
+fn prompt(events: &[Recorded], new: &NewProject) -> String {
     let devices = new.extra_devices.iter();
     let devices: Vec<String> = devices.map(|d| format!("{} ({})", d.device, d.folder)).collect();
     format!(
         "Create the new project \"{}\" in the folder {}. It is built by the system \"{}\".\n\
-         Additional connections: {}.\nAdditional devices: {}.",
+         Additional connections: {}.\nAdditional devices: {}.{}",
         new.name,
         new.folder,
         new.system,
         listed(&new.extra_connections),
         listed(&devices),
+        step_note(&new.name, events),
+    )
+}
+
+/// How the evidence of the Description step is written, with an example of its fields.
+const DESCRIPTION_EVIDENCE: &str = r#"
+Write its evidence to the file .kapel/template/description.toml with the fields task (the task in brief), goal, in_scope and out_of_scope (what is in and what is not), scenarios (each with text and check), constraints, and unclear (each with mark, question and 2 or 3 options; an empty list when nothing is unclear). An example of the format, not of the content:
+```toml
+task = "a todo list"
+goal = "track tasks"
+in_scope = ["adding tasks"]
+out_of_scope = ["sharing"]
+scenarios = [{ text = "add a task", check = "the task is listed" }]
+constraints = ["works offline"]
+unclear = [{ mark = "storage", question = "Where are tasks kept?", options = ["a file", "a database"] }]
+```"#;
+
+/// How the evidence of the View confirmation step is written.
+const RETELLING_EVIDENCE: &str = "
+Write its evidence to the file .kapel/template/retelling.toml with the fields number (a new one for each new version) \
+and text (your retelling of the view to the owner).";
+
+/// The current template step of the project and how its evidence is written; empty with no step left.
+fn step_note(project: &str, events: &[Recorded]) -> String {
+    let Some(step) = steplog::progress(project, events).next() else {
+        return String::new();
+    };
+    let evidence = match step {
+        Step::Description => DESCRIPTION_EVIDENCE,
+        Step::ViewConfirmation => RETELLING_EVIDENCE,
+        _ => "",
+    };
+    format!(
+        "\nThe current template step is \"{}\". Its check: {}{evidence}\n\
+         Mark unclear points and ask the owner about them, never guess. The program checks the files, \
+         and only the owner's word confirms the retelling: you record neither.",
+        step.label(),
+        step.check_text(),
     )
 }
 
@@ -132,9 +191,18 @@ mod tests {
     use super::*;
     use crate::serve::tests::sample;
     use crate::wire_register::register_event;
+    use kapel_claude::Incoming;
+    use kapel_claude::session::Answer;
+    use kapel_env::change::Actor;
+    use kapel_env::package::{Package, Version};
     use kapel_journal::Who;
     use kapel_link::DeviceFolder;
     use kapel_project::card::ProjectKind;
+    use kapel_project::description::Description;
+    use kapel_project::steplog::step_event;
+    use kapel_system::{record::Author, system::System};
+    use kapel_wire::rolemodel::set_system_role_model;
+    use kapel_wire::systemword::{Asked, create_system};
     use serde_json::json;
     use std::time::{Duration, Instant};
 
@@ -241,7 +309,9 @@ cat > /dev/null
         assert!(!dir.0.join("none").exists());
         let started = creation_start(&parts, core.events_after(0), &new)?;
         let record = &started.record;
-        assert_eq!(record.number, format!("creation-{seq}"));
+        assert!(record.number.starts_with(&format!("creation-{seq}")));
+        let again = creation_start(&parts, core.events_after(0), &new)?;
+        assert_ne!(again.record.number, record.number);
         assert_eq!(record.role, Role::Center);
         assert_eq!(record.folder, new.folder);
         assert_eq!(record.model, "model-c");
@@ -252,6 +322,135 @@ cat > /dev/null
         for part in ["demo", &new.folder, "web", "conn-b", "far (/work/far)"] {
             assert!(started.prompt.contains(part), "{part}: {}", started.prompt);
         }
+        assert_eq!(started.write_roots, std::slice::from_ref(&folder));
+        let mut launching = creation_launching(&parts, core.events_after(0), &new)?;
+        for (tool, input, allowed) in [
+            ("Write", json!({ "file_path": folder.join("a.md") }), true),
+            ("Write", json!({ "file_path": dir.0.join("a.md") }), false),
+            ("Bash", json!({ "command": "ls" }), false),
+        ] {
+            let answer = (launching.rule)(&Incoming::CanUseTool {
+                request_id: "q".into(),
+                tool_name: tool.into(),
+                input,
+            });
+            assert_eq!(matches!(answer, Some(Answer::Allow)), allowed, "{tool}: {answer:?}");
+            assert_eq!(matches!(answer, Some(Answer::Deny(_))), !allowed, "{tool}: {answer:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_creation_start_asks_for_the_center_model_of_the_chosen_system() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, folder) = sample("creationmodel")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let who: Who = serde_json::from_value(json!({"role": "owner"}))?;
+        let registered = register_event(core.events_after(0), "demo", ProjectKind::New, who)?;
+        core.record(registered.ok_or("already registered")?.1)?;
+        let created = json!({"seq": 0, "kind": "project_created", "project": "demo", "who": {"role": "owner"}});
+        core.record(serde_json::from_value(created)?)?;
+        let who: Who = serde_json::from_value(json!({"role": "center", "session": "s7"}))?;
+        let author = Author::new(who).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "kapel",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        for (name, version) in [("web", 7), ("cli", 9)] {
+            let system = System {
+                name: name.into(),
+                logic: "build in steps".into(),
+                steps: vec![],
+                rules: vec![],
+                utilities: vec![],
+                hooks: vec![],
+                watchers: vec![],
+                counters: vec![],
+                plan_template: "template".into(),
+                package: Package {
+                    version: Version(version),
+                    elements: vec![],
+                    docs: vec![],
+                },
+            };
+            create_system(&mut core, asked, system).map_err(|e| format!("{e:?}"))?;
+        }
+        let parts = CreationParts {
+            host: Arc::new(Host::new()?),
+            claude: "claude".into(),
+            model: "model-c".into(),
+            effort: Effort::Low,
+            pin: None,
+        };
+        let new = NewProject {
+            name: "demo".into(),
+            connection: "conn-a".into(),
+            device: "local".into(),
+            folder: folder.to_string_lossy().into_owned(),
+            extra_connections: Vec::new(),
+            extra_devices: Vec::new(),
+            system: "web".into(),
+        };
+        for (system, model, asked_for) in [("cli", "model-o", "model-c"), ("web", "model-w", "model-w")] {
+            set_system_role_model(&mut core, system, ModelRole::Center, model, "owner", "why", 1)?;
+            let record = creation_start(&parts, core.events_after(0), &new)?.record;
+            assert_eq!((record.model.as_str(), record.effort), (asked_for, Effort::Low));
+            assert_eq!(record.system.package_version, "7");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_prompt_names_the_current_template_step_and_its_file() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, folder) = sample("creationstep")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let who: Who = serde_json::from_value(json!({"role": "owner"}))?;
+        let registered = register_event(core.events_after(0), "demo", ProjectKind::New, who.clone())?;
+        core.record(registered.ok_or("already registered")?.1)?;
+        let new = NewProject {
+            name: "demo".into(),
+            connection: "conn-a".into(),
+            device: "local".into(),
+            folder: folder.to_string_lossy().into_owned(),
+            extra_connections: Vec::new(),
+            extra_devices: Vec::new(),
+            system: "web".into(),
+        };
+        let fresh = prompt(core.events_after(0), &new);
+        for part in [
+            "\"Description\"",
+            Step::Description.check_text(),
+            ".kapel/template/description.toml",
+            "never guess",
+            "you record neither",
+        ] {
+            assert!(fresh.contains(part), "{part}: {fresh}");
+        }
+        assert!(!fresh.contains("retelling.toml"), "{fresh}");
+        let example = fresh
+            .split("```toml\n")
+            .nth(1)
+            .and_then(|rest| rest.split("```").next());
+        let example: Description = toml::from_str(example.ok_or("no example")?)?;
+        assert_eq!(example.problems(), []);
+        for step in Step::all() {
+            if step == Step::ViewConfirmation {
+                let told = prompt(core.events_after(0), &new);
+                for part in [
+                    "\"View confirmation\"",
+                    ".kapel/template/retelling.toml",
+                    "number",
+                    "text",
+                ] {
+                    assert!(told.contains(part), "{part}: {told}");
+                }
+                assert!(!told.contains("description.toml"), "{told}");
+            }
+            core.record(step_event("demo", step, who.clone()))?;
+        }
+        let done = prompt(core.events_after(0), &new);
+        assert!(!done.contains("template step"), "{done}");
+        assert!(!done.contains(".kapel/template"), "{done}");
         Ok(())
     }
 }

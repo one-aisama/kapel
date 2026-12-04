@@ -26,6 +26,8 @@ areas!(
     devices::DeviceSource,
     harness::HarnessSource,
     systems::SystemsSource,
+    norms::NormsSource,
+    settings::SettingsSource,
 );
 
 #[cfg(test)]

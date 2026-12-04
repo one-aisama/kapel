@@ -5,6 +5,7 @@ mod common;
 use common::{alive, fake_claude};
 use kapel_claude::process::{Event, Process};
 use kapel_claude::{Incoming, outgoing, parse_line};
+use std::process::Stdio;
 use std::time::Duration;
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -38,6 +39,22 @@ async fn gone_within_5s(pid: u32) -> bool {
         std::thread::sleep(Duration::from_millis(50));
     }
     false
+}
+
+#[test]
+fn alive_tells_a_running_process_from_a_waited_one() -> R {
+    assert!(alive(std::process::id()));
+    let mut child = std::process::Command::new(fake_claude()?)
+        .arg("exit")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()?;
+    let pid = child.id();
+    assert!(child.wait()?.success());
+    // On Windows an open handle keeps the ended process object.
+    drop(child);
+    assert!(!alive(pid));
+    Ok(())
 }
 
 #[tokio::test]

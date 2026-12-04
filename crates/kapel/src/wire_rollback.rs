@@ -6,18 +6,21 @@ use std::thread::JoinHandle;
 
 use kapel_core::core::Core;
 use kapel_journal::{Event, Recorded};
+use kapel_merge::version::Version;
 use kapel_project::localproject::LocalProject;
 use kapel_runs::local::{Limiter, Step};
 use kapel_wire::buildloop::Signal;
 use kapel_wire::rollbackbranch::revert_branch;
+use kapel_wire::versions::{fail_rollback, pending_rollbacks, restore_version};
 use serde_json::{Value, json};
 
 use crate::mergejob::{MergeAsk, Ran, Settled, settle, spawn_merge};
+use crate::suite::Suites;
 
 /// The running rollback merge with the bad version it takes back; at most one runs.
 #[derive(Default)]
 pub struct Rollbacks {
-    running: Option<(String, JoinHandle<Ran>)>,
+    running: Option<(Version, Version, JoinHandle<Ran>)>,
 }
 
 impl Rollbacks {
@@ -31,9 +34,9 @@ impl Rollbacks {
         steps: &[Step],
         limiter: &Limiter,
     ) {
-        if let Some((bad, thread)) = self.running.take() {
+        if let Some((of, bad, thread)) = self.running.take() {
             if !thread.is_finished() {
-                self.running = Some((bad, thread));
+                self.running = Some((of, bad, thread));
                 return;
             }
             let ran = thread.join().map_err(|_| "the merge thread panicked".to_owned());
@@ -44,13 +47,22 @@ impl Rollbacks {
                 Settled::Held(why) => Some(why),
                 Settled::Retry(_) | Settled::Left => return,
             };
-            let (kind, data) = match failed {
-                None => ("rollback_merged", json!({"version": bad})),
-                Some(reason) => ("rollback_failed", json!({"version": bad, "reason": reason})),
+            // Stable changes only now, after the revert is in main.
+            let restored = match failed {
+                None => restore_version(core, &project.name, bad, of).map_err(|e| e.to_string()),
+                Some(reason) => Err(reason),
             };
-            note(core, &project.name, kind, data);
+            match restored {
+                Ok(_) => note(
+                    core,
+                    &project.name,
+                    "rollback_merged",
+                    json!({"version": bad.to_string()}),
+                ),
+                Err(reason) => failed_note(core, &project.name, bad, &reason),
+            }
         }
-        let Some((of, bad)) = pending(core.events_after(0), &project.name) else {
+        let Some((of, bad)) = pending_rollbacks(core.events_after(0), &project.name).next() else {
             return;
         };
         let name = format!("rollback-{bad}");
@@ -62,25 +74,15 @@ impl Rollbacks {
             .args(["update-ref", "-d", &format!("refs/heads/unit/{name}")]);
         drop(drop_branch.output());
         let main = &project.main_branch;
-        let commits = commit_of(core.events_after(0), &project.name, &of).zip(commit_of(
-            core.events_after(0),
-            &project.name,
-            &bad,
-        ));
+        let commit = |v: Version| commit_of(core.events_after(0), &project.name, &v.to_string());
+        let commits = commit(of).zip(commit(bad));
         let change = match commits {
             Some((good, bad_commit)) => revert_branch(repo, main, &good, &bad_commit, &name).map_err(|e| e.to_string()),
             None => Err("a version of the rollback has no commit".to_owned()),
         };
         let change = match change {
             Ok(change) => change,
-            Err(reason) => {
-                return note(
-                    core,
-                    &project.name,
-                    "rollback_failed",
-                    json!({"version": bad, "reason": reason}),
-                );
-            }
+            Err(reason) => return failed_note(core, &project.name, bad, &reason),
         };
         let folder = units.join(format!("merge-{name}-{}", std::process::id()));
         let ask = MergeAsk {
@@ -92,25 +94,12 @@ impl Rollbacks {
             unit: name,
             change,
             code_map: project.code_map.as_ref().map(Into::into),
+            base: None,
+            prepared: Default::default(),
+            suites: Suites::of(project, core.events_after(0)),
         };
-        self.running = Some((bad, spawn_merge(ask, steps.to_vec(), limiter.clone())));
+        self.running = Some((of, bad, spawn_merge(ask, steps.to_vec(), limiter.clone())));
     }
-}
-
-/// The versions `of` and `bad` of the first restore of the project that has no later end.
-fn pending(events: &[Recorded], project: &str) -> Option<(String, String)> {
-    events.iter().enumerate().find_map(|(at, recorded)| {
-        let e = recorded.event();
-        let text = |key: &str| e.data.as_ref()?.get(key)?.as_str().map(str::to_owned);
-        let (of, bad) = (text("of")?, text("bad")?);
-        let ended = |later: &Recorded| {
-            let later = later.event();
-            let same = later.data.as_ref().and_then(|d| d.get("version")?.as_str()) == Some(bad.as_str());
-            later.project == project && same && matches!(later.kind.as_str(), "rollback_merged" | "rollback_failed")
-        };
-        let open = e.kind == "version_restored" && e.project == project;
-        (open && !events[at + 1..].iter().any(ended)).then_some((of, bad))
-    })
 }
 
 /// The commit the published or restored `version` of the project holds.
@@ -120,6 +109,12 @@ fn commit_of(events: &[Recorded], project: &str, version: &str) -> Option<String
         let held = matches!(e.kind.as_str(), "version_published" | "version_restored") && e.project == project;
         (held && data.get("version")?.as_str()? == version).then(|| data.get("commit")?.as_str().map(str::to_owned))?
     })
+}
+
+fn failed_note(core: &mut Core, project: &str, bad: Version, reason: &str) {
+    if let Err(error) = fail_rollback(core, project, bad, reason) {
+        eprintln!("kapel: the failed rollback of {bad} is not recorded: {error}");
+    }
 }
 
 fn note(core: &mut Core, project: &str, kind: &str, data: Value) {
@@ -135,8 +130,9 @@ mod tests {
     use super::*;
     #[cfg(target_os = "linux")]
     use kapel_project::localproject::parse_project;
+    use kapel_wire::inbox::{WaitingItem, waiting_from_events};
     #[cfg(target_os = "linux")]
-    use kapel_wire::versions::publish_version;
+    use kapel_wire::versions::{channels_from_journal, publish_version};
     #[cfg(target_os = "linux")]
     use kapel_wire::word::record_word;
     #[cfg(target_os = "linux")]
@@ -162,25 +158,25 @@ mod tests {
     }
 
     #[test]
-    fn a_restore_is_pending_until_its_end_is_recorded() -> Result<(), Box<dyn std::error::Error>> {
+    fn an_asked_rollback_is_pending_until_it_fails_and_the_owner_is_told() -> Result<(), Box<dyn std::error::Error>> {
         let dir = std::env::temp_dir().join(format!("kapel-pending-{}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         note(
             &mut core,
             "p",
-            "version_restored",
-            json!({"version": "0.1.2", "of": "0.1.0", "bad": "0.1.1"}),
+            "version_rollback_asked",
+            json!({"of": "0.1.0", "bad": "0.1.1"}),
         );
-        let found = pending(core.events_after(0), "p");
-        assert_eq!(found, Some(("0.1.0".to_owned(), "0.1.1".to_owned())));
-        note(
-            &mut core,
-            "p",
-            "rollback_failed",
-            json!({"version": "0.1.1", "reason": "x"}),
-        );
-        assert_eq!(pending(core.events_after(0), "p"), None);
+        let found: Vec<_> = pending_rollbacks(core.events_after(0), "p").collect();
+        let (of, bad) = ("0.1.0".parse::<Version>(), "0.1.1".parse::<Version>());
+        let (of, bad) = (of.map_err(|e| e.to_string())?, bad.map_err(|e| e.to_string())?);
+        assert_eq!(found, [(of, bad)]);
+        failed_note(&mut core, "p", bad, "x");
+        assert_eq!(pending_rollbacks(core.events_after(0), "p").next(), None);
+        let waiting = waiting_from_events(core.events_after(0));
+        let told = |w: &WaitingItem| w.kind == "rollback_message" && w.title.contains("still holds the bad version");
+        assert!(waiting.iter().any(told));
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
@@ -205,6 +201,7 @@ mod tests {
             );
         }
         let (mut core, project) = (Core::open(&dir.join("j.jsonl"))?, parse_project(PROJECT)?);
+        let plan = kapel_plan::parse_plan("wave = 1\n").map_err(|e| format!("{e:?}"))?;
         for (at_ms, commit) in (1..).zip(&commits) {
             let version = publish_version(&mut core, "p", commit)?;
             let subject = Subject {
@@ -221,7 +218,7 @@ mod tests {
                 None,
             );
             record_word(&mut core, &word.map_err(|e| format!("{e:?}"))?)?;
-            crate::wire_versions::answer_version(&mut core, &project, &version.to_string())?;
+            crate::wire_versions::answer_version(&mut core, &project, &plan, &version.to_string())?;
         }
         let subject = Subject {
             project: "p".into(),
@@ -237,7 +234,10 @@ mod tests {
             None,
         );
         record_word(&mut core, &no.map_err(|e| format!("{e:?}"))?)?;
-        crate::wire_versions::answer_version(&mut core, &project, "0.1.1")?;
+        crate::wire_versions::answer_version(&mut core, &project, &plan, "0.1.1")?;
+        let stable = |core: &Core| channels_from_journal(core.events_after(0), "p").map(|c| c.stable);
+        let before = stable(&core)?;
+        assert_eq!(before.len(), 2);
         let steps = [Step {
             name: "a".into(),
             run: "true".into(),
@@ -254,6 +254,9 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         assert!(merged(&core));
+        let after = stable(&core)?;
+        assert_eq!(after[..1], before[..1]);
+        assert!(after.len() == 2 && after[1] > before[1]);
         assert!(git(&repo, &["cat-file", "-e", "main:x.txt"])?.status.success());
         assert!(!git(&repo, &["cat-file", "-e", "main:y.txt"])?.status.success());
         drop(std::fs::remove_dir_all(&dir));

@@ -11,7 +11,9 @@ use kapel_word::{InboxError, InboxItem, InboxKind};
 use serde_json::{Value, json};
 
 const PUBLISHED: &str = "version_published";
-const RESTORED: &str = "version_restored";
+pub(crate) const RESTORED: &str = "version_restored";
+pub(crate) const ROLLBACK_ASKED: &str = "version_rollback_asked";
+const ROLLBACK_FAILED: &str = "rollback_failed";
 
 /// Why the versions were not read, or a version was not published.
 #[derive(Debug, thiserror::Error)]
@@ -25,8 +27,8 @@ pub enum VersionsError {
     CommitPublished { commit: String },
     #[error("version {of} is not in the stable channel")]
     NotStable { of: Version },
-    #[error("version {release_as} is not above every recorded version")]
-    NotAbove { release_as: Version },
+    #[error("no version number is left")]
+    VersionsExhausted,
     #[error("no snapshot number is left")]
     SnapshotsExhausted,
     #[error(transparent)]
@@ -64,8 +66,24 @@ fn recorded<'a>(events: &'a [Recorded], project: &'a str) -> impl Iterator<Item 
     all.filter(move |e| (e.kind == PUBLISHED || e.kind == RESTORED) && e.project == project)
 }
 
+/// The commit whose code `version` holds, from its published or restored record.
+pub(crate) fn commit_of<'a>(events: &'a [Recorded], project: &'a str, version: Version) -> Option<&'a str> {
+    let records = recorded(events, project).filter_map(|e| read_record(e.data.as_ref()));
+    let mut of_version = records.filter(|(r, _)| r.version == version);
+    of_version.next().map(|(_, commit)| commit)
+}
+
+/// A restore takes its bad version out of stable; `None`, with `stable` unchanged, if the restore event
+/// does not name it readably.
+pub(crate) fn take_out_bad(stable: &mut Vec<Version>, restore: &Event) -> Option<()> {
+    let bad: Version = restore.data.as_ref()?.get("bad")?.as_str()?.parse().ok()?;
+    stable.retain(|v| *v != bad);
+    Some(())
+}
+
 /// The channels of a project rebuilt from the journal: published and restored versions, then the
-/// recorded answers; stable holds released and restored versions in journal order.
+/// recorded answers; stable holds released and restored versions in journal order, without the bad ones a
+/// restore took out and no later release put back.
 pub fn channels_from_journal(events: &[Recorded], project: &str) -> Result<Channels, VersionsError> {
     let mut channels = Channels::default();
     for e in recorded(events, project) {
@@ -79,10 +97,12 @@ pub fn channels_from_journal(events: &[Recorded], project: &str) -> Result<Chann
     let moves = all.filter(|e| (e.kind == RESTORED || e.kind == "version_released") && e.project == project);
     channels.stable.clear();
     for e in moves {
+        let unreadable = || VersionsError::Unreadable { seq: e.seq };
+        if e.kind == RESTORED {
+            take_out_bad(&mut channels.stable, e).ok_or_else(unreadable)?;
+        }
         let version = e.data.as_ref().and_then(|d| d.get("version")?.as_str()?.parse().ok());
-        channels
-            .stable
-            .push(version.ok_or(VersionsError::Unreadable { seq: e.seq })?);
+        channels.stable.push(version.ok_or_else(unreadable)?);
     }
     Ok(channels)
 }
@@ -116,28 +136,58 @@ pub fn publish_version(core: &mut Core, project: &str, commit: &str) -> Result<V
     Ok(version)
 }
 
-/// Returns the code of the stable version `of` to stable under the higher `release_as`, because `bad` was
-/// judged bad; returns the commit of `of`. The record and then the rollback notice are written together.
-pub fn restore_version(
-    core: &mut Core,
-    project: &str,
-    bad: Version,
-    of: Version,
-    release_as: Version,
-) -> Result<String, VersionsError> {
+/// The asked rollbacks of a project that neither restored stable nor failed yet, as `(of, bad)`.
+pub fn pending_rollbacks<'a>(
+    events: &'a [Recorded],
+    project: &'a str,
+) -> impl Iterator<Item = (Version, Version)> + 'a {
+    let version = |e: &Event, key: &str| e.data.as_ref()?.get(key)?.as_str()?.parse::<Version>().ok();
+    events.iter().enumerate().filter_map(move |(at, recorded)| {
+        let e = recorded.event();
+        if e.kind != ROLLBACK_ASKED || e.project != project {
+            return None;
+        }
+        let (of, bad) = (version(e, "of")?, version(e, "bad")?);
+        let ended = |later: &Recorded| {
+            let later = later.event();
+            let restored = later.kind == RESTORED && version(later, "bad") == Some(bad);
+            let failed = later.kind == ROLLBACK_FAILED && version(later, "version") == Some(bad);
+            later.project == project && (restored || failed)
+        };
+        (!events[at + 1..].iter().any(ended)).then_some((of, bad))
+    })
+}
+
+/// Ends the rollback of `bad` as failed: stable is unchanged. The record and the owner's item are written together.
+pub fn fail_rollback(core: &mut Core, project: &str, bad: Version, reason: &str) -> Result<(), VersionsError> {
+    let data = json!({"version": bad.to_string(), "reason": reason});
+    let event = draft_in(project, ROLLBACK_FAILED, Role::Program, None, data);
+    // The event count keeps the id of a second failed try apart from the first.
+    let id = format!("rollback-failed-{project}-{bad}-{}", core.events_after(0).len());
+    let title = format!("Rollback of {bad} failed: stable still holds the bad version");
+    let item = InboxItem::new(&id, project, InboxKind::RollbackMessage, &title, &bad.to_string());
+    let item = item.map_err(VersionsError::Inbox)?;
+    core.batch(|core| {
+        core.record(event)?;
+        record_item(core, &item)?;
+        Ok(())
+    })
+}
+
+/// Returns the code of the stable version `of` to stable under the next number above every recorded version,
+/// because `bad` was judged bad; returns the commit of `of`. The record and then the rollback notice are written
+/// together.
+pub fn restore_version(core: &mut Core, project: &str, bad: Version, of: Version) -> Result<String, VersionsError> {
     let events = core.events_after(0);
     let channels = channels_from_journal(events, project)?;
-    if !channels.stable.contains(&of) {
+    let newest = channels.versions.iter().map(|r| r.version).max();
+    let Some(newest) = newest.filter(|_| channels.stable.contains(&of)) else {
         return Err(VersionsError::NotStable { of });
-    }
-    if channels.versions.iter().any(|r| r.version >= release_as) {
-        return Err(VersionsError::NotAbove { release_as });
-    }
-    let holds = |e: &&Event| read_record(e.data.as_ref()).is_some_and(|(r, _)| r.version == of);
-    let commit = recorded(events, project)
-        .find(holds)
-        .and_then(|e| read_record(e.data.as_ref()));
-    let commit = commit.ok_or(VersionsError::NotStable { of })?.1.to_string();
+    };
+    let patch = newest.patch.checked_add(1).ok_or(VersionsError::VersionsExhausted)?;
+    let release_as = Version { patch, ..newest };
+    let commit = commit_of(events, project, of).ok_or(VersionsError::NotStable { of })?;
+    let commit = commit.to_string();
     let highest = channels.versions.iter().map(|r| r.snapshot).max();
     let snapshot = highest
         .unwrap_or(0)
@@ -222,50 +272,55 @@ mod tests {
         Ok(())
     }
 
+    /// The owner says yes on `v`, and it is released.
+    fn say_yes_and_release(core: &mut Core, v: Version) -> R {
+        let (text, target) = ("yes", v.to_string());
+        let subject = Subject {
+            project: "p".into(),
+            target,
+        };
+        let word = OwnerWord {
+            kind: WordKind::Version,
+            text: text.into(),
+            subject,
+            at_ms: 7,
+            verdict: Some(Verdict::Yes),
+            reason: None,
+            plan_change: None,
+        };
+        record_word(core, &word)?;
+        let mut channels = channels_from_journal(core.events_after(0), "p")?;
+        release_version(core, "p", &mut channels, &v).map_err(|e| format!("{e:?}"))?;
+        Ok(())
+    }
+
     #[test]
-    fn a_restored_version_is_third_in_stable_after_reopen_and_the_notice_waits() -> R {
+    fn a_restore_takes_the_bad_version_out_of_stable_until_a_new_yes_and_the_notice_waits() -> R {
         let dir = TestDir::new("versions", "restore")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let first = publish_version(&mut core, "p", "aaa")?;
         let bad = publish_version(&mut core, "p", "bbb")?;
         for v in [first, bad] {
-            let (text, target) = ("yes", v.to_string());
-            let subject = Subject {
-                project: "p".into(),
-                target,
-            };
-            let word = OwnerWord {
-                kind: WordKind::Version,
-                text: text.into(),
-                subject,
-                at_ms: 7,
-                verdict: Some(Verdict::Yes),
-                reason: None,
-                plan_change: None,
-            };
-            record_word(&mut core, &word)?;
-            let mut channels = channels_from_journal(core.events_after(0), "p")?;
-            release_version(&mut core, "p", &mut channels, &v).map_err(|e| format!("{e:?}"))?;
+            say_yes_and_release(&mut core, v)?;
         }
         let release_as = Version { patch: 2, ..bad };
         assert!(matches!(
-            restore_version(&mut core, "p", bad, release_as, release_as),
+            restore_version(&mut core, "p", bad, release_as),
             Err(VersionsError::NotStable { .. })
         ));
-        assert!(matches!(
-            restore_version(&mut core, "p", bad, first, bad),
-            Err(VersionsError::NotAbove { .. })
-        ));
-        assert_eq!(restore_version(&mut core, "p", bad, first, release_as)?, "aaa");
+        assert_eq!(restore_version(&mut core, "p", bad, first)?, "aaa");
         drop(core);
-        let core = Core::open(&dir.join("j.jsonl"))?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let channels = channels_from_journal(core.events_after(0), "p")?;
-        assert_eq!(channels.stable, [first, bad, release_as]);
+        assert_eq!(channels.stable, [first, release_as]);
         assert_eq!(channels.versions.iter().map(|r| r.snapshot).max(), Some(3));
         assert_eq!(channels.fast.last(), Some(&release_as));
         let waiting = waiting_from_events(core.events_after(0));
         let notice = waiting.iter().find(|w| w.id == "rollback-p-0.1.1").ok_or("no notice")?;
         assert!(notice.title.contains("0.1.0") && notice.title.contains("0.1.2"));
+        say_yes_and_release(&mut core, bad)?;
+        let channels = channels_from_journal(core.events_after(0), "p")?;
+        assert_eq!(channels.stable, [first, release_as, bad]);
         Ok(())
     }
 }

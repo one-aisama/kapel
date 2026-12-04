@@ -6,14 +6,18 @@ use std::time::Duration;
 use kapel_device::card::DeviceId;
 use kapel_device::pool::{Pool, PoolState};
 use kapel_device::silent::heartbeat_withdrawn;
+use kapel_device::ssh::SshTarget;
 use kapel_device::sshconfig::SshDevice;
-use kapel_device::sshprobe::probe_over_ssh;
+use kapel_device::sshrun::run;
 use kapel_device::vanish::heartbeat;
 
 use crate::offturn::Pending;
 
-/// The longest one probe step may take.
-const STEP: Duration = Duration::from_secs(60);
+/// The command of a sign of life; sh, cmd and PowerShell all run it.
+const SIGN: &str = "echo kapel-alive";
+
+/// The longest a sign of life may take.
+const LIMIT: Duration = Duration::from_secs(30);
 
 /// A probe that takes its time, to be run off the core's turn; true when the device answered.
 pub type Probe = Box<dyn FnOnce() -> bool + Send>;
@@ -37,7 +41,7 @@ impl Alive for LocalAlive {
     }
 }
 
-/// Probes ssh devices; the key, the user and the address never leave the probe.
+/// Asks ssh devices for a sign of life; the key, the user and the address never leave the call.
 pub struct SshAlive {
     pub devices: Vec<SshDevice>,
 }
@@ -45,14 +49,19 @@ pub struct SshAlive {
 impl Alive for SshAlive {
     fn alive(&mut self, device: &str) -> bool {
         let found = self.devices.iter().find(|known| known.id.as_str() == device);
-        found.is_some_and(|known| probe_over_ssh(&known.target, STEP).is_ok())
+        found.is_some_and(|known| answers(&known.target))
     }
 
     fn job(&mut self, device: &str) -> Option<Probe> {
         let found = self.devices.iter().find(|known| known.id.as_str() == device)?;
         let target = found.target.clone();
-        Some(Box::new(move || probe_over_ssh(&target, STEP).is_ok()))
+        Some(Box::new(move || answers(&target)))
     }
+}
+
+/// Whether one cheap command ends with exit code 0 on the device of `target`.
+fn answers(target: &SshTarget) -> bool {
+    run(target, SIGN, b"", LIMIT).is_ok_and(|output| output.code == 0)
 }
 
 /// Remembers when each device was probed last, so a probe is not made more often than due.
@@ -180,6 +189,7 @@ mod tests {
         while beater.pending.is_running("a") && Instant::now() < deadline {
             std::thread::yield_now();
         }
+        assert!(!beater.pending.is_running("a"), "the probe did not end in time");
         beater.tick(&mut pool, &mut alive, 3000, u64::MAX);
         assert_eq!((alive.1, pool.last_seen(&id)), (1, Some(3000)));
     }

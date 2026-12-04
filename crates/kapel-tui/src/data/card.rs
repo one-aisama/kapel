@@ -117,7 +117,8 @@ pub struct Link {
     pub model: String,
     pub effort: String,
     pub state: LinkState,
-    pub limit_percent: u32,
+    /// Used part of the limit; absent when the source does not know it.
+    pub limit_percent: Option<u32>,
 }
 
 /// The Information and Settings tabs of a project card.
@@ -128,8 +129,59 @@ pub struct CardInfo {
     pub tokens: Vec<TokenUse>,
     pub links: Vec<Link>,
     pub system: String,
-    pub sessions_total: u32,
-    pub jobs_total: u32,
+    /// Sessions of all time, when the source knows it.
+    pub sessions_total: Option<u32>,
+    /// Jobs of all time, when the source knows it.
+    pub jobs_total: Option<u32>,
+}
+
+/// A unit waiting in the merge queue.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct WaitingUnit {
+    pub unit: String,
+    /// Why the unit cannot merge; absent when nothing blocks it.
+    pub blocked: Option<String>,
+}
+
+/// The merge section of a project (R-107).
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct MergeState {
+    /// The head that left the main branch red.
+    pub red_head: Option<String>,
+    pub waiting: Vec<WaitingUnit>,
+}
+
+/// A connected document of a project.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Document {
+    pub name: String,
+    pub path: String,
+}
+
+/// The environment of a project (R-107, R-084).
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Environment {
+    /// Version of the system's package; absent when the source does not know it.
+    pub package_version: Option<String>,
+    pub rules: Vec<String>,
+    pub documents: Vec<Document>,
+}
+
+/// One change of a numeric setting.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct LimitChange {
+    pub was: u64,
+    pub became: u64,
+    pub who: String,
+    pub why: String,
+}
+
+/// A numeric setting of a project with the history of its changes (R-106).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Limit {
+    pub name: String,
+    pub value: u64,
+    pub history: Vec<LimitChange>,
 }
 
 /// What the project card reads and does.
@@ -156,6 +208,21 @@ pub trait CardSource {
     /// The information of the project with this name.
     fn card_info(&self, _project: &str) -> Option<CardInfo> {
         None
+    }
+
+    /// The merge section of the project with this name.
+    fn merge_state(&self, _project: &str) -> Option<MergeState> {
+        None
+    }
+
+    /// The environment of the project with this name.
+    fn environment(&self, _project: &str) -> Option<Environment> {
+        None
+    }
+
+    /// The numeric settings of the project with this name.
+    fn limits(&self, _project: &str) -> Vec<Limit> {
+        Vec::new()
     }
 
     /// Names and descriptions of the systems a project can use.
@@ -206,6 +273,15 @@ mod tests {
         };
         sec.sections.push(sub);
         assert_eq!(sec.state(), PartState::Waiting);
+    }
+
+    #[test]
+    fn a_source_gives_no_merge_environment_or_limits_by_default() {
+        struct Bare;
+        impl CardSource for Bare {}
+        assert_eq!(Bare.merge_state("p"), None);
+        assert_eq!(Bare.environment("p"), None);
+        assert_eq!(Bare.limits("p"), Vec::new());
     }
 
     #[test]

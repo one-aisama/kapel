@@ -6,9 +6,12 @@ use kapel_link::{Action, Health, Link, Page, Query, Reply};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type R = Result<(), Box<dyn std::error::Error>>;
+
+/// The upper limit of every wait and client timeout here; generous for a loaded machine.
+const LIMIT: Duration = Duration::from_secs(120);
 
 /// A served core that is killed when the test ends, also after a failed assert.
 struct Served(Child);
@@ -30,7 +33,8 @@ fn serve(journal: &Path, socket: &Path, limit: &str) -> std::io::Result<Served> 
         .stderr(Stdio::null())
         .spawn()?;
     let served = Served(child);
-    for _ in 0..500 {
+    let started = Instant::now();
+    while started.elapsed() < LIMIT {
         if UnixStream::connect(socket).is_ok() {
             return Ok(served);
         }
@@ -43,7 +47,7 @@ fn serve(journal: &Path, socket: &Path, limit: &str) -> std::io::Result<Served> 
 fn health_after_writes(dir: &Path, name: &str, limit: &str) -> Result<Page, Box<dyn std::error::Error>> {
     let socket = dir.join(format!("{name}.sock"));
     let _served = serve(&dir.join(format!("{name}.jsonl")), &socket, limit)?;
-    let mut link = CoreLink::new(socket, Duration::from_secs(5));
+    let mut link = CoreLink::new(socket, LIMIT);
     let step = Action::AnswerStep {
         project: "p".to_string(),
         step: "stack".to_string(),

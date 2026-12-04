@@ -1,6 +1,7 @@
 //! A version moving to stable is recorded in the journal (R-042).
 
 use crate::base::draft_in;
+use crate::versions::{RESTORED, take_out_bad};
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::Recorded;
 use kapel_merge::version::{Channels, ReleaseEvent, Version, VersionError, Word};
@@ -150,6 +151,11 @@ pub fn replay_releases(channels: &mut Channels, project: &str, events: &[Recorde
         let approved = match e.kind.as_str() {
             RELEASED => true,
             DECLINED => false,
+            // A restore takes its bad version out of stable, so a new yes can release it again.
+            RESTORED => {
+                take_out_bad(&mut next.stable, e).ok_or(ReplayError::Unreadable { seq: e.seq })?;
+                continue;
+            }
             _ => continue,
         };
         let seq = e.seq;

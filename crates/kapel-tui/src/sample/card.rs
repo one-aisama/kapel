@@ -4,7 +4,10 @@ use std::collections::BTreeMap;
 
 use super::Sample;
 use crate::data::Refusal;
-use crate::data::card::{CardInfo, CardSource, Section, Structure, Work, WorkState};
+use crate::data::card::{
+    CardInfo, CardSource, Document, Environment, Limit, LimitChange, MergeState, Section, Structure, WaitingUnit, Work,
+    WorkState,
+};
 use crate::text;
 
 /// Sample state of the project card: the structure of every project.
@@ -152,6 +155,53 @@ impl CardSource for Sample {
         self.card.info.infos.get(project).cloned()
     }
 
+    fn merge_state(&self, project: &str) -> Option<MergeState> {
+        let unit = |unit: &str, blocked: Option<&str>| WaitingUnit {
+            unit: unit.to_owned(),
+            blocked: blocked.map(str::to_owned),
+        };
+        (project == "shop-bot").then(|| MergeState {
+            red_head: None,
+            waiting: vec![unit("U-14", None), unit("U-15", Some("conflict with the main branch"))],
+        })
+    }
+
+    fn environment(&self, project: &str) -> Option<Environment> {
+        let document = |name: &str, path: &str| Document {
+            name: name.to_owned(),
+            path: path.to_owned(),
+        };
+        (project == "shop-bot").then(|| Environment {
+            package_version: Some("3".to_owned()),
+            rules: vec!["English only".to_owned(), "Tests before merge".to_owned()],
+            documents: vec![
+                document("Requirements", "docs/requirements.md"),
+                document("Code map", "docs/code-map.md"),
+            ],
+        })
+    }
+
+    fn limits(&self, project: &str) -> Vec<Limit> {
+        if project != "shop-bot" {
+            return Vec::new();
+        }
+        let limit = |name: &str, value, history| Limit {
+            name: name.to_owned(),
+            value,
+            history,
+        };
+        let raised = LimitChange {
+            was: 4,
+            became: 6,
+            who: "owner".to_owned(),
+            why: "more units finish at once".to_owned(),
+        };
+        vec![
+            limit("merge_window", 6, vec![raised]),
+            limit("rules_core_limit", 200, Vec::new()),
+        ]
+    }
+
     fn systems_to_choose(&self) -> Vec<(String, String)> {
         self.card.info.systems.clone()
     }
@@ -218,15 +268,47 @@ mod tests {
         let mut sample = Sample::default();
         let effort = |s: &Sample| s.card_info("shop-bot").map(|i| i.links[0].effort.clone());
         assert_eq!(effort(&sample), Some("medium".to_owned()));
-        assert_eq!(sample.cycle_link_effort("shop-bot", "claude-main"), Ok(()));
+        assert_eq!(sample.cycle_link_effort("shop-bot", "claude-3"), Ok(()));
         assert_eq!(effort(&sample), Some("high".to_owned()));
+    }
+
+    #[test]
+    fn only_shop_bot_has_a_merge_section_with_one_blocked_unit() {
+        let sample = Sample::default();
+        let shown = sample.merge_state("shop-bot").map(|state| {
+            let blocked: Vec<_> = state.waiting.iter().map(|u| u.blocked.is_some()).collect();
+            (state.red_head, blocked)
+        });
+        assert_eq!(shown, Some((None, vec![false, true])));
+        assert_eq!(sample.merge_state("crm-sync"), None);
+    }
+
+    #[test]
+    fn only_shop_bot_has_a_sample_environment() {
+        let sample = Sample::default();
+        let shown = sample.environment("shop-bot").map(|env| {
+            let sizes = (env.rules.len(), env.documents.len());
+            (env.package_version, sizes)
+        });
+        assert_eq!(shown, Some((Some("3".to_owned()), (2, 2))));
+        assert_eq!(sample.environment("crm-sync"), None);
+    }
+
+    #[test]
+    fn only_shop_bot_has_two_sample_limits_one_of_them_changed() {
+        let sample = Sample::default();
+        let limits = sample.limits("shop-bot");
+        let shown: Vec<_> = limits.iter().map(|l| (l.value, l.history.len())).collect();
+        assert_eq!(shown, [(6, 1), (200, 0)]);
+        assert_eq!(limits[0].history[0].became, limits[0].value);
+        assert!(sample.limits("crm-sync").is_empty());
     }
 
     #[test]
     fn a_sample_project_holds_links_and_an_unknown_one_none() {
         let sample = Sample::default();
         let info = sample.card_info("shop-bot");
-        assert_eq!(info.map(|i| i.links.len()), Some(4));
+        assert_eq!(info.map(|i| i.links.len()), Some(3));
         assert_eq!(sample.card_info("nope"), None);
         assert_eq!(sample.systems_to_choose().len(), 2);
     }

@@ -3,8 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::thread::JoinHandle;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use kapel_claude::Incoming;
 use kapel_core::core::Core;
@@ -13,9 +12,8 @@ use kapel_model::Role;
 use kapel_plan::{PlanFile, UsageReading};
 use kapel_project::localproject::LocalProject;
 use kapel_runs::local::{Limiter, Step};
-use kapel_sessions::{map_incoming, rejected_event};
+use kapel_sessions::{RejectReason, map_incoming, rejected_event};
 use kapel_wire::buildloop::Signal;
-use kapel_wire::fullrun::fold;
 use kapel_wire::guardcrash::guard_crashed_without_package;
 use kapel_wire::session::record_permission_answered;
 use kapel_wire::settingslog::settings_from_events;
@@ -23,22 +21,27 @@ use kapel_wire::systemchecks::system_checks;
 use serde_json::{Value, json};
 
 use crate::centerdesk::CenterDesk;
-use crate::devbeat::Alive;
 use crate::drive::Feed;
+use crate::findingsjournal::FindingsJournal;
 use crate::fullrunner::FullRunner;
-use crate::gatejob::{gate_steps, spawn_gate, with_system_checks};
+use crate::gatejob::{gate_steps, spawn_gate_telling, with_system_checks};
+use crate::handin_end::{EndedTurn, HandInEnds, Read};
 use crate::host::{Host, HostEvent, Seen, Tag};
+use crate::linebatch::LineBatch;
 use crate::localos::local_os;
 use crate::lostfeed;
-use crate::mergejob::{MergeAsk, Ran, Settled, settle, spawn_merge_flagged};
+use crate::mergestack::MergeStack;
 use crate::ownerstops::OwnerStops;
 use crate::planguard::refusal;
-use crate::queued::next_queued;
 use crate::remoteclone::RemoteRepo;
 use crate::remotefeed::{read_unit, source};
 use crate::resume::Resume;
 use crate::reviews::{ReviewCtx, Reviews};
+use crate::subdesk::SubDesk;
+use crate::suite::Suites;
 use crate::systemsgate::steps_for;
+use crate::systemturn::Settled;
+use crate::touched;
 use crate::turns::{TurnEnd, executor_turn};
 use crate::unitdirs::{base_of, main_tip};
 use crate::usage::usage_reading;
@@ -68,22 +71,23 @@ pub struct LocalFeed {
     /// What the owner stopped, and the numbers of the sessions stopped so (R-134).
     stops: OwnerStops,
     stopped: HashSet<String>,
-    /// The running merge with its unit, and the units whose merge is blocked.
-    merge: Option<(String, JoinHandle<Ran>)>,
+    /// The running merges, and the units whose merge is blocked.
+    stack: MergeStack,
     pub(crate) held: HashSet<String>,
-    /// Set by the running merge when the limiter is busy; gone once the wait is journaled.
-    merge_waited: Option<Arc<AtomicBool>>,
     resume: Resume,
+    /// The ended turns whose hand-in is being read from a remote device (R-010).
+    pub(crate) handins: HandInEnds,
     full: FullRunner,
+    /// What the red system checks of the gates of handed-in units found (R-145).
+    findings: FindingsJournal,
     rollbacks: Rollbacks,
     center: Option<CenterDesk>,
+    subcenters: SubDesk,
     reading: Option<UsageReading>,
     /// Each code rule's id and optional check, for the violations a reviewer reports.
     rules: Vec<(String, Option<String>)>,
     remote: Option<Arc<RemoteRepo>>,
     fleet: BTreeMap<String, Arc<RemoteRepo>>,
-    /// Tells whether the device of a session that ended early still answers.
-    alive: Option<Box<dyn Alive + Send>>,
 }
 
 impl LocalFeed {
@@ -95,23 +99,29 @@ impl LocalFeed {
             finished: HashSet::new(),
             stops: OwnerStops::default(),
             stopped: HashSet::new(),
-            merge: None,
+            stack: MergeStack::default(),
             held: HashSet::new(),
-            merge_waited: None,
             resume: Resume::default(),
+            handins: HandInEnds::default(),
             full: FullRunner::default(),
+            findings: FindingsJournal::default(),
             rollbacks: Rollbacks::default(),
             center: None,
+            subcenters: SubDesk::default(),
             reading: None,
             rules: Vec::new(),
             remote: None,
             fleet: BTreeMap::new(),
-            alive: None,
         }
     }
 
-    /// Reads the hand-in of every executor from the remote unit folder of one pinned device.
+    /// Reads the hand-in of every executor from the remote unit folder of one pinned device, which
+    /// also runs the gates of its system when another one is required (R-053).
     pub fn with_remote(mut self, remote: Arc<RemoteRepo>) -> Self {
+        let id = remote.device.id.as_str().to_owned();
+        self.stack.fleet = BTreeMap::from([(id, remote.clone())]);
+        self.reviews.set_fleet(self.stack.fleet.clone());
+        self.full.fleet = self.stack.fleet.clone();
         self.remote = Some(remote);
         self
     }
@@ -119,13 +129,9 @@ impl LocalFeed {
     /// Reads the hand-in of an executor from the repository of its session's device, by device id.
     pub fn with_fleet(mut self, fleet: BTreeMap<String, Arc<RemoteRepo>>) -> Self {
         self.reviews.set_fleet(fleet.clone());
+        self.stack.fleet = fleet.clone();
+        self.full.fleet = fleet.clone();
         self.fleet = fleet;
-        self
-    }
-
-    /// Lets a remote session cut off from its silent device be retried instead of counted (R-063, R-064).
-    pub fn with_alive(mut self, alive: Box<dyn Alive + Send>) -> Self {
-        self.alive = Some(alive);
         self
     }
 
@@ -146,11 +152,14 @@ impl LocalFeed {
         self.stops.clone()
     }
 
-    /// The end of a turn of a session that is not finished yet.
-    fn turn_ended(&mut self, core: &mut Core, tag: &Tag, is_error: bool, text: &str, signals: &mut Vec<Signal>) {
+    /// The end of a turn of a session that is not finished yet; `ready` is its hand-in, once read off the turn.
+    fn turn_ended(&mut self, core: &mut Core, turn: &EndedTurn, ready: Option<Read>, signals: &mut Vec<Signal>) {
+        let EndedTurn {
+            tag, text, is_error, ..
+        } = turn;
         let (number, unit) = (&tag.record.number, &tag.unit);
         if tag.record.role == Role::Reviewer {
-            let (ctx, text) = (context(&self.parts), (!is_error).then_some(text));
+            let (ctx, text) = (context(&self.parts), (!is_error).then_some(text.as_str()));
             if let Some(text) = text.filter(|text| parse_verdict(text).is_some()) {
                 report_violations(core, ctx.project, &self.parts.plan, &self.rules, text);
             }
@@ -158,14 +167,31 @@ impl LocalFeed {
         } else {
             let parts = &self.parts;
             let base = base_of(&parts.units, unit);
-            let read = base.as_deref().ok_or_else(|| format!("unit {unit} has no base"));
-            let read = read.and_then(|base| {
-                let remote = source(self.remote.as_ref(), &self.fleet, &tag.record.device)?;
-                read_unit(remote, &parts.repo, &parts.units, unit, base)
-            });
+            let known = base.as_deref().ok_or_else(|| format!("unit {unit} has no base"));
+            let from =
+                known.and_then(|base| Ok((base, source(self.remote.as_ref(), &self.fleet, &tag.record.device)?)));
+            let read = match (ready, from) {
+                (Some(read), _) => read,
+                (None, Ok((base, Some(remote)))) => {
+                    let (remote, base, unit) = (Arc::clone(remote), base.to_owned(), unit.clone());
+                    let (repo, units) = (parts.repo.clone(), parts.units.clone());
+                    let job = move || read_unit(Some(&remote), &repo, &units, &unit, &base);
+                    self.handins.ask(core, &parts.project.name, turn.clone(), Box::new(job));
+                    return;
+                }
+                (None, Ok((base, None))) => read_unit(None, &parts.repo, &parts.units, unit, base),
+                (None, Err(error)) => Err(error),
+            };
             // The text of a turn that ended in an error is not read as unclear.
-            let said = if is_error { "" } else { text };
-            match executor_turn(read, self.nudged.contains(number), said) {
+            let said = if *is_error { "" } else { text };
+            let end = executor_turn(read, self.nudged.contains(number), said);
+            // A session that closed during the read counts only with a commit or a question.
+            if let Some(why) = &turn.closed
+                && !matches!(end, TurnEnd::HandIn(_) | TurnEnd::Unclear(_))
+            {
+                return self.dropped(core, tag, why.clone(), signals);
+            }
+            match end {
                 TurnEnd::HandIn(commit) => {
                     crate::reportcheck::check(core, &parts.project.name, unit, &commit, text);
                     let base = base.unwrap_or_default();
@@ -201,6 +227,22 @@ impl LocalFeed {
         self.finished.insert(number.clone());
     }
 
+    /// Goes on with the turns whose remote hand-in is read now.
+    fn remote_ends(&mut self, core: &mut Core, signals: &mut Vec<Signal>) {
+        for (turn, read) in self.handins.finished() {
+            let number = &turn.tag.record.number;
+            if self.finished.contains(number) || self.stopped.contains(number) {
+                continue;
+            }
+            if turn.lost(core.events_after(0)) {
+                self.parts.host.close(number);
+                self.finished.insert(number.clone());
+            } else {
+                self.turn_ended(core, &turn, Some(read), signals);
+            }
+        }
+    }
+
     /// A session that ended before its turn did.
     fn dropped(&mut self, core: &mut Core, tag: &Tag, why: Option<String>, signals: &mut Vec<Signal>) {
         let (number, unit) = (&tag.record.number, &tag.unit);
@@ -208,87 +250,36 @@ impl LocalFeed {
         (event.who.role, event.who.session) = (tag.record.role, Some(number.clone()));
         event.unit = unit_of(unit);
         write(core, event);
-        self.abandoned(core, tag, signals);
+        // A remote executor cut off before its result is retried, not counted (R-063, R-064).
+        if lostfeed::cut_off(core, &self.parts.project.name, tag) {
+            self.finished.insert(number.clone());
+            return;
+        }
+        self.abandoned(core, tag, None, signals);
     }
 
     /// A session that gives no answer any more: the unit goes on without it.
-    fn abandoned(&mut self, core: &mut Core, tag: &Tag, signals: &mut Vec<Signal>) {
+    fn abandoned(&mut self, core: &mut Core, tag: &Tag, rejected: Option<&RejectReason>, signals: &mut Vec<Signal>) {
         let (number, unit) = (&tag.record.number, &tag.unit);
         self.finished.insert(number.clone());
         // A session of no unit ends no line (R-142).
         if unit.is_empty() {
             return;
         }
-        if lostfeed::cut_off(core, &self.parts.project.name, tag, self.alive.as_deref_mut()) {
-            return;
-        }
         if tag.record.role != Role::Reviewer {
             signals.push(Signal::NoHandIn { unit: unit.clone() });
         } else if self.reviews.waits_for_review(unit) {
             let ctx = context(&self.parts);
-            signals.extend(self.reviews.answer(core, &ctx, unit, number, None));
+            signals.extend(match rejected {
+                Some(why) => self.reviews.refused(core, &ctx, unit, number, why),
+                None => self.reviews.answer(core, &ctx, unit, number, None),
+            });
         }
     }
 
-    /// Settles a finished merge. The next one starts only when none was running at the call:
-    /// until the loop has the signals of a settled merge, its unit still looks queued (R-041).
+    /// Settles and starts the merges of the project (R-074).
     fn merges(&mut self, core: &mut Core) -> Vec<Signal> {
-        if let Some((unit, thread)) = self.merge.take() {
-            // Asked before the flag is read: a finished thread has set it, if it ever does.
-            let finished = thread.is_finished();
-            let busy = |waited: &mut Arc<AtomicBool>| waited.load(Ordering::Acquire);
-            if self.merge_waited.take_if(busy).is_some() {
-                let data = json!({"reason": "limiter busy", "gate": "merge"});
-                self.note(core, "run_waits", &unit, data);
-            }
-            if !finished {
-                self.merge = Some((unit, thread));
-                return Vec::new();
-            }
-            let ran = thread.join().map_err(|_| "the merge thread panicked".to_owned());
-            match ran.map_or_else(Settled::Held, |ran| settle(core, ran)) {
-                Settled::Signals(signals) => return signals,
-                Settled::Retry(why) => eprintln!("kapel: the merge of unit {unit:?} runs again: {why}"),
-                Settled::Held(why) => self.hold(core, unit, &why),
-                // The picker leaves it out until it enters the queue again (R-134).
-                Settled::Left => {}
-            }
-            return Vec::new();
-        }
-        let parts = &self.parts;
-        if fold(core, &parts.project.name).open_red.is_some() {
-            return Vec::new();
-        }
-        let queued = next_queued(&parts.plan, core.events_after(0), &parts.project.name, &self.held);
-        let Some((unit, change)) = queued else {
-            return Vec::new();
-        };
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let number = NEXT.fetch_add(1, Ordering::Relaxed);
-        let ask = MergeAsk {
-            project: parts.project.name.clone(),
-            repo: parts.repo.clone(),
-            folder: parts
-                .units
-                .join(format!("merge-{unit}-{}-{number}", std::process::id())),
-            main_branch: parts.project.main_branch.clone(),
-            env_version: parts.project.env_version.clone(),
-            unit: unit.clone(),
-            change,
-            code_map: parts.project.code_map.as_ref().map(PathBuf::from),
-        };
-        let waited = Arc::new(AtomicBool::new(false));
-        self.merge_waited = Some(Arc::clone(&waited));
-        let steps = steps(parts, &unit, core.events_after(0));
-        let version = crate::wire_guard::package_version(&parts.project.name, &unit, core.events_after(0));
-        let thread = spawn_merge_flagged(ask, steps, parts.limiter.clone(), version, waited);
-        self.merge = Some((unit, thread));
-        Vec::new()
-    }
-
-    fn hold(&mut self, core: &mut Core, unit: String, why: &str) {
-        self.note(core, "merge_blocked", &unit, json!({"reason": why}));
-        self.held.insert(unit);
+        self.stack.step(core, &self.parts, &mut self.held)
     }
 
     fn note(&self, core: &mut Core, kind: &str, unit: &str, data: Value) {
@@ -300,6 +291,12 @@ impl Feed for LocalFeed {
     fn reading(&mut self, core: &mut Core) -> Option<UsageReading> {
         let reading = usage_reading(core, &self.parts.project.name, self.parts.assumed).ok();
         self.resume.reading(reading.as_ref());
+        if let Some(UsageReading { percent }) = reading {
+            let now_secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            if let Err(e) = kapel_wire::usagenotice::sync(core, &self.parts.project.name, now_secs, percent) {
+                eprintln!("kapel serve: the usage notification is not recorded: {e}");
+            }
+        }
         self.reading = reading;
         reading
     }
@@ -309,20 +306,59 @@ impl Feed for LocalFeed {
         let mut signals = lostfeed::signals(core, &parts.project.name, &parts.host, &mut self.finished);
         signals.extend(self.resume.signals(core, &parts.project.name, &parts.plan));
         self.stops.apply(&self.parts.host, &mut self.stopped, &mut self.held);
+        let (repo, host) = (&parts.repo, &parts.host);
+        crate::dropped::close(core, repo, &parts.project.name, host, &mut self.stopped);
+        crate::silent::sweep(core, &parts.project.name, host, crate::silent::now_ms());
+        let mut lines = LineBatch::default();
         for HostEvent { tag, seen } in self.parts.host.drain() {
+            // Only further lines may come before the waiting events are written.
+            if !matches!(seen, Seen::Line(_)) {
+                lines.flush(core);
+            }
             match seen {
                 Seen::Line(line) => {
+                    // An owner session is one turn, also one that continues a sub-center (R-004).
+                    let owner = tag.unit.is_empty() && tag.record.number.starts_with("owner-");
+                    let subcenter = !owner && tag.record.role == Role::Center && tag.record.started_by.is_some();
                     for new in map_incoming(&tag.record, &self.parts.project.name, &line) {
                         let mut event = new.into_event(0);
                         event.unit = unit_of(&tag.unit);
-                        write(core, event);
+                        // A sub-center lives on after a turn: its session ends when it is closed or dropped (R-016).
+                        if subcenter && event.kind == "session_result" {
+                            event.kind = "subcenter_turn".into();
+                        }
+                        lines.push(event);
                     }
-                    if let (Incoming::Result { is_error, text, .. }, Some(desk)) = (&line, &mut self.center)
-                        && tag.record.role == Role::Center
-                        // A sub-center's answer is not the answer to a case of the desk (R-016).
-                        && tag.record.started_by.is_none()
+                    // A result is handled on a journal that holds every line so far.
+                    if matches!(line, Incoming::Result { .. }) {
+                        lines.flush(core);
+                    }
+                    if owner && matches!(line, Incoming::Result { .. }) {
+                        self.parts.host.close(&tag.record.number);
+                        self.finished.insert(tag.record.number.clone());
+                    } else if let Incoming::Result { is_error, .. } = &line
+                        && tag.unit.is_empty()
+                        && !self.finished.contains(&tag.record.number)
+                        && !self.stopped.contains(&tag.record.number)
+                        && let Some(settled) = crate::systemturn::turn_ended(core, &self.parts.host, &tag, *is_error)
                     {
-                        for signal in desk.turn_ended(core, &tag.record.number, *is_error, text) {
+                        // A nudged system session lives on: only a closed one is finished (R-011).
+                        if settled == Settled::Closed {
+                            self.finished.insert(tag.record.number.clone());
+                        }
+                    } else if let (Incoming::Result { is_error, text, .. }, Some(desk)) = (&line, &mut self.center)
+                        && tag.record.role == Role::Center
+                    {
+                        let number = &tag.record.number;
+                        // A sub-center's answer is not the answer to a case of the center desk (R-016).
+                        let answers = if !subcenter {
+                            desk.turn_ended(core, number, *is_error, text)
+                        } else if !self.finished.contains(number) && !self.stopped.contains(number) {
+                            self.subcenters.turn_ended(core, desk, number, *is_error, text)
+                        } else {
+                            Vec::new()
+                        };
+                        for signal in answers {
                             if let Signal::Rework { unit } = &signal {
                                 self.held.remove(unit);
                             }
@@ -334,7 +370,19 @@ impl Feed for LocalFeed {
                         && !self.finished.contains(&tag.record.number)
                         && !self.stopped.contains(&tag.record.number)
                     {
-                        self.turn_ended(core, &tag, *is_error, text, &mut signals);
+                        let turn = EndedTurn::new(&tag, text, *is_error);
+                        self.turn_ended(core, &turn, None, &mut signals);
+                    }
+                }
+                // The session goes on with a message of the owner: no turn end is handled (R-125).
+                Seen::Followed(line) => {
+                    for new in map_incoming(&tag.record, &self.parts.project.name, &line) {
+                        let mut event = new.into_event(0);
+                        event.unit = unit_of(&tag.unit);
+                        if event.kind == "session_result" {
+                            event.kind = "owner_turn".into();
+                        }
+                        write(core, event);
                     }
                 }
                 Seen::Answered => {
@@ -349,7 +397,7 @@ impl Feed for LocalFeed {
                     write(core, event);
                     // A stopped executor gives no NoHandIn: its Closed event follows.
                     if tag.record.role == Role::Reviewer || !self.stopped.contains(&tag.record.number) {
-                        self.abandoned(core, &tag, &mut signals);
+                        self.abandoned(core, &tag, Some(&reason), &mut signals);
                     }
                 }
                 Seen::GuardCrashed(why) => {
@@ -360,6 +408,14 @@ impl Feed for LocalFeed {
                     }
                 }
                 Seen::Denied(reason) => crate::guardseen::denied(core, &tag, &self.parts.project.name, &reason),
+                Seen::Note(note) => {
+                    let unheard = note.kind == "executor_question" && self.parts.project.roles.center.is_none();
+                    crate::sessionnotes::journal(core, &tag, &self.parts.project.name, note);
+                    if unheard {
+                        let why = "there is no center; decide within your unit or end the turn";
+                        crate::sessionnotes::deny_question(&self.parts.host, &tag.record.number, why.into());
+                    }
+                }
                 // An archive that stopped a session of no unit has recorded its end (R-134).
                 Seen::Closed(why) if tag.unit.is_empty() => {
                     if !self.stopped.contains(&tag.record.number) && !self.finished.contains(&tag.record.number) {
@@ -376,14 +432,27 @@ impl Feed for LocalFeed {
                     self.finished.insert(tag.record.number);
                 }
                 Seen::Closed(why) if !self.finished.contains(&tag.record.number) => {
-                    self.dropped(core, &tag, why, &mut signals);
+                    // While its hand-in is read, the end of the session waits for the read.
+                    if !self.handins.closed(&tag.record.number, &why) {
+                        self.dropped(core, &tag, why, &mut signals);
+                    }
                 }
                 Seen::Closed(_) => {}
             }
         }
+        lines.flush(core);
+        crate::sessionnotes::withdraw_requests(core, &self.parts.host, &self.parts.project.name);
+        self.remote_ends(core, &mut signals);
         let (parts, ctx) = (&self.parts, context(&self.parts));
-        let commands =
-            |events: &[Recorded], unit: &str| steps(parts, unit, events).into_iter().map(|s| s.run).collect();
+        let changed = self.reviews.changed(&parts.repo);
+        let handed_steps = |events: &[Recorded], unit: &str| {
+            let changed = changed.get(unit).map(Vec::as_slice);
+            steps_of_change(parts, unit, events, changed)
+        };
+        let commands = |events: &[Recorded], unit: &str| {
+            let steps = handed_steps(events, unit).into_iter();
+            steps.map(|s| (s.name, s.run)).collect()
+        };
         let elsewhere =
             |system, unit: &str, checks| steps_for(system, &parts.project, check_of(parts, unit), Ok(checks));
         signals.extend(self.reviews.advance_reusing(
@@ -391,14 +460,19 @@ impl Feed for LocalFeed {
             &ctx,
             &commands,
             &elsewhere,
-            &mut |events, unit, commit, cancel| {
+            &mut |events, unit, commit, cancel, started| {
                 let (repo, units) = (parts.repo.clone(), parts.units.clone());
-                let (steps, limiter) = (steps(parts, unit, events), parts.limiter.clone());
+                let (steps, limiter) = (handed_steps(events, unit), parts.limiter.clone());
                 let (unit, commit) = (unit.to_owned(), commit.to_owned());
                 let project = parts.project.name.clone();
-                spawn_gate(repo, units, unit, commit, steps, limiter, project, cancel)
+                let (started, suites) = (Some(started), Suites::of(&parts.project, events));
+                let findings = Some(self.findings.sender());
+                spawn_gate_telling(
+                    repo, units, unit, commit, steps, limiter, project, cancel, started, suites, findings,
+                )
             },
         ));
+        self.findings.record(core, &self.parts.project.name);
         signals.extend(self.merges(core));
         crate::wire_help::apply_not_helped(core, &self.parts.project.name);
         signals.extend(self.full.advance(core, &self.parts));
@@ -409,6 +483,14 @@ impl Feed for LocalFeed {
             desk.advance(core, reading);
         }
         if let Some(reading) = self.reading {
+            let (parts, finished) = (&self.parts, &mut self.finished);
+            let (name, host) = (&parts.project.name, &parts.host);
+            if let Err(e) = crate::subdesk::stop_ended(core, name, &parts.plan, host, reading, finished) {
+                eprintln!("kapel: the ended sub-centers are not stopped: {e}");
+            }
+            if let Some(desk) = &self.center {
+                self.subcenters.advance(core, desk, host);
+            }
             signals.extend(crate::subdesk::next_start(
                 core,
                 &self.parts.project,
@@ -441,21 +523,31 @@ fn context(parts: &FeedParts) -> ReviewCtx<'_> {
 }
 
 /// The unit's check from the plan; empty without one.
-fn check_of<'a>(parts: &'a FeedParts, unit: &str) -> &'a str {
+pub(crate) fn check_of<'a>(parts: &'a FeedParts, unit: &str) -> &'a str {
     let entry = parts.plan.units.iter().find(|entry| entry.id == unit);
     entry.map_or("", |entry| &entry.check)
 }
 
-/// The gate steps of the project, the checks of the unit's system and the unit's check from the plan.
-fn steps(parts: &FeedParts, unit: &str, events: &[Recorded]) -> Vec<Step> {
-    let check = check_of(parts, unit);
-    let system = system_checks(&parts.project.name, unit, events);
+/// The time limit of a unit's check when no step declares one.
+pub(crate) fn check_timeout(parts: &FeedParts, events: &[Recorded]) -> u64 {
     let name = "gate_check_timeout_secs";
-    let limit = settings_from_events(events, &parts.project.name)
+    settings_from_events(events, &parts.project.name)
         .ok()
         .and_then(|settings| settings.get(name))
         .or_else(|| Settings::default_of(name))
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+/// The gate steps of the project, the checks of the unit's system and the unit's check from the plan.
+pub(crate) fn steps(parts: &FeedParts, unit: &str, events: &[Recorded]) -> Vec<Step> {
+    steps_of_change(parts, unit, events, None)
+}
+
+/// [`steps`] without the system checks limited to paths that are not among the `changed` ones (R-145).
+fn steps_of_change(parts: &FeedParts, unit: &str, events: &[Recorded], changed: Option<&[String]>) -> Vec<Step> {
+    let check = check_of(parts, unit);
+    let system = system_checks(&parts.project.name, unit, events).map(|checks| touched::applying(checks, changed));
+    let limit = check_timeout(parts, events);
     let mut all = rules_steps(&parts.project.name, events);
     let project_steps = gate_steps(&parts.project, check, limit);
     let longest = project_steps
@@ -497,7 +589,7 @@ fn unit_of(unit: &str) -> Option<String> {
 }
 
 /// Records an event with the next seq; a failed write is only printed, the fault stays set in the core.
-fn write(core: &mut Core, event: Event) {
+pub(crate) fn write(core: &mut Core, event: Event) {
     if let Err(error) = core.record(event) {
         eprintln!("kapel: an event is not recorded: {error}");
     }
@@ -553,7 +645,7 @@ mod tests {
         let red = json!({"number": 1, "units": ["U-1"]});
         write(&mut core, program_event(&feed.parts, "snapshot_red", "U-1", red));
         assert!(feed.merges(&mut core).is_empty());
-        assert!(feed.merge.is_none());
+        assert!(feed.stack.running.is_empty());
         Ok(())
     }
 
@@ -596,7 +688,8 @@ mod tests {
         while !thread.is_finished() {
             std::thread::yield_now();
         }
-        feed.merge = Some(("U-1".to_owned(), thread));
+        let run = crate::mergestack::Running::new("U-1".to_owned(), thread);
+        feed.stack.running.push_back(run);
         let recorded = core.events_after(0).len();
         assert!(feed.merges(&mut core).is_empty());
         assert!(feed.held.is_empty());
@@ -604,9 +697,62 @@ mod tests {
         let entered = json!({"status": kapel_model::UnitStatus::InMergeQueue});
         write(&mut core, program_event(&feed.parts, STATUS_KIND, "U-1", entered));
         assert!(feed.merges(&mut core).is_empty());
-        let (unit, thread) = feed.merge.take().ok_or("no merge started")?;
-        assert_eq!(unit, "U-1");
-        thread.join().map_err(|_| "the merge thread panicked")?;
+        let run = feed.stack.running.pop_front().ok_or("no merge started")?;
+        assert!(feed.stack.running.is_empty());
+        assert_eq!(run.unit, "U-1");
+        run.thread.join().map_err(|_| "the merge thread panicked")?;
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_merge_without_a_local_result_is_merged_after_its_gate_is_green_on_a_device()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+        let temp = crate::mergejob::tests::Temp::forked("feed-device", "unit.rs")?;
+        let fixture = Fixture::new("feed-device", LOCAL_SH);
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            gate = [{ name = "a", run = "test -f unit.rs && test -f shared", timeout = 60, heavy = true }]
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let plan =
+            "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"";
+        let parts = FeedParts {
+            repo: temp.0.join("repo"),
+            units: temp.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            // Every heavy run on this device ends like a timeout, which is no result.
+            limiter: serde_json::from_value(json!({"limiter": ["bash", "-c", "exit 124"]}))?,
+            assumed: None,
+        };
+        let fleet = BTreeMap::from([("dev-a".to_owned(), Arc::new(fixture.remote()))]);
+        let mut feed = LocalFeed::new(parts).with_fleet(fleet);
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let handed = json!({"commit": temp.git(&["rev-parse", "unit/U-1"])?});
+        write(&mut core, program_event(&feed.parts, "result_handed_in", "U-1", handed));
+        let entered = json!({"status": kapel_model::UnitStatus::InMergeQueue});
+        write(&mut core, program_event(&feed.parts, STATUS_KIND, "U-1", entered));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let mut signals = Vec::new();
+        while signals.is_empty() && feed.held.is_empty() && std::time::Instant::now() < deadline {
+            signals = feed.merges(&mut core);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(matches!(signals.as_slice(), [Signal::Merged { .. }]));
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let retried = events.filter(|e| e.kind == "merge_retried");
+        let devices: Vec<_> = retried.map(|e| e.device.as_deref()).collect();
+        assert_eq!(devices, [Some("dev-a")]);
         Ok(())
     }
 
@@ -720,6 +866,56 @@ mod tests {
     }
 
     #[test]
+    fn a_rejected_reviewer_fails_the_review_with_the_true_reason() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-refused-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let mut feed = LocalFeed::new(FeedParts {
+            repo: dir.0.clone(),
+            units: dir.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        });
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        // The first call recovers a restart: it comes before the hand-in of this run.
+        feed.signals(&mut core);
+        feed.reviews.handed_in("U-001", "c1", "b0");
+        let mut launching = crate::sessiontask::tests::launching("sh")?;
+        launching.tag.record.role = Role::Reviewer;
+        launching.pin = Some(crate::sessiontask::Pin {
+            version: Some("9.9".into()),
+            required: Vec::new(),
+        });
+        feed.parts.host.launch(launching)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut signals = Vec::new();
+        while signals.is_empty() && std::time::Instant::now() < deadline {
+            signals.extend(feed.signals(&mut core));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(matches!(signals.as_slice(), [Signal::NoHandIn { unit }] if unit == "U-001"));
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        let failed = events.find(|event| event.kind == "review_failed");
+        let reason = failed.and_then(|event| event.data.as_ref()?["reason"].as_str());
+        let reason = reason.ok_or("no failed review in the journal")?;
+        assert!(reason.starts_with("the reviewer session was rejected: version mismatch, pinned 9.9, seen "));
+        Ok(())
+    }
+
+    #[test]
     fn a_session_of_no_unit_is_journaled_without_a_unit_and_gives_no_signal() -> Result<(), Box<dyn std::error::Error>>
     {
         let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-nounit-{}", std::process::id())));
@@ -740,6 +936,8 @@ mod tests {
             (Role::Center, None, "session_dropped"),
             (Role::Executor, Some("9.9"), "session_start_rejected"),
             (Role::Center, Some("9.9"), "session_start_rejected"),
+            // An owner session: the feed itself closes it at its result (R-004).
+            (Role::Center, None, "session_result"),
         ];
         for (index, (role, version, end)) in cases.into_iter().enumerate() {
             let mut feed = LocalFeed::new(FeedParts {
@@ -756,6 +954,12 @@ mod tests {
             feed.signals(&mut core);
             let mut launching = crate::sessiontask::tests::launching("sh")?;
             (launching.tag.unit, launching.tag.record.role) = (String::new(), role);
+            let owner = end == "session_result";
+            if owner {
+                // A continued sub-center keeps who started it.
+                launching.tag.record.number = "owner-3".into();
+                launching.tag.record.started_by = Some("1".into());
+            }
             launching.pin = version.map(|version| crate::sessiontask::Pin {
                 version: Some(version.into()),
                 required: Vec::new(),
@@ -776,7 +980,11 @@ mod tests {
             signals.extend(feed.signals(&mut core));
             assert!(signals.is_empty(), "{signals:?}");
             assert!(seen(&core, "session_init") && seen(&core, end));
-            assert_eq!(seen(&core, "session_dropped"), version.is_none());
+            assert_eq!(seen(&core, "session_dropped"), version.is_none() && !owner);
+            if owner {
+                let answered = feed.parts.host.answer("owner-3", kapel_sessions::OwnerReply::Allow);
+                assert!(answered.is_err_and(|why| why.starts_with("there is no live session")));
+            }
             assert!(!seen(&core, "executor_nudged"));
             let mut events = core.events_after(0).iter();
             assert!(events.all(|recorded| recorded.event().unit.is_none()));
@@ -850,6 +1058,66 @@ mod tests {
     }
 
     #[test]
+    fn lines_drained_in_one_turn_are_one_journal_batch() -> Result<(), Box<dyn std::error::Error>> {
+        const TALKING: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
+            echo '{"type":"system","subtype":"init","session_id":"s","model":"m"}'
+            echo '{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}'
+        ;; esac; done"#;
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-batch-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let mut feed = LocalFeed::new(FeedParts {
+            repo: dir.0.clone(),
+            units: dir.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        });
+        let journal = dir.0.join("journal.jsonl");
+        let mut core = Core::open(&journal)?;
+        // The first call recovers a restart: it comes before any session of this run exists.
+        feed.signals(&mut core);
+        let before = std::fs::read_to_string(&journal)?.lines().count();
+        let mut launching = crate::sessiontask::tests::launching("sh")?;
+        launching.args = vec!["-c".into(), TALKING.into()];
+        feed.parts.host.launch(launching)?;
+        // The open request shows that the host has read the last line, without draining any.
+        let asked = || feed.parts.host.talk("7").is_some_and(|talk| talk.ask.is_some());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        while !asked() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(asked(), "the host has not read the request");
+        // The session task takes a command only after it has passed on that line; it refuses this one.
+        let refused = feed.parts.host.say("7", "ignored");
+        assert_eq!(refused, Err("session 7 takes no messages of the owner".into()));
+        feed.signals(&mut core);
+        let text = std::fs::read_to_string(&journal)?;
+        let written = text.lines().skip(before).map(serde_json::from_str::<Value>);
+        let written = written.collect::<Result<Vec<_>, _>>()?;
+        let kinds: Vec<&Value> = written.iter().map(|line| &line["kind"]).collect();
+        assert_eq!(
+            kinds,
+            ["session_init", "session_started", "rules_loaded", "permission_request"]
+        );
+        let more: Vec<bool> = written.iter().map(|line| line["more"] == true).collect();
+        assert_eq!(more, [true, true, true, false]);
+        Ok(())
+    }
+
+    #[test]
     fn an_idle_feed_gives_no_signal_the_tip_of_main_and_the_assumed_usage() -> Result<(), Box<dyn std::error::Error>> {
         let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;
@@ -890,6 +1158,86 @@ mod tests {
         assert!(feed.signals(&mut core).is_empty());
         assert_eq!(feed.base_tip(), Some(tip));
         assert_eq!(feed.reading(&mut core), Some(UsageReading { percent: 42 }));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_system_gate_of_a_pinned_serve_runs_on_the_pinned_device() -> Result<(), Box<dyn std::error::Error>> {
+        // The stand-in loses every connection: the gate it is picked for ends with no result.
+        let fixture = crate::remoteclone::tests::Fixture::new("feed-pinned-gate", "exit 255");
+        let (repo, commit) = (fixture.0.join("repo"), fixture.commit());
+        let mut remote = fixture.remote();
+        remote.os = kapel_device::Os::Windows;
+        // The local gate is green: only then are the other systems judged.
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+            gate = [{ name = "ok", run = "true", timeout = 60 }]
+        "#;
+        let plan = kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?;
+        let feed = LocalFeed::new(FeedParts {
+            repo,
+            units: fixture.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: plan.clone(),
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        });
+        let dir = crate::harness::tests::Dir(fixture.0.join("harness"));
+        let places = crate::remoteserve::Places {
+            remote: Some(Arc::new(remote)),
+            fleet: BTreeMap::new(),
+        };
+        let rules = kapel_env::coderules::CodeRules::new(Vec::new()).map_err(|error| format!("{error:?}"))?;
+        let harness = crate::harness::tests::harness(&dir, "claude")?;
+        let (_, mut feed, _) = crate::remoteserve::wire(harness, feed, places, ("demo".into(), plan, rules));
+        let mut core = Core::open(&fixture.0.join("journal.jsonl"))?;
+        let both = ["linux".to_owned(), "windows".to_owned()];
+        let mut settings = Default::default();
+        kapel_wire::settingslog::change_list_setting(
+            &mut core,
+            &mut settings,
+            "demo",
+            "required_systems",
+            &both,
+            "owner",
+            "both",
+            1,
+        )?;
+        // The first call recovers a restart: it comes before the hand-in of this run.
+        feed.signals(&mut core);
+        let handed = json!({"unit": "U-1", "commit": commit, "session": "1"});
+        write(&mut core, program_event(&feed.parts, "result_handed_in", "U-1", handed));
+        let reviewer = json!({"number": "2", "role": "reviewer"});
+        write(
+            &mut core,
+            program_event(&feed.parts, "session_created", "U-1", reviewer),
+        );
+        feed.reviews.handed_in("U-1", &commit, &commit);
+        let ctx = context(&feed.parts);
+        feed.reviews
+            .answer(&mut core, &ctx, "U-1", "2", Some("VERDICT: pass\nfine"));
+        let found = |core: &Core| {
+            let mut events = core.events_after(0).iter().map(Recorded::event);
+            let outcome = events.find(|e| ["system_gate_retried", "run_waits"].contains(&e.kind.as_str()));
+            outcome.map(|e| (e.kind.clone(), e.data.clone()))
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while found(&core).is_none() && std::time::Instant::now() < deadline {
+            feed.signals(&mut core);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let retried = json!({"system": "windows", "try": 1});
+        assert_eq!(found(&core), Some(("system_gate_retried".to_owned(), Some(retried))));
         Ok(())
     }
 }

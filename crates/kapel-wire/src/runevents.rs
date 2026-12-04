@@ -93,6 +93,77 @@ pub fn record_run_finished(
     record(core, event)
 }
 
+/// The device of a full run that runs where Kapel runs.
+const FULL_RUN_DEVICE: &str = "local";
+
+/// [`record_full_run_started_on`] for a full run where Kapel runs.
+pub fn record_full_run_started(
+    core: &mut Core,
+    project: &str,
+    run: RunId,
+    snapshot: u64,
+    run_kind: RunKind,
+) -> Result<(), CoreError> {
+    record_full_run_started_on(core, project, run, snapshot, run_kind, FULL_RUN_DEVICE)
+}
+
+/// Records that the full run of snapshot `snapshot` was queued and started on `device`; it belongs to
+/// no unit (R-078).
+pub fn record_full_run_started_on(
+    core: &mut Core,
+    project: &str,
+    run: RunId,
+    snapshot: u64,
+    run_kind: RunKind,
+    device: &str,
+) -> Result<(), CoreError> {
+    let run = Some(run.0.to_string());
+    let queued = Event {
+        run: run.clone(),
+        data: Some(json!({"snapshot": snapshot, "kind": run_kind})),
+        ..event(kind::RUN_QUEUED, project, None)
+    };
+    record(core, queued)?;
+    let started = Event {
+        run,
+        device: Some(device.to_owned()),
+        ..event(kind::RUN_STARTED, project, None)
+    };
+    record(core, started)
+}
+
+/// Records that a full run finished with `outcome`, on the device its start names.
+pub fn record_full_run_finished(
+    core: &mut Core,
+    project: &str,
+    run: RunId,
+    outcome: RunOutcome,
+) -> Result<(), CoreError> {
+    let run = Some(run.0.to_string());
+    let mut events = core.events_after(0).iter().rev().map(Recorded::event);
+    let started = events.find(|e| e.kind == kind::RUN_STARTED && e.project == project && e.run == run);
+    let device = started.and_then(|e| e.device.clone());
+    let finished = Event {
+        run,
+        device: device.or_else(|| Some(FULL_RUN_DEVICE.to_owned())),
+        outcome: Some(outcome),
+        ..event(kind::RUN_FINISHED, project, None)
+    };
+    record(core, finished)
+}
+
+/// How long the last finished full run of the project took, by the journal times of its start and finish.
+/// Only full runs have no unit.
+pub fn last_full_run_ms(events: &[Recorded], project: &str) -> Option<u64> {
+    let mut own = events.iter().rev().filter(|r| {
+        let e = r.event();
+        e.project == project && e.unit.is_none() && e.run.is_some()
+    });
+    let finished = own.find(|r| r.event().kind == kind::RUN_FINISHED)?;
+    let started = own.find(|r| r.event().kind == kind::RUN_STARTED && r.event().run == finished.event().run)?;
+    Some(finished.at_ms().saturating_sub(started.at_ms()))
+}
+
 /// Records that the merge of the unit finished.
 pub fn record_merge_finished(core: &mut Core, project: &str, unit: &str) -> Result<(), CoreError> {
     record(core, event(kind::MERGE_FINISHED, project, Some(unit)))

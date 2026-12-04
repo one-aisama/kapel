@@ -611,7 +611,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_failed_start_is_reported_leaves_the_unit_stuck_and_then_is_idle() -> Result<(), Box<dyn std::error::Error>> {
+    fn a_failed_start_is_reported_and_retried_until_the_unit_is_stuck() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("buildloop", "fail")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
@@ -627,17 +627,21 @@ pub(crate) mod tests {
             settings: &Settings::default(),
             running_subcenters: &[],
         };
-        let mut next = || {
+        let mut send = |signal: Signal| {
             let reading = UsageReading { percent: 10 };
-            let done = step(&mut core, &ctx, &mut StandIn(Some("no launch")), reading, Signal::Next);
+            let done = step(&mut core, &ctx, &mut StandIn(Some("no launch")), reading, signal);
             done.map_err(|e| format!("{e:?}"))
         };
         let failed = StepOutcome::StartFailed {
             unit: "U-1".into(),
             reason: "no launch".into(),
         };
-        assert_eq!(next()?, [failed]);
-        assert_eq!(next()?, [StepOutcome::Idle]);
+        let rework = || Signal::Rework { unit: "U-1".into() };
+        assert_eq!(send(Signal::Next)?, std::slice::from_ref(&failed));
+        assert_eq!(send(Signal::Next)?, [StepOutcome::Idle]);
+        assert_eq!(send(rework())?, std::slice::from_ref(&failed));
+        assert_eq!(send(rework())?, [failed]);
+        assert!(send(rework()).is_err());
         let status = core.units().iter().find(|u| u.id == "U-1").and_then(|u| u.status);
         assert_eq!(status, Some(UnitStatus::Stuck));
         Ok(())

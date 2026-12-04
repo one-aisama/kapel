@@ -5,12 +5,13 @@ use kapel_merge::ownerno::NoOnStable;
 use kapel_sessions::Effort;
 use serde::Deserialize;
 
-/// The names of a step list's name, command and timeout fields, as a refusal shows them.
+/// The names of a step list's name, command, list and timeout fields, as a refusal shows them.
 macro_rules! step_fields {
     ($list:literal) => {
         [
             concat!($list, ".name"),
             concat!($list, ".run"),
+            concat!($list, ".list"),
             concat!($list, ".timeout"),
         ]
     };
@@ -35,6 +36,9 @@ pub struct LocalProject {
     /// The longest rules core, in lines; the settings default applies when absent.
     #[serde(default)]
     pub rules_core_limit: Option<u64>,
+    /// The `[[type_signs]]` of a weakened type; none when the key is absent (R-052).
+    #[serde(default)]
+    pub type_signs: Vec<DeclaredSign>,
     /// The `[[gate]]` steps; none when the key is absent.
     #[serde(default)]
     pub gate: Vec<GateStep>,
@@ -50,6 +54,14 @@ impl LocalProject {
     pub fn no_on_stable(&self) -> Option<NoOnStable> {
         self.on_stable_no.as_deref().and_then(NoOnStable::parse)
     }
+}
+
+/// One sign of a weakened type, declared by the project.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeclaredSign {
+    pub extension: String,
+    pub pattern: String,
 }
 
 /// One step of the gate.
@@ -182,6 +194,10 @@ fn check_values(project: &LocalProject) -> Result<(), ProjectFileError> {
         }
     }
     check_code_rules(project)?;
+    let blank = |sign: &DeclaredSign| sign.extension.trim().is_empty() || sign.pattern.trim().is_empty();
+    if project.type_signs.iter().any(blank) {
+        return refuse("type_signs", "is blank");
+    }
     if project.on_stable_no.is_some() && project.no_on_stable().is_none() {
         return refuse("on_stable_no", "is not correction_only or rollback");
     }
@@ -224,7 +240,10 @@ fn check_code_rules(project: &LocalProject) -> Result<(), ProjectFileError> {
     Ok(())
 }
 
-pub(crate) fn check_steps([name, run, timeout]: [&'static str; 3], steps: &[GateStep]) -> Result<(), ProjectFileError> {
+pub(crate) fn check_steps(
+    [name, run, list, timeout]: [&'static str; 4],
+    steps: &[GateStep],
+) -> Result<(), ProjectFileError> {
     let refuse = |field, step, problem| {
         Err(ProjectFileError::Value {
             field,
@@ -240,6 +259,17 @@ pub(crate) fn check_steps([name, run, timeout]: [&'static str; 3], steps: &[Gate
         let named = || StepRef::Name(step.name.clone());
         if step.run.trim().is_empty() {
             return refuse(run, named(), "is blank");
+        }
+        if let Some(command) = &step.list {
+            if command.trim().is_empty() {
+                return refuse(list, named(), "is blank");
+            }
+            if list.starts_with("fast.") {
+                return refuse(list, named(), "is on a fast-check step, whose run is never split");
+            }
+            if step.windows {
+                return refuse(list, named(), "is on a step marked windows, whose run is never split");
+            }
         }
         match (&step.list, step.run.contains("{tests}")) {
             (Some(_), false) => return refuse(run, named(), "lacks {tests}, which a step with list needs"),
@@ -321,6 +351,7 @@ effort = "high"
             env_version: "3".into(),
             code_rules: Vec::new(),
             rules_core_limit: None,
+            type_signs: Vec::new(),
             gate: vec![
                 step("fmt", "cargo fmt --check", false, 60),
                 step("test", "cargo test", true, 600),
@@ -454,6 +485,42 @@ effort = "high"
     }
 
     #[test]
+    fn blank_list_and_list_on_a_windows_step_are_refused() {
+        for (keys, problem) in [
+            ("list = \"  \"", "is blank"),
+            (
+                "list = \"list-tests\"\nwindows = true",
+                "is on a step marked windows, whose run is never split",
+            ),
+        ] {
+            let to = format!("run = \"cargo test {{tests}}\"\n{keys}");
+            let message = format!(": gate.list (step \"test\"): {problem}");
+            refused("run = \"cargo test\"", &to, &message);
+        }
+    }
+
+    #[test]
+    fn list_on_any_fast_step_is_refused_with_or_without_the_placeholder() {
+        let after =
+            "selected = { name = \"b\", run = \"b\", timeout = 1 }\nwider = { name = \"c\", run = \"c\", timeout = 1 }";
+        for key in ["after_edit", "steps", "select", "selected", "wider"] {
+            for run in ["a {tests}", "a"] {
+                let step = format!("{{ name = \"a\", run = \"{run}\", list = \"list-tests\", timeout = 1 }}");
+                let value = match key {
+                    "after_edit" | "steps" => format!("[{step}]"),
+                    _ => step,
+                };
+                let others = after.lines().filter(|line| !line.starts_with(&format!("{key} =")));
+                let others = others.collect::<Vec<_>>().join("\n");
+                let to = format!("[fast]\n{key} = {value}\n{others}\n[roles.executor]");
+                let message =
+                    format!(": fast.{key}.list (step \"a\"): is on a fast-check step, whose run is never split");
+                refused("[roles.executor]", &to, &message);
+            }
+        }
+    }
+
+    #[test]
     fn blank_values_are_refused_by_field() {
         for (from, field) in [
             ("name = \"demo\"", "name"),
@@ -535,6 +602,32 @@ effort = "high"
         ] {
             let to = format!("{value}\nenv_version");
             refused("env_version", &to, &format!(": {field}: {problem}"));
+        }
+    }
+
+    #[test]
+    fn type_signs_are_read_in_order_and_default_to_none() -> Result<(), ProjectFileError> {
+        assert_eq!(parse_project(FULL)?.type_signs, Vec::new());
+        let set = format!(
+            "{FULL}\n[[type_signs]]\nextension = \"ts\"\npattern = \": any\"\n\
+             [[type_signs]]\nextension = \"py\"\npattern = \"Any\"\n"
+        );
+        let sign = |extension: &str, pattern: &str| DeclaredSign {
+            extension: extension.into(),
+            pattern: pattern.into(),
+        };
+        assert_eq!(
+            parse_project(&set)?.type_signs,
+            [sign("ts", ": any"), sign("py", "Any")]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn blank_type_sign_values_are_refused() {
+        for (extension, pattern) in [("ts", "  "), ("  ", "any")] {
+            let to = format!("type_signs = [{{ extension = \"{extension}\", pattern = \"{pattern}\" }}]\nenv_version");
+            refused("env_version", &to, ": type_signs: is blank");
         }
     }
 

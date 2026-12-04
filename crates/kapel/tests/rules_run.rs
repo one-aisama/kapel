@@ -14,6 +14,9 @@ use std::time::{Duration, Instant};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
+/// The upper limit of every wait: generous, so a loaded machine does not decide the outcome.
+const LIMIT: Duration = Duration::from_secs(120);
+
 const PROJECT: &str = r#"
 name = "sample"
 plan = "plan.toml"
@@ -106,7 +109,7 @@ fn the_executor_prompt_holds_the_project_rule() -> R {
         claude: claude.to_string_lossy().into_owned(),
     };
     let mut driver = build_driver(&mut core, options)?;
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + LIMIT;
     let seen = || std::fs::read_to_string(&saved).unwrap_or_default();
     while !seen().contains("Never frobnicate the widgets.") && Instant::now() < deadline {
         drop(driver.turn(&mut core));
@@ -116,14 +119,14 @@ fn the_executor_prompt_holds_the_project_rule() -> R {
     Ok(())
 }
 
-/// Serves a project with the given extra settings and rules files; runs turns for a second; gives the data of the latest event of `kind`.
+/// Serves a project with the given extra settings and rules files; runs turns until an event of `kind` is journaled; gives the data of the latest event of `kind`.
 fn served(
     name: &str,
     extra: &str,
     files: &[(&str, &str)],
     kind: &str,
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
-    Ok(served_events(name, extra, files, (1, ""), "")?
+    Ok(served_events(name, extra, files, kind, "")?
         .iter()
         .rev()
         .find(|e| e.kind == kind)
@@ -131,12 +134,12 @@ fn served(
         .unwrap_or_default())
 }
 
-/// Serves a project as above (journal seeded with a rule the keeper accepted with check `accepted`, if any) for `secs`, or until an event of kind `stop` is journaled; gives the journal's events.
+/// Serves a project as above (journal seeded with a rule the keeper accepted with check `accepted`, if any) until an event of kind `stop` is journaled, for [`LIMIT`] at most; gives the journal's events.
 fn served_events(
     name: &str,
     extra: &str,
     files: &[(&str, &str)],
-    (secs, stop): (u64, &str),
+    stop: &str,
     accepted: &str,
 ) -> Result<Vec<kapel_journal::Event>, Box<dyn std::error::Error>> {
     let dir = Dir(std::env::temp_dir().join(format!("kapel-rules-{name}-{}", std::process::id())));
@@ -178,7 +181,7 @@ fn served_events(
         claude: claude.to_string_lossy().into_owned(),
     };
     let mut driver = build_driver(&mut core, options)?;
-    let end = Instant::now() + Duration::from_secs(secs);
+    let end = Instant::now() + LIMIT;
     while Instant::now() < end && !core.events_after(0).iter().any(|r| r.event().kind == stop) {
         drop(driver.turn(&mut core));
         std::thread::sleep(Duration::from_millis(50));
@@ -219,7 +222,7 @@ fn a_rule_in_two_files_keeps_the_unit_from_done() -> R {
         |id: &str| format!(r#"[{{"id": "{id}", "scope": "project_only", "text": "Never frobnicate the widgets."}}]"#);
     let (one, two) = (text("r-1"), text("r-2"));
     let files = [("rules.json", one.as_str()), ("more.json", two.as_str())];
-    let events = served_events("nodone", "", &files, (60, "gate_result"), "")?;
+    let events = served_events("nodone", "", &files, "gate_result", "")?;
     let gate = events
         .iter()
         .find(|e| e.kind == "gate_result" && e.unit.as_deref() == Some("U-2"));
@@ -236,7 +239,7 @@ fn a_rule_in_two_files_keeps_the_unit_from_done() -> R {
 
 #[test]
 fn a_reported_violation_is_journaled_and_planned() -> R {
-    let events = served_events("violated", "", &[("rules.json", RULES)], (60, "rule_item_added"), "")?;
+    let events = served_events("violated", "", &[("rules.json", RULES)], "rule_item_added", "")?;
     let kind = |kind: &str| events.iter().find(|e| e.kind == kind).and_then(|e| e.data.clone());
     assert!(
         kind("rule_violated").is_some_and(|d| d["rule"] == "own-1"),
@@ -248,7 +251,7 @@ fn a_reported_violation_is_journaled_and_planned() -> R {
 
 #[test]
 fn an_accepted_failing_check_keeps_the_unit_from_done() -> R {
-    let events = served_events("keeper", "", &[("rules.json", RULES)], (60, "gate_result"), "false")?;
+    let events = served_events("keeper", "", &[("rules.json", RULES)], "gate_result", "false")?;
     let gate = events
         .iter()
         .find(|e| e.kind == "gate_result" && e.unit.as_deref() == Some("U-2"));

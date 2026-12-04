@@ -1,27 +1,32 @@
 //! The plan with the center's cuts and the journalled items and edit units: a view from the journal (R-031, R-051).
 
 use crate::centeranswer::Part;
+use crate::owneritems::with_items;
 use kapel_journal::{Event, Recorded};
 use kapel_plan::{CutKind, Item, PlanFile, Unit};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-/// The plan as it stands after the project's recorded cuts, added items and edit units, applied in journal order.
+/// The plan as it stands after the project's recorded cuts, composes, added items and edit units, applied in
+/// journal order, with the owner items of the plan changes appended.
 pub fn with_cuts(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFile {
     let mut view = plan.clone();
+    // The wave that ran when an item was added; the plan's own wave before any wave started.
+    let mut running = plan.wave;
     for event in events.iter().map(Recorded::event).filter(|e| e.project == project) {
         match event.kind.as_str() {
+            "wave_started" => running = event.data.as_ref().and_then(|d| field(d, "wave")).unwrap_or(running),
             "center_decision" => apply(&mut view.units, event),
-            "plan_item_added" => add_item(&mut view, event),
+            "plan_item_added" => add_item(&mut view, event, running.saturating_add(1)),
             "edit_unit_added" => add_unit(&mut view.units, event),
             _ => {}
         }
     }
-    view
+    with_items(&view, events, project)
 }
 
 /// Adds a journalled item whose id is new to the plan, to wait in the next wave until it is composed.
-fn add_item(plan: &mut PlanFile, event: &Event) {
+fn add_item(plan: &mut PlanFile, event: &Event, wave: u32) {
     let Some(data) = event.data.as_ref() else {
         return;
     };
@@ -35,7 +40,7 @@ fn add_item(plan: &mut PlanFile, event: &Event) {
         id,
         title,
         parent: field(data, "parent").unwrap_or_default(),
-        wave: plan.wave.saturating_add(1),
+        wave,
         unclear: false,
         view: false,
     });
@@ -59,15 +64,19 @@ fn add_unit(units: &mut Vec<Unit>, event: &Event) {
     });
 }
 
-/// Puts the parts of one cut in the place of the cut unit; any other decision changes nothing.
+/// Puts the parts of one cut in the place of the cut unit, or the composed units of an item at the end;
+/// any other decision changes nothing.
 fn apply(units: &mut Vec<Unit>, event: &Event) {
-    let Some(data) = event.data.as_ref().filter(|d| d["outcome"] == "cut") else {
+    let Some(data) = event.data.as_ref() else {
         return;
     };
+    let compose = data["outcome"] == "compose";
+    if !compose && data["outcome"] != "cut" {
+        return;
+    }
     let ids: Option<Vec<String>> = field(data, "ids");
     let parts: Option<Vec<Part>> = field(data, "parts");
-    let at = units.iter().position(|u| event.unit.as_ref() == Some(&u.id));
-    let (Some(ids), Some(parts), Some(at)) = (ids, parts, at) else {
+    let (Some(ids), Some(parts), Some(subject)) = (ids, parts, event.unit.as_ref()) else {
         return;
     };
     // The ids must be new to the plan, so that a cut can not be applied twice.
@@ -78,16 +87,28 @@ fn apply(units: &mut Vec<Unit>, event: &Event) {
     let Some(last) = ids.last() else {
         return;
     };
+    if compose {
+        let at = units.len();
+        units.splice(at.., chain(subject, Vec::new(), &ids, parts));
+        return;
+    }
+    let Some(at) = units.iter().position(|u| u.id == *subject) else {
+        return;
+    };
     let old = units.remove(at);
     for dep in units.iter_mut().flat_map(|u| u.deps.iter_mut()) {
         if *dep == old.id {
             dep.clone_from(last);
         }
     }
-    let mut deps = old.deps;
-    let finer = ids.iter().zip(parts).enumerate().map(|(i, (id, part))| Unit {
+    units.splice(at..at, chain(&old.item, old.deps, &ids, parts));
+}
+
+/// The units of the parts, each after the one before it; the first has `deps`.
+fn chain(item: &str, mut deps: Vec<String>, ids: &[String], parts: Vec<Part>) -> Vec<Unit> {
+    let units = ids.iter().zip(parts).enumerate().map(|(i, (id, part))| Unit {
         id: id.clone(),
-        item: old.item.clone(),
+        item: item.to_string(),
         title: part.title,
         deps: std::mem::replace(&mut deps, vec![id.clone()]),
         files: part.files,
@@ -99,7 +120,7 @@ fn apply(units: &mut Vec<Unit>, event: &Event) {
         size_limit: None,
         needs: part.needs,
     });
-    units.splice(at..at, finer);
+    units.collect()
 }
 
 fn field<T: DeserializeOwned>(data: &Value, key: &str) -> Option<T> {
@@ -193,6 +214,23 @@ mod tests {
         );
         assert_eq!((view.units[1].cut, made.cut), (CutKind::Vertical, CutKind::Chained));
         assert_eq!((&made.contract, made.size_limit), (&None, None));
+        Ok(())
+    }
+
+    #[test]
+    fn composed_units_follow_under_their_item_once_and_can_be_cut() -> R {
+        let dir = TestDir::new("centerplan", "compose")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let part = json!({"title": "t", "what": "do", "files": ["a.rs"], "size": 5, "check": "c"});
+        for (outcome, subject, ids) in [("compose", "Q", ["Q-1", "Q-2"]), ("cut", "Q-1", ["X", "Y"])] {
+            let data = json!({"outcome": outcome, "ids": ids, "parts": [part, part]});
+            core.record(draft_in("kapel", "center_decision", Role::Center, Some(subject), data))?;
+        }
+        let view = with_cuts(&plan()?, core.events_after(0), "kapel");
+        assert_eq!(shape(&view), ["A:", "B:A", "C:B,A", "X:", "Y:X", "Q-2:Y"]);
+        assert!(view.units[3..].iter().all(|u| u.item == "Q"));
+        assert_eq!(with_cuts(&view, core.events_after(0), "kapel"), view, "applying twice");
+        assert_eq!(with_cuts(&plan()?, core.events_after(0), "other"), plan()?);
         Ok(())
     }
 

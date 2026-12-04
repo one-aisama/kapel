@@ -1,16 +1,27 @@
 //! The center desk: one center session at a time answers the units that wait for it (R-014, R-091, R-039).
 
 use crate::centerlaunch::{CenterParts, launch_center};
+use crate::sessionnumbers::next_name;
+use crate::viewdesk::{self, ViewCall};
 use kapel_core::core::Core;
 use kapel_core::failures::core_started;
-use kapel_journal::Event;
+use kapel_journal::{Event, Recorded};
 use kapel_plan::{PlanFile, UsageReading};
+use kapel_sessions::{SessionRecord, SessionState, created_event};
 use kapel_wire::buildloop::Signal;
 use kapel_wire::centerapply::give_up;
 use kapel_wire::centercase::{Case, open_cases};
+use kapel_wire::centerfacts::case_prompt;
+use kapel_wire::centerhandover::start_next_center;
 use kapel_wire::centerreply::{Reply, handle_answer};
-use kapel_wire::session::record_created;
-use serde_json::json;
+use kapel_wire::centerturn::{CenterRef, CenterTurn, center_turn};
+use kapel_wire::connlimit::limited_connections;
+use kapel_wire::handovertext::handover_text;
+use kapel_wire::session::{record_created, registry_of};
+use kapel_wire::subcentercase::case_owner;
+use kapel_wire::viewchange::ViewRequest;
+use serde_json::{Value, json};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Starts a center session for a waiting unit and takes its answer; never more than one at a time.
 pub struct CenterDesk {
@@ -18,6 +29,8 @@ pub struct CenterDesk {
     stop_percent: u32,
     /// The one open call: the session number, its case and whether it was nudged once.
     open: Option<(String, Case, bool)>,
+    /// The open call about a changed view; never open beside a case call.
+    view: Option<ViewCall>,
 }
 
 impl CenterDesk {
@@ -26,6 +39,7 @@ impl CenterDesk {
             parts,
             stop_percent,
             open: None,
+            view: None,
         }
     }
 
@@ -34,20 +48,85 @@ impl CenterDesk {
         self.parts.plan = plan.clone();
     }
 
-    /// Calls the center for the first open case, unless it is busy, absent or the usage is too high.
+    /// The project and the plan the desk reads its cases from.
+    pub(crate) fn scope(&self) -> (&str, &PlanFile) {
+        (&self.parts.project.name, &self.parts.plan)
+    }
+
+    /// The task text of the case of a unit, as a center session gets it.
+    pub(crate) fn case_text(&self, events: &[Recorded], case: &Case) -> String {
+        let parts = &self.parts;
+        let mut folder = parts.units.join(&case.unit);
+        if !folder.is_dir() {
+            folder = parts.repo.clone();
+        }
+        let parents = crate::unitdirs::parent_texts(&parts.plan, &parts.requirements, &case.unit);
+        let folder = folder.to_string_lossy();
+        case_prompt(events, &parts.project.name, &parts.plan, case, &parents, &folder)
+    }
+
+    /// Calls the center for the first open case that is not a sub-center's, else for the oldest pending view, unless it is busy or absent, or it is not its turn: with listed
+    /// connections one of them has to be free, without them the usage has to be low enough. A busy center whose
+    /// connection is limited is ended: its case goes to a successor, or stays open until a connection is free.
     pub fn advance(&mut self, core: &mut Core, reading: UsageReading) {
         let project = self.parts.project.name.clone();
-        if self.parts.project.roles.center.is_none() || self.open.is_some() || reading.percent >= self.stop_percent {
+        if self.parts.project.roles.center.is_none() {
             return;
         }
         let events = core.events_after(0).to_vec();
-        let Some(case) = open_cases(&events, &project, &self.parts.plan).into_iter().next() else {
+        let now_secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let turn = center_turn(&events, &project, now_secs);
+        if let Some(ViewCall { number, .. }) = &self.view {
+            if limited_session(core, &events, number, now_secs).is_some() {
+                self.parts.host.close(number);
+                record_limit_end(core, &project, number);
+                self.view = None;
+            }
+            return;
+        }
+        if let Some((number, ..)) = &self.open {
+            let Some(old) = limited_session(core, &events, number, now_secs) else {
+                return;
+            };
+            let next = match turn {
+                CenterTurn::Start { connection, .. } => Some(connection),
+                CenterTurn::Wait { .. } => None,
+                CenterTurn::NoConnection | CenterTurn::Keep(_) => return,
+            };
+            if let Some((number, case, _)) = self.open.take() {
+                self.parts.host.close(&number);
+                record_limit_end(core, &project, &number);
+                if let Some(connection) = next {
+                    self.call(core, &events, case, Some((connection, Some(old))));
+                }
+            }
+            return;
+        }
+        let next = match turn {
+            CenterTurn::NoConnection if reading.percent < self.stop_percent => None,
+            CenterTurn::Start { connection, after } => Some((connection, after)),
+            CenterTurn::NoConnection | CenterTurn::Wait { .. } | CenterTurn::Keep(_) => return,
+        };
+        let mut cases = open_cases(&events, &project, &self.parts.plan).into_iter();
+        // A case of a live sub-center is the sub-center's until it escalates it (R-016).
+        let Some(case) = cases.find(|case| case_owner(core, &project, &self.parts.plan, case).is_none()) else {
+            if let Some(request) = viewdesk::oldest(&events, &project) {
+                self.retell(core, &events, request, next);
+            }
             return;
         };
-        let started = launch_center(&self.parts, &events, &case).and_then(|record| {
-            record_created(core, &record, &project).map_err(|e| e.to_string())?;
-            Ok(record.number)
-        });
+        self.call(core, &events, case, next);
+    }
+
+    /// Launches a center session for `case`; `next` is its connection and the session it follows.
+    fn call(&mut self, core: &mut Core, events: &[Recorded], case: Case, next: Option<(String, Option<CenterRef>)>) {
+        let project = self.parts.project.name.clone();
+        let connection = next.as_ref().map(|(connection, _)| connection.clone());
+        let after = next.as_ref().and_then(|(_, after)| after.as_ref());
+        let moved = after.filter(|a| a.connection.is_some() && a.connection != connection);
+        let text = moved.and_then(|a| handover_text(events, &project, &a.number));
+        let started = launch_center(&self.parts, events, &case, connection, text.as_deref())
+            .and_then(|record| self.record_launched(core, record, next.as_ref()));
         let number = match started {
             Ok(number) => number,
             Err(reason) => {
@@ -69,13 +148,76 @@ impl CenterDesk {
         self.open = Some((number, case, false));
     }
 
+    /// Records a launched center session, as the next central one when `next` names a connection, and returns its
+    /// number; a session that cannot be recorded is closed.
+    fn record_launched(
+        &self,
+        core: &mut Core,
+        record: SessionRecord,
+        next: Option<&(String, Option<CenterRef>)>,
+    ) -> Result<String, String> {
+        let project = &self.parts.project.name;
+        let recorded = if let Some((_, after)) = next {
+            let previous = after.as_ref().map(|a| a.number.as_str());
+            start_next_center(core, project, &record, previous).map_err(|e| e.to_string())
+        } else {
+            record_created(core, &record, project)
+                .map(drop)
+                .map_err(|e| e.to_string())
+        };
+        if let Err(reason) = recorded {
+            self.parts.host.close(&record.number);
+            return Err(reason);
+        }
+        Ok(record.number)
+    }
+
+    /// Launches a center session that retells the view of `request`; a failed launch gives the request up.
+    fn retell(
+        &mut self,
+        core: &mut Core,
+        events: &[Recorded],
+        request: ViewRequest,
+        next: Option<(String, Option<CenterRef>)>,
+    ) {
+        let number = next_name(&format!("center-{}", request.id), events);
+        let connection = next.as_ref().map(|(connection, _)| connection.clone());
+        let started = viewdesk::launch(&self.parts, events, number, &request, connection)
+            .and_then(|record| self.record_launched(core, record, next.as_ref()));
+        match started {
+            Ok(number) => {
+                let (id, nudged) = (request.id, false);
+                self.view = Some(ViewCall { number, id, nudged });
+            }
+            Err(reason) => viewdesk::give_up(core, &self.parts.project.name, &request.id, "", &reason),
+        }
+    }
+
+    /// Takes the end of a turn of the view call, if `number` is its session: sends the nudge, else closes it.
+    fn view_ended(&mut self, core: &mut Core, number: &str, is_error: bool, text: &str) -> bool {
+        let Some(call) = self.view.as_mut().filter(|call| call.number == number) else {
+            return false;
+        };
+        if let Some(message) = viewdesk::settle(core, &self.parts.project.name, call, is_error, text) {
+            self.parts.host.send(number, &message);
+        } else {
+            self.parts.host.close(number);
+            self.view = None;
+        }
+        true
+    }
+
     /// Takes the end of a center turn: applies the answer, nudges once or closes the call.
     pub fn turn_ended(&mut self, core: &mut Core, number: &str, is_error: bool, text: &str) -> Vec<Signal> {
+        if self.view_ended(core, number, is_error, text) {
+            return Vec::new();
+        }
         let Some(call) = self.open.as_mut().filter(|call| call.0 == number) else {
             return Vec::new();
         };
         let project = &self.parts.project.name;
         let plan = &self.parts.plan;
+        let seen = core.events_after(0).len();
         let reply = handle_answer(core, project, plan, number, &call.1, call.2, is_error, text);
         if let Reply::Retry(message) = reply {
             self.parts.host.send(number, &message);
@@ -84,36 +226,94 @@ impl CenterDesk {
         }
         self.parts.host.close(number);
         self.open = None;
+        self.deliver(core, seen);
         match reply {
             Reply::Done(signals) => signals,
             _ => Vec::new(),
         }
     }
 
-    /// The open call's session ended without an answer: the case is given up.
+    /// The open call's session ended without an answer: the case or the view request is given up.
     pub fn dropped(&mut self, core: &mut Core, number: &str, why: Option<String>) {
+        let why = why.unwrap_or("the center session ended".into());
+        if self.view_ended(core, number, true, &why) {
+            return;
+        }
         let open = self.open.take_if(|call| call.0 == number);
         if let Some(call) = open {
-            self.record_give_up(core, number, &call.1, &why.unwrap_or("the center session ended".into()));
+            self.record_give_up(core, number, &call.1, &why);
         }
     }
 
     fn record_give_up(&self, core: &mut Core, number: &str, case: &Case, reason: &str) {
+        let seen = core.events_after(0).len();
         if let Err(e) = give_up(core, &self.parts.project.name, number, case, reason) {
             eprintln!("kapel: cannot record the give-up of {}: {e}", case.unit);
         }
+        self.deliver(core, seen);
+    }
+
+    /// Takes every answer to an executor's question recorded after the first `seen` events to its session (R-006).
+    fn deliver(&self, core: &Core, seen: usize) {
+        let new = core.events_after(0).iter().skip(seen).map(Recorded::event);
+        for event in new.filter(|e| e.kind == "executor_question_answered") {
+            let text = |key| event.data.as_ref()?.get(key).and_then(Value::as_str);
+            if let (Some(session), Some(answer)) = (text("session"), text("answer")) {
+                let why = format!("The center answers: {answer}");
+                crate::sessionnotes::deny_question(&self.parts.host, session, why);
+            }
+        }
+    }
+}
+
+/// The session `number`, if it has started and its connection is out of its limit at `now_secs`.
+fn limited_session(core: &Core, events: &[Recorded], number: &str, now_secs: u64) -> Option<CenterRef> {
+    let registry = registry_of(core);
+    let entry = registry.get(number).filter(|entry| entry.state.is_some())?;
+    let connection = entry.record.connection.clone()?;
+    let limited = limited_connections(events, now_secs).contains_key(&connection);
+    limited.then(|| CenterRef {
+        number: number.into(),
+        connection: Some(connection),
+    })
+}
+
+/// Records the end of a center session closed for its connection's limit, unless its turn has already ended it.
+fn record_limit_end(core: &mut Core, project: &str, number: &str) {
+    let registry = registry_of(core);
+    let open = |state: Option<SessionState>| state.is_none_or(|s| !s.is_terminal());
+    let Some(entry) = registry.get(number).filter(|entry| open(entry.state)) else {
+        return;
+    };
+    let mut end = created_event(&entry.record, project);
+    end.kind = "session_dropped".into();
+    end.data = json!({"session": number, "connection": entry.record.connection, "reason": "connection limit"});
+    if let Err(e) = core.record(end.into_event(0)) {
+        eprintln!("kapel: cannot record the end of the center session {number}: {e}");
     }
 }
 
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::drive::Feed;
+    use crate::feed::{FeedParts, LocalFeed};
     use crate::host::Host;
+    use kapel_env::package::{Package, Version};
+    use kapel_journal::Who;
     use kapel_model::Role;
     use kapel_model::UnitStatus::{InList, Running, Stuck};
     use kapel_plan::MoveProof;
+    use kapel_project::card::{ProjectCard, ProjectKind, Registration};
+    use kapel_project::connections::CONNECTIONS_SET;
+    use kapel_project::registry::registration_event;
+    use kapel_sessions::{Asker, SessionExtras, session_rule_with};
+    use kapel_system::connection::{Connection, added_event};
+    use kapel_wire::centerhandover::center_links;
     use kapel_wire::status::record_move_in;
+    use kapel_wire::viewchange::record_request;
     use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
     const PROJECT: &str = "name='demo'\nplan='p'\nrequirements='r'\nmain_branch='main'\nunits_folder='units'\n\
         required_systems=['linux']\nenv_version='3'\nroles.executor={model='a',effort='low'}\n\
@@ -128,7 +328,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kapel-centerdesk-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("units/U-1"))?;
         let claude = dir.join("claude");
-        let write = r#"printf '#!/bin/sh\ncat > /dev/null\n' > "$1" && chmod +x "$1""#;
+        let write = r#"printf '#!/bin/sh\ncat >> "$0.in"\n' > "$1" && chmod +x "$1""#;
         assert!(
             std::process::Command::new("sh")
                 .args(["-c", write, "sh"])
@@ -157,6 +357,95 @@ mod tests {
         Ok((dir, core, parts))
     }
 
+    /// An executor that asks a question, keeps the answer it gets in the file named by `$0` and ends its turn.
+    const ASKING: &str = r#"while read -r line; do case "$line" in
+        *'"type":"user"'*) echo '{"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"which colour?","options":[]}]}}}' ;;
+        *'"type":"control_response"'*) printf '%s\n' "$line" > "$0"
+            echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}' ;;
+    esac; done"#;
+
+    const ANSWERING: &str = r#"#!/bin/sh
+while read -r line; do
+    printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"DECISION: answer\n{\"text\": \"take blue\"}"}'
+done
+"#;
+
+    /// Runs the asking executor in a feed, with a center that is the script `center` or with no center role, until
+    /// its answer is journaled; the answer must say `want` and nothing may reach the owner.
+    fn asked(tag: &str, center: Option<&str>, want: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, mut parts) = stuck_unit(tag)?;
+        if center.is_none() {
+            parts.project.roles.center = None;
+        }
+        let write = r#"printf '%s' "$1" > "$2""#;
+        let mut sh = std::process::Command::new("sh");
+        sh.args(["-c", write, "sh", center.unwrap_or_default()])
+            .arg(&parts.claude);
+        assert!(sh.status()?.success());
+        let host = parts.host.clone();
+        let mut feed = LocalFeed::new(FeedParts {
+            repo: parts.repo.clone(),
+            units: parts.units.clone(),
+            project: parts.project.clone(),
+            plan: parts.plan.clone(),
+            host: host.clone(),
+            limiter: toml::from_str("")?,
+            assumed: Some(10),
+        });
+        if center.is_some() {
+            feed = feed.with_center(CenterDesk::new(parts, 80));
+        }
+        // The first call recovers a restart: it comes before any session of this run exists.
+        feed.signals(&mut core);
+        let got = dir.join("got");
+        let mut launching = crate::sessiontask::tests::launching("sh")?;
+        launching.args = vec!["-c".into(), ASKING.into(), got.to_string_lossy().into_owned()];
+        launching.tag.unit = "U-1".into();
+        let extras = SessionExtras::default();
+        launching.notes = extras.notes.clone();
+        launching.rule = session_rule_with(Vec::new(), Asker::Executor, None, crate::localos::local_os(), extras);
+        kapel_wire::session::record_created(&mut core, &launching.tag.record, "demo")?;
+        host.launch(launching)?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while (called(&core, "permission_answered") == 0 || !got.exists()) && Instant::now() < deadline {
+            feed.reading(&mut core);
+            feed.signals(&mut core);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let said = std::fs::read_to_string(&got)?;
+        assert!(said.contains("deny") && said.contains(want), "{said}");
+        assert_eq!(called(&core, "permission_answered"), 1);
+        assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        assert!(!events.any(|e| (e.kind.contains("inbox") || e.kind.contains("notif"))
+            && format!("{:?}", e.data).contains("which colour?")));
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn the_centers_answer_reaches_the_asking_executor() -> Result<(), Box<dyn std::error::Error>> {
+        asked("answers", Some(ANSWERING), "The center answers: take blue")
+    }
+
+    #[test]
+    fn a_dropped_center_leaves_no_executor_waiting() -> Result<(), Box<dyn std::error::Error>> {
+        asked(
+            "silent",
+            Some("#!/bin/sh\nread -r line\n"),
+            "The center answers: the center gave no answer",
+        )
+    }
+
+    #[test]
+    fn without_a_center_role_the_feed_answers_at_once() -> Result<(), Box<dyn std::error::Error>> {
+        asked(
+            "nocenter",
+            None,
+            "there is no center; decide within your unit or end the turn",
+        )
+    }
+
     #[test]
     fn one_center_session_runs_and_its_decision_frees_the_desk() -> Result<(), Box<dyn std::error::Error>> {
         let (dir, mut core, parts) = stuck_unit("desk")?;
@@ -177,8 +466,6 @@ mod tests {
     #[test]
     fn a_feed_with_a_desk_calls_the_center_for_a_stuck_unit_on_its_second_look()
     -> Result<(), Box<dyn std::error::Error>> {
-        use crate::drive::Feed;
-        use crate::feed::{FeedParts, LocalFeed};
         let (dir, mut core, parts) = stuck_unit("feed")?;
         let feed_parts = FeedParts {
             repo: parts.repo.clone(),
@@ -195,6 +482,133 @@ mod tests {
             feed.signals(&mut core);
             assert_eq!(called(&core, "center_called"), 1);
         }
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_pending_view_gets_one_center_session_after_the_cases_and_a_twice_bad_one_no_more()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, parts) = stuck_unit("view")?;
+        let mut desk = CenterDesk::new(parts, 80);
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        let case = desk.open.as_ref().map(|call| call.0.clone()).ok_or("no case call")?;
+        record_request(&mut core, "demo", "make it blue").map_err(|e| format!("{e:?}"))?;
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert!(desk.view.is_none());
+        desk.turn_ended(&mut core, &case, false, "DECISION: rework\n{\"note\":\"try again\"}");
+        let good = "DECISION: view\n{\"retelling\":\"blue\",\"requirements\":[46]}";
+        for (answers, outcome) in [(vec![good], "view_recorded"), (vec!["no", "no"], "view_gave_up")] {
+            if outcome == "view_gave_up" {
+                record_request(&mut core, "demo", "make it red").map_err(|e| format!("{e:?}"))?;
+            }
+            desk.advance(&mut core, UsageReading { percent: 10 });
+            desk.advance(&mut core, UsageReading { percent: 10 });
+            let number = desk
+                .view
+                .as_ref()
+                .map(|call| call.number.clone())
+                .ok_or("no view call")?;
+            assert!(number.starts_with("center-view-"), "{number}");
+            for text in answers {
+                desk.turn_ended(&mut core, &number, false, text);
+            }
+            desk.advance(&mut core, UsageReading { percent: 10 });
+            assert_eq!((called(&core, outcome), desk.view.is_none()), (1, true));
+        }
+        assert_eq!(called(&core, "session_created"), 3);
+        let waiting = kapel_wire::inbox::waiting_from_events(core.events_after(0));
+        assert!(waiting.iter().any(|item| item.id == "view-1-confirm"));
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    fn event(project: &str, kind: &str, role: Role, session: Option<&str>, data: serde_json::Value) -> Event {
+        let who = Who {
+            role,
+            session: session.map(Into::into),
+            env: None,
+            model: None,
+        };
+        Event {
+            kind: kind.into(),
+            project: project.into(),
+            who,
+            data: Some(data),
+            ..core_started(false)
+        }
+    }
+
+    /// Registers the project with connections a (primary) and b.
+    fn list_connections(core: &mut Core) -> Result<(), Box<dyn std::error::Error>> {
+        for name in ["a", "b"] {
+            core.record(added_event(&Connection {
+                name: name.into(),
+                harness: "h".into(),
+                login: name.into(),
+                device: "d1".into(),
+            }))?;
+        }
+        let card = ProjectCard {
+            number: 1,
+            name: "demo".into(),
+            kind: ProjectKind::New,
+            package: Version(1),
+        };
+        let package = Package {
+            version: Version(1),
+            elements: vec![],
+            docs: vec![],
+        };
+        let owner = event("demo", CONNECTIONS_SET, Role::Owner, None, json!(null)).who;
+        core.record(registration_event(&Registration { card, package }, owner)?)?;
+        let listing = json!({"connections": ["a", "b"], "primary": "a"});
+        core.record(event("demo", CONNECTIONS_SET, Role::Owner, None, listing))?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_next_center_moves_off_a_limited_primary_with_the_hand_over() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, mut parts) = stuck_unit("turn")?;
+        let second = PLAN.replace("wave=1\n", "").replace("U-1", "U-2");
+        parts.plan = kapel_plan::parse_plan(&format!("{PLAN}{second}")).map_err(|e| format!("{e:?}"))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [InList, Running, Stuck] {
+            record_move_in(&mut core, "demo", "U-2", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        list_connections(&mut core)?;
+        let mut desk = CenterDesk::new(parts, 80);
+        desk.advance(&mut core, UsageReading { percent: 100 });
+        let first = desk.open.as_ref().map(|call| call.0.clone()).ok_or("no first call")?;
+        for (kind, data) in [
+            ("session_init", json!({})),
+            ("session_result", json!({"is_error": false})),
+        ] {
+            core.record(event("demo", kind, Role::Center, Some(&first), data))?;
+        }
+        desk.turn_ended(&mut core, &first, false, "DECISION: rework\n{\"note\":\"try again\"}");
+        let rejected = json!({"connection": "a", "kind": "k", "status": "rejected", "resets_at": null});
+        core.record(event("kapel", "rate_limit", Role::Program, None, rejected))?;
+        desk.advance(&mut core, UsageReading { percent: 100 });
+        let next = desk.open.as_ref().map(|call| call.0.clone()).ok_or("no second call")?;
+        let links = center_links(core.events_after(0), "demo");
+        assert_eq!(links, [(first.clone(), next.clone())]);
+        let registry = kapel_wire::session::registry_of(&core);
+        let connection = |n: &str| registry.get(n).and_then(|e| e.record.connection.clone());
+        assert_eq!(
+            (connection(&first), connection(&next)),
+            (Some("a".into()), Some("b".into()))
+        );
+        let wanted = format!("Previous central session {first} ran on a");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let seen = || std::fs::read_to_string(dir.join("claude.in")).unwrap_or_default();
+        while !seen().contains(&wanted) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(seen().contains(&wanted), "{}", seen());
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }

@@ -89,7 +89,7 @@ fn a_newer_or_broken_package_starts_nothing_and_is_listed_once() -> R {
         std::fs::write(&installed, text.replacen(from, to, 1))?;
         for _ in 0..4 {
             let turn = format!("{:?}", driver.turn(&mut core));
-            assert!(!turn.contains("Started"), "{case}: {turn}");
+            assert!(!turn.contains("Started { unit"), "{case}: {turn}");
         }
         let page = Backend::new(NoLive).page_at(&core, &Query::Notifications, 0);
         let Ok(Page::Notifications(items)) = page else {

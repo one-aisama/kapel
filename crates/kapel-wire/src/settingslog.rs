@@ -111,6 +111,17 @@ pub fn settings_from_events(events: &[Recorded], project: &str) -> Result<Settin
     Ok(Settings::replay(DEFAULTS, &values)?.replay_lists(&lists)?)
 }
 
+/// The retries after a lost device that the project allows: its setting device_loss_retries, else the
+/// default, also when the settings cannot be rebuilt (R-064, R-106).
+pub fn device_loss_retries(events: &[Recorded], project: &str) -> u64 {
+    let name = "device_loss_retries";
+    settings_from_events(events, project)
+        .ok()
+        .and_then(|settings| settings.get(name))
+        .or_else(|| Settings::default_of(name))
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,6 +218,17 @@ mod tests {
         assert!(matches!(value, Err(SettingsLogError::Core(_))));
         assert!(matches!(list, Err(SettingsLogError::Core(_))));
         assert_eq!(s, Settings::default());
+        Ok(())
+    }
+
+    #[test]
+    fn device_loss_retries_is_the_project_value_else_the_default() -> R {
+        let (_dir, mut core) = open("retries")?;
+        let mut s = Settings::default();
+        assert_eq!(device_loss_retries(core.events_after(0), "p"), 2);
+        change_setting(&mut core, &mut s, "p", "device_loss_retries", 5, "owner", "more", 1)?;
+        assert_eq!(device_loss_retries(core.events_after(0), "p"), 5);
+        assert_eq!(device_loss_retries(core.events_after(0), "q"), 2);
         Ok(())
     }
 

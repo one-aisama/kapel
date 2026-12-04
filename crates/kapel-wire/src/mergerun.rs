@@ -25,7 +25,7 @@ const NO_HOOKS: &str = "core.hooksPath=/dev/null";
 /// committed `.gitattributes` stay in force.
 const BYTE_EXACT: [&str; 4] = ["-c", "core.autocrlf=false", "-c", "core.eol=lf"];
 
-/// How the merge of a unit ended; `old` is the main branch commit the merge started from.
+/// How the merge of a unit ended; `old` is the commit the merge started from.
 #[derive(Debug)]
 pub enum Prepared {
     Merged { old: String, new: String },
@@ -79,8 +79,8 @@ fn refuse_bad_names(names: &[&str]) -> Result<(), MergeRunError> {
     names.iter().find(bad).map_or(Ok(()), refuse)
 }
 
-/// Merges the branch of `unit` into the tip of `main_branch` in a new detached worktree at
-/// `merge_folder`, which agents must not be able to write. The main branch is never moved.
+/// Merges the branch of `unit` into `base`, or without one into the tip of `main_branch`, in a new
+/// detached worktree at `merge_folder`, which agents must not be able to write. The main branch is never moved.
 /// The folder stays after any outcome that got as far as making it. A configured `code_map` is rebuilt
 /// into the merge commit (R-076, R-092), so a merge with only that file unmerged is no conflict.
 pub fn prepare_merge(
@@ -89,15 +89,17 @@ pub fn prepare_merge(
     main_branch: &str,
     unit: &str,
     code_map: Option<&Path>,
+    base: Option<&str>,
 ) -> Result<Prepared, MergeRunError> {
-    refuse_bad_names(&[main_branch, unit])?;
+    refuse_bad_names(&[main_branch, unit, base.unwrap_or(main_branch)])?;
     // Git would read a relative folder from `repo`, not from where this program checks it.
     let folder = path::absolute(merge_folder).map_err(MergeRunError::Io)?;
     if folder.symlink_metadata().is_ok() {
         return Err(MergeRunError::FolderExists);
     }
-    let main_tip = format!("refs/heads/{main_branch}^{{commit}}");
-    let old = git(repo, &["rev-parse", "--verify", &main_tip])?;
+    let main_tip = || format!("refs/heads/{main_branch}");
+    let start = format!("{}^{{commit}}", base.map_or_else(main_tip, str::to_owned));
+    let old = git(repo, &["rev-parse", "--verify", &start])?;
     let mut add: Vec<&OsStr> = BYTE_EXACT.map(OsStr::new).to_vec();
     add.extend(["-c", NO_HOOKS, "worktree", "add", "-q", "--detach"].map(OsStr::new));
     add.extend([folder.as_os_str(), OsStr::new(&old)]);
@@ -297,7 +299,8 @@ pub fn run_merge(
     gate: impl FnOnce(&Path) -> Gate,
 ) -> Result<MergeOutcome, MergeRunError> {
     let map = job.code_map.as_deref();
-    let prepared = prepare_merge(&job.repo, &job.merge_folder, &job.main_branch, &job.unit, map);
+    let (repo, folder) = (&job.repo, &job.merge_folder);
+    let prepared = prepare_merge(repo, folder, &job.main_branch, &job.unit, map, None);
     let outcome = match prepared {
         // Refused before any folder was made: what is at that path is not this run's.
         Err(error @ (MergeRunError::BadName(_) | MergeRunError::FolderExists)) => return Err(error),
@@ -442,7 +445,7 @@ mod tests {
         let (repo, main) = forked("merge-clean", "unit.rs")?;
         let holder = TestDir::new("mergerun", "clean")?;
         let folder = holder.join("tree");
-        let Prepared::Merged { old, new } = prepare_merge(&repo, &folder, "main", "U-1", None)? else {
+        let Prepared::Merged { old, new } = prepare_merge(&repo, &folder, "main", "U-1", None, None)? else {
             return Err("expected a merge".into());
         };
         assert_eq!(old, main);
@@ -459,7 +462,7 @@ mod tests {
         git(&repo, &["config", "core.autocrlf", "true"])?;
         let holder = TestDir::new("mergerun", "bytes")?;
         let folder = holder.join("tree");
-        let outcome = prepare_merge(&repo, &folder, "main", "U-1", None)?;
+        let outcome = prepare_merge(&repo, &folder, "main", "U-1", None, None)?;
         assert!(matches!(outcome, Prepared::Merged { .. }));
         // The checkout writes the first two files, the merge writes the last.
         for (file, bytes) in [("lib.rs", "start\n"), ("shared", "main\n"), ("unit.rs", "unit\n")] {
@@ -474,7 +477,7 @@ mod tests {
         let (repo, main) = forked("merge-conflict", "shared")?;
         let holder = TestDir::new("mergerun", "conflict")?;
         let folder = holder.join("tree");
-        let outcome = prepare_merge(&repo, &folder, "main", "U-1", None)?;
+        let outcome = prepare_merge(&repo, &folder, "main", "U-1", None, None)?;
         assert!(matches!(outcome, Prepared::Conflict { old } if old == main));
         assert_eq!(git(&repo, &["rev-parse", "main"])?, main);
         remove_merge_folder(&repo, &folder)?;
@@ -489,13 +492,13 @@ mod tests {
         let (repo, _) = forked("merge-refused", "unit.rs")?;
         let holder = TestDir::new("mergerun", "refused")?;
         let folder = holder.join("tree");
-        let unknown = prepare_merge(&repo, &folder, "main", "U-2", None);
+        let unknown = prepare_merge(&repo, &folder, "main", "U-2", None, None);
         assert!(matches!(unknown, Err(MergeRunError::Git { .. })));
         for (main, unit) in [("", "U-1"), ("--all", "U-1"), ("main", ""), ("main", "-p")] {
-            let refused = prepare_merge(&repo, &folder, main, unit, None);
+            let refused = prepare_merge(&repo, &folder, main, unit, None, None);
             assert!(matches!(refused, Err(MergeRunError::BadName(_))));
         }
-        let taken = prepare_merge(&repo, &holder, "main", "U-1", None);
+        let taken = prepare_merge(&repo, &holder, "main", "U-1", None, None);
         assert!(matches!(taken, Err(MergeRunError::FolderExists)));
         Ok(())
     }
@@ -504,7 +507,8 @@ mod tests {
     fn main_moves_and_its_clean_checkout_follows() -> Outcome {
         let (repo, _) = forked("move-checked-out", "unit.rs")?;
         let holder = TestDir::new("mergerun", "move-checked-out")?;
-        let Prepared::Merged { old, new } = prepare_merge(&repo, &holder.join("tree"), "main", "U-1", None)? else {
+        let Prepared::Merged { old, new } = prepare_merge(&repo, &holder.join("tree"), "main", "U-1", None, None)?
+        else {
             return Err("expected a merge".into());
         };
         move_main(&repo, "main", &old, &new)?;
@@ -616,7 +620,7 @@ mod tests {
     /// A forked repository with unit U-1 queued and merged in a merge folder.
     fn merged(name: &str) -> Result<Merge, Box<dyn Error>> {
         let (repo, holder, core, queue, job, _) = queued(name, "unit.rs")?;
-        let Prepared::Merged { old, new } = prepare_merge(&repo, &job.merge_folder, "main", "U-1", None)? else {
+        let Prepared::Merged { old, new } = prepare_merge(&repo, &job.merge_folder, "main", "U-1", None, None)? else {
             return Err("expected a merge".into());
         };
         let stack = vec![job.change];
@@ -776,7 +780,7 @@ mod tests {
     fn existing_merge_folder_is_refused_and_kept() -> Outcome {
         let (_repo, _holder, mut core, mut queue, job, _) = queued("run-taken", "unit.rs")?;
         // A real worktree: removing it would succeed, so only the early return keeps it.
-        prepare_merge(&job.repo, &job.merge_folder, &job.main_branch, &job.unit, None)?;
+        prepare_merge(&job.repo, &job.merge_folder, &job.main_branch, &job.unit, None, None)?;
         let ran = run_merge(&mut core, &mut queue, &job, |_| gate(Some(0)));
         assert!(matches!(ran, Err(MergeRunError::FolderExists)));
         assert!(job.merge_folder.join("unit.rs").is_file());
@@ -788,7 +792,7 @@ mod tests {
         for (name, exit, red) in [("check-red", Some(1), true), ("check-no-result", None, false)] {
             let (repo, _holder, mut core, mut queue, job, main) = queued(name, "unit.rs")?;
             let before = queue.clone();
-            let prepared = prepare_merge(&job.repo, &job.merge_folder, &job.main_branch, &job.unit, None)?;
+            let prepared = prepare_merge(&job.repo, &job.merge_folder, &job.main_branch, &job.unit, None, None)?;
             let ran = check_merge(&mut core, &mut queue, &job, prepared, |_| gate(exit))?;
             if red {
                 assert!(matches!(ran, MergeOutcome::Failed(failed) if failed.removed.unit == "U-1"));

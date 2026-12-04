@@ -76,14 +76,15 @@ impl Default for State {
                 address: format!("{name}.local"),
                 user: "build".to_owned(),
                 key_path: "~/.ssh/id_ed25519".to_owned(),
-                busy: 0,
-                slots,
-                mem_used_gb,
-                mem_total_gb,
-                cpu_percent,
+                busy: Some(0),
+                slots: Some(slots),
+                mem_used_gb: Some(mem_used_gb),
+                mem_total_gb: Some(mem_total_gb),
+                cpu_percent: Some(cpu_percent),
                 programs: list(programs),
                 projects: list(projects),
                 withdrawn: false,
+                presence: Default::default(),
             },
         );
         Self {
@@ -97,13 +98,13 @@ impl DeviceSource for Sample {
         let mut devices = self.devices.devices.clone();
         for device in &mut devices {
             let on = self.processes.jobs.iter().filter(|j| j.device == device.name);
-            device.busy = on.filter(|j| j.state == JobState::Active).count();
+            device.busy = Some(on.filter(|j| j.state == JobState::Active).count());
         }
         devices
     }
 
     /// Live jobs go to the first device still connected; without one they stay.
-    fn withdraw_device(&mut self, name: &str) -> Result<usize, Refusal> {
+    fn withdraw_device(&mut self, name: &str) -> Result<Option<usize>, Refusal> {
         let devices = &mut self.devices.devices;
         let found = devices.iter_mut().find(|d| d.name == name);
         let device = found.ok_or(Refusal::NotFound)?;
@@ -112,7 +113,7 @@ impl DeviceSource for Sample {
         }
         device.withdrawn = true;
         let Some(target) = devices.iter().find(|d| !d.withdrawn) else {
-            return Ok(0);
+            return Ok(Some(0));
         };
         let jobs = self.processes.jobs.iter_mut();
         let mut moved = 0;
@@ -120,7 +121,18 @@ impl DeviceSource for Sample {
             job.device.clone_from(&target.name);
             moved += 1;
         }
-        Ok(moved)
+        Ok(Some(moved))
+    }
+
+    /// The jobs moved off the device stay where they went.
+    fn reconnect_device(&mut self, name: &str) -> Result<(), Refusal> {
+        let found = self.devices.devices.iter_mut().find(|d| d.name == name);
+        let device = found.ok_or(Refusal::NotFound)?;
+        if !device.withdrawn {
+            return Err(Refusal::Already);
+        }
+        device.withdrawn = false;
+        Ok(())
     }
 
     /// The sample finds the same on every draft, with one program missing.
@@ -150,14 +162,15 @@ impl DeviceSource for Sample {
             address: draft.address.trim().to_owned(),
             user: draft.user.trim().to_owned(),
             key_path: or(&draft.key, "~/.ssh/id_ed25519"),
-            busy: 0,
-            slots: 2,
-            mem_used_gb: 0,
-            mem_total_gb: 32,
-            cpu_percent: 0,
+            busy: Some(0),
+            slots: Some(2),
+            mem_used_gb: Some(0),
+            mem_total_gb: Some(32),
+            cpu_percent: Some(0),
             programs: found.map(|(program, _)| (*program).to_owned()).collect(),
             projects: Vec::new(),
             withdrawn: false,
+            presence: Default::default(),
         });
         Ok(())
     }
@@ -171,20 +184,30 @@ mod tests {
     #[test]
     fn withdraw_moves_the_live_jobs_to_another_device() {
         let mut sample = Sample::default();
-        assert_eq!(sample.withdraw_device("desk-linux"), Ok(3));
+        assert_eq!(sample.withdraw_device("desk-linux"), Ok(Some(3)));
         let jobs = sample.jobs();
         let on_desk: Vec<_> = jobs.iter().filter(|j| j.device == "desk-linux").collect();
         assert!(!on_desk.is_empty() && on_desk.iter().all(|j| !j.state.live()));
         let busy: Vec<_> = sample.machines().iter().map(|m| (m.busy, m.withdrawn)).collect();
-        assert_eq!(busy, [(0, true), (4, false), (0, false)]);
+        assert_eq!(busy, [(Some(0), true), (Some(4), false), (Some(0), false)]);
     }
 
     #[test]
     fn withdraw_twice_is_already() {
         let mut sample = Sample::default();
-        assert_eq!(sample.withdraw_device("laptop-windows"), Ok(1));
+        assert_eq!(sample.withdraw_device("laptop-windows"), Ok(Some(1)));
         assert_eq!(sample.withdraw_device("laptop-windows"), Err(Refusal::Already));
         assert_eq!(sample.withdraw_device("unknown"), Err(Refusal::NotFound));
+    }
+
+    #[test]
+    fn reconnect_brings_a_withdrawn_device_back() {
+        let mut sample = Sample::default();
+        assert_eq!(sample.reconnect_device("laptop-windows"), Err(Refusal::Already));
+        assert_eq!(sample.withdraw_device("laptop-windows"), Ok(Some(1)));
+        assert_eq!(sample.reconnect_device("laptop-windows"), Ok(()));
+        assert!(sample.devices().iter().all(|d| !d.withdrawn));
+        assert_eq!(sample.reconnect_device("unknown"), Err(Refusal::NotFound));
     }
 
     #[test]

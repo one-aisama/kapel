@@ -20,6 +20,7 @@ use kapel_reqs::form;
 use kapel_runs::local::Limiter;
 use kapel_wire::settingslog::settings_from_events;
 use kapel_wire::word::words_from_events;
+use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
 use sha2::{Digest, Sha256};
 
 /// Reads and parses a file of .kapel/template/; the error names its path.
@@ -155,6 +156,63 @@ pub fn record_step(
     }
 }
 
+/// The target and title of the item to raise when the step is refused now and the owner's yes on that
+/// target alone would let it pass; the yes is only tried, never recorded.
+pub fn waits_for_word(project_dir: &Path, events: &[Recorded], step: Step) -> Option<(String, String)> {
+    let files = load_project(project_dir).ok()?;
+    let project = files.file.name.as_str();
+    let said = words_from_events(events);
+    let with_yes = |kind: WordKind, target: &str| {
+        let subject = Subject {
+            project: project.into(),
+            target: target.into(),
+        };
+        let yes = OwnerWord::new(kind, "yes".into(), subject, 0, Some(Verdict::Yes), None, None).ok()?;
+        let mut words = said.clone();
+        words.push(yes);
+        Some(words)
+    };
+    let passes = |evidence: Evidence| {
+        let who = Who {
+            role: kapel_model::Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        };
+        steplog::record(project, events, who, &evidence).is_ok()
+    };
+    match step {
+        Step::ViewConfirmation => {
+            let retelling = evidence_file(&files.repo, "retelling.toml", toml::from_str::<Retelling>).ok()?;
+            let target = retelling.target();
+            let would = with_yes(WordKind::View, &target)?;
+            let evidence = |words| Evidence::ViewConfirmation {
+                project,
+                retelling: &retelling,
+                words,
+            };
+            let waits = !passes(evidence(&said)) && passes(evidence(&would));
+            waits.then(|| (target, retelling.text.clone()))
+        }
+        Step::Stack => {
+            let stack = evidence_file(&files.repo, "stack.toml", toml::from_str::<StackRecord>).ok()?;
+            let target = StackRecord::target();
+            let would = with_yes(WordKind::Stack, target)?;
+            let evidence = |words| Evidence::Stack {
+                project,
+                record: &stack,
+                words,
+            };
+            if passes(evidence(&said)) || !passes(evidence(&would)) {
+                return None;
+            }
+            let recommended = &stack.options.get(stack.recommended)?.name;
+            Some((target.into(), format!("{}: {recommended}", stack.context)))
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -163,7 +221,6 @@ pub(crate) mod tests {
     use kapel_project::card::ProjectKind;
     use kapel_project::steplog::{progress, step_event};
     use kapel_wire::word::word_event;
-    use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
     use std::path::PathBuf;
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;

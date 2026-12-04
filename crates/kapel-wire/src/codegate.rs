@@ -1,20 +1,76 @@
 //! The weakened-test and weakened-type checks of a unit as gate steps and journal records (R-052, R-054).
 
 use crate::base::draft_in;
-use crate::unitdiff::UnitChange;
-use kapel_code::types::{TypeWeakening, default_signs, type_check_exit, weakened_types};
+use crate::unitdiff::{UnitChange, UnitDiffError};
+use kapel_code::types::{TypeSign, TypeWeakening, default_signs, type_check_exit, weakened_types};
 use kapel_core::core::{Core, CoreError};
 use kapel_gate::mark::{Fingerprint, GateMark};
 use kapel_gate::review::Verdict;
 use kapel_gate::steps::{Gate, StepResult};
 use kapel_gate::weaken::{Weakening, weaken_gate};
 use kapel_model::{Role, RunOutcome};
+use kapel_project::localproject::DeclaredSign;
+use serde::Deserialize;
+use serde::de::Error as _;
 use serde_json::json;
+use std::path::Path;
+use std::process::Command;
 
 const TESTS_STEP: &str = "weakened tests";
 const TYPES_STEP: &str = "weakened types";
 /// The journal kind of the separate review of weakened tests.
 const REVIEW_KIND: &str = "weakening_review";
+const PROJECT_FILE: &str = ".kapel/project.toml";
+
+/// Why the signs of the project could not be read at the base.
+#[derive(Debug, thiserror::Error)]
+pub enum SignsError {
+    #[error("{0}")]
+    Git(#[from] UnitDiffError),
+    #[error("type_signs of .kapel/project.toml at the base: {0}")]
+    Malformed(#[from] toml::de::Error),
+}
+
+/// The one key of the project file this check reads.
+#[derive(Deserialize)]
+struct ProjectSigns {
+    #[serde(default)]
+    type_signs: Vec<DeclaredSign>,
+}
+
+/// The default signs, then those the project file declares as committed at `base`, so a unit cannot
+/// drop the signs it is judged by; no such file there gives the defaults alone.
+pub fn project_signs(repo: &Path, base: &str) -> Result<Vec<TypeSign>, SignsError> {
+    if base.starts_with('-') {
+        return Err(UnitDiffError::BadRevision(base.to_string()).into());
+    }
+    let git = |args: &[&str]| {
+        let output = Command::new("git").arg("-C").arg(repo).args(args).output();
+        let output = output.map_err(UnitDiffError::Io)?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            let args = args.join(" ");
+            return Err(UnitDiffError::Git { args, stderr });
+        }
+        Ok(output.stdout)
+    };
+    let mut signs = default_signs();
+    if git(&["ls-tree", base, "--", PROJECT_FILE])?.is_empty() {
+        return Ok(signs);
+    }
+    let bytes = git(&["show", &format!("{base}:{PROJECT_FILE}")])?;
+    let text = String::from_utf8(bytes).map_err(|_| UnitDiffError::SourceNotUtf8 {
+        revision: base.to_string(),
+        path: PROJECT_FILE.to_string(),
+    })?;
+    for DeclaredSign { extension, pattern } in toml::from_str::<ProjectSigns>(&text)?.type_signs {
+        if extension.trim().is_empty() || pattern.trim().is_empty() {
+            return Err(toml::de::Error::custom("a sign is blank").into());
+        }
+        signs.push(TypeSign { extension, pattern });
+    }
+    Ok(signs)
+}
 
 /// What the two checks found in the change of a unit.
 pub struct CodeFindings {
@@ -22,11 +78,11 @@ pub struct CodeFindings {
     pub types: Vec<TypeWeakening>,
 }
 
-/// Runs both checks on the change of a unit.
-pub fn find_weakenings(change: &UnitChange) -> CodeFindings {
+/// Runs both checks on the change of a unit; the types are judged by `signs`.
+pub fn find_weakenings(change: &UnitChange, signs: &[TypeSign]) -> CodeFindings {
     CodeFindings {
         tests: kapel_code::testchange::weakened_tests(&change.old, &change.new),
-        types: weakened_types(&change.diff, &default_signs()),
+        types: weakened_types(&change.diff, signs),
     }
 }
 
@@ -155,7 +211,7 @@ mod tests {
     fn journal(name: &str, change: &UnitChange) -> Result<Vec<Value>, Box<dyn Error>> {
         let dir = TestDir::new("codegate", name)?;
         let path = dir.join("j.jsonl");
-        let findings = find_weakenings(change);
+        let findings = find_weakenings(change, &default_signs());
         let steps = code_steps(&findings, false);
         record_code_checks(&mut Core::open(&path)?, "demo", "U-1", "abc", &findings, &steps)?;
         let core = Core::open(&path)?;
@@ -177,7 +233,7 @@ mod tests {
     fn deleted_and_lowered_tests_are_red_and_named_until_marked() -> Outcome {
         let old = "#[test] fn a() { assert!(x); } #[test] fn b() { assert!(n >= 90); }";
         let change = change(old, "#[test] fn b() { assert!(n >= 80); }", "")?;
-        let findings = find_weakenings(&change);
+        let findings = find_weakenings(&change, &default_signs());
         let red = [(TESTS_STEP, Some(1)), (TYPES_STEP, Some(0))];
         assert_eq!(exits(&code_steps(&findings, false)), red);
         let marked = [(TESTS_STEP, Some(0)), (TYPES_STEP, Some(0))];
@@ -195,7 +251,7 @@ mod tests {
     fn any_type_is_red_even_with_the_mark() -> Outcome {
         let diff = "--- a/a.ts\n+++ b/a.ts\n@@ -3 +7 @@\n-let x: number;\n+let x: any;\n";
         let change = change("", "", diff)?;
-        let steps = code_steps(&find_weakenings(&change), true);
+        let steps = code_steps(&find_weakenings(&change, &default_signs()), true);
         assert_eq!(exits(&steps), [(TESTS_STEP, Some(0)), (TYPES_STEP, Some(1))]);
         let types = json!({"step": TYPES_STEP, "exit": 1, "findings": ["a.ts:7 : any"]});
         assert_eq!(journal("types", &change)?.get(1), Some(&types));
@@ -206,7 +262,7 @@ mod tests {
     fn clean_change_gives_two_green_steps_in_the_journal() -> Outcome {
         let text = "#[test] fn a() { assert!(x); }";
         let change = change(text, text, "")?;
-        let steps = code_steps(&find_weakenings(&change), false);
+        let steps = code_steps(&find_weakenings(&change, &default_signs()), false);
         assert_eq!(exits(&steps), [(TESTS_STEP, Some(0)), (TYPES_STEP, Some(0))]);
         let green = [TESTS_STEP, TYPES_STEP].map(|step| json!({"step": step, "exit": 0, "findings": []}));
         assert_eq!(journal("clean", &change)?, green);

@@ -27,6 +27,7 @@ impl App {
     }
 
     /// The wheel moves the selection of the window; without a window it scrolls.
+    /// A window without rows has nothing to step over and stays as it is.
     fn wheel(&mut self, up: bool) {
         let Some(win) = self.win().cloned() else {
             self.scroll = if up {
@@ -36,7 +37,11 @@ impl App {
             };
             return;
         };
-        let rows = implementation(&win.page).view(self, &win).nav_count();
+        let view = implementation(&win.page).view(self, &win);
+        if view.rows.is_empty() {
+            return;
+        }
+        let rows = view.nav_count();
         let step = if up { rows - 1 } else { 1 };
         if let Some(w) = self.win_mut() {
             w.sel = (w.sel.min(rows - 1) + step) % rows;
@@ -83,5 +88,30 @@ impl App {
         let w = self.win_mut()?;
         w.sel = row;
         Some(w.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source::Offline;
+    use ratatui::crossterm::event::KeyModifiers;
+
+    #[test]
+    fn the_wheel_does_nothing_in_a_window_without_rows() {
+        let mut app = App::new(Box::new(Offline));
+        app.go(Page::Device("missing".to_owned()));
+        if let Some(w) = app.win_mut() {
+            w.sel = 3;
+        }
+        for kind in [MouseEventKind::ScrollUp, MouseEventKind::ScrollDown] {
+            app.handle_mouse(MouseEvent {
+                kind,
+                column: 0,
+                row: 0,
+                modifiers: KeyModifiers::NONE,
+            });
+            assert_eq!((app.win().map(|w| w.sel), app.scroll), (Some(3), 0));
+        }
     }
 }

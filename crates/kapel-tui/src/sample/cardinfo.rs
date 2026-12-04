@@ -26,7 +26,7 @@ impl Default for State {
             model: "opus".to_owned(),
             effort: "medium".to_owned(),
             state,
-            limit_percent,
+            limit_percent: Some(limit_percent),
         };
         let folder = |device: &str, dir: &str, primary| Folder {
             device: device.to_owned(),
@@ -45,22 +45,27 @@ impl Default for State {
                 amount: "1300k".to_owned(),
             }],
             links: vec![
-                link("claude-main", "Claude Code · main", LinkState::Connected, 42),
-                link("claude-spare", "Claude Code · spare", LinkState::LimitUsed, 100),
-                link("codex-main", "Codex · main", LinkState::NoLogin, 0),
-                link("grok-main", "Grok · main", LinkState::Disconnected, 0),
+                link("claude-3", "Claude Code · account 3", LinkState::Connected, 42),
+                link("claude-1", "Claude Code · account 1", LinkState::LimitUsed, 100),
+                link("claude-2", "Claude Code · account 2", LinkState::LimitUsed, 100),
             ],
             system: "Standard build".to_owned(),
-            sessions_total: 12,
-            jobs_total: 40,
+            sessions_total: Some(12),
+            jobs_total: Some(40),
         };
         let crm = CardInfo {
             folders: vec![folder("console-linux", "/work/crm-sync", true)],
-            links: vec![link("codex-main", "Codex · main", LinkState::NoLogin, 0)],
+            links: vec![link("codex-1", "Codex · account 1", LinkState::Connected, 0)],
+            ..shop.clone()
+        };
+        let kapel = CardInfo {
+            folders: vec![folder("desk-linux", "/work/kapel", true)],
+            repository: "git@repo.example:team/kapel.git".to_owned(),
+            links: vec![link("claude-3", "Claude Code · account 3", LinkState::Connected, 42)],
             ..shop.clone()
         };
         Self {
-            infos: [("shop-bot", shop), ("crm-sync", crm)]
+            infos: [("shop-bot", shop), ("crm-sync", crm), ("kapel", kapel)]
                 .map(|(n, i)| (n.to_owned(), i))
                 .into(),
             systems: vec![pair("Standard build", "Full cycle"), pair("Light build", "Short cycle")],
@@ -100,6 +105,7 @@ impl State {
 mod tests {
     use super::*;
     use crate::data::card::CardSource;
+    use crate::data::harness::HarnessSource;
     use crate::sample::Sample;
 
     #[test]
@@ -107,12 +113,36 @@ mod tests {
         let mut sample = Sample::default();
         let mut seen = Vec::new();
         for _ in 0..3 {
-            assert_eq!(sample.cycle_link_model("shop-bot", "claude-main"), Ok(()));
+            assert_eq!(sample.cycle_link_model("shop-bot", "claude-3"), Ok(()));
             seen.push(sample.card_info("shop-bot").map(|i| i.links[0].model.clone()));
         }
         assert_eq!(seen, ["sonnet", "haiku", "opus"].map(|m| Some(m.to_owned())));
-        assert_eq!(sample.cycle_link_effort("shop-bot", "claude-main"), Ok(()));
+        assert_eq!(sample.cycle_link_effort("shop-bot", "claude-3"), Ok(()));
         assert_eq!(sample.cycle_link_effort("shop-bot", "nope"), Err(Refusal::NotFound));
+    }
+
+    #[test]
+    fn the_card_connections_agree_with_the_sample_connections() {
+        let sample = Sample::default();
+        let known = sample.links();
+        let infos = &sample.card.info.infos;
+        let used = known.iter().flat_map(|l| &l.projects);
+        assert!(used.into_iter().all(|project| infos.contains_key(project)));
+        for (project, info) in infos {
+            let mut shown: Vec<_> = info
+                .links
+                .iter()
+                .map(|l| (l.id.clone(), l.label.clone(), l.state.label()))
+                .collect();
+            let mut expected: Vec<_> = known
+                .iter()
+                .filter(|l| l.projects.contains(project))
+                .map(|l| (l.id.clone(), l.label(), l.state.label()))
+                .collect();
+            shown.sort();
+            expected.sort();
+            assert_eq!(shown, expected, "{project}");
+        }
     }
 
     #[test]

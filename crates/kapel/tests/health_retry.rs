@@ -7,6 +7,9 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// The upper limit of every wait and timeout here, generous for a loaded machine; a wait ends on its event.
+const LIMIT: Duration = Duration::from_secs(120);
+
 /// A served core that is killed when the test ends, also after a failed assert.
 struct Served(Child);
 
@@ -27,7 +30,8 @@ fn serve(journal: &Path, socket: &Path) -> std::io::Result<Served> {
         .stderr(Stdio::null())
         .spawn()?;
     let served = Served(child);
-    for _ in 0..500 {
+    let end = Instant::now() + LIMIT;
+    while Instant::now() < end {
         if UnixStream::connect(socket).is_ok() {
             return Ok(served);
         }
@@ -39,7 +43,7 @@ fn serve(journal: &Path, socket: &Path) -> std::io::Result<Served> {
 /// Sends the lines after hello and returns the reply to the last one.
 fn ask(socket: &Path, request: &str) -> std::io::Result<String> {
     let mut stream = UnixStream::connect(socket)?;
-    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    stream.set_read_timeout(Some(LIMIT))?;
     writeln!(stream, "{{\"type\":\"hello\",\"version\":1}}")?;
     writeln!(stream, "{request}")?;
     let mut reader = BufReader::new(stream);
@@ -72,7 +76,7 @@ fn a_failed_journal_is_retried_and_leaves_one_failure_signal() -> Result<(), Box
         "a failed retry must keep the fault"
     );
     std::fs::write(&journal, "")?;
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + LIMIT;
     while fault(&socket)?.is_some() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(200));
     }

@@ -388,13 +388,24 @@ mod tests {
         let key = std::fs::read_to_string(&file)?;
         assert_eq!(key.len(), 64);
         assert!(key.bytes().all(|b| b.is_ascii_hexdigit()));
-        // channel_acl's tests show that restrict_to_user leaves exactly the entry of the current user.
+        // channel_acl's tests show what restrict_to_user leaves: the current user's entry and, inside the sandbox,
+        // that of the step's run.
         let reference = dir.join("reference");
         std::fs::write(&reference, "")?;
         crate::channel_acl::restrict_to_user(&reference)?;
         let found = sddl(&file)?;
-        assert_eq!(found.matches('(').count(), 1, "{found}");
-        assert_eq!(found, sddl(&reference)?);
+        let value = std::env::var(crate::channel_acl::STEP_SID_VAR).ok();
+        let step = crate::channel_acl::step_sid(value.as_deref());
+        assert_eq!(found.matches('(').count(), 1 + usize::from(step.is_some()), "{found}");
+        if let Some(sid) = step {
+            assert!(found.contains(&format!("(A;;FA;;;{sid})")), "{found}");
+        }
+        let parts = |line: &str| {
+            let mut parts: Vec<String> = line.split(['(', ')']).map(str::to_owned).collect();
+            parts.sort();
+            parts
+        };
+        assert_eq!(parts(&found), parts(&sddl(&reference)?));
         Ok(())
     }
 

@@ -7,6 +7,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::Duration;
 
@@ -19,6 +20,7 @@ use crate::prepare::Prepare;
 use crate::sandbox::{BuildDir, Sandbox};
 use crate::store::ProjectStore;
 use crate::storeuse::StoreLock;
+use crate::winstep;
 
 /// Exit code by which the limiter says it is busy, unless the config names another.
 const DEFAULT_BUSY_CODE: i32 = 78;
@@ -70,7 +72,7 @@ pub fn parse_limiter(config_text: &str) -> Result<Limiter, toml::de::Error> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
     pub name: String,
-    /// Script text for `bash -c`.
+    /// Script text for `bash -c`; on Windows for `cmd.exe`.
     pub run: String,
     /// A heavy step goes through the run limiter.
     pub heavy: bool,
@@ -85,8 +87,8 @@ pub fn run_gate(folder: &Path, steps: &[Step], limiter: &Limiter) -> Gate {
 
 /// Runs the steps in `folder` in order, each inside `sandbox` (R-077), and stops after the
 /// first one that is not green. The result is read from exit codes only (R-058). A step never
-/// runs outside the sandbox: if the sandbox cannot be used, and on any system but Linux,
-/// there is no result.
+/// runs outside the sandbox: if the sandbox cannot be used, there is no result. On Windows the
+/// sandbox is the gate user of `sandbox.windows`; on other systems but Linux there is none.
 ///
 /// Before the first step, and only if the sandbox can be used, every prepare of the sandbox
 /// runs once, outside the sandbox and not through the limiter. If one does not succeed, no
@@ -142,6 +144,20 @@ pub fn run_gate_cancellable(
     sandbox: &Sandbox,
     cancel: Option<&AtomicBool>,
 ) -> GateRun {
+    run_gate_telling(folder, steps, limiter, sandbox, cancel, None)
+}
+
+/// [`run_gate_cancellable`] that sends the name of each step to `started` just before the step
+/// starts (R-104). A step with no time limit, or one after a cancel, is not told. A receiver
+/// that is gone changes nothing.
+pub fn run_gate_telling(
+    folder: &Path,
+    steps: &[Step],
+    limiter: &Limiter,
+    sandbox: &Sandbox,
+    cancel: Option<&AtomicBool>,
+    started: Option<&Sender<String>>,
+) -> GateRun {
     let mut run = GateRun {
         gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
         prepare_output: None,
@@ -166,6 +182,9 @@ pub fn run_gate_cancellable(
     }
     for (step, result) in steps.iter().zip(&mut run.gate.steps) {
         let (crashed, busy) = (&mut run.crashed, &mut run.limiter_busy);
+        if let Some(started) = started.filter(|_| step.timeout_secs != 0 && !is_set(cancel)) {
+            drop(started.send(step.name.clone()));
+        }
         result.exit = exit_of(folder, step, limiter, sandbox, cancel, crashed, busy);
         if result.exit != Some(0) {
             break;
@@ -237,6 +256,9 @@ fn exit_of(
     if step.timeout_secs == 0 || is_set(cancel) {
         return None;
     }
+    if cfg!(windows) {
+        return winstep::exit_of(folder, step, limiter, sandbox, cancel);
+    }
     let wrap = usable_wrap(folder, sandbox)?;
     let prefix: &[String] = if step.heavy { &limiter.prefix } else { &[] };
     let mut command = match prefix.split_first() {
@@ -287,7 +309,12 @@ struct Unprepared {
 
 /// Runs the prepares of the sandbox, but nothing if the sandbox cannot be used for `folder`.
 fn prepared(folder: &Path, sandbox: &Sandbox, store: Option<&ProjectStore>) -> Result<(), Unprepared> {
-    if usable_wrap(folder, sandbox).is_none() {
+    let usable = if cfg!(windows) {
+        winstep::usable(folder, sandbox)
+    } else {
+        usable_wrap(folder, sandbox).is_some()
+    };
+    if !usable {
         return Err(Unprepared::default());
     }
     // A prepare fills the cargo home that the steps see.
@@ -536,6 +563,18 @@ mod tests {
         let got = exits(&folder, &steps, &Limiter::default());
         assert_eq!(got, [Some(3), None]);
         assert!(!folder.0.join("late").exists());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn step_names_arrive_in_order_and_stop_after_a_red_step() -> std::io::Result<()> {
+        let folder = Folder::new("told")?;
+        let steps = ["true", "exit 3", "touch late"].map(|run| step(run, false));
+        let (started, names) = std::sync::mpsc::channel();
+        let (limiter, sandbox) = (Limiter::default(), Sandbox::default());
+        run_gate_telling(&folder.0, &steps, &limiter, &sandbox, None, Some(&started));
+        assert_eq!(names.try_iter().collect::<Vec<_>>(), ["true", "exit 3"]);
         Ok(())
     }
 

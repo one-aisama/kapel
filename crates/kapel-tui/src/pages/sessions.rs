@@ -4,10 +4,12 @@ use crate::app::App;
 use crate::data::sessions::{Place, SessionInfo, SessionState};
 use crate::draw::rows::{Align, Cell, Row, Table, blank, c, cols, cs, head, item, keys, matches, text, text_cells};
 use crate::draw::view::{View, hints};
+use crate::draw::widgets::trunc;
 use crate::pages::{PageImpl, Win};
 use crate::text::{fill, t};
 use crate::theme;
 use crate::tree::tree;
+use std::collections::HashSet;
 
 /// Project and context between the session name and the state.
 fn table() -> Table {
@@ -23,6 +25,16 @@ fn state_cell(state: SessionState) -> Cell {
         SessionState::Done => theme::dim(),
     };
     cs(state.label(), style)
+}
+
+/// The state cell of a journal row: how the session ended, cut to the state column; the
+/// generic state when the source does not tell it.
+fn ending_cell(session: &SessionInfo) -> Cell {
+    let mut cell = state_cell(session.state);
+    if let Some(ended) = session.ended.as_deref().filter(|text| !text.is_empty()) {
+        cell.text = trunc(ended, usize::from(table().state));
+    }
+    cell
 }
 
 /// One session; a name without a tree prefix stands out.
@@ -50,6 +62,22 @@ fn columns(third: &str) -> Row {
     cols(&table(), &names.each_ref().map(String::as_str))
 }
 
+/// The found sessions of a project's tree and every parent above them, in tree order.
+fn found_sessions(sessions: &[SessionInfo], project: &str, found: impl Fn(&SessionInfo) -> bool) -> Vec<SessionInfo> {
+    let mut parents = HashSet::new();
+    let mut kept = Vec::new();
+    // Children follow their parent in a tree, so from the end a match reaches all above it.
+    for (index, _) in tree(sessions, project).into_iter().rev() {
+        let session = &sessions[index];
+        if found(session) || parents.contains(session.id.as_str()) {
+            parents.extend(session.parent.as_deref());
+            kept.push(session.clone());
+        }
+    }
+    kept.reverse();
+    kept
+}
+
 /// The trees of the projects in their order, the live system and outside sessions, then the
 /// journal of finished ones; with them the session id of every selectable row, in order.
 fn build(sessions: &[SessionInfo], projects: &[String], query: &str) -> (Vec<Row>, Vec<String>) {
@@ -60,18 +88,15 @@ fn build(sessions: &[SessionInfo], projects: &[String], query: &str) -> (Vec<Row
     let mut rows = vec![head(t("sessions.head_projects")), columns("sessions.col_context")];
     let mut ids = Vec::new();
     for project in projects {
-        for (index, prefix) in tree(sessions, project) {
-            let session = &sessions[index];
-            if found(session) {
-                // Only the central session at the top of a tree names the project.
-                let named = if prefix.is_empty() { project.as_str() } else { "" };
-                rows.push(row_of(session, prefix, named.to_owned()));
-                ids.push(session.id.clone());
-            }
+        let shown = found_sessions(sessions, project, found);
+        // The branches are drawn over the shown rows only, so the last of them closes its branch.
+        for (index, prefix) in tree(&shown, project) {
+            let session = &shown[index];
+            // Only the central session at the top of a tree names the project.
+            let named = if prefix.is_empty() { project.as_str() } else { "" };
+            rows.push(row_of(session, prefix, named.to_owned()));
+            ids.push(session.id.clone());
         }
-    }
-    if ids.is_empty() {
-        rows.push(text(t("sessions.no_match")));
     }
     let groups = [
         (Place::System, "sessions.head_systems"),
@@ -95,11 +120,15 @@ fn build(sessions: &[SessionInfo], projects: &[String], query: &str) -> (Vec<Row
             row_of(s, String::new(), project)
         }));
     }
+    // Ids so far are those of every live row: the project trees, system and outside sessions.
+    if ids.is_empty() && !query.is_empty() {
+        rows.push(text(t("sessions.no_match")));
+    }
     rows.extend([blank(), head(t("sessions.head_journal")), columns("sessions.col_when")]);
     let before = ids.len();
     for s in sessions.iter().filter(|s| s.state == SessionState::Done && found(s)) {
         let project = c(s.project.clone().unwrap_or_default());
-        let cells = vec![c(&s.name), project, c(&s.age), state_cell(s.state)];
+        let cells = vec![c(&s.name), project, c(&s.age), ending_cell(s)];
         rows.push(item(cells).t(&table()));
         ids.push(s.id.clone());
     }
@@ -295,6 +324,34 @@ mod tests {
         assert_eq!(ids, ["center", "line", "system", "outside"]);
     }
 
+    #[test]
+    fn the_journal_says_how_a_session_ended() {
+        let long = "stopped by an unknown reason";
+        let endings = [
+            Some(t("sessions.ended_error")),
+            Some(long.to_owned()),
+            Some(String::new()),
+            None,
+        ];
+        let sessions: Vec<_> = endings
+            .into_iter()
+            .enumerate()
+            .map(|(number, ended)| {
+                let mut finished = session(&number.to_string(), Place::Line, None);
+                finished.state = SessionState::Done;
+                finished.ended = ended;
+                finished
+            })
+            .collect();
+        let (rows, _) = build(&sessions, &[], "");
+        let items = rows.iter().filter(|r| r.kind == Kind::Item);
+        let states: Vec<_> = items.filter_map(|r| r.state().map(|c| c.text.clone())).collect();
+        let done = SessionState::Done.label();
+        let cut = trunc(long, usize::from(table().state));
+        assert_ne!(cut, long);
+        assert_eq!(states, [t("sessions.ended_error"), cut, done.clone(), done]);
+    }
+
     /// The texts of the page: the first cell of every row that has one.
     fn first_cells(app: &App) -> Vec<String> {
         let view = app.win().map(|w| Sessions.view(app, w)).unwrap_or_default();
@@ -319,6 +376,57 @@ mod tests {
     }
 
     #[test]
+    fn nothing_found_is_told_only_for_a_search_without_any_live_row() {
+        let sessions = [
+            session("system", Place::System, None),
+            session("outside", Place::Outside, None),
+        ];
+        let told = |sessions: &[SessionInfo], query: &str| {
+            let (rows, _) = build(sessions, &["alpha".to_owned()], query);
+            let nothing = t("sessions.no_match");
+            rows.iter().any(|r| r.cells.first().is_some_and(|c| c.text == nothing))
+        };
+        assert!(!told(&sessions, "system"));
+        assert!(!told(&sessions, "outside"));
+        assert!(told(&sessions, "absent"));
+        assert!(!told(&sessions, ""));
+        assert!(!told(&[], ""));
+    }
+
+    #[test]
+    fn search_keeps_the_parents_of_a_matching_child() {
+        let sessions = [
+            session("center", Place::Central, None),
+            session("sub", Place::Sub, Some("center")),
+            session("needle", Place::Line, Some("sub")),
+            session("other", Place::Sub, Some("center")),
+        ];
+        let (rows, ids) = build(&sessions, &["alpha".to_owned()], "needle");
+        assert_eq!(ids, ["center", "sub", "needle"]);
+        assert_eq!(
+            lines(&rows)[1..4],
+            ["center | alpha | —", "└─ sub |  | —", "   └─ needle |  | —",]
+        );
+    }
+
+    #[test]
+    fn search_draws_the_branches_of_the_shown_rows() {
+        let sessions = [
+            session("center", Place::Central, None),
+            session("sub", Place::Sub, Some("center")),
+            session("needle-a", Place::Line, Some("sub")),
+            session("hidden", Place::Line, Some("sub")),
+            session("later", Place::Sub, Some("center")),
+        ];
+        let (rows, ids) = build(&sessions, &["alpha".to_owned()], "needle");
+        assert_eq!(ids, ["center", "sub", "needle-a"]);
+        assert_eq!(
+            lines(&rows)[1..4],
+            ["center | alpha | —", "└─ sub |  | —", "   └─ needle-a |  | —",]
+        );
+    }
+
+    #[test]
     fn enter_makes_the_selected_session_the_work_area() {
         let mut app = sample_app();
         app.go(Page::Sessions);
@@ -326,9 +434,10 @@ mod tests {
         typed(&mut app, "warehouse");
         let projects = ["shop-bot".to_owned()];
         let (_, ids) = build(&app.source.sessions(), &projects, "warehouse");
-        press(&mut app, &[KeyCode::Enter, KeyCode::Enter]);
+        // The first row is the parent that the search keeps above the match.
+        press(&mut app, &[KeyCode::Enter, KeyCode::Down, KeyCode::Enter]);
         assert!(app.stack.is_empty());
-        assert_eq!(app.session.as_ref(), ids.first());
+        assert_eq!(app.session.as_ref(), ids.get(1));
         assert_eq!(app.cur_session().map(|s| s.name), Some("Warehouse".to_owned()));
     }
 

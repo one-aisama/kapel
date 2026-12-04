@@ -1,4 +1,4 @@
-//! The narrow code-reading tools of a session over one folder: code map, file skeleton and code window (R-093).
+//! The narrow code-reading tools of a session over one folder: code map, file skeleton, code window and combined search (R-093).
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -14,6 +14,7 @@ const EXTENSIONS: [&str; 12] = [
 ];
 const MAX_BYTES: u64 = 1024 * 1024;
 const MAX_FILES: usize = 5000;
+const MAX_HITS: usize = 50;
 
 /// The code-reading tools over the folder `root`; paths are relative to it.
 pub struct CodeTools {
@@ -43,6 +44,12 @@ impl ToolSet for CodeTools {
                 json!({"path": text, "start": number, "count": number}),
                 &["path", "start", "count"],
             ),
+            spec(
+                "code_search",
+                "Search paths, headers and lines",
+                json!({"query": text}),
+                &["query"],
+            ),
         ]
     }
 
@@ -55,6 +62,15 @@ impl ToolSet for CodeTools {
                 number_of(arguments, "start")?,
                 number_of(arguments, "count")?,
             ),
+            "code_search" => {
+                let query = text_of(arguments, "query")?;
+                self.over_sources(|files| {
+                    let hits = search::search(files, query, MAX_HITS);
+                    hits.iter()
+                        .map(|h| format!("{}:{}: {}\n", h.path, h.line, h.text))
+                        .collect()
+                })
+            }
             _ => Err(format!("unknown tool: {name}")),
         }
     }
@@ -77,11 +93,14 @@ impl CodeTools {
         fs::read_to_string(full).map_err(failed)
     }
 
-    /// The answer made from the source files, with a note when the walk was cut.
+    /// The answer made from the source files, with a note when it is empty or the walk was cut.
     fn over_sources(&self, answer: impl FnOnce(&[SourceFile]) -> String) -> Result<String, String> {
         let mut files = Vec::new();
         let cut = walk(&self.root, "", &mut files).map_err(|e| format!("cannot list the folder: {e}"))?;
         let mut text = answer(&files);
+        if text.is_empty() {
+            text.push_str("(no matches)\n");
+        }
         if cut {
             text.push_str(&format!("(cut: only the first {MAX_FILES} source files were read)\n"));
         }
@@ -89,21 +108,27 @@ impl CodeTools {
     }
 }
 
-/// Adds the source files below `folder`, symlinks left out; true when the cap cut the walk.
+/// Adds the source files below `folder`, symlinks and entries whose type or metadata cannot
+/// be read left out; true when the cap cut the walk.
 fn walk(folder: &Path, prefix: &str, files: &mut Vec<SourceFile>) -> std::io::Result<bool> {
     let mut entries = fs::read_dir(folder)?.collect::<std::io::Result<Vec<_>>>()?;
     entries.sort_by_key(fs::DirEntry::file_name);
     for entry in entries {
         let name = entry.file_name().to_string_lossy().into_owned();
         let path = format!("{prefix}{name}");
-        let kind = entry.file_type()?;
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
         if kind.is_dir() {
             let skipped = name.starts_with('.') || name == "target" || name == "node_modules";
             // An unreadable subfolder is left out, the rest of the walk goes on.
             if !skipped && walk(&entry.path(), &format!("{path}/"), files).unwrap_or(false) {
                 return Ok(true);
             }
-        } else if kind.is_file() && is_source(&entry.path()) && entry.metadata()?.len() <= MAX_BYTES {
+        } else if kind.is_file()
+            && is_source(&entry.path())
+            && entry.metadata().is_ok_and(|data| data.len() <= MAX_BYTES)
+        {
             if files.len() == MAX_FILES {
                 return Ok(true);
             }
@@ -157,22 +182,25 @@ mod tests {
     }
 
     #[test]
-    fn the_three_tools_answer() {
+    fn the_four_tools_answer() {
         let mut set = tools("answer", &[("src/a.rs", "//! Rate limit.\nfn limit() {}\n")]);
         let names: Vec<String> = set.list().into_iter().map(|t| t.name).collect();
-        assert_eq!(names, ["code_map", "file_skeleton", "code_window"]);
+        assert_eq!(names, ["code_map", "file_skeleton", "code_window", "code_search"]);
         let map = set.call("code_map", &json!({"query": "rate"}));
         assert_eq!(map, Ok("| `src/a.rs` | Rate limit. |\n".into()));
         let skeleton = set.call("file_skeleton", &json!({"path": "src/a.rs"}));
         assert_eq!(skeleton, Ok("1: //! Rate limit.\n2: fn limit() {}\n".into()));
         let window = set.call("code_window", &json!({"path": "src/a.rs", "start": 2, "count": 1}));
         assert_eq!(window, Ok("2: fn limit() {}\n".into()));
+        let found = set.call("code_search", &json!({"query": "fn limit"}));
+        assert_eq!(found, Ok("src/a.rs:2: fn limit() {}\n".into()));
     }
 
     #[test]
     fn paths_leaving_the_folder_are_refused() {
         let mut set = tools("refused", &[("a.rs", ""), ("../out.rs", "secret\n")]);
         let outside = set.root.join("../out.rs");
+        #[cfg_attr(not(unix), allow(unused_mut, reason = "only unix adds the symbolic link"))]
         let mut paths = vec!["../out.rs", outside.to_str().unwrap()];
         #[cfg(unix)]
         {
@@ -198,6 +226,29 @@ mod tests {
         fs::write(set.root.join("big.rs"), big).unwrap();
         let map = set.call("code_map", &json!({}));
         assert_eq!(map, Ok("| `e/f.md` | (no header) |\n".into()));
+    }
+
+    #[test]
+    fn a_map_or_search_without_matches_says_so() {
+        let mut set = tools("nothing", &[("a.rs", "//! Rate limit.\n")]);
+        for name in ["code_map", "code_search"] {
+            let answer = set.call(name, &json!({"query": "absent"}));
+            assert_eq!(answer, Ok("(no matches)\n".into()), "{name}");
+        }
+    }
+
+    /// A folder that can be listed but not entered: names and types are read, metadata is not.
+    #[cfg(unix)]
+    #[test]
+    fn entries_with_unreadable_metadata_do_not_end_the_walk() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut set = tools("broken", &[("a.rs", ""), ("b.rs", "")]);
+        let root = set.root.clone();
+        let mode = |bits| fs::set_permissions(&root, fs::Permissions::from_mode(bits));
+        mode(0o600).unwrap();
+        let map = set.call("code_map", &json!({}));
+        mode(0o700).unwrap();
+        assert_eq!(map, Ok("(no matches)\n".into()));
     }
 
     #[test]

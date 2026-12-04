@@ -1,16 +1,18 @@
 //! The creation session of a new project on an ssh device: its folder check and its launch over ssh (R-142, R-005).
 
+use crate::centerlaunch::gifted_launch;
 use crate::claudeargs::claude_flags;
 use crate::host::{Launching, Tag};
 use crate::pagescreation::{CreationParts, center_start};
 use crate::pagessshfolders;
-use crate::remotelaunch::{launcher_text, linux_launch, windows_launch};
+use crate::remotelaunch::{linux_launch, login_launcher_text, windows_launch};
 use kapel_core::pages::Refusal;
 use kapel_device::{Os, SshDevice, SshRunError, run};
 use kapel_journal::Recorded;
 use kapel_link::NewProject;
 use kapel_project::folders::FolderError;
-use kapel_sessions::center_rules;
+use kapel_sessions::{Notes, author_rules};
+use serde_json::json;
 use std::time::Duration;
 
 /// How long the folder check on a windows device may take.
@@ -59,12 +61,22 @@ pub fn creation_launching_ssh(
         pagessshfolders::list(device, &new.folder)?;
     }
     let started = center_start(parts, events, new).map_err(Refusal::Refused)?;
-    let launch = started.launch(os, center_rules());
-    let launch = launch.map_err(|e| Refusal::Refused(e.to_string()))?;
+    // A windows launcher cannot quote the JSON of the gift, so a session there starts without it.
+    let (launch, notes) = if os == Os::Windows {
+        let launch = started.launch(os, author_rules());
+        let notes = Notes::default();
+        let reason = "the cmd launcher of Windows takes no quoted JSON";
+        let data = json!({ "session": started.record.number, "reason": reason });
+        notes.add("session_gift_skipped", data);
+        (launch.map_err(|e| Refusal::Refused(e.to_string()))?, notes)
+    } else {
+        gifted_launch(&started, events, os, author_rules(), String::new(), None).map_err(Refusal::Refused)?
+    };
     let record = started.record;
     let flags = claude_flags(&record, launch.args);
+    let login = parts.host.connection_dir(record.connection.as_deref());
     let (program, args) = if os == Os::Windows {
-        let text = launcher_text(&new.folder, "claude", &flags).map_err(Refusal::Refused)?;
+        let text = login_launcher_text(&new.folder, "claude", &flags, login).map_err(Refusal::Refused)?;
         let path = format!("{}/{}.cmd", device.root, record.number);
         windows_launch(&device.target, &path, &text).map_err(|why| {
             // Only the refusal of the path is passed on: a failed upload quotes what ssh printed.
@@ -75,7 +87,7 @@ pub fn creation_launching_ssh(
             })
         })?
     } else {
-        linux_launch(&device.target, &new.folder, &parts.claude, &flags)
+        linux_launch(&device.target, &new.folder, &parts.claude, &flags, login)
     };
     Ok(Launching {
         tag: Tag {
@@ -88,6 +100,7 @@ pub fn creation_launching_ssh(
         rule: launch.rule,
         prompt: started.prompt,
         pin: parts.pin.clone(),
+        notes,
     })
 }
 
@@ -98,13 +111,14 @@ mod tests {
     use crate::pageslive::HostLive;
     use crate::serve::tests::sample;
     use crate::wire_register::register_event;
+    use kapel_claude::Incoming;
+    use kapel_claude::session::Answer;
     use kapel_core::core::Core;
     use kapel_device::parse_ssh_devices;
     use kapel_journal::Who;
     use kapel_pages::live::Live;
     use kapel_project::card::ProjectKind;
     use kapel_sessions::Effort;
-    use serde_json::json;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
@@ -154,7 +168,13 @@ exec sh -c "$last"
             extra_devices: Vec::new(),
             system: "web".into(),
         };
-        let build = |new: &NewProject, os| creation_launching_ssh(&parts, core.events_after(0), new, &device, os);
+        // The root of a device tells its folder list which system it is.
+        let mut linux = device.clone();
+        linux.root = "/kapel".into();
+        let build = |new: &NewProject, os| {
+            let device = if os == Os::Windows { &device } else { &linux };
+            creation_launching_ssh(&parts, core.events_after(0), new, device, os)
+        };
         let missing = NewProject {
             folder: dir.0.join("none").to_string_lossy().into_owned(),
             ..new.clone()
@@ -175,15 +195,41 @@ exec sh -c "$last"
                 "{error:?}"
             );
         }
-        let launching = build(&new, Os::Linux).map_err(|why| format!("{why:?}"))?;
+        // Both branches allow a write inside the project folder only, and no Bash.
+        let guarded = |launching: &mut Launching, inside: &str| {
+            for (tool, input, allowed) in [
+                ("Write", json!({ "file_path": inside }), true),
+                ("Write", json!({ "file_path": "/elsewhere/a.md" }), false),
+                ("Bash", json!({ "command": "ls" }), false),
+            ] {
+                let answer = (launching.rule)(&Incoming::CanUseTool {
+                    request_id: "q".into(),
+                    tool_name: tool.into(),
+                    input,
+                });
+                assert_eq!(matches!(answer, Some(Answer::Allow)), allowed, "{tool}: {answer:?}");
+                assert_eq!(matches!(answer, Some(Answer::Deny(_))), !allowed, "{tool}: {answer:?}");
+            }
+        };
+        let mut launching = build(&new, Os::Linux).map_err(|why| format!("{why:?}"))?;
         assert_eq!(launching.program, ssh.to_string_lossy());
         let command = launching.args.last().ok_or("no command")?;
         assert!(command.contains(&new.folder), "{command}");
+        assert!(launching.notes.take().is_empty());
+        guarded(&mut launching, &format!("{}/a.md", new.folder));
         std::fs::remove_file(dir.0.join("ssh.commands"))?;
-        let launching = build(&on_windows(r"C:\it's here"), Os::Windows).map_err(|why| format!("{why:?}"))?;
+        let mut launching = build(&on_windows(r"C:\it's here"), Os::Windows).map_err(|why| format!("{why:?}"))?;
         let name = format!("{}.cmd", launching.tag.record.number);
         let run = format!("\"C:\\kapel\\{name}\"");
         assert_eq!(launching.args.last(), Some(&run));
+        let notes = launching.notes.take();
+        let [note] = notes.as_slice() else {
+            return Err(format!("{} notes", notes.len()).into());
+        };
+        assert_eq!(note.kind, "session_gift_skipped");
+        assert_eq!(note.data["session"], launching.tag.record.number.as_str());
+        assert!(note.data["reason"].is_string());
+        guarded(&mut launching, r"C:\it's here\a.md");
         let commands = std::fs::read_to_string(dir.0.join("ssh.commands"))?;
         let commands: Vec<&str> = commands.lines().collect();
         assert_eq!(commands.len(), 2, "{commands:?}");

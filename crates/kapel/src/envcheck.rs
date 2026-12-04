@@ -18,7 +18,7 @@ fn file(units: &Path) -> PathBuf {
     units.join(".environment.json")
 }
 
-/// The package of a project: its `env_version` and one check element per general code rule.
+/// The package of a project: its `env_version` and one rule element per general code rule.
 pub(crate) fn package(project: &LocalProject) -> Result<Package, String> {
     let version = project
         .env_version
@@ -28,7 +28,7 @@ pub(crate) fn package(project: &LocalProject) -> Result<Package, String> {
     let elements = rules
         .rules()
         .iter()
-        .map(|r| create_element(&r.id, ElementKind::Check, Topic::Other, Some(Class::Quality), &r.text))
+        .map(|r| create_element(&r.id, ElementKind::Rule, Topic::Other, Some(Class::Quality), &r.text))
         .collect::<Result<_, _>>()
         .map_err(|e| format!("environment element: {e:?}"))?;
     Ok(Package {
@@ -161,6 +161,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| unreachable!("{e}"));
         dir
+    }
+
+    #[test]
+    fn every_element_of_the_installed_package_is_a_rule() {
+        let units = dir("rules");
+        assert_eq!(ensure(&units, &project(2)), Ok(Gate::Allowed));
+        let package = installed(&units).ok().flatten().unwrap_or_else(|| unreachable!());
+        assert!(!package.elements.is_empty());
+        assert!(package.elements.iter().all(|e| e.kind == ElementKind::Rule));
     }
 
     #[test]

@@ -3,16 +3,24 @@
 use crate::base::draft_in;
 use crate::buildloop::Signal;
 use crate::centeranswer::{ANSWER_FORMAT, Decision, parse_decision};
-use crate::centerapply::{ApplyError, apply_rework, give_up};
+use crate::centerapply::{ApplyError, apply_answer, apply_rework, give_up, record_decision};
 use crate::centerask::apply_ask;
-use crate::centercase::Case;
+use crate::centercase::{Case, CaseKind};
+use crate::centercompose::apply_compose;
 use crate::centercutapply::apply_cut;
-use crate::centergap::{record_gaps, split_gaps};
+use crate::centergap::{record_gaps, split_lines};
 use crate::centerwithdraw::apply_center_withdraw;
+use crate::duplicate::{DuplicateError, mark};
+use crate::fixplan::with_fixes;
+use crate::itemoutcome::{self, ItemOutcomeError, OutcomeAsk};
+use crate::research::record_asked;
 use crate::scripting::after_decision;
+use crate::status::record_move_in;
+use crate::waveend;
 use kapel_core::core::Core;
-use kapel_model::Role;
-use kapel_plan::PlanFile;
+use kapel_journal::{Recorded, State};
+use kapel_model::{Role, UnitStatus};
+use kapel_plan::{ItemOutcome, MoveProof, PlanFile};
 use serde_json::json;
 
 /// What the caller does after the center's answer.
@@ -51,14 +59,62 @@ pub fn handle_answer(
         return gave_up(core, &format!("the center's turn failed: {text}"));
     }
     let none = |applied: Result<(), ApplyError>| applied.map(|()| Vec::new());
-    // The gaps of a well-formed answer are kept even when the rules then refuse its decision.
-    let applied = split_gaps(text)
-        .and_then(|(gaps, rest)| Ok((gaps, parse_decision(rest)?)))
+    // The gaps and researches of a well-formed answer are kept even when the rules then refuse its decision.
+    let applied = split_lines(text)
+        .and_then(|(gaps, asked, end, rest)| Ok((gaps, asked, end, parse_decision(rest)?)))
         .map_err(ApplyError::Refused)
-        .and_then(|(gaps, decision)| record_gaps(core, project, session, &gaps).map(|()| decision))
+        .and_then(|(gaps, asked, end, decision)| {
+            record_gaps(core, project, session, &gaps)?;
+            record_asked(core, project, session, plan, &asked)?;
+            if let Some(reason) = end {
+                waveend::ask(core, project, session, &reason)?;
+            }
+            Ok(decision)
+        })
         .and_then(|decision| match decision {
-            Decision::Rework { note } => apply_rework(core, project, session, case, &note),
-            Decision::Withdraw { reason } => none(apply_center_withdraw(core, project, session, plan, case, &reason)),
+            Decision::Answer { text } if case.kind == CaseKind::NoRule => {
+                none(apply_proposal(core, project, session, case, &text))
+            }
+            _ if case.kind == CaseKind::NoRule => {
+                let reason = "a no_rule case accepts only answer";
+                Err(ApplyError::Refused(reason.to_string()))
+            }
+            Decision::Rework { .. }
+            | Decision::Cut { .. }
+            | Decision::Withdraw { .. }
+            | Decision::Duplicate { .. }
+            | Decision::Compose { .. }
+                if case.kind == CaseKind::Question =>
+            {
+                let reason = "a question case accepts only answer or ask";
+                Err(ApplyError::Refused(reason.to_string()))
+            }
+            Decision::Answer { .. } if case.kind != CaseKind::Question => {
+                let reason = "only a question case accepts answer";
+                Err(ApplyError::Refused(reason.to_string()))
+            }
+            Decision::Rework { .. } | Decision::Cut { .. } | Decision::Withdraw { .. } | Decision::Duplicate { .. }
+                if case.kind == CaseKind::Uncomposed =>
+            {
+                let reason = "an uncomposed case accepts only compose or ask";
+                Err(ApplyError::Refused(reason.to_string()))
+            }
+            Decision::Compose { units } => none(apply_compose(core, project, session, plan, case, &units)),
+            Decision::Rework { note } => {
+                let outcome = (ItemOutcome::Continue, note.as_str());
+                with_outcome(core, project, session, plan, case, outcome, |core| {
+                    apply_rework(core, project, session, case, &note)
+                })
+            }
+            Decision::Withdraw { reason } => {
+                let outcome = (ItemOutcome::Withdraw, reason.as_str());
+                with_outcome(core, project, session, plan, case, outcome, |core| {
+                    none(apply_center_withdraw(core, project, session, plan, case, &reason))
+                })
+            }
+            Decision::Duplicate { of, reason } => {
+                none(apply_duplicate(core, project, session, plan, case, &of, &reason))
+            }
             Decision::Ask {
                 question,
                 options,
@@ -77,7 +133,13 @@ pub fn handle_answer(
                 about,
                 change,
             )),
-            Decision::Cut { reason, parts } => none(apply_cut(core, project, session, plan, case, &reason, &parts)),
+            Decision::Cut { reason, parts } => {
+                let outcome = (ItemOutcome::CutFiner, reason.as_str());
+                with_outcome(core, project, session, plan, case, outcome, |core| {
+                    none(apply_cut(core, project, session, plan, case, &reason, &parts))
+                })
+            }
+            Decision::Answer { text } => none(apply_answer(core, project, session, case, &text)),
         });
     match applied {
         Ok(signals) => {
@@ -109,14 +171,112 @@ pub fn handle_answer(
     }
 }
 
+/// Applies a decision and records the outcome of the item of the case's unit, in one batch (R-043, R-044).
+/// A withdraw is an outcome of the item only when it leaves no other unit of the item undropped.
+fn with_outcome(
+    core: &mut Core,
+    project: &str,
+    session: &str,
+    plan: &PlanFile,
+    case: &Case,
+    (outcome, reason): (ItemOutcome, &str),
+    apply: impl FnOnce(&mut Core) -> Result<Vec<Signal>, ApplyError>,
+) -> Result<Vec<Signal>, ApplyError> {
+    let unit = case.unit.as_str();
+    // Read before the decision, because a cut takes its unit out of the view.
+    let before = with_fixes(plan, core.events_after(0), project);
+    let item = before.units.iter().find(|u| u.id == unit).map(|u| u.item.as_str());
+    core.batch(|core| {
+        let signals = apply(core)?;
+        let view = with_fixes(plan, core.events_after(0), project);
+        let Some(item) = item.filter(|item| view.items.iter().any(|i| i.id == *item)) else {
+            return Ok(signals);
+        };
+        let state = State::from_events(core.events_after(0));
+        let open = |id: &str| state.status_in(project, id) != Some(UnitStatus::Dropped);
+        let mut others = view.units.iter().filter(|u| u.item == item && u.id != unit);
+        if outcome == ItemOutcome::Withdraw && others.any(|u| open(&u.id)) {
+            return Ok(signals);
+        }
+        let ask = OutcomeAsk {
+            item,
+            outcome,
+            reason,
+            new_title: None,
+        };
+        let recorded = itemoutcome::record(core, project, &view, &ask, Role::Center, session);
+        recorded.map_err(|e| match e {
+            ItemOutcomeError::Core(e) => ApplyError::from(e),
+            refusal => ApplyError::Refused(format!("the item outcome is refused: {refusal:?}")),
+        })?;
+        Ok(signals)
+    })
+}
+
+/// Records the rule the center proposes for the tool of a no-rule case, with the decision (R-006).
+fn apply_proposal(
+    core: &mut Core,
+    project: &str,
+    session: &str,
+    case: &Case,
+    proposal: &str,
+) -> Result<(), ApplyError> {
+    core.batch(|core| {
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        let asked = events.find(|e| e.seq == case.seq);
+        let tool = asked.and_then(|e| e.data.as_ref()?.get("tool")).cloned();
+        let data = json!({"tool": tool, "proposal": proposal});
+        let mut event = draft_in(project, "rule_proposed", Role::Program, Some(&case.unit), data);
+        event.cause = Some(case.seq);
+        core.record(event)?;
+        record_decision(core, project, session, case, json!({"outcome": "answer"}))
+    })
+}
+
+/// Marks the item of the case's unit as a duplicate of `of` and drops the unit, in one batch (R-032).
+fn apply_duplicate(
+    core: &mut Core,
+    project: &str,
+    session: &str,
+    plan: &PlanFile,
+    case: &Case,
+    of: &str,
+    reason: &str,
+) -> Result<(), ApplyError> {
+    let unit = case.unit.as_str();
+    let Some(planned) = plan.units.iter().find(|u| u.id == unit) else {
+        return Err(ApplyError::Refused(format!("unit {unit} is not in the plan")));
+    };
+    core.batch(|core| {
+        let data = json!({"outcome": "duplicate", "of": of, "reason": reason});
+        // Before the move, so a stuck unit still gets its analysis.
+        record_decision(core, project, session, case, data)?;
+        let marked = mark(core, project, plan, &planned.item, of, Role::Center, reason);
+        marked.map_err(|e| match e {
+            DuplicateError::Core(e) => ApplyError::from(e),
+            refusal => ApplyError::Refused(format!("the duplicate mark is refused: {refusal:?}")),
+        })?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        let moved = record_move_in(core, project, unit, UnitStatus::Dropped, Role::Center, &proof);
+        moved.map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::centercase::{CaseKind, open_cases};
-    use crate::status::record_move_in;
+    use crate::centerapply::NO_ANSWER;
+    use crate::centercase::open_cases;
+    use crate::research::pending;
     use crate::testdir::TestDir;
-    use kapel_model::UnitStatus::{self, InList, Running, Stuck};
-    use kapel_plan::{MoveProof, parse_plan};
+    use crate::wave::record_wave;
+    use kapel_journal::State;
+    use kapel_model::UnitStatus::{Dropped, InList, Running, Stuck};
+    use kapel_plan::{WaveEvent, WaveEventKind, parse_plan};
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -152,6 +312,37 @@ mod tests {
     }
 
     #[test]
+    fn a_rework_and_the_withdraw_of_the_last_unit_record_the_item_outcome() -> R {
+        let items = "item=[{id='P',title='t',wave=1}]";
+        let second = "[[unit]]\nid='U-2'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n";
+        let rework = "DECISION: rework\n{\"note\": \"why\"}";
+        let withdraw = "DECISION: withdraw\n{\"reason\": \"why\"}";
+        let runs = [
+            ("continue", rework, "", Some("continue")),
+            ("last", withdraw, "", Some("withdraw")),
+            ("one-of-two", withdraw, second, None),
+        ];
+        for (name, text, more, want) in runs {
+            let (_dir, mut core, _, case) = stuck(name, &[InList, Running, Stuck])?;
+            let plan = parse_plan(&format!("{items}\n{PLAN}{more}")).map_err(|e| format!("{e:?}"))?;
+            let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, text);
+            assert!(matches!(got, Reply::Done(_)), "{name}: {got:?}");
+            let events = core.events_after(0).iter().map(|r| r.event());
+            let found: Vec<_> = events.filter(|e| e.kind == "item_outcome").collect();
+            let outcomes: Vec<_> = found.iter().filter_map(|e| e.data.as_ref()).collect();
+            let record = |outcome| {
+                json!({"item": "P", "wave": 1, "outcome": outcome, "reason": "why",
+                "title": null, "old_title": "t"})
+            };
+            let want: Vec<_> = want.map(record).into_iter().collect();
+            assert_eq!(outcomes, want.iter().collect::<Vec<_>>(), "{name}");
+            let who = |e: &&kapel_journal::Event| (e.who.role, e.who.session.as_deref() == Some("s-1"));
+            assert!(found.iter().all(|e| who(e) == (Role::Center, true)), "{name}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn an_unreadable_answer_gives_retry_once_and_then_gives_up() -> R {
         let (_dir, mut core, plan, case) = stuck("unreadable", &[InList, Running, Stuck])?;
         let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, "hm");
@@ -174,6 +365,147 @@ mod tests {
         assert!(matches!(got, Reply::Done(_)));
         let mut events = core.events_after(0).iter();
         assert!(events.any(|r| r.event().kind == "plan_item_added"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_research_line_is_recorded_and_an_unknown_reliance_refuses_the_answer() -> R {
+        let (_dir, mut core, plan, case) = stuck("research", &[InList, Running])?;
+        let text = "RESEARCH: {\"question\":\"q\",\"relies_on\":\"P-9\"}\nDECISION: rework\n{\"note\": \"again\"}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, text);
+        assert!(matches!(&got, Reply::Retry(m) if m.contains("P-9")));
+        assert_eq!(pending(core.events_after(0), "web"), []);
+        let text = text.replace("P-9", "R-016");
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, &text);
+        assert!(matches!(got, Reply::Done(_)));
+        assert_eq!(pending(core.events_after(0), "web").len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn an_end_wave_line_asks_to_end_the_started_wave_and_without_one_refuses_the_answer() -> R {
+        let (_dir, mut core, plan, case) = stuck("endwave", &[InList, Running])?;
+        let text = "END_WAVE: {\"reason\":\"enough\"}\nDECISION: rework\n{\"note\": \"again\"}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, text);
+        assert!(matches!(&got, Reply::Retry(m) if m.contains("no started wave")));
+        let started = WaveEvent {
+            kind: WaveEventKind::Started,
+            wave: 3,
+        };
+        record_wave(&mut core, "web", started, &[])?;
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, text);
+        assert_eq!(got, Reply::Done(vec![Signal::Rework { unit: "U-1".into() }]));
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        let asked = events.find(|e| e.kind == "wave_end_asked").ok_or("not asked")?;
+        assert_eq!(asked.data, Some(json!({"wave": 3, "reason": "enough"})));
+        Ok(())
+    }
+
+    #[test]
+    fn a_duplicate_is_applied_and_an_unknown_item_records_nothing() -> R {
+        let (_dir, mut core, _, case) = stuck("duplicate", &[InList, Running, Stuck])?;
+        let items = "item=[{id='P',title='t',wave=1},{id='P-2',title='kept',wave=1}]";
+        let plan = parse_plan(&format!("{items}\n{PLAN}")).map_err(|e| format!("{e:?}"))?;
+        let before = core.events_after(0).len();
+        let refused = apply_duplicate(&mut core, "web", "s-1", &plan, &case, "P-9", "same");
+        assert!(matches!(refused, Err(ApplyError::Refused(r)) if r.contains("P-9")));
+        assert_eq!(core.events_after(0).len(), before);
+        let text = "DECISION: duplicate\n{\"of\":\"P-2\",\"reason\":\"same\"}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, text);
+        assert_eq!(got, Reply::Done(Vec::new()));
+        let events = core.events_after(0);
+        let new: Vec<_> = events.iter().skip(before).map(|r| r.event()).collect();
+        let decision = json!({"outcome": "duplicate", "of": "P-2", "reason": "same", "case": "stuck"});
+        assert_eq!(new[0].data, Some(decision));
+        let mark = json!({"item": "P", "of": "P-2", "reason": "same"});
+        assert!(
+            new.iter()
+                .any(|e| e.kind == "plan_item_duplicate" && e.data.as_ref() == Some(&mark))
+        );
+        assert_eq!(State::from_events(events).status_in("web", "U-1"), Some(Dropped));
+        Ok(())
+    }
+
+    #[test]
+    fn an_uncomposed_case_refuses_a_rework_and_takes_a_compose() -> R {
+        let (_dir, mut core, _, mut case) = stuck("uncomposed", &[])?;
+        let plan = parse_plan("wave=1\nitem=[{id='P',title='t',wave=1}]\n").map_err(|e| format!("{e:?}"))?;
+        case.unit = "P".into();
+        case.kind = CaseKind::Uncomposed;
+        let text = "DECISION: rework\n{\"note\": \"again\"}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, text);
+        assert!(matches!(&got, Reply::Retry(m) if m.contains("only compose or ask")));
+        let text = r#"DECISION: compose
+{"units":[{"title":"t","what":"w","files":["a.rs"],"size":1,"check":"c"}]}"#;
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, text);
+        assert_eq!(got, Reply::Done(Vec::new()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_question_case_takes_an_answer_and_no_other_case_does() -> R {
+        let (_dir, mut core, plan, mut case) = stuck("question", &[InList, Running])?;
+        let data = json!({"session": "7", "questions": []});
+        let asked = draft_in("web", "executor_question", Role::Executor, Some("U-1"), data);
+        case.seq = core.record(asked)?.event().seq;
+        let answer = "DECISION: answer\n{\"text\": \"yes\"}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, answer);
+        assert!(matches!(&got, Reply::Retry(m) if m.contains("only a question case")));
+        case.kind = CaseKind::Question;
+        let rework = "DECISION: rework\n{\"note\": \"again\"}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, rework);
+        assert!(matches!(&got, Reply::Retry(m) if m.contains("only answer or ask")));
+        let before = core.events_after(0).len();
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, answer);
+        assert_eq!(got, Reply::Done(Vec::new()));
+        let new: Vec<_> = core.events_after(0).iter().skip(before).map(|r| r.event()).collect();
+        let [answered, decision, ..] = new.as_slice() else {
+            return Err("two events expected".into());
+        };
+        assert_eq!(answered.kind, "executor_question_answered");
+        assert_eq!(
+            (answered.who.role, answered.unit.as_deref()),
+            (Role::Program, Some("U-1"))
+        );
+        assert_eq!(answered.data, Some(json!({"session": "7", "answer": "yes"})));
+        assert_eq!(
+            (decision.kind.as_str(), decision.cause),
+            ("center_decision", Some(case.seq))
+        );
+        assert_eq!(decision.data, Some(json!({"outcome": "answer", "case": "question"})));
+        let before = core.events_after(0).len();
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, true, "boom");
+        assert_eq!(got, Reply::GaveUp);
+        let mut new = core.events_after(0).iter().skip(before).map(|r| r.event());
+        let want = json!({"session": "7", "answer": NO_ANSWER});
+        assert!(new.any(|e| e.kind == "executor_question_answered" && e.data.as_ref() == Some(&want)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_no_rule_case_takes_only_an_answer_and_records_the_proposal() -> R {
+        let (_dir, mut core, plan, _) = stuck("norule", &[InList, Running])?;
+        let data = json!({"tool": "WebFetch"});
+        core.record(draft_in("web", "permission_no_rule", Role::Executor, Some("U-1"), data))?;
+        let case = open_cases(core.events_after(0), "web", &plan).pop().ok_or("no case")?;
+        assert_eq!(case.kind, CaseKind::NoRule);
+        let ask = "DECISION: ask\n{\"question\": \"q\", \"options\": [\"a\", \"b\"], \"recommended\": 0}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, ask);
+        assert!(matches!(&got, Reply::Retry(m) if m.contains("a no_rule case accepts only answer")));
+        let answer = "DECISION: answer\n{\"text\": \"deny: not needed\"}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, answer);
+        assert_eq!(got, Reply::Done(Vec::new()));
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        let proposed = events.find(|e| e.kind == "rule_proposed").ok_or("no proposal")?;
+        assert_eq!(
+            (proposed.who.role, proposed.unit.as_deref()),
+            (Role::Program, Some("U-1"))
+        );
+        assert_eq!(
+            proposed.data,
+            Some(json!({"tool": "WebFetch", "proposal": "deny: not needed"}))
+        );
+        assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
         Ok(())
     }
 
