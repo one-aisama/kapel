@@ -1,8 +1,10 @@
-//! The end of a view retelling turn of the center: record it, ask once more or give up (R-046, R-014).
+//! A view retelling call of the center: start it, record its end, ask once more or give up (R-046, R-014).
 
+use crate::centerlaunch::{CenterParts, launch_session};
 use kapel_core::core::Core;
 use kapel_core::failures::core_started;
 use kapel_journal::{Event, Recorded};
+use kapel_sessions::SessionRecord;
 use kapel_wire::viewchange::{ViewRequest, pending, record_retelling};
 use serde::Deserialize;
 use serde_json::json;
@@ -38,6 +40,23 @@ pub fn oldest(events: &[Recorded], project: &str) -> Option<ViewRequest> {
         all.any(|e| e.kind == GAVE_UP && e.project == project && e.data.as_ref().is_some_and(|d| d["id"] == id))
     };
     pending(events, project).into_iter().find(|r| !gave_up(&r.id))
+}
+
+/// Starts the center session `number` that retells the pending view `request` on `connection`, in its own folder.
+pub fn launch(
+    parts: &CenterParts,
+    events: &[Recorded],
+    number: String,
+    request: &ViewRequest,
+    connection: Option<String>,
+) -> Result<SessionRecord, String> {
+    let prompt = format!(
+        "The owner of project {} changed a view. Retell the new view and name the requirements it changes.\n\n\
+         The new view, in the owner's words:\n{}\n\nThe requirements document of the project:\n{}\n\n{FORMAT}",
+        parts.project.name, request.text, parts.requirements
+    );
+    let name = number.clone();
+    launch_session(parts, events, number, &name, &request.id, prompt, connection)
 }
 
 /// Takes the end of a turn of `call`: the message that asks once more, or none when the call is over.
@@ -81,6 +100,8 @@ mod tests {
     use super::*;
     use crate::testdir::TestDir;
     use kapel_wire::viewchange::record_request;
+    #[cfg(unix)]
+    use std::time::{Duration, Instant};
 
     #[test]
     fn a_good_answer_is_recorded_and_a_twice_bad_one_is_given_up() -> Result<(), Box<dyn std::error::Error>> {
@@ -102,6 +123,53 @@ mod tests {
             assert_eq!(events.iter().filter(|e| e.event().kind == outcome).count(), 1);
             assert_eq!(oldest(events, "demo"), None);
         }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_view_center_starts_in_its_own_folder_with_the_view_and_the_requirements()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-viewdesk", "launch")?;
+        let claude = dir.join("claude");
+        // A child writes the script: no handle of this process can keep it busy when it is run.
+        let write = r#"printf '#!/bin/sh\ncat >> "$0.in"\n' > "$1" && chmod +x "$1""#;
+        let mut sh = std::process::Command::new("sh");
+        assert!(sh.args(["-c", write, "sh"]).arg(&claude).status()?.success());
+        let project = "name='demo'\nplan='p'\nrequirements='r'\nmain_branch='main'\nunits_folder='units'\n\
+            required_systems=['linux']\nenv_version='3'\nroles.executor={model='a',effort='low'}\n\
+            roles.reviewer={model='b',effort='low'}\n";
+        let parts = CenterParts {
+            repo: dir.join("repo"),
+            units: dir.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?,
+            requirements: "R-046 the list is sorted".into(),
+            claude: claude.to_string_lossy().into_owned(),
+            host: std::sync::Arc::new(crate::host::Host::new()?),
+            pin: None,
+        };
+        let request = ViewRequest {
+            id: "view-1".into(),
+            text: "sort it by date".into(),
+        };
+        let record = launch(&parts, &[], "center-view".into(), &request, Some("a".into()))?;
+        assert_eq!(
+            (record.number.as_str(), record.connection.as_deref()),
+            ("center-view", Some("a"))
+        );
+        assert_eq!(
+            std::path::Path::new(&record.folder),
+            dir.join("units").join("center-view")
+        );
+        let wanted = [request.text.as_str(), parts.requirements.as_str(), "DECISION: view"];
+        let seen = || std::fs::read_to_string(dir.join("claude.in")).unwrap_or_default();
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while !wanted.iter().all(|part| seen().contains(part)) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(wanted.iter().all(|part| seen().contains(part)), "{}", seen());
+        parts.host.close(&record.number);
         Ok(())
     }
 }
