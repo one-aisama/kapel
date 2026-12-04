@@ -35,7 +35,9 @@ use kapel_journal::Who;
 use kapel_model::Role;
 use kapel_pages::backend::Backend;
 use kapel_pages::live::NoLive;
-use kapel_project::card::ProjectKind;
+use kapel_project::card::{ProjectKind, Registration};
+use kapel_project::registry::registry;
+use kapel_project::steplog::progress;
 use kapel_wire::envlife::record_first_connections;
 use kapel_wire::giveout::GiveOutInputs;
 use kapel_wire::planjournal::record_plan_file;
@@ -50,6 +52,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const LIST: &str = "required_systems";
 
 /// What the driver of one project folder is made from.
+#[derive(Clone)]
 pub struct ServeOptions {
     pub project: PathBuf,
     /// The text of the local machine config.
@@ -306,6 +309,20 @@ pub fn build_with(
     probed: Option<String>,
     remote: Option<RemoteRepo>,
 ) -> Result<Driver, String> {
+    build_hosted(core, options, probed, remote, None)
+}
+
+/// [`build_with`]; with the `host` of a driver that has recovered, the new one runs on it and recovers nothing.
+/// A local driver of a new project whose template has a next step reads the project anew after the last (R-109).
+fn build_hosted(
+    core: &mut Core,
+    options: ServeOptions,
+    probed: Option<String>,
+    remote: Option<RemoteRepo>,
+    host: Option<Arc<Host>>,
+) -> Result<Driver, String> {
+    let again = remote.is_none().then(|| (options.clone(), probed.clone()));
+    let reloaded = host.is_some();
     let ServeOptions {
         project,
         config_text,
@@ -349,7 +366,10 @@ pub fn build_with(
     record_first_connections(core).map_err(named("the record of the first connected environments"))?;
     let next = kapel_sessions::Registry::from_events(core.events_after(0)).next_number();
     let next = next.parse::<u64>().map_err(named("the next session number"))?;
-    let host = Arc::new(Host::new()?.with_connection_dirs(connection_dirs(&config_text)?));
+    let host = match host {
+        Some(host) => host,
+        None => Arc::new(Host::new()?.with_connection_dirs(connection_dirs(&config_text)?)),
+    };
     let known_requirements = known_requirements(&requirements);
     let stop = settings.get("usage_stop_percent").unwrap_or(99);
     let desk_parts = CenterParts {
@@ -420,6 +440,9 @@ pub fn build_with(
         assumed,
     });
     feed = feed.with_rules(known).with_center(desk);
+    if reloaded {
+        feed = feed.without_recovery();
+    }
     if let Some(keeper) = keeper {
         feed = feed.with_steps(keeper);
     }
@@ -433,6 +456,7 @@ pub fn build_with(
     let places = Places { remote, fleet };
     let (executor, feed, placer) = wire(harness, feed, places, (name.clone(), plan.clone(), rules));
     let stops = feed.stops();
+    let building = awaits_template(core, &name);
     let mut driver = Driver::new(plan, name, inputs, settings, Vec::new(), executor, Box::new(feed)).with_host(host);
     if let Some(placer) = placer {
         driver = driver.with_placer(placer);
@@ -442,7 +466,18 @@ pub fn build_with(
     if let Some(check) = env_check {
         driver = driver.with_env_check("local", check);
     }
+    if let Some((options, probed)) = again.filter(|_| building) {
+        driver =
+            driver.with_reload(move |core, host| build_hosted(core, options.clone(), probed.clone(), None, Some(host)));
+    }
     Ok(driver.with_ssh_devices(ssh_devices))
+}
+
+/// Whether the project is a new one whose template still has a step to pass.
+fn awaits_template(core: &Core, name: &str) -> bool {
+    let events = core.events_after(0);
+    let new = |reg: &Registration| reg.card.name == name && reg.card.kind == ProjectKind::New;
+    registry(events).iter().any(new) && progress(name, events).next().is_some()
 }
 
 /// The files of the project folder; without its plan file the plan is rebuilt from the journal (R-031),
@@ -793,6 +828,40 @@ cat > /dev/null
         }
         let next = kapel_project::steplog::progress("demo", core.events_after(0)).next();
         assert_eq!(next, Some(Step::Principles), "{:#?}", core.events_after(0));
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_project_is_read_anew_after_its_last_step_and_its_unit_is_given_out() -> Outcome {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-serve-reload-{}", std::process::id())));
+        let repo = dir.0.join("repo");
+        std::fs::create_dir_all(&repo)?;
+        crate::seedfolder::seed(&repo, "demo")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let who: Who = serde_json::from_value(serde_json::json!({"role": "program"}))?;
+        let made = register_event(core.events_after(0), "demo", ProjectKind::New, who.clone())?;
+        core.record(made.ok_or("already registered")?.1)?;
+        let options = ServeOptions {
+            project: repo.clone(),
+            config_text: "usage_assumed_percent = 10".into(),
+            claude: "false".into(),
+        };
+        let mut driver = build_driver(&mut core, options)?;
+        driver.turn(&mut core);
+        // A session recorded after the restart recovery is alive: the new feed must not drop it.
+        let record = crate::sessiontask::tests::launching("sh")?.tag.record;
+        core.record(kapel_sessions::created_event(&record, "demo").into_event(0))?;
+        std::fs::write(repo.join("plan/plan.toml"), PLAN)?;
+        std::fs::write(repo.join("docs/requirements.md"), "### R-001 One\n")?;
+        let commit = [&crate::seedfolder::AS_KAPEL[..], &["commit", "-q", "-a", "-m", "plan"]].concat();
+        crate::remoteclone::core_git(&repo, &commit)?;
+        for step in Step::all() {
+            core.record(kapel_project::steplog::step_event("demo", step, who.clone()))?;
+        }
+        let turns = format!("{:?}", [driver.turn(&mut core), driver.turn(&mut core)]);
+        assert!(turns.contains(r#"Started { unit: "U-1""#), "{turns}");
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        assert!(!events.any(|e| e.kind == "session_dropped" && e.who.session.as_deref() == Some("7")));
         Ok(())
     }
 

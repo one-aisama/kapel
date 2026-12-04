@@ -21,6 +21,7 @@ use kapel_metrics::settings::Settings;
 use kapel_model::UnitStatus;
 use kapel_plan::{PlanFile, UsageDecision, UsageReading};
 use kapel_project::archiveeffects::gives_out;
+use kapel_project::steplog::progress;
 use kapel_wire::buildloop::{LoopError, Signal, StepOutcome, step};
 use kapel_wire::giveout::GiveOutInputs;
 use kapel_wire::inbox::{record_item, record_withdrawal, waiting_from_events};
@@ -221,6 +222,9 @@ fn system_secs() -> u64 {
     since.map_or(0, |since| since.as_secs())
 }
 
+/// Builds the driver of the same project anew on the given session host.
+type Reload = Box<dyn FnMut(&mut Core, Arc<Host>) -> Result<Driver, String> + Send>;
+
 /// Drives the build loop of one project, one scheduled turn at a time.
 pub struct Driver {
     /// The view of `base` the loop builds from.
@@ -275,6 +279,10 @@ pub struct Driver {
     desk_error: Option<String>,
     /// The last error of marking the units of a held start, printed so that it is printed once.
     hold_error: Option<String>,
+    /// Set only by [`Driver::with_reload`]; dropped once it gave a driver.
+    reload: Option<Reload>,
+    /// The last journal seq after a failed reload; while it holds, none is tried again.
+    reload_failed_at: Option<u64>,
 }
 
 impl Driver {
@@ -317,6 +325,8 @@ impl Driver {
             placer: None,
             desk_error: None,
             hold_error: None,
+            reload: None,
+            reload_failed_at: None,
         }
     }
 
@@ -432,6 +442,58 @@ impl Driver {
         self.creation.clone()
     }
 
+    /// Has the project read anew by `reload` at the first turn at which its template has no next step (R-109).
+    pub fn with_reload(
+        mut self,
+        reload: impl FnMut(&mut Core, Arc<Host>) -> Result<Driver, String> + Send + 'static,
+    ) -> Self {
+        self.reload = Some(Box::new(reload));
+        self
+    }
+
+    /// Runs the hook of [`Driver::with_reload`] when it is due and takes over what it built.
+    fn reload_when_built(&mut self, core: &mut Core) {
+        if self.reload_failed_at == Some(last_seq(core)) {
+            return;
+        }
+        let (Some(reload), Some(host)) = (&mut self.reload, &self.host) else {
+            return;
+        };
+        if progress(&self.project, core.events_after(0)).next().is_some() {
+            return;
+        }
+        match reload(core, host.clone()) {
+            Ok(fresh) => self.take_over(fresh),
+            Err(e) => {
+                eprintln!("kapel serve: the built project {} is not read anew: {e}", self.project);
+                self.reload_failed_at = Some(last_seq(core));
+            }
+        }
+    }
+
+    /// Takes from `fresh` what was made from the project's files; the journal gate, the host, the desk, the cleaner,
+    /// the remover and the owner stops others write to stay.
+    fn take_over(&mut self, fresh: Driver) {
+        self.plan = fresh.plan;
+        self.base = fresh.base;
+        self.requirements = fresh.requirements;
+        self.inputs.known_requirements = fresh.inputs.known_requirements;
+        self.settings = fresh.settings;
+        self.executor = fresh.executor;
+        self.feed = fresh.feed;
+        // The new executor follows these, and the desk offers its devices to the new placer.
+        self.card_versions = fresh.card_versions;
+        if let Some(placer) = fresh.placer {
+            self.desk = self.desk.take().map(|desk| desk.with_placer(placer.clone()));
+            self.placer = Some(placer);
+        }
+        // Whoever holds the old stops still writes there: each turn hands them on to the new feed.
+        self.feeds.extend(fresh.feed_stops.clone());
+        self.feed_stops = fresh.feed_stops;
+        self.unchanged = None;
+        self.reload = None;
+    }
+
     /// Keeps the placer of the harness; a desk given afterwards offers its devices to it (R-067).
     pub fn with_placer(mut self, placer: Placer) -> Self {
         self.placer = Some(placer);
@@ -492,6 +554,7 @@ impl Driver {
         if !self.journal.open(core, &self.project) {
             return Vec::new();
         }
+        self.reload_when_built(core);
         if let Some(cleaner) = &mut self.cleaner {
             cleaner.tick(core.events_after(0), &self.project, &self.settings, SystemTime::now());
         }
