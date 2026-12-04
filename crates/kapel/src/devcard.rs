@@ -1,6 +1,7 @@
 //! Device cards rebuilt from the `device_added` events of the journal (R-060, R-061, R-073).
 
 use kapel_device::DeviceCard;
+use kapel_device::fit::admits;
 use kapel_journal::Recorded;
 use serde_json::{Value, json};
 
@@ -26,6 +27,13 @@ fn card_of(device: &str, data: &Value, project: &str) -> Option<DeviceCard> {
     serde_json::from_value(card).ok()
 }
 
+/// R-060: the local device admits every project that asks for it, whatever project's check was recorded last.
+pub fn admit_to_local(card: &mut DeviceCard, project: &str) {
+    if card.id.as_str() == "local" && !project.is_empty() && !admits(card, project) {
+        card.projects.push(project.to_owned());
+    }
+}
+
 /// One card per device with a `device_added` event; the latest readable event of a device wins.
 pub fn cards_from_events(events: &[Recorded], project: &str) -> Vec<DeviceCard> {
     let mut cards: Vec<DeviceCard> = Vec::new();
@@ -37,9 +45,10 @@ pub fn cards_from_events(events: &[Recorded], project: &str) -> Vec<DeviceCard> 
         if event.kind != "device_added" {
             continue;
         }
-        let Some(card) = card_of(device, data, project) else {
+        let Some(mut card) = card_of(device, data, project) else {
             continue;
         };
+        admit_to_local(&mut card, project);
         match cards.iter_mut().find(|old| old.id == card.id) {
             Some(old) => *old = card,
             None => cards.push(card),
@@ -117,6 +126,15 @@ mod tests {
             (card.os_version.as_str(), card.processor.model.as_str()),
             ("11", "cpu-x")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_local_card_of_another_projects_check_admits_the_asking_project()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let found = cards(&[("local", remote(4096, "own")), ("dev", remote(1000, "own"))])?;
+        let admitted: Vec<_> = found.iter().map(|c| admits(c, "proj")).collect();
+        assert_eq!(admitted, [true, false]);
         Ok(())
     }
 

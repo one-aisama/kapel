@@ -1,15 +1,20 @@
 //! A system file written by a session is applied to the journal with that session as author (R-011, R-136).
 
 use kapel_core::core::{Core, CoreError};
-use kapel_env::change::Actor;
+use kapel_env::change::{self, Actor};
 use kapel_env::class::Element;
+use kapel_env::package::PackageError;
 use kapel_journal::{Event, KAPEL_WIDE, Recorded, Who};
 use kapel_model::Role;
 use kapel_system::authored::{Step, steps};
+use kapel_system::change::ChangeError;
+use kapel_system::guard::GuardError;
 use kapel_system::record::Author;
+use kapel_system::replayguard::{Breach, Rule};
 use kapel_system::system::System;
 use serde::Deserialize;
 use serde_json::json;
+use std::fmt;
 
 use crate::base::draft_in;
 use crate::systemword::{
@@ -17,6 +22,8 @@ use crate::systemword::{
 };
 
 const REQUESTED: &str = "system_session_requested";
+/// The project of the owner's words about systems.
+const WORD_PROJECT: &str = "kapel";
 
 /// What the owner asked a session to write.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -44,24 +51,67 @@ pub fn request_of(events: &[Recorded], number: &str) -> Option<Request> {
     serde_json::from_value(event.data.clone()?).ok()
 }
 
-struct Refused(String);
+/// Why a written system was not applied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotApplied {
+    pub reason: String,
+    /// A rewrite step is refused only for lack of the owner's word (R-088).
+    pub needs_word: bool,
+}
 
-impl From<CoreError> for Refused {
-    fn from(error: CoreError) -> Self {
-        Self(format!("{error:?}"))
+impl fmt::Display for NotApplied {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.reason)
     }
 }
 
-impl From<LiveError> for Refused {
+impl std::error::Error for NotApplied {}
+
+impl From<String> for NotApplied {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            needs_word: false,
+        }
+    }
+}
+
+impl From<CoreError> for NotApplied {
+    fn from(error: CoreError) -> Self {
+        format!("{error:?}").into()
+    }
+}
+
+impl From<LiveError> for NotApplied {
     fn from(error: LiveError) -> Self {
-        Self(format!("{error:?}"))
+        format!("{error:?}").into()
     }
 }
 
 /// Creates the written system, or rewrites the stored system `name` into it; a refusal records nothing.
 /// Returns the name of the system.
-pub fn apply_authored(core: &mut Core, number: &str, name: Option<&str>, text: &str) -> Result<String, String> {
+pub fn apply_authored(core: &mut Core, number: &str, name: Option<&str>, text: &str) -> Result<String, NotApplied> {
+    apply(core, number, name, text, None)
+}
+
+/// `apply_authored` where a step that needs the owner's word cites the word of this journal reference;
+/// one word covers one step (R-021, R-088).
+pub fn apply_by_word(core: &mut Core, number: &str, name: &str, text: &str, word: &str) -> Result<String, NotApplied> {
+    apply(core, number, Some(name), text, Some(word))
+}
+
+fn apply(
+    core: &mut Core,
+    number: &str,
+    name: Option<&str>,
+    text: &str,
+    word: Option<&str>,
+) -> Result<String, NotApplied> {
     let written: System = serde_json::from_str(text).map_err(|e| format!("the text is not a system: {e}"))?;
+    written.package.validate().map_err(|error| match error {
+        PackageError::NoElements => "the package is invalid: a system needs at least one package element".to_string(),
+        other => format!("the package is invalid: {other:?}"),
+    })?;
     let who = Who {
         role: Role::Center,
         session: Some(number.to_string()),
@@ -83,21 +133,58 @@ pub fn apply_authored(core: &mut Core, number: &str, name: Option<&str>, text: &
     let stored = store.get(name).ok_or_else(|| format!("there is no system {name}"))?;
     let steps = steps(stored.system(), &written).map_err(|e| e.to_string())?;
     if steps.is_empty() {
-        return Err(format!("nothing changed in system {name}"));
+        return Err(format!("nothing changed in system {name}").into());
     }
     let why = format!("rewritten by session {number}");
-    let applied = core.batch(|core| {
-        for step in steps {
-            match step {
-                Step::Edit(edit) => change_system(core, asked, name, &edit, &why)?,
-                Step::Guard { id, change } => change_system_guard(core, asked, name, &id, change, &why)?,
-                Step::AddGuard(element) => add_system_guard(core, asked, name, element, &why)?,
-            }
+    core.batch(|core| {
+        for step in &steps {
+            let Err(error) = take(core, asked, name, step, &why) else {
+                continue;
+            };
+            let Some(reason) = word_needed(step, &error) else {
+                return Err(NotApplied::from(error));
+            };
+            let Some(actor) = word.and_then(Actor::owner_word) else {
+                return Err(NotApplied {
+                    reason,
+                    needs_word: true,
+                });
+            };
+            let by_word = Asked {
+                project: WORD_PROJECT,
+                actor: &actor,
+                author: &author,
+            };
+            take(core, by_word, name, step, &why)?;
         }
-        Ok::<_, Refused>(())
-    });
-    applied.map_err(|refused| refused.0)?;
+        Ok(())
+    })?;
     Ok(name.to_string())
+}
+
+/// Applies one step of a rewrite to the named system and records it.
+fn take(core: &mut Core, asked: Asked, name: &str, step: &Step, why: &str) -> Result<(), LiveError> {
+    match step {
+        Step::Edit(edit) => change_system(core, asked, name, edit, why),
+        Step::Guard { id, change } => change_system_guard(core, asked, name, id, change.clone(), why),
+        Step::AddGuard(element) => add_system_guard(core, asked, name, element.clone(), why),
+    }
+}
+
+/// What to tell when the step is refused only for lack of the owner's word.
+fn word_needed(step: &Step, error: &LiveError) -> Option<String> {
+    let what = match (step, error) {
+        (Step::Guard { id, change }, LiveError::Guard(GuardError::Refused(change::ChangeError::OwnerWordRequired))) => {
+            format!("the change {change:?} of element {id}")
+        }
+        (Step::Edit(edit), LiveError::Change(ChangeError::Hook(Breach { element, rule })))
+            if *rule == Rule::Refused(change::ChangeError::OwnerWordRequired) =>
+        {
+            format!("the change {edit:?} of hook {element}")
+        }
+        _ => return None,
+    };
+    Some(format!("{what} needs the owner's word"))
 }
 
 /// Adds a guard or check to the named system and records it.
@@ -112,6 +199,8 @@ fn add_system_guard(core: &mut Core, asked: Asked, name: &str, element: Element,
 mod tests {
     use super::*;
     use crate::testdir::TestDir;
+    use crate::word::word_event;
+    use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
     use serde_json::Value;
 
     type R = Result<(), Box<dyn std::error::Error>>;
@@ -161,7 +250,7 @@ mod tests {
         became["package"]["elements"][0]["enabled"] = json!(false);
         let before = core.events_after(0).to_vec();
         let refused = apply_authored(&mut core, "system-2", Some("web"), &became.to_string());
-        assert!(refused.is_err_and(|e| e.contains("OwnerWordRequired")));
+        assert!(refused.is_err_and(|e| e.needs_word));
         assert_eq!(core.events_after(0), before);
         became["package"]["elements"][0]["enabled"] = json!(true);
         let mut added = became["package"]["elements"][0].clone();
@@ -181,8 +270,77 @@ mod tests {
         assert_eq!(serde_json::to_value(cli)?, file("cli"));
         let before = core.events_after(0).to_vec();
         let same = apply_authored(&mut core, "system-3", Some("web"), &serde_json::to_string(web)?);
-        assert!(same.is_err_and(|e| e.contains("nothing changed")));
+        assert!(same.is_err_and(|e| e.reason.contains("nothing changed")));
         assert_eq!(core.events_after(0), before);
+        Ok(())
+    }
+
+    #[test]
+    fn a_security_element_is_switched_off_only_by_one_unused_word_about_its_system() -> R {
+        let dir = TestDir::new("systemauthored", "word")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        apply_authored(&mut core, "system-1", None, &file("web").to_string())?;
+        let mut off = file("web");
+        off["package"]["elements"][0]["enabled"] = json!(false);
+        let off = off.to_string();
+        let before = core.events_after(0).to_vec();
+        let refused = apply_authored(&mut core, "system-2", Some("web"), &off).err();
+        let refused = refused.ok_or("applied without a word")?;
+        assert!(refused.needs_word);
+        assert_eq!(
+            refused.reason,
+            "the change SwitchOff of element secrets needs the owner's word"
+        );
+        assert_eq!(core.events_after(0), before);
+        let mut said = |target: &str| -> Result<String, CoreError> {
+            let word = OwnerWord {
+                kind: WordKind::SecurityBan,
+                text: "yes".into(),
+                subject: Subject {
+                    project: "kapel".into(),
+                    target: target.into(),
+                },
+                at_ms: 7,
+                verdict: Some(Verdict::Yes),
+                reason: None,
+                plan_change: None,
+            };
+            Ok(format!("J-{}", core.record(word_event(&word))?.event().seq))
+        };
+        let (other, word) = (said("cli")?, said("web")?);
+        let before = core.events_after(0).to_vec();
+        let refused = apply_by_word(&mut core, "system-2", "web", &off, &other);
+        assert!(refused.is_err_and(|e| e.reason.contains("OtherSubject")));
+        assert_eq!(core.events_after(0), before);
+        apply_by_word(&mut core, "system-2", "web", &off, &word)?;
+        let cited = core.events_after(0).last().ok_or("no event")?.event();
+        let data = cited.data.as_ref().ok_or("no data")?;
+        assert_eq!(
+            (cited.project.as_str(), data["owner_word"].as_str()),
+            ("kapel", Some(word.as_str()))
+        );
+        apply_authored(&mut core, "system-3", Some("web"), &file("web").to_string())?;
+        let before = core.events_after(0).to_vec();
+        let again = apply_by_word(&mut core, "system-4", "web", &off, &word);
+        assert!(again.is_err_and(|e| e.reason.contains("AlreadyUsed")));
+        assert_eq!(core.events_after(0), before);
+        Ok(())
+    }
+
+    #[test]
+    fn an_empty_package_is_refused_for_a_new_system_and_a_rewrite() -> R {
+        let dir = TestDir::new("systemauthored", "empty")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        apply_authored(&mut core, "system-1", None, &file("web").to_string())?;
+        let before = core.events_after(0).to_vec();
+        for (name, written) in [(None, "docs"), (Some("web"), "web")] {
+            let mut empty = file(written);
+            empty["logic"] = json!("test first");
+            empty["package"]["elements"] = json!([]);
+            let refused = apply_authored(&mut core, "system-2", name, &empty.to_string());
+            assert!(refused.is_err_and(|e| e.reason.contains("a system needs at least one package element")));
+            assert_eq!(core.events_after(0), before);
+        }
         Ok(())
     }
 
@@ -192,7 +350,7 @@ mod tests {
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let before = core.events_after(0).to_vec();
         let refused = apply_authored(&mut core, "system-1", None, "{\"name\": ");
-        assert!(refused.is_err_and(|e| e.contains("line 1 column")));
+        assert!(refused.is_err_and(|e| e.reason.contains("line 1 column")));
         assert_eq!(core.events_after(0), before);
         Ok(())
     }

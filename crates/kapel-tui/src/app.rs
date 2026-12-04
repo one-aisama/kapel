@@ -3,6 +3,7 @@
 use crate::data::sessions::SessionInfo;
 use crate::draw::hit::Hit;
 use crate::draw::modal::Marks;
+use crate::nocore::CoreAccess;
 use crate::pages::device_new::DeviceForm;
 use crate::pages::folders::Browse;
 use crate::pages::newproject::NewProjectDraft;
@@ -10,6 +11,7 @@ use crate::pages::{Page, Win, implementation, switch};
 use crate::source::Source;
 use crate::text::t;
 use ratatui::layout::Rect;
+use std::time::Instant;
 
 /// What a text entry edits.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -57,6 +59,10 @@ pub struct App {
     pub hits: Vec<(Rect, Hit)>,
     pub marks: Marks,
     pub pages: PageStates,
+    /// Set while no core is linked and one is awaited.
+    pub waiting: Option<Box<dyn CoreAccess>>,
+    /// The time of the last try to connect to the awaited core.
+    pub(crate) tried: Option<Instant>,
 }
 
 impl App {
@@ -82,6 +88,8 @@ impl App {
             hits: Vec::new(),
             marks: Marks::default(),
             pages: PageStates::default(),
+            waiting: None,
+            tried: None,
         }
     }
 

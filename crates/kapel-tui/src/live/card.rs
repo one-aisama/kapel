@@ -1,10 +1,17 @@
 //! The live project card: the structure and information of a project and the choice of its system (R-127).
 
+mod environment;
+mod limits;
+mod merge;
+
 use kapel_link::{Action, ConnectionRow, DeviceFolder, ModelTokens, Page, Part, Query};
 
 use super::Live;
 use crate::data::Refusal;
-use crate::data::card::{CardInfo, CardSource, Folder, Link, LinkState, Section, Structure, TokenUse, Work, WorkState};
+use crate::data::card::{
+    CardInfo, CardSource, Environment, Folder, Limit, Link, LinkState, MergeState, Section, Structure, TokenUse, Work,
+    WorkState,
+};
 
 /// A work of the link; of the statuses of a work in the tree only "in list" is waiting.
 fn work(work: kapel_link::Work) -> Work {
@@ -122,6 +129,30 @@ impl CardSource for Live {
         })
     }
 
+    fn merge_state(&self, project: &str) -> Option<MergeState> {
+        let project = project.to_owned();
+        match self.page(&Query::ProjectMerge { project })? {
+            Page::ProjectMerge(section) => Some(merge::state(section)),
+            _ => None,
+        }
+    }
+
+    fn environment(&self, project: &str) -> Option<Environment> {
+        let project = project.to_owned();
+        match self.page(&Query::ProjectEnvironment { project })? {
+            Page::ProjectEnvironment(section) => Some(environment::environment(section)),
+            _ => None,
+        }
+    }
+
+    fn limits(&self, project: &str) -> Vec<Limit> {
+        let project = project.to_owned();
+        match self.page(&Query::ProjectLimits { project }) {
+            Some(Page::ProjectLimits(rows)) => rows.into_iter().map(limits::limit).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     fn systems_to_choose(&self) -> Vec<(String, String)> {
         let Some(Page::Systems(rows)) = self.page(&Query::Systems) else {
             return Vec::new();
@@ -155,6 +186,7 @@ mod tests {
         };
         let part = |name: &str, works, parts| Part {
             name: name.to_owned(),
+            view: false,
             state: PartState::Idle,
             works,
             parts,

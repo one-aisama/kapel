@@ -5,12 +5,13 @@ use kapel_merge::ownerno::NoOnStable;
 use kapel_sessions::Effort;
 use serde::Deserialize;
 
-/// The names of a step list's name, command and timeout fields, as a refusal shows them.
+/// The names of a step list's name, command, list and timeout fields, as a refusal shows them.
 macro_rules! step_fields {
     ($list:literal) => {
         [
             concat!($list, ".name"),
             concat!($list, ".run"),
+            concat!($list, ".list"),
             concat!($list, ".timeout"),
         ]
     };
@@ -239,7 +240,10 @@ fn check_code_rules(project: &LocalProject) -> Result<(), ProjectFileError> {
     Ok(())
 }
 
-pub(crate) fn check_steps([name, run, timeout]: [&'static str; 3], steps: &[GateStep]) -> Result<(), ProjectFileError> {
+pub(crate) fn check_steps(
+    [name, run, list, timeout]: [&'static str; 4],
+    steps: &[GateStep],
+) -> Result<(), ProjectFileError> {
     let refuse = |field, step, problem| {
         Err(ProjectFileError::Value {
             field,
@@ -255,6 +259,17 @@ pub(crate) fn check_steps([name, run, timeout]: [&'static str; 3], steps: &[Gate
         let named = || StepRef::Name(step.name.clone());
         if step.run.trim().is_empty() {
             return refuse(run, named(), "is blank");
+        }
+        if let Some(command) = &step.list {
+            if command.trim().is_empty() {
+                return refuse(list, named(), "is blank");
+            }
+            if list.starts_with("fast.") {
+                return refuse(list, named(), "is on a fast-check step, whose run is never split");
+            }
+            if step.windows {
+                return refuse(list, named(), "is on a step marked windows, whose run is never split");
+            }
         }
         match (&step.list, step.run.contains("{tests}")) {
             (Some(_), false) => return refuse(run, named(), "lacks {tests}, which a step with list needs"),
@@ -466,6 +481,42 @@ effort = "high"
         ] {
             let message = format!(": gate.run (step \"test\"): {problem}");
             refused("run = \"cargo test\"", to, &message);
+        }
+    }
+
+    #[test]
+    fn blank_list_and_list_on_a_windows_step_are_refused() {
+        for (keys, problem) in [
+            ("list = \"  \"", "is blank"),
+            (
+                "list = \"list-tests\"\nwindows = true",
+                "is on a step marked windows, whose run is never split",
+            ),
+        ] {
+            let to = format!("run = \"cargo test {{tests}}\"\n{keys}");
+            let message = format!(": gate.list (step \"test\"): {problem}");
+            refused("run = \"cargo test\"", &to, &message);
+        }
+    }
+
+    #[test]
+    fn list_on_any_fast_step_is_refused_with_or_without_the_placeholder() {
+        let after =
+            "selected = { name = \"b\", run = \"b\", timeout = 1 }\nwider = { name = \"c\", run = \"c\", timeout = 1 }";
+        for key in ["after_edit", "steps", "select", "selected", "wider"] {
+            for run in ["a {tests}", "a"] {
+                let step = format!("{{ name = \"a\", run = \"{run}\", list = \"list-tests\", timeout = 1 }}");
+                let value = match key {
+                    "after_edit" | "steps" => format!("[{step}]"),
+                    _ => step,
+                };
+                let others = after.lines().filter(|line| !line.starts_with(&format!("{key} =")));
+                let others = others.collect::<Vec<_>>().join("\n");
+                let to = format!("[fast]\n{key} = {value}\n{others}\n[roles.executor]");
+                let message =
+                    format!(": fast.{key}.list (step \"a\"): is on a fast-check step, whose run is never split");
+                refused("[roles.executor]", &to, &message);
+            }
         }
     }
 

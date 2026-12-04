@@ -2,11 +2,13 @@
 
 use std::collections::BTreeSet;
 
+use kapel_env::class::{Element, ElementKind};
 use kapel_journal::Recorded;
 use kapel_model::Role;
 use kapel_sessions::{SessionGift, SessionHook, SubRole};
 use kapel_system::content::{ActionKind, Hook, Moment};
 use kapel_system::replay::replay;
+use kapel_system::store::SystemStore;
 use kapel_system::system::System;
 
 /// Utilities stored under this prefix are subagent roles.
@@ -15,8 +17,7 @@ const AGENTS: &str = "agents/";
 /// The gift of the named system for a session of this role, rebuilt from the journal events.
 /// An unknown name gives an empty gift; a broken system event or two roles of one name is an error.
 pub fn system_gift(events: &[Recorded], system: &str, role: Role) -> Result<SessionGift, String> {
-    let store =
-        replay(events.iter().map(Recorded::event)).map_err(|e| format!("the systems cannot be replayed: {e:?}"))?;
+    let store = stored(events)?;
     let Some(entry) = store.get(system) else {
         return Ok(SessionGift::default());
     };
@@ -33,15 +34,27 @@ pub fn system_gift(events: &[Recorded], system: &str, role: Role) -> Result<Sess
     })
 }
 
+/// The current package version of the stored system of this name; `None` for a name no stored system has.
+pub fn started_version(events: &[Recorded], system: &str) -> Result<Option<String>, String> {
+    let store = stored(events)?;
+    Ok(store.get(system).map(|entry| entry.system().version().0.to_string()))
+}
+
+fn stored(events: &[Recorded]) -> Result<SystemStore, String> {
+    replay(events.iter().map(Recorded::event)).map_err(|e| format!("the systems cannot be replayed: {e:?}"))
+}
+
 fn prompt(system: &System) -> String {
     let mut blocks = vec![format!("## Rules of the system {}", system.name), system.logic.clone()];
     let rules = system.rules.iter();
     blocks.extend(rules.map(|p| format!("### {}: {}\n{}", p.id, p.description, p.body)));
-    let elements = system.package.elements.iter().filter(|e| e.enabled);
-    let texts: Vec<&str> = elements.map(|e| e.text.as_str()).collect();
-    if !texts.is_empty() {
+    let elements = system.package.elements.iter();
+    let elements = elements.filter(|e| e.enabled && !matches!(e.kind, ElementKind::Setting | ElementKind::Norm));
+    let (rules, others): (Vec<&Element>, Vec<&Element>) = elements.partition(|e| e.kind == ElementKind::Rule);
+    blocks.extend(rules.iter().map(|e| format!("### {}\n{}", e.id, e.text)));
+    if !others.is_empty() {
         blocks.push("## Guards and checks of the system".into());
-        blocks.extend(texts.into_iter().map(String::from));
+        blocks.extend(others.iter().map(|e| e.text.clone()));
     }
     blocks.retain(|block| !block.trim().is_empty());
     blocks.join("\n\n")
@@ -103,12 +116,11 @@ mod tests {
     use super::*;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
-    use kapel_env::class::{Class, Element, ElementKind, Topic};
+    use kapel_env::class::{Class, Topic};
     use kapel_env::package::{Package, Version};
     use kapel_journal::Who;
     use kapel_system::content::Part;
     use kapel_system::record::Author;
-    use kapel_system::store::SystemStore;
 
     fn part(id: &str, location: &str, body: &str) -> Part {
         Part {
@@ -131,10 +143,10 @@ mod tests {
         }
     }
 
-    fn element(id: &str, enabled: bool) -> Element {
+    fn element(id: &str, kind: ElementKind, enabled: bool) -> Element {
         Element {
             id: id.into(),
-            kind: ElementKind::Guard,
+            kind,
             class: Class::Quality,
             topic: Topic::Other,
             enabled,
@@ -164,7 +176,20 @@ mod tests {
             plan_template: "template".into(),
             package: Package {
                 version: Version(1),
-                elements: vec![element("on", true), element("gone", false)],
+                elements: vec![
+                    element("on", ElementKind::Guard, true),
+                    element("tone", ElementKind::Rule, true),
+                    element("lint", ElementKind::Check, true),
+                    element("gone", ElementKind::Rule, false),
+                    Element {
+                        text: "name = 'tls'\ngroup = 'net'\ndomain = 'number'\ndefault = 1\nreason = 'safe'".into(),
+                        ..element("tls", ElementKind::Setting, true)
+                    },
+                    Element {
+                        text: "name = 'n'\nversion = '1'".into(),
+                        ..element("asvs", ElementKind::Norm, true)
+                    },
+                ],
                 docs: vec![],
             },
         }
@@ -196,7 +221,7 @@ mod tests {
         assert_eq!(
             executor.prompt,
             "## Rules of the system web\n\nbuild in steps\n\n### english: about english\nwrite English\n\n\
-             ## Guards and checks of the system\n\ntext of on"
+             ### tone\ntext of tone\n\n## Guards and checks of the system\n\ntext of on\n\ntext of lint"
         );
         let hooks = executor.hooks.iter();
         let hooks: Vec<_> = hooks.map(|h| (&*h.event, &*h.matcher, &*h.command)).collect();

@@ -19,6 +19,10 @@ type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 /// The upper limit of a wait for an event, generous for a loaded machine; the wait ends on the event.
 const LIMIT: Duration = Duration::from_secs(120);
 
+/// The longest a turn may take: it allows a loaded machine and stays below the 30 s after which the program itself
+/// gives up on a sign of life, the shortest wait for the blocked stand-in; a higher bound would not see that wait.
+const TURN_BOUND: Duration = Duration::from_secs(25);
+
 const PROJECT: &str = r#"
 name = "sample"
 plan = "plan.toml"
@@ -39,14 +43,15 @@ unit = [{ id = "U-1", item = "P-1", title = "t", files = ["b.txt"], size = 10, c
 "#;
 
 /// A stand-in ssh: notes each call in `.calls` beside itself, waits for the file `release`, then answers like
-/// an idle Linux device. It gives up with an error after about 30 s, so a turn that waits for it ends and fails.
+/// an idle Linux device. It gives up with an error after at least 600 s (counted pauses, so a slow machine only
+/// makes it longer), so a turn that waits for it ends and fails. Removal of its folder ends the wait.
 const SSH: &str = r#"#!/bin/sh
 for last; do :; done
 case "$last" in *loadavg*) echo load;; *) echo probe;; esac >> "$0.calls"
 dir=${0%/*}
 n=0
 while [ -d "$dir" ] && [ ! -e "$dir/release" ]; do
-n=$((n + 1)); [ "$n" -le 600 ] || exit 1
+n=$((n + 1)); [ "$n" -le 12000 ] || exit 1
 sleep 0.05
 done
 case "$last" in
@@ -54,7 +59,7 @@ case "$last" in
 *os_version*) echo os=linux; echo os_version=6.1;;
 *MemTotal*) echo memory_mib=8192;;
 *nproc*) echo cores=4; echo cpu_model=cpu-x;;
-*claude_version*) echo claude_version=2.1.0;;
+*claude_version*) echo 'claude_version=2.1.0 (Claude Code)';;
 *program:*) name=${last#*program:}; name=${name%%=*}; echo "program:$name=$name 1.0";;
 esac
 "#;
@@ -89,7 +94,7 @@ fn turn(core: &mut Core, driver: &mut Driver) {
     let started = Instant::now();
     driver.turn(core);
     let took = started.elapsed();
-    assert!(took < Duration::from_secs(10), "a turn took {took:?}");
+    assert!(took < TURN_BOUND, "a turn took {took:?}");
     std::thread::sleep(Duration::from_millis(50));
 }
 

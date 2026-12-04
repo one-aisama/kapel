@@ -17,7 +17,7 @@ use kapel_wire::fullrun::{
     FullRuns, fold, full_run_no_result, snapshot_green, snapshot_red, snapshot_taken, snapshot_unreproduced,
 };
 use kapel_wire::runevents::{last_full_run_ms, next_run_id, record_full_run_finished, record_full_run_started};
-use kapel_wire::settingslog::settings_from_events;
+use kapel_wire::settingslog::{device_loss_retries, settings_from_events};
 use serde_json::json;
 
 use crate::feed::{FeedParts, program_event};
@@ -27,6 +27,7 @@ use crate::redbisect::spawn_bisect;
 use crate::rollbackjob::{settle_rollback, spawn_rollback};
 use crate::suite::Suites;
 use crate::wire_guard::record_full_crashes;
+use crate::wire_versions::{published, unversioned_green};
 
 /// A snapshot whose full run is going.
 struct Going {
@@ -35,12 +36,17 @@ struct Going {
     run: RunId,
     head: String,
     units: Vec<String>,
-    /// The further tries of this snapshot that were made.
-    tries: u64,
     thread: JoinHandle<GateRun>,
     /// The length of the journal when the steps of this try were read from it.
     seen: usize,
     /// Set by the thread when the limiter is busy; gone once the wait is journaled.
+    waited: Option<Arc<AtomicBool>>,
+}
+
+/// The bisection of the open red that is going.
+struct Bisecting {
+    thread: JoinHandle<Result<Guilty, BisectError>>,
+    /// Set by a probe when the limiter is busy; gone once the wait is journaled.
     waited: Option<Arc<AtomicBool>>,
 }
 
@@ -52,9 +58,9 @@ pub struct FullRunner {
     no_result: Option<String>,
     /// The number of the open red that was tried: only a restart tries it again.
     tried: Option<u64>,
-    /// The number of the red whose bisection was last repeated, and how often.
-    repeated: (u64, u64),
-    bisecting: Option<JoinHandle<Result<Guilty, BisectError>>>,
+    bisecting: Option<Bisecting>,
+    /// The commit whose version publish was refused with no journal fault: only a restart tries it again.
+    unpublished: Option<String>,
     rolling: Option<(String, JoinHandle<Ran>)>,
 }
 
@@ -62,20 +68,17 @@ impl FullRunner {
     /// Ends a finished full run, or else takes a snapshot and starts its run; the signals come only
     /// after their events are written.
     pub fn advance(&mut self, core: &mut Core, parts: &FeedParts) -> Vec<Signal> {
+        if core.journal_fault().is_none()
+            && let Some(commit) = unversioned_green(core.events_after(0), &parts.project.name)
+            && self.unpublished.as_ref() != Some(&commit)
+        {
+            publish(core, &parts.project.name, &commit, &mut self.unpublished);
+        }
         if let Some(mut going) = self.going.take() {
             // Asked before the flag is read: a finished thread has set it, if it ever does.
             let finished = going.thread.is_finished();
-            if going
-                .waited
-                .as_ref()
-                .is_some_and(|waited| waited.load(Ordering::Acquire))
-            {
-                going.waited = None;
-                let data = json!({"reason": "limiter busy", "snapshot": going.number});
-                let mut event = program_event(parts, "run_waits", "", data);
-                event.unit = None;
-                record(core, event);
-            }
+            let data = json!({"reason": "limiter busy", "snapshot": going.number});
+            journal_wait(core, parts, &mut going.waited, data);
             if !finished {
                 self.going = Some(going);
                 return Vec::new();
@@ -102,9 +105,17 @@ impl FullRunner {
             return Vec::new();
         };
         if reuse {
-            return green(core, &parts.project.name, number, &head, units, true);
+            return green(
+                core,
+                &parts.project.name,
+                number,
+                &head,
+                units,
+                true,
+                &mut self.unpublished,
+            );
         }
-        self.going = Some(start(core, parts, number, head, units, 0, steps));
+        self.going = Some(start(core, parts, number, head, units, steps));
         Vec::new()
     }
 
@@ -133,12 +144,19 @@ impl FullRunner {
                 }
             };
             eprintln!("kapel: snapshot {number} stays red, the rollback of unit {unit:?} failed: {why}");
-        } else if let Some(thread) = self.bisecting.take() {
-            if !thread.is_finished() {
-                self.bisecting = Some(thread);
+        } else if let Some(mut bisecting) = self.bisecting.take() {
+            // Asked before the flag is read, as for the full run.
+            let finished = bisecting.thread.is_finished();
+            let data_of_wait = json!({"reason": "limiter busy", "snapshot": number, "gate": "bisection"});
+            journal_wait(core, parts, &mut bisecting.waited, data_of_wait);
+            if !finished {
+                self.bisecting = Some(bisecting);
                 return;
             }
-            let found = thread.join().map_err(|_| "the bisect thread panicked".to_owned());
+            let found = bisecting
+                .thread
+                .join()
+                .map_err(|_| "the bisect thread panicked".to_owned());
             let head = data.and_then(|data| data["head"].as_str()).unwrap_or_default();
             let inconclusive = matches!(found, Ok(Err(BisectError::Inconclusive)));
             if matches!(found, Ok(Err(BisectError::NotReproducible))) && !runs.unreproduced.iter().any(|h| h == head) {
@@ -155,9 +173,9 @@ impl FullRunner {
                     let mut event = program_event(parts, "snapshot_bisect_failed", "", data);
                     event.unit = None;
                     record(core, event);
-                    let done = if self.repeated.0 == number { self.repeated.1 } else { 0 };
-                    if inconclusive && retry(core, parts, number, done) {
-                        self.repeated = (number, done + 1);
+                    let done = bisect_tries(core, &parts.project.name, number);
+                    let data = json!({"snapshot": number, "bisection": true});
+                    if inconclusive && retry(core, parts, done, data) {
                         self.tried = None;
                     }
                 }
@@ -165,7 +183,8 @@ impl FullRunner {
         } else if self.tried != Some(number) {
             self.tried = Some(number);
             let folder = parts.units.join(format!("bisect-{number}-{}", std::process::id()));
-            self.bisecting = Some(spawn_bisect(
+            let waited = Arc::new(AtomicBool::new(false));
+            let thread = spawn_bisect(
                 parts.repo.clone(),
                 folder,
                 &runs.since_green,
@@ -173,7 +192,12 @@ impl FullRunner {
                 &parts.plan,
                 core.events_after(0),
                 &parts.limiter,
-            ));
+                Arc::clone(&waited),
+            );
+            self.bisecting = Some(Bisecting {
+                thread,
+                waited: Some(waited),
+            });
         }
     }
 
@@ -214,7 +238,6 @@ impl FullRunner {
             run,
             head,
             units,
-            tries,
             thread,
             seen,
             ..
@@ -227,7 +250,7 @@ impl FullRunner {
             eprintln!("kapel: an event is not recorded: {error}");
         }
         let written = match outcome {
-            RunOutcome::Green => return green(core, project, number, &head, units, false),
+            RunOutcome::Green => return green(core, project, number, &head, units, false, &mut self.unpublished),
             RunOutcome::Red => snapshot_red(core, project, number, &head, &units),
             RunOutcome::NoResult => full_run_no_result(core, project, number, &head, &units),
         };
@@ -235,9 +258,10 @@ impl FullRunner {
             eprintln!("kapel: an event is not recorded: {error}");
         }
         if outcome == RunOutcome::NoResult {
-            if retry(core, parts, number, tries) {
+            let done = full_tries(core, &parts.project.name, &head);
+            if retry(core, parts, done, json!({"snapshot": number, "head": head})) {
                 let steps = full_steps(&parts.project, &parts.plan, &units, core.events_after(0));
-                self.going = Some(start(core, parts, number, head, units, tries + 1, steps));
+                self.going = Some(start(core, parts, number, head, units, steps));
             } else {
                 self.no_result = Some(head);
             }
@@ -247,16 +271,9 @@ impl FullRunner {
 }
 
 /// Enters one try of the full run of a snapshot into the run list and starts its thread.
-fn start(
-    core: &mut Core,
-    parts: &FeedParts,
-    number: u64,
-    head: String,
-    units: Vec<String>,
-    tries: u64,
-    steps: Vec<Step>,
-) -> Going {
+fn start(core: &mut Core, parts: &FeedParts, number: u64, head: String, units: Vec<String>, steps: Vec<Step>) -> Going {
     let seen = core.events_after(0).len();
+    let tries = full_tries(core, &parts.project.name, &head);
     let name = format!("full-{number}-{}-{tries}", std::process::id());
     let (repo, folder, limiter) = (parts.repo.clone(), parts.units.join(name), parts.limiter.clone());
     let project = parts.project.name.clone();
@@ -283,7 +300,6 @@ fn start(
         run,
         head,
         units,
-        tries,
         thread,
         seen,
         waited: Some(waited),
@@ -308,13 +324,35 @@ fn full_kind(core: &Core, project: &str) -> RunKind {
     }
 }
 
-/// Journals one more try of what gave no result for snapshot `number`, after `done` further tries; false when
+/// The further tries of the full run of `head` that the journal holds after its last green or red result.
+fn full_tries(core: &Core, project: &str, head: &str) -> u64 {
+    let events = core.events_after(0).iter().map(|r| r.event());
+    events.filter(|e| e.project == project).fold(0, |done, event| {
+        let of_head = event.data.as_ref().is_some_and(|data| data["head"] == head);
+        match event.kind.as_str() {
+            "snapshot_green" | "snapshot_red" if of_head => 0,
+            "full_run_retried" if of_head => done + 1,
+            _ => done,
+        }
+    })
+}
+
+/// The further tries of the bisection of the red snapshot `number` that the journal holds.
+fn bisect_tries(core: &Core, project: &str, number: u64) -> u64 {
+    let events = core.events_after(0).iter().map(|r| r.event());
+    let retried = events.filter(|e| e.project == project && e.kind == "full_run_retried");
+    let data = retried.filter_map(|e| e.data.as_ref());
+    data.filter(|data| data["bisection"] == true && data["snapshot"] == number)
+        .fold(0, |done, _| done + 1)
+}
+
+/// Journals one more try, described by `data`, of what gave no result, after `done` further tries; false when
 /// the setting device_loss_retries allows no more, or the try cannot be journaled (R-064).
-fn retry(core: &mut Core, parts: &FeedParts, number: u64, done: u64) -> bool {
-    if done >= setting(core, &parts.project.name, "device_loss_retries") {
+fn retry(core: &mut Core, parts: &FeedParts, done: u64, mut data: serde_json::Value) -> bool {
+    if done >= device_loss_retries(core.events_after(0), &parts.project.name) {
         return false;
     }
-    let data = json!({"snapshot": number, "try": done + 1});
+    data["try"] = json!(done + 1);
     let mut event = program_event(parts, "full_run_retried", "", data);
     event.unit = None;
     let written = core.record(event);
@@ -325,16 +363,41 @@ fn retry(core: &mut Core, parts: &FeedParts, number: u64, done: u64) -> bool {
 }
 
 /// Marks the snapshot green and publishes the version of its head; each of its units then gets its green full run.
-fn green(core: &mut Core, project: &str, number: u64, head: &str, units: Vec<String>, reused: bool) -> Vec<Signal> {
+fn green(
+    core: &mut Core,
+    project: &str,
+    number: u64,
+    head: &str,
+    units: Vec<String>,
+    reused: bool,
+    unpublished: &mut Option<String>,
+) -> Vec<Signal> {
     if let Err(error) = snapshot_green(core, project, number, head, &units, reused) {
         eprintln!("kapel: an event is not recorded: {error}");
         return Vec::new();
     }
-    crate::wire_versions::published(core, project, head);
+    publish(core, project, head, unpublished);
     units
         .into_iter()
         .map(|unit| Signal::FullRun { unit, green: true })
         .collect()
+}
+
+/// Publishes the version of `commit`; a refusal that leaves no journal fault is kept in `unpublished`.
+fn publish(core: &mut Core, project: &str, commit: &str, unpublished: &mut Option<String>) {
+    if !published(core, project, commit) && core.journal_fault().is_none() {
+        *unpublished = Some(commit.to_owned());
+    }
+}
+
+/// Journals the wait of a run for the busy limiter once its flag is set, and drops the flag (R-072).
+fn journal_wait(core: &mut Core, parts: &FeedParts, waited: &mut Option<Arc<AtomicBool>>, data: serde_json::Value) {
+    if waited.as_ref().is_some_and(|flag| flag.load(Ordering::Acquire)) {
+        *waited = None;
+        let mut event = program_event(parts, "run_waits", "", data);
+        event.unit = None;
+        record(core, event);
+    }
 }
 
 /// Records an event; a failed write is only printed, the fault stays set in the core.
@@ -456,6 +519,50 @@ mod tests {
     }
 
     #[test]
+    fn a_green_snapshot_without_a_version_gets_exactly_one_on_the_next_advance() -> Outcome {
+        let (temp, parts, mut core) = merged("fullrun-unversioned", PROJECT, "exit 1")?;
+        let head = temp.git(&["rev-parse", "main"])?;
+        let done = json!({"status": kapel_model::UnitStatus::Done});
+        record(&mut core, program_event(&parts, STATUS_KIND, "U-1", done));
+        snapshot_green(&mut core, "demo", 1, &head, &["U-1".to_owned()], false)?;
+        let mut runner = FullRunner::default();
+        for _ in 0..3 {
+            assert!(runner.advance(&mut core, &parts).is_empty());
+            let versions = of_kind(&core, "version_published");
+            assert_eq!(versions.len(), 1);
+            assert_eq!(versions[0]["commit"], json!(head));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_version_publish_is_not_tried_again_by_the_same_runner() -> Outcome {
+        let (temp, parts, mut core) = merged("fullrun-unpublished", PROJECT, "exit 1")?;
+        let head = temp.git(&["rev-parse", "main"])?;
+        let done = json!({"status": kapel_model::UnitStatus::Done});
+        record(&mut core, program_event(&parts, STATUS_KIND, "U-1", done));
+        let mut unreadable = program_event(&parts, "version_published", "", json!({}));
+        unreadable.unit = None;
+        record(&mut core, unreadable);
+        snapshot_green(&mut core, "demo", 1, &head, &["U-1".to_owned()], false)?;
+        let mut runner = FullRunner::default();
+        for _ in 0..2 {
+            assert!(runner.advance(&mut core, &parts).is_empty());
+            assert_eq!(runner.unpublished.as_ref(), Some(&head));
+            assert_eq!(of_kind(&core, "version_published"), [json!({})]);
+            assert!(core.journal_fault().is_none());
+        }
+        // A journal where the publish would pass: only the memory of the runner holds it back.
+        let mut readable = Core::open(&temp.0.join("readable.jsonl"))?;
+        snapshot_green(&mut readable, "demo", 1, &head, &["U-1".to_owned()], false)?;
+        assert!(runner.advance(&mut readable, &parts).is_empty());
+        assert!(of_kind(&readable, "version_published").is_empty());
+        assert_eq!(runner.unpublished.as_ref(), Some(&head));
+        assert!(readable.journal_fault().is_none());
+        Ok(())
+    }
+
+    #[test]
     fn a_limiter_busy_twice_gives_a_green_full_run_and_one_wait_event() -> Outcome {
         let heavy = PROJECT.replace("timeout = 60 }", "timeout = 60, heavy = true }");
         // Busy for the first two calls, then it runs the command it is given.
@@ -476,6 +583,32 @@ mod tests {
         };
         assert_eq!((wait.project.as_str(), &wait.unit), ("demo", &None));
         assert_eq!(wait.data, Some(json!({"reason": "limiter busy", "snapshot": 1})));
+        Ok(())
+    }
+
+    #[test]
+    fn a_bisection_that_waits_for_a_busy_limiter_gives_one_wait_event() -> Outcome {
+        let heavy = PROJECT.replace("timeout = 60 }", "timeout = 60, heavy = true }");
+        // Busy for the first two calls, then it runs the command it is given.
+        let script = r#"echo >> "$0"; [ "$(wc -l < "$0")" -gt 2 ] || exit 78; exec "$@""#;
+        let (temp, parts, mut core) = merged("fullrun-bisect-busy", &heavy, script)?;
+        let head = temp.git(&["rev-parse", "main"])?;
+        snapshot_red(&mut core, "demo", 1, &head, &["U-1".to_owned()])?;
+        let mut runner = FullRunner::default();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while of_kind(&core, "snapshot_unreproduced").is_empty() && Instant::now() < deadline {
+            assert!(runner.advance(&mut core, &parts).is_empty());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(of_kind(&core, "snapshot_unreproduced").len(), 1);
+        let events = core.events_after(0).iter().map(|r| r.event());
+        let waits: Vec<_> = events.filter(|e| e.kind == "run_waits").collect();
+        let [wait] = waits[..] else {
+            return Err(format!("{} run_waits events", waits.len()).into());
+        };
+        assert_eq!((wait.project.as_str(), &wait.unit), ("demo", &None));
+        let data = json!({"reason": "limiter busy", "snapshot": 1, "gate": "bisection"});
+        assert_eq!(wait.data, Some(data));
         Ok(())
     }
 
@@ -520,7 +653,7 @@ mod tests {
         let heavy = PROJECT.replace("timeout = 60 }", "timeout = 60, heavy = true }");
         // The first call ends like a timeout, which is no result.
         let script = r#"echo >> "$0"; [ "$(wc -l < "$0")" -gt 1 ] || exit 124; exec "$@""#;
-        let (_temp, parts, mut core) = merged("fullrun-once", &heavy, script)?;
+        let (temp, parts, mut core) = merged("fullrun-once", &heavy, script)?;
         let mut runner = FullRunner::default();
         let deadline = Instant::now() + Duration::from_secs(60);
         let mut signals = Vec::new();
@@ -530,7 +663,9 @@ mod tests {
         }
         assert!(matches!(&signals[..], [Signal::FullRun { unit, green: true }] if unit == "U-1"));
         assert_eq!(of_kind(&core, "full_run_no_result").len(), 1);
-        assert_eq!(of_kind(&core, "full_run_retried"), [json!({"snapshot": 1, "try": 1})]);
+        let head = temp.git(&["rev-parse", "main"])?;
+        let retried = json!({"snapshot": 1, "head": head, "try": 1});
+        assert_eq!(of_kind(&core, "full_run_retried"), [retried]);
         assert_eq!(of_kind(&core, "snapshot_taken").len(), 1);
         Ok(())
     }
@@ -552,15 +687,60 @@ mod tests {
             assert!(runner.going.is_none() && runner.bisecting.is_none());
             assert_eq!(core.events_after(0).len(), written);
         };
-        let tries = |number: u64| [1, 2].map(|try_| json!({"snapshot": number, "try": try_}));
-        until(&mut core, "full_run_no_result", 3);
-        assert_eq!(of_kind(&core, "full_run_retried"), tries(1));
-        assert!(of_kind(&core, "snapshot_red").is_empty());
         let head = temp.git(&["rev-parse", "main"])?;
+        let full = |try_: u64| json!({"snapshot": 1, "head": head, "try": try_});
+        until(&mut core, "full_run_no_result", 3);
+        assert_eq!(of_kind(&core, "full_run_retried"), [full(1), full(2)]);
+        assert!(of_kind(&core, "snapshot_red").is_empty());
         snapshot_red(&mut core, &parts.project.name, 2, &head, &["U-1".to_owned()])?;
         until(&mut core, "snapshot_bisect_failed", 3);
-        assert_eq!(of_kind(&core, "full_run_retried")[2..], tries(2));
+        let bisection = |try_: u64| json!({"snapshot": 2, "bisection": true, "try": try_});
+        assert_eq!(of_kind(&core, "full_run_retried")[2..], [bisection(1), bisection(2)]);
         assert_eq!(of_kind(&core, "snapshot_bisect_failed")[2]["reason"], "Inconclusive");
+        Ok(())
+    }
+
+    #[test]
+    fn a_restart_keeps_the_count_of_the_tries_of_a_full_run_and_of_a_bisection() -> Outcome {
+        let heavy = PROJECT.replace("timeout = 60 }", "timeout = 60, heavy = true }");
+        // Every call ends like a timeout.
+        let (temp, parts, mut core) = merged("fullrun-restart", &heavy, "exit 124")?;
+        let head = temp.git(&["rev-parse", "main"])?;
+        let until = |runner: &mut FullRunner, core: &mut Core, kind: &str, count: usize| {
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while of_kind(core, kind).len() < count && Instant::now() < deadline {
+                assert!(runner.advance(core, &parts).is_empty());
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(of_kind(core, kind).len(), count);
+        };
+        let mut first = FullRunner::default();
+        until(&mut first, &mut core, "full_run_retried", 1);
+        // The try that is going ends before the restart, so that its folder is free again.
+        first
+            .going
+            .take()
+            .ok_or("no try is going")?
+            .thread
+            .join()
+            .map_err(|_| "panic")?;
+        // The restarted runner has one further try left, the next one only its fresh try.
+        for no_results in [3, 4] {
+            let mut runner = FullRunner::default();
+            until(&mut runner, &mut core, "full_run_no_result", no_results);
+            assert!(runner.going.is_none());
+            assert_eq!(of_kind(&core, "full_run_retried").len(), 2);
+        }
+        // The red has the number of a snapshot with a full run try, which the bisection does not count.
+        snapshot_red(&mut core, &parts.project.name, 1, &head, &["U-1".to_owned()])?;
+        until(&mut FullRunner::default(), &mut core, "full_run_retried", 3);
+        for failures in [3, 4] {
+            let mut runner = FullRunner::default();
+            until(&mut runner, &mut core, "snapshot_bisect_failed", failures);
+            assert!(runner.advance(&mut core, &parts).is_empty());
+            assert!(runner.bisecting.is_none());
+            assert_eq!(of_kind(&core, "full_run_retried").len(), 4);
+        }
         Ok(())
     }
 

@@ -107,7 +107,7 @@ esac"#;
 
     #[test]
     fn a_connected_cloud_device_is_marked_cloud_and_only_card_events_are_written() {
-        let stand = Stand::new("ok", "echo claude_version=2.1.0");
+        let stand = Stand::new("ok", "echo 'claude_version=2.1.0 (Claude Code)'");
         let mut core = stand.journal();
         let config = stand.config("'proj-a'", &stand.ssh());
         let answer = connect_device(&mut core, &config, "dev-a", "proj-a").unwrap();
@@ -128,7 +128,7 @@ esac"#;
 
     #[test]
     fn a_project_not_admitted_is_refused_before_any_ssh() {
-        let stand = Stand::new("closed", "echo claude_version=2.1.0");
+        let stand = Stand::new("closed", "echo 'claude_version=2.1.0 (Claude Code)'");
         let mut core = stand.journal();
         let config = stand.config("'proj-b'", "/nonexistent/ssh");
         let error = connect_device(&mut core, &config, "dev-a", "proj-a").unwrap_err();

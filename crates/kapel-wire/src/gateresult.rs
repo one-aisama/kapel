@@ -5,9 +5,28 @@ use crate::status::{MoveRecordError, record_move_in};
 use kapel_core::core::{Core, CoreError};
 use kapel_gate::mark::{Fingerprint, GateMark};
 use kapel_gate::review::Verdict;
+use kapel_journal::Recorded;
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::MoveProof;
 use serde_json::json;
+use std::collections::BTreeSet;
+
+/// The name session events carry for the device Kapel itself runs on.
+pub(crate) const LOCAL_DEVICE: &str = "local";
+
+/// Whether the journal holds marks of more than one system for the commit of `mark`: such a result
+/// comes from several devices, so no one device can be named.
+fn of_several_systems(core: &Core, project: &str, unit: &str, mark: &GateMark) -> bool {
+    let events = core.events_after(0).iter().map(Recorded::event);
+    let own = events.filter(|e| e.kind == "system_gate_result" && e.project == project);
+    let systems: BTreeSet<&str> = own
+        .filter(|e| e.unit.as_deref() == Some(unit))
+        .filter_map(|e| e.data.as_ref())
+        .filter(|data| data["mark"]["fingerprint"] == json!(mark.fingerprint()))
+        .filter_map(|data| data["system"].as_str())
+        .collect();
+    systems.len() > 1
+}
 
 /// Records the gate result of a unit; `current` tells whether the mark still lets the tip pass.
 pub fn record_gate_result(
@@ -23,11 +42,15 @@ pub fn record_gate_result(
         "fingerprint": mark.fingerprint().as_str(),
         "current": mark.lets_pass(current),
     });
-    core.record(draft_in(project, "gate_result", Role::Program, Some(unit), data))?;
+    let mut event = draft_in(project, "gate_result", Role::Program, Some(unit), data);
+    event.device = (!of_several_systems(core, project, unit, mark)).then(|| LOCAL_DEVICE.to_owned());
+    core.record(event)?;
     Ok(())
 }
 
 /// Records the verdict of a fresh reviewer; `current` is false once the tip has changed.
+/// Session, harness, model, device and package version are those of the latest reviewer session
+/// created for the unit; with none they stay empty (R-100).
 pub fn record_review(
     core: &mut Core,
     project: &str,
@@ -41,7 +64,17 @@ pub fn record_review(
         "current": verdict.is_current(tip),
         "text": verdict.text(),
     });
-    core.record(draft_in(project, "review_verdict", Role::Reviewer, Some(unit), data))?;
+    let mut event = draft_in(project, "review_verdict", Role::Reviewer, Some(unit), data);
+    let reviewer = core.events_after(0).iter().rev().map(Recorded::event).find(|e| {
+        let of_unit = e.project == project && e.unit.as_deref() == Some(unit);
+        of_unit && e.kind == "session_created" && e.who.role == Role::Reviewer
+    });
+    if let Some(created) = reviewer {
+        event.who = created.who.clone();
+        event.device = created.device.clone();
+        event.package_version = created.package_version.clone();
+    }
+    core.record(event)?;
     Ok(())
 }
 
@@ -74,11 +107,17 @@ pub fn settle_at_gate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::record_created_for;
     use crate::status::{record_move_in, status_event_in};
+    use crate::systemgate::record_system_mark;
     use crate::testdir::TestDir;
+    use kapel_device::card::Os;
     use kapel_gate::review::ReviewerFacts;
     use kapel_gate::steps::{Gate, StepResult};
-    use kapel_journal::State;
+    use kapel_gate::systemstore::OsResultStore;
+    use kapel_journal::{Event, State};
+    use kapel_model::EnvValue;
+    use kapel_sessions::{Effort, Permissions, RoleVariant, SessionRecord, SystemRef};
     use serde_json::Value;
 
     fn core(name: &str) -> Result<(TestDir, Core), CoreError> {
@@ -128,6 +167,27 @@ mod tests {
         Ok(())
     }
 
+    fn last_device(core: &Core) -> Option<String> {
+        core.events_after(0).last()?.event().device.clone()
+    }
+
+    #[test]
+    fn gate_result_names_the_local_device_unless_several_systems_gave_it() -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, mut core) = core("device")?;
+        let fp = Fingerprint::of("abc", "1");
+        let mut store = OsResultStore::default();
+        record_system_mark(&mut core, "demo", &mut store, "U-1", Os::Linux, mark(&[0], &fp))?;
+        record_gate_result(&mut core, "demo", "U-1", &mark(&[0], &fp), &fp)?;
+        assert_eq!(last_device(&core).as_deref(), Some("local"));
+        record_system_mark(&mut core, "demo", &mut store, "U-1", Os::Windows, mark(&[0], &fp))?;
+        record_gate_result(&mut core, "demo", "U-1", &mark(&[0], &fp), &fp)?;
+        assert_eq!(last_device(&core), None);
+        let next = Fingerprint::of("abd", "1");
+        record_gate_result(&mut core, "demo", "U-1", &mark(&[0], &next), &next)?;
+        assert_eq!(last_device(&core).as_deref(), Some("local"));
+        Ok(())
+    }
+
     #[test]
     fn red_mark_lists_failed_steps() -> Result<(), CoreError> {
         let (_dir, mut core) = core("red")?;
@@ -158,6 +218,66 @@ mod tests {
         let data = last_data(&core, "review_verdict").ok_or(CoreError::SeqExhausted)?;
         assert_eq!((&data["accepted"], &data["text"]), (&json!(false), &json!("text")));
         assert_eq!(data["current"], json!(false));
+        Ok(())
+    }
+
+    fn session(number: &str, role: Role) -> SessionRecord {
+        SessionRecord {
+            number: number.into(),
+            device: format!("dev-{number}"),
+            folder: "f".into(),
+            role,
+            model: format!("model-{number}"),
+            effort: Effort::Low,
+            permissions: Permissions::Default,
+            system: SystemRef {
+                name: "sys".into(),
+                package_version: format!("1.{number}"),
+            },
+            variant: RoleVariant::Executor,
+            resumes: None,
+            started_by: None,
+            connection: None,
+        }
+    }
+
+    fn last_verdict(core: &mut Core) -> Result<Event, CoreError> {
+        let fp = Fingerprint::of("abc", "1");
+        record_review(core, "demo", "U-1", &verdict(&fp, true)?, &fp)?;
+        let last = core.events_after(0).last().ok_or(CoreError::SeqExhausted)?;
+        Ok(last.event().clone())
+    }
+
+    #[test]
+    fn verdict_names_the_latest_reviewer_session_of_the_unit() -> Result<(), CoreError> {
+        let (_dir, mut core) = core("reviewer")?;
+        for (number, role, project, unit) in [
+            ("1", Role::Reviewer, "demo", "U-1"),
+            ("2", Role::Reviewer, "demo", "U-1"),
+            ("3", Role::Executor, "demo", "U-1"),
+            ("4", Role::Reviewer, "demo", "U-2"),
+            ("5", Role::Reviewer, "other", "U-1"),
+        ] {
+            record_created_for(&mut core, &session(number, role), project, unit)?;
+        }
+        let event = last_verdict(&mut core)?;
+        assert_eq!(event.who.role, Role::Reviewer);
+        assert_eq!(event.who.session.as_deref(), Some("2"));
+        assert_eq!(event.who.env, Some(EnvValue::Value("claude-code".into())));
+        assert_eq!(event.who.model, Some(EnvValue::Value("model-2".into())));
+        assert_eq!(event.device.as_deref(), Some("dev-2"));
+        assert_eq!(event.package_version.as_deref(), Some("1.2"));
+        Ok(())
+    }
+
+    #[test]
+    fn verdict_without_a_reviewer_session_leaves_the_fields_empty() -> Result<(), CoreError> {
+        let (_dir, mut core) = core("no-reviewer")?;
+        record_created_for(&mut core, &session("1", Role::Executor), "demo", "U-1")?;
+        let event = last_verdict(&mut core)?;
+        assert_eq!(event.who.role, Role::Reviewer);
+        assert_eq!((event.who.session, event.who.env, event.who.model), (None, None, None));
+        assert_eq!((event.device, event.package_version), (None, None));
         Ok(())
     }
 

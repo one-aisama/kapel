@@ -1,12 +1,14 @@
-//! Rule gaps in a center answer, written to the journal as plan items (R-014).
+//! The GAP, RESEARCH and END_WAVE lines of a center answer; rule gaps become plan items in the journal (R-014, R-016).
 
 use crate::base::draft_in;
 use crate::centerapply::ApplyError;
 use crate::plan::record_plan_change;
+use crate::research::{Research, is_requirement_id};
 use kapel_core::core::Core;
 use kapel_journal::Recorded;
 use kapel_model::Role;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::json;
 
 const ITEM_ADDED: &str = "plan_item_added";
@@ -19,31 +21,65 @@ pub struct Gap {
     pub rule: String,
 }
 
-/// Splits the leading `GAP: {..}` lines off an answer; gives the gaps and the rest of the text.
-pub fn split_gaps(text: &str) -> Result<(Vec<Gap>, &str), String> {
-    let (mut gaps, mut rest) = (Vec::new(), text);
-    while let Some(tail) = rest.strip_prefix("GAP:") {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EndWave {
+    reason: String,
+}
+
+/// The leading lines of an answer: its gaps, its researches, the reason to end the wave and the rest of the text.
+pub type Lines<'a> = (Vec<Gap>, Vec<Research>, Option<String>, &'a str);
+
+/// Splits the leading `GAP: {..}`, `RESEARCH: {..}` and `END_WAVE: {..}` lines off an answer.
+pub fn split_lines(text: &str) -> Result<Lines<'_>, String> {
+    let (mut gaps, mut researches, mut end, mut rest) = (Vec::new(), Vec::new(), None, text);
+    loop {
+        let (tag, tail) = rest.split_once(':').unwrap_or_default();
         let (line, after) = tail.split_once('\n').unwrap_or((tail, ""));
-        gaps.push(gap(line.trim())?);
+        match tag {
+            "GAP" => gaps.push(gap(line.trim())?),
+            "RESEARCH" => researches.push(research(line.trim())?),
+            "END_WAVE" if end.is_some() => return Err("only one END_WAVE line is accepted".to_string()),
+            "END_WAVE" => end = Some(object::<EndWave>(tag, line.trim())?.reason),
+            _ => return Ok((gaps, researches, end, rest)),
+        }
         rest = after;
     }
-    Ok((gaps, rest))
+}
+
+/// Like [`split_lines`], for an answer that may not ask for research or the end of the wave.
+pub fn split_gaps(text: &str) -> Result<(Vec<Gap>, &str), String> {
+    match split_lines(text)? {
+        (gaps, researches, None, rest) if researches.is_empty() => Ok((gaps, rest)),
+        _ => Err("a RESEARCH or END_WAVE line is not accepted here".to_string()),
+    }
+}
+
+fn object<T: DeserializeOwned>(tag: &str, body: &str) -> Result<T, String> {
+    // serde also reads a struct from an array, so the object form is checked here.
+    if !body.starts_with('{') {
+        return Err(format!("a {tag} line must hold one JSON object"));
+    }
+    serde_json::from_str(body).map_err(|e| format!("bad {tag} JSON: {e}"))
 }
 
 fn gap(body: &str) -> Result<Gap, String> {
-    // serde also reads a struct from an array, so the object form is checked here.
-    if !body.starts_with('{') {
-        return Err("a GAP line must hold one JSON object".to_string());
-    }
-    let gap: Gap = serde_json::from_str(body).map_err(|e| format!("bad GAP JSON: {e}"))?;
+    let gap: Gap = object("GAP", body)?;
     if gap.title.trim().is_empty() {
         return Err("the title of a GAP line is blank".to_string());
     }
-    let number = gap.rule.strip_prefix("R-").unwrap_or("");
-    if number.len() != 3 || !number.bytes().all(|b| b.is_ascii_digit()) {
+    if !is_requirement_id(&gap.rule) {
         return Err(format!("the rule of a GAP line must be R-NNN, got `{}`", gap.rule));
     }
     Ok(gap)
+}
+
+fn research(body: &str) -> Result<Research, String> {
+    let research: Research = object("RESEARCH", body)?;
+    if research.question.trim().is_empty() {
+        return Err("the question of a RESEARCH line is blank".to_string());
+    }
+    Ok(research)
 }
 
 /// Records each gap whose title is not yet a plan item of the project, with its plan change, authored by the center.
@@ -105,6 +141,43 @@ mod tests {
         for body in bad {
             assert!(split_gaps(&format!("GAP: {body}\nDECISION: rework")).is_err(), "{body}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn research_lines_are_split_off_with_the_gap_lines() -> R {
+        let example = |tag| ANSWER_FORMAT.lines().find(|l| l.starts_with(tag)).ok_or("none");
+        let (gap, asked) = (example("GAP:")?, example("RESEARCH:")?);
+        let text = format!("{asked}\n{gap}\n{asked}\nDECISION: rework\n{{}}");
+        let (gaps, researches, _, rest) = split_lines(&text)?;
+        assert_eq!((gaps.len(), researches.len(), rest), (1, 2, "DECISION: rework\n{}"));
+        assert!(split_gaps(&text).is_err());
+        for body in [
+            "[\"q\",\"P\"]",
+            "{\"question\":\" \",\"relies_on\":\"P\"}",
+            "{\"question\":\"q\"}",
+        ] {
+            assert!(
+                split_lines(&format!("RESEARCH: {body}\nDECISION: rework")).is_err(),
+                "{body}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_second_end_wave_line_is_refused_and_so_is_one_where_only_gaps_are_read() -> R {
+        let line = "END_WAVE: {\"reason\":\"done\"}\n";
+        let one = format!("{line}DECISION: rework\n{{}}");
+        let (_, _, end, rest) = split_lines(&one)?;
+        assert_eq!((end.as_deref(), rest), (Some("done"), "DECISION: rework\n{}"));
+        let second = split_lines(&format!("{line}{one}")).err();
+        assert_eq!(second.as_deref(), Some("only one END_WAVE line is accepted"));
+        let gaps_only = split_gaps(&one).err();
+        assert_eq!(
+            gaps_only.as_deref(),
+            Some("a RESEARCH or END_WAVE line is not accepted here")
+        );
         Ok(())
     }
 

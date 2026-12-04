@@ -9,9 +9,9 @@ use crate::draw::rows::{Cell, Row, Table, blank, c, cs, info, item, text};
 use crate::draw::view::{View, hints};
 use crate::pages::{FolderTarget, Page, PageImpl, Win};
 use crate::source::Source;
-use crate::text::t;
+use crate::text::{fill, t};
 use crate::theme;
-use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 /// The folder the folders of new projects are proposed in.
 const WORK_FOLDER: &str = "~/work";
@@ -54,10 +54,12 @@ impl NewProjectDraft {
         })
     }
 
-    /// The device chosen by hand, otherwise the home device of the primary connection.
+    /// The device chosen by hand, otherwise the home device of the primary connection,
+    /// otherwise the only device there is.
     pub fn device_name(&self, source: &dyn Source) -> String {
         let home = || Some(self.primary_link(source)?.home_device()?.to_owned());
-        self.device.clone().or_else(home).unwrap_or_default()
+        let known = self.device.clone().or_else(home);
+        known.or_else(|| only_device(source)).unwrap_or_default()
     }
 
     /// The folder entered by hand, otherwise the one under the work folder by the name.
@@ -79,6 +81,13 @@ impl NewProjectDraft {
         let first = || Some(source.systems_to_choose().into_iter().next()?.0);
         self.system.clone().or_else(first).unwrap_or_default()
     }
+}
+
+/// The one device that is not withdrawn; none when there are several.
+fn only_device(source: &dyn Source) -> Option<String> {
+    let mut open = source.devices().into_iter().filter(|d| !d.withdrawn);
+    let first = open.next()?;
+    open.next().is_none().then_some(first.name)
 }
 
 /// A value that is changed with the left and right arrows.
@@ -193,8 +202,25 @@ fn change(app: &mut App, step: usize, forward: bool) {
     draft.tidy(source);
 }
 
-/// Creates the project of the draft, resets the draft and opens the creation session.
-/// A refused project leaves the draft as it is.
+/// Creates the folder on the device unless it is there: one level at a time from its nearest
+/// existing parent. The home folder and the root count as existing.
+fn make_folder(source: &mut dyn Source, device: &str, folder: &str) -> Result<(), Refusal> {
+    let mut path = folder.trim_end_matches('/');
+    let mut missing = Vec::new();
+    while !matches!(path, "" | "~") && !source.folder_exists(device, path) {
+        let (parent, name) = path.rsplit_once('/').ok_or(Refusal::Invalid)?;
+        missing.push((parent, name));
+        path = parent;
+    }
+    for (parent, name) in missing.into_iter().rev() {
+        source.create_folder(device, parent, name)?;
+    }
+    Ok(())
+}
+
+/// Creates the folder and the project of the draft, resets the draft and opens the creation
+/// session; without one the form closes and the creation is said.
+/// A refused folder or project leaves the draft as it is.
 fn create(app: &mut App) {
     let (draft, source) = (&app.pages.new_project, app.source.as_ref());
     let mut named = NewProjectDraft {
@@ -214,10 +240,18 @@ fn create(app: &mut App) {
         extra: draft.extra.clone(),
         system: draft.system_name(source),
     };
+    if make_folder(app.source.as_mut(), &project.device, &project.folder).is_err() {
+        return app.say(t("newproject.folders_refused"));
+    }
     match app.source.create_project(&project) {
         Ok(id) => {
             app.pages.new_project = NewProjectDraft::default();
-            app.open_session(&id);
+            if id.is_empty() {
+                app.back();
+                app.say(fill("newproject.created", &[("name", &project.name)]));
+            } else {
+                app.open_session(&id);
+            }
         }
         Err(Refusal::Already) => app.say(t("newproject.create_taken")),
         Err(_) => app.say(t("newproject.create_refused")),
@@ -270,7 +304,10 @@ impl PageImpl for Newproject {
     }
 
     fn form_key(&self, app: &mut App, win: &Win, key: KeyEvent) -> bool {
+        let command = key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         match (win.sel, key.code) {
+            // A Ctrl or Alt combination is not text of the name.
+            (NAME, KeyCode::Char(_)) if command => {}
             (NAME, KeyCode::Char(ch)) => app.pages.new_project.name.push(ch),
             (NAME, KeyCode::Backspace) => {
                 app.pages.new_project.name.pop();
@@ -312,8 +349,14 @@ impl PageImpl for Newproject {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::devices::{DeviceInfo, DeviceSource};
+    use crate::data::harness::HarnessSource;
+    use crate::data::newproject::NewProjectSource;
     use crate::draw::rows::row_text;
-    use crate::shot::{press, sample_app, typed};
+    use crate::sample::Sample;
+    use crate::shot::{ctrl, press, sample_app, typed};
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     #[test]
     fn the_steps_come_in_order_with_their_defaults() {
@@ -427,5 +470,197 @@ mod tests {
         assert_eq!(extras(&app), (vec!["grok-1"], vec!["laptop-windows"]));
         press(&mut app, &[KeyCode::Down, KeyCode::Right]);
         assert_eq!(extras(&app), (vec!["grok-1"], vec![]));
+    }
+
+    #[test]
+    fn keys_with_ctrl_or_alt_do_not_type_into_the_name() {
+        let mut app = sample_app();
+        app.go(Page::NewProject);
+        typed(&mut app, "app");
+        ctrl(&mut app, 'x');
+        app.handle_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::ALT));
+        assert_eq!(app.pages.new_project.name, "app");
+        app.handle_key(KeyEvent::new(KeyCode::Char('S'), KeyModifiers::SHIFT));
+        assert_eq!(app.pages.new_project.name, "appS");
+    }
+
+    #[test]
+    fn the_device_step_skips_a_withdrawn_device() {
+        let mut app = sample_app();
+        app.go(Page::NewProject);
+        assert!(app.source.withdraw_device("console-linux").is_ok());
+        press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Right]);
+        let device = |app: &App| app.pages.new_project.device_name(app.source.as_ref());
+        assert_eq!(device(&app), "laptop-windows");
+        press(&mut app, &[KeyCode::Left]);
+        assert_eq!(device(&app), "desk-linux");
+    }
+
+    /// A source with the sample connections and devices, as the link carries them: no
+    /// connection says its devices. It creates projects without a session.
+    struct Bare {
+        links: Vec<HarnessLink>,
+        devices: Vec<DeviceInfo>,
+        /// The one folder that is there; not even the home folder is listed.
+        there: &'static str,
+        refuses: bool,
+        /// The folders and projects asked for, in their order.
+        asked: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl NewProjectSource for Bare {
+        fn folder_exists(&self, _device: &str, path: &str) -> bool {
+            path == self.there
+        }
+
+        fn create_folder(&mut self, _device: &str, parent: &str, name: &str) -> Result<String, Refusal> {
+            let path = format!("{parent}/{name}");
+            self.asked.borrow_mut().push(path.clone());
+            if self.refuses {
+                return Err(Refusal::Invalid);
+            }
+            Ok(path)
+        }
+
+        fn create_project(&mut self, project: &NewProject) -> Result<String, Refusal> {
+            self.asked.borrow_mut().push(project.name.clone());
+            Ok(String::new())
+        }
+    }
+
+    impl HarnessSource for Bare {
+        fn links(&self) -> Vec<HarnessLink> {
+            self.links.clone()
+        }
+    }
+
+    impl DeviceSource for Bare {
+        fn devices(&self) -> Vec<DeviceInfo> {
+            self.devices.clone()
+        }
+    }
+
+    impl crate::data::sessions::SessionsSource for Bare {}
+    impl crate::data::work::WorkSource for Bare {}
+    impl crate::data::notices::NoticeSource for Bare {}
+    impl crate::data::projects::ProjectsSource for Bare {}
+    impl crate::data::card::CardSource for Bare {}
+    impl crate::data::processes::ProcessSource for Bare {}
+    impl crate::data::systems::SystemsSource for Bare {}
+    impl crate::data::norms::NormsSource for Bare {}
+    impl crate::data::settings::SettingsSource for Bare {}
+
+    fn bare() -> Bare {
+        let sample = Sample::default();
+        let mut links = sample.links();
+        links.iter_mut().for_each(|link| link.devices.clear());
+        let devices = sample.devices();
+        Bare {
+            links,
+            devices,
+            there: "",
+            refuses: false,
+            asked: Rc::default(),
+        }
+    }
+
+    /// Creates a project in the folder over the projects page; gives the app and what was asked.
+    fn created_over(source: Bare, folder: &str) -> (App, Vec<String>) {
+        let asked = Rc::clone(&source.asked);
+        let mut app = App::new(Box::new(source));
+        app.go(Page::Projects);
+        app.open(Page::NewProject);
+        app.pages.new_project.name = "sample-app".to_owned();
+        app.pages.new_project.folder = Some(folder.to_owned());
+        press(&mut app, &[KeyCode::End, KeyCode::Enter]);
+        let asked = asked.borrow().clone();
+        (app, asked)
+    }
+
+    #[test]
+    fn missing_folders_are_made_level_by_level_and_the_creation_is_said() {
+        let (app, asked) = created_over(bare(), "~/work/sample-app/");
+        assert_eq!(asked, ["~/work", "~/work/sample-app", "sample-app"]);
+        assert_eq!(app.win().map(|w| &w.page), Some(&Page::Projects));
+        let said = fill("newproject.created", &[("name", "sample-app")]);
+        assert_eq!(app.toast, Some(said));
+        assert!(app.pages.new_project.name.is_empty());
+        let source = Bare {
+            there: "/srv",
+            ..bare()
+        };
+        let (_, asked) = created_over(source, "/srv/apps/one");
+        assert_eq!(asked, ["/srv/apps", "/srv/apps/one", "sample-app"]);
+        let source = Bare {
+            there: "~/old",
+            ..bare()
+        };
+        assert_eq!(created_over(source, "~/old").1, ["sample-app"]);
+    }
+
+    #[test]
+    fn a_refused_folder_is_said_and_no_project_is_created() {
+        let source = Bare {
+            refuses: true,
+            ..bare()
+        };
+        let (app, asked) = created_over(source, "~/work/sample-app");
+        assert_eq!(asked, ["~/work"]);
+        assert_eq!(app.toast, Some(t("newproject.folders_refused")));
+        assert_eq!(app.win().map(|w| &w.page), Some(&Page::NewProject));
+        assert_eq!(app.pages.new_project.name, "sample-app");
+    }
+
+    #[test]
+    fn the_only_device_is_the_default_without_a_home_device() {
+        let mut source = bare();
+        let mut draft = NewProjectDraft::default();
+        assert_eq!(draft.device_name(&source), "");
+        source.devices[0].withdrawn = true;
+        assert_eq!(draft.device_name(&source), "");
+        source.devices[2].withdrawn = true;
+        assert_eq!(draft.device_name(&source), "console-linux");
+        draft.device = Some("laptop-windows".to_owned());
+        assert_eq!(draft.device_name(&source), "laptop-windows");
+        draft.device = None;
+        source.links[2].devices = vec!["desk-linux".to_owned()];
+        assert_eq!(draft.device_name(&source), "desk-linux");
+        source.links.clear();
+        source.devices.clear();
+        assert_eq!(draft.device_name(&source), "");
+    }
+
+    #[test]
+    fn the_hints_follow_the_selected_step() {
+        let pair = |key: &str, text: &str| (key.to_owned(), t(text));
+        let choose = || vec![pair("←→", "newproject.hint_choose")];
+        let remove = || pair("Backspace", "newproject.hint_remove");
+        let own = [
+            (NAME, vec![]),
+            (PRIMARY, choose()),
+            (DEVICE, choose()),
+            (
+                FOLDER,
+                vec![
+                    (t("newproject.hint_text"), t("newproject.hint_path")),
+                    pair("→", "newproject.hint_browse"),
+                ],
+            ),
+            (CONNECTIONS, vec![pair("→", "newproject.hint_add_connection"), remove()]),
+            (DEVICES, vec![pair("→", "newproject.hint_add_device"), remove()]),
+            (SYSTEM, choose()),
+            (SYSTEM + 1, vec![]),
+        ];
+        for (step, keys) in own {
+            let enter = if step <= SYSTEM {
+                "newproject.hint_next"
+            } else {
+                "newproject.hint_create"
+            };
+            let mut expected = vec![pair("↑↓", "newproject.hint_step")];
+            expected.extend(keys);
+            expected.extend([pair("Enter", enter), pair("Esc", "newproject.hint_back")]);
+            assert_eq!(step_hints(step), expected, "step {step}");
+        }
     }
 }

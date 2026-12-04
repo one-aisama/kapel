@@ -1,15 +1,15 @@
-//! The owner's new session and continuation of a closed one, validated for the live host (R-004).
+//! The owner's new session, continuation of a closed one and message to a session, validated for the live host (R-004, R-125).
 
-use crate::backend::registered;
-use crate::live::Live;
+use crate::backend::{ready, registered};
+use crate::live::{Job, Live, SessionEnd};
 use kapel_core::core::Core;
-use kapel_core::pages::Refusal;
-use kapel_journal::Recorded;
+use kapel_core::pages::{ActLater, Refusal};
+use kapel_journal::{Event, Recorded};
 use kapel_link::Done;
 use kapel_model::Role;
 use kapel_project::archive::archived;
-use kapel_sessions::{Effort, Permissions, Registry};
-use serde_json::Value;
+use kapel_sessions::{Effort, Permissions, Registry, SessionRecord};
+use serde_json::{Value, json};
 
 fn refused(why: String) -> Refusal {
     Refusal::Refused(why)
@@ -85,11 +85,57 @@ pub fn check(events: &[Recorded], texts: Texts<'_>) -> Result<Parameters, Refusa
 pub fn start(core: &mut Core, live: &mut impl Live, texts: Texts<'_>) -> Result<Done, Refusal> {
     let parameters = check(core.events_after(0), texts)?;
     let seq = live.start_session(core, texts.project, parameters, texts.message)?;
-    Ok(Done { seq: Some(seq) })
+    Ok(done(seq))
+}
+
+fn done(seq: u64) -> Done {
+    Done { seq: Some(seq) }
+}
+
+/// The slow action that runs the job of the hook, then its end.
+fn deferred(job: Job<SessionEnd>) -> ActLater {
+    Box::new(move || {
+        let end = job();
+        Box::new(move |core: &mut Core| end(core).map(done))
+    })
+}
+
+/// As `start`, but a job of the hook runs later.
+pub fn start_later(core: &mut Core, live: &mut impl Live, texts: Texts<'_>) -> ActLater {
+    let parameters = match check(core.events_after(0), texts) {
+        Ok(parameters) => parameters,
+        Err(refusal) => return ready(Err(refusal)),
+    };
+    match live.session_job(core.events_after(0), texts.project, &parameters, texts.message) {
+        Some(job) => deferred(job),
+        None => ready(
+            live.start_session(core, texts.project, parameters, texts.message)
+                .map(done),
+        ),
+    }
 }
 
 /// Continues the closed session `number` with the owner's message.
 pub fn resume(core: &mut Core, live: &mut impl Live, number: &str, message: &str) -> Result<Done, Refusal> {
+    let (project, closed) = continuable(core, number, message)?;
+    let seq = live.continue_session(core, &project, closed, message)?;
+    Ok(done(seq))
+}
+
+/// As `resume`, but a job of the hook runs later.
+pub fn resume_later(core: &mut Core, live: &mut impl Live, number: &str, message: &str) -> ActLater {
+    let (project, closed) = match continuable(core, number, message) {
+        Ok(found) => found,
+        Err(refusal) => return ready(Err(refusal)),
+    };
+    match live.continuation_job(core.events_after(0), &project, &closed, message) {
+        Some(job) => deferred(job),
+        None => ready(live.continue_session(core, &project, closed, message).map(done)),
+    }
+}
+
+/// The project and record of the session `number`, if the owner may continue it with `message`.
+fn continuable(core: &Core, number: &str, message: &str) -> Result<(String, SessionRecord), Refusal> {
     not_blank("message", message)?;
     let registry = Registry::from_events(core.events_after(0));
     let entry = registry.get(number);
@@ -97,10 +143,25 @@ pub fn resume(core: &mut Core, live: &mut impl Live, number: &str, message: &str
     if !entry.state.is_some_and(|state| state.is_terminal()) {
         return Err(refused(format!("session {number} is still open")));
     }
-    let project = &entry.project;
-    open_project(core.events_after(0), project)?;
-    let seq = live.continue_session(core, project, entry.record.clone(), message)?;
-    Ok(Done { seq: Some(seq) })
+    open_project(core.events_after(0), &entry.project)?;
+    Ok((entry.project.clone(), entry.record.clone()))
+}
+
+/// Hands the owner's message to the session `session`; the journal keeps its length, never its text.
+pub fn say(core: &mut Core, live: &mut impl Live, session: &str, text: &str) -> Result<Done, Refusal> {
+    not_blank("text", text)?;
+    let registry = Registry::from_events(core.events_after(0));
+    let entry = registry.get(session);
+    let entry = entry.ok_or_else(|| refused(format!("no session {session}")))?;
+    open_project(core.events_after(0), &entry.project)?;
+    live.say(session, text)?;
+    let who = json!({"role": "owner", "session": session});
+    let data = json!({"chars": text.chars().count()});
+    let event = json!({"seq": 0, "kind": "owner_message", "project": entry.project, "who": who, "data": data});
+    let event: Event = serde_json::from_value(event).map_err(|e| Refusal::Unavailable(e.to_string()))?;
+    let recorded = core.record(event).map_err(|e| Refusal::Unavailable(e.to_string()))?;
+    let seq = Some(recorded.event().seq);
+    Ok(Done { seq })
 }
 
 #[cfg(test)]
@@ -110,16 +171,23 @@ mod tests {
     use crate::live::NoLive;
     use kapel_core::pages::Pages;
     use kapel_link::Action;
-    use kapel_sessions::SessionRecord;
-    use serde_json::{Value, json};
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
     /// Keeps what the hook was handed.
     #[derive(Default)]
-    struct Host(Vec<(String, String, String)>, Vec<(String, Parameters, String)>);
+    struct Host(
+        Vec<(String, String, String)>,
+        Vec<(String, Parameters, String)>,
+        Vec<(String, String)>,
+    );
 
     impl Live for Host {
+        fn say(&mut self, session: &str, text: &str) -> Result<(), Refusal> {
+            self.2.push((session.into(), text.into()));
+            Ok(())
+        }
+
         fn continue_session(&mut self, _: &mut Core, project: &str, c: SessionRecord, m: &str) -> Result<u64, Refusal> {
             self.0.push((project.into(), c.number, m.into()));
             Ok(42)
@@ -135,6 +203,34 @@ mod tests {
         let who = json!({"role": "owner", "session": session});
         let event = json!({"seq": 0, "kind": kind, "project": project, "who": who, "data": data});
         Ok(core.record(serde_json::from_value(event)?).map(drop)?)
+    }
+
+    /// Offers only job forms; the end of a job answers 7 plus the number of jobs asked so far.
+    #[derive(Default)]
+    struct Slow(u64);
+
+    impl Slow {
+        fn job(&mut self) -> Option<Job<SessionEnd>> {
+            self.0 += 1;
+            let seq = 7 + self.0;
+            Some(Box::new(move || Box::new(move |_: &mut Core| Ok(seq))))
+        }
+    }
+
+    impl Live for Slow {
+        fn session_job(&mut self, _: &[Recorded], _: &str, _: &Parameters, _: &str) -> Option<Job<SessionEnd>> {
+            self.job()
+        }
+
+        fn continuation_job(&mut self, _: &[Recorded], _: &str, _: &SessionRecord, _: &str) -> Option<Job<SessionEnd>> {
+            self.job()
+        }
+    }
+
+    /// Runs the slow action as the server does: first its job, then its end.
+    fn later<L: Live>(core: &mut Core, backend: &mut Backend<L>, action: &Action) -> Result<Done, Refusal> {
+        let slow = backend.act_later(core, action);
+        slow.ok_or_else(|| Refusal::Unavailable("no slow action".into()))?()(core)
     }
 
     fn act(core: &mut Core, backend: &mut Backend<Host>, number: &str, message: &str) -> Result<Done, Refusal> {
@@ -234,6 +330,16 @@ mod tests {
         let mut backend = Backend::new(Host::default());
         assert_eq!(act(&mut core, &mut backend, "1", "on"), Ok(Done { seq: Some(42) }));
         assert_eq!(backend.live.0, [("p".into(), "1".into(), "on".into())]);
+        let on = |message: &str| Action::ContinueSession {
+            number: "1".into(),
+            message: message.into(),
+        };
+        assert_eq!(later(&mut core, &mut backend, &on("on")), Ok(Done { seq: Some(42) }));
+        let mut slow = Backend::new(Slow::default());
+        assert_eq!(later(&mut core, &mut slow, &on("on")), Ok(Done { seq: Some(8) }));
+        let refused = later(&mut core, &mut slow, &on(" "));
+        assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
+        assert_eq!(slow.live.0, 1);
         let bad = [("1", " "), ("2", "on"), ("3", "on"), ("9", "on")];
         let mut refusals: Vec<_> = bad.map(|(n, m)| act(&mut core, &mut backend, n, m)).into();
         put(&mut core, "project_archived", "p", None, json!({}))?;
@@ -241,7 +347,7 @@ mod tests {
         for refusal in refusals {
             assert!(matches!(refusal, Err(Refusal::Refused(_))), "{refusal:?}");
         }
-        assert_eq!(backend.live.0.len(), 1);
+        assert_eq!(backend.live.0.len(), 2);
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
@@ -273,8 +379,50 @@ mod tests {
         let refused = backend.act(&mut core, &new(" "));
         assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
         assert_eq!(backend.live.1.len(), 1);
+        assert_eq!(later(&mut core, &mut backend, &new("d")), Ok(Done { seq: Some(43) }));
+        let mut slow = Backend::new(Slow::default());
+        assert_eq!(later(&mut core, &mut slow, &new("d")), Ok(Done { seq: Some(8) }));
+        let refused = later(&mut core, &mut slow, &new(" "));
+        assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
+        assert_eq!(slow.live.0, 1);
         let unserved = Backend::new(NoLive).act(&mut core, &new("d"));
         assert!(matches!(unserved, Err(Refusal::Unavailable(_))), "{unserved:?}");
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_message_reaches_the_hook_and_only_its_length_is_recorded() -> R {
+        let (dir, mut core) = core_with_project("saysession")?;
+        let record = json!({
+            "number": "1", "device": "d", "folder": "f", "role": "executor", "model": "m",
+            "effort": "low", "permissions": "plan", "variant": "executor",
+            "system": {"name": "web", "package_version": "1"}, "resumes": null,
+        });
+        put(&mut core, "session_created", "p", Some("1"), record)?;
+        let send = |session: &str, text: &str| Action::SendMessage {
+            session: session.into(),
+            text: text.into(),
+        };
+        let mut backend = Backend::new(Host::default());
+        let done = backend.act(&mut core, &send("1", "secret words"));
+        assert_eq!(backend.live.2, [("1".into(), "secret words".into())]);
+        let last = core.events_after(0).last().ok_or("no event")?.event();
+        assert_eq!(done, Ok(Done { seq: Some(last.seq) }));
+        let kept = serde_json::to_value(last)?;
+        assert_eq!(kept["kind"], "owner_message");
+        assert_eq!(kept["project"], "p");
+        assert_eq!(kept["who"], json!({"role": "owner", "session": "1"}));
+        assert_eq!(kept["data"], json!({"chars": 12}));
+        let count = core.events_after(0).len();
+        for (session, text) in [("1", " \n"), ("9", "on")] {
+            let refusal = backend.act(&mut core, &send(session, text));
+            assert!(matches!(refusal, Err(Refusal::Refused(_))), "{refusal:?}");
+        }
+        assert_eq!(backend.live.2.len(), 1);
+        let unserved = Backend::new(NoLive).act(&mut core, &send("1", "on"));
+        assert_eq!(unserved, Err(Refusal::Unavailable("no live session host".into())));
+        assert_eq!(core.events_after(0).len(), count);
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }

@@ -13,7 +13,6 @@ use kapel_model::{Role, UnitStatus};
 use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
 use kapel_runs::local::{GateRun, Limiter, Step};
-use kapel_runs::sandbox::Sandbox;
 use kapel_wire::systemchecks::{SystemCheck, system_checks};
 use kapel_wire::unitclone::create_unit_folder;
 
@@ -150,7 +149,7 @@ pub fn spawn_full_run(
             return planned(&steps);
         }
         let run = match revert_in(&folder, &reverts) {
-            Ok(()) => match merge_sandbox(Sandbox::default(), &project, &folder) {
+            Ok(()) => match merge_sandbox(crate::wingate::sandbox(), &project, &folder) {
                 Some(sandbox) => suites.run_waiting(&folder, &steps, &limiter, &sandbox, &waited),
                 None => planned(&steps),
             },

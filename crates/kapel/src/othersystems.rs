@@ -11,10 +11,9 @@ use kapel_gate::required::system_name;
 use kapel_gate::results::RunDecision;
 use kapel_gate::steps::Gate;
 use kapel_journal::Recorded;
-use kapel_metrics::settings::Settings;
 use kapel_model::RunOutcome;
 use kapel_runs::local::Step;
-use kapel_wire::settingslog::settings_from_events;
+use kapel_wire::settingslog::device_loss_retries;
 use kapel_wire::systemgate::{record_system_mark, system_store};
 use serde_json::json;
 
@@ -133,12 +132,7 @@ impl OtherSystems {
 /// Journals one more try of the gate of `system` for the unit and commit; false when the setting
 /// device_loss_retries allows no more (R-064).
 fn retry(core: &mut Core, project: &str, (unit, commit): (&str, &str), system: Os) -> Result<bool, CoreError> {
-    let name = "device_loss_retries";
-    let limit = settings_from_events(core.events_after(0), project)
-        .ok()
-        .and_then(|settings| settings.get(name))
-        .or_else(|| Settings::default_of(name))
-        .unwrap_or_default();
+    let limit = device_loss_retries(core.events_after(0), project);
     let system = system_name(system);
     let events = core.events_after(0).iter().map(Recorded::event);
     let own = events.filter(|e| e.kind == RETRIED && e.project == project);

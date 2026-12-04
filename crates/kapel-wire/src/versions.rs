@@ -67,7 +67,8 @@ fn recorded<'a>(events: &'a [Recorded], project: &'a str) -> impl Iterator<Item 
 }
 
 /// The channels of a project rebuilt from the journal: published and restored versions, then the
-/// recorded answers; stable holds released and restored versions in journal order.
+/// recorded answers; stable holds released and restored versions in journal order, without the bad ones a
+/// restore took out and no later release put back.
 pub fn channels_from_journal(events: &[Recorded], project: &str) -> Result<Channels, VersionsError> {
     let mut channels = Channels::default();
     for e in recorded(events, project) {
@@ -81,10 +82,18 @@ pub fn channels_from_journal(events: &[Recorded], project: &str) -> Result<Chann
     let moves = all.filter(|e| (e.kind == RESTORED || e.kind == "version_released") && e.project == project);
     channels.stable.clear();
     for e in moves {
-        let version = e.data.as_ref().and_then(|d| d.get("version")?.as_str()?.parse().ok());
-        channels
-            .stable
-            .push(version.ok_or(VersionsError::Unreadable { seq: e.seq })?);
+        let read = |key: &str| {
+            let version = e
+                .data
+                .as_ref()
+                .and_then(|d| d.get(key)?.as_str()?.parse::<Version>().ok());
+            version.ok_or(VersionsError::Unreadable { seq: e.seq })
+        };
+        if e.kind == RESTORED {
+            let bad = read("bad")?;
+            channels.stable.retain(|v| *v != bad);
+        }
+        channels.stable.push(read("version")?);
     }
     Ok(channels)
 }
@@ -257,30 +266,36 @@ mod tests {
         Ok(())
     }
 
+    /// The owner says yes on `v`, and it is released.
+    fn say_yes_and_release(core: &mut Core, v: Version) -> R {
+        let (text, target) = ("yes", v.to_string());
+        let subject = Subject {
+            project: "p".into(),
+            target,
+        };
+        let word = OwnerWord {
+            kind: WordKind::Version,
+            text: text.into(),
+            subject,
+            at_ms: 7,
+            verdict: Some(Verdict::Yes),
+            reason: None,
+            plan_change: None,
+        };
+        record_word(core, &word)?;
+        let mut channels = channels_from_journal(core.events_after(0), "p")?;
+        release_version(core, "p", &mut channels, &v).map_err(|e| format!("{e:?}"))?;
+        Ok(())
+    }
+
     #[test]
-    fn a_restored_version_is_third_in_stable_after_reopen_and_the_notice_waits() -> R {
+    fn a_restore_takes_the_bad_version_out_of_stable_until_a_new_yes_and_the_notice_waits() -> R {
         let dir = TestDir::new("versions", "restore")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let first = publish_version(&mut core, "p", "aaa")?;
         let bad = publish_version(&mut core, "p", "bbb")?;
         for v in [first, bad] {
-            let (text, target) = ("yes", v.to_string());
-            let subject = Subject {
-                project: "p".into(),
-                target,
-            };
-            let word = OwnerWord {
-                kind: WordKind::Version,
-                text: text.into(),
-                subject,
-                at_ms: 7,
-                verdict: Some(Verdict::Yes),
-                reason: None,
-                plan_change: None,
-            };
-            record_word(&mut core, &word)?;
-            let mut channels = channels_from_journal(core.events_after(0), "p")?;
-            release_version(&mut core, "p", &mut channels, &v).map_err(|e| format!("{e:?}"))?;
+            say_yes_and_release(&mut core, v)?;
         }
         let release_as = Version { patch: 2, ..bad };
         assert!(matches!(
@@ -289,14 +304,17 @@ mod tests {
         ));
         assert_eq!(restore_version(&mut core, "p", bad, first)?, "aaa");
         drop(core);
-        let core = Core::open(&dir.join("j.jsonl"))?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
         let channels = channels_from_journal(core.events_after(0), "p")?;
-        assert_eq!(channels.stable, [first, bad, release_as]);
+        assert_eq!(channels.stable, [first, release_as]);
         assert_eq!(channels.versions.iter().map(|r| r.snapshot).max(), Some(3));
         assert_eq!(channels.fast.last(), Some(&release_as));
         let waiting = waiting_from_events(core.events_after(0));
         let notice = waiting.iter().find(|w| w.id == "rollback-p-0.1.1").ok_or("no notice")?;
         assert!(notice.title.contains("0.1.0") && notice.title.contains("0.1.2"));
+        say_yes_and_release(&mut core, bad)?;
+        let channels = channels_from_journal(core.events_after(0), "p")?;
+        assert_eq!(channels.stable, [first, release_as, bad]);
         Ok(())
     }
 }

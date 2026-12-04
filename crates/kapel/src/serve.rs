@@ -7,13 +7,14 @@ use crate::devcheck::check_local_device;
 use crate::devdesk::DeviceDesk;
 use crate::devjournal::record_local_check;
 use crate::devload::Meters;
-use crate::drive::Driver;
+use crate::drive::{Driver, share_stops};
 use crate::feed::{FeedParts, LocalFeed};
+use crate::fleet::FleetAlive;
 use crate::fleetpackages::FleetPackages;
 use crate::harness::{HarnessParts, LocalHarness};
 use crate::host::Host;
 pub use crate::localconfig::local_config_text;
-use crate::localconfig::local_pin;
+use crate::localconfig::{connection_dirs, local_pin};
 use crate::pagescreation::CreationParts;
 use crate::pageslive::HostLive;
 use crate::projectfiles::{ProjectFiles, known_requirements, load_project_or};
@@ -36,6 +37,7 @@ use kapel_wire::giveout::GiveOutInputs;
 use kapel_wire::planjournal::record_plan_file;
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::settingslog::{change_list_setting, settings_from_events};
+use std::collections::HashSet;
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -51,9 +53,11 @@ pub struct ServeOptions {
     pub claude: String,
 }
 
-/// The pages of a served core: live facts come from the driver's session host, none without one (R-125).
-pub fn pages(driver: Option<&Driver>) -> Box<dyn Pages> {
-    let Some((driver, host)) = driver.and_then(|driver| Some((driver, driver.host()?))) else {
+/// The pages of a served core: live facts come from the session hosts of the drivers, none without one (R-125).
+/// What belongs to no one project is the first driver's (R-060).
+pub fn pages<'a>(drivers: impl IntoIterator<Item = &'a Driver>) -> Box<dyn Pages> {
+    let mut hosted = drivers.into_iter().filter_map(|driver| Some((driver, driver.host()?)));
+    let Some((driver, host)) = hosted.next() else {
         return Box::new(Backend::new(NoLive));
     };
     let mut live = HostLive::new(host).with_ssh_devices(driver.ssh_devices().to_vec());
@@ -66,10 +70,13 @@ pub fn pages(driver: Option<&Driver>) -> Box<dyn Pages> {
     if let Some(parts) = driver.creation() {
         live = live.with_outside(PathBuf::from(&parts.claude)).with_creation(parts);
     }
-    match driver.served() {
-        Some((name, folder)) => Box::new(Backend::new(live.with_project(name, folder))),
-        None => Box::new(Backend::new(live)),
+    if let Some((name, folder)) = driver.served() {
+        live = live.with_project(name, folder);
     }
+    for (other, host) in hosted {
+        live = live.with_further(host, other.served(), other.creation());
+    }
+    Box::new(Backend::new(live))
 }
 
 /// The driver of `kapel serve --project`: checks this device, then builds with the local config and `claude`.
@@ -102,6 +109,24 @@ pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -
     with_local_desk(core, driver, &name, &config_text)
 }
 
+/// One [`local_driver`] per project folder, in the order given, on the one core, with one set of owner stops
+/// (R-060). Two folders of one project name are refused before any driver is built.
+pub fn local_drivers(core: &mut Core, projects: Vec<PathBuf>, device: Option<String>) -> Result<Vec<Driver>, String> {
+    let mut names = HashSet::new();
+    for project in &projects {
+        let name = read_project(core, project)?.0.file.name;
+        if !names.insert(name.clone()) {
+            return Err(format!("two project folders have the project name {name}"));
+        }
+    }
+    let built = projects
+        .into_iter()
+        .map(|project| local_driver(core, project, device.clone()));
+    let mut drivers = built.collect::<Result<Vec<_>, _>>()?;
+    share_stops(&mut drivers);
+    Ok(drivers)
+}
+
 /// The desk of `serve --project` without `--device`: this device runs the sessions, and the sign of life is
 /// the fleet's when the driver places lines; the packages of a fleet are checked (R-062, R-063, R-067, R-083).
 pub fn with_local_desk(core: &mut Core, driver: Driver, name: &str, config_text: &str) -> Result<Driver, String> {
@@ -118,7 +143,7 @@ pub fn with_local_desk(core: &mut Core, driver: Driver, name: &str, config_text:
 
 /// The desk of `serve --device`: it probes the ssh devices of `config_text` and holds every line
 /// while the session device `device` is not in the pool or its package is not good (R-062, R-083). The package
-/// is checked off the turn, in place of the driver's own check (R-010, R-037).
+/// is checked off the turn; the build of a pinned driver makes no check of its own (R-010, R-037).
 pub fn with_ssh_desk(
     core: &mut Core,
     driver: Driver,
@@ -129,7 +154,7 @@ pub fn with_ssh_desk(
     let devices = parse_ssh_devices(config_text).map_err(named("the ssh devices of the local config"))?;
     let mut session = crate::fleet::fleet(config_text, core.events_after(0), name)?;
     session.retain(|id, _| id == device);
-    // Without its repository nothing would check the package once the driver's check is gone.
+    // Without its repository nothing would check the package the desk is to hold the lines for.
     if session.is_empty() {
         return Err(format!("device {device} is not connected for project {name}"));
     }
@@ -140,7 +165,9 @@ pub fn with_ssh_desk(
         driver.without_env_check(),
         name,
         config_text,
-        Box::new(SshAlive { devices }),
+        Box::new(FleetAlive {
+            ssh: SshAlive { devices },
+        }),
         (Some(device), Some(packages)),
     )
 }
@@ -185,6 +212,7 @@ pub fn build_driver(core: &mut Core, options: ServeOptions) -> Result<Driver, St
 
 /// [`build_driver`] with the version the device check read (a `claude_version` of the local config wins over it)
 /// and the repository of the pinned ssh device; without one the lines go over the project's fleet, if it has one.
+/// A pinned driver checks no package and gives out no unit until [`with_ssh_desk`] gave it a desk that does (R-083).
 pub fn build_with(
     core: &mut Core,
     options: ServeOptions,
@@ -212,6 +240,7 @@ pub fn build_with(
         .clone();
     let limiter = kapel_runs::local::parse_limiter(&config_text).map_err(named("the limiter of the local config"))?;
     let assumed = crate::usage::assumed_percent(&config_text)?;
+    crate::wingate::load(&config_text)?;
     let pin = local_pin(&config_text, probed)?;
     let ssh_devices = parse_ssh_devices(&config_text).map_err(named("the ssh devices of the local config"))?;
     let name = file.name.clone();
@@ -233,7 +262,7 @@ pub fn build_with(
     record_first_connections(core).map_err(named("the record of the first connected environments"))?;
     let next = kapel_sessions::Registry::from_events(core.events_after(0)).next_number();
     let next = next.parse::<u64>().map_err(named("the next session number"))?;
-    let host = Arc::new(Host::new()?);
+    let host = Arc::new(Host::new()?.with_connection_dirs(connection_dirs(&config_text)?));
     let known_requirements = known_requirements(&requirements);
     let stop = settings.get("usage_stop_percent").unwrap_or(99);
     let desk_parts = CenterParts {
@@ -271,12 +300,15 @@ pub fn build_with(
     let known = ids.map(|(rule, (_, check))| (rule.id.clone(), check.clone())).collect();
     let rules = loaded.rules;
     let read_limit = settings.get("read_limit_lines");
-    let harness = LocalHarness::new(parts, next).with_read_limit(read_limit);
+    let cards = crate::devcard::cards_from_events(core.events_after(0), &name);
+    let harness = LocalHarness::new(parts, next)
+        .with_read_limit(read_limit)
+        .with_device_cards(&cards);
     let remote = remote.map(Arc::new);
-    let env_device = remote.as_ref().map_or("local", |r| r.device.id.as_str()).to_string();
+    // The package of a pinned device is the desk's to check, off the turn: no install over ssh here (R-010).
     let env_check = match &remote {
-        Some(remote) => crate::remoteenv::driver_check(remote.clone(), file.clone())?,
-        None => crate::envcheck::driver_check(units.clone(), file.clone())?,
+        Some(_) => None,
+        None => Some(crate::envcheck::driver_check(units.clone(), file.clone())?),
     };
     // The unit folders of every admitted ssh device are removed, a pinned one's too (R-015, R-063).
     let mut admitted = crate::fleet::fleet(&config_text, core.events_after(0), &name)?;
@@ -299,15 +331,11 @@ pub fn build_with(
     let inputs = GiveOutInputs {
         // The driver takes the tip from the feed at every turn.
         base_tip: None,
-        // The driver's environment check sets it before a unit is given out.
+        // The driver's environment check sets it before a unit is given out; a pinned driver waits for its desk.
         env_version_checked: false,
         known_requirements,
     };
-    let places = Places {
-        remote,
-        fleet,
-        devices: ssh_devices.clone(),
-    };
+    let places = Places { remote, fleet };
     let (executor, feed, placer) = wire(harness, feed, places, (name.clone(), plan.clone(), rules));
     let stops = feed.stops();
     let mut driver = Driver::new(plan, name, inputs, settings, Vec::new(), executor, Box::new(feed)).with_host(host);
@@ -315,7 +343,10 @@ pub fn build_with(
         driver = driver.with_placer(placer);
     }
     let driver = driver.with_stops(stops).with_creation(creation).with_remover(remover);
-    let driver = driver.with_env_check(&env_device, env_check).with_folder(project);
+    let mut driver = driver.with_folder(project);
+    if let Some(check) = env_check {
+        driver = driver.with_env_check("local", check);
+    }
     Ok(driver.with_ssh_devices(ssh_devices))
 }
 
@@ -428,6 +459,29 @@ what = "w"
     }
 
     #[test]
+    fn a_pinned_driver_installs_nothing_and_gives_out_no_unit_without_a_desk() -> Outcome {
+        let (dir, repo) = sample("pinned-nogate")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let stand = crate::remoteclone::tests::Fixture::new("pinned-nogate", crate::remoteclone::tests::LOCAL_SH);
+        let options = ServeOptions {
+            project: repo,
+            config_text: "usage_assumed_percent = 10".into(),
+            claude: "claude".into(),
+        };
+        let mut driver = build_with(&mut core, options, None, Some(stand.remote()))?;
+        // An install would have made the package repository, and its folders, under the device root.
+        assert!(!stand.0.join("root").exists());
+        let turn = format!("{:?}", driver.turn(&mut core));
+        assert!(
+            turn.contains("Environment package version for unit U-1 is not checked."),
+            "{turn}"
+        );
+        assert!(!turn.contains("Started { unit"), "{turn}");
+        assert!(!stand.0.join("root").exists());
+        Ok(())
+    }
+
+    #[test]
     fn a_connected_ssh_device_of_the_config_makes_a_fleet_driver() -> Outcome {
         let (dir, repo) = sample("fleet")?;
         let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
@@ -492,6 +546,44 @@ done
             "{events:#?}"
         );
         assert!(!has(&core, "inbox_item_added"), "{events:#?}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_desk_of_a_pinned_serve_keeps_the_local_device_past_the_silent_time() -> Outcome {
+        let (dir, repo) = sample("pinned-local")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let mut settings = settings_from_events(core.events_after(0), "demo")?;
+        for name in ["device_silent_secs", "device_probe_secs"] {
+            kapel_wire::settingslog::change_setting(&mut core, &mut settings, "demo", name, 1, "owner", "test", 1)?;
+        }
+        let id = kapel_device::DeviceId::new("local").map_err(|error| format!("{error:?}"))?;
+        let card = serde_json::json!({"os": "linux", "os_version": "6", "memory_mib": 4096, "cores": 8,
+            "cpu_model": "m", "programs": {}, "env_version": "3", "projects": ["demo"], "kind": "own"});
+        for (kind, data) in [
+            ("device_added", card.clone()),
+            ("device_confirmed", serde_json::json!({})),
+        ] {
+            core.record(kapel_wire::device::device_event(kind, &id, data))?;
+        }
+        // The session device is connected but not in the pool, so no line starts; its ssh answers nothing.
+        let session = kapel_device::DeviceId::new("dev-a").map_err(|error| format!("{error:?}"))?;
+        core.record(kapel_wire::device::device_event("device_added", &session, card))?;
+        let config = "[[ssh_device]]\nid = 'dev-a'\nuser = 'builder'\naddress = 'host.example'\nssh = 'false'\n\
+                      key = '/k/test-key'\nroot = '/work'\nprojects = ['demo']\nenv_version = '3'\n";
+        let options = ServeOptions {
+            project: repo,
+            config_text: String::new(),
+            claude: "claude".into(),
+        };
+        let driver = build_driver(&mut core, options)?;
+        let mut driver = with_ssh_desk(&mut core, driver, "demo", config, "dev-a")?;
+        driver.turn(&mut core);
+        // Whole seconds: more than the silent time of one second has passed after two.
+        std::thread::sleep(std::time::Duration::from_millis(2100));
+        driver.turn(&mut core);
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        assert!(!events.any(|e| e.kind == "device_vanished" && e.device.as_deref() == Some("local")));
         Ok(())
     }
 

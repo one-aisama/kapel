@@ -9,6 +9,7 @@ pub mod layout;
 pub mod linkcache;
 pub mod live;
 pub mod mouse;
+pub mod nocore;
 pub mod pages;
 pub mod run;
 pub mod sample;
