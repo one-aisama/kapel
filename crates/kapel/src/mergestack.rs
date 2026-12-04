@@ -1,6 +1,6 @@
 //! The running merges of one project, in queue order: the first one is next to move main (R-074, R-041).
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::num::NonZero;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -16,8 +16,11 @@ use kapel_wire::settingslog::settings_from_events;
 use serde_json::{Value, json};
 
 use crate::feed::{FeedParts, program_event, steps, write};
-use crate::mergejob::{MergeAsk, Ran, Settled, settle, spawn_merge_flagged};
+use crate::localos::local_os;
+use crate::mergejob::{MergeAsk, Ran, Settled, retries, settle_on, spawn_merge_flagged};
 use crate::queued::next_queued;
+use crate::remoteclone::RemoteRepo;
+use crate::retryplace;
 use crate::suite::Suites;
 
 /// One running merge.
@@ -46,6 +49,8 @@ impl Running {
 #[derive(Default)]
 pub(crate) struct MergeStack {
     pub(crate) running: VecDeque<Running>,
+    /// The devices a further try of a merge gate may run on (R-064).
+    pub(crate) fleet: BTreeMap<String, Arc<RemoteRepo>>,
 }
 
 impl MergeStack {
@@ -67,7 +72,7 @@ impl MergeStack {
             return Vec::new();
         };
         let ran = first.thread.join().map_err(|_| "the merge thread panicked".to_owned());
-        let settled = ran.map_or_else(Settled::Held, |ran| settle(core, ran));
+        let settled = ran.map_or_else(Settled::Held, |ran| settle_on(core, ran, &self.fleet));
         let moved = matches!(&settled, Settled::Signals(signals)
             if signals.iter().any(|signal| matches!(signal, Signal::Merged { .. })));
         if !moved {
@@ -109,14 +114,23 @@ impl MergeStack {
                 return;
             };
             taken.insert(unit.clone());
+            let tries = retries(events, name, &unit);
+            let place = retryplace::place(&self.fleet, local_os(), tries);
             self.running
-                .push_back(start(parts, events, unit, change, below.flatten()));
+                .push_back(start(parts, events, (unit, change), below.flatten(), place));
         }
     }
 }
 
-/// Starts the merge of `unit` on top of `base`, or without one on the main branch.
-fn start(parts: &FeedParts, events: &[Recorded], unit: String, change: String, base: Option<String>) -> Running {
+/// Starts the merge of `unit` on top of `base`, or without one on the main branch; its gate runs
+/// on `place`, or on this device without one.
+fn start(
+    parts: &FeedParts,
+    events: &[Recorded],
+    (unit, change): (String, String),
+    base: Option<String>,
+    place: Option<Arc<RemoteRepo>>,
+) -> Running {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
     let prepared = Arc::<OnceLock<Option<String>>>::default();
@@ -138,7 +152,8 @@ fn start(parts: &FeedParts, events: &[Recorded], unit: String, change: String, b
     let waited = Arc::new(AtomicBool::new(false));
     let steps = steps(parts, &unit, events);
     let version = crate::wire_guard::package_version(&parts.project.name, &unit, events);
-    let thread = spawn_merge_flagged(ask, steps, parts.limiter.clone(), version, Arc::clone(&waited));
+    let flag = Arc::clone(&waited);
+    let thread = spawn_merge_flagged(ask, steps, parts.limiter.clone(), version, flag, place);
     Running {
         unit,
         thread,

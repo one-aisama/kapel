@@ -85,7 +85,9 @@ fn lines(messages: &[Message], w: usize) -> Vec<Spans> {
                     (name.clone(), theme::bright()),
                     (format!(" {arg}"), theme::dim()),
                 ]);
-                out.push(vec![(format!("  └ {result}"), theme::dim())]);
+                if !result.is_empty() {
+                    out.push(vec![(format!("  └ {result}"), theme::dim())]);
+                }
             }
             Message::Diff { file, lines } => {
                 out.push(vec![(format!("  {file}"), theme::dim())]);
@@ -206,6 +208,18 @@ mod tests {
         let answer = fill("work.answer", &[("number", "3"), ("option", "no")]);
         assert!(answered[2].contains(&answer) && answered.len() == 4);
         assert!(answered.iter().all(|line| !line.contains("1 yes") && width(line) == 84));
+    }
+
+    #[test]
+    fn a_tool_without_a_result_has_no_result_line() {
+        for (result, count) in [("", 2), ("done", 3)] {
+            let tool = Message::Tool {
+                name: "n".to_owned(),
+                arg: "a".to_owned(),
+                result: result.to_owned(),
+            };
+            assert_eq!(lines(&[tool], 80).len(), count);
+        }
     }
 
     #[test]

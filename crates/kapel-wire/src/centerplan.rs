@@ -1,4 +1,4 @@
-//! The plan with the center's cuts and the journalled items: a view of the plan from the journal (R-031, R-014).
+//! The plan with the center's cuts and the journalled items and edit units: a view from the journal (R-031, R-051).
 
 use crate::centeranswer::Part;
 use crate::owneritems::with_items;
@@ -7,8 +7,8 @@ use kapel_plan::{CutKind, Item, PlanFile, Unit};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-/// The plan as it stands after the project's recorded cuts, composes and added items, applied in journal order,
-/// with the owner items of the plan changes appended.
+/// The plan as it stands after the project's recorded cuts, composes, added items and edit units, applied in
+/// journal order, with the owner items of the plan changes appended.
 pub fn with_cuts(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFile {
     let mut view = plan.clone();
     // The wave that ran when an item was added; the plan's own wave before any wave started.
@@ -18,6 +18,7 @@ pub fn with_cuts(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFil
             "wave_started" => running = event.data.as_ref().and_then(|d| field(d, "wave")).unwrap_or(running),
             "center_decision" => apply(&mut view.units, event),
             "plan_item_added" => add_item(&mut view, event, running.saturating_add(1)),
+            "edit_unit_added" => add_unit(&mut view.units, event),
             _ => {}
         }
     }
@@ -42,6 +43,24 @@ fn add_item(plan: &mut PlanFile, event: &Event, wave: u32) {
         wave,
         unclear: false,
         view: false,
+    });
+}
+
+/// Adds the unit of a small edit once: vertical and without dependencies (R-051).
+fn add_unit(units: &mut Vec<Unit>, event: &Event) {
+    let data = event.data.clone().map(serde_json::from_value::<Unit>);
+    let Some(Ok(unit)) = data else {
+        return;
+    };
+    // A unit that was cut is in the plan as its parts, whose ids start with its own.
+    let parts = format!("{}-", unit.id);
+    if units.iter().any(|u| u.id == unit.id || u.id.starts_with(&parts)) {
+        return;
+    }
+    units.push(Unit {
+        deps: Vec::new(),
+        cut: CutKind::Vertical,
+        ..unit
     });
 }
 
@@ -112,12 +131,20 @@ fn field<T: DeserializeOwned>(data: &Value, key: &str) -> Option<T> {
 mod tests {
     use super::*;
     use crate::base::draft_in;
+    use crate::buildloop::tests::{PLAN, StandIn};
+    use crate::buildloop::{Signal, StepOutcome, step};
     use crate::centergap::{Gap, record_gaps};
+    use crate::editfork::{Mark, apply_mark};
+    use crate::findings::record_findings;
     use crate::fixplan::with_fixes;
+    use crate::giveout::GiveOutInputs;
+    use crate::pick::{LoopContext, statuses};
+    use crate::planview;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
-    use kapel_model::Role;
-    use kapel_plan::parse_plan;
+    use kapel_metrics::settings::Settings;
+    use kapel_model::{Role, UnitStatus};
+    use kapel_plan::{UsageReading, parse_plan};
     use serde_json::json;
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -259,6 +286,69 @@ mod tests {
         drop(core);
         let replayed = Core::open(&path)?;
         assert_eq!(with_cuts(&base, replayed.events_after(0), "kapel"), view);
+        Ok(())
+    }
+
+    /// One `Next` step of the build loop on the view of the plan from the journal.
+    fn next_on_view(core: &mut Core, base: &PlanFile) -> R<Vec<StepOutcome>> {
+        let requirements = ["R-1".to_string()];
+        let view = planview::view(base, core.events_after(0), "demo", &requirements);
+        let inputs = GiveOutInputs {
+            base_tip: Some("abc".into()),
+            env_version_checked: true,
+            known_requirements: view.linked,
+        };
+        let ctx = LoopContext {
+            plan: &view.plan,
+            project: "demo",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+        };
+        let reading = UsageReading { percent: 10 };
+        step(core, &ctx, &mut StandIn(None), reading, Signal::Next).map_err(|e| format!("{e:?}").into())
+    }
+
+    #[test]
+    fn a_small_edit_unit_is_in_the_view_once_and_is_given_out() -> R {
+        let dir = TestDir::new("centerplan", "edit")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let base = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        next_on_view(&mut core, &base)?;
+        record_findings(&mut core, "demo", "U-1", "abc", "FINDING: b.rs | 9 | fix | test")?;
+        let mark = Mark {
+            small: true,
+            title: "edit".into(),
+            what: "fix".into(),
+            // Not a file of U-1, which is running and holds its files (R-038).
+            files: vec!["b.rs".into()],
+            size: 9,
+            check: "test".into(),
+        };
+        apply_mark(&mut core, "demo", "s-1", &base, "U-1-F1", &mark).map_err(|e| format!("{e:?}"))?;
+        let view = with_cuts(&base, core.events_after(0), "demo");
+        assert_eq!(shape(&view), ["U-1:", "U-1-F1:"]);
+        assert_eq!(view.units[..1], base.units[..]);
+        let made = &view.units[1];
+        assert_eq!(
+            (made.item.as_str(), made.what.as_str(), made.cut),
+            ("P-1", "fix", CutKind::Vertical)
+        );
+        assert_eq!(with_cuts(&view, core.events_after(0), "demo"), view, "applying twice");
+        assert_eq!(with_cuts(&base, core.events_after(0), "other"), base);
+        let outcomes = next_on_view(&mut core, &base)?;
+        assert!(matches!(&outcomes[..], [StepOutcome::Started { .. }]), "{outcomes:?}");
+        assert_eq!(statuses(&core, "demo").get("U-1-F1"), Some(&UnitStatus::Running));
+        let part = json!({"title": "p", "what": "do", "files": ["a.rs"], "size": 5, "check": "c"});
+        let cut = json!({"outcome": "cut", "ids": ["U-1-F1-1", "U-1-F1-2"], "parts": [part.clone(), part]});
+        core.record(draft_in("demo", "center_decision", Role::Center, Some("U-1-F1"), cut))?;
+        let view = with_cuts(&base, core.events_after(0), "demo");
+        assert_eq!(shape(&view), ["U-1:", "U-1-F1-1:", "U-1-F1-2:U-1-F1-1"]);
+        assert_eq!(
+            with_cuts(&view, core.events_after(0), "demo"),
+            view,
+            "the cut edit twice"
+        );
         Ok(())
     }
 }

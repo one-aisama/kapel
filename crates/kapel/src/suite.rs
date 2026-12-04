@@ -73,12 +73,7 @@ impl Suites {
                 let mut busy = false;
                 let expanded = self.expand(steps.to_vec(), folder, units, limiter, sandbox, &mut busy);
                 if busy {
-                    return GateRun {
-                        gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
-                        prepare_output: None,
-                        crashed: Vec::new(),
-                        limiter_busy: true,
-                    };
+                    return unrun(steps, true);
                 }
                 told = Some(expanded);
             }
@@ -97,6 +92,16 @@ impl Suites {
         if let Err(error) = fold_durations(folder, units) {
             eprintln!("kapel: the times of the suite parts are not kept: {error}");
         }
+    }
+}
+
+/// A gate of which no step ran, which is no result; `limiter_busy` makes it a wait (R-072).
+pub(crate) fn unrun(steps: &[Step], limiter_busy: bool) -> GateRun {
+    GateRun {
+        gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
+        prepare_output: None,
+        crashed: Vec::new(),
+        limiter_busy,
     }
 }
 

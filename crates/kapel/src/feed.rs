@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use crate::centerdesk::CenterDesk;
 use crate::drive::Feed;
+use crate::fastdesk::FastDesk;
 use crate::findingsjournal::FindingsJournal;
 use crate::fullrunner::FullRunner;
 use crate::gatejob::{gate_steps, spawn_gate_telling, with_system_checks};
@@ -65,6 +66,7 @@ pub struct FeedParts {
 pub struct LocalFeed {
     parts: FeedParts,
     reviews: Reviews,
+    fast: FastDesk,
     /// Numbers of the sessions nudged, and of those whose end is handled.
     nudged: HashSet<String>,
     pub(crate) finished: HashSet<String>,
@@ -95,6 +97,7 @@ impl LocalFeed {
         Self {
             parts,
             reviews: Reviews::default(),
+            fast: FastDesk::default(),
             nudged: HashSet::new(),
             finished: HashSet::new(),
             stops: OwnerStops::default(),
@@ -119,7 +122,9 @@ impl LocalFeed {
     /// also runs the gates of its system when another one is required (R-053).
     pub fn with_remote(mut self, remote: Arc<RemoteRepo>) -> Self {
         let id = remote.device.id.as_str().to_owned();
-        self.reviews.set_fleet(BTreeMap::from([(id, remote.clone())]));
+        self.stack.fleet = BTreeMap::from([(id, remote.clone())]);
+        self.reviews.set_fleet(self.stack.fleet.clone());
+        self.full.fleet = self.stack.fleet.clone();
         self.remote = Some(remote);
         self
     }
@@ -127,6 +132,8 @@ impl LocalFeed {
     /// Reads the hand-in of an executor from the repository of its session's device, by device id.
     pub fn with_fleet(mut self, fleet: BTreeMap<String, Arc<RemoteRepo>>) -> Self {
         self.reviews.set_fleet(fleet.clone());
+        self.stack.fleet = fleet.clone();
+        self.full.fleet = fleet.clone();
         self.fleet = fleet;
         self
     }
@@ -161,6 +168,7 @@ impl LocalFeed {
             }
             signals.extend(self.reviews.answer(core, &ctx, unit, number, text));
         } else {
+            self.fast.forget(number);
             let parts = &self.parts;
             let base = base_of(&parts.units, unit);
             let known = base.as_deref().ok_or_else(|| format!("unit {unit} has no base"));
@@ -196,6 +204,9 @@ impl LocalFeed {
                     {
                         self.note(core, kind, unit, data);
                         signals.push(Signal::NoHandIn { unit: unit.clone() });
+                    } else if turn.closed.is_none() && self.fast.start(core, parts, number, unit, &commit, &base) {
+                        // The session stays open until the fast checks end (R-050).
+                        return;
                     } else {
                         self.reviews.handed_in(unit, &commit, &base);
                         let (session, unit) = (number.clone(), unit.clone());
@@ -439,6 +450,8 @@ impl Feed for LocalFeed {
         lines.flush(core);
         crate::sessionnotes::withdraw_requests(core, &self.parts.host, &self.parts.project.name);
         self.remote_ends(core, &mut signals);
+        let (reviews, finished) = (&mut self.reviews, &mut self.finished);
+        signals.extend(self.fast.advance(core, &self.parts, reviews, finished, &self.stopped));
         let (parts, ctx) = (&self.parts, context(&self.parts));
         let changed = self.reviews.changed(&parts.repo);
         let handed_steps = |events: &[Recorded], unit: &str| {
@@ -697,6 +710,58 @@ mod tests {
         assert!(feed.stack.running.is_empty());
         assert_eq!(run.unit, "U-1");
         run.thread.join().map_err(|_| "the merge thread panicked")?;
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_merge_without_a_local_result_is_merged_after_its_gate_is_green_on_a_device()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+        let temp = crate::mergejob::tests::Temp::forked("feed-device", "unit.rs")?;
+        let fixture = Fixture::new("feed-device", LOCAL_SH);
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            gate = [{ name = "a", run = "test -f unit.rs && test -f shared", timeout = 60, heavy = true }]
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let plan =
+            "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"";
+        let parts = FeedParts {
+            repo: temp.0.join("repo"),
+            units: temp.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            // Every heavy run on this device ends like a timeout, which is no result.
+            limiter: serde_json::from_value(json!({"limiter": ["bash", "-c", "exit 124"]}))?,
+            assumed: None,
+        };
+        let fleet = BTreeMap::from([("dev-a".to_owned(), Arc::new(fixture.remote()))]);
+        let mut feed = LocalFeed::new(parts).with_fleet(fleet);
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let handed = json!({"commit": temp.git(&["rev-parse", "unit/U-1"])?});
+        write(&mut core, program_event(&feed.parts, "result_handed_in", "U-1", handed));
+        let entered = json!({"status": kapel_model::UnitStatus::InMergeQueue});
+        write(&mut core, program_event(&feed.parts, STATUS_KIND, "U-1", entered));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let mut signals = Vec::new();
+        while signals.is_empty() && feed.held.is_empty() && std::time::Instant::now() < deadline {
+            signals = feed.merges(&mut core);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(matches!(signals.as_slice(), [Signal::Merged { .. }]));
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let retried = events.filter(|e| e.kind == "merge_retried");
+        let devices: Vec<_> = retried.map(|e| e.device.as_deref()).collect();
+        assert_eq!(devices, [Some("dev-a")]);
         Ok(())
     }
 

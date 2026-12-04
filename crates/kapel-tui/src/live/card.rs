@@ -1,6 +1,7 @@
 //! The live project card: the structure and information of a project and the choice of its system (R-127).
 
 mod environment;
+mod limits;
 mod merge;
 
 use kapel_link::{Action, ConnectionRow, DeviceFolder, ModelTokens, Page, Part, Query};
@@ -8,7 +9,7 @@ use kapel_link::{Action, ConnectionRow, DeviceFolder, ModelTokens, Page, Part, Q
 use super::Live;
 use crate::data::Refusal;
 use crate::data::card::{
-    CardInfo, CardSource, Environment, Folder, Link, LinkState, MergeState, Section, Structure, TokenUse, Work,
+    CardInfo, CardSource, Environment, Folder, Limit, Link, LinkState, MergeState, Section, Structure, TokenUse, Work,
     WorkState,
 };
 
@@ -141,6 +142,14 @@ impl CardSource for Live {
         match self.page(&Query::ProjectEnvironment { project })? {
             Page::ProjectEnvironment(section) => Some(environment::environment(section)),
             _ => None,
+        }
+    }
+
+    fn limits(&self, project: &str) -> Vec<Limit> {
+        let project = project.to_owned();
+        match self.page(&Query::ProjectLimits { project }) {
+            Some(Page::ProjectLimits(rows)) => rows.into_iter().map(limits::limit).collect(),
+            _ => Vec::new(),
         }
     }
 

@@ -42,11 +42,20 @@ fn this_device(device: &str) -> Result<(), Refusal> {
     }
 }
 
-/// The live facts the session host holds; all else keeps the defaults of [`Live`].
+/// What the pages need of the driver of a further project.
+struct Further {
+    host: Arc<Host>,
+    served: Option<(String, PathBuf)>,
+    creation: Option<Arc<CreationParts>>,
+}
+
+/// The live facts the session hosts hold; all else keeps the defaults of [`Live`].
 pub struct HostLive {
     host: Arc<Host>,
     /// The name and the folder of the served project.
     served: Option<(String, PathBuf)>,
+    /// The further served projects, each with its own host (R-060).
+    further: Vec<Further>,
     /// The ssh devices of the local config.
     ssh_devices: Vec<SshDevice>,
     /// Where the feed of the run reads what to stop; without it the processes are closed at once.
@@ -64,6 +73,7 @@ impl HostLive {
         HostLive {
             host,
             served: None,
+            further: Vec::new(),
             ssh_devices: Vec::new(),
             stops: None,
             creation: None,
@@ -163,14 +173,51 @@ impl HostLive {
         self
     }
 
+    /// Adds the host of a further driver, with its project, folder and creation parts (R-060).
+    pub fn with_further(
+        mut self,
+        host: Arc<Host>,
+        served: Option<(String, PathBuf)>,
+        creation: Option<Arc<CreationParts>>,
+    ) -> HostLive {
+        self.further.push(Further { host, served, creation });
+        self
+    }
+
+    fn hosts(&self) -> impl Iterator<Item = &Arc<Host>> {
+        std::iter::once(&self.host).chain(self.further.iter().map(|further| &further.host))
+    }
+
+    /// Gives `order` to the hosts in turn while they answer `unknown`: the first other answer is the holder's.
+    fn at_holder(&self, unknown: &str, order: impl Fn(&Host) -> Result<(), String>) -> Result<(), String> {
+        let mut outcome = order(&self.host);
+        for further in &self.further {
+            if outcome.as_ref().is_err_and(|why| why == unknown) {
+                outcome = order(&further.host);
+            }
+        }
+        outcome
+    }
+
+    /// What a session of `project` starts with: the parts of its own driver, else of the first.
+    fn creation_of(&self, project: &str) -> Option<&Arc<CreationParts>> {
+        let own = self.further.iter().find(|further| {
+            let served = further.served.as_ref();
+            served.is_some_and(|(name, _)| name == project)
+        });
+        own.map_or(self.creation.as_ref(), |further| further.creation.as_ref())
+    }
+
     fn served_name(&self) -> Option<&str> {
         self.served.as_ref().map(|(name, _)| name.as_str())
     }
 
-    /// The folder of `project`, if it is the served one.
+    /// The folder of `project`, if it is a served one.
     fn folder(&self, project: &str) -> Option<&Path> {
-        let (name, folder) = self.served.as_ref()?;
-        (name == project).then_some(folder.as_path())
+        let further = self.further.iter().filter_map(|further| further.served.as_ref());
+        let mut served = self.served.iter().chain(further);
+        let (_, folder) = served.find(|(name, _)| name == project)?;
+        Some(folder.as_path())
     }
 
     /// Has `launching` start an owner session of the served `project`; answers the seq of its `session_created` record.
@@ -180,7 +227,7 @@ impl HostLive {
         project: &str,
         launching: impl FnOnce(&CreationParts, &mut Core) -> Result<SessionRecord, Refusal>,
     ) -> Result<u64, Refusal> {
-        let Some(parts) = &self.creation else {
+        let Some(parts) = self.creation_of(project) else {
             return Err(Refusal::Unavailable("no live session host".to_string()));
         };
         if self.folder(project).is_none() {
@@ -211,7 +258,9 @@ impl Live for HostLive {
 
     /// The model and effort are the center settings of the served project (R-004, R-013).
     fn session_defaults(&mut self, project: &str, mut found: SessionDefaults) -> SessionDefaults {
-        if let Some(parts) = &self.creation {
+        if let Some(parts) = &self.creation
+            && self.served_name() == Some(project)
+        {
             found.model.clone_from(&parts.model);
             if let Ok(serde_json::Value::String(effort)) = serde_json::to_value(parts.effort) {
                 found.effort = effort;
@@ -243,15 +292,18 @@ impl Live for HostLive {
     }
 
     fn asks(&mut self, session: &str) -> Vec<Ask> {
-        self.host.asks(session)
+        let mut asked = self.hosts().map(|host| host.asks(session));
+        asked.find(|asks| !asks.is_empty()).unwrap_or_default()
     }
 
     fn conversation(&mut self, session: &str) -> Option<Conversation> {
-        self.host.talk(session)
+        self.hosts().find_map(|host| host.talk(session))
     }
 
     fn say(&mut self, session: &str, text: &str) -> Result<(), Refusal> {
-        self.host.say(session, text).map_err(Refusal::Refused)
+        let unknown = format!("session {session} is finished");
+        let said = self.at_holder(&unknown, |host| host.say(session, text));
+        said.map_err(Refusal::Refused)
     }
 
     fn machines(&mut self, events: &[Recorded]) -> Vec<Machine> {
@@ -378,9 +430,11 @@ impl Live for HostLive {
     }
 
     fn answer(&mut self, session: &str, reply: &OwnerReply) -> Result<(), Refusal> {
-        self.host.answer(session, reply.clone()).map_err(|why| {
-            // The host tells a missing session apart only by this text.
-            if why == format!("there is no live session {session}") {
+        // The host tells a missing session apart only by this text.
+        let unknown = format!("there is no live session {session}");
+        let answered = self.at_holder(&unknown, |host| host.answer(session, reply.clone()));
+        answered.map_err(|why| {
+            if why == unknown {
                 Refusal::Unavailable(why)
             } else {
                 Refusal::Refused(why)
@@ -394,8 +448,9 @@ impl Live for HostLive {
             stops.close_sessions(numbers);
             return;
         }
-        for number in numbers {
-            self.host.close(number);
+        // A host passes over a number it does not hold.
+        for host in self.hosts() {
+            numbers.iter().for_each(|number| host.close(number));
         }
     }
 
@@ -469,6 +524,31 @@ mod tests {
     }
 
     #[test]
+    fn an_ask_of_a_session_of_the_second_project_is_listed_and_answered() -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, repo) = sample("pagessecond")?;
+        let second = Arc::new(Host::new()?);
+        let mut l = launching("sh")?;
+        l.args = vec!["-c".into(), ASKING.into()];
+        second.launch(l)?;
+        assert_eq!(polled(&second, 1).len(), 1);
+        let served = Some(("other".to_string(), repo));
+        let mut live = HostLive::new(Arc::new(Host::new()?)).with_further(second.clone(), served, None);
+        let units = live.plan("other").map(|plan| plan.units.len());
+        assert_eq!(units, Some(1));
+        let asked: Vec<_> = live.asks("7").into_iter().map(|ask| ask.question).collect();
+        assert_eq!(asked, ["a?"]);
+        assert!(live.conversation("7").is_some());
+        assert_eq!(live.answer("7", &OwnerReply::Text("Blue".into())), Ok(()));
+        assert_eq!(live.asks("7"), []);
+        assert_eq!(polled(&second, 2).len(), 2);
+        let unknown = live.answer("8", &OwnerReply::Allow);
+        assert_eq!(unknown, Err(Refusal::Unavailable("there is no live session 8".into())));
+        live.close_sessions(&["7".into()]);
+        assert!(matches!(polled(&second, 1).as_slice(), [Seen::Closed(None)]));
+        Ok(())
+    }
+
+    #[test]
     fn with_stops_an_archive_lands_in_the_stops() -> Result<(), Box<dyn std::error::Error>> {
         let stops = OwnerStops::default();
         let mut live = HostLive::new(Arc::new(Host::new()?)).with_stops(stops.clone());
@@ -495,6 +575,37 @@ mod tests {
         assert!(matches!(&malformed, Err(Refusal::Refused(text)) if text.contains("not a version number")));
         std::fs::remove_file(repo.join("plan.toml"))?;
         assert_eq!(live.plan("demo"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_served_project_gets_the_served_model_and_effort() -> Result<(), Box<dyn std::error::Error>> {
+        let host = Arc::new(Host::new()?);
+        let parts = CreationParts {
+            host: host.clone(),
+            claude: "claude".into(),
+            model: "model-c".into(),
+            effort: Effort::Low,
+            pin: None,
+        };
+        let mut live = HostLive::new(host)
+            .with_project("demo".into(), PathBuf::from("served"))
+            .with_creation(Arc::new(parts));
+        let found = SessionDefaults {
+            device: "local".into(),
+            folder: "kept".into(),
+            role: "executor".into(),
+            model: "model-o".into(),
+            effort: "high".into(),
+            permissions: "plan".into(),
+        };
+        assert_eq!(live.session_defaults("other", found.clone()), found);
+        let served = SessionDefaults {
+            model: "model-c".into(),
+            effort: "low".into(),
+            ..found.clone()
+        };
+        assert_eq!(live.session_defaults("demo", found), served);
         Ok(())
     }
 

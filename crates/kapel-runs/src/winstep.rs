@@ -88,9 +88,10 @@ mod tests {
     use super::*;
     use crate::local::run_gate_in;
 
-    #[test]
-    fn without_settings_or_with_a_missing_gate_user_no_step_runs() -> std::io::Result<()> {
-        let root = std::env::temp_dir().join(format!("kapel-winstep-test-{}", std::process::id()));
+    /// A new work folder and step folder under a new root, with settings that name a gate user
+    /// that does not exist.
+    fn missing_user(name: &str) -> std::io::Result<(PathBuf, PathBuf, Windows)> {
+        let root = std::env::temp_dir().join(format!("kapel-winstep-{name}-{}", std::process::id()));
         let (work, folder) = (root.join("work"), root.join("step"));
         fs::create_dir_all(&work)?;
         fs::create_dir_all(&folder)?;
@@ -106,24 +107,61 @@ mod tests {
             runner: std::env::current_exe()?,
             runner_args: Vec::new(),
         };
+        Ok((root, folder, missing))
+    }
+
+    /// A step that leaves the file `made` in its folder if its command runs.
+    fn making(heavy: bool) -> Step {
+        Step {
+            name: "made".into(),
+            run: "echo made>made".into(),
+            heavy,
+            timeout_secs: 30,
+        }
+    }
+
+    #[test]
+    fn without_settings_or_with_a_missing_gate_user_no_step_runs() -> std::io::Result<()> {
+        let (root, folder, missing) = missing_user("test")?;
         for windows in [None, Some(missing)] {
-            // The folder has no manifest, so only the way to the gate user can stop the gate.
+            // The check that the gate user is usable fails before any prepare runs: the missing
+            // manifest of the folder is not what stops the gate.
             let sandbox = Sandbox {
                 windows,
                 ..Sandbox::default()
             };
             for heavy in [false, true] {
-                let step = Step {
-                    name: "made".into(),
-                    run: "echo made>made".into(),
-                    heavy,
-                    timeout_secs: 30,
-                };
-                let gate = run_gate_in(&folder, &[step], &Limiter::default(), &sandbox);
+                let gate = run_gate_in(&folder, &[making(heavy)], &Limiter::default(), &sandbox);
                 assert_eq!(gate.steps[0].exit, None);
             }
         }
         assert!(!folder.join("made").exists());
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn a_heavy_step_behind_a_limiter_has_no_result_and_does_not_run() -> std::io::Result<()> {
+        let (root, folder, missing) = missing_user("limited")?;
+        // With no project cargo home, the way to the gate user makes an empty one before it
+        // starts anything, so this folder tells whether a step went that way.
+        let cargo_home = missing.gate.work_root.join("no-cargo-home");
+        let sandbox = Sandbox {
+            windows: Some(missing),
+            ..Sandbox::default()
+        };
+        let limited = Limiter {
+            prefix: vec!["limiter".into()],
+            ..Limiter::default()
+        };
+        assert_eq!(exit_of(&folder, &making(true), &limited, &sandbox, None), None);
+        assert!(!cargo_home.exists());
+        assert!(!folder.join("made").exists());
+        // The same step with no prefix goes that way.
+        assert_eq!(
+            exit_of(&folder, &making(true), &Limiter::default(), &sandbox, None),
+            None
+        );
+        assert!(cargo_home.exists());
         fs::remove_dir_all(root)
     }
 }

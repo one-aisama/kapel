@@ -8,6 +8,7 @@ use kapel_link::{Conversation, ConversationEntry, OpenAsk};
 
 const KEPT_ENTRIES: usize = 500;
 const TEXT_CHARS: usize = 20_000;
+const CUT_MARK: char = '\u{2026}';
 
 #[derive(Default)]
 struct Log {
@@ -54,8 +55,11 @@ impl Transcripts {
             | ConversationEntry::Note { text } => text,
             ConversationEntry::Tool { line, .. } => line,
         };
-        if let Some((end, _)) = text.char_indices().nth(TEXT_CHARS) {
+        // The mark takes the last kept place, so a cut text stays within the limit.
+        let mut tail = text.char_indices().skip(TEXT_CHARS - 1);
+        if let (Some((end, _)), Some(_)) = (tail.next(), tail.next()) {
             text.truncate(end);
+            text.push(CUT_MARK);
         }
         self.change(number, |log| {
             log.entries.push_back(entry);
@@ -181,6 +185,18 @@ mod tests {
         let page = logs.get("1");
         let seen = page.map(|p| (p.first, p.total, p.entries.len(), p.entries.first().cloned()));
         assert_eq!(seen, Some((2, 502, 500, Some(note("2")))));
+    }
+
+    #[test]
+    fn a_cut_text_ends_with_the_mark_and_a_text_of_the_limit_is_unchanged() {
+        let logs = Transcripts::default();
+        logs.begin("1", None);
+        let full = "\u{e9}".repeat(TEXT_CHARS);
+        logs.push("1", note(&full));
+        logs.push("1", note(&format!("{full}tail")));
+        let cut = format!("{}{CUT_MARK}", "\u{e9}".repeat(TEXT_CHARS - 1));
+        assert_eq!(cut.chars().count(), TEXT_CHARS);
+        assert_eq!(entries(&logs, "1"), [note(&full), note(&cut)]);
     }
 
     #[test]

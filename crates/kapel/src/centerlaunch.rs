@@ -51,21 +51,38 @@ pub fn launch_center(
     connection: Option<String>,
     extra: Option<&str>,
 ) -> Result<SessionRecord, String> {
-    let number = next_name(&format!("center-{}", case.seq), events);
     let uncomposed = case.kind == CaseKind::Uncomposed;
-    let own = uncomposed || !parts.units.join(&case.unit).is_dir();
-    let name = if own { number.clone() } else { case.unit.clone() };
-    let shown = parts.units.join(&name).to_string_lossy().into_owned();
-    let parents = if uncomposed {
-        item_parents(parts, events, &case.unit)
-    } else {
-        unitdirs::parent_texts(&parts.plan, &parts.requirements, &case.unit)
+    let prompt = |shown: &str| {
+        let parents = if uncomposed {
+            item_parents(parts, events, &case.unit)
+        } else {
+            unitdirs::parent_texts(&parts.plan, &parts.requirements, &case.unit)
+        };
+        let mut prompt = case_prompt(events, &parts.project.name, &parts.plan, case, &parents, shown);
+        if let Some(extra) = extra {
+            prompt = format!("{prompt}\n{extra}");
+        }
+        prompt
     };
-    let mut prompt = case_prompt(events, &parts.project.name, &parts.plan, case, &parents, &shown);
-    if let Some(extra) = extra {
-        prompt = format!("{prompt}\n{extra}");
-    }
-    launch_session(parts, events, number, &name, &case.unit, prompt, connection)
+    launch_prompted(parts, events, (case.seq, &case.unit), uncomposed, connection, prompt)
+}
+
+/// Starts a fresh center session whose lines carry `unit` and whose number is built on `seq`, in the folder of
+/// that unit unless `own_folder` or there is none; `prompt` gets the folder.
+pub(crate) fn launch_prompted(
+    parts: &CenterParts,
+    events: &[Recorded],
+    (seq, unit): (u64, &str),
+    own_folder: bool,
+    connection: Option<String>,
+    prompt: impl FnOnce(&str) -> String,
+) -> Result<SessionRecord, String> {
+    let number = next_name(&format!("center-{seq}"), events);
+    let own = own_folder || !parts.units.join(unit).is_dir();
+    let name = if own { number.clone() } else { unit.to_string() };
+    let shown = parts.units.join(&name).to_string_lossy().into_owned();
+    let prompt = prompt(&shown);
+    launch_session(parts, events, number, &name, unit, prompt, connection)
 }
 
 /// Starts a fresh center session `number` about `unit` with `prompt` on `connection`, in the folder `name`

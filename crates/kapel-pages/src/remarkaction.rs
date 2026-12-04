@@ -92,6 +92,26 @@ mod tests {
     }
 
     #[test]
+    fn a_remark_for_an_unregistered_project_is_refused_by_name() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-remark-unknown-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let action = Action::Remark {
+            project: "nope".into(),
+            version: None,
+            text: "broke".into(),
+        };
+        let before = core.events_after(0).len();
+        let answer = Backend::new(NoLive).act(&mut core, &action);
+        assert!(
+            matches!(&answer, Err(Refusal::Refused(why)) if why.contains("nope")),
+            "{answer:?}"
+        );
+        assert_eq!(core.events_after(0).len(), before);
+        Ok(())
+    }
+
+    #[test]
     fn a_remark_becomes_a_kept_plan_item_and_refusals_record_nothing() -> R {
         let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-remark-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;

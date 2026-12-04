@@ -7,20 +7,23 @@ mod notices;
 mod other;
 mod sessions;
 mod settings;
+mod work;
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 use kapel_link::{Action, Link, LinkError, Page, Query};
 
 use crate::data::Refusal;
 use crate::data::norms::NormsSource;
 use crate::data::projects::{ProjectRow, ProjectState, ProjectsSource};
-use crate::data::work::WorkSource;
 
 /// The source while a core is linked.
 pub struct Live {
     /// In a cell: a page query changes the link, and sources are read through `&self`.
     link: RefCell<Box<dyn Link>>,
+    /// The answers to asks with questions still open, by notification.
+    answers: BTreeMap<String, work::Answers>,
 }
 
 impl Live {
@@ -28,6 +31,7 @@ impl Live {
     pub fn new(link: Box<dyn Link>) -> Self {
         Self {
             link: RefCell::new(link),
+            answers: BTreeMap::new(),
         }
     }
 
@@ -83,14 +87,6 @@ impl ProjectsSource for Live {
     }
 }
 
-impl WorkSource for Live {
-    fn journal_fault(&self) -> Option<String> {
-        match self.page(&Query::Health) {
-            Some(Page::Health(health)) => health.journal_fault,
-            _ => None,
-        }
-    }
-}
 impl NormsSource for Live {}
 
 #[cfg(test)]
@@ -100,6 +96,7 @@ mod tests {
     use kapel_link::Done;
 
     use super::*;
+    use crate::data::work::WorkSource;
     use crate::source::Source;
 
     /// A stand-in link: fixed answers, and the actions it was sent.
@@ -113,6 +110,16 @@ mod tests {
         fn page(&mut self, q: &Query) -> Result<Page, LinkError> {
             if matches!(self.page, Ok(Page::Health(_))) {
                 assert_eq!(*q, Query::Health);
+            }
+            if matches!(self.page, Ok(Page::Conversation(_))) {
+                assert!(matches!(
+                    q,
+                    Query::Conversation {
+                        before: None,
+                        limit: 500,
+                        ..
+                    }
+                ));
             }
             if matches!(self.page, Ok(Page::Devices(_))) {
                 assert_eq!(*q, Query::Devices);

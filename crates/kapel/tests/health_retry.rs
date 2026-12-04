@@ -20,12 +20,18 @@ impl Drop for Served {
     }
 }
 
-/// Serves a core whose files may not grow past 2 blocks of 512 bytes: its journal writes then fail for real.
+/// Serves a core whose journal may grow by under 2 blocks of 512 bytes past the first start: writes then fail.
 fn serve(journal: &Path, socket: &Path) -> std::io::Result<Served> {
-    let script = "trap '' XFSZ; ulimit -f 2; exec \"$1\" serve --journal \"$2\" --socket \"$3\"";
+    // The first start is journaled before the limit applies, which counts past its records.
+    let mut core = kapel_core::core::Core::open(journal).map_err(std::io::Error::other)?;
+    kapel::firststart::prepare(&mut core).map_err(std::io::Error::other)?;
+    drop(core);
+    let blocks = std::fs::metadata(journal)?.len() / 512 + 2;
+    let script = "trap '' XFSZ; ulimit -f \"$4\"; exec \"$1\" serve --journal \"$2\" --socket \"$3\"";
     let child = Command::new("sh")
         .args(["-c", script, "sh", env!("CARGO_BIN_EXE_kapel")])
         .args([journal, socket])
+        .arg(blocks.to_string())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
