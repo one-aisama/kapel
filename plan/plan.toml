@@ -25014,7 +25014,7 @@ what = """R-100 (three times, set by the program). In crates/kapel-journal: even
 id = "U-2236"
 item = "P-054"
 title = "Journal times of cancelled and returned runs"
-deps = ["U-2235"]
+deps = ["U-2267"]
 files = ["crates/kapel-journal/src/times.rs"]
 size = 70
 check = "cargo test -p kapel-journal"
@@ -25317,3 +25317,35 @@ files = ["crates/kapel/src/findingsjournal.rs"]
 size = 70
 check = "cargo test -p kapel"
 what = """R-145. In kapel findingsjournal the output of a system check is kept only outside Windows, so a red check there journals no findings. Keep both streams of a system check on Windows too (a step there is one line of the Windows command shell; the exit code must stay) and read the kept file with a command that shell has. Tests of the built step lines; verify on Windows with the center's Windows check tool."""
+
+# ---------- cut of U-2235 by the center: sc93b: over size. U-2235 dropped; its draft is on unit/U-2235.
+
+[[unit]]
+id = "U-2265"
+item = "P-054"
+title = "A stored journal record can carry the times of an ended entry"
+deps = []
+files = ["crates/kapel-journal/src/event.rs", "crates/kapel-journal/src/lib.rs"]
+size = 55
+check = "cargo test -p kapel-journal"
+what = """R-100 (three times, set by the program). In crates/kapel-journal event.rs: `pub struct Times { queued_ms: Option<u64>, started_ms: Option<u64>, finished_ms: u64 }` (public fields, serde, empty options omitted, exported from lib.rs) and `Recorded` an optional `times`: serialized only when present, read back from the file, accessor `times()`. `Event` gets no such field, so a writer cannot set it. Nothing sets times yet. Tests: a record with times is written and parsed back; one without times writes no times key; an input JSON event with a times field is rejected. Draft: the dropped unit's code is on branch unit/U-2235 (`git show unit/U-2235:<path>`); take only this part."""
+
+[[unit]]
+id = "U-2266"
+item = "P-054"
+title = "Journal sets queued, started and finished times on a finished run"
+deps = ["U-2265"]
+files = ["crates/kapel-journal/src/times.rs", "crates/kapel-journal/src/event.rs", "crates/kapel-journal/src/stamp.rs", "crates/kapel-journal/src/write.rs", "crates/kapel-journal/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-journal"
+what = """R-100: new module crates/kapel-journal/src/times.rs: a memory of open runs keyed by (project, envelope run): `run_queued` remembers its journal time, `run_started` too; `run_finished` gets Times from them with finished_ms = its own time, and the run is forgotten. Hook it into write.rs through the existing Stamps (stamp.rs), so it is also rebuilt from the file on open. Taking it back on a batch rollback is the next unit. Tests: all three times, the run forgotten after; a run never started has no started time. Draft: the dropped unit's code is on branch unit/U-2235 (`git show unit/U-2235:<path>`); take only this part."""
+
+[[unit]]
+id = "U-2267"
+item = "P-054"
+title = "Run times survive a reopen and a rolled back batch leaves no trace in them"
+deps = ["U-2266"]
+files = ["crates/kapel-journal/src/times.rs", "crates/kapel-journal/src/stamp.rs"]
+size = 70
+check = "cargo test -p kapel-journal"
+what = """R-100: crates/kapel-journal/src/times.rs: the memory of open runs is made permanent and taken back together with the other stamps (keep and undo, called from stamp.rs), so a rolled back batch leaves nothing. Tests: times survive a reopen and read back from the file; a rolled back batch leaves no trace. Draft: the dropped unit's code is on branch unit/U-2235 (`git show unit/U-2235:<path>`); take only this part."""
