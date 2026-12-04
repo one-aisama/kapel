@@ -25800,3 +25800,75 @@ files = ["crates/kapel/src/wire_projectcli.rs"]
 size = 10
 check = "cargo test -p kapel"
 what = """R-031: the test in crates/kapel/src/wire_projectcli.rs that raises the inbox item of a refused view confirmation on a folder without plan.toml counts the inbox_item_added event but does not check its subject, as the neighbouring test does. Add that assertion. No product code change."""
+
+# ---------- units added by a sub-center for item P-071: SC-110: defects of the live check of the first start
+
+[[unit]]
+id = "U-2310"
+item = "P-071"
+title = "system: the first connection of a new core is a record of the program"
+deps = []
+files = ["crates/kapel-system/src/connection.rs"]
+size = 55
+check = "cargo test -p kapel-system"
+what = """R-140, R-142. Connections::from_events (crates/kapel-system/src/connection.rs) counts only additions of the owner, so a core cannot offer a connection from its first start. Add a function that builds the connection_added event of the first connection: written by the role program, the connection named claude_code with harness claude_code, login claude_code and device local, the same fields the window records for its first Connect. The fold accepts an addition of the role program only when it equals that connection; every other non-owner addition stays skipped. Tests: the fold lists the first connection; a program addition with another name, login or device is not listed."""
+
+[[unit]]
+id = "U-2311"
+item = "P-071"
+title = "serve: the first start checks this device, offers its connection, and says what is missing"
+deps = ["U-2310"]
+files = ["crates/kapel/src/localready.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/main.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-140, R-142, R-062, R-017. Live check: after the first start the window has no connection, and without the claude command nothing says why while the local device stays in state checking. Add a module localready.rs in crates/kapel: check(core, claude, config text). It runs devcheck::check_local_device(claude, "kapel", "1", config) and uses only kapel_device::probecard::missing_for_sessions of its card. Nothing missing: record device_confirmed for the device local unless the latest of device_confirmed or device_rejected is already confirmed; withdraw the waiting inbox item of id local-programs-missing if there is one; and when the journal holds no connection_added at all and the environment claude_code is connected, record the first connection of kapel_system::connection. Something missing: record device_rejected with data reason = <name>_missing joined by commas (as devjournal does) unless the latest record is the same, and raise once an inbox item of kind device_needed, id local-programs-missing, whose title says which commands are not found on this device and that Kapel must be started again after they are installed or put on the PATH. A failure of the check itself is printed to standard error and does not end serve. main.rs serve_core calls it after firststart::prepare, only when no --project is given. Tests with stand-in programs (an absent claude path; a stand-in claude script): the records of both cases and that a second call adds nothing."""
+
+[[unit]]
+id = "U-2312"
+item = "P-071"
+title = "pages: a device that failed its check is not shown as checking, nor its IDE as connected"
+deps = ["U-2225"]
+files = ["crates/kapel-pages/src/connect.rs", "crates/kapel-pages/src/create.rs"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """R-062, R-137, R-142. kapel-pages connect.rs: devices() knows no device_rejected, so a rejected device stays checking; give it the state rejected. connections(): while the latest of device_confirmed or device_rejected of the device local is a rejection whose data reason names claude_missing, the row of the environment claude_code is not connected, and create.rs choices leave out the connections of claude_code on the device local. create.rs: the refusal of a new project with a blank step names the step, and for a blank connection says: no connection is chosen, connect an IDE on the Connect page. Tests for each, and that a later confirmation brings the connection back."""
+
+[[unit]]
+id = "U-2313"
+item = "P-071"
+title = "tui: Create opens the creation session"
+deps = []
+files = ["crates/kapel-tui/src/live/newproject.rs"]
+size = 55
+check = "cargo test -p kapel-tui"
+what = """R-142, R-023, R-125. The new project form promises that the creation session starts and is shown, but crates/kapel-tui/src/live/newproject.rs create_project always returns an empty id, so the form only closes. After the accepted action read the sessions of the live source and return the id of the session of this project whose id starts with creation- (the core names it so); empty when there is none. The cache of the link must not hide it: use the same query path the Sessions page uses after an action. Test with a stand-in link: the id of the creation session is returned, and an empty id without one."""
+
+[[unit]]
+id = "U-2314"
+item = "P-071"
+title = "tui: the new project draft survives leaving the form"
+deps = []
+files = ["crates/kapel-tui/src/pages/projects.rs"]
+size = 35
+check = "cargo test -p kapel-tui"
+what = """R-142. Leaving the new project form with Ctrl+K and opening a new project again drops what was typed, because pages/projects.rs resets the draft each time the form is opened. Do not reset it there: the draft is reset after a creation (pages/newproject.rs does that already). Test: type a name, go home with Ctrl+K, open the new project row again, the name is there."""
+
+[[unit]]
+id = "U-2315"
+item = "P-071"
+title = "serve: the missing folder of a new project of this device is made by the core"
+deps = []
+files = ["crates/kapel/src/newcomer.rs"]
+size = 45
+check = "cargo test -p kapel"
+what = """R-142. The window makes the folder of a new project before it asks for the creation, so a refused creation leaves an empty folder behind. First step: the newcomer hook (crates/kapel/src/newcomer.rs), which runs only after the creation was accepted and recorded, makes a missing folder with all missing parents (kapel_project::folders::ensure_folder with create true) instead of refusing it. Test: a creation with a folder that does not exist leaves the seeded folder."""
+
+[[unit]]
+id = "U-2316"
+item = "P-071"
+title = "tui: a refused creation leaves no empty folder on this device"
+deps = ["U-2315", "U-2313"]
+files = ["crates/kapel-tui/src/pages/newproject.rs"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """R-142. crates/kapel-tui/src/pages/newproject.rs create() makes the missing folder levels before create_project, so a refused creation leaves empty folders. For the device local skip make_folder: the core makes the missing folder of an accepted creation. Other devices keep today's behaviour. A typed folder of the device local must still be sent in full (live/newproject.rs expands the home folder). Tests: on the device local no folder is asked for and a refusal leaves nothing asked but the project; the existing level-by-level test moves to another device."""
