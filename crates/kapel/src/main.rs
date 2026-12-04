@@ -254,6 +254,11 @@ fn serve_core(
         core.append(event).map_err(|e| e.to_string())?;
     }
     kapel::firststart::prepare(&mut core)?;
+    if build.is_none()
+        && let Err(error) = kapel::localready::check(&mut core, "claude", &config)
+    {
+        eprintln!("kapel serve: the local device is not checked: {error}");
+    }
     let drivers = build.map(|build| build(&mut core)).transpose()?.unwrap_or_default();
     let restored = journaled_drivers(&mut core, &drivers);
     let serving = Serving::default();
