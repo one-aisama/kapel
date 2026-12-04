@@ -1,16 +1,16 @@
 //! An executor's hand-in of its result: checked against the unit its session was given, then recorded (R-015).
 
+use crate::batchstart::review_handed_in;
 use crate::buildloop::{LoopError, StepOutcome, refuse_archived};
-use crate::linestart::{Executor, Rejected};
+use crate::linestart::Executor;
 use crate::pick::LoopContext;
-use crate::session::record_created_for;
 use kapel_core::core::Core;
 use kapel_journal::{Recorded, State};
 use kapel_model::Role;
 use kapel_sessions::{Registry, hand_in};
 use std::collections::HashMap;
 
-/// Records the answer to a hand-in; an accepted one asks the executor for a reviewer.
+/// Records the answer to a hand-in; an accepted one waits for its batch or asks the executor for a reviewer (R-057).
 /// A commit this session already handed in for the unit is refused.
 /// A session that is unknown, a reviewer, of another project or given no unit records nothing, as does an archived project (R-134).
 pub(crate) fn accept_hand_in(
@@ -70,26 +70,11 @@ pub(crate) fn accept_hand_in(
     if let Some(reason) = refused {
         return Ok(vec![StepOutcome::ResultRefused { unit, reason }]);
     }
-    let review = executor.review(&unit, core.events_after(0));
     let mut outcomes = vec![StepOutcome::HandedIn {
         unit: unit.clone(),
         commit,
     }];
-    match review {
-        None => {}
-        Some(Ok(record)) => {
-            record_created_for(core, &record, ctx.project, &unit)?;
-            let session = record.number;
-            outcomes.push(StepOutcome::ReviewStarted { unit, session });
-        }
-        Some(Err(Rejected { reason, event })) => {
-            if let Some(event) = event {
-                let event = event.into_event(core.next_seq()?);
-                core.append(event)?;
-            }
-            outcomes.push(StepOutcome::ReviewRejected { unit, reason });
-        }
-    }
+    outcomes.extend(review_handed_in(core, ctx.plan, ctx.project, executor, &unit)?);
     Ok(outcomes)
 }
 
@@ -99,7 +84,7 @@ mod tests {
     use crate::buildloop::tests::StandIn;
     use crate::buildloop::{Signal, step};
     use crate::giveout::GiveOutInputs;
-    use crate::linestart::{Executor, ExecutorStart};
+    use crate::linestart::{Executor, ExecutorStart, Rejected};
     use crate::session::{record_created, record_created_for};
     use crate::status::record_move_in;
     use crate::testdir::TestDir;
