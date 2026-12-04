@@ -13,8 +13,10 @@ use serde_json::{Value, json};
 use crate::decision::{Asker, Decision, PermRequest, PermRule, to_answer};
 use crate::folderrule::RootInFolder;
 use crate::guarded::{decide_guarded, objection};
+use crate::keptrules::keep_rules;
 use crate::launchargs::launch_args;
 use crate::note::Notes;
+use crate::params::Permissions;
 use crate::start::Started;
 use crate::startsub::SubcenterStart;
 use crate::stategroup::QUESTION_TOOL;
@@ -214,13 +216,20 @@ impl Started {
         self.launch_with(os, rules, SessionExtras::default())
     }
 
-    /// [`Started::launch`] whose rule also gets these extras.
+    /// [`Started::launch`] whose rule also gets these extras. Where the permissions of the record
+    /// stop the harness asking, its settings carry the security rules (R-088).
     pub fn launch_with(&self, os: Os, rules: Vec<PermRule>, extras: SessionExtras) -> Result<Launch, RootInFolder> {
         let asker = match self.record.role {
             Role::Center => Asker::Center,
             Role::Executor | Role::Reviewer | Role::Program | Role::Owner => Asker::Executor,
         };
-        restricted_launch(os, rules, asker, &self.record.folder, &self.write_roots, extras)
+        let kept = match self.record.permissions {
+            Permissions::AcceptEdits | Permissions::Bypass => rules.clone(),
+            Permissions::Default | Permissions::Plan => Vec::new(),
+        };
+        let mut launch = restricted_launch(os, rules, asker, &self.record.folder, &self.write_roots, extras)?;
+        launch.args = keep_rules(launch.args, &kept);
+        Ok(launch)
     }
 }
 
@@ -250,6 +259,7 @@ mod tests {
     use crate::start::tests::request;
     use crate::startreview::start_reviewer;
     use crate::startsub::start_subcenter;
+    use crate::workrules::executor_rules;
 
     const PLAN: &str = r#"
 wave = 1
@@ -707,6 +717,26 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
             matches!(&answer, Some(Answer::HookDeny(m)) if m.starts_with("write guard: ")),
             "{answer:?}"
         );
+    }
+
+    #[test]
+    fn a_started_that_skips_the_harness_questions_carries_the_network_asks() {
+        let statuses = HashMap::from([("U-001".to_string(), UnitStatus::Running)]);
+        let code_rules = CodeRules::new(Vec::new()).expect("valid rules");
+        let mut got = start_executor(request(), "p", "U-001", &plan(), &statuses, &code_rules, None).expect("started");
+        for os in [Os::Linux, Os::Windows] {
+            got.record.permissions = Permissions::Default;
+            let plain = got.launch(os, executor_rules()).expect("launch").args;
+            let folder = Path::new(&got.record.folder);
+            assert_eq!(Ok(&plain), launch_args(os, folder, Some(&got.write_roots)).as_ref());
+            got.record.permissions = Permissions::Bypass;
+            let Launch { args, hooks, .. } = got.launch(os, executor_rules()).expect("launch");
+            assert_eq!(hooks, guard_hooks());
+            let value = args.iter().skip_while(|a| *a != "--settings").nth(1).expect("settings");
+            let settings: Value = serde_json::from_str(value).expect("json");
+            assert_eq!(settings["permissions"], json!({"ask": ["WebFetch", "WebSearch"]}));
+            assert_eq!(settings.get("sandbox").is_some(), os == Os::Linux);
+        }
     }
 
     #[test]
