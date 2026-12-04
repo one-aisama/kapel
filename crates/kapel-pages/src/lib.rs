@@ -2,6 +2,7 @@
 
 pub mod answer;
 pub mod attemptfold;
+pub mod attemptpage;
 pub mod backend;
 pub mod card;
 pub mod connect;

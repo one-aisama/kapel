@@ -150,6 +150,7 @@
 | `crates/kapel-model/src/status.rs` | Unit and plan item statuses: the closed lists of R-040 with machine names and English labels. |
 | `crates/kapel-pages/src/answer.rs` | The owner's answer to a session permission notification (R-124, R-139). |
 | `crates/kapel-pages/src/attemptfold.rs` | The steps and tests of an attempt of a unit, folded from journal events (R-104). |
+| `crates/kapel-pages/src/attemptpage.rs` | The Attempt page of a unit: its steps, tests, runs and status, from the journal (R-104). |
 | `crates/kapel-pages/src/backend.rs` | The page backend: the first page queries answered from the journal and the Live hook (R-120, R-125, R-127). |
 | `crates/kapel-pages/src/card.rs` | The State and Information tabs of a project card, folded from the journal (R-127). |
 | `crates/kapel-pages/src/connect.rs` | The rows of the connect and systems pages, folded from the journal (R-120, R-136, R-137, R-138). |
