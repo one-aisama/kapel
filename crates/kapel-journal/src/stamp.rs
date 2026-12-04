@@ -91,10 +91,12 @@ impl Stamps {
     pub(crate) fn keep(&mut self) {
         self.unkept.clear();
         self.replaced.clear();
+        self.runs.keep();
     }
 
     /// Takes back what was remembered since the last `keep`.
     pub(crate) fn undo(&mut self) {
+        self.runs.undo();
         // Newest first: the oldest earlier version is restored last.
         for (key, before) in self.replaced.drain(..).rev() {
             match before {

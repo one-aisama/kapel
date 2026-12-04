@@ -3,31 +3,57 @@
 use crate::event::{Event, Times};
 use std::collections::HashMap;
 
+/// (project, envelope run).
+type Key = (String, String);
+
+/// Journal times of an open run: queued, started.
+type Open = (Option<u64>, Option<u64>);
+
 /// What the journal remembers of the runs not finished yet.
 #[derive(Debug, Default)]
 pub(crate) struct OpenRuns {
-    /// Journal times (queued, started) by (project, envelope run).
-    open: HashMap<(String, String), (Option<u64>, Option<u64>)>,
+    open: HashMap<Key, Open>,
+    /// Keys changed since the last `keep`, each with what it held before.
+    replaced: Vec<(Key, Option<Open>)>,
 }
 
 impl OpenRuns {
     /// Takes an event written at `at_ms` into memory; gives the times of the run it finishes.
     pub(crate) fn note(&mut self, event: &Event, at_ms: u64) -> Option<Times> {
         let key = (event.project.clone(), event.run.clone()?);
+        let before = self.open.get(&key).copied();
         match event.kind.as_str() {
-            "run_queued" => self.open.entry(key).or_default().0 = Some(at_ms),
-            "run_started" => self.open.entry(key).or_default().1 = Some(at_ms),
+            "run_queued" => self.open.entry(key.clone()).or_default().0 = Some(at_ms),
+            "run_started" => self.open.entry(key.clone()).or_default().1 = Some(at_ms),
             "run_finished" => {
                 let (queued_ms, started_ms) = self.open.remove(&key).unwrap_or_default();
+                self.replaced.push((key, before));
                 return Some(Times {
                     queued_ms,
                     started_ms,
                     finished_ms: at_ms,
                 });
             }
-            _ => {}
+            _ => return None,
         }
+        self.replaced.push((key, before));
         None
+    }
+
+    /// Makes the memory so far permanent.
+    pub(crate) fn keep(&mut self) {
+        self.replaced.clear();
+    }
+
+    /// Takes back what was remembered since the last `keep`.
+    pub(crate) fn undo(&mut self) {
+        // Newest first: the oldest earlier state is restored last.
+        for (key, before) in self.replaced.drain(..).rev() {
+            match before {
+                Some(open) => self.open.insert(key, open),
+                None => self.open.remove(&key),
+            };
+        }
     }
 }
 
@@ -67,6 +93,27 @@ mod tests {
         assert_eq!((again.queued_ms, again.started_ms), (None, None));
         let out = crate::read::read_all(&path).unwrap();
         assert_eq!(out.events[2].times(), Some(&all));
+    }
+
+    #[test]
+    fn rolled_back_batch_leaves_no_trace() {
+        let dir = TestDir::new("times", "rollback");
+        let mut j = Journal::open(&dir.join("j.jsonl")).unwrap();
+        let (queued, _) = put(&mut j, "run_queued");
+        j.begin_batch();
+        put(&mut j, "run_started");
+        put(&mut j, "run_finished");
+        put(&mut j, "run_queued");
+        j.rollback_batch();
+        let times = put(&mut j, "run_finished").1.unwrap();
+        assert_eq!((times.queued_ms, times.started_ms), (Some(queued), None));
+        // A run seen only inside a rolled back batch is not open.
+        j.begin_batch();
+        put(&mut j, "run_queued");
+        put(&mut j, "run_started");
+        j.rollback_batch();
+        let times = put(&mut j, "run_finished").1.unwrap();
+        assert_eq!((times.queued_ms, times.started_ms), (None, None));
     }
 
     #[test]
