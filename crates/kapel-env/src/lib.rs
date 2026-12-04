@@ -9,6 +9,7 @@ pub mod countersignal;
 pub mod devicecheck;
 pub mod generalrules;
 pub mod helpcount;
+pub mod norms;
 pub mod onehome;
 pub mod package;
 pub mod rollback;
