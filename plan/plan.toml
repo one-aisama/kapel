@@ -23016,7 +23016,7 @@ what = """R-004, R-125. crates/kapel-tui/src/data/work.rs: pub struct SessionDra
 id = "U-2054"
 item = "P-038"
 title = "TUI: the New session panel and its fields"
-deps = ["U-2053", "U-2044"]
+deps = ["U-2248", "U-2044"]
 files = ["crates/kapel-tui/src/pages/new_session.rs", "crates/kapel-tui/src/pages/mod.rs", "crates/kapel-tui/src/app.rs", "locales/tui/work.ru.toml", "locales/tui/work.en.toml", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -25119,3 +25119,25 @@ files = ["crates/kapel-metrics/src/plan.rs", "crates/kapel-metrics/src/lib.rs", 
 size = 20
 check = "cargo test -p kapel-metrics -p kapel-sessions -p kapel-pages"
 what = """R-105, review notes: crates/kapel-metrics/src/plan.rs: the doc comment of owner_appeals still names the old event owner_appeal; it counts appeals to the owner, which are inbox items added. Add the constant kind::CONTEXT_USE = "context_use" with a short doc comment in crates/kapel-metrics/src/lib.rs next to TOKENS_USED and use it where product code writes or reads that kind: crates/kapel-sessions/src/stream.rs and crates/kapel-pages/src/tree.rs. No behaviour change, no new tests."""
+
+# ---------- cut of U-2053 by the center: over the size limit (about 192 added lines). U-2053 dropped; its draft is on unit/U-2053.
+
+[[unit]]
+id = "U-2247"
+item = "P-038"
+title = "TUI: the work source gives the defaults of a new session"
+deps = ["U-2050", "U-2043"]
+files = ["crates/kapel-tui/src/data/work.rs", "crates/kapel-tui/src/live/work.rs", "locales/tui/work.ru.toml", "locales/tui/work.en.toml"]
+size = 75
+check = "cargo test -p kapel-tui"
+what = """R-004, R-125. crates/kapel-tui/src/data/work.rs: pub struct SessionDraft { project, device, folder, role, model, effort, permissions, message: all String } (Clone, Default, PartialEq, Eq, Debug); WorkSource gets session_defaults(&self, project) -> Option<SessionDraft> (default None). crates/kapel-tui/src/live/work.rs: session_defaults reads Query::NewSessionDefaults, with the message of the new locale key work.first_message (both files; a neutral request to read the project and report its state). Test with the stand-in link: the defaults come with the first message. Starting a session is the next unit. Draft: the dropped unit's code is on branch unit/U-2053 (`git show unit/U-2053:crates/kapel-tui/src/live/work.rs` and its diff); take only this part."""
+
+[[unit]]
+id = "U-2248"
+item = "P-038"
+title = "TUI: the work source starts a session"
+deps = ["U-2247"]
+files = ["crates/kapel-tui/src/data/work.rs", "crates/kapel-tui/src/live/work.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-004, R-125. crates/kapel-tui/src/data/work.rs: WorkSource gets start_session(&mut self, &SessionDraft) -> Result<String, Refusal> (default Unavailable; returns the id of the new session). crates/kapel-tui/src/live/work.rs: start_session collects the session numbers of Query::ProjectSessions of the project (active tree and finished), sends Action::NewSession with the draft, reads the page again and returns the new number that starts with "owner-" (Refusal::NotFound when none). Test with a compact stand-in link: the action carries the draft and the new number is returned; no new owner number gives NotFound; a refused action gives Invalid. Keep the added lines under the limit of 150. Draft: branch unit/U-2053 (`git show unit/U-2053:crates/kapel-tui/src/live/work.rs`); this part completes the draft."""
