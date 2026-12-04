@@ -86,8 +86,8 @@ mod tests {
         };
         let line = serde_json::to_string(&group)?;
         assert_eq!(serde_json::from_str::<DeclaredGroup>(&line)?, group);
-        for object in [r#"{"name""#, r#"{"was""#] {
-            let unknown = line.replacen(object, &format!(r#"{{"x":1,{}"#, &object[1..]), 1);
+        for object in [r#"{"name""#, r#"[{"name""#, r#"[{"was""#] {
+            let unknown = line.replacen(object, &object.replace('{', r#"{"x":1,"#), 1);
             assert_ne!(unknown, line);
             assert!(serde_json::from_str::<DeclaredGroup>(&unknown).is_err(), "{unknown}");
         }
