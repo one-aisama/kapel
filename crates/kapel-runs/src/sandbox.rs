@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use crate::host::Host;
 use crate::prepare::Prepare;
+use crate::winstep::Windows;
 
 /// The step's home folder, new and empty in its private temp.
 const HOME: &str = "/tmp/home";
@@ -36,6 +37,8 @@ pub struct Sandbox {
     pub cargo_home: Option<PathBuf>,
     /// The caller's name for the project; it picks the project store of a gate.
     pub project: Option<String>,
+    /// What a step runs through on Windows; without it a Windows gate has no result.
+    pub windows: Option<Windows>,
 }
 
 impl Default for Sandbox {
@@ -48,6 +51,7 @@ impl Default for Sandbox {
             prepare: vec![Prepare::CargoFetch],
             cargo_home: None,
             project: None,
+            windows: None,
         }
     }
 }
