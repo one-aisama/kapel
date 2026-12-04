@@ -262,8 +262,12 @@ mod tests {
         }
         let refused = step(&journal, &socket, &dir.0, "view_confirmation", &env());
         assert!(refused.is_err_and(|e| e.contains("refused") && !e.contains("no inbox item")));
-        let added = kinds(&journal)?.into_iter().filter(|kind| kind == "inbox_item_added");
-        assert_eq!(added.count(), 1);
+        let events = read_all(&journal)?.events;
+        let added: Vec<_> = events.iter().filter(|r| r.event().kind == "inbox_item_added").collect();
+        assert_eq!(added.len(), 1);
+        let data = added[0].event().data.clone().ok_or("no data")?;
+        let text = std::fs::read_to_string(dir.0.join(".kapel/template/retelling.toml"))?;
+        assert_eq!(data["subject"], toml::from_str::<Retelling>(&text)?.target());
         Ok(())
     }
 
