@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use crate::centerdesk::CenterDesk;
 use crate::drive::Feed;
+use crate::fastdesk::FastDesk;
 use crate::findingsjournal::FindingsJournal;
 use crate::fullrunner::FullRunner;
 use crate::gatejob::{gate_steps, spawn_gate_telling, with_system_checks};
@@ -65,6 +66,7 @@ pub struct FeedParts {
 pub struct LocalFeed {
     parts: FeedParts,
     reviews: Reviews,
+    fast: FastDesk,
     /// Numbers of the sessions nudged, and of those whose end is handled.
     nudged: HashSet<String>,
     pub(crate) finished: HashSet<String>,
@@ -95,6 +97,7 @@ impl LocalFeed {
         Self {
             parts,
             reviews: Reviews::default(),
+            fast: FastDesk::default(),
             nudged: HashSet::new(),
             finished: HashSet::new(),
             stops: OwnerStops::default(),
@@ -165,6 +168,7 @@ impl LocalFeed {
             }
             signals.extend(self.reviews.answer(core, &ctx, unit, number, text));
         } else {
+            self.fast.forget(number);
             let parts = &self.parts;
             let base = base_of(&parts.units, unit);
             let known = base.as_deref().ok_or_else(|| format!("unit {unit} has no base"));
@@ -200,6 +204,9 @@ impl LocalFeed {
                     {
                         self.note(core, kind, unit, data);
                         signals.push(Signal::NoHandIn { unit: unit.clone() });
+                    } else if turn.closed.is_none() && self.fast.start(core, parts, number, unit, &commit, &base) {
+                        // The session stays open until the fast checks end (R-050).
+                        return;
                     } else {
                         self.reviews.handed_in(unit, &commit, &base);
                         let (session, unit) = (number.clone(), unit.clone());
@@ -443,6 +450,8 @@ impl Feed for LocalFeed {
         lines.flush(core);
         crate::sessionnotes::withdraw_requests(core, &self.parts.host, &self.parts.project.name);
         self.remote_ends(core, &mut signals);
+        let (reviews, finished) = (&mut self.reviews, &mut self.finished);
+        signals.extend(self.fast.advance(core, &self.parts, reviews, finished, &self.stopped));
         let (parts, ctx) = (&self.parts, context(&self.parts));
         let changed = self.reviews.changed(&parts.repo);
         let handed_steps = |events: &[Recorded], unit: &str| {
