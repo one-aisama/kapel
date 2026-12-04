@@ -99,6 +99,7 @@ pub mod sessionexec;
 pub mod settingslog;
 pub mod silence;
 pub mod sizegate;
+pub mod skeletonchecks;
 pub mod skeletongate;
 pub mod status;
 pub mod subcenter;
