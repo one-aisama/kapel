@@ -31,7 +31,10 @@ pub fn settle(core: &mut Core, tag: &Tag, is_error: bool) -> Option<Settled> {
     } else {
         let file = Path::new(&tag.record.folder).join(FILE);
         let text = std::fs::read_to_string(file).map_err(|e| format!("{FILE} is not read: {e}"));
-        text.and_then(|text| apply_authored(core, number, request.system.as_deref(), &text))
+        text.and_then(|text| {
+            let applied = apply_authored(core, number, request.system.as_deref(), &text);
+            applied.map_err(|refused| refused.reason)
+        })
     };
     Some(match written {
         Ok(system) => {
