@@ -1113,6 +1113,7 @@ mod tests {
         let (repo, commit) = (fixture.0.join("repo"), fixture.commit());
         let mut remote = fixture.remote();
         remote.os = kapel_device::Os::Windows;
+        // The local gate is green: only then are the other systems judged.
         let project = r#"
             name = "demo"
             plan = "plan.toml"
@@ -1123,6 +1124,7 @@ mod tests {
             env_version = "1"
             roles.executor = { model = "model-a", effort = "medium" }
             roles.reviewer = { model = "model-b", effort = "high" }
+            gate = [{ name = "ok", run = "true", timeout = 60 }]
         "#;
         let plan = kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?;
         let feed = LocalFeed::new(FeedParts {
