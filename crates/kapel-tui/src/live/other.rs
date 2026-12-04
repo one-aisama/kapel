@@ -1,6 +1,6 @@
 //! The live connections and systems: the harness links and the systems of the client link (R-136, R-137).
 
-use kapel_link::{Action, ConnectionRow, Page, Query, SystemPage, SystemRow};
+use kapel_link::{Action, ConnectionRow, NewProjectChoices, Page, Query, SystemPage, SystemRow};
 
 use super::Live;
 use crate::data::Refusal;
@@ -29,22 +29,77 @@ fn harness(row: ConnectionRow) -> HarnessLink {
     }
 }
 
-impl HarnessSource for Live {
-    fn links(&self) -> Vec<HarnessLink> {
+/// The device a new connection is recorded on when the link lists it in use.
+const LOCAL_DEVICE: &str = "local";
+
+impl Live {
+    /// The environments that can be connected; `None` when the query fails.
+    fn environments(&self) -> Option<Vec<ConnectionRow>> {
         match self.page(&Query::Connections) {
-            Some(Page::Connections(rows)) => rows.into_iter().map(harness).collect(),
-            _ => Vec::new(),
+            Some(Page::Connections(rows)) => Some(rows),
+            _ => None,
         }
+    }
+
+    /// The added connections and the devices a new project can use; `None` when the query fails.
+    fn choices(&self) -> Option<NewProjectChoices> {
+        match self.page(&Query::NewProjectChoices) {
+            Some(Page::NewProjectChoices(choices)) => Some(choices),
+            _ => None,
+        }
+    }
+}
+
+impl HarnessSource for Live {
+    /// An environment is connected only with a connection of its name; the other connections follow.
+    fn links(&self) -> Vec<HarnessLink> {
+        let (Some(environments), Some(choices)) = (self.environments(), self.choices()) else {
+            return Vec::new();
+        };
+        let mut others = choices.connections;
+        let environments = environments.into_iter().map(|mut row| {
+            let before = others.len();
+            others.retain(|added| added.name != row.name);
+            row.connected &= others.len() < before;
+            harness(row)
+        });
+        let mut links: Vec<_> = environments.collect();
+        links.extend(others.into_iter().map(|row| HarnessLink {
+            harness: String::new(),
+            state: LinkState::Connected,
+            ..harness(row)
+        }));
+        links
     }
 
     /// The link lists every environment that can be connected.
     fn harness_kinds(&self) -> Vec<String> {
-        self.links().into_iter().map(|link| link.harness).collect()
+        let environments = self.environments().unwrap_or_default();
+        environments.into_iter().map(|row| row.name).collect()
     }
 
+    /// Connects the environment and records the connection of its name, whichever is missing.
     fn connect_harness(&mut self, kind: &str) -> Result<(), Refusal> {
+        let environments = self.environments().ok_or(Refusal::Unavailable)?;
+        let connected = environments.iter().any(|row| row.name == kind && row.connected);
         let name = kind.to_owned();
-        self.act(&Action::ConnectEnvironment { name })
+        if !connected {
+            self.act(&Action::ConnectEnvironment { name: name.clone() })?;
+        }
+        let choices = self.choices().ok_or(Refusal::Unavailable)?;
+        if choices.connections.iter().any(|row| row.name == kind) {
+            return if connected { Err(Refusal::Already) } else { Ok(()) };
+        }
+        let used = || choices.devices.iter().filter(|device| device.state != "retired");
+        let local = used().find(|device| device.id == LOCAL_DEVICE);
+        let device = local.or_else(|| used().next()).ok_or(Refusal::NotFound)?;
+        self.act(&Action::AddConnection {
+            name: name.clone(),
+            harness: name.clone(),
+            // The login is a label of the account.
+            login: name,
+            device: device.id.clone(),
+        })
     }
 
     fn disconnect(&mut self, id: &str) -> Result<(), Refusal> {
@@ -157,40 +212,133 @@ impl SystemsSource for Live {
 
 #[cfg(test)]
 mod tests {
-    use kapel_link::{Done, Link, LinkError, SystemItem, SystemRecord, SystemSection, SystemVersion};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use kapel_link::{DeviceRow, Done, Link, LinkError, SystemItem, SystemRecord, SystemSection, SystemVersion};
 
     use super::super::tests::live;
     use super::*;
 
-    #[test]
-    fn connections_are_mapped_and_their_actions_are_sent() {
-        let row = |name: &str, connected| ConnectionRow {
+    fn row(name: &str, connected: bool) -> ConnectionRow {
+        ConnectionRow {
             name: name.to_owned(),
             connected,
             projects: vec!["p".to_owned()],
             open_sessions: 1,
+        }
+    }
+
+    /// A stand-in link with fixed environments and choices, and the actions it was sent.
+    struct Harnesses {
+        environments: Vec<ConnectionRow>,
+        choices: NewProjectChoices,
+        sent: Rc<RefCell<Vec<Action>>>,
+    }
+
+    impl Link for Harnesses {
+        fn page(&mut self, q: &Query) -> Result<Page, LinkError> {
+            match q {
+                Query::Connections => Ok(Page::Connections(self.environments.clone())),
+                Query::NewProjectChoices => Ok(Page::NewProjectChoices(self.choices.clone())),
+                _ => Err(LinkError::Transport {
+                    reason: "down".to_owned(),
+                }),
+            }
+        }
+
+        fn act(&mut self, a: &Action) -> Result<Done, LinkError> {
+            self.sent.borrow_mut().push(a.clone());
+            Ok(Done { seq: None })
+        }
+    }
+
+    /// Environments "a" and "c" are connected, "b" is not; the connections and devices are the given ones.
+    fn harnesses(added: &[&str], devices: &[(&str, &str)]) -> (Live, Rc<RefCell<Vec<Action>>>) {
+        let device = |(id, state): &(&str, &str)| DeviceRow {
+            id: (*id).to_owned(),
+            state: (*state).to_owned(),
         };
-        let page = Page::Connections(vec![row("a", true), row("b", false)]);
-        let (mut source, sent) = live(Ok(page), Ok(Done { seq: None }));
+        let sent = Rc::default();
+        let link = Harnesses {
+            environments: vec![row("a", true), row("b", false), row("c", true)],
+            choices: NewProjectChoices {
+                connections: added.iter().map(|name| row(name, true)).collect(),
+                devices: devices.iter().map(device).collect(),
+                systems: Vec::new(),
+            },
+            sent: Rc::clone(&sent),
+        };
+        (Live::new(Box::new(link)), sent)
+    }
+
+    fn connect(name: &str) -> Action {
+        Action::ConnectEnvironment { name: name.to_owned() }
+    }
+
+    fn add(name: &str, device: &str) -> Action {
+        Action::AddConnection {
+            name: name.to_owned(),
+            harness: name.to_owned(),
+            login: name.to_owned(),
+            device: device.to_owned(),
+        }
+    }
+
+    #[test]
+    fn connections_are_mapped_and_a_disconnect_is_sent() {
+        let (mut source, sent) = harnesses(&["a", "b", "other"], &[]);
         let links = source.links();
-        let shown: Vec<_> = links.iter().map(|l| (l.id.as_str(), l.state)).collect();
-        assert_eq!(shown, [("a", LinkState::Connected), ("b", LinkState::Disconnected)]);
-        assert!(links.iter().all(|l| l.harness == l.id && l.projects == ["p"]));
+        let shown: Vec<_> = links
+            .iter()
+            .map(|l| (l.id.as_str(), l.harness.as_str(), l.state))
+            .collect();
+        let expected = [
+            ("a", "a", LinkState::Connected),
+            ("b", "b", LinkState::Disconnected),
+            ("c", "c", LinkState::Disconnected),
+            ("other", "", LinkState::Connected),
+        ];
+        assert_eq!(shown, expected);
+        assert!(links.iter().all(|l| l.projects == ["p"]));
         let empty = |l: &HarnessLink| {
             [&l.account, &l.model, &l.effort, &l.version]
                 .iter()
                 .all(|s| s.is_empty())
         };
         assert!(links.iter().all(|l| empty(l) && l.devices.is_empty()));
-        assert_eq!(source.harness_kinds(), ["a", "b"]);
+        assert_eq!(source.harness_kinds(), ["a", "b", "c"]);
         assert!(source.capabilities("a").is_empty());
-        assert_eq!(source.connect_harness("b"), Ok(()));
         assert_eq!(source.disconnect("a"), Ok(()));
-        let expected = [
-            Action::ConnectEnvironment { name: "b".to_owned() },
-            Action::DisconnectEnvironment { name: "a".to_owned() },
-        ];
-        assert_eq!(*sent.borrow(), expected);
+        let name = "a".to_owned();
+        assert_eq!(*sent.borrow(), [Action::DisconnectEnvironment { name }]);
+    }
+
+    #[test]
+    fn a_new_connection_is_recorded_on_a_device_in_use() {
+        let devices = [("old", "retired"), ("d", "in_pool"), ("local", "in_pool")];
+        let (mut source, sent) = harnesses(&[], &devices);
+        assert_eq!(source.connect_harness("b"), Ok(()));
+        assert_eq!(*sent.borrow(), [connect("b"), add("b", "local")]);
+        let (mut source, sent) = harnesses(&[], &[("local", "retired"), ("d", "checking")]);
+        assert_eq!(source.connect_harness("a"), Ok(()));
+        assert_eq!(*sent.borrow(), [add("a", "d")]);
+    }
+
+    #[test]
+    fn a_listed_connection_is_not_added_again() {
+        let (mut source, sent) = harnesses(&["a", "b"], &[("local", "in_pool")]);
+        assert_eq!(source.connect_harness("a"), Err(Refusal::Already));
+        assert!(sent.borrow().is_empty());
+        assert_eq!(source.connect_harness("b"), Ok(()));
+        assert_eq!(*sent.borrow(), [connect("b")]);
+    }
+
+    #[test]
+    fn no_device_in_use_refuses_a_new_connection() {
+        let (mut source, sent) = harnesses(&[], &[("local", "retired")]);
+        assert_eq!(source.connect_harness("a"), Err(Refusal::NotFound));
+        assert!(sent.borrow().is_empty());
     }
 
     #[test]

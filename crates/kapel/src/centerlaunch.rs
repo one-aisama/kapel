@@ -26,7 +26,7 @@ use kapel_wire::centercase::{Case, CaseKind};
 use kapel_wire::centerfacts::case_prompt;
 use kapel_wire::centerplan::with_cuts;
 use kapel_wire::rolemodel::system_role_models;
-use kapel_wire::systemgift::system_gift;
+use kapel_wire::systemgift::{started_version, system_gift};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -72,6 +72,7 @@ pub fn launch_center(
     }
     let system = current_system(&project.name, events).unwrap_or_else(|| project.name.clone());
     let models = system_role_models(events, &system);
+    let version = started_version(events, &system)?.unwrap_or_else(|| project.env_version.clone());
     let model = models.get(ModelRole::Center).unwrap_or(&setting.model).to_string();
     let request = WorkerRequest {
         session: NewSession {
@@ -85,7 +86,7 @@ pub fn launch_center(
         },
         system: SystemRef {
             name: system,
-            package_version: project.env_version.clone(),
+            package_version: version,
         },
         number,
         inputs: vec![WorkerInput::Task],
@@ -302,6 +303,7 @@ cat > /dev/null
             (record.system.name.as_str(), record.model.as_str()),
             ("demo", "model-a")
         );
+        assert_eq!(record.system.package_version, "3");
         let card = ProjectCard {
             number: 1,
             name: "demo".into(),
@@ -328,8 +330,18 @@ cat > /dev/null
             event.data = Some(data);
             core.record(event)?;
         }
+        let system = serde_json::from_value(serde_json::json!({"name": "web", "logic": "", "steps": [],
+            "rules": [], "utilities": [], "hooks": [], "watchers": [], "counters": [],
+            "plan_template": "template", "package": {"version": 7, "elements": [], "docs": []}}))?;
+        let who = serde_json::from_value(serde_json::json!({"role": "center", "session": "s1"}))?;
+        let author = Author::new(who).map_err(|e| format!("{e:?}"))?;
+        let made = SystemStore::default().create(system, &author);
+        let event = made.map_err(|e| format!("{e:?}"))?;
+        let seq = core.next_seq()?;
+        core.append(event.into_event(seq, "kapel"))?;
         let record = launch_center(&parts, core.events_after(0), &case, None, None)?;
         assert_eq!((record.system.name.as_str(), record.model.as_str()), ("web", "model-w"));
+        assert_eq!(record.system.package_version, "7");
         Ok(())
     }
 }

@@ -62,6 +62,7 @@
 | `crates/kapel-env/src/counter.rs` | A counter that cannot exist without the action recorded for its threshold (R-090). |
 | `crates/kapel-env/src/countersignal.rs` | A reached threshold runs the recorded action and signals the center; the owner only per R-018 (R-090). |
 | `crates/kapel-env/src/declared.rs` | The declaration of a setting read from TOML text, its domain, values and project facts (R-144). |
+| `crates/kapel-env/src/declaredchange.rs` | Who may override a declared setting for a project, and what an accepted override records (R-144). |
 | `crates/kapel-env/src/devicecheck.rs` | Version check of a device before work is given out (R-083). |
 | `crates/kapel-env/src/generalrules.rs` | The built-in general code rules of the new-project template (R-095). |
 | `crates/kapel-env/src/helpcount.rs` | The "did not help" count of a check and the verdict on whether it must be fixed. |
@@ -186,7 +187,7 @@
 | `crates/kapel-pages/src/tuisettings.rs` | The TUI's own settings: the page rows and the owner's change, journaled (R-120, R-106). |
 | `crates/kapel-pages/src/usageaction.rs` | The owner's choice of what a system does at the usage threshold (R-039). |
 | `crates/kapel-pages/src/versions.rs` | The versions page of a project: its fast and stable channels, folded from the journal (R-080, R-081, R-082). |
-| `crates/kapel-pages/src/viewaction.rs` | The owner's changed view: the request is recorded verbatim (R-046). |
+| `crates/kapel-pages/src/viewaction.rs` | The owner's changed view: the request is recorded verbatim, a confirmed retelling parks the affected units (R-046). |
 | `crates/kapel-pages/src/withdrawunit.rs` | The owner's withdrawal of a unit: runs cancelled, queue left, branch closed, open sessions stopped (R-047, R-021). |
 | `crates/kapel-plan/src/affects.rs` | What a change of a plan item or unit affects (R-031). |
 | `crates/kapel-plan/src/cutcheck.rs` | Cut check: refuses a cut when a part is estimated above the cut target. |
@@ -340,6 +341,7 @@
 | `crates/kapel-tui/src/data/processes.rs` | Data and actions of the Processes page (R-125). |
 | `crates/kapel-tui/src/data/projects.rs` | Data and actions of the list of projects (R-125). |
 | `crates/kapel-tui/src/data/sessions.rs` | Data and actions of the Sessions page (R-125). |
+| `crates/kapel-tui/src/data/settings.rs` | Data of the interface settings: each setting with its value and choices (R-120, R-125). |
 | `crates/kapel-tui/src/data/systems.rs` | Data and actions of the Systems page (R-125). |
 | `crates/kapel-tui/src/data/work.rs` | Data and actions of the work area (R-125). |
 | `crates/kapel-tui/src/draw/body.rs` | Body of a window: the rows of its page (R-121). |
@@ -407,6 +409,7 @@
 | `crates/kapel-tui/src/sample/processes.rs` | Sample data of the Processes page. |
 | `crates/kapel-tui/src/sample/projects.rs` | Sample data of the list of projects. |
 | `crates/kapel-tui/src/sample/sessions.rs` | Sample data of the Sessions page. |
+| `crates/kapel-tui/src/sample/settings.rs` | Sample data of the interface settings. |
 | `crates/kapel-tui/src/sample/systems.rs` | Sample data of the Systems page. |
 | `crates/kapel-tui/src/sample/work.rs` | Sample data of the work area. |
 | `crates/kapel-tui/src/screen/conversation.rs` | The work area: session line, conversation and the line of background work (R-125, R-129). |

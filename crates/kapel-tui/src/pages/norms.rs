@@ -1,7 +1,7 @@
 //! The Norms page of a project: its setting groups, each opened in place into its settings (R-143, R-144).
 
 use crate::app::{App, Edit, EditKind};
-use crate::data::norms::{Setting, SettingGroup};
+use crate::data::norms::{NormsSource, Setting, SettingGroup};
 use crate::draw::rows::{Kind, Row, c, cs, item, text};
 use crate::draw::view::{View, hints};
 use crate::pages::{Page, PageImpl, Win};
@@ -157,7 +157,7 @@ impl PageImpl for Norms {
                 pend(app, name, text);
                 ask(app, EditKind::Remark, "card.norms_reason_entry");
             }
-            EditKind::Remark => match app.source.set_setting(project, name, value, text) {
+            EditKind::Remark => match NormsSource::set_setting(&mut *app.source, project, name, value, text) {
                 Ok(()) => app.say(fill("card.norms_set", &[("name", name), ("value", value)])),
                 Err(_) => app.say(t("card.norms_refused")),
             },
