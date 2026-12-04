@@ -1216,7 +1216,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
     }
 
     #[test]
-    fn the_rule_and_the_hook_of_the_system_are_given_to_the_executor_and_the_reviewer() -> R {
+    fn the_system_is_given_to_executor_reviewer_and_subcenter_and_a_broken_one_refuses_the_start() -> R {
         let dir = TestDir::new("sessionexec", "gift")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let part = |id: &str| Part {
@@ -1257,7 +1257,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             model: None,
         };
         let author = Author::new(who).map_err(|e| format!("{e:?}"))?;
-        let made = SystemStore::default().create(system, &author);
+        let made = SystemStore::default().create(system.clone(), &author);
         let seq = core.next_seq()?;
         core.append(made.map_err(|e| format!("{e:?}"))?.into_event(seq, "kapel"))?;
         let data = json!({"commit": "c1"});
@@ -1306,14 +1306,35 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             let (record, _) = outcome.map_err(|refused| refused.reason)?;
             assert_eq!(record.system.package_version, version);
         }
-        let [executor_gift, reviewer_gift, ..] = executor.harness.gifts.as_slice() else {
-            return Err("not two gifts".into());
+        assert_eq!(executor.harness.launched.len(), 4);
+        let [executor_gift, reviewer_gift, subcenter_gift, _] = executor.harness.gifts.as_slice() else {
+            return Err("not four gifts".into());
         };
-        for gift in [executor_gift, reviewer_gift] {
+        for gift in [executor_gift, reviewer_gift, subcenter_gift] {
             assert!(gift.prompt.contains("body of english"));
             let commands: Vec<_> = gift.hooks.iter().map(|h| h.command.as_str()).collect();
             assert_eq!(commands, ["body of guard"]);
         }
+        // The same creation once more is a duplicate the replay refuses.
+        let made = SystemStore::default().create(system, &author);
+        let seq = core.next_seq()?;
+        core.append(made.map_err(|e| format!("{e:?}"))?.into_event(seq, "kapel"))?;
+        let outcome = executor.subcenter(&ask, &[], core.events_after(0));
+        let refused = outcome.ok_or("no sub-centers")?.err().ok_or("started")?;
+        assert!(
+            refused.reason.starts_with("the systems cannot be replayed"),
+            "{}",
+            refused.reason
+        );
+        let event = refused.event.ok_or("no event")?;
+        assert_eq!(
+            (event.kind.as_str(), event.project.as_str()),
+            ("session_start_rejected", "p")
+        );
+        assert_eq!(event.who.session.as_deref(), Some("S-1"));
+        assert_eq!(event.data["reason"], refused.reason.as_str());
+        assert!(event.data.get("unit").is_none());
+        assert_eq!((executor.harness.launched.len(), executor.harness.gifts.len()), (4, 4));
         Ok(())
     }
 
