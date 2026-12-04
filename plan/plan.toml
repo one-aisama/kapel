@@ -23607,3 +23607,15 @@ files = ["crates/kapel/src/linebatch.rs", "crates/kapel/src/feed.rs"]
 size = 40
 check = "cargo test -p kapel"
 what = """R-010, R-099 (review note): the test that session lines drained in one signals call stand in the journal as one batch waits one second before the drain so that the host has read both lines; on a loaded machine it can fail. Make it wait for an event that shows both lines have arrived (for example a marker the stand-in session writes after its lines, with a time limit) without weakening the assertion on the batch. No product behaviour change."""
+
+# ---------- units added by a sub-center for item P-058: SC-103 flaky test in devcheck seen red in a gate
+
+[[unit]]
+id = "U-2104"
+item = "P-058"
+title = "kapel tests: the hanging claude check of devcheck allows a loaded machine"
+deps = []
+files = ["crates/kapel/src/devcheck.rs"]
+size = 20
+check = "cargo test -p kapel --lib devcheck"
+what = """R-055, R-062, flaky test devcheck::tests::a_hanging_claude_is_refused_and_named (crates/kapel/src/devcheck.rs): red in the gate of a unit that changed only an unrelated test file. Suspected cause, to confirm with a temporary delay (reverted): the stand-in claude sleeps 30 s, the check limit is 3 s and the assert wants the whole check to end within 20 s, which includes starting several processes on a loaded machine. Fix in the test module only, keeping the meaning of the check (the limit, not the end of the hanging program, ends the check): the stand-in hangs far longer (600 s) and the upper bound is generous (120 s), far below the hang. If the 3 s limit itself can expire on a harmless step on a loaded machine and change the verdict, raise it too and keep the lower bound equal to it. Make sure the hanging stand-in process does not outlive the test. Look for the same pattern in the other tests of the module. Keep every assert; never mark a test ignored, no retry that accepts a failure. PROOF: after the fix run the tests of the module at least 20 times in a row, all green, through the run limiter, one run at a time, in the foreground."""
