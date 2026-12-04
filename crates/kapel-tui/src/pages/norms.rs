@@ -1,18 +1,25 @@
-//! The Norms page of a project: its setting groups, each opened in place into its settings (R-143, R-144).
+//! The Norms page of a project: its setting groups, opened in place, and the norms with their marks (R-143, R-144).
 
 use crate::app::{App, Edit, EditKind};
-use crate::data::norms::{NormsSource, Setting, SettingGroup};
-use crate::draw::rows::{Kind, Row, c, cs, item, text};
+use crate::data::norms::{HolderKind, Mark, Norm, NormsSource, Setting, SettingGroup};
+use crate::draw::rows::{Kind, Row, blank, c, cs, head, item, kv_styled, text, text_cells};
 use crate::draw::view::{View, hints};
 use crate::pages::{Page, PageImpl, Win};
 use crate::text::{fill, t};
 use crate::theme;
 
-/// The name of a group, the number of its settings and how many are not at the default.
+/// The name of a group with the counts of its settings, changed ones and clauses held by checks or off.
 fn group_row(group: &SettingGroup) -> Row {
     let total = group.settings.len().to_string();
     let changed = group.settings.iter().filter(|s| !s.is_default).count().to_string();
-    let counts = fill("card.norms_counts", &[("total", &total), ("changed", &changed)]);
+    let (held, off) = (group.held_by_checks.to_string(), group.switched_off.to_string());
+    let values = [
+        ("total", &*total),
+        ("changed", &*changed),
+        ("held", &*held),
+        ("off", &*off),
+    ];
+    let counts = fill("card.norms_counts", &values);
     item(vec![cs(&group.name, theme::bright()), cs(counts, theme::text())])
 }
 
@@ -31,6 +38,44 @@ fn setting_rows(setting: &Setting) -> Vec<Row> {
     let norm: Vec<&str> = parts.into_iter().flatten().map(String::as_str).collect();
     if !norm.is_empty() {
         rows.push(text(norm.join(" · ")));
+    }
+    rows
+}
+
+/// What holds a clause, or its mark when nothing does.
+fn mark_text(mark: &Mark) -> String {
+    match mark {
+        Mark::Held(holders) => {
+            let holder = |(kind, name): &(HolderKind, String)| {
+                let key = match kind {
+                    HolderKind::Check => "card.norms_by_check",
+                    HolderKind::Guard => "card.norms_by_guard",
+                    HolderKind::Rule => "card.norms_by_rule",
+                };
+                fill(key, &[("name", name)])
+            };
+            holders.iter().map(holder).collect::<Vec<_>>().join(", ")
+        }
+        Mark::Off(reason) => fill("card.norms_off", &[("reason", reason)]),
+        Mark::TextOnly => t("card.norms_text_only"),
+        Mark::Gap => t("card.norms_gap"),
+    }
+}
+
+/// Each norm with its version, then every clause with its mark; nothing without norms.
+fn norm_rows(norms: &[Norm]) -> Vec<Row> {
+    let mut rows = Vec::new();
+    if !norms.is_empty() {
+        rows.extend([blank(), head(t("card.norms_head"))]);
+    }
+    for norm in norms {
+        let values = [("name", norm.name.as_str()), ("version", norm.version.as_str())];
+        rows.push(text_cells(vec![cs(
+            fill("card.norms_version", &values),
+            theme::bright(),
+        )]));
+        let clause = |(title, mark): &(String, Mark)| kv_styled(title, mark_text(mark), theme::text()).pre("  ");
+        rows.extend(norm.clauses.iter().map(clause));
     }
     rows
 }
@@ -97,6 +142,8 @@ fn shown(app: &App, win: &Win) -> Vec<(Option<Target>, Row)> {
             }));
         }
     }
+    let norms = norm_rows(&app.source.norms(project));
+    rows.extend(norms.into_iter().map(|row| (None, row)));
     rows
 }
 
@@ -179,22 +226,37 @@ mod tests {
         app
     }
 
-    /// The cells of every row of the top window, joined.
-    fn lines(app: &App) -> Vec<String> {
-        let view = app.win().map(|w| Norms.view(app, w)).unwrap_or_default();
-        let cells = |r: Row| r.cells.into_iter().map(|c| c.text).collect::<Vec<_>>();
-        view.rows.into_iter().map(|r| cells(r).join("|")).collect()
+    fn rows(app: &App) -> Vec<Row> {
+        app.win().map(|w| Norms.view(app, w)).unwrap_or_default().rows
     }
 
-    fn group(name: &str, total: &str, changed: &str) -> String {
-        let counts = fill("card.norms_counts", &[("total", total), ("changed", changed)]);
+    fn joined(row: &Row) -> String {
+        row.cells.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join("|")
+    }
+
+    /// The cells of every row above the norms, joined.
+    fn lines(app: &App) -> Vec<String> {
+        let rows = rows(app);
+        let groups = rows.iter().take_while(|r| r.kind != Kind::Blank);
+        groups.map(joined).collect()
+    }
+
+    fn group(name: &str, total: &str, changed: &str, held: &str, off: &str) -> String {
+        let values = [("total", total), ("changed", changed), ("held", held), ("off", off)];
+        let counts = fill("card.norms_counts", &values);
         format!("{name}|{counts}")
     }
 
     #[test]
     fn one_row_per_group_with_its_counts() {
         let mut app = page(sample_app());
-        assert_eq!(lines(&app), [group("Quality", "2", "1"), group("Security", "1", "0")]);
+        assert_eq!(
+            lines(&app),
+            [
+                group("Quality", "2", "1", "0", "1"),
+                group("Security", "1", "0", "1", "0")
+            ]
+        );
         let crumb = fill("card.norms_crumb", &[("project", "shop-bot")]);
         assert_eq!(app.title(), crumb);
         assert!(render_text(&mut app, 160, 48).contains("Security"));
@@ -208,12 +270,12 @@ mod tests {
         let why = ("why", "a prototype without tests yet");
         let changed = fill("card.norms_changed", &[values[0], values[1], why]);
         let open = [
-            group("Quality", "2", "1"),
+            group("Quality", "2", "1", "0", "1"),
             "review before merge|on".to_owned(),
             t("card.norms_default"),
             "tests of a change|off".to_owned(),
             changed,
-            group("Security", "1", "0"),
+            group("Security", "1", "0", "1", "0"),
         ];
         assert_eq!(lines(&app), open);
         // A setting row opens nothing; its change is left with Esc.
@@ -265,6 +327,37 @@ mod tests {
             lines(&app)[2..],
             ["secret scan|on".to_owned(), t("card.norms_default"), norm.to_owned()]
         );
+    }
+
+    #[test]
+    fn each_norm_shows_its_version_and_every_clause_with_its_mark() {
+        let mut sample = Sample::default();
+        let held = [(HolderKind::Guard, "paths"), (HolderKind::Rule, "style")];
+        let held = held.map(|(kind, name)| (kind, name.to_owned())).into();
+        let clauses = &mut sample.norms.norms[1].clauses;
+        clauses.push(("shared".to_owned(), Mark::Held(held)));
+        clauses.push(("coverage".to_owned(), Mark::Gap));
+        let app = page(App::new(Box::new(sample)));
+        let version = |name, version| fill("card.norms_version", &[("name", name), ("version", version)]);
+        let by = |key, name| fill(key, &[("name", name)]);
+        let off = fill("card.norms_off", &[("reason", "a prototype without tests yet")]);
+        let shared = [by("card.norms_by_guard", "paths"), by("card.norms_by_rule", "style")];
+        let expected = [
+            String::new(),
+            t("card.norms_head"),
+            version("Secure development", "1.1"),
+            format!(
+                "secrets stay out of the code|{}",
+                by("card.norms_by_check", "secret scan")
+            ),
+            version("Testing", "2.0"),
+            format!("a change has tests|{off}"),
+            format!("tests are readable|{}", t("card.norms_text_only")),
+            format!("shared|{}", shared.join(", ")),
+            format!("coverage|{}", t("card.norms_gap")),
+        ];
+        let below: Vec<String> = rows(&app).iter().skip(lines(&app).len()).map(joined).collect();
+        assert_eq!(below, expected);
     }
 
     #[test]
