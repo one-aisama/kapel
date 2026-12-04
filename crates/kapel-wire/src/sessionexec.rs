@@ -19,8 +19,8 @@ use kapel_project::systemuse::system_of_unit;
 use kapel_runs::run::{RequirementError, Requirements, RunKind};
 use kapel_sessions::rolemodel::ModelRole;
 use kapel_sessions::{
-    NewEvent, RunCap, Scope, SessionGift, SessionRecord, Started, WorkerRequest, created_event, start_executor,
-    start_reviewer, start_subcenter,
+    NewEvent, Refused, RunCap, Scope, SessionGift, SessionRecord, Started, WorkerRequest, created_event,
+    start_executor, start_reviewer, start_subcenter,
 };
 use serde_json::json;
 use std::collections::HashMap;
@@ -55,6 +55,14 @@ pub trait Harness {
 
     /// Launches a start that passed every check; the error is the reason it did not start.
     fn launch(&mut self, started: &Started) -> Result<(), String>;
+}
+
+/// The rejection of a start that the session checks refused.
+fn rejected(refused: Box<Refused>) -> Rejected {
+    Rejected {
+        reason: refused.error.to_string(),
+        event: refused.event,
+    }
 }
 
 /// Starts executor and reviewer sessions. For an executor, `admit` runs the start checks, `start` launches what they passed.
@@ -187,6 +195,15 @@ impl<H: Harness> SessionExecutor<H> {
         let owner = review_owner(events, &self.project, &self.plan, unit);
         request.session.started_by = owner.or(request.session.started_by);
         self.under_unit_system(&request, unit, events)?;
+        let (base, commit) = self.review_range(unit, events)?;
+        self.hand_gift(&mut request, Some(unit), events)?;
+        let started = start_reviewer(request, &self.project, unit, &self.plan, &parents, &base, &commit);
+        self.launch_review(started.map_err(rejected)?, Some(unit), events, extra)
+    }
+
+    /// The base and the latest handed-in commit of the unit; without either the refusal has no event.
+    #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
+    fn review_range(&mut self, unit: &str, events: &[Recorded]) -> Result<(String, String), Rejected> {
         let unrecorded = |reason| Rejected { reason, event: None };
         let handed_in = events
             .iter()
@@ -197,21 +214,25 @@ impl<H: Harness> SessionExecutor<H> {
         let commit = commit.ok_or_else(|| unrecorded(format!("unit {unit} has no handed-in commit")))?;
         let base = self.harness.base(unit).filter(|base| !base.trim().is_empty());
         let base = base.ok_or_else(|| unrecorded(format!("the base of unit {unit} is not known")))?;
-        self.hand_gift(&mut request, Some(unit), events)?;
-        let mut started =
-            start_reviewer(request, &self.project, unit, &self.plan, &parents, &base, commit).map_err(|refused| {
-                Rejected {
-                    reason: refused.error.to_string(),
-                    event: refused.event,
-                }
-            })?;
+        Ok((base, commit.to_string()))
+    }
+
+    /// Completes the prompt of an admitted reviewer and launches it.
+    #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
+    fn launch_review(
+        &mut self,
+        mut started: Started,
+        unit: Option<&str>,
+        events: &[Recorded],
+        extra: &str,
+    ) -> Result<SessionRecord, Rejected> {
         on_connection(&mut started.record, &self.project, events);
         started.prompt.push_str(extra);
         if let Some(section) = prompt_section(&self.rules) {
             let ask = "For each rule above that the change violates, add a line `VIOLATED: <rule id> | <place>` after the verdict line.";
             started.prompt.push_str(&format!("\n{section}\n\n{ask}\n"));
         }
-        self.launch_recorded(&started, Some(unit))?;
+        self.launch_recorded(&started, unit)?;
         Ok(started.record)
     }
 
