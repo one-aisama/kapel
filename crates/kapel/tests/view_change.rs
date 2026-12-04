@@ -1,10 +1,11 @@
-//! A view sent over the client link of `kapel serve --project` comes back as the center's retelling to confirm (R-046).
+//! A view sent over the client link of `kapel serve --project` is retold; its confirmation redirects the affected unit (R-046).
 #![cfg(unix)]
 
 use kapel_core::client::CoreLink;
 use kapel_journal::{State, read::read_all};
-use kapel_link::{Action, Link, Page, Query};
+use kapel_link::{Action, JobKind, JobState, Link, Page, Query, Reply};
 use kapel_model::UnitStatus;
+use serde_json::json;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -36,7 +37,8 @@ unit = [
 ]
 "#;
 
-/// The stand-in claude: an executor writes its process id to `$OUT.<unit>`; the center retells the view.
+/// The stand-in claude: an executor writes its process id to `$OUT.<unit>`; the center retells the view and keeps
+/// the task of the redirected case in `$OUT.redirected`.
 const CLAUDE: &str = r#"#!/bin/sh
 [ "$1" = --version ] && { echo 1.0.0; exit 0; }
 init='{"type":"system","subtype":"init","session_id":"s","model":"m1","claude_code_version":"1.0.0","capabilities":[]}'
@@ -44,6 +46,11 @@ while read -r line; do
     case "$line" in *'"type":"user"'*) ;; *) continue ;; esac
     case "$*" in
         *c1*)
+            case "$line" in *'Case: redirected'*)
+                echo "$init"
+                printf '%s\n' "$line" > "$OUT.$$" && mv "$OUT.$$" "$OUT.redirected"
+                exec sleep 300 ;;
+            esac
             case "$line" in *'changed a view'*) answer='DECISION: view\n{\"retelling\":\"the wall is blue\",\"requirements\":[1]}' ;; esac
             echo "$init"
             printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"'"$answer"'"}' ;;
@@ -92,7 +99,7 @@ fn wait_for(what: &str, seen: &dyn Fn() -> String, mut done: impl FnMut() -> boo
 }
 
 #[test]
-fn a_sent_view_comes_back_as_a_retelling_to_confirm() -> R {
+fn a_confirmed_view_redirects_only_the_affected_running_unit() -> R {
     let dir = std::env::temp_dir().join(format!("kapel-view-change-{}", std::process::id()));
     let mut served = Served(None, dir.clone());
     let mut sh = Command::new("sh");
@@ -126,8 +133,8 @@ fn a_sent_view_comes_back_as_a_retelling_to_confirm() -> R {
         }
         asked.is_some()
     })?;
-    let title = asked.ok_or("no notification")?.title;
-    assert!(title.contains("the wall is blue"), "{title}");
+    let asked = asked.ok_or("no notification")?;
+    assert!(asked.title.contains("the wall is blue"), "{}", asked.title);
     let state = State::from_events(&read_all(&journal)?.events);
     for (unit, file) in [("U-1", &first), ("U-2", &second)] {
         let status = state.status_in("sample", unit);
@@ -136,5 +143,39 @@ fn a_sent_view_comes_back_as_a_retelling_to_confirm() -> R {
         probe.args(["-c", r#"kill -0 "$1""#, "sh", pid.trim()]);
         assert!(probe.status()?.success(), "{unit}; {}", seen());
     }
+    let text = asked.options.first().ok_or("no option")?.clone();
+    let reply = Reply::Choice { index: 0, text };
+    let notification = asked.id;
+    let yes = Action::Answer { notification, reply };
+    link.act(&yes).map_err(|e| format!("{e:?}; {}", seen()))?;
+    let kept = dir.join("out.redirected");
+    wait_for("the center's redirected case", &seen, || kept.exists())?;
+    let task = std::fs::read_to_string(&kept)?;
+    assert!(task.contains("Unit U-1: "), "{task}");
+    let told = r#"view_redirected {\"id\":\"view-1\",\"retelling\":\"the wall is blue\"}"#;
+    assert!(task.contains(told), "{task}");
+    let events = read_all(&journal)?.events;
+    let all = |kind: &'static str| events.iter().map(|r| r.event()).filter(move |e| e.kind == kind);
+    let impacts: Vec<_> = all("view_impact").map(|e| e.data.clone()).collect();
+    let want = json!({"id": "view-1", "requirements": [1], "items": ["P-1"], "in_flight": ["U-1"],
+        "finished_code": [], "not_started": [], "going_on": ["U-2"]});
+    assert_eq!(impacts, [Some(want)], "{}", seen());
+    let redirected: Vec<_> = all("view_redirected").map(|e| e.unit.as_deref()).collect();
+    assert_eq!(redirected, [Some("U-1")], "{}", seen());
+    let state = State::from_events(&events);
+    let status = |unit| state.status_in("sample", unit);
+    assert_eq!(status("U-1"), Some(UnitStatus::WaitsAnswer), "{}", seen());
+    assert_eq!(status("U-2"), Some(UnitStatus::Running), "{}", seen());
+    let (mut probe, pid) = (Command::new("sh"), std::fs::read_to_string(&second)?);
+    probe.args(["-c", r#"kill -0 "$1""#, "sh", pid.trim()]);
+    assert!(probe.status()?.success(), "{}", seen());
+    let project = "sample".into();
+    let page = link.page(&Query::ProjectJobs { project });
+    let Ok(Page::ProjectJobs(jobs)) = page else {
+        return Err(format!("not the jobs page: {page:?}; {}", seen()).into());
+    };
+    let mut active = jobs.active.iter().filter(|job| job.unit.as_deref() == Some("U-2"));
+    let running = active.any(|job| job.kind == JobKind::Run && job.state == JobState::Running);
+    assert!(running, "{:?}; {}", jobs.active, seen());
     Ok(())
 }
