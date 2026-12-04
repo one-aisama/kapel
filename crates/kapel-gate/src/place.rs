@@ -40,18 +40,34 @@ fn finding_of(rest: &str) -> Finding {
     }
 }
 
+/// The place a finding line names: `package <name>`, `file:line`, `file:line:column`
+/// or a file. Line 0 is no line, and `package` without a name is no place.
 fn place_of(place: &str) -> Place {
+    if place == "package" {
+        return Place::Unknown;
+    }
     if let Some(name) = place.strip_prefix("package ") {
         return Place::Package(name.trim().to_string());
     }
-    if let Some((file, line)) = place.rsplit_once(':')
-        && !file.is_empty()
-        && let Ok(line) = line.parse()
-    {
+    if let Some((head, last)) = numbered(place) {
+        // With two numbers the last one is the column.
+        let (file, line) = numbered(head).unwrap_or((head, last));
         let file = file.to_string();
-        return Place::Line { file, line };
+        return match line {
+            0 => Place::File(file),
+            line => Place::Line { file, line },
+        };
     }
     Place::File(place.to_string())
+}
+
+/// `<head>:<number>` split at the last colon, when the head is not empty.
+fn numbered(place: &str) -> Option<(&str, u32)> {
+    let (head, number) = place.rsplit_once(':')?;
+    if head.is_empty() {
+        return None;
+    }
+    Some((head, number.parse().ok()?))
 }
 
 #[cfg(test)]
@@ -116,6 +132,33 @@ mod tests {
         let expected = vec![
             finding(at("a.rs", 1), "x"),
             finding(Place::Package("p".to_string()), "y"),
+        ];
+        assert_eq!(findings(output), expected);
+    }
+
+    #[test]
+    fn column_is_not_read_as_the_line() {
+        let output = "finding: src/a.rs:12:5 | x\nfinding: C:\\src\\a.rs:7:1 | y\n";
+        let expected = vec![finding(at("src/a.rs", 12), "x"), finding(at("C:\\src\\a.rs", 7), "y")];
+        assert_eq!(findings(output), expected);
+    }
+
+    #[test]
+    fn line_zero_leaves_the_file() {
+        let output = "finding: a.rs:0 | x\nfinding: a.rs:0:4 | y\n";
+        let file = Place::File("a.rs".to_string());
+        let expected = vec![finding(file.clone(), "x"), finding(file, "y")];
+        assert_eq!(findings(output), expected);
+    }
+
+    #[test]
+    fn package_without_a_name_is_an_unknown_place() {
+        let output = "finding: package | old version\nfinding: package   | y\n\
+                      finding: package  | \n";
+        let expected = vec![
+            finding(Place::Unknown, "old version"),
+            finding(Place::Unknown, "y"),
+            finding(Place::Unknown, "package"),
         ];
         assert_eq!(findings(output), expected);
     }
