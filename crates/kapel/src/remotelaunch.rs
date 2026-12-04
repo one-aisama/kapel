@@ -10,9 +10,19 @@ const UPLOAD_LIMIT: Duration = Duration::from_secs(60);
 /// The program and its arguments that run `claude` with `flags` in `folder` on the device of `target`.
 ///
 /// The stream goes through the ssh pipe unchanged, with the hooks and permission answers in it.
-/// The session uses the device's own Claude Code login: no key, token or variable is passed.
-pub fn linux_launch(target: &SshTarget, folder: &str, claude: &str, flags: &[String]) -> (String, Vec<String>) {
-    let mut script = format!("cd {} && exec {}", quote_sh(folder), quote_sh(claude));
+/// The session uses a Claude Code login of the device: no key or token is passed. `config_dir` is the config
+/// folder on the device of the login of the session's connection; without it the device's own login (R-140).
+pub fn linux_launch(
+    target: &SshTarget,
+    folder: &str,
+    claude: &str,
+    flags: &[String],
+    config_dir: Option<&str>,
+) -> (String, Vec<String>) {
+    let login = config_dir.map_or_else(String::new, |dir| {
+        format!("export CLAUDE_CONFIG_DIR={} && ", quote_sh(dir))
+    });
+    let mut script = format!("cd {} && {login}exec {}", quote_sh(folder), quote_sh(claude));
     for flag in flags {
         script.push(' ');
         script.push_str(&quote_sh(flag));
@@ -45,6 +55,24 @@ pub fn launcher_text(folder: &str, claude: &str, flags: &[String]) -> Result<Str
         line.push_str(&format!(" \"{flag}\""));
     }
     Ok(format!("@echo off\r\ncd /d \"{folder}\" || exit /b 1\r\n{line}\r\n"))
+}
+
+/// [`launcher_text`] that first sets the config folder of the login of the session's connection, if any (R-140).
+pub fn login_launcher_text(
+    folder: &str,
+    claude: &str,
+    flags: &[String],
+    config_dir: Option<&str>,
+) -> Result<String, String> {
+    let text = launcher_text(folder, claude, flags)?;
+    let Some(dir) = config_dir else {
+        return Ok(text);
+    };
+    if !cmd_safe(dir) {
+        return Err(format!("cmd cannot take this text in quotes: {dir}"));
+    }
+    let set = format!("\r\nset \"CLAUDE_CONFIG_DIR={dir}\"\r\n");
+    Ok(text.replacen("\r\n", &set, 1))
 }
 
 /// Uploads `text` to `launcher_path` on the Windows device and returns the program and arguments that run it.
@@ -109,7 +137,7 @@ mod tests {
         let flags = ["--verbose", "--settings", settings].map(String::from);
         let folder = folder.to_string_lossy();
 
-        let (program, args) = linux_launch(&target, &folder, &claude.to_string_lossy(), &flags);
+        let (program, args) = linux_launch(&target, &folder, &claude.to_string_lossy(), &flags, None);
         let mut child = Command::new(program)
             .args(args)
             .stdin(Stdio::piped())
@@ -123,6 +151,31 @@ mod tests {
         assert!(output.status.success(), "{output:?}");
         let expected = format!("{folder}\n--verbose\n--settings\n{settings}\n{line}");
         assert_eq!(String::from_utf8(output.stdout)?, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn the_command_line_sets_the_config_folder_of_a_login_only() -> Result<(), Box<dyn std::error::Error>> {
+        let target = SshTarget::new("builder", "host.example", PathBuf::from("/test-key"), None)?;
+        for (dir, login) in [
+            (None, ""),
+            (
+                Some("/logins/it's $HOME"),
+                r"export CLAUDE_CONFIG_DIR='/logins/it'\''s $HOME' && ",
+            ),
+        ] {
+            let (_, args) = linux_launch(&target, "/work", "claude", &[], dir);
+            let expected = linux_script(&format!("cd '/work' && {login}exec 'claude'"));
+            assert_eq!(args.last(), Some(&expected));
+        }
+        for (dir, set) in [
+            (None, ""),
+            (Some("C:\\log ins"), "set \"CLAUDE_CONFIG_DIR=C:\\log ins\"\r\n"),
+        ] {
+            let expected = format!("@echo off\r\n{set}cd /d \"C:\\w\" || exit /b 1\r\nclaude\r\n");
+            assert_eq!(login_launcher_text("C:\\w", "claude", &[], dir), Ok(expected));
+        }
+        assert!(login_launcher_text("C:\\w", "claude", &[], Some("C:\\100%")).is_err());
         Ok(())
     }
 

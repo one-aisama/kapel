@@ -3,6 +3,7 @@
 use super::{home, slash};
 use crate::app::App;
 use crate::data::Refusal;
+use crate::data::work::Message;
 use crate::text::{fill, t};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -63,12 +64,13 @@ fn char_key(app: &mut App, c: char) {
 }
 
 /// The current session, if a digit answers it now: empty input, its work area, an open question.
-fn asking_session(app: &App) -> Option<String> {
+pub(super) fn asking_session(app: &App) -> Option<String> {
     if app.home || !app.input.is_empty() {
         return None;
     }
     let id = app.session.clone()?;
-    app.source.peek(&id).question.map(|_| id)
+    let open = |message: &Message| matches!(message, Message::Question { answered: None, .. });
+    app.source.conversation(&id).iter().any(open).then_some(id)
 }
 
 /// Sends the typed text to the current session; a refused text stays in the input line.
@@ -100,13 +102,13 @@ pub(super) fn refused(app: &mut App, refusal: Refusal) {
         Refusal::UsedBy(names) => fill("work.refused_used_by", &[("names", &names.join(", "))]),
         Refusal::Invalid => t("work.refused_invalid"),
         Refusal::Unavailable => t("work.refused_unavailable"),
+        Refusal::Finished => t("work.refused_finished"),
     });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::work::Message;
     use crate::sample::Sample;
 
     fn sample_app() -> App {

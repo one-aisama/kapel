@@ -88,7 +88,7 @@ pub fn spawn_fast(ask: FastAsk) -> JoinHandle<FastRun> {
         }
         let sandbox = Sandbox {
             project: Some(ask.project.clone()),
-            ..Sandbox::default()
+            ..crate::wingate::sandbox()
         };
         for (part, result) in parts.into_iter().zip(&mut run.gate.steps) {
             let ended = match part {

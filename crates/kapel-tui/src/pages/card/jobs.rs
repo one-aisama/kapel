@@ -5,27 +5,28 @@ use crate::data::processes::{Job, JobState};
 use crate::data::sessions::{SessionInfo, SessionState};
 use crate::draw::rows::{Align, Cell, Row, Table, blank, c, cols, cs, head, info, item, text};
 use crate::draw::view::View;
+use crate::pages::processes::{run, state_text, state_width};
 use crate::pages::{Page, PageImpl, Win};
 use crate::text::t;
 use crate::theme;
 
 /// The number before the job, then the machine and the time before the state.
-fn table() -> Table {
+fn table(state: u16) -> Table {
     let mids = [(16, Align::Left), (6, Align::Right)];
-    Table::new(&[3], &mids, 10)
+    Table::new(&[3], &mids, state)
 }
 
-fn state_cell(state: JobState) -> Cell {
-    let style = match state {
+fn state_cell(job: &Job) -> Cell {
+    let style = match job.state {
         JobState::Active | JobState::Failed => theme::bright(),
         JobState::Queued => theme::text(),
         JobState::Done => theme::dim(),
     };
-    cs(state.label(), style)
+    cs(state_text(job), style)
 }
 
 fn cells(job: &Job) -> Vec<Cell> {
-    let state = state_cell(job.state);
+    let state = state_cell(job);
     vec![c(&job.id), c(&job.what), c(&job.device), c(&job.time), state]
 }
 
@@ -38,7 +39,7 @@ fn live<'a>(jobs: &'a [Job], project: &str) -> Vec<&'a Job> {
 }
 
 /// The heading and the column names of one of the two lists.
-fn heading(title: &str) -> [Row; 2] {
+fn heading(title: &str, table: &Table) -> [Row; 2] {
     let keys = [
         "card.col_number",
         "card.col_job",
@@ -47,22 +48,26 @@ fn heading(title: &str) -> [Row; 2] {
         "card.col_state",
     ];
     let names = keys.map(t);
-    [head(t(title)), cols(&table(), &names.each_ref().map(String::as_str))]
+    [head(t(title)), cols(table, &names.each_ref().map(String::as_str))]
 }
 
-/// The live jobs, then the journal of done and failed ones.
-fn job_rows(jobs: &[Job], project: &str) -> Vec<Row> {
-    let mut rows = Vec::from(heading("card.head_queue"));
+/// The live jobs, each with the lines under it, then the journal of done and failed ones.
+fn job_rows(jobs: &[Job], project: &str, under: impl Fn(&Job) -> Vec<Row>) -> Vec<Row> {
+    let table = table(state_width(jobs.iter().filter(|j| j.project == project)));
+    let mut rows = Vec::from(heading("card.head_queue", &table));
     let running = live(jobs, project);
     if running.is_empty() {
         rows.push(text(t("card.no_jobs")));
     }
-    rows.extend(running.into_iter().map(|j| item(cells(j)).t(&table())));
+    for job in running {
+        rows.push(item(cells(job)).t(&table));
+        rows.extend(under(job));
+    }
     rows.push(blank());
-    rows.extend(heading("card.head_job_journal"));
+    rows.extend(heading("card.head_job_journal", &table));
     let before = rows.len();
     let finished = jobs.iter().filter(|j| j.project == project && !j.state.live());
-    rows.extend(finished.map(|j| info(cells(j)).t(&table())));
+    rows.extend(finished.map(|j| info(cells(j)).t(&table)));
     if rows.len() == before {
         rows.push(text(t("card.no_job_journal")));
     }
@@ -76,6 +81,11 @@ fn session_of(jobs: &[Job], sessions: &[SessionInfo], project: &str, sel: usize)
     found.map(|s| s.id.clone())
 }
 
+/// The selected live job unless it is a merge: without a session it opens in place.
+fn plain_job<'a>(jobs: &'a [Job], project: &str, sel: usize) -> Option<&'a Job> {
+    live(jobs, project).get(sel).copied().filter(|j| !j.merge)
+}
+
 /// The tab.
 pub struct Jobs;
 
@@ -85,7 +95,7 @@ impl PageImpl for Jobs {
             return View::default();
         };
         View {
-            rows: job_rows(&app.source.jobs(), name),
+            rows: job_rows(&app.source.jobs(), name, |job| run::under(app, win, job)),
             ..View::default()
         }
     }
@@ -94,8 +104,11 @@ impl PageImpl for Jobs {
         let Page::Project(name) = &win.page else {
             return;
         };
-        if let Some(id) = session_of(&app.source.jobs(), &app.source.sessions(), name, win.sel) {
+        let jobs = app.source.jobs();
+        if let Some(id) = session_of(&jobs, &app.source.sessions(), name, win.sel) {
             app.open_session(&id);
+        } else if let Some(job) = plain_job(&jobs, name, win.sel) {
+            run::toggle(app, job);
         }
     }
 }
@@ -106,6 +119,7 @@ mod tests {
     use crate::data::sessions::Place;
     use crate::data::sessions::tests::session;
     use crate::draw::rows::Kind;
+    use crate::pages::processes::tests::drawn;
     use crate::shot::{press, sample_app};
     use ratatui::crossterm::event::KeyCode;
 
@@ -118,12 +132,22 @@ mod tests {
     #[test]
     fn done_and_failed_jobs_are_only_in_the_journal() {
         let jobs = sample_app().source.jobs();
-        let rows = job_rows(&jobs, "shop-bot");
+        let rows = job_rows(&jobs, "shop-bot", |_| Vec::new());
         assert_eq!(numbers(&rows, Kind::Item), ["206", "209", "210", "207", "208"]);
         assert_eq!(numbers(&rows, Kind::Info), ["204", "203"]);
-        let empty = job_rows(&jobs, "kapel");
+        let empty = job_rows(&jobs, "kapel", |_| Vec::new());
         assert_eq!(empty[2].cells[0].text, t("card.no_jobs"));
         assert_eq!(empty[6].cells[0].text, t("card.no_job_journal"));
+    }
+
+    #[test]
+    fn a_waiting_job_of_the_tab_shows_why_it_waits() {
+        let mut jobs = sample_app().source.jobs();
+        jobs.retain(|j| j.id == "207");
+        jobs[0].waits = Some("limiter busy".to_owned());
+        let lines = drawn(&job_rows(&jobs, "shop-bot", |_| Vec::new()));
+        let shown = format!("—   {}: limiter busy", JobState::Queued.label());
+        assert!(lines[0].ends_with(&shown), "{lines:?}");
     }
 
     #[test]
@@ -133,6 +157,32 @@ mod tests {
         press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
         assert!(app.stack.is_empty());
         assert_eq!(app.session.as_deref(), Some("crm-sync"));
+    }
+
+    #[test]
+    fn enter_on_a_job_without_a_session_opens_it_in_place_and_closes_it_again() {
+        let mut app = sample_app();
+        app.project_page("shop-bot", 3);
+        let view = |app: &App| app.win().map(|w| Jobs.view(app, w)).unwrap_or_default();
+        let closed = drawn(&view(&app).rows);
+        let selectable = view(&app).selectable();
+        press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+        let open = drawn(&view(&app).rows);
+        assert_eq!(open.len(), closed.len() + 6);
+        assert!(app.win().is_some_and(|w| w.open.contains("shop-bot/209")));
+        let at = closed.iter().position(|line| line.contains("return check"));
+        let under = at.and_then(|at| open.get(at + 4));
+        assert!(
+            under.is_some_and(|line| line.contains("a paid order is returned")),
+            "{open:?}"
+        );
+        assert_eq!(view(&app).selectable(), selectable);
+        press(&mut app, &[KeyCode::Enter]);
+        assert_eq!(drawn(&view(&app).rows), closed);
+        let jobs = app.source.jobs();
+        let plain = |sel| plain_job(&jobs, "shop-bot", sel).map(|j| j.id.as_str());
+        assert_eq!(plain(1), Some("209"));
+        assert_eq!(plain(2), None, "a merge");
     }
 
     #[test]

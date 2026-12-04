@@ -2,6 +2,12 @@
 
 use crate::text::t;
 
+pub mod attempt;
+pub mod run;
+
+use attempt::AttemptDetails;
+use run::RunDetails;
+
 /// Where a job stands.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum JobState {
@@ -41,6 +47,8 @@ pub struct Job {
     /// Id of the session that started the job.
     pub session: Option<String>,
     pub merge: bool,
+    /// Why a waiting job waits; absent when no reason is known.
+    pub waits: Option<String>,
 }
 
 /// A machine that runs jobs; a figure its source does not carry is `None`.
@@ -65,6 +73,16 @@ pub trait ProcessSource {
     fn jobs(&self) -> Vec<Job> {
         Vec::new()
     }
+
+    /// The details of a run of a project; `None` when the source has none.
+    fn run_details(&self, _project: &str, _run: &str) -> Option<RunDetails> {
+        None
+    }
+
+    /// The attempt of a unit of a project; `None` when the source has none.
+    fn attempt(&self, _project: &str, _unit: &str) -> Option<AttemptDetails> {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -86,5 +104,7 @@ mod tests {
         }
         assert_eq!(states.map(JobState::live), [true, true, false, false]);
         assert!(Empty.machines().is_empty() && Empty.jobs().is_empty());
+        assert_eq!(Empty.run_details("shop-bot", "209"), None);
+        assert_eq!(Empty.attempt("shop-bot", "U-12"), None);
     }
 }

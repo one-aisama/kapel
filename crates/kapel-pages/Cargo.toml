@@ -14,7 +14,9 @@ workspace = true
 [dependencies]
 kapel-device = { path = "../kapel-device" }
 kapel-env = { path = "../kapel-env" }
+kapel-gate = { path = "../kapel-gate" }
 kapel-link = { path = "../kapel-link" }
+kapel-merge = { path = "../kapel-merge" }
 kapel-core = { path = "../kapel-core" }
 kapel-journal = { path = "../kapel-journal" }
 kapel-model = { path = "../kapel-model" }
@@ -23,6 +25,7 @@ kapel-plan = { path = "../kapel-plan" }
 kapel-wire = { path = "../kapel-wire" }
 kapel-word = { path = "../kapel-word" }
 kapel-project = { path = "../kapel-project" }
+kapel-reqs = { path = "../kapel-reqs" }
 kapel-runs = { path = "../kapel-runs" }
 kapel-sessions = { path = "../kapel-sessions" }
 kapel-system = { path = "../kapel-system" }

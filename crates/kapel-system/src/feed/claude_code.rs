@@ -39,12 +39,14 @@ fn text(system: &System) -> String {
     let steps = steps.map(|(i, p)| format!("{}. {}", i + 1, described(p)));
     let rules = system.rules.iter().map(|p| format!("- {}", described(p)));
     let elements = system.package.elements.iter().filter(|e| e.enabled);
-    let elements = elements.map(|e| {
+    let elements = elements.filter_map(|e| {
         let kind = match e.kind {
             ElementKind::Guard => "guard",
             ElementKind::Check => "check",
+            ElementKind::Rule => "rule",
+            ElementKind::Setting | ElementKind::Norm => return None,
         };
-        format!("- {kind}: {}", e.text)
+        Some(format!("- {kind}: {}", e.text))
     });
     let utilities = system.utilities.iter();
     let utilities = utilities.map(|p| format!("- {} ({})", p.description, p.location));
@@ -149,6 +151,33 @@ mod tests {
         given.utilities = vec![part("tool")];
         let expected = "## Steps\n1. d\nb\n2. d\nb\n\n## Rules\n- d\nb\n\n## Utilities\n- d (l)";
         assert_eq!(ClaudeCode.feed(&given).unwrap().text, expected);
+    }
+
+    #[test]
+    fn a_rule_element_is_fed_as_a_rule_line() {
+        let mut given = system("web");
+        given.package.elements[0].kind = ElementKind::Rule;
+        let text = ClaudeCode.feed(&given).unwrap().text;
+        assert!(text.ends_with("\n- rule: no secrets"), "{text}");
+    }
+
+    #[test]
+    fn a_setting_element_is_not_fed() {
+        let mut given = system("web");
+        let element = &mut given.package.elements[0];
+        element.kind = ElementKind::Setting;
+        element.text = "name = 'secrets'\ngroup = 'net'\ndomain = 'number'\ndefault = 1\nreason = 'safe'".into();
+        let text = ClaudeCode.feed(&given).unwrap().text;
+        assert_eq!(text, "## Logic\nlogic of web");
+    }
+
+    #[test]
+    fn a_norm_element_is_not_fed() {
+        let mut given = system("web");
+        given.package.elements[0].kind = ElementKind::Norm;
+        given.package.elements[0].text = "name = 'n'\nversion = '1'".into();
+        let text = ClaudeCode.feed(&given).unwrap().text;
+        assert_eq!(text, "## Logic\nlogic of web");
     }
 
     #[test]

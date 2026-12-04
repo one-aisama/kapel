@@ -1,4 +1,4 @@
-//! Layout of the windows over every window shot: one state column and centred windows (R-121, R-122).
+//! Layout over every window shot: state column, centred windows of one size, borders, hints (R-121, R-122).
 
 use kapel_tui::shot::render_grid;
 use kapel_tui::shotlist::{WINDOW_IDS, app_for};
@@ -46,6 +46,67 @@ fn windows_are_centred() {
             let top = &grid[usize::from(r.y)];
             assert_eq!(top[usize::from(r.x)], "┌", "{at}");
             assert_eq!(top[usize::from(r.right() - 1)], "┐", "{at}");
+        }
+    }
+}
+
+#[test]
+fn every_large_window_has_one_size() {
+    for (width, height) in [(160, 48), (100, 30), (200, 60)] {
+        let mut first = None;
+        // The two quit windows are the small ones.
+        for &id in WINDOW_IDS.iter().filter(|id| !id.contains("quit")) {
+            let mut app = app_for(id).expect(id);
+            render_grid(&mut app, width, height);
+            let r = app.marks.win.expect(id);
+            let one = *first.get_or_insert(r);
+            assert_eq!(r, one, "{id} at {width}x{height}: a different size");
+        }
+        // About five eighths; a narrow terminal keeps at least 68 columns.
+        let percent = u32::from(first.expect("a large window").width) * 100 / u32::from(width);
+        assert!((60..=69).contains(&percent), "{percent}% of a {width} wide terminal");
+    }
+}
+
+#[test]
+fn content_never_touches_the_border() {
+    for (width, height) in [(160, 48), (100, 30), (200, 60)] {
+        for &id in WINDOW_IDS {
+            let mut app = app_for(id).expect(id);
+            let grid = render_grid(&mut app, width, height);
+            let r = app.marks.win.expect(id);
+            let at = format!("{id} at {width}x{height}");
+            let (left, right) = (usize::from(r.x), usize::from(r.right() - 1));
+            for y in r.y + 1..r.bottom() - 1 {
+                let row = &grid[usize::from(y)];
+                let edge = [left + 1, left + 2, right - 2, right - 1].map(|x| row[x].as_str());
+                // A separator rule runs from border to border; any other row keeps two blanks.
+                let clear = edge == [" "; 4] || edge == ["─"; 4];
+                assert!(clear, "{at}, row {y}: {edge:?}");
+            }
+            // The title starts at the content column; the close mark ends at the last one.
+            let (first, last) = app.marks.content.expect(id);
+            let top = &grid[usize::from(r.y)];
+            assert_eq!(top[usize::from(first - 1)], " ", "{at}");
+            assert_ne!(top[usize::from(first)], "─", "{at}: no title at the content column");
+            assert_eq!(top[usize::from(last)], "]", "{at}: the close mark ends elsewhere");
+        }
+    }
+}
+
+#[test]
+fn window_hints_are_centred() {
+    for (width, height) in [(160, 48), (100, 30), (200, 60), (161, 49)] {
+        for &id in WINDOW_IDS {
+            let mut app = app_for(id).expect(id);
+            let grid = render_grid(&mut app, width, height);
+            let r = app.marks.win.expect(id);
+            let at = format!("{id} at {width}x{height}");
+            let y = app.marks.hints_y.expect(&at);
+            let row = &grid[usize::from(y)][usize::from(r.x + 1)..usize::from(r.right() - 1)];
+            let left = row.iter().position(|c| c != " ").expect(&at);
+            let right = row.iter().rev().position(|c| c != " ").expect(&at);
+            assert!(left.abs_diff(right) <= 1, "{at}: hints {left} / {right}");
         }
     }
 }

@@ -5,9 +5,10 @@ use crate::fleetharness::launch_review;
 use crate::harness::LocalHarness;
 use crate::host::{Launching, Tag};
 use crate::placer::lacks;
-use crate::remoteclone::{RemoteRepo, create};
+use crate::remoteclone::RemoteRepo;
 use crate::remoteenv;
-use crate::remotelaunch::{launcher_text, linux_launch, windows_launch};
+use crate::remotelaunch::{linux_launch, login_launcher_text, windows_launch};
+use crate::remoteprep::prepare_folder;
 use crate::unitdirs;
 use kapel_device::Os;
 use kapel_gate::reviewtask::ParentText;
@@ -21,7 +22,6 @@ use kapel_sessions::{
 };
 use kapel_wire::sessionexec::Harness;
 use serde_json::json;
-use std::path::Path;
 use std::sync::Arc;
 
 /// Asks for the sessions of a run on one ssh device; the core's own folders keep the bases.
@@ -145,9 +145,14 @@ pub(crate) fn launch_remote(
         gift_args(&gift, &plan, launch.args).map_err(|e| e.to_string())?
     };
     let (flags, folder) = (claude_flags(record, args), remote.folder(&unit));
+    // The config folder on the device of the login of the record's connection (R-140).
+    let login = parts
+        .host
+        .connection_dir(record.connection.as_deref())
+        .map(str::to_string);
     // The path and the text of the launcher a Windows device gets.
     let launcher = if windows {
-        let text = launcher_text(&folder, "claude", &flags)?;
+        let text = login_launcher_text(&folder, "claude", &flags, login.as_deref())?;
         let path = format!("{}/{}/{unit}.{}.cmd", remote.device.root, remote.project, record.number);
         Some((path, text))
     } else {
@@ -163,7 +168,7 @@ pub(crate) fn launch_remote(
         let target = &job_remote.device.target;
         match launcher {
             Some((path, text)) => windows_launch(target, &path, &text),
-            None => Ok(linux_launch(target, &folder, &claude, &flags)),
+            None => Ok(linux_launch(target, &folder, &claude, &flags, login.as_deref())),
         }
     });
     let tag = Tag {
@@ -171,7 +176,8 @@ pub(crate) fn launch_remote(
         unit,
     };
     let rule = guard_main(parts.project.main_branch.clone(), launch.rule);
-    let (hooks, prompt, pin) = (launch.hooks, started.prompt.clone(), parts.pin.clone());
+    let pin = local.pin_on(remote.device.id.as_str());
+    let (hooks, prompt) = (launch.hooks, started.prompt.clone());
     let launching = Launching {
         tag,
         // The preparation gives both.
@@ -188,37 +194,17 @@ pub(crate) fn launch_remote(
         .launch_prepared(launching, remote.device.id.as_str(), prepare)
 }
 
-/// Makes the unit folder on the device and records its base; a based unit keeps the folder it has there.
-fn prepare_folder(
-    remote: &RemoteRepo,
-    repo: &Path,
-    units: &Path,
-    unit: &str,
-    tip: Option<String>,
-) -> Result<(), String> {
-    // Read here: an earlier preparation on this device may have recorded the base since the turn.
-    let Some(base) = unitdirs::base_of(units, unit) else {
-        let tip = tip.ok_or_else(|| format!("the base of unit {unit} is gone"))?;
-        create(remote, repo, unit, &tip)?;
-        let file = units.join(format!("{unit}.base"));
-        std::fs::create_dir_all(units).map_err(|e| e.to_string())?;
-        return std::fs::write(&file, tip).map_err(|e| format!("cannot write {}: {e}", file.display()));
-    };
-    // A line retried on another device has the base but no folder there.
-    let probe = ["-C", &remote.folder(unit), "rev-parse", "--git-dir"];
-    if remote.git(&probe, &[], b"")?.code != 0 {
-        create(remote, repo, unit, &base)?;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 #[cfg(unix)]
 mod tests {
     use super::*;
     use crate::harness::tests::{Dir, harness};
+    use crate::host::Seen;
     use crate::remoteclone::core_git;
     use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+    use crate::sessiontask::Pin;
+    use kapel_claude::Incoming;
+    use kapel_sessions::RejectReason;
     use std::collections::HashMap;
     use std::process::Command;
     use std::time::{Duration, Instant};
@@ -236,8 +222,9 @@ mod tests {
         fixture.commit();
         core_git(&fixture.0.join("repo"), &["branch", "-M", "main"])?;
         let claude = fixture.0.join("claude");
-        let script =
-            "#!/bin/sh\n{ pwd; printf '%s\\n' \"$@\"; } > \"$0.part\" && mv \"$0.part\" \"$0.seen\"\ncat > /dev/null\n";
+        let script = "#!/bin/sh\n{ pwd; printf '%s\\n' \"$@\"; } > \"$0.part\" && mv \"$0.part\" \"$0.seen\"\n\
+            echo '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s\",\"model\":\"m\",\
+            \"claude_code_version\":\"2.1.334\",\"capabilities\":[\"a\"]}'\ncat > /dev/null\n";
         // A child writes the script, so it is never busy when run.
         let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
         assert!(
@@ -442,6 +429,63 @@ mod tests {
         assert_eq!(seen.lines().next(), Some(clone.to_string_lossy().as_ref()));
         let head = core_git(&clone, &["rev-parse", "HEAD"])?;
         assert_eq!(String::from_utf8(head)?.trim(), tip);
+        Ok(())
+    }
+
+    /// Why the pin rejected the started session, whose init line says version 2.1.334; the session is closed.
+    fn rejection(harness: &RemoteHarness, number: &str) -> Result<Option<RejectReason>, String> {
+        let host = &harness.local.parts().host;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut rejected = None;
+        while Instant::now() < deadline {
+            for event in host
+                .drain()
+                .into_iter()
+                .filter(|event| event.tag.record.number == number)
+            {
+                match event.seen {
+                    Seen::Line(Incoming::Init { .. }) => host.close(number),
+                    Seen::Rejected(reason) => rejected = Some(reason),
+                    Seen::Closed(_) => return Ok(rejected),
+                    _ => {}
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Err(format!("session {number} did not end"))
+    }
+
+    #[test]
+    fn a_device_session_is_pinned_to_its_card_and_a_core_reviewer_to_the_core() -> Outcome {
+        let (fixture, mut harness) = setup("pin")?;
+        harness.local.parts.pin = Some(Pin {
+            version: Some("2.1.335".into()),
+            required: vec!["z".into()],
+        });
+        let card = json!({"id": "dev-a", "os": "linux", "os_version": "6", "memory_mib": 4096,
+            "processor": {"cores": 8, "model": "m"}, "programs": {"claude": "2.1.334"}, "env_version": "3",
+            "projects": ["demo"], "kind": "own"});
+        harness.local = harness.local.with_device_cards(&[serde_json::from_value(card)?]);
+        let started = executor(&mut harness)?;
+        harness.launch(&started)?;
+        // The card's version passes; the required capabilities stay.
+        let missing = vec!["z".to_string()];
+        let lacking = RejectReason::MissingCapabilities(missing.clone());
+        assert_eq!(rejection(&harness, &started.record.number)?, Some(lacking));
+        let base = String::from_utf8(core_git(&fixture.0.join("repo"), &["rev-parse", "HEAD"])?)?;
+        core_git(&fixture.0.join("repo"), &["branch", "unit/U-1"])?;
+        let request = harness.request(Role::Reviewer, "U-1")?;
+        let (plan, parents) = (harness.local.parts().plan.clone(), harness.parents("U-1"));
+        let base = base.trim();
+        let started = kapel_sessions::start_reviewer(request, "demo", "U-1", &plan, &parents, base, base)
+            .map_err(|refused| refused.error)?;
+        harness.launch(&started)?;
+        let core = RejectReason::VersionMismatch {
+            pinned: "2.1.335".into(),
+            seen: "2.1.334".into(),
+            missing,
+        };
+        assert_eq!(rejection(&harness, &started.record.number)?, Some(core));
         Ok(())
     }
 

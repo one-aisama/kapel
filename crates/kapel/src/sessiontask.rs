@@ -1,14 +1,15 @@
 //! The start of one hosted session: what it is started with and what it shows (R-005, R-010).
 
+use crate::transcript::Transcripts;
 use kapel_claude::Incoming;
 use kapel_claude::outgoing::HookSpec;
 use kapel_claude::session::{Answer, Rule, Session, SessionError};
-use kapel_link::Ask;
+use kapel_link::{Ask, ConversationEntry, OpenAsk};
 use kapel_sessions::{
     DeviceCaps, Note, Notes, OpenRequests, OwnerReply, QUESTION_TOOL, RejectReason, SessionRecord, StartCheck,
     answer_open, check_start,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
@@ -66,6 +67,8 @@ pub struct Launching {
 /// What a session showed: a stream line, or its end with the error text, if any.
 pub enum Seen {
     Line(Incoming),
+    /// A result line after which the session goes on with a queued message of the owner (R-125).
+    Followed(Incoming),
     /// A permission request was answered: by the session's rule the one just shown, or by the
     /// owner the oldest open one.
     Answered,
@@ -92,6 +95,8 @@ pub type Reply = mpsc::Sender<Result<(), String>>;
 /// A command to one session task.
 pub enum Command {
     Send(String),
+    /// A message of the owner (R-125); the `Reply` tells whether the session takes it.
+    Say(String, Reply),
     /// The owner's reply to the oldest open request; the `Reply` gets the outcome.
     Answer(OwnerReply, Reply),
     Close,
@@ -106,8 +111,8 @@ pub(crate) async fn start(l: Launching) -> Result<Session, String> {
 }
 
 /// `rule`, with `answered` telling whether it answered the last request it was asked about.
-/// A denial of the rule is reported on `reports`. A rule that panics denies the request and
-/// reports its crash there instead.
+/// A denial of the rule is reported on `reports`. A rule that panics denies the request (a tool
+/// server message gets a JSON-RPC error) and reports its crash there instead.
 fn watched(mut rule: Rule, answered: Arc<AtomicBool>, reports: mpsc::Sender<Seen>) -> Rule {
     Box::new(move |request| {
         let ruled = catch_unwind(AssertUnwindSafe(|| rule(request)));
@@ -122,6 +127,10 @@ fn watched(mut rule: Rule, answered: Arc<AtomicBool>, reports: mpsc::Sender<Seen
             let reason = "the write guard crashed".to_string();
             Some(match request {
                 Incoming::HookCallback { .. } => Answer::HookDeny(reason),
+                Incoming::McpMessage { message, .. } => {
+                    let error = serde_json::json!({ "code": -32603, "message": reason });
+                    Answer::Mcp(serde_json::json!({ "jsonrpc": "2.0", "id": message["id"], "error": error }))
+                }
                 _ => Answer::Deny(reason),
             })
         });
@@ -130,9 +139,17 @@ fn watched(mut rule: Rule, answered: Arc<AtomicBool>, reports: mpsc::Sender<Seen
     })
 }
 
-/// The questions of each live session's oldest open request, by session number (R-124, R-139).
-/// A session whose oldest open request is no question, or that has none, has no entry.
-pub(crate) type Asked = Arc<Mutex<HashMap<String, Vec<Ask>>>>;
+/// What the host shows of its sessions, by session number; clones share it.
+#[derive(Clone, Default)]
+pub(crate) struct Asked {
+    /// The questions of each live session's oldest open request (R-124, R-139). A session whose
+    /// oldest open request is no question, or that has none, has no entry.
+    pub(crate) questions: Arc<Mutex<HashMap<String, Vec<Ask>>>>,
+    /// The conversations (R-125).
+    pub(crate) transcripts: Transcripts,
+    /// The started sessions that have no unit.
+    pub(crate) unitless: Arc<Mutex<HashSet<String>>>,
+}
 
 /// The questions of `request`; none if it is not a question.
 fn questions(request: Option<&Incoming>) -> Vec<Ask> {
@@ -154,16 +171,51 @@ fn questions(request: Option<&Incoming>) -> Vec<Ask> {
     .collect()
 }
 
-/// Brings the entry of session `number` in `asked` up to date with its open requests.
+/// What the conversation of session `number` shows of `request`, with its `questions`.
+fn open_ask(number: &str, request: Option<&Incoming>, questions: Vec<Ask>) -> Option<OpenAsk> {
+    let Some(Incoming::CanUseTool { tool_name, input, .. }) = request else {
+        return None;
+    };
+    let keys = ["command", "file_path", "path", "pattern", "url", "description"];
+    let mut texts = keys.iter().filter_map(|key| input[*key].as_str().map(str::trim));
+    let text = texts.find(|text| !text.is_empty()).unwrap_or_default();
+    let first = text.lines().next().unwrap_or_default();
+    Some(OpenAsk {
+        notification: format!("session/{number}"),
+        tool: tool_name.clone(),
+        line: first.chars().take(120).collect(),
+        questions,
+    })
+}
+
+/// Brings what `asked` shows of session `number` up to date with its open requests.
 fn publish(asked: &Asked, number: &str, open: &OpenRequests) {
-    let now = questions(open.oldest(number));
+    let request = open.oldest(number);
+    let now = questions(request);
+    asked
+        .transcripts
+        .set_ask(number, open_ask(number, request, now.clone()));
     // The map stays usable whatever a panicking holder of the lock did.
-    let mut asked = asked.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut asked = asked.questions.lock().unwrap_or_else(PoisonError::into_inner);
     if now.is_empty() {
         asked.remove(number);
     } else {
         asked.insert(number.to_string(), now);
     }
+}
+
+/// Why the session of `tag` takes no message of the owner now; `busy` tells that a turn runs.
+fn takes(tag: &Tag, busy: bool) -> Result<(), String> {
+    let number = &tag.record.number;
+    let owner = number.starts_with("owner-");
+    if !tag.unit.is_empty() || !(owner || number.starts_with("creation-")) {
+        return Err(format!("session {number} takes no messages of the owner"));
+    }
+    // An owner session is closed after its turn.
+    if owner && !busy {
+        return Err(format!("session {number} is finished"));
+    }
+    Ok(())
 }
 
 /// The life of one session: from its start to its Closed event.
@@ -179,19 +231,41 @@ pub(crate) async fn run(
     let (reports, reported) = mpsc::channel();
     l.rule = watched(l.rule, answered.clone(), reports);
     let mut open = OpenRequests::default();
+    let prompt = l.prompt.clone();
     let mut session = match start(l).await {
         Ok(session) => session,
         Err(e) => return drop(reply.send(Err(e))),
     };
+    let number = tag.record.number.as_str();
+    let talk = &asked.transcripts;
+    {
+        let mut unitless = asked.unitless.lock().unwrap_or_else(PoisonError::into_inner);
+        if tag.unit.is_empty() {
+            unitless.insert(number.to_string());
+        } else {
+            unitless.remove(number);
+        }
+    }
+    talk.begin(number, tag.record.resumes.as_deref());
+    let first = if tag.unit.is_empty() && number.starts_with("owner-") {
+        ConversationEntry::Owner { text: prompt }
+    } else {
+        ConversationEntry::Note { text: prompt }
+    };
+    talk.push(number, first);
+    talk.set_busy(number);
+    // Before the reply: the conversation is there when the caller goes on.
     drop(reply.send(Ok(())));
     let emit = |what| {
         let tag = tag.clone();
         drop(seen.send(HostEvent { tag, seen: what }));
     };
     let drain = || notes.take().into_iter().for_each(|note| emit(Seen::Note(note)));
+    // Whether a turn runs, and the messages of the owner that wait for its end.
+    let (mut busy, mut queued) = (true, VecDeque::new());
     let error = loop {
         // A command cancels `next()`. `Send` is only sent between turns (after a result line),
-        // when `next()` is not in the middle of answering a request. `Answer` comes within a turn,
+        // when `next()` is not in the middle of answering a request; `Say` writes only then too. `Answer` comes within a turn,
         // while the session waits for it: `next()` then waits for the next line in a channel
         // receive, and cancelling that loses no line. `next()` also suspends while it writes a
         // rule's answer to another request; that is one short line into a pipe the harness reads.
@@ -201,6 +275,24 @@ pub(crate) async fn run(
                     if let Err(e) = session.send_user_message(&text).await {
                         break Some(e.to_string());
                     }
+                    talk.push(number, ConversationEntry::Note { text });
+                    talk.set_busy(number);
+                    busy = true;
+                }
+                Some(Command::Say(text, reply)) => {
+                    let mut outcome = takes(&tag, busy);
+                    if outcome.is_ok() && !busy {
+                        outcome = session.send_user_message(&text).await.map_err(|e| e.to_string());
+                    }
+                    if outcome.is_ok() {
+                        talk.push(number, ConversationEntry::Owner { text: text.clone() });
+                        talk.set_busy(number);
+                        if busy {
+                            queued.push_back(text);
+                        }
+                        busy = true;
+                    }
+                    drop(reply.send(outcome));
                 }
                 Some(Command::Answer(owner, reply)) => {
                     let outcome = answer_open(&mut open, &tag.record.number, &owner, &mut session).await;
@@ -225,13 +317,27 @@ pub(crate) async fn run(
                     }
                     // `next()` has run the rule: its notes go out before the line is acted on.
                     drain();
-                    emit(Seen::Line(line));
+                    let ended = matches!(line, Incoming::Result { .. });
+                    let follows = if ended { queued.pop_front() } else { None };
+                    busy = follows.is_some() || busy && !ended;
+                    talk.line(number, &line);
+                    if follows.is_some() {
+                        talk.set_busy(number);
+                        emit(Seen::Followed(line));
+                    } else {
+                        emit(Seen::Line(line));
+                    }
                     if ruled {
                         emit(Seen::Answered);
                     }
                     if let Some(reason) = rejected {
                         emit(Seen::Rejected(reason));
                         break None;
+                    }
+                    if let Some(text) = follows
+                        && let Err(e) = session.send_user_message(&text).await
+                    {
+                        break Some(e.to_string());
                     }
                 }
                 Some(Err(SessionError::Parse(_))) => {}
@@ -249,18 +355,21 @@ pub(crate) async fn run(
     drain();
     // The process may have exited already; there is nothing to do about a failed kill.
     drop(session.close().await);
+    talk.end(number);
     emit(Seen::Closed(error));
 }
 
 #[cfg(all(test, unix))]
 pub(crate) mod tests {
     use super::*;
+    use crate::testdir::TestDir;
     use kapel_sessions::{Effort, NewSession, Permissions, SystemRef};
     use std::thread::JoinHandle;
     use std::time::Duration;
     use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
-    const LIMIT: Duration = Duration::from_secs(10);
+    /// The upper limit of a wait for a session event; generous for a loaded machine.
+    const LIMIT: Duration = Duration::from_secs(120);
 
     const STAND_IN: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
         echo '{"type":"system","subtype":"init","session_id":"s","model":"m","claude_code_version":"2.0","capabilities":["a"]}'
@@ -344,7 +453,7 @@ pub(crate) mod tests {
 
     fn next(session: &Hosted) -> Result<Seen, mpsc::RecvTimeoutError> {
         let event = session.events.recv_timeout(LIMIT)?;
-        assert_eq!(event.tag.record.number, "7");
+        assert!(event.tag.record.number.ends_with('7'));
         Ok(event.seen)
     }
 
@@ -364,6 +473,46 @@ pub(crate) mod tests {
         session.commands.send(Command::Close)?;
         assert!(matches!(next(&session)?, Seen::Closed(None)));
         assert!(session.task.join().is_ok());
+        Ok(())
+    }
+
+    /// A stand-in that answers each user message once the file `$0` is there.
+    const GATED: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
+        while [ ! -e "$0" ]; do sleep 0.01; done
+        case "$line" in *more*) text=heard ;; *) text=done ;; esac
+        echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"'$text'"}'
+    ;; esac; done"#;
+
+    fn say(session: &Hosted) -> Result<Result<(), String>, Box<dyn std::error::Error>> {
+        let (reply, answer) = mpsc::channel();
+        session.commands.send(Command::Say("more".into(), reply))?;
+        Ok(answer.recv_timeout(LIMIT)?)
+    }
+
+    #[test]
+    fn a_message_said_during_a_turn_follows_its_result_and_an_idle_owner_session_refuses()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-sessiontask", "said")?;
+        let gate = dir.join("gate");
+        let mut l = launching("sh")?;
+        l.tag.record.number = "owner-7".into();
+        l.tag.unit = String::new();
+        l.args = vec!["-c".into(), GATED.into(), gate.to_string_lossy().into_owned()];
+        let session = hosted(l)?;
+        session.reply.recv_timeout(LIMIT)??;
+        say(&session)??;
+        std::fs::write(gate, "")?;
+        assert!(matches!(next(&session)?, Seen::Followed(Incoming::Result { text, .. }) if text == "done"));
+        assert!(matches!(next(&session)?, Seen::Line(Incoming::Result { text, .. }) if text == "heard"));
+        assert_eq!(say(&session)?, Err("session owner-7 is finished".into()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_session_takes_no_messages_of_the_owner() -> Result<(), Box<dyn std::error::Error>> {
+        let session = hosted(launching("sh")?)?;
+        session.reply.recv_timeout(LIMIT)??;
+        assert_eq!(say(&session)?, Err("session 7 takes no messages of the owner".into()));
         Ok(())
     }
 
@@ -423,9 +572,19 @@ pub(crate) mod tests {
         };
         assert!(matches!(rule(&hook), Some(Answer::HookDeny(_))));
         assert!(matches!(rule(&tool), Some(Answer::Deny(_))));
+        let served = Incoming::McpMessage {
+            request_id: "r".into(),
+            server_name: "kapel".into(),
+            message: serde_json::json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call"}),
+        };
+        let error = serde_json::json!({"code": -32603, "message": "the write guard crashed"});
+        let want = serde_json::json!({"jsonrpc": "2.0", "id": 7, "error": error});
+        assert_eq!(rule(&served), Some(Answer::Mcp(want)));
         let seen: Vec<Seen> = reported.try_iter().collect();
+        assert_eq!(seen.len(), 3);
         assert!(
-            matches!(seen.as_slice(), [Seen::GuardCrashed(a), Seen::GuardCrashed(b)] if a == "broken" && b == "broken")
+            seen.iter()
+                .all(|s| matches!(s, Seen::GuardCrashed(why) if why == "broken"))
         );
     }
 

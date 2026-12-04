@@ -88,6 +88,12 @@ pub enum Action {
         login: String,
         device: String,
     },
+    /// The connections a project lists from now on and its primary one (R-140).
+    SetProjectConnections {
+        project: String,
+        connections: Vec<String>,
+        primary: String,
+    },
     ArchiveSystem {
         name: String,
     },
@@ -142,6 +148,11 @@ pub enum Action {
         number: String,
         message: String,
     },
+    /// The owner's message to a session by its number (R-125).
+    SendMessage {
+        session: String,
+        text: String,
+    },
     /// A word of the owner that no page of a step or notification asks for; `kind` is the machine name of the word kind (R-020).
     GiveWord {
         project: String,
@@ -154,6 +165,17 @@ pub enum Action {
         project: String,
         unit: String,
         reason: String,
+    },
+    /// The owner's remark about the product, about the version `version` when one is named (R-033).
+    Remark {
+        project: String,
+        version: Option<String>,
+        text: String,
+    },
+    /// The owner's changed view of a project, in their own words (R-046).
+    ChangeView {
+        project: String,
+        text: String,
     },
 }
 
@@ -215,6 +237,11 @@ mod tests {
                 login: s(),
                 device: s(),
             },
+            Action::SetProjectConnections {
+                project: s(),
+                connections: vec![s()],
+                primary: s(),
+            },
             Action::ArchiveSystem { name: s() },
             Action::CopySystem {
                 source: s(),
@@ -263,6 +290,10 @@ mod tests {
                 number: s(),
                 message: s(),
             },
+            Action::SendMessage {
+                session: s(),
+                text: s(),
+            },
             Action::GiveWord {
                 project: s(),
                 kind: s(),
@@ -273,6 +304,15 @@ mod tests {
                 project: s(),
                 unit: s(),
                 reason: s(),
+            },
+            Action::Remark {
+                project: s(),
+                version: Some(s()),
+                text: s(),
+            },
+            Action::ChangeView {
+                project: s(),
+                text: s(),
             },
         ];
         actions.extend(replies.map(|reply| Action::Answer {

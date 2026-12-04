@@ -4,10 +4,12 @@ pub mod card;
 pub mod devices;
 pub mod harness;
 pub mod newproject;
+pub mod norms;
 pub mod notices;
 pub mod processes;
 pub mod projects;
 pub mod sessions;
+pub mod settings;
 pub mod systems;
 pub mod work;
 
@@ -20,4 +22,6 @@ pub enum Refusal {
     UsedBy(Vec<String>),
     Invalid,
     Unavailable,
+    /// The session is finished and takes no message.
+    Finished,
 }

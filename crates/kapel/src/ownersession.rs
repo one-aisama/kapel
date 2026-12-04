@@ -3,6 +3,7 @@
 use crate::claudeargs::claude_args;
 use crate::host::{Launching, Tag};
 use crate::localos::local_os;
+use crate::ownersessionssh::Far;
 use crate::pagescreation::{CreationParts, launch_recorded};
 use crate::sessionnumbers::next_name;
 use kapel_core::core::Core;
@@ -13,6 +14,7 @@ use kapel_project::registry::registry;
 use kapel_sessions::workerinput::WorkerInput;
 use kapel_sessions::{NewSession, SessionRecord, StartItem, SystemRef, WorkerRequest, owner_rules, start_owner};
 use kapel_wire::sessionconn::on_connection;
+use kapel_wire::systemgift::started_version;
 use std::path::Path;
 
 /// Launches the session of `project` with the owner's `parameters` on this device and records it;
@@ -24,7 +26,7 @@ pub fn launch_owner(
     parameters: NewSession,
     message: &str,
 ) -> Result<SessionRecord, String> {
-    launch(parts, core, project, parameters, message, None)
+    launch(parts, core, project, parameters, message, None, None)
 }
 
 /// Continues the `closed` session of `project` with `message` (R-004): a new session with the same parameters
@@ -36,7 +38,16 @@ pub fn continue_owner(
     closed: SessionRecord,
     message: &str,
 ) -> Result<SessionRecord, String> {
-    let harness = harness_session(core.events_after(0), &closed.number)
+    let (parameters, resumed) = continuation(core.events_after(0), closed)?;
+    launch(parts, core, project, parameters, message, Some(resumed), None)
+}
+
+/// The parameters of the session that continues `closed`, and `closed` with its harness id, for `launch`.
+pub(crate) fn continuation(
+    events: &[Recorded],
+    closed: SessionRecord,
+) -> Result<(NewSession, (SessionRecord, String)), String> {
+    let harness = harness_session(events, &closed.number)
         .ok_or_else(|| format!("session {} has no harness session to continue", closed.number))?;
     let parameters = NewSession {
         device: closed.device.clone(),
@@ -47,7 +58,7 @@ pub fn continue_owner(
         permissions: closed.permissions,
         started_by: closed.started_by.clone(),
     };
-    launch(parts, core, project, parameters, message, Some((closed, harness)))
+    Ok((parameters, (closed, harness)))
 }
 
 /// The harness's own id of session `number`, as its latest session_init in the journal names it.
@@ -59,27 +70,37 @@ fn harness_session(events: &[Recorded], number: &str) -> Option<String> {
 }
 
 /// The launch of both kinds of owner session; `resumed` is the closed session and its harness id.
-fn launch(
+/// `far` is the ssh device the session runs on, whose folder the caller has checked; without it, this device.
+pub(crate) fn launch(
     parts: &CreationParts,
     core: &mut Core,
     project: &str,
     parameters: NewSession,
     message: &str,
     resumed: Option<(SessionRecord, String)>,
+    far: Option<&Far>,
 ) -> Result<SessionRecord, String> {
-    if parameters.device != "local" {
-        return Err(format!("a session starts only here, not on {}", parameters.device));
+    let place = far.map_or("local", |far| far.device.id.as_str());
+    if parameters.device != place {
+        return Err(format!(
+            "a session starts only on {place}, not on {}",
+            parameters.device
+        ));
     }
-    ensure_folder(Path::new(&parameters.folder), false).map_err(|e| format!("{}: {e}", parameters.folder))?;
+    if far.is_none() {
+        ensure_folder(Path::new(&parameters.folder), false).map_err(|e| format!("{}: {e}", parameters.folder))?;
+    }
     let seq = core.next_seq().map_err(|e| e.to_string())?;
     let events = core.events_after(0);
     let registration = registry(events).into_iter().find(|reg| reg.card.name == project);
     let registration = registration.ok_or("the project is not registered")?;
+    let system = current_system(project, events).unwrap_or_else(|| project.to_string());
+    let stored = started_version(events, &system)?;
     let request = WorkerRequest {
         session: parameters,
         system: SystemRef {
-            name: current_system(project, events).unwrap_or_else(|| project.to_string()),
-            package_version: registration.package.version.0.to_string(),
+            name: system,
+            package_version: stored.unwrap_or_else(|| registration.package.version.0.to_string()),
         },
         number: next_name(&format!("owner-{seq}"), events),
         inputs: vec![WorkerInput::Task],
@@ -94,17 +115,27 @@ fn launch(
     }
     on_connection(&mut started.record, project, events);
     let mut launch = started
-        .launch(local_os(), owner_rules(started.record.role))
+        .launch(
+            far.map_or_else(local_os, |far| far.os),
+            owner_rules(started.record.role),
+        )
         .map_err(|e| e.to_string())?;
     launch.args.extend(resume_args);
     let record = started.record;
+    let (program, args) = match far {
+        Some(far) => far.command(&parts.host, &parts.claude, &record, launch.args)?,
+        None => {
+            let args = claude_args(&record, &parts.claude, Path::new(&record.folder), launch.args);
+            ("sh".to_string(), args)
+        }
+    };
     let launching = Launching {
         tag: Tag {
             record: record.clone(),
             unit: String::new(),
         },
-        program: "sh".into(),
-        args: claude_args(&record, &parts.claude, Path::new(&record.folder), launch.args),
+        program,
+        args,
         hooks: launch.hooks,
         rule: launch.rule,
         prompt: started.prompt,
@@ -120,10 +151,12 @@ mod tests {
     use crate::host::Host;
     use crate::serve::tests::sample;
     use crate::wire_register::register_event;
-    use kapel_journal::Who;
+    use kapel_journal::{Event, Who};
     use kapel_model::Role;
     use kapel_project::card::ProjectKind;
+    use kapel_project::projectsystem::switch_system;
     use kapel_sessions::{Effort, Permissions, created_event};
+    use kapel_system::replay::replay;
     use serde_json::json;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
@@ -136,6 +169,7 @@ mod tests {
         let registered = register_event(core.events_after(0), "demo", ProjectKind::New, who)?;
         let (registration, event) = registered.ok_or("already registered")?;
         core.record(event)?;
+        assert_ne!(registration.package.version.0, 7);
         let claude = dir.0.join("claude");
         let script = r#"#!/bin/sh
 { printf '%s\n' "$@"; while read -r line; do printf '%s\n' "$line"; case "$line" in *'"type":"user"'*) break ;; esac; done
@@ -178,7 +212,7 @@ cat > /dev/null
         }
         assert_eq!(core.events_after(0), before);
         let seq = core.next_seq()?;
-        let record = launch_owner(&parts, &mut core, "demo", asked, "look at the tests")?;
+        let record = launch_owner(&parts, &mut core, "demo", asked.clone(), "look at the tests")?;
         assert!(record.number.starts_with(&format!("owner-{seq}")), "{}", record.number);
         let seen_file = dir.0.join("claude.seen");
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -220,6 +254,17 @@ cat > /dev/null
             let seq = core.next_seq()?;
             core.record(init.into_event(seq))?;
         }
+        // A switch to a stored system of another version: the continued session below keeps its record.
+        let content = json!({"name": "other", "logic": "l", "steps": [], "rules": [], "utilities": [],
+            "hooks": [], "watchers": [], "counters": [], "plan_template": "t",
+            "package": {"version": 7, "elements": [], "docs": []}});
+        let stored = json!({"seq": 0, "kind": "system_created", "project": "demo",
+            "who": {"role": "center", "session": "s1"}, "data": {"system": "other", "content": content}});
+        core.record(serde_json::from_value::<Event>(stored)?)?;
+        let store = replay(core.events_after(0).iter().map(|r| r.event())).map_err(|e| format!("{e:?}"))?;
+        let owner: Who = serde_json::from_value(json!({"role": "owner"}))?;
+        let switched = switch_system("demo", core.events_after(0), owner, "other", &store);
+        core.record(switched.map_err(|e| format!("{e:?}"))?)?;
         std::fs::remove_file(&seen_file)?;
         let seq = core.next_seq()?;
         let next = continue_owner(&parts, &mut core, "demo", closed.clone(), "go on")?;
@@ -239,6 +284,11 @@ cat > /dev/null
         let created = newest.find(|e| e.kind == "session_created");
         let data = created.and_then(|e| e.data.as_ref()).ok_or("no session record")?;
         assert_eq!(data["resumes"], json!(closed.number));
+        let fresh = launch_owner(&parts, &mut core, "demo", asked, "start anew")?;
+        assert_eq!(
+            (fresh.system.name.as_str(), fresh.system.package_version.as_str()),
+            ("other", "7")
+        );
         Ok(())
     }
 }

@@ -20,6 +20,7 @@ use crate::prepare::Prepare;
 use crate::sandbox::{BuildDir, Sandbox};
 use crate::store::ProjectStore;
 use crate::storeuse::StoreLock;
+use crate::winstep;
 
 /// Exit code by which the limiter says it is busy, unless the config names another.
 const DEFAULT_BUSY_CODE: i32 = 78;
@@ -71,7 +72,7 @@ pub fn parse_limiter(config_text: &str) -> Result<Limiter, toml::de::Error> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
     pub name: String,
-    /// Script text for `bash -c`.
+    /// Script text for `bash -c`; on Windows for `cmd.exe`.
     pub run: String,
     /// A heavy step goes through the run limiter.
     pub heavy: bool,
@@ -86,8 +87,8 @@ pub fn run_gate(folder: &Path, steps: &[Step], limiter: &Limiter) -> Gate {
 
 /// Runs the steps in `folder` in order, each inside `sandbox` (R-077), and stops after the
 /// first one that is not green. The result is read from exit codes only (R-058). A step never
-/// runs outside the sandbox: if the sandbox cannot be used, and on any system but Linux,
-/// there is no result.
+/// runs outside the sandbox: if the sandbox cannot be used, there is no result. On Windows the
+/// sandbox is the gate user of `sandbox.windows`; on other systems but Linux there is none.
 ///
 /// Before the first step, and only if the sandbox can be used, every prepare of the sandbox
 /// runs once, outside the sandbox and not through the limiter. If one does not succeed, no
@@ -255,6 +256,9 @@ fn exit_of(
     if step.timeout_secs == 0 || is_set(cancel) {
         return None;
     }
+    if cfg!(windows) {
+        return winstep::exit_of(folder, step, limiter, sandbox, cancel);
+    }
     let wrap = usable_wrap(folder, sandbox)?;
     let prefix: &[String] = if step.heavy { &limiter.prefix } else { &[] };
     let mut command = match prefix.split_first() {
@@ -305,7 +309,12 @@ struct Unprepared {
 
 /// Runs the prepares of the sandbox, but nothing if the sandbox cannot be used for `folder`.
 fn prepared(folder: &Path, sandbox: &Sandbox, store: Option<&ProjectStore>) -> Result<(), Unprepared> {
-    if usable_wrap(folder, sandbox).is_none() {
+    let usable = if cfg!(windows) {
+        winstep::usable(folder, sandbox)
+    } else {
+        usable_wrap(folder, sandbox).is_some()
+    };
+    if !usable {
         return Err(Unprepared::default());
     }
     // A prepare fills the cargo home that the steps see.

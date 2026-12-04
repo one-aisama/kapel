@@ -24,7 +24,7 @@ pub fn structure(plan: &PlanFile, project: &str, events: &[Recorded]) -> Structu
             return held_part(item, *status, project, events);
         }
         let own = plan.units.iter().filter(|unit| unit.item == item.id);
-        part(&item.title, own, project, &state)
+        part(item, own, project, &state)
     });
     Structure {
         parts: parts.collect(),
@@ -47,13 +47,14 @@ fn held_part(item: &Item, status: ItemStatus, project: &str, events: &[Recorded]
     };
     Part {
         name: item.title.clone(),
+        view: item.view,
         state: PartState::Idle,
         works: vec![work],
         parts: Vec::new(),
     }
 }
 
-fn part<'a>(name: &str, units: impl Iterator<Item = &'a Unit>, project: &str, state: &State) -> Part {
+fn part<'a>(item: &Item, units: impl Iterator<Item = &'a Unit>, project: &str, state: &State) -> Part {
     let mut works = Vec::new();
     let mut in_progress = false;
     for unit in units {
@@ -76,7 +77,8 @@ fn part<'a>(name: &str, units: impl Iterator<Item = &'a Unit>, project: &str, st
         (false, true) => PartState::Idle,
     };
     Part {
-        name: name.to_string(),
+        name: item.title.clone(),
+        view: item.view,
         state,
         works,
         parts: Vec::new(),
@@ -192,6 +194,28 @@ mod tests {
         let again = put(&mut core, "U-1", "merged")?;
         let journal = vec![("T U-1".to_string(), again), ("T U-3".to_string(), other)];
         assert_eq!(view(&core), (parts(idle, idle), journal));
+        Ok(())
+    }
+
+    #[test]
+    fn a_part_of_an_item_with_the_owner_view_is_marked_also_when_held() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-structure-view-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut text = "wave = 1\n".to_string();
+        for (id, view) in [("P-1", "view = true\n"), ("P-2", ""), ("P-3", "view = true\n")] {
+            text += &format!("[[item]]\nid = '{id}'\ntitle = '{id}'\nwave = 1\n{view}");
+        }
+        text += "[[unit]]\nid = 'U-3'\nitem = 'P-3'\ntitle = 'T'\nfiles = []\nsize = 1\nwhat = 'w'\n";
+        let plan = kapel_plan::parse_plan(&text).map_err(|e| format!("{e:?}"))?;
+        put(&mut core, "U-3", "dropped")?;
+        let page = structure(&plan, "p", core.events_after(0));
+        let marks: Vec<_> = page
+            .parts
+            .iter()
+            .map(|p| (p.name.as_str(), p.view, p.works.len()))
+            .collect();
+        assert_eq!(marks, [("P-1", true, 0), ("P-2", false, 0), ("P-3", true, 1)]);
         Ok(())
     }
 }

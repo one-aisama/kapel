@@ -6,6 +6,9 @@ use std::process::Command;
 use std::sync::mpsc;
 use std::time::Duration;
 
+/// A guard against a hang, not a speed limit: a loaded machine can take long.
+const LIMIT: Duration = Duration::from_secs(120);
+
 /// The temp folder and the cores started in it; both go away also after a failed assert.
 struct Guard {
     dir: PathBuf,
@@ -119,7 +122,7 @@ fn start_through_pipes_returns_while_the_core_runs() -> Result<(), Box<dyn std::
     // `output` reads both pipes to their end, which never comes while the core holds one.
     std::thread::spawn(move || send.send(start.output()));
     let paths = [("--socket", socket.as_path())];
-    let Ok(output) = receive.recv_timeout(Duration::from_secs(30)) else {
+    let Ok(output) = receive.recv_timeout(LIMIT) else {
         let stopped = guard.run(&["stop"], &paths)?;
         return Err(format!("`kapel start` did not return through pipes; stop: {stopped:?}").into());
     };

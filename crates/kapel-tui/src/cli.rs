@@ -4,12 +4,14 @@ use std::io::{self, Write};
 
 use kapel_link::{Link, Query};
 
+use crate::data::settings::SettingsSource;
 use crate::linkcache::LinkCache;
 use crate::live::Live;
+use crate::nocore::CoreAccess;
 use crate::run::run;
 use crate::sample::Sample;
-use crate::screen::home::MENU;
-use crate::shot::{render_text, sample_app};
+use crate::shot::render_text;
+use crate::shotlist::{IDS, app_for};
 use crate::source::{Offline, Source};
 use crate::text::{Lang, fill, set_lang, t};
 
@@ -21,25 +23,34 @@ const MAX_SIDE: u16 = 1000;
 /// What the arguments ask for.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
-    Run { sample: bool, lang: Lang },
-    Shot { id: String, width: u16, height: u16 },
+    /// `lang` is the one of `--lang`, if it was given.
+    Run {
+        sample: bool,
+        lang: Option<Lang>,
+    },
+    Shot {
+        id: String,
+        width: u16,
+        height: u16,
+    },
 }
 
-/// The command of these arguments; without `--lang` the language is Russian. `--lang` also sets the language
-/// at once, so that a shot and the later errors use it.
+/// The command of these arguments. `--lang` also sets the language at once, so that a shot and the later errors
+/// use it; without it the language stays Russian until a run reads the one saved in its source.
 pub fn args(list: &[String]) -> Result<Command, String> {
-    let (mut sample, mut lang, mut shot) = (false, Lang::Ru, None);
+    let (mut sample, mut lang, mut shot) = (false, None, None);
     let mut rest = list.iter().map(String::as_str).peekable();
     while let Some(arg) = rest.next() {
         match arg {
             "--sample" => sample = true,
             "--lang" => {
-                lang = match rest.next() {
+                let given = match rest.next() {
                     Some("ru") => Lang::Ru,
                     Some("en") => Lang::En,
                     _ => return Err(t("common.cli_bad_lang")),
                 };
-                set_lang(lang);
+                set_lang(given);
+                lang = Some(given);
             }
             "--shot" => {
                 let id = rest.next().filter(|id| !id.starts_with("--"));
@@ -66,27 +77,12 @@ fn size(text: &str) -> Option<(u16, u16)> {
     Some((side(width)?, side(height)?))
 }
 
-/// The shots without a window: the home screen and the work area.
-const SCREENS: [&str; 2] = ["main", "work"];
-
-/// The text of a shot of the sample source: a screen, or the page of a menu command over the home.
+/// The text of a shot of the template by its id; `list` gives the ids, one per line.
 fn shot_text(id: &str, width: u16, height: u16) -> Result<String, String> {
-    let pages = MENU
-        .iter()
-        .map(|(_, command, page)| (command.trim_start_matches('/'), page));
     if id == "list" {
-        let ids = SCREENS.into_iter().chain(pages.map(|(name, _)| name));
-        return Ok(ids.map(|id| format!("{id}\n")).collect());
+        return Ok(IDS.iter().map(|id| format!("{id}\n")).collect());
     }
-    let mut app = sample_app();
-    if id != "work" {
-        app.go_home();
-    }
-    if !SCREENS.contains(&id) {
-        let found = pages.into_iter().find(|(name, _)| *name == id);
-        let (_, page) = found.ok_or_else(|| fill("common.cli_bad_shot", &[("id", id)]))?;
-        app.go(page.clone());
-    }
+    let mut app = app_for(id).ok_or_else(|| fill("common.cli_bad_shot", &[("id", id)]))?;
     Ok(render_text(&mut app, width, height))
 }
 
@@ -98,8 +94,26 @@ pub fn source(link: Option<impl Link + 'static>) -> Box<dyn Source> {
     }
 }
 
+/// The language a run starts in: the one of `--lang`, else the one saved in the source, else Russian.
+fn start_lang(given: Option<Lang>, source: &dyn Source) -> Lang {
+    given.unwrap_or_else(|| {
+        let saved = SettingsSource::settings(source)
+            .into_iter()
+            .find(|row| row.key == "language");
+        match saved {
+            Some(row) if row.value == "en" => Lang::En,
+            _ => Lang::Ru,
+        }
+    })
+}
+
 /// Runs the interface over the caller's source, or prints a shot, as the arguments ask.
 pub fn main(list: &[String], source: Box<dyn Source>) -> Result<(), String> {
+    main_with(list, source, None)
+}
+
+/// As `main`; with an access, a run over the offline source awaits a core and offers to start it.
+pub fn main_with(list: &[String], source: Box<dyn Source>, access: Option<Box<dyn CoreAccess>>) -> Result<(), String> {
     let failed = |e: io::Error| fill("common.cli_terminal", &[("error", &e.to_string())]);
     match args(list)? {
         Command::Shot { id, width, height } => {
@@ -107,10 +121,18 @@ pub fn main(list: &[String], source: Box<dyn Source>) -> Result<(), String> {
             io::stdout().write_all(text.as_bytes()).map_err(failed)
         }
         Command::Run { sample, lang } => {
-            set_lang(lang);
             // Sample data only on request, so that none of it is shown as real.
-            let source = if sample { Box::new(Sample::default()) } else { source };
-            run(source).map_err(failed)
+            let (source, access): (Box<dyn Source>, _) = match access {
+                _ if sample => (Box::new(Sample::default()), None),
+                // A core that answers gives the source; otherwise the caller's source is the offline one.
+                Some(mut access) => match access.connect() {
+                    Some(live) => (live, None),
+                    None => (source, Some(access)),
+                },
+                None => (source, None),
+            };
+            set_lang(start_lang(lang, source.as_ref()));
+            run(source, access).map_err(failed)
         }
     }
 }
@@ -126,8 +148,9 @@ mod tests {
     #[test]
     fn arguments_are_parsed() {
         let run = |sample, lang| Ok(Command::Run { sample, lang });
-        assert_eq!(args(&[]), run(false, Lang::Ru));
-        assert_eq!(args(&list("--sample --lang en")), run(true, Lang::En));
+        assert_eq!(args(&[]), run(false, None));
+        assert_eq!(args(&list("--sample --lang en")), run(true, Some(Lang::En)));
+        assert_eq!(args(&list("--lang ru")), run(false, Some(Lang::Ru)));
         let shot = |id: &str, width, height| {
             let id = id.to_owned();
             Ok(Command::Shot { id, width, height })
@@ -149,11 +172,42 @@ mod tests {
     }
 
     #[test]
+    fn a_run_starts_in_the_saved_language() {
+        let mut sample = Sample::default();
+        assert_eq!(start_lang(None, &sample), Lang::Ru);
+        assert_eq!(sample.set_setting("language", "en"), Ok(()));
+        assert_eq!(start_lang(None, &sample), Lang::En);
+        assert_eq!(start_lang(Some(Lang::Ru), &sample), Lang::Ru);
+    }
+
+    #[test]
+    fn a_source_without_the_setting_starts_in_russian() {
+        assert_eq!(start_lang(None, &Offline), Lang::Ru);
+        assert_eq!(start_lang(Some(Lang::En), &Offline), Lang::En);
+    }
+
+    #[test]
     fn a_bad_shot_id_is_an_error() {
         let result = main(&list("--shot nowhere --lang en"), Box::new(Offline));
         set_lang(Lang::En);
         let error = fill("common.cli_bad_shot", &[("id", "nowhere")]);
         assert!(error.contains("nowhere"));
         assert_eq!(result, Err(error));
+    }
+
+    #[test]
+    fn the_shot_list_is_the_one_of_the_template() {
+        let listed = shot_text("list", 80, 24).map(|text| text.lines().map(str::to_owned).collect::<Vec<_>>());
+        assert_eq!(listed, Ok(IDS.iter().map(|&id| id.to_owned()).collect()));
+    }
+
+    #[test]
+    fn a_shot_shows_the_template_way_to_its_id() {
+        // A screen, a card tab and a form: none of the last two is a page of the home menu.
+        for id in ["work", "project-jobs", "device-new"] {
+            let expected = app_for(id).map(|mut app| render_text(&mut app, 100, 30));
+            assert_eq!(shot_text(id, 100, 30).ok(), expected, "{id}");
+            assert!(expected.is_some(), "{id}");
+        }
     }
 }

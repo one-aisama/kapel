@@ -65,9 +65,9 @@ pub fn create(device: &SshDevice, path: &str) -> Result<(), Refusal> {
         return Err(refused(FolderError::NotAbsolute));
     }
     let path = path.trim_end_matches(['/', '\\']);
-    // Windows drops trailing dots and spaces, so a name of nothing else names no new folder.
+    // Windows drops trailing dots and spaces, so a name that ends in one would not be the folder made.
     let split = path.rsplit_once(['/', '\\']);
-    let Some((parent, _)) = split.filter(|(_, name)| !name.trim_end_matches(['.', ' ']).is_empty()) else {
+    let Some((parent, _)) = split.filter(|(_, name)| !name.ends_with(['.', ' '])) else {
         return Err(refused(FolderError::BadName));
     };
     // A drive letter alone is the current folder of that drive, not its root.
@@ -144,6 +144,9 @@ mod tests {
             ("/work/new", "the path is not absolute"),
             (r"C:\", "the folder name is not allowed"),
             ("C:/work/..", "the folder name is not allowed"),
+            ("C:/work/new.", "the folder name is not allowed"),
+            ("C:/work/new ", "the folder name is not allowed"),
+            (r"C:\work\new. \", "the folder name is not allowed"),
             ("C:/100%", "this folder cannot be quoted: C:/100%"),
         ] {
             assert_eq!(create(&device, path).err(), Some(Refusal::Refused(reason.into())));

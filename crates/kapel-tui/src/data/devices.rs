@@ -2,6 +2,19 @@
 
 use crate::data::Refusal;
 
+/// Where a device that is not withdrawn stands with the pool.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Presence {
+    #[default]
+    Online,
+    /// Not taken into the pool until it passes the check.
+    Checking,
+    /// It stopped answering.
+    Vanished,
+    /// The source names a state this interface does not know.
+    Unknown,
+}
+
 /// A connected device.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct DeviceInfo {
@@ -21,6 +34,8 @@ pub struct DeviceInfo {
     /// The names of the projects that use the device.
     pub projects: Vec<String>,
     pub withdrawn: bool,
+    /// Counts only while the device is not withdrawn.
+    pub presence: Presence,
 }
 
 /// What is entered to connect a device.

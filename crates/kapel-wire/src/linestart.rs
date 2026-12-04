@@ -4,17 +4,17 @@ use crate::active::{ActiveKind, record_active_started};
 use crate::base::draft_in;
 use crate::buildloop::SubcenterAsk;
 use crate::device::device_event;
+use crate::deviceroom::has_room;
 use crate::runevents::{
     next_run_id, record_run_finished, record_run_queued_with, record_run_refused, record_run_started,
 };
 use crate::session::record_created_for;
-use crate::settingslog::settings_from_events;
+use crate::settingslog::device_loss_retries;
 use crate::status::{MoveRecordError, record_move_in};
 use kapel_core::core::{Core, CoreError};
 use kapel_device::DeviceId;
 use kapel_journal::{Event, Recorded, State};
 use kapel_metrics::kind;
-use kapel_metrics::settings::Settings;
 use kapel_model::{Role, RunOutcome, UnitStatus};
 use kapel_plan::MoveProof;
 use kapel_runs::outcome::DEVICE_LOST;
@@ -55,6 +55,11 @@ pub trait Executor {
     /// Whether no device can take the unit's run now, so it waits in the run list (R-067, R-068).
     fn must_wait(&mut self, _unit: &str) -> bool {
         false
+    }
+
+    /// The only device this executor's runs can go to, if there is just one; a run waits for room on it (R-064, R-067).
+    fn sole_device(&self) -> Option<String> {
+        None
     }
 
     /// The device the admitted start of the unit is aimed at; asked before `start`. `None`: it is not known.
@@ -128,8 +133,9 @@ impl From<CoreError> for StartLineError {
 /// starting session (R-016); a failed start finishes the run with no result and orphans the unit, to be given out again,
 /// until its retries are used up; then it leaves the unit stuck (R-064). A start that is
 /// not admitted launches nothing, queues no run and leaves the unit stuck too (R-015). What is written after the launch,
-/// and what a failed or refused start writes, is each one all-or-nothing batch (R-099). A run that must wait is only
-/// queued and its unit stays running; `start_waiting` launches it later (R-068).
+/// and what a failed or refused start writes, is each one all-or-nothing batch (R-099). A run that must wait, or whose
+/// sole device has no room for it, is only queued and its unit stays running; `start_waiting` launches it later
+/// (R-068, R-115). A unit that already has a queued run gets no second one: that run is started as by `start_waiting`.
 pub fn start_line(
     core: &mut Core,
     project: &str,
@@ -137,6 +143,9 @@ pub fn start_line(
     unit: &str,
 ) -> Result<LineStart, StartLineError> {
     require_running(core, project, unit)?;
+    if let Some(&run) = queued_runs(core.events_after(0), project, unit).first() {
+        return start_waiting(core, project, executor, unit, run);
+    }
     let (run_kind, needs) = match executor.needs(unit) {
         Ok(needs) => needs,
         Err(reason) => {
@@ -147,7 +156,7 @@ pub fn start_line(
             })?);
         }
     };
-    if executor.must_wait(unit) {
+    if is_held(core, project, executor, unit) {
         let run = next_run_id(core.events_after(0));
         record_run_queued_with(core, project, run, unit, run_kind, &needs)?;
         return Ok(LineStart::Waiting(run));
@@ -162,7 +171,9 @@ pub fn start_line(
 }
 
 /// Launches a run that `start_line` left waiting; a refusal or failure ends it with no result, as in `start_line`
-/// (R-068).
+/// (R-068). A run that is still held back stays waiting and nothing is written (R-067, R-115). A run that is not
+/// queued for the unit is refused: nothing is admitted, launched or written, and the answer is `Waiting`, so that a
+/// caller going through a run list passes on to its next run.
 pub fn start_waiting(
     core: &mut Core,
     project: &str,
@@ -171,10 +182,42 @@ pub fn start_waiting(
     run: RunId,
 ) -> Result<LineStart, StartLineError> {
     require_running(core, project, unit)?;
+    let queued = queued_runs(core.events_after(0), project, unit).contains(&run);
+    if !queued || is_held(core, project, executor, unit) {
+        return Ok(LineStart::Waiting(run));
+    }
     match admit(core, executor, unit) {
         Ok(starter) => launch(core, project, executor, unit, run, starter),
         Err(rejected) => refuse(core, project, unit, Some(run), rejected),
     }
+}
+
+/// In queue order, the runs queued for the unit that were not started, finished or cancelled since (R-068).
+fn queued_runs(events: &[Recorded], project: &str, unit: &str) -> Vec<RunId> {
+    let mut queued = Vec::new();
+    for event in events.iter().map(Recorded::event).filter(|e| e.project == project) {
+        let named = event.run.as_deref().and_then(|run| run.parse().ok());
+        let gone = match event.kind.as_str() {
+            kind::RUN_QUEUED if event.unit.as_deref() == Some(unit) => {
+                queued.extend(named.map(RunId));
+                continue;
+            }
+            kind::RUN_STARTED | kind::RUN_FINISHED => named,
+            "run_cancelled" => event.data.as_ref().and_then(|data| data.get("run")?.as_u64()),
+            _ => continue,
+        };
+        queued.retain(|run| gone != Some(run.0));
+    }
+    queued
+}
+
+/// Whether the unit's run cannot start now: it must wait, or the sole device has no room for it (R-064, R-067).
+fn is_held(core: &Core, project: &str, executor: &mut dyn Executor, unit: &str) -> bool {
+    if executor.must_wait(unit) {
+        return true;
+    }
+    let sole = executor.sole_device().and_then(|name| DeviceId::new(&name).ok());
+    sole.is_some_and(|device| !has_room(core.events_after(0), project, unit, &device))
 }
 
 fn require_running(core: &Core, project: &str, unit: &str) -> Result<(), StartLineError> {
@@ -264,12 +307,7 @@ fn start_failed(
         failed.device = target;
         core.record(failed)?;
         record_run_finished(core, project, run, unit, None, RunOutcome::NoResult)?;
-        let name = "device_loss_retries";
-        let retries = settings_from_events(core.events_after(0), project)
-            .ok()
-            .and_then(|settings| settings.get(name))
-            .or_else(|| Settings::default_of(name))
-            .unwrap_or_default();
+        let retries = device_loss_retries(core.events_after(0), project);
         if failures(core.events_after(0), project, unit) as u64 > retries {
             return leave_stuck(core, project, unit, reason);
         }
@@ -427,28 +465,132 @@ mod tests {
         Ok(())
     }
 
+    /// Makes runs wait while it is `true`.
+    struct Busy(bool);
+
+    impl Executor for Busy {
+        fn must_wait(&mut self, _unit: &str) -> bool {
+            self.0
+        }
+
+        fn start(&mut self, _unit: &str) -> Result<ExecutorStart, String> {
+            Ok(started(Some("S-1")))
+        }
+    }
+
     #[test]
     fn a_waiting_run_is_only_queued_and_later_started_under_its_number() -> R {
-        struct Busy;
-        impl Executor for Busy {
-            fn must_wait(&mut self, _unit: &str) -> bool {
-                true
-            }
-            fn start(&mut self, _unit: &str) -> Result<ExecutorStart, String> {
-                Ok(started(Some("S-1")))
-            }
-        }
-        let (_dir, mut core, result, kinds) = run("waiting", &mut Busy)?;
+        let (_dir, mut core, result, kinds) = run("waiting", &mut Busy(true))?;
         assert_eq!(result, LineStart::Waiting(RunId(1)));
         assert_eq!(kinds, ["run_queued"]);
         let status = State::from_events(core.events_after(0)).status_in("p", "U-1");
         assert_eq!(status, Some(UnitStatus::Running));
-        let later = start_waiting(&mut core, "p", &mut Busy, "U-1", RunId(1)).map_err(|e| format!("{e:?}"))?;
+        let before = core.events_after(0).len();
+        let still = start_waiting(&mut core, "p", &mut Busy(true), "U-1", RunId(1)).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(
+            (still, core.events_after(0).len()),
+            (LineStart::Waiting(RunId(1)), before)
+        );
+        let later = start_waiting(&mut core, "p", &mut Busy(false), "U-1", RunId(1)).map_err(|e| format!("{e:?}"))?;
         assert_eq!(later, LineStart::Started(RunId(1)));
         assert_eq!(
             open_run(core.events_after(0), "p", "U-1"),
             Some((RunId(1), "dev-a".into()))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_waiting_unit_keeps_its_one_queued_run_when_it_is_started_again() -> R {
+        let (_dir, mut core, _result, _kinds) = run("again", &mut Busy(true))?;
+        let before = core.events_after(0).len();
+        let again = start_line(&mut core, "p", &mut Busy(true), "U-1").map_err(|e| format!("{e:?}"))?;
+        assert_eq!(
+            (again, core.events_after(0).len()),
+            (LineStart::Waiting(RunId(1)), before)
+        );
+        let free = start_line(&mut core, "p", &mut Busy(false), "U-1").map_err(|e| format!("{e:?}"))?;
+        assert_eq!(free, LineStart::Started(RunId(1)));
+        let recorded = core.events_after(0).iter().skip(before);
+        let kinds: Vec<_> = recorded.map(|r| r.event().kind.as_str()).collect();
+        assert_eq!(kinds, ["session_created", "run_started", "active_started"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_run_that_is_not_queued_for_the_unit_is_not_started() -> R {
+        let mut executor = Admitting {
+            answer: Ok(Some("S-9".into())),
+            launched: 0,
+        };
+        let (_dir, mut core, _result, _kinds) = run("unqueued", &mut executor)?;
+        let needs = Requirements::default();
+        // Run 1 is started; 2 is another unit's, 3 another project's, 4 finished, 5 cancelled, 6 unknown.
+        for (project, id, unit) in [("p", 2, "U-2"), ("q", 3, "U-1"), ("p", 4, "U-1"), ("p", 5, "U-1")] {
+            record_run_queued_with(&mut core, project, RunId(id), unit, RunKind::Short, &needs)?;
+        }
+        record_run_finished(&mut core, "p", RunId(4), "U-1", None, RunOutcome::NoResult)?;
+        let cancelled = json!({"run": 5});
+        core.record(draft_in("p", "run_cancelled", Role::Program, Some("U-1"), cancelled))?;
+        let before = core.events_after(0).len();
+        for id in 1..=6 {
+            let refused = start_waiting(&mut core, "p", &mut executor, "U-1", RunId(id));
+            assert_eq!(refused.map_err(|e| format!("{e:?}"))?, LineStart::Waiting(RunId(id)));
+        }
+        assert_eq!((executor.launched, core.events_after(0).len()), (1, before));
+        Ok(())
+    }
+
+    /// Its runs can only go to `dev-a`.
+    struct Sole;
+
+    impl Executor for Sole {
+        fn sole_device(&self) -> Option<String> {
+            Some("dev-a".into())
+        }
+
+        fn start(&mut self, _unit: &str) -> Result<ExecutorStart, String> {
+            Ok(started(Some("S-1")))
+        }
+    }
+
+    #[test]
+    fn a_unit_returned_from_the_sole_device_waits_until_the_device_is_confirmed() -> R {
+        let (_dir, mut core, _result, _kinds) = run("returned", &mut Sole)?;
+        let device = DeviceId::new("dev-a").map_err(|e| format!("{e:?}"))?;
+        let lost = json!({"run": 1, "cause": DEVICE_LOST});
+        core.record(device_event(kind::RUN_RETURNED, &device, lost))?;
+        let before = core.events_after(0).len();
+        let queued = start_line(&mut core, "p", &mut Sole, "U-1").map_err(|e| format!("{e:?}"))?;
+        assert_eq!(queued, LineStart::Waiting(RunId(2)));
+        let still = start_waiting(&mut core, "p", &mut Sole, "U-1", RunId(2)).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(still, LineStart::Waiting(RunId(2)));
+        let recorded = core.events_after(0).iter().skip(before);
+        let kinds: Vec<_> = recorded.map(|r| r.event().kind.as_str()).collect();
+        assert_eq!(kinds, ["run_queued"]);
+        core.record(device_event("device_confirmed", &device, json!({})))?;
+        let later = start_waiting(&mut core, "p", &mut Sole, "U-1", RunId(2)).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(later, LineStart::Started(RunId(2)));
+        Ok(())
+    }
+
+    #[test]
+    fn the_next_run_waits_while_the_one_place_of_the_sole_device_is_taken() -> R {
+        let (_dir, mut core, _result, _kinds) = run("places", &mut Sole)?;
+        let device = DeviceId::new("dev-a").map_err(|e| format!("{e:?}"))?;
+        core.record(device_event("device_added", &device, json!({"cores": 1})))?;
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for to in [UnitStatus::InList, UnitStatus::Running] {
+            record_move_in(&mut core, "p", "U-2", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        let next = start_line(&mut core, "p", &mut Sole, "U-2").map_err(|e| format!("{e:?}"))?;
+        assert_eq!(next, LineStart::Waiting(RunId(2)));
+        record_run_finished(&mut core, "p", RunId(1), "U-1", Some("dev-a"), RunOutcome::Green)?;
+        let later = start_waiting(&mut core, "p", &mut Sole, "U-2", RunId(2)).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(later, LineStart::Started(RunId(2)));
         Ok(())
     }
 

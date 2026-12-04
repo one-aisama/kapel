@@ -13,17 +13,20 @@ use kapel_metrics::Settings;
 use kapel_model::Role;
 use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
+use kapel_project::projectsystem::current_system;
 use kapel_reqs::doc::Heading;
 use kapel_sessions::hardguard::{Launch, ReadGuard};
+use kapel_sessions::rolemodel::ModelRole;
 use kapel_sessions::start::Started;
 use kapel_sessions::workerinput::WorkerInput;
 use kapel_sessions::{CodeTools, NewSession, Notes, Permissions, SessionRecord, StartItem, SystemRef, WorkerRequest};
-use kapel_sessions::{PlanTools, SessionBrief, SessionExtras, brief_of, gift_args};
+use kapel_sessions::{PermRule, PlanTools, SessionBrief, SessionExtras, brief_of, gift_args};
 use kapel_sessions::{center_rules, guard_main, start_center};
 use kapel_wire::centercase::{Case, CaseKind};
 use kapel_wire::centerfacts::case_prompt;
 use kapel_wire::centerplan::with_cuts;
-use kapel_wire::systemgift::system_gift;
+use kapel_wire::rolemodel::system_role_models;
+use kapel_wire::systemgift::{started_version, system_gift};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -74,29 +77,46 @@ pub(crate) fn launch_prompted(
     connection: Option<String>,
     prompt: impl FnOnce(&str) -> String,
 ) -> Result<SessionRecord, String> {
+    let number = next_name(&format!("center-{seq}"), events);
+    let own = own_folder || !parts.units.join(unit).is_dir();
+    let name = if own { number.clone() } else { unit.to_string() };
+    let shown = parts.units.join(&name).to_string_lossy().into_owned();
+    let prompt = prompt(&shown);
+    launch_session(parts, events, number, &name, unit, prompt, connection)
+}
+
+/// Starts a fresh center session `number` about `unit` with `prompt` on `connection`, in the folder `name`
+/// of the units, which is made if absent.
+pub(crate) fn launch_session(
+    parts: &CenterParts,
+    events: &[Recorded],
+    number: String,
+    name: &str,
+    unit: &str,
+    prompt: String,
+    connection: Option<String>,
+) -> Result<SessionRecord, String> {
     let project = &parts.project;
     let setting = project.roles.center.as_ref().unwrap_or(&project.roles.executor);
-    let number = next_name(&format!("center-{seq}"), events);
-    let mut folder = parts.units.join(unit);
-    if own_folder || !folder.is_dir() {
-        folder = parts.units.join(&number);
-        std::fs::create_dir_all(&folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
-    }
-    let shown = folder.to_string_lossy().into_owned();
-    let prompt = prompt(&shown);
+    let folder = parts.units.join(name);
+    std::fs::create_dir_all(&folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
+    let system = current_system(&project.name, events).unwrap_or_else(|| project.name.clone());
+    let models = system_role_models(events, &system);
+    let version = started_version(events, &system)?.unwrap_or_else(|| project.env_version.clone());
+    let model = models.get(ModelRole::Center).unwrap_or(&setting.model).to_string();
     let request = WorkerRequest {
         session: NewSession {
             device: "local".into(),
-            folder: shown,
+            folder: folder.to_string_lossy().into_owned(),
             role: Role::Center,
-            model: setting.model.clone(),
+            model,
             effort: setting.effort,
             permissions: Permissions::Default,
             started_by: None,
         },
         system: SystemRef {
-            name: project.name.clone(),
-            package_version: project.env_version.clone(),
+            name: system,
+            package_version: version,
         },
         number,
         inputs: vec![WorkerInput::Task],
@@ -106,7 +126,7 @@ pub(crate) fn launch_prompted(
         start_center(request, &project.name, unit, prompt).map_err(|refused| refused.error.to_string())?;
     started.record.connection = connection;
     let plan = brief_of(&parts.plan, None);
-    let (launch, notes) = gifted_launch(&started, events, local_os(), plan, Some(&folder))?;
+    let (launch, notes) = gifted_launch(&started, events, local_os(), center_rules(), plan, Some(&folder))?;
     let record = started.record;
     parts.host.launch(Launching {
         tag: Tag {
@@ -124,12 +144,13 @@ pub(crate) fn launch_prompted(
     Ok(record)
 }
 
-/// The launch of a center or creation session on a device of `os`: it gets the gift of its system and the
+/// The launch of a center or creation session on a device of `os` under `rules`: it gets the gift of its system and the
 /// plan tool over `plan`, and with a `folder` of this device the code tools and the read guard (R-005, R-093).
 pub(crate) fn gifted_launch(
     started: &Started,
     events: &[Recorded],
     os: Os,
+    rules: Vec<PermRule>,
     plan: String,
     folder: Option<&Path>,
 ) -> Result<(Launch, Notes), String> {
@@ -154,7 +175,7 @@ pub(crate) fn gifted_launch(
             folder: folder.to_path_buf(),
         });
     }
-    let launch = started.launch_with(os, center_rules(), extras);
+    let launch = started.launch_with(os, rules, extras);
     let mut launch = launch.map_err(|e| e.to_string())?;
     launch.args = gift_args(&gift, &plan, launch.args).map_err(|e| e.to_string())?;
     Ok((launch, notes))
@@ -178,6 +199,10 @@ fn item_parents(parts: &CenterParts, events: &[Recorded], item: &str) -> Vec<Par
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use kapel_env::package::{Package, Version};
+    use kapel_project::card::{ProjectCard, ProjectKind, Registration};
+    use kapel_project::projectsystem::SWITCHED;
+    use kapel_project::registry::registration_event;
     use kapel_system::record::Author;
     use kapel_system::store::SystemStore;
     use std::time::{Duration, Instant};
@@ -193,6 +218,19 @@ env_version = "3"
 roles.executor = { model = "model-a", effort = "medium" }
 roles.reviewer = { model = "model-b", effort = "high" }
 "#;
+
+    /// The upper limit of a wait for a stand-in; generous for a loaded machine.
+    const LIMIT: Duration = Duration::from_secs(120);
+
+    /// Writes `script` as the executable stand-in claude at `claude`.
+    fn stand_in(claude: &Path, script: &str) -> std::io::Result<()> {
+        // A child writes the script: no handle of this process can keep it busy when it is run.
+        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
+        let mut sh = std::process::Command::new("sh");
+        sh.args(["-c", write, "sh", script]).arg(claude);
+        assert!(sh.status()?.success());
+        Ok(())
+    }
 
     /// A temp folder that is removed when dropped, also when an assert fails.
     struct Dir(PathBuf);
@@ -213,11 +251,7 @@ roles.reviewer = { model = "model-b", effort = "high" }
 { pwd; printf '%s\n' "$@"; } > "$0.part" && mv "$0.part" "$0.seen"
 cat > /dev/null
 "#;
-        // A child writes the script: no handle of this process can keep it busy when it is run.
-        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
-        let mut sh = std::process::Command::new("sh");
-        sh.args(["-c", write, "sh", script]).arg(&claude);
-        assert!(sh.status()?.success());
+        stand_in(&claude, script)?;
         let mut parts = CenterParts {
             repo: dir.0.join("repo"),
             units: dir.0.join("units"),
@@ -236,7 +270,7 @@ cat > /dev/null
         let record = launch_center(&parts, &[], &case, None, None)?;
         assert_eq!((record.model.as_str(), record.role), ("model-a", Role::Center));
         let seen_file = dir.0.join("claude.seen");
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + LIMIT;
         while !seen_file.exists() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -259,7 +293,7 @@ cat > /dev/null
         let record = launch_center(&parts, core.events_after(0), &case, None, None)?;
         assert!(record.number.starts_with("center-4"), "{}", record.number);
         assert_eq!(record.role, Role::Center);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + LIMIT;
         while !seen_file.exists() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -270,6 +304,87 @@ cat > /dev/null
         let appended = seen.split_once("--append-system-prompt\n").ok_or("no system prompt")?.1;
         let (appended, _) = appended.split_once("\n--mcp-config\n").ok_or("no tool server")?;
         assert!(appended.contains("### english: language\nwrite English"), "{seen}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_center_starts_under_the_switched_system_and_its_center_model() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-centersystem-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let claude = dir.0.join("claude");
+        // After both lines of the start, `initialize` and the first prompt, it asks to write and keeps the answer.
+        let script = r#"#!/bin/sh
+read -r line; read -r line
+printf '{"type":"control_request","request_id":"w","request":{"subtype":"can_use_tool","tool_name":"Write","input":{"file_path":"%s/a.rs"}}}\n' "$PWD"
+read -r line; printf '%s' "$line" > "$0.part" && mv "$0.part" "$0.answer"
+"#;
+        stand_in(&claude, script)?;
+        let parts = CenterParts {
+            repo: dir.0.join("repo"),
+            units: dir.0.join("units"),
+            project: kapel_project::localproject::parse_project(PROJECT)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?,
+            requirements: String::new(),
+            claude: claude.to_string_lossy().into_owned(),
+            host: Arc::new(Host::new()?),
+            pin: None,
+        };
+        let case = Case {
+            unit: "U-1".into(),
+            kind: CaseKind::Stuck,
+            seq: 4,
+        };
+        let record = launch_center(&parts, &[], &case, None, None)?;
+        assert_eq!(
+            (record.system.name.as_str(), record.model.as_str()),
+            ("demo", "model-a")
+        );
+        assert_eq!(record.system.package_version, "3");
+        let answer_file = dir.0.join("claude.answer");
+        let deadline = Instant::now() + LIMIT;
+        while !answer_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let answer = std::fs::read_to_string(&answer_file)?;
+        assert!(answer.contains(r#""behavior":"deny""#), "{answer}");
+        let card = ProjectCard {
+            number: 1,
+            name: "demo".into(),
+            kind: ProjectKind::New,
+            package: Version(1),
+        };
+        let package = Package {
+            version: Version(1),
+            elements: vec![],
+            docs: vec![],
+        };
+        let owner = serde_json::from_value(serde_json::json!({"role": "owner"}))?;
+        let registered = registration_event(&Registration { card, package }, owner)?;
+        let mut core = kapel_core::core::Core::open(&dir.0.join("journal.jsonl"))?;
+        core.record(registered.clone())?;
+        let change = serde_json::json!({"system": "web", "role": "center", "became": "model-w",
+            "who": "owner", "why": "w", "at_ms": 1});
+        for (kind, data) in [
+            (SWITCHED, serde_json::json!({"system": "web"})),
+            ("role_model_changed", change),
+        ] {
+            let mut event = registered.clone();
+            event.kind = kind.into();
+            event.data = Some(data);
+            core.record(event)?;
+        }
+        let system = serde_json::from_value(serde_json::json!({"name": "web", "logic": "", "steps": [],
+            "rules": [], "utilities": [], "hooks": [], "watchers": [], "counters": [],
+            "plan_template": "template", "package": {"version": 7, "elements": [], "docs": []}}))?;
+        let who = serde_json::from_value(serde_json::json!({"role": "center", "session": "s1"}))?;
+        let author = Author::new(who).map_err(|e| format!("{e:?}"))?;
+        let made = SystemStore::default().create(system, &author);
+        let event = made.map_err(|e| format!("{e:?}"))?;
+        let seq = core.next_seq()?;
+        core.append(event.into_event(seq, "kapel"))?;
+        let record = launch_center(&parts, core.events_after(0), &case, None, None)?;
+        assert_eq!((record.system.name.as_str(), record.model.as_str()), ("web", "model-w"));
+        assert_eq!(record.system.package_version, "7");
         Ok(())
     }
 }

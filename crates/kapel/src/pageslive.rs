@@ -1,23 +1,29 @@
 //! The live hook of the pages over the session host: owner answers and closes reach the sessions (R-125, R-139).
+//!
+//! An owner session on an ssh device waits for the device in place, with the core locked:
+//! [`Live`] has no job form for the start of an owner session.
 
 use crate::devload::MeasuredLoads;
 use crate::host::Host;
 use crate::ownersession::{continue_owner, launch_owner};
+use crate::ownersessionssh::{Far, continue_owner_ssh, launch_owner_ssh};
 use crate::ownerstops::OwnerStops;
 use crate::pagescreation::{CreationParts, launch_creation, launch_recorded};
 use crate::pagescreationssh::creation_launching_ssh;
 use crate::pagesdevices;
+use crate::pagesdocs;
 use crate::pagesfolders;
 use crate::pagesoutside::OutsideListing;
 use crate::pagessshfolders;
 use crate::projectfiles::load_project;
+use crate::systemsession::launch_system_session;
 use crate::wire_rules::load_rules;
 use crate::wire_versions::answer_version;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_device::{DeviceCard, Os, SshDevice};
 use kapel_journal::Recorded;
-use kapel_link::{Ask, Folders, Machine, NewProject};
+use kapel_link::{Ask, Conversation, Document, Folders, Machine, NewProject, SessionDefaults};
 use kapel_pages::live::{CreationEnd, Job, Live};
 use kapel_pages::sessionactions::Parameters;
 use kapel_plan::PlanFile;
@@ -36,11 +42,20 @@ fn this_device(device: &str) -> Result<(), Refusal> {
     }
 }
 
-/// The live facts the session host holds; all else keeps the defaults of [`Live`].
+/// What the pages need of the driver of a further project.
+struct Further {
+    host: Arc<Host>,
+    served: Option<(String, PathBuf)>,
+    creation: Option<Arc<CreationParts>>,
+}
+
+/// The live facts the session hosts hold; all else keeps the defaults of [`Live`].
 pub struct HostLive {
     host: Arc<Host>,
     /// The name and the folder of the served project.
     served: Option<(String, PathBuf)>,
+    /// The further served projects, each with its own host (R-060).
+    further: Vec<Further>,
     /// The ssh devices of the local config.
     ssh_devices: Vec<SshDevice>,
     /// Where the feed of the run reads what to stop; without it the processes are closed at once.
@@ -58,6 +73,7 @@ impl HostLive {
         HostLive {
             host,
             served: None,
+            further: Vec::new(),
             ssh_devices: Vec::new(),
             stops: None,
             creation: None,
@@ -98,6 +114,15 @@ impl HostLive {
 
     fn ssh_device(&self, id: &str) -> Option<&SshDevice> {
         self.ssh_devices.iter().find(|device| device.id.as_str() == id)
+    }
+
+    /// The ssh device `id` of the local config, with the system its card names.
+    fn far(&self, events: &[Recorded], id: &str) -> Option<Far> {
+        let device = self.ssh_device(id)?.clone();
+        let cards = pagesdevices::cards(events, self.served_name());
+        let card = cards.iter().find(|card| card.id == device.id);
+        let os = card.map_or(Os::Linux, |card| card.os);
+        Some(Far { device, os })
     }
 
     /// The listing of the folders of `path` on `device`, owning all it needs.
@@ -148,14 +173,51 @@ impl HostLive {
         self
     }
 
+    /// Adds the host of a further driver, with its project, folder and creation parts (R-060).
+    pub fn with_further(
+        mut self,
+        host: Arc<Host>,
+        served: Option<(String, PathBuf)>,
+        creation: Option<Arc<CreationParts>>,
+    ) -> HostLive {
+        self.further.push(Further { host, served, creation });
+        self
+    }
+
+    fn hosts(&self) -> impl Iterator<Item = &Arc<Host>> {
+        std::iter::once(&self.host).chain(self.further.iter().map(|further| &further.host))
+    }
+
+    /// Gives `order` to the hosts in turn while they answer `unknown`: the first other answer is the holder's.
+    fn at_holder(&self, unknown: &str, order: impl Fn(&Host) -> Result<(), String>) -> Result<(), String> {
+        let mut outcome = order(&self.host);
+        for further in &self.further {
+            if outcome.as_ref().is_err_and(|why| why == unknown) {
+                outcome = order(&further.host);
+            }
+        }
+        outcome
+    }
+
+    /// What a session of `project` starts with: the parts of its own driver, else of the first.
+    fn creation_of(&self, project: &str) -> Option<&Arc<CreationParts>> {
+        let own = self.further.iter().find(|further| {
+            let served = further.served.as_ref();
+            served.is_some_and(|(name, _)| name == project)
+        });
+        own.map_or(self.creation.as_ref(), |further| further.creation.as_ref())
+    }
+
     fn served_name(&self) -> Option<&str> {
         self.served.as_ref().map(|(name, _)| name.as_str())
     }
 
-    /// The folder of `project`, if it is the served one.
+    /// The folder of `project`, if it is a served one.
     fn folder(&self, project: &str) -> Option<&Path> {
-        let (name, folder) = self.served.as_ref()?;
-        (name == project).then_some(folder.as_path())
+        let further = self.further.iter().filter_map(|further| further.served.as_ref());
+        let mut served = self.served.iter().chain(further);
+        let (_, folder) = served.find(|(name, _)| name == project)?;
+        Some(folder.as_path())
     }
 
     /// Has `launching` start an owner session of the served `project`; answers the seq of its `session_created` record.
@@ -163,15 +225,15 @@ impl HostLive {
         &self,
         core: &mut Core,
         project: &str,
-        launching: impl FnOnce(&CreationParts, &mut Core) -> Result<SessionRecord, String>,
+        launching: impl FnOnce(&CreationParts, &mut Core) -> Result<SessionRecord, Refusal>,
     ) -> Result<u64, Refusal> {
-        let Some(parts) = &self.creation else {
+        let Some(parts) = self.creation_of(project) else {
             return Err(Refusal::Unavailable("no live session host".to_string()));
         };
         if self.folder(project).is_none() {
             return Err(Refusal::Unavailable("this core does not serve the project".to_string()));
         }
-        let record = launching(parts, core).map_err(Refusal::Refused)?;
+        let record = launching(parts, core)?;
         let mut newest = core.events_after(0).iter().rev().map(|r| r.event());
         let created =
             newest.find(|e| e.kind == "session_created" && e.who.session.as_deref() == Some(record.number.as_str()));
@@ -194,6 +256,24 @@ impl Live for HostLive {
         Some(self.list_outside(events, project))
     }
 
+    /// The model and effort are the center settings of the served project (R-004, R-013).
+    fn session_defaults(&mut self, project: &str, mut found: SessionDefaults) -> SessionDefaults {
+        if let Some(parts) = &self.creation
+            && self.served_name() == Some(project)
+        {
+            found.model.clone_from(&parts.model);
+            if let Ok(serde_json::Value::String(effort)) = serde_json::to_value(parts.effort) {
+                found.effort = effort;
+            }
+        }
+        if let Some(folder) = self.folder(project)
+            && found.folder.is_empty()
+        {
+            found.folder = folder.display().to_string();
+        }
+        found
+    }
+
     fn rules(&mut self, project: &str) -> Vec<String> {
         let ids = || {
             let files = load_project(self.folder(project)?).ok()?;
@@ -203,8 +283,27 @@ impl Live for HostLive {
         ids().unwrap_or_default()
     }
 
+    fn documents(&mut self, project: &str) -> Vec<Document> {
+        self.folder(project).map(pagesdocs::documents).unwrap_or_default()
+    }
+
+    fn repository(&mut self, project: &str) -> Option<String> {
+        self.folder(project).and_then(pagesdocs::repository)
+    }
+
     fn asks(&mut self, session: &str) -> Vec<Ask> {
-        self.host.asks(session)
+        let mut asked = self.hosts().map(|host| host.asks(session));
+        asked.find(|asks| !asks.is_empty()).unwrap_or_default()
+    }
+
+    fn conversation(&mut self, session: &str) -> Option<Conversation> {
+        self.hosts().find_map(|host| host.talk(session))
+    }
+
+    fn say(&mut self, session: &str, text: &str) -> Result<(), Refusal> {
+        let unknown = format!("session {session} is finished");
+        let said = self.at_holder(&unknown, |host| host.say(session, text));
+        said.map_err(Refusal::Refused)
     }
 
     fn machines(&mut self, events: &[Recorded]) -> Vec<Machine> {
@@ -251,18 +350,31 @@ impl Live for HostLive {
     /// Only an ssh device has a job: all that waits for the device is done in it, the end only launches and records.
     fn creation_job(&mut self, events: &[Recorded], new: &NewProject) -> Option<Job<CreationEnd>> {
         let parts = self.creation.clone()?;
-        let far = self.ssh_device(&new.device)?.clone();
-        let cards = pagesdevices::cards(events, self.served_name());
-        let card = cards.iter().find(|card| card.id == far.id);
-        let os = card.map_or(Os::Linux, |card| card.os);
+        let Far { device, os } = self.far(events, &new.device)?;
         let (events, new) = (events.to_vec(), new.clone());
         Some(Box::new(move || {
-            let launching = creation_launching_ssh(&parts, &events, &new, &far, os);
+            let launching = creation_launching_ssh(&parts, &events, &new, &device, os);
             Box::new(move |core: &mut Core| {
                 let started = launch_recorded(&parts, core, &new.name, launching?);
                 started.map(drop).map_err(Refusal::Refused)
             })
         }))
+    }
+
+    /// The session works in a folder of its own among the unit folders of the served project (R-011).
+    fn start_system_session(
+        &mut self,
+        core: &mut Core,
+        system: Option<&str>,
+        instruction: &str,
+    ) -> Result<u64, Refusal> {
+        let (Some(parts), Some((_, folder))) = (&self.creation, &self.served) else {
+            return Err(Refusal::Unavailable(
+                "no live session host or served project".to_string(),
+            ));
+        };
+        let files = load_project(folder).map_err(Refusal::Refused)?;
+        launch_system_session(parts, core, &files.units, system, instruction).map_err(Refusal::Refused)
     }
 
     fn start_session(
@@ -281,8 +393,14 @@ impl Live for HostLive {
             permissions: parameters.permissions,
             started_by: None,
         };
-        self.owner_session(core, project, |parts, core| {
-            launch_owner(parts, core, project, new, message)
+        // A session on this device never goes over ssh, even if the local config has an ssh device of that id.
+        let far = (new.device != "local")
+            .then(|| self.far(core.events_after(0), &new.device))
+            .flatten();
+        // Without an ssh device of that name the local launch refuses every device but this one.
+        self.owner_session(core, project, |parts, core| match far {
+            Some(far) => launch_owner_ssh(parts, core, project, new, message, &far),
+            None => launch_owner(parts, core, project, new, message).map_err(Refusal::Refused),
         })
     }
 
@@ -293,8 +411,12 @@ impl Live for HostLive {
         closed: SessionRecord,
         message: &str,
     ) -> Result<u64, Refusal> {
-        self.owner_session(core, project, |parts, core| {
-            continue_owner(parts, core, project, closed, message)
+        let far = (closed.device != "local")
+            .then(|| self.far(core.events_after(0), &closed.device))
+            .flatten();
+        self.owner_session(core, project, |parts, core| match far {
+            Some(far) => continue_owner_ssh(parts, core, project, closed, message, &far),
+            None => continue_owner(parts, core, project, closed, message).map_err(Refusal::Refused),
         })
     }
 
@@ -308,9 +430,11 @@ impl Live for HostLive {
     }
 
     fn answer(&mut self, session: &str, reply: &OwnerReply) -> Result<(), Refusal> {
-        self.host.answer(session, reply.clone()).map_err(|why| {
-            // The host tells a missing session apart only by this text.
-            if why == format!("there is no live session {session}") {
+        // The host tells a missing session apart only by this text.
+        let unknown = format!("there is no live session {session}");
+        let answered = self.at_holder(&unknown, |host| host.answer(session, reply.clone()));
+        answered.map_err(|why| {
+            if why == unknown {
                 Refusal::Unavailable(why)
             } else {
                 Refusal::Refused(why)
@@ -324,8 +448,9 @@ impl Live for HostLive {
             stops.close_sessions(numbers);
             return;
         }
-        for number in numbers {
-            self.host.close(number);
+        // A host passes over a number it does not hold.
+        for host in self.hosts() {
+            numbers.iter().for_each(|number| host.close(number));
         }
     }
 
@@ -340,6 +465,7 @@ impl Live for HostLive {
 mod tests {
     use super::*;
     use crate::host::Seen;
+    use crate::remoteclone::tests::{Fixture, LOCAL_SH};
     use crate::serve::tests::sample;
     use crate::sessiontask::tests::launching;
     use crate::wire_register::register_event;
@@ -357,7 +483,7 @@ mod tests {
 
     /// Polls the host until it has shown `count` events.
     fn polled(host: &Host, count: usize) -> Vec<Seen> {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(120);
         let mut seen = Vec::new();
         while seen.len() < count && Instant::now() < deadline {
             seen.extend(host.drain().into_iter().map(|event| event.seen));
@@ -398,6 +524,31 @@ mod tests {
     }
 
     #[test]
+    fn an_ask_of_a_session_of_the_second_project_is_listed_and_answered() -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, repo) = sample("pagessecond")?;
+        let second = Arc::new(Host::new()?);
+        let mut l = launching("sh")?;
+        l.args = vec!["-c".into(), ASKING.into()];
+        second.launch(l)?;
+        assert_eq!(polled(&second, 1).len(), 1);
+        let served = Some(("other".to_string(), repo));
+        let mut live = HostLive::new(Arc::new(Host::new()?)).with_further(second.clone(), served, None);
+        let units = live.plan("other").map(|plan| plan.units.len());
+        assert_eq!(units, Some(1));
+        let asked: Vec<_> = live.asks("7").into_iter().map(|ask| ask.question).collect();
+        assert_eq!(asked, ["a?"]);
+        assert!(live.conversation("7").is_some());
+        assert_eq!(live.answer("7", &OwnerReply::Text("Blue".into())), Ok(()));
+        assert_eq!(live.asks("7"), []);
+        assert_eq!(polled(&second, 2).len(), 2);
+        let unknown = live.answer("8", &OwnerReply::Allow);
+        assert_eq!(unknown, Err(Refusal::Unavailable("there is no live session 8".into())));
+        live.close_sessions(&["7".into()]);
+        assert!(matches!(polled(&second, 1).as_slice(), [Seen::Closed(None)]));
+        Ok(())
+    }
+
+    #[test]
     fn with_stops_an_archive_lands_in_the_stops() -> Result<(), Box<dyn std::error::Error>> {
         let stops = OwnerStops::default();
         let mut live = HostLive::new(Arc::new(Host::new()?)).with_stops(stops.clone());
@@ -428,6 +579,37 @@ mod tests {
     }
 
     #[test]
+    fn only_the_served_project_gets_the_served_model_and_effort() -> Result<(), Box<dyn std::error::Error>> {
+        let host = Arc::new(Host::new()?);
+        let parts = CreationParts {
+            host: host.clone(),
+            claude: "claude".into(),
+            model: "model-c".into(),
+            effort: Effort::Low,
+            pin: None,
+        };
+        let mut live = HostLive::new(host)
+            .with_project("demo".into(), PathBuf::from("served"))
+            .with_creation(Arc::new(parts));
+        let found = SessionDefaults {
+            device: "local".into(),
+            folder: "kept".into(),
+            role: "executor".into(),
+            model: "model-o".into(),
+            effort: "high".into(),
+            permissions: "plan".into(),
+        };
+        assert_eq!(live.session_defaults("other", found.clone()), found);
+        let served = SessionDefaults {
+            model: "model-c".into(),
+            effort: "low".into(),
+            ..found.clone()
+        };
+        assert_eq!(live.session_defaults("demo", found), served);
+        Ok(())
+    }
+
+    #[test]
     fn without_the_parts_a_creation_start_is_unavailable() -> Result<(), Box<dyn std::error::Error>> {
         let (dir, _repo) = sample("pagesnocreation")?;
         let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
@@ -453,9 +635,17 @@ mod tests {
         let registered = register_event(core.events_after(0), "demo", ProjectKind::New, who)?;
         core.record(registered.ok_or("already registered")?.1)?;
         let host = Arc::new(Host::new()?);
+        let claude = dir.0.join("claude");
+        // It ends after both lines of the start are read: `initialize` and the first prompt.
+        let script = "#!/bin/sh\nread -r line; read -r line\n";
+        // A child writes the script: no handle of this process can keep it busy when it is run.
+        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
+        let mut sh = std::process::Command::new("sh");
+        sh.args(["-c", write, "sh", script]).arg(&claude);
+        assert!(sh.status()?.success());
         let parts = CreationParts {
             host: host.clone(),
-            claude: "true".into(),
+            claude: claude.to_string_lossy().into_owned(),
             model: "model-c".into(),
             effort: Effort::Low,
             pin: None,
@@ -478,7 +668,7 @@ mod tests {
         let unserved = live.start_session(&mut core, "other", asked.clone(), "look");
         let why = "this core does not serve the project";
         assert_eq!(unserved, Err(Refusal::Unavailable(why.into())));
-        let started = live.start_session(&mut core, "demo", asked, "look");
+        let started = live.start_session(&mut core, "demo", asked.clone(), "look");
         let created = |core: &Core, seq: u64| -> Option<SessionRecord> {
             let mut events = core.events_after(0).iter().map(|r| r.event());
             let event = events.find(|e| e.seq == seq && e.kind == "session_created")?;
@@ -494,6 +684,49 @@ mod tests {
         let continued = live.continue_session(&mut core, "demo", first.clone(), "go on");
         let next = created(&core, continued.map_err(|e| format!("{e:?}"))?).ok_or("not journaled")?;
         assert_eq!(next, SessionRecord::resume(&first, next.number.clone()));
+
+        // The stand-in ssh runs the folder check and the session's command here.
+        let fixture = Fixture::new("pages-route", LOCAL_SH);
+        let mut live = live.with_ssh_devices(vec![fixture.remote().device]);
+        let far = Parameters {
+            device: "dev-a".into(),
+            ..asked.clone()
+        };
+        let started = live.start_session(&mut core, "demo", far, "look");
+        let first = created(&core, started.map_err(|e| format!("{e:?}"))?).ok_or("not journaled")?;
+        assert_eq!(first.device, "dev-a");
+        let mut init = created_event(&first, "demo");
+        init.kind = "session_init".into();
+        init.data = serde_json::json!({"harness_session": "h-2"});
+        let seq = core.next_seq()?;
+        core.record(init.into_event(seq))?;
+        let continued = live.continue_session(&mut core, "demo", first.clone(), "go on");
+        let next = created(&core, continued.map_err(|e| format!("{e:?}"))?).ok_or("not journaled")?;
+        assert_eq!(next, SessionRecord::resume(&first, next.number.clone()));
+
+        // An ssh device of the id local, whose stand-in ssh only fails: the session starts here.
+        let failing = Fixture::new("pages-here", "exit 255");
+        let mut device = failing.remote().device;
+        device.id = "local".to_string().try_into().map_err(|e| format!("{e:?}"))?;
+        let mut live = live.with_ssh_devices(vec![device, fixture.remote().device]);
+        let started = live.start_session(&mut core, "demo", asked.clone(), "look");
+        let here = created(&core, started.map_err(|e| format!("{e:?}"))?).ok_or("not journaled")?;
+        assert_eq!(here.device, "local");
+
+        let other = Parameters {
+            device: "other".into(),
+            ..asked
+        };
+        let closed = SessionRecord {
+            device: "other".into(),
+            ..first
+        };
+        let before = core.events_after(0).to_vec();
+        let refused = Err(Refusal::Refused("a session starts only on local, not on other".into()));
+        assert_eq!(live.start_session(&mut core, "demo", other, "look"), refused);
+        // It keeps the number of the ssh session, whose harness id is journaled.
+        assert_eq!(live.continue_session(&mut core, "demo", closed, "go on"), refused);
+        assert_eq!(core.events_after(0), before);
         Ok(())
     }
 

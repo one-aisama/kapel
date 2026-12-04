@@ -14,6 +14,9 @@ pub type Job<T> = Box<dyn FnOnce() -> T + Send>;
 /// The end of a deferred creation session start: it is run with the core locked again.
 pub type CreationEnd = Box<dyn FnOnce(&mut Core) -> Result<(), Refusal> + Send>;
 
+/// The end of a deferred owner session start: run with the core locked again, it answers the seq `continue_session` and `start_session` answer.
+pub type SessionEnd = Box<dyn FnOnce(&mut Core) -> Result<u64, Refusal> + Send>;
+
 /// Live facts of the running core; every default answers "nothing known".
 pub trait Live: Send {
     fn plan(&mut self, _project: &str) -> Option<PlanFile> {
@@ -66,6 +69,16 @@ pub trait Live: Send {
     ) -> Result<u64, Refusal> {
         Err(Refusal::Unavailable("no live session host".to_string()))
     }
+    /// The slow form of `continue_session`, asked after the same checks; `None` leaves the start to it.
+    fn continuation_job(
+        &mut self,
+        _events: &[Recorded],
+        _project: &str,
+        _closed: &SessionRecord,
+        _message: &str,
+    ) -> Option<Job<SessionEnd>> {
+        None
+    }
     /// Starts a new session of the project with the checked parameters; answers the seq of its `session_created` record.
     fn start_session(
         &mut self,
@@ -74,6 +87,20 @@ pub trait Live: Send {
         _parameters: Parameters,
         _message: &str,
     ) -> Result<u64, Refusal> {
+        Err(Refusal::Unavailable("no live session host".to_string()))
+    }
+    /// The slow form of `start_session`, asked after the same checks; `None` leaves the start to it.
+    fn session_job(
+        &mut self,
+        _events: &[Recorded],
+        _project: &str,
+        _parameters: &Parameters,
+        _message: &str,
+    ) -> Option<Job<SessionEnd>> {
+        None
+    }
+    /// Hands the owner's message to the running session (R-125).
+    fn say(&mut self, _session: &str, _text: &str) -> Result<(), Refusal> {
         Err(Refusal::Unavailable("no live session host".to_string()))
     }
     fn device_cards(&mut self, _events: &[Recorded]) -> Vec<kapel_device::DeviceCard> {
@@ -87,6 +114,10 @@ pub trait Live: Send {
     fn outside_job(&mut self, _events: &[Recorded], _project: &str) -> Option<Job<Vec<String>>> {
         None
     }
+    /// The defaults of a new session of the project; `found` is what the journal gives (R-004).
+    fn session_defaults(&mut self, _project: &str, found: kapel_link::SessionDefaults) -> kapel_link::SessionDefaults {
+        found
+    }
     /// The ids of the code rules of the project.
     fn rules(&mut self, _project: &str) -> Vec<String> {
         Vec::new()
@@ -94,6 +125,10 @@ pub trait Live: Send {
     /// The documents connected to the project.
     fn documents(&mut self, _project: &str) -> Vec<Document> {
         Vec::new()
+    }
+    /// All kept entries of the conversation of a session, with its present state (R-125).
+    fn conversation(&mut self, _session: &str) -> Option<kapel_link::Conversation> {
+        None
     }
     /// The repository of the project.
     fn repository(&mut self, _project: &str) -> Option<String> {

@@ -255,8 +255,8 @@ mod tests {
         }
         assert!(merged(&core));
         let after = stable(&core)?;
-        assert_eq!(after[..2], before[..]);
-        assert!(after.len() == 3 && after[2] > before[1]);
+        assert_eq!(after[..1], before[..1]);
+        assert!(after.len() == 2 && after[1] > before[1]);
         assert!(git(&repo, &["cat-file", "-e", "main:x.txt"])?.status.success());
         assert!(!git(&repo, &["cat-file", "-e", "main:y.txt"])?.status.success());
         drop(std::fs::remove_dir_all(&dir));

@@ -1,17 +1,32 @@
 //! The live devices and Processes page: the devices and machines of the link, its jobs and their journal (R-120).
 
+mod attempt;
+mod run;
+
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kapel_link::{Action, DeviceRow, FinishedJob, JobKind, JobOutcome, Page, Query};
 
 use super::Live;
 use crate::data::Refusal;
-use crate::data::devices::{DeviceInfo, DeviceSource};
+use crate::data::devices::{DeviceInfo, DeviceSource, Presence};
+use crate::data::processes::attempt::AttemptDetails;
+use crate::data::processes::run::RunDetails;
 use crate::data::processes::{Job, JobState, Machine, ProcessSource};
 use crate::text::fill;
 
 /// The state of the link under which a device is withdrawn.
 const WITHDRAWN: &str = "retired";
+
+/// Where the state of the link puts a device that is not withdrawn.
+fn presence(state: &str) -> Presence {
+    match state {
+        "in_pool" => Presence::Online,
+        "checking" => Presence::Checking,
+        "vanished" => Presence::Vanished,
+        _ => Presence::Unknown,
+    }
+}
 
 /// A machine of the link; a figure it does not carry stays absent.
 fn machine(row: kapel_link::Machine) -> Machine {
@@ -33,6 +48,7 @@ fn machine(row: kapel_link::Machine) -> Machine {
 fn device(row: DeviceRow) -> DeviceInfo {
     DeviceInfo {
         withdrawn: row.state == WITHDRAWN,
+        presence: presence(&row.state),
         name: row.id,
         os: String::new(),
         address: String::new(),
@@ -81,6 +97,7 @@ fn active(row: kapel_link::Job, now_ms: Option<u64>) -> Job {
         // The link does not carry the session of a job.
         session: None,
         merge: row.kind == JobKind::Merge,
+        waits: row.waits,
     }
 }
 
@@ -100,6 +117,7 @@ fn finished(row: FinishedJob) -> Job {
         time: clock(row.at_ms),
         session: None,
         merge: row.kind == JobKind::Merge,
+        waits: None,
     }
 }
 
@@ -120,6 +138,28 @@ impl ProcessSource for Live {
         let running = page.active.into_iter().map(|row| active(row, now_ms));
         running.chain(page.journal.into_iter().map(finished)).collect()
     }
+
+    fn run_details(&self, project: &str, run: &str) -> Option<RunDetails> {
+        let query = Query::ProjectRun {
+            project: project.to_owned(),
+            run: run.to_owned(),
+        };
+        match self.page(&query) {
+            Some(Page::ProjectRun(page)) => Some(run::details(page)),
+            _ => None,
+        }
+    }
+
+    fn attempt(&self, project: &str, unit: &str) -> Option<AttemptDetails> {
+        let query = Query::ProjectAttempt {
+            project: project.to_owned(),
+            unit: unit.to_owned(),
+        };
+        match self.page(&query) {
+            Some(Page::ProjectAttempt(page)) => Some(attempt::details(page)),
+            _ => None,
+        }
+    }
 }
 
 impl DeviceSource for Live {
@@ -134,6 +174,11 @@ impl DeviceSource for Live {
         let device = name.to_owned();
         // The link does not carry the number of jobs moved off the device.
         self.act(&Action::WithdrawDevice { device }).map(|()| None)
+    }
+
+    fn reconnect_device(&mut self, name: &str) -> Result<(), Refusal> {
+        let device = name.to_owned();
+        self.act(&Action::ReconnectDevice { device })
     }
 }
 
@@ -154,6 +199,7 @@ mod tests {
             state: kapel_link::JobState::Running,
             device: Some("d".to_owned()),
             since_ms: 0,
+            waits: None,
         };
         let waiting = kapel_link::Job {
             id: "2".to_owned(),
@@ -162,6 +208,7 @@ mod tests {
             state: kapel_link::JobState::Waiting,
             device: None,
             since_ms: u64::MAX,
+            waits: Some("busy".to_owned()),
             ..running.clone()
         };
         let entry = |id: &str, outcome| FinishedJob {
@@ -191,6 +238,7 @@ mod tests {
         ];
         assert_eq!(shown, expected);
         assert!(jobs.iter().all(|j| j.project == "p" && j.session.is_none()));
+        assert_eq!(jobs[1].waits.as_deref(), Some("busy"));
         // A start ahead of the clock gives no time.
         assert!(!jobs[0].time.is_empty() && jobs[1].time.is_empty());
         assert_eq!((jobs[2].time.as_str(), jobs[3].time.as_str()), ("12:05", "12:05"));
@@ -253,6 +301,42 @@ mod tests {
         assert_eq!(source.withdraw_device("a"), Ok(None));
         let device = "a".to_owned();
         assert_eq!(*sent.borrow(), [Action::WithdrawDevice { device }]);
+    }
+
+    #[test]
+    fn only_a_device_in_the_pool_is_online() {
+        let states = ["in_pool", "checking", "vanished", "new_state"];
+        let rows = states.map(|state| DeviceRow {
+            id: state.to_owned(),
+            state: state.to_owned(),
+        });
+        let page = Page::Devices(rows.to_vec());
+        let devices = live(Ok(page), Ok(Done { seq: None })).0.devices();
+        let shown: Vec<_> = devices.iter().map(|d| d.presence).collect();
+        let expected = [
+            Presence::Online,
+            Presence::Checking,
+            Presence::Vanished,
+            Presence::Unknown,
+        ];
+        assert_eq!(shown, expected);
+        assert!(devices.iter().all(|d| !d.withdrawn));
+    }
+
+    #[test]
+    fn a_reconnection_is_sent() {
+        let (mut source, sent) = live(Ok(Page::Devices(Vec::new())), Ok(Done { seq: None }));
+        assert_eq!(source.reconnect_device("a"), Ok(()));
+        let device = "a".to_owned();
+        assert_eq!(*sent.borrow(), [Action::ReconnectDevice { device }]);
+    }
+
+    #[test]
+    fn a_refused_reconnection_gives_a_refusal() {
+        let reason = "no".to_owned();
+        let refused = Err(LinkError::Refused { reason });
+        let (mut source, _) = live(Ok(Page::Devices(Vec::new())), refused);
+        assert_eq!(source.reconnect_device("a"), Err(Refusal::Invalid));
     }
 
     #[test]

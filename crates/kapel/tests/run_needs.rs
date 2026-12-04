@@ -39,16 +39,18 @@ unit = [
 ]
 "#;
 
-/// A stand-in ssh answering like a Windows device: it runs git here, writes and removes files, takes the
-/// upload of a launcher and keeps the launched session open.
+/// A stand-in ssh answering like a Windows device: it answers the sign of life, runs git here, writes and removes
+/// files, takes the upload of a launcher and keeps the launched session open. Without the sign of life a device
+/// whose start takes longer than `device_silent_secs` is lost before the unit gets to it.
 const SSH: &str = r#"#!/bin/sh
 for last; do :; done
 case "$last" in
+'echo kapel-alive') echo kapel-alive;;
 powershell*OSVersion*) echo os=windows; echo os_version=10.0;;
 powershell*FreePhysicalMemory*) echo total_mib=8192; echo free_mib=8000; echo cpu_percent=1;;
 powershell*TotalPhysicalMemory*) echo memory_mib=8192;;
 powershell*NumberOfLogicalProcessors*) echo cores=4; echo cpu_model=cpu-y;;
-powershell*claude_version=*) echo claude_version=2.1.0;;
+powershell*claude_version=*) echo 'claude_version=2.1.0 (Claude Code)';;
 powershell*program:*) name=${last#*program:}; name=${name%%=*}; echo "program:$name=$name 1.0";;
 powershell*WriteAllText*) exec cat >/dev/null;;
 powershell*'::Create('*) file=${last#*"Create('"}; cat > "${file%%\'*}";;
@@ -91,9 +93,10 @@ fn started_on<'a>(core: &'a Core, unit: &str) -> Vec<&'a str> {
     own.filter_map(|e| e.device.as_deref()).collect()
 }
 
-/// Turns the driver until the unit has a started run and then a few turns more, at most for a minute.
+/// Turns the driver until the unit has a started run and then a few turns more, at most for three minutes: the
+/// package of an ssh device is checked by several commands off the turn, slow ones on a loaded machine.
 fn turn_until_started(core: &mut Core, driver: &mut Driver, unit: &str) {
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(180);
     let mut more = 5;
     while more > 0 && Instant::now() < deadline {
         driver.turn(core);

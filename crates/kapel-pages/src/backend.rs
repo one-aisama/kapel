@@ -2,20 +2,21 @@
 
 use crate::live::{Job, Live};
 use crate::{
-    answer, card, connect, connectionactions, create, deviceactions, envpage, jobs, journalpage, lifecycle, limits,
-    mergepage, metrics, notices, ownerword, projects, sessionactions, stepword, structure, systemactions, systempage,
-    tree, tuisettings, usageaction, versions, withdrawunit,
+    answer, attemptpage, card, connect, connectionactions, conversationpage, create, deviceactions, envpage, jobs,
+    journalpage, lifecycle, limits, mergepage, metrics, newdefaults, notices, ownerword, projects, remarkaction,
+    runpage, sessionactions, stepword, structure, systemactions, systempage, tree, tuisettings, usageaction, versions,
+    viewaction, withdrawunit,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{ActLater, Later, Pages, Refusal};
 use kapel_device::DeviceId;
 use kapel_journal::Recorded;
 use kapel_link::{
-    Action, DeviceRow, Done, Health, Machine, NewProject, NotificationKind, Page, Processes, ProjectInfo,
-    ProjectSessions, ProjectSettings, Query,
+    Action, ConnectionRow, DeviceRow, Done, Health, Machine, NewProject, NotificationKind, Page, Processes,
+    ProjectInfo, ProjectSessions, ProjectSettings, Query,
 };
 use kapel_plan::PlanFile;
-use kapel_project::{archive, projectsystem, registry::registry};
+use kapel_project::{archive, connections::project_connections, projectsystem, registry::registry};
 use kapel_runs::list::RunList;
 use kapel_system::connection::Connection;
 use kapel_wire::centerplan::with_cuts;
@@ -43,6 +44,25 @@ fn machine(row: DeviceRow, events: &[Recorded]) -> Machine {
         memory_total_mb: None,
         cpu_percent: None,
     }
+}
+
+/// The connections the project lists, the primary first; every environment while it has no listing (R-140).
+fn settings_connections(events: &[Recorded], project: &str) -> Vec<ConnectionRow> {
+    let Some(listing) = project_connections(project, events) else {
+        return connect::connections(events);
+    };
+    let usable = create::choices(events).connections;
+    let row = |name: &str| {
+        let found = usable.iter().find(|row| row.name == name).cloned();
+        // The choices leave out a connection only while its harness is not connected.
+        found.unwrap_or_else(|| ConnectionRow {
+            name: name.to_string(),
+            connected: false,
+            projects: vec![project.to_string()],
+            open_sessions: 0,
+        })
+    };
+    listing.order().into_iter().map(row).collect()
 }
 
 /// The plan as the journal changes it (R-031). The pages have no requirements document: a parent the plan
@@ -138,7 +158,10 @@ impl<L: Live> Backend<L> {
             | Query::ProjectLimits { project }
             | Query::ProjectMerge { project }
             | Query::ProjectEnvironment { project }
-            | Query::ProjectVersions { project } => Some(project.as_str()),
+            | Query::ProjectVersions { project }
+            | Query::ProjectAttempt { project, .. }
+            | Query::ProjectRun { project, .. }
+            | Query::NewSessionDefaults { project } => Some(project.as_str()),
             Query::Journal { project, .. } => project.as_deref(),
             _ => None,
         };
@@ -170,7 +193,7 @@ impl<L: Live> Backend<L> {
                     archived: archive::archived(p, events),
                     system: projectsystem::current_system(p, events),
                     systems: systems.into_iter().filter(|s| !s.archived).map(|s| s.name).collect(),
-                    connections: connect::connections(events),
+                    connections: settings_connections(events, p),
                 })
             }
             (Query::ProjectMetrics { .. }, Some(p)) => {
@@ -183,6 +206,12 @@ impl<L: Live> Backend<L> {
             }
             (Query::ProjectLimits { .. }, Some(p)) => Page::ProjectLimits(limits::rows(events, p)?),
             (Query::ProjectMerge { .. }, Some(p)) => Page::ProjectMerge(mergepage::section(core, p)),
+            (Query::ProjectAttempt { unit, .. }, Some(p)) => {
+                Page::ProjectAttempt(attemptpage::page(events, p, unit).map_err(Refusal::Refused)?)
+            }
+            (Query::ProjectRun { run, .. }, Some(p)) => {
+                Page::ProjectRun(runpage::page(events, p, run).map_err(Refusal::Refused)?)
+            }
             (Query::ProjectEnvironment { .. }, Some(p)) => {
                 Page::ProjectEnvironment(envpage::section(events, p, &mut self.live).map_err(Refusal::Refused)?)
             }
@@ -210,6 +239,10 @@ impl<L: Live> Backend<L> {
             (Query::Connections, _) => Page::Connections(connect::connections(events)),
             (Query::Systems, _) => Page::Systems(connect::systems(events).map_err(Refusal::Refused)?),
             (Query::System { name }, _) => Page::System(systempage::page(events, name).map_err(Refusal::Refused)?),
+            (Query::NewSessionDefaults { .. }, Some(p)) => {
+                let found = newdefaults::defaults(events, p, now_ms);
+                Page::NewSessionDefaults(self.live.session_defaults(p, found))
+            }
             (Query::NewProjectChoices, _) => Page::NewProjectChoices(create::choices(events)),
             (Query::Notifications, _) => {
                 let mut items = notices::notifications(events, now_ms);
@@ -220,6 +253,13 @@ impl<L: Live> Backend<L> {
                 }
                 Page::Notifications(items)
             }
+            (Query::Conversation { session, before, limit }, _) => Page::Conversation(conversationpage::page(
+                events,
+                &mut self.live,
+                session,
+                *before,
+                *limit,
+            )?),
             (Query::Settings, _) => Page::Settings(tuisettings::rows(events)),
             (Query::Folders { device, path }, _) => Page::Folders(self.live.folders(device, path)?),
             (Query::Health, _) => Page::Health(Health {
@@ -251,8 +291,35 @@ fn start_system(
     Ok(Done { seq: Some(seq) })
 }
 
+/// The texts of a new session action; `None` for any other action.
+fn session_texts(action: &Action) -> Option<sessionactions::Texts<'_>> {
+    let Action::NewSession {
+        project,
+        device,
+        folder,
+        role,
+        model,
+        effort,
+        permissions,
+        message,
+    } = action
+    else {
+        return None;
+    };
+    Some(sessionactions::Texts {
+        project,
+        device,
+        folder,
+        role,
+        model,
+        effort,
+        permissions,
+        message,
+    })
+}
+
 /// A slow action that is already answered.
-fn ready(answer: Result<Done, Refusal>) -> ActLater {
+pub(crate) fn ready(answer: Result<Done, Refusal>) -> ActLater {
     Box::new(move || Box::new(move |_: &mut Core| answer))
 }
 
@@ -273,6 +340,12 @@ impl<L: Live> Pages for Backend<L> {
     fn act_later(&mut self, core: &mut Core, action: &Action) -> Option<ActLater> {
         if let Action::CreateProject { project } = action {
             return Some(self.create_later(core, project));
+        }
+        if let Some(texts) = session_texts(action) {
+            return Some(sessionactions::start_later(core, &mut self.live, texts));
+        }
+        if let Action::ContinueSession { number, message } = action {
+            return Some(sessionactions::resume_later(core, &mut self.live, number, message));
         }
         let Action::CreateFolder { device, path } = action else {
             return None;
@@ -318,6 +391,11 @@ impl<L: Live> Pages for Backend<L> {
                 };
                 connectionactions::add(core, &connection)
             }
+            Action::SetProjectConnections {
+                project,
+                connections,
+                primary,
+            } => connectionactions::set(core, project, connections, primary),
             Action::ArchiveSystem { name } => systemactions::archive(core, name),
             Action::CopySystem {
                 source,
@@ -346,29 +424,13 @@ impl<L: Live> Pages for Backend<L> {
                 value,
                 why,
             } => limits::change(core, project, name, *value, why, now_ms()),
-            Action::NewSession {
-                project,
-                device,
-                folder,
-                role,
-                model,
-                effort,
-                permissions,
-                message,
-            } => {
-                let texts = sessionactions::Texts {
-                    project,
-                    device,
-                    folder,
-                    role,
-                    model,
-                    effort,
-                    permissions,
-                    message,
-                };
+            Action::NewSession { .. } => {
+                let texts = session_texts(action);
+                let texts = texts.ok_or_else(|| Refusal::Unavailable("not served yet".to_string()))?;
                 sessionactions::start(core, live, texts)
             }
             Action::ContinueSession { number, message } => sessionactions::resume(core, live, number, message),
+            Action::SendMessage { session, text } => sessionactions::say(core, live, session, text),
             Action::GiveWord {
                 project,
                 kind,
@@ -384,6 +446,14 @@ impl<L: Live> Pages for Backend<L> {
                 withdrawunit::close_open_sessions(live, core.events_after(0), project, unit);
                 Ok(done)
             }
+            Action::Remark { project, version, text } => {
+                let plan = live
+                    .plan(project)
+                    .or_else(|| from_journal(core.events_after(0), project));
+                let plan = plan.ok_or_else(|| Refusal::Unavailable("no plan for this project".to_string()))?;
+                remarkaction::remark(core, &plan, project, version.as_deref(), text)
+            }
+            Action::ChangeView { project, text } => viewaction::change(core, project, text),
         }
     }
 }
@@ -393,7 +463,7 @@ mod tests {
     use super::*;
     use crate::live::NoLive;
     use kapel_journal::KAPEL_WIDE;
-    use kapel_link::{Folders, MetricFigure, MetricLine};
+    use kapel_link::{Folders, MetricFigure, MetricLine, StepState};
     use kapel_metrics::MetricId;
     use kapel_model::Role;
     use kapel_plan::ItemOutcome;
@@ -496,6 +566,77 @@ mod tests {
         assert!(matches!(settings, Ok(Page::ProjectSettings(s)) if !s.archived));
         let notes = backend.page_at(&core, &Query::Notifications, 0);
         assert!(matches!(notes, Ok(Page::Notifications(n)) if n.len() == 1));
+        Ok(())
+    }
+
+    #[test]
+    fn the_attempt_page_of_a_unit_shows_its_runs_and_status_and_unknown_names_are_refused() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-attempt-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        for (project, kind, unit, mut event) in [
+            ("p", "run_queued", Some("U-1"), json!({"run": "1"})),
+            ("p", "run_finished", Some("U-1"), json!({"run": "1", "outcome": "red"})),
+            ("p", "run_queued", Some("U-1"), json!({"run": "2"})),
+            ("p", "run_cancelled", None, json!({"run": "2"})),
+            ("p", "run_queued", Some("U-2"), json!({"run": "3"})),
+            ("p", "run_queued", Some("U-1"), json!({"run": "4"})),
+            ("p", "run_started", None, json!({"run": "4"})),
+            (KAPEL_WIDE, "run_returned", None, json!({"data": {"run": 4}})),
+            ("p", "run_queued", None, json!({"run": "5", "data": {"unit": "U-1"}})),
+            ("p", "run_started", None, json!({"run": "5"})),
+            (
+                "p",
+                "status",
+                Some("U-1"),
+                json!({"data": {"status": "in_merge_queue"}}),
+            ),
+        ] {
+            event["seq"] = 0.into();
+            event["kind"] = kind.into();
+            event["project"] = project.into();
+            event["unit"] = unit.into();
+            event["who"] = json!({"role": "program"});
+            core.record(serde_json::from_value(event)?)?;
+        }
+        let mut backend = Backend::new(NoLive);
+        let mut ask = |project: &str, unit: &str| {
+            let (project, unit) = (project.into(), unit.into());
+            backend.page_at(&core, &Query::ProjectAttempt { project, unit }, 0)
+        };
+        let page = ask("p", "U-1");
+        let Ok(Page::ProjectAttempt(attempt)) = page else {
+            return Err(format!("{page:?}").into());
+        };
+        let runs = attempt.runs.iter();
+        let runs: Vec<_> = runs
+            .map(|r| (r.id.as_str(), r.state.as_str(), r.outcome.as_deref()))
+            .collect();
+        let expected = [
+            ("1", "finished", Some("red")),
+            ("2", "cancelled", None),
+            ("4", "queued", None),
+            ("5", "running", None),
+        ];
+        assert_eq!(runs, expected);
+        assert_eq!(attempt.status.as_deref(), Some("in merge queue"));
+        assert_eq!(attempt.steps.last().map(|s| s.state), Some(StepState::Current));
+        for (project, unit) in [("p", "U-9"), ("nope", "U-1")] {
+            let refused = ask(project, unit);
+            assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
+        }
+        let mut run = |run: &str| {
+            let (project, run) = ("p".into(), run.into());
+            backend.page_at(&core, &Query::ProjectRun { project, run }, 0)
+        };
+        let served = run("5");
+        assert!(
+            matches!(&served, Ok(Page::ProjectRun(r)) if r.state == "running"),
+            "{served:?}"
+        );
+        let refused = run("9");
+        assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
         Ok(())
     }
 

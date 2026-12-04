@@ -191,7 +191,7 @@ async fn rule_mismatch(s: &mut Session) -> Result<Incoming, Box<dyn std::error::
     timeout(Duration::from_secs(5), async {
         loop {
             match s.next().await.ok_or("closed")? {
-                Err(SessionError::RuleMismatch(req)) => return Ok(req),
+                Err(SessionError::RuleMismatch(req)) => return Ok(*req),
                 Err(e) => return Err(e.into()),
                 Ok(_) => {}
             }

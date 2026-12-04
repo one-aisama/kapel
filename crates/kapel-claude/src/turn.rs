@@ -11,6 +11,8 @@ pub enum Turn {
         text: Vec<String>,
         /// Tool calls as (name, id).
         tool_uses: Vec<(String, String)>,
+        /// A short line for each item of `tool_uses`, in the same order; empty when the input has none (R-125).
+        tool_lines: Vec<String>,
         parent_tool_use_id: Option<String>,
     },
     CompactBoundary,
@@ -29,6 +31,31 @@ fn st(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
+const LINE_KEYS: [&str; 7] = [
+    "command",
+    "file_path",
+    "path",
+    "pattern",
+    "url",
+    "description",
+    "prompt",
+];
+const LINE_CHARS: usize = 120;
+
+/// First line of the first non-blank string among the known input keys of a tool call, cut to `LINE_CHARS`.
+fn tool_line(block: &Value) -> String {
+    let input = block.get("input");
+    let mut values = LINE_KEYS.iter().filter_map(|k| input?.get(k)?.as_str());
+    let value = values.find(|s| !s.trim().is_empty()).unwrap_or_default();
+    value
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(LINE_CHARS)
+        .collect()
+}
+
 /// Recognise a turn message; `None` for any other line.
 pub fn parse_turn(v: &Value) -> Option<Turn> {
     match (st(v, "type").as_str(), st(v, "subtype").as_str()) {
@@ -44,11 +71,14 @@ pub fn parse_turn(v: &Value) -> Option<Turn> {
         }
         (role @ ("assistant" | "user"), _) => {
             let blocks = v.pointer("/message/content").and_then(Value::as_array);
-            let (mut text, mut tool_uses) = (vec![], vec![]);
+            let (mut text, mut tool_uses, mut tool_lines) = (vec![], vec![], vec![]);
             for b in blocks.into_iter().flatten() {
                 match st(b, "type").as_str() {
                     "text" => text.push(st(b, "text")),
-                    "tool_use" => tool_uses.push((st(b, "name"), st(b, "id"))),
+                    "tool_use" => {
+                        tool_uses.push((st(b, "name"), st(b, "id")));
+                        tool_lines.push(tool_line(b));
+                    }
                     _ => {}
                 }
             }
@@ -57,6 +87,7 @@ pub fn parse_turn(v: &Value) -> Option<Turn> {
                 role: role.into(),
                 text,
                 tool_uses,
+                tool_lines,
                 parent_tool_use_id,
             })
         }

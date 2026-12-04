@@ -9,7 +9,7 @@ use crate::placer::lacks;
 use crate::sessionnumbers::next_number;
 use crate::sessiontask::Pin;
 use crate::unitdirs;
-use kapel_device::{Os, ProbeError, probe_plan};
+use kapel_device::{DeviceCard, Os, ProbeError, probe_plan};
 use kapel_gate::reviewtask::ParentText;
 use kapel_metrics::Settings;
 use kapel_model::Role;
@@ -85,7 +85,7 @@ pub struct HarnessParts {
 
 /// Asks for the executor and reviewer sessions of a local run.
 pub struct LocalHarness {
-    parts: HarnessParts,
+    pub(crate) parts: HarnessParts,
     /// The first number the journal had free when this harness was built.
     first_free: u64,
     /// Session number -> the unit it was requested for.
@@ -100,6 +100,8 @@ pub struct LocalHarness {
     facts: Option<Facts>,
     /// The most lines a session may read whole (R-093); None sets no limit.
     read_limit: Option<u64>,
+    /// Device id -> the Claude Code version its card records.
+    device_versions: BTreeMap<String, String>,
 }
 
 impl LocalHarness {
@@ -113,6 +115,7 @@ impl LocalHarness {
             gift: Cell::new(None),
             facts: None,
             read_limit: Settings::default_of("read_limit_lines"),
+            device_versions: BTreeMap::new(),
         }
     }
 
@@ -120,6 +123,26 @@ impl LocalHarness {
     pub fn with_read_limit(mut self, lines: Option<u64>) -> LocalHarness {
         self.read_limit = lines.or(self.read_limit);
         self
+    }
+
+    /// The Claude Code versions the device cards record, for the sessions on those devices (R-008).
+    pub fn with_device_cards(mut self, cards: &[DeviceCard]) -> LocalHarness {
+        let version = |card: &DeviceCard| Some((card.id.as_str().to_string(), card.programs.get("claude")?.clone()));
+        self.device_versions = cards.iter().filter_map(version).collect();
+        self
+    }
+
+    /// The pin of a session on the ssh device `device`: the version its card records, else the global pin;
+    /// the required capabilities are the global ones.
+    pub(crate) fn pin_on(&self, device: &str) -> Option<Pin> {
+        let global = self.parts.pin.clone();
+        let Some(version) = self.device_versions.get(device) else {
+            return global;
+        };
+        Some(Pin {
+            version: Some(version.clone()),
+            required: global.map(|pin| pin.required).unwrap_or_default(),
+        })
     }
 
     pub(crate) fn parts(&self) -> &HarnessParts {

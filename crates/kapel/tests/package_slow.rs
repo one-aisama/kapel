@@ -13,6 +13,9 @@ use std::time::{Duration, Instant};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
+/// The longest a turn may take: it allows a loaded machine and is far below the time the blocked stand-in holds.
+const TURN_BOUND: Duration = Duration::from_secs(60);
+
 const PROJECT: &str = r#"
 name = "sample"
 plan = "plan.toml"
@@ -34,7 +37,8 @@ unit = [{ id = "U-1", item = "P-1", title = "t", files = ["b.txt"], size = 10, c
 
 /// A stand-in ssh: it answers the probe and the load like a Linux device and runs every other command here.
 /// While the file `block` lies beside it, a read of the installed package is noted in `reads` and waits for
-/// the file `release`; it gives up with an error after about 30 s, so a turn that waits for it ends and fails.
+/// the file `release`; it gives up with an error after at least 600 s (counted pauses, so a slow machine only
+/// makes it longer), so a turn that waits for it ends and fails. Removal of its folder ends the wait.
 const SSH: &str = r#"#!/bin/sh
 for last; do :; done
 dir=${0%/*}
@@ -44,7 +48,7 @@ if [ -e "$dir/block" ]; then
 echo read >> "$dir/reads"
 n=0
 while [ -d "$dir" ] && [ ! -e "$dir/release" ]; do
-n=$((n + 1)); [ "$n" -le 600 ] || exit 1
+n=$((n + 1)); [ "$n" -le 12000 ] || exit 1
 sleep 0.05
 done
 fi
@@ -53,7 +57,7 @@ exec sh -c "$last";;
 *os_version*) echo os=linux; echo os_version=6.1;;
 *MemTotal*) echo memory_mib=8192;;
 *nproc*) echo cores=4; echo cpu_model=cpu-x;;
-*claude_version*) echo claude_version=2.1.0;;
+*claude_version*) echo 'claude_version=2.1.0 (Claude Code)';;
 *program:*) name=${last#*program:}; name=${name%%=*}; echo "program:$name=$name 1.0";;
 *loadavg*) printf 'MemTotal: 8388608 kB\nMemAvailable: 8000000 kB\n0.00 0.00 0.00 1/1 1\n';;
 *) exec sh -c "$last";;
@@ -96,7 +100,7 @@ fn turn(core: &mut Core, driver: &mut Driver) {
     let begun = Instant::now();
     driver.turn(core);
     let took = begun.elapsed();
-    assert!(took < Duration::from_secs(10), "a turn took {took:?}");
+    assert!(took < TURN_BOUND, "a turn took {took:?}");
     std::thread::sleep(Duration::from_millis(50));
 }
 

@@ -8,6 +8,9 @@ use crate::channel::UnixStream;
 /// The environment variable that holds the process id of the core in the processes of its sessions.
 pub const MARKER: &str = "KAPEL_CORE";
 
+/// Whether this system can tell an agent client of the socket from the owner: only Linux can.
+pub const CHECKS_CLIENTS: bool = cfg!(target_os = "linux");
+
 /// More parents than any real chain has; a longer walk means the answers of the lookup form a loop.
 const MAX_DEPTH: usize = 4096;
 
@@ -97,6 +100,11 @@ mod tests {
             _ => Some(b"A=1\0".to_vec()),
         };
         is_agent(pid, OWN, parent, environ)
+    }
+
+    #[test]
+    fn only_linux_checks_clients() {
+        assert_eq!(CHECKS_CLIENTS, cfg!(target_os = "linux"));
     }
 
     #[test]

@@ -7,7 +7,7 @@ use crate::localconfig::local_config_text;
 use crate::projectfiles::load_project;
 use crate::wire_register::register_event;
 use crate::wire_secrets::secrets;
-use crate::wire_steps::{StepEnv, record_step};
+use crate::wire_steps::{StepEnv, record_step, waits_for_word};
 use kapel_core::channel::UnixStream;
 use kapel_core::core::Core;
 use kapel_core::failures::core_stopped_cleanly;
@@ -17,6 +17,8 @@ use kapel_project::card::ProjectKind;
 use kapel_project::steplog::progress;
 use kapel_project::template::Step;
 use kapel_runs::local::parse_limiter;
+use kapel_wire::inbox::{record_item, waiting_from_events};
+use kapel_word::{InboxItem, InboxKind};
 
 fn who(role: Role) -> Who {
     Who {
@@ -74,7 +76,13 @@ pub fn register(journal: &Path, socket: &Path, project: &Path, kind: ProjectKind
 pub fn step(journal: &Path, socket: &Path, project: &Path, step_name: &str, env: &StepEnv) -> Result<String, String> {
     on_stopped_core(journal, socket, |core| {
         let step: Step = serde_json::from_value(step_name.into()).map_err(|_| format!("unknown step {step_name}"))?;
-        let event = record_step(project, core.events_after(0), who(Role::Program), step, env)?;
+        let event = match record_step(project, core.events_after(0), who(Role::Program), step, env) {
+            Ok(event) => event,
+            Err(refusal) => {
+                raise_item(core, project, step).map_err(|e| format!("{refusal}; no inbox item: {e}"))?;
+                return Err(refusal);
+            }
+        };
         let name = event.project.clone();
         core.record(event).map_err(|e| format!("{e:?}"))?;
         let next = progress(&name, core.events_after(0)).next();
@@ -84,6 +92,36 @@ pub fn step(journal: &Path, socket: &Path, project: &Path, step_name: &str, env:
             next.map_or("none", Step::label)
         ))
     })
+}
+
+/// Records an inbox item for a refused step that waits for the owner's word, unless one is open on its subject.
+fn raise_item(core: &mut Core, project_dir: &Path, step: Step) -> Result<(), String> {
+    let events = core.events_after(0);
+    let Some((target, title)) = waits_for_word(project_dir, events, step) else {
+        return Ok(());
+    };
+    let project = load_project(project_dir)?.file.name;
+    let waiting = waiting_from_events(events);
+    let open = events.iter().map(|r| r.event()).any(|event| {
+        let data = |key: &str| event.data.as_ref()?.get(key)?.as_str();
+        event.kind == "inbox_item_added"
+            && data("subject") == Some(target.as_str())
+            && waiting
+                .iter()
+                .any(|w| w.project == project && data("id") == Some(w.id.as_str()))
+    });
+    if open {
+        return Ok(());
+    }
+    let next = events.last().map_or(0, |r| r.event().seq) + 1;
+    let id = format!("step/{project}/{next}");
+    let options = vec!["Yes".into(), "No".into()];
+    let mut item =
+        InboxItem::question(&id, &project, &title, &target, options, 0, None).map_err(|e| format!("{e:?}"))?;
+    if step == Step::Stack {
+        item.kind = InboxKind::StackChoice;
+    }
+    record_item(core, &item).map_err(|e| format!("{e:?}"))
 }
 
 /// Builds the step environment from the local config: claude, the limiter and a review limit of 10 minutes.
@@ -132,6 +170,7 @@ mod tests {
     use crate::wire_steps::tests::Dir;
     use kapel_core::channel::UnixListener;
     use kapel_journal::read_all;
+    use kapel_project::retelling::Retelling;
     use kapel_runs::local::Limiter;
     use std::time::Duration;
 
@@ -176,6 +215,38 @@ mod tests {
             assert!(error.contains(why), "{error}");
             assert_eq!(kinds(&journal)?, ["core_started", "core_stopped"]);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_view_step_without_the_word_raises_one_item_and_not_a_second() -> Outcome {
+        let dir = Dir::new("cli-word")?;
+        let (journal, socket) = (dir.0.join("w.jsonl"), dir.0.join("s.sock"));
+        register(&journal, &socket, &dir.0, ProjectKind::New)?;
+        for name in ["description", "principles", "requirements"] {
+            step(&journal, &socket, &dir.0, name, &env())?;
+        }
+        for _ in 0..2 {
+            let refused = step(&journal, &socket, &dir.0, "view_confirmation", &env());
+            assert!(refused.is_err_and(|e| e.contains("refused")));
+        }
+        let events = read_all(&journal)?.events;
+        let added: Vec<_> = events.iter().filter(|r| r.event().kind == "inbox_item_added").collect();
+        assert_eq!(added.len(), 1);
+        let data = added[0].event().data.clone().ok_or("no data")?;
+        let text = std::fs::read_to_string(dir.0.join(".kapel/template/retelling.toml"))?;
+        assert_eq!(data["subject"], toml::from_str::<Retelling>(&text)?.target());
+        Ok(())
+    }
+
+    #[test]
+    fn a_view_step_refused_for_a_missing_earlier_step_raises_no_item() -> Outcome {
+        let dir = Dir::new("cli-early")?;
+        let (journal, socket) = (dir.0.join("w.jsonl"), dir.0.join("s.sock"));
+        register(&journal, &socket, &dir.0, ProjectKind::New)?;
+        let refused = step(&journal, &socket, &dir.0, "view_confirmation", &env());
+        assert!(refused.is_err_and(|e| e.contains("refused")));
+        assert!(!kinds(&journal)?.iter().any(|kind| kind == "inbox_item_added"));
         Ok(())
     }
 

@@ -47,8 +47,7 @@ impl Default for State {
             links: vec![
                 link("claude-3", "Claude Code · account 3", LinkState::Connected, 42),
                 link("claude-1", "Claude Code · account 1", LinkState::LimitUsed, 100),
-                link("codex-2", "Codex · account 2", LinkState::NoLogin, 0),
-                link("grok-1", "Grok Build · account 1", LinkState::Disconnected, 0),
+                link("claude-2", "Claude Code · account 2", LinkState::LimitUsed, 100),
             ],
             system: "Standard build".to_owned(),
             sessions_total: Some(12),
@@ -56,11 +55,17 @@ impl Default for State {
         };
         let crm = CardInfo {
             folders: vec![folder("console-linux", "/work/crm-sync", true)],
-            links: vec![link("codex-1", "Codex · account 1", LinkState::NoLogin, 0)],
+            links: vec![link("codex-1", "Codex · account 1", LinkState::Connected, 0)],
+            ..shop.clone()
+        };
+        let kapel = CardInfo {
+            folders: vec![folder("desk-linux", "/work/kapel", true)],
+            repository: "git@repo.example:team/kapel.git".to_owned(),
+            links: vec![link("claude-3", "Claude Code · account 3", LinkState::Connected, 42)],
             ..shop.clone()
         };
         Self {
-            infos: [("shop-bot", shop), ("crm-sync", crm)]
+            infos: [("shop-bot", shop), ("crm-sync", crm), ("kapel", kapel)]
                 .map(|(n, i)| (n.to_owned(), i))
                 .into(),
             systems: vec![pair("Standard build", "Full cycle"), pair("Light build", "Short cycle")],
@@ -117,14 +122,26 @@ mod tests {
     }
 
     #[test]
-    fn every_card_connection_is_a_sample_connection() {
+    fn the_card_connections_agree_with_the_sample_connections() {
         let sample = Sample::default();
-        let known: Vec<_> = sample.links().iter().map(|l| (l.id.clone(), l.label())).collect();
+        let known = sample.links();
         let infos = &sample.card.info.infos;
-        assert!(infos.values().all(|i| !i.links.is_empty()));
-        for link in infos.values().flat_map(|i| &i.links) {
-            let pair = (link.id.clone(), link.label.clone());
-            assert!(known.contains(&pair), "{pair:?}");
+        let used = known.iter().flat_map(|l| &l.projects);
+        assert!(used.into_iter().all(|project| infos.contains_key(project)));
+        for (project, info) in infos {
+            let mut shown: Vec<_> = info
+                .links
+                .iter()
+                .map(|l| (l.id.clone(), l.label.clone(), l.state.label()))
+                .collect();
+            let mut expected: Vec<_> = known
+                .iter()
+                .filter(|l| l.projects.contains(project))
+                .map(|l| (l.id.clone(), l.label(), l.state.label()))
+                .collect();
+            shown.sort();
+            expected.sort();
+            assert_eq!(shown, expected, "{project}");
         }
     }
 

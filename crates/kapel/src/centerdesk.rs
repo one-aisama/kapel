@@ -1,11 +1,13 @@
 //! The center desk: one center session at a time answers the units that wait for it (R-014, R-091, R-039).
 
 use crate::centerlaunch::{CenterParts, launch_center};
+use crate::sessionnumbers::next_name;
+use crate::viewdesk::{self, ViewCall};
 use kapel_core::core::Core;
 use kapel_core::failures::core_started;
 use kapel_journal::{Event, Recorded};
 use kapel_plan::{PlanFile, UsageReading};
-use kapel_sessions::{SessionState, created_event};
+use kapel_sessions::{SessionRecord, SessionState, created_event};
 use kapel_wire::buildloop::Signal;
 use kapel_wire::centerapply::give_up;
 use kapel_wire::centercase::{Case, open_cases};
@@ -17,6 +19,7 @@ use kapel_wire::connlimit::limited_connections;
 use kapel_wire::handovertext::handover_text;
 use kapel_wire::session::{record_created, registry_of};
 use kapel_wire::subcentercase::case_owner;
+use kapel_wire::viewchange::ViewRequest;
 use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -26,6 +29,8 @@ pub struct CenterDesk {
     stop_percent: u32,
     /// The one open call: the session number, its case and whether it was nudged once.
     open: Option<(String, Case, bool)>,
+    /// The open call about a changed view; never open beside a case call.
+    view: Option<ViewCall>,
 }
 
 impl CenterDesk {
@@ -34,6 +39,7 @@ impl CenterDesk {
             parts,
             stop_percent,
             open: None,
+            view: None,
         }
     }
 
@@ -59,7 +65,7 @@ impl CenterDesk {
         case_prompt(events, &parts.project.name, &parts.plan, case, &parents, &folder)
     }
 
-    /// Calls the center for the first open case that is not a sub-center's, unless it is busy or absent, or it is not its turn: with listed
+    /// Calls the center for the first open case that is not a sub-center's, else for the oldest pending view, unless it is busy or absent, or it is not its turn: with listed
     /// connections one of them has to be free, without them the usage has to be low enough. A busy center whose
     /// connection is limited is ended: its case goes to a successor, or stays open until a connection is free.
     pub fn advance(&mut self, core: &mut Core, reading: UsageReading) {
@@ -70,6 +76,14 @@ impl CenterDesk {
         let events = core.events_after(0).to_vec();
         let now_secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let turn = center_turn(&events, &project, now_secs);
+        if let Some(ViewCall { number, .. }) = &self.view {
+            if limited_session(core, &events, number, now_secs).is_some() {
+                self.parts.host.close(number);
+                record_limit_end(core, &project, number);
+                self.view = None;
+            }
+            return;
+        }
         if let Some((number, ..)) = &self.open {
             let Some(old) = limited_session(core, &events, number, now_secs) else {
                 return;
@@ -96,6 +110,9 @@ impl CenterDesk {
         let mut cases = open_cases(&events, &project, &self.parts.plan).into_iter();
         // A case of a live sub-center is the sub-center's until it escalates it (R-016).
         let Some(case) = cases.find(|case| case_owner(core, &project, &self.parts.plan, case).is_none()) else {
+            if let Some(request) = viewdesk::oldest(&events, &project) {
+                self.retell(core, &events, request, next);
+            }
             return;
         };
         self.call(core, &events, case, next);
@@ -108,21 +125,8 @@ impl CenterDesk {
         let after = next.as_ref().and_then(|(_, after)| after.as_ref());
         let moved = after.filter(|a| a.connection.is_some() && a.connection != connection);
         let text = moved.and_then(|a| handover_text(events, &project, &a.number));
-        let started = launch_center(&self.parts, events, &case, connection, text.as_deref()).and_then(|record| {
-            let recorded = if next.is_some() {
-                let previous = after.map(|a| a.number.as_str());
-                start_next_center(core, &project, &record, previous).map_err(|e| e.to_string())
-            } else {
-                record_created(core, &record, &project)
-                    .map(drop)
-                    .map_err(|e| e.to_string())
-            };
-            if let Err(reason) = recorded {
-                self.parts.host.close(&record.number);
-                return Err(reason);
-            }
-            Ok(record.number)
-        });
+        let started = launch_center(&self.parts, events, &case, connection, text.as_deref())
+            .and_then(|record| self.record_launched(core, record, next.as_ref()));
         let number = match started {
             Ok(number) => number,
             Err(reason) => {
@@ -144,8 +148,70 @@ impl CenterDesk {
         self.open = Some((number, case, false));
     }
 
+    /// Records a launched center session, as the next central one when `next` names a connection, and returns its
+    /// number; a session that cannot be recorded is closed.
+    fn record_launched(
+        &self,
+        core: &mut Core,
+        record: SessionRecord,
+        next: Option<&(String, Option<CenterRef>)>,
+    ) -> Result<String, String> {
+        let project = &self.parts.project.name;
+        let recorded = if let Some((_, after)) = next {
+            let previous = after.as_ref().map(|a| a.number.as_str());
+            start_next_center(core, project, &record, previous).map_err(|e| e.to_string())
+        } else {
+            record_created(core, &record, project)
+                .map(drop)
+                .map_err(|e| e.to_string())
+        };
+        if let Err(reason) = recorded {
+            self.parts.host.close(&record.number);
+            return Err(reason);
+        }
+        Ok(record.number)
+    }
+
+    /// Launches a center session that retells the view of `request`; a failed launch gives the request up.
+    fn retell(
+        &mut self,
+        core: &mut Core,
+        events: &[Recorded],
+        request: ViewRequest,
+        next: Option<(String, Option<CenterRef>)>,
+    ) {
+        let number = next_name(&format!("center-{}", request.id), events);
+        let connection = next.as_ref().map(|(connection, _)| connection.clone());
+        let started = viewdesk::launch(&self.parts, events, number, &request, connection)
+            .and_then(|record| self.record_launched(core, record, next.as_ref()));
+        match started {
+            Ok(number) => {
+                let (id, nudged) = (request.id, false);
+                self.view = Some(ViewCall { number, id, nudged });
+            }
+            Err(reason) => viewdesk::give_up(core, &self.parts.project.name, &request.id, "", &reason),
+        }
+    }
+
+    /// Takes the end of a turn of the view call, if `number` is its session: sends the nudge, else closes it.
+    fn view_ended(&mut self, core: &mut Core, number: &str, is_error: bool, text: &str) -> bool {
+        let Some(call) = self.view.as_mut().filter(|call| call.number == number) else {
+            return false;
+        };
+        if let Some(message) = viewdesk::settle(core, &self.parts.project.name, call, is_error, text) {
+            self.parts.host.send(number, &message);
+        } else {
+            self.parts.host.close(number);
+            self.view = None;
+        }
+        true
+    }
+
     /// Takes the end of a center turn: applies the answer, nudges once or closes the call.
     pub fn turn_ended(&mut self, core: &mut Core, number: &str, is_error: bool, text: &str) -> Vec<Signal> {
+        if self.view_ended(core, number, is_error, text) {
+            return Vec::new();
+        }
         let Some(call) = self.open.as_mut().filter(|call| call.0 == number) else {
             return Vec::new();
         };
@@ -167,11 +233,15 @@ impl CenterDesk {
         }
     }
 
-    /// The open call's session ended without an answer: the case is given up.
+    /// The open call's session ended without an answer: the case or the view request is given up.
     pub fn dropped(&mut self, core: &mut Core, number: &str, why: Option<String>) {
+        let why = why.unwrap_or("the center session ended".into());
+        if self.view_ended(core, number, true, &why) {
+            return;
+        }
         let open = self.open.take_if(|call| call.0 == number);
         if let Some(call) = open {
-            self.record_give_up(core, number, &call.1, &why.unwrap_or("the center session ended".into()));
+            self.record_give_up(core, number, &call.1, &why);
         }
     }
 
@@ -241,6 +311,7 @@ mod tests {
     use kapel_system::connection::{Connection, added_event};
     use kapel_wire::centerhandover::center_links;
     use kapel_wire::status::record_move_in;
+    use kapel_wire::viewchange::record_request;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
@@ -411,6 +482,43 @@ done
             feed.signals(&mut core);
             assert_eq!(called(&core, "center_called"), 1);
         }
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_pending_view_gets_one_center_session_after_the_cases_and_a_twice_bad_one_no_more()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, parts) = stuck_unit("view")?;
+        let mut desk = CenterDesk::new(parts, 80);
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        let case = desk.open.as_ref().map(|call| call.0.clone()).ok_or("no case call")?;
+        record_request(&mut core, "demo", "make it blue").map_err(|e| format!("{e:?}"))?;
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert!(desk.view.is_none());
+        desk.turn_ended(&mut core, &case, false, "DECISION: rework\n{\"note\":\"try again\"}");
+        let good = "DECISION: view\n{\"retelling\":\"blue\",\"requirements\":[46]}";
+        for (answers, outcome) in [(vec![good], "view_recorded"), (vec!["no", "no"], "view_gave_up")] {
+            if outcome == "view_gave_up" {
+                record_request(&mut core, "demo", "make it red").map_err(|e| format!("{e:?}"))?;
+            }
+            desk.advance(&mut core, UsageReading { percent: 10 });
+            desk.advance(&mut core, UsageReading { percent: 10 });
+            let number = desk
+                .view
+                .as_ref()
+                .map(|call| call.number.clone())
+                .ok_or("no view call")?;
+            assert!(number.starts_with("center-view-"), "{number}");
+            for text in answers {
+                desk.turn_ended(&mut core, &number, false, text);
+            }
+            desk.advance(&mut core, UsageReading { percent: 10 });
+            assert_eq!((called(&core, outcome), desk.view.is_none()), (1, true));
+        }
+        assert_eq!(called(&core, "session_created"), 3);
+        let waiting = kapel_wire::inbox::waiting_from_events(core.events_after(0));
+        assert!(waiting.iter().any(|item| item.id == "view-1-confirm"));
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }

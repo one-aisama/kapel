@@ -10,9 +10,6 @@ use serde_json::{Value, json};
 
 use crate::recover::program_event;
 
-/// The device the unit gate runs on.
-const DEVICE: &str = "local";
-
 /// The mark in the data of the run events that tells a gate run.
 const MARK: &str = "gate";
 
@@ -25,14 +22,14 @@ fn event(project: &str, kind: &str, run: RunId, data: Value) -> Event {
     }
 }
 
-/// Records that the gate of `unit` is queued and started on this device, under a fresh run number.
-pub fn begin(core: &mut Core, project: &str, unit: &str) -> Result<RunId, CoreError> {
+/// Records that the gate of `unit` is queued and started on `device`, under a fresh run number.
+pub fn begin(core: &mut Core, project: &str, unit: &str, device: &str) -> Result<RunId, CoreError> {
     core.batch(|core| {
         let run = next_run_id(core.events_after(0));
         let data = json!({"kind": RunKind::Short, "unit": unit, MARK: true});
         core.record(event(project, kind::RUN_QUEUED, run, data.clone()))?;
         let mut started = event(project, kind::RUN_STARTED, run, data);
-        started.device = Some(DEVICE.to_owned());
+        started.device = Some(device.to_owned());
         core.record(started)?;
         Ok(run)
     })
@@ -41,7 +38,9 @@ pub fn begin(core: &mut Core, project: &str, unit: &str) -> Result<RunId, CoreEr
 /// Records that the gate run finished with `outcome`.
 pub fn end(core: &mut Core, project: &str, run: RunId, outcome: RunOutcome) -> Result<(), CoreError> {
     let mut finished = event(project, kind::RUN_FINISHED, run, json!({MARK: true}));
-    finished.device = Some(DEVICE.to_owned());
+    let own = core.events_after(0).iter().rev().map(Recorded::event);
+    let mut own = own.filter(|e| e.kind == kind::RUN_STARTED && e.run == finished.run);
+    finished.device = own.find_map(|e| e.device.clone());
     finished.outcome = Some(outcome);
     core.record(finished).map(drop)
 }
