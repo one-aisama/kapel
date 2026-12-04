@@ -66,8 +66,9 @@ fn stop_within(socket: &Path, out: &mut impl Write, wait: Duration) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kapel_core::channel::{UnixListener, UnixStream, owner_only, remove};
-    use std::io::{self, Read};
+    use kapel_core::channel::{UnixListener, UnixStream, admit, owner_only, remove};
+    use std::io::{self, BufRead, BufReader};
+    use std::net::Shutdown;
     use std::path::PathBuf;
 
     const SHORT: Duration = Duration::from_millis(200);
@@ -89,17 +90,17 @@ mod tests {
         }
     }
 
-    /// Longest the stand-in waits for a connection or for the end of one; also the stop's wait where it must not expire.
+    /// Longest the stand-in waits for a connection or for data on one; also the stop's wait where it must not expire.
     const PATIENCE: Duration = Duration::from_secs(30);
 
-    /// What the stand-in does with a connection it has read to its end.
+    /// What the stand-in does once it has read the two request lines of the command connection; it reads no further.
     #[derive(Clone, Copy)]
     enum Then {
         /// Writes the text and closes.
         Reply(&'static str),
-        /// Keeps the connection open, without an answer, until the stop has returned.
+        /// Keeps both connections open, without an answer, until the stop has returned.
         Hold,
-        /// On the command connection removes the socket file; closes without an answer.
+        /// Removes the socket file; closes without an answer.
         RemoveAndClose,
     }
 
@@ -122,9 +123,10 @@ mod tests {
         }
     }
 
-    /// Runs the stop against a stand-in that reads each connection to its end and then does `then`; the socket file stays
-    /// unless `then` removes it. `wait` is the stop's wait: `SHORT` only where it is to expire. Returns the exit code and
-    /// stdout.
+    /// Runs the stop against a stand-in that admits each connection as the server does, reads nothing more from the probe,
+    /// reads the two request lines (hello and the command) of the second one and then does `then`; it never waits for the
+    /// end of a stream. The socket file stays unless `then` removes it. `wait` is the stop's wait: `SHORT` only where it
+    /// is to expire. Returns the exit code and stdout.
     fn against(name: &str, then: Then, wait: Duration) -> io::Result<(i32, String)> {
         let dir = Dir::new(name)?;
         let socket = dir.0.join("s.sock");
@@ -137,14 +139,32 @@ mod tests {
             // The first connection is the probe, the second one carries the command.
             for connection in 0..2 {
                 let mut stream = accept(&listener)?;
-                stream.read_to_end(&mut Vec::new())?;
-                match then {
-                    // The probe is already closed, so a write to it may fail.
-                    Then::Reply(reply) => drop(stream.write_all(reply.as_bytes())),
-                    Then::Hold => held.push(stream),
-                    Then::RemoveAndClose if connection == 1 => remove(&path)?,
-                    Then::RemoveAndClose => {}
+                let admitted = admit(&mut stream, &path);
+                if connection == 1 {
+                    admitted?;
+                    let mut reader = BufReader::new(&mut stream);
+                    let mut line = String::new();
+                    for _ in 0..2 {
+                        line.clear();
+                        reader.read_line(&mut line)?;
+                        if !line.ends_with('\n') {
+                            return Err(ErrorKind::UnexpectedEof.into());
+                        }
+                    }
+                    assert!(line.contains("\"command\":\"stop\""), "not the stop command: {line}");
                 }
+                match then {
+                    Then::Hold => {
+                        held.push(stream);
+                        continue;
+                    }
+                    // The client may be gone, so the write may fail.
+                    Then::Reply(reply) if connection == 1 => drop(stream.write_all(reply.as_bytes())),
+                    Then::RemoveAndClose if connection == 1 => remove(&path)?,
+                    Then::Reply(_) | Then::RemoveAndClose => {}
+                }
+                // As the server does before it drops a connection; the client may be gone.
+                drop(stream.shutdown(Shutdown::Write));
             }
             // The held connections stay open in the result until the thread is joined.
             Ok(held)
