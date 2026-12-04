@@ -246,7 +246,7 @@ fn serve_core(
         core.append(event).map_err(|e| e.to_string())?;
     }
     let drivers = build.map(|build| build(&mut core)).transpose()?.unwrap_or_default();
-    let pages = pages(drivers.first());
+    let pages = pages(&drivers);
     serve_loop(core, socket, stop, TURN, drivers, pages).map_err(|e| e.to_string())
 }
 
