@@ -1050,9 +1050,17 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
     fn a_subcenter_is_asked_for_under_the_projects_system_and_its_subcenter_model() -> R {
         let dir = TestDir::new("sessionexec", "subcenter-system")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let element = Element {
+            id: "a".into(),
+            kind: ElementKind::Guard,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled: true,
+            text: "x".into(),
+        };
         let package = Package {
             version: Version(1),
-            elements: Vec::new(),
+            elements: vec![element],
             docs: Vec::new(),
         };
         let card = register(1, "p", ProjectKind::New, &package).map_err(|e| format!("{e:?}"))?;
