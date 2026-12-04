@@ -881,6 +881,43 @@ mod tests {
     }
 
     #[test]
+    fn device_connect_loads_a_folder_without_its_plan_file_from_the_journal() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = temp("noplan")?;
+        std::fs::create_dir_all(dir.join(".kapel"))?;
+        let project = r#"
+name = "demo"
+plan = "plan.toml"
+requirements = "requirements.md"
+main_branch = "main"
+units_folder = "units"
+required_systems = ["linux"]
+env_version = "1"
+roles.executor = { model = "model-a", effort = "medium" }
+roles.reviewer = { model = "model-b", effort = "high" }
+"#;
+        std::fs::write(dir.join(".kapel/project.toml"), project)?;
+        std::fs::write(dir.join("requirements.md"), "### R-001 First\n- What: a thing\n")?;
+        let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
+        // No config lists this device, so nothing is reached over the network.
+        let id = "no-such-device-for-this-test";
+        let without = device_connect(&journal, &socket, id, &dir.0);
+        assert!(without.as_ref().is_err_and(|e| e.contains("plan.toml")), "{without:?}");
+        let mut core = Core::open(&journal)?;
+        let seq = core.events_after(0).last().map_or(1, |r| r.event().seq + 1);
+        let header = serde_json::json!({"seq": seq, "kind": "plan_header", "project": "demo",
+            "who": {"role": "program"}, "data": {"wave": 1}});
+        core.append(serde_json::from_value(header)?)?;
+        drop(core);
+        // The unknown device is only looked up once the project is loaded.
+        assert_eq!(
+            device_connect(&journal, &socket, id, &dir.0),
+            Err(format!("no ssh device {id}"))
+        );
+        Ok(())
+    }
+
+    #[test]
     fn status_without_a_core_exits_with_code_3() -> Result<(), Box<dyn std::error::Error>> {
         let dir = temp("none")?;
         let mut out = Vec::new();
