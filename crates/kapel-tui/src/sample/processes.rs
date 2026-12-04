@@ -2,10 +2,14 @@
 
 use super::Sample;
 use crate::data::devices::{DeviceInfo, DeviceSource};
+use crate::data::processes::run::{RunDetails, RunTest, TestState};
 use crate::data::processes::{Job, JobState, Machine, ProcessSource};
 use crate::data::work::Background;
 
 use JobState::{Active, Done, Failed, Queued};
+
+/// The sample job without a session, the one whose run has details.
+const DETAILED_RUN: &str = "209";
 
 /// A sample job; the session that started it is named like the project.
 fn job(id: &str, project: &str, what: &str, device: &str, state: JobState, time: &str) -> Job {
@@ -33,7 +37,10 @@ impl Default for State {
         Self {
             jobs: vec![
                 job("206", "shop-bot", "cart tests", desk, Active, "4 min"),
-                job("209", "shop-bot", "return check", console, Active, "1 min"),
+                Job {
+                    session: None,
+                    ..job(DETAILED_RUN, "shop-bot", "return check", console, Active, "1 min")
+                },
                 job("210", "shop-bot", "merge fix-cart into main", desk, Active, "1 min"),
                 job("207", "shop-bot", "full test suite", console, Queued, "—"),
                 job("208", "shop-bot", "payment check", desk, Queued, "—"),
@@ -65,6 +72,30 @@ impl ProcessSource for Sample {
     fn jobs(&self) -> Vec<Job> {
         self.processes.jobs.clone()
     }
+
+    fn run_details(&self, project: &str, run: &str) -> Option<RunDetails> {
+        let mut jobs = self.processes.jobs.iter();
+        let job = jobs.find(|j| j.id == run && j.project == project)?;
+        if job.id != DETAILED_RUN || !job.state.live() {
+            return None;
+        }
+        let test = |name: &str, state| RunTest {
+            name: name.to_owned(),
+            state,
+        };
+        Some(RunDetails {
+            unit: Some("U-12".to_owned()),
+            attempt: Some(2),
+            device: Some(job.device.clone()),
+            state: "running".to_owned(),
+            outcome: None,
+            tests: vec![
+                test("a paid order is returned", TestState::Passed),
+                test("a return restores the stock", TestState::Running),
+                test("a second return is refused", TestState::Pending),
+            ],
+        })
+    }
 }
 
 /// The jobs and merges that run or wait, as the work area shows them.
@@ -89,6 +120,22 @@ mod tests {
         let expected = [("desk-linux", 2), ("console-linux", 2), ("laptop-windows", 0)];
         assert_eq!(busy, expected.map(|(n, b)| (n.to_owned(), Some(b))));
         assert!(sample.jobs().iter().any(|j| !j.state.live()));
+    }
+
+    #[test]
+    fn only_the_live_job_without_a_session_has_run_details() {
+        let sample = Sample::default();
+        for job in sample.jobs() {
+            let details = sample.run_details(&job.project, &job.id);
+            assert_eq!(details.is_some(), job.id == DETAILED_RUN, "{}", job.id);
+            if let Some(details) = details {
+                assert!(job.state.live() && job.session.is_none());
+                assert_eq!(details.device, Some(job.device));
+                let states: Vec<_> = details.tests.iter().map(|t| t.state).collect();
+                assert_eq!(states, [TestState::Passed, TestState::Running, TestState::Pending]);
+            }
+        }
+        assert_eq!(sample.run_details("crm-sync", DETAILED_RUN), None);
     }
 
     #[test]
