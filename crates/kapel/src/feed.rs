@@ -1118,7 +1118,6 @@ mod tests {
         let places = crate::remoteserve::Places {
             remote: Some(Arc::new(remote)),
             fleet: BTreeMap::new(),
-            devices: Vec::new(),
         };
         let rules = kapel_env::coderules::CodeRules::new(Vec::new()).map_err(|error| format!("{error:?}"))?;
         let harness = crate::harness::tests::harness(&dir, "claude")?;
