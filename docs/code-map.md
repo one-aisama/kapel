@@ -705,6 +705,7 @@
 | `crates/kapel/src/runplace.rs` | Placement of a waiting run on a device that fits, or the reason it waits (R-067, R-068, R-064). |
 | `crates/kapel/src/runwait.rs` | A wait of a queued run is journaled once with its reason, and the owner is asked for a missing device (R-068, R-072, R-017). |
 | `crates/kapel/src/serve.rs` | `kapel serve`: the build driver of a project folder (R-010, R-106, R-133). |
+| `crates/kapel/src/serving.rs` | The handle through which a running serve loop takes new project drivers and owner stops (R-010, R-060, R-134). |
 | `crates/kapel/src/sessionnotes.rs` | A note of a session's rule is journaled as an event of that session (R-006, R-015, R-093). |
 | `crates/kapel/src/sessionnumbers.rs` | One allocator of session numbers for the whole process: no number is given twice (R-060). |
 | `crates/kapel/src/sessiontask.rs` | The start of one hosted session: what it is started with and what it shows (R-005, R-010). |
