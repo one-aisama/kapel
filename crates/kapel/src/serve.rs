@@ -25,6 +25,7 @@ use crate::remoteclone::RemoteRepo;
 use crate::remoteserve::{Places, desk_alive, wire};
 use crate::remover::Remover;
 use crate::serving::Serving;
+use crate::stepkeeper::StepKeeper;
 use crate::wire_devices::local_device_added;
 use crate::wire_register::register_event;
 use kapel_core::core::Core;
@@ -361,6 +362,10 @@ pub fn build_with(
         host: host.clone(),
         pin: pin.clone(),
     };
+    // The steps are read from the files of this device: a pinned driver's sessions write elsewhere.
+    let keeper = remote
+        .is_none()
+        .then(|| StepKeeper::new(project.clone(), claude.clone(), limiter.clone()));
     let desk = CenterDesk::new(desk_parts, u32::try_from(stop).unwrap_or(99));
     // The creation session of a new project is a center.
     let creation = CreationParts {
@@ -415,6 +420,9 @@ pub fn build_with(
         assumed,
     });
     feed = feed.with_rules(known).with_center(desk);
+    if let Some(keeper) = keeper {
+        feed = feed.with_steps(keeper);
+    }
     let inputs = GiveOutInputs {
         // The driver takes the tip from the feed at every turn.
         base_tip: None,
@@ -471,6 +479,7 @@ fn named<E: Display>(what: impl Display) -> impl FnOnce(E) -> String {
 pub(crate) mod tests {
     use super::*;
     use kapel_model::UnitStatus;
+    use kapel_project::template::Step;
     use std::time::{Duration, Instant};
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
@@ -735,6 +744,55 @@ done
         let id = kapel_device::DeviceId::new("local").map_err(|error| format!("{error:?}"))?;
         let pool = crate::devpool::DevicePool::rebuild(core.events_after(0), "demo").pool;
         assert_eq!(pool.state(&id), Some(kapel_device::PoolState::InPool), "{outcome:?}");
+        Ok(())
+    }
+
+    /// A stand-in creation session: writes the description into the project `$0` and ends its turn.
+    const CREATION: &str = r#"read -r line
+mkdir -p "$0/.kapel/template"
+cat > "$0/.kapel/template/description.toml" <<'END'
+task = "a list"
+goal = "track"
+in_scope = ["add"]
+out_of_scope = ["share"]
+scenarios = [{ text = "add", check = "listed" }]
+constraints = ["offline"]
+unclear = []
+END
+echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}'
+cat > /dev/null
+"#;
+
+    #[test]
+    fn a_served_core_records_the_step_a_creation_session_wrote() -> Outcome {
+        let (dir, repo) = sample("creationstep")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let who = serde_json::from_value(serde_json::json!({"role": "program"}))?;
+        let made = register_event(core.events_after(0), "demo", ProjectKind::New, who)?;
+        core.record(made.ok_or("already registered")?.1)?;
+        let options = ServeOptions {
+            project: repo.clone(),
+            config_text: String::new(),
+            claude: "false".into(),
+        };
+        let mut driver = build_driver(&mut core, options)?;
+        let mut launching = crate::sessiontask::tests::launching("sh")?;
+        launching.tag.record.number = "creation-1".into();
+        launching.tag.record.role = Role::Center;
+        launching.tag.unit = String::new();
+        launching.args = vec!["-c".into(), CREATION.into(), repo.display().to_string()];
+        driver.host().ok_or("no host")?.launch(launching)?;
+        let done = |core: &Core| {
+            let mut events = core.events_after(0).iter().map(|r| r.event());
+            events.any(|e| e.kind == "project_step_done")
+        };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !done(&core) && Instant::now() < deadline {
+            driver.turn(&mut core);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let next = kapel_project::steplog::progress("demo", core.events_after(0)).next();
+        assert_eq!(next, Some(Step::Principles), "{:#?}", core.events_after(0));
         Ok(())
     }
 

@@ -40,6 +40,7 @@ use crate::remoteclone::RemoteRepo;
 use crate::remotefeed::{read_unit, source};
 use crate::resume::Resume;
 use crate::reviews::{ReviewCtx, Reviews};
+use crate::stepkeeper::StepKeeper;
 use crate::subdesk::SubDesk;
 use crate::suite::Suites;
 use crate::systemsgate::steps_for;
@@ -92,6 +93,8 @@ pub struct LocalFeed {
     rules: Vec<(String, Option<String>)>,
     remote: Option<Arc<RemoteRepo>>,
     fleet: BTreeMap<String, Arc<RemoteRepo>>,
+    /// Keeps the template steps of a new project going (R-109).
+    steps: Option<StepKeeper>,
 }
 
 impl LocalFeed {
@@ -117,6 +120,7 @@ impl LocalFeed {
             rules: Vec::new(),
             remote: None,
             fleet: BTreeMap::new(),
+            steps: None,
         }
     }
 
@@ -143,6 +147,12 @@ impl LocalFeed {
     /// Tells the feed the code rules a reviewer may report as violated.
     pub fn with_rules(mut self, rules: Vec<(String, Option<String>)>) -> Self {
         self.rules = rules;
+        self
+    }
+
+    /// Records the template steps of the creation sessions with `keeper` (R-109, R-142).
+    pub fn with_steps(mut self, keeper: StepKeeper) -> Self {
+        self.steps = Some(keeper);
         self
     }
 
@@ -354,6 +364,13 @@ impl Feed for LocalFeed {
                     if matches!(line, Incoming::Result { .. }) {
                         lines.flush(core);
                     }
+                    // A creation session that ended its turn is due for its next template step (R-109).
+                    if let (Incoming::Result { is_error: false, .. }, Some(keeper)) = (&line, &mut self.steps)
+                        && tag.unit.is_empty()
+                        && tag.record.number.starts_with("creation-")
+                    {
+                        keeper.turn_ended(&tag.record.number);
+                    }
                     if owner && matches!(line, Incoming::Result { .. }) {
                         self.parts.host.close(&tag.record.number);
                         self.finished.insert(tag.record.number.clone());
@@ -464,6 +481,11 @@ impl Feed for LocalFeed {
             }
         }
         lines.flush(core);
+        if let Some(keeper) = &mut self.steps
+            && let Err(error) = keeper.advance(core, &self.parts.project.name, &self.parts.host)
+        {
+            eprintln!("kapel: the template steps are not kept: {error}");
+        }
         crate::sessionnotes::withdraw_requests(core, &self.parts.host, &self.parts.project.name);
         self.remote_ends(core, &mut signals);
         let (reviews, finished) = (&mut self.reviews, &mut self.finished);
