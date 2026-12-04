@@ -209,7 +209,7 @@
 | `crates/kapel-project/src/connections.rs` | The connections of a project and its primary one: the checks of a list, the event that sets it and its fold (R-140, R-099). |
 | `crates/kapel-project/src/corecheck.rs` | The stored rules core checked again against the current rules and limit (R-085). |
 | `crates/kapel-project/src/description.rs` | The project description with its four parts and unclear marks (R-023). |
-| `crates/kapel-project/src/fastchecks.rs` | The fast checks a project declares in the [fast] table of .kapel/project.toml (R-050, R-052, R-053). |
+| `crates/kapel-project/src/fastchecks.rs` | The fast checks and mutant commands a project declares in .kapel/project.toml (R-050, R-052, R-053, R-056). |
 | `crates/kapel-project/src/folders.rs` | The folder browser of this machine: list, create and ensure folders (R-142). |
 | `crates/kapel-project/src/lib.rs` | Kapel projects: registration, new-project template, description, stack, structure and skeleton. |
 | `crates/kapel-project/src/localproject.rs` | The types of a project's run settings and the parsing of the text of .kapel/project.toml (R-013, R-106, R-133). |
