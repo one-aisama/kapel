@@ -664,6 +664,7 @@
 | `crates/kapel/src/remover.rs` | The unit folder remover: runs the due removals off the turn, journals and retries them (R-015, R-063, R-072, R-077). |
 | `crates/kapel/src/reportcheck.rs` | Records a commit named in an executor's final text that differs from the one the program read (R-058). |
 | `crates/kapel/src/resume.rs` | The restart state of one feed: orphaned units are given out again (R-010, R-015, R-099). |
+| `crates/kapel/src/retryplace.rs` | Where a further try of a run goes, and its gate on another device of the same system (R-064, R-063, R-133). |
 | `crates/kapel/src/reviewjournal.rs` | What the journal says about a handed-in commit under review (R-057, R-058). |
 | `crates/kapel/src/reviews.rs` | Pending reviews: the gate and the review of a handed-in commit join into the Gated signal (R-050, R-057, R-058). |
 | `crates/kapel/src/rollbackjob.rs` | The revert of a guilty merge, made and checked in a fresh clone (R-079, R-041). |

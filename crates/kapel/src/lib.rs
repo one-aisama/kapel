@@ -86,6 +86,7 @@ pub mod remoteserve;
 pub mod remover;
 mod reportcheck;
 pub mod resume;
+pub mod retryplace;
 mod reviewjournal;
 pub mod reviews;
 pub mod rollbackjob;
