@@ -135,7 +135,8 @@ impl From<CoreError> for StartLineError {
 /// not admitted launches nothing, queues no run and leaves the unit stuck too (R-015). What is written after the launch,
 /// and what a failed or refused start writes, is each one all-or-nothing batch (R-099). A run that must wait, or whose
 /// sole device has no room for it, is only queued and its unit stays running; `start_waiting` launches it later
-/// (R-068, R-115). A unit with a queued run (`waiting_run`) gets no second one: that run is handed to `start_waiting`.
+/// (R-068, R-115). A unit with a queued run gets no second one: the run of `waiting_run`, or else an earlier one still
+/// queued, is handed to `start_waiting`.
 pub fn start_line(
     core: &mut Core,
     project: &str,
@@ -143,7 +144,9 @@ pub fn start_line(
     unit: &str,
 ) -> Result<LineStart, StartLineError> {
     require_running(core, project, unit)?;
-    if let Some(run) = waiting_run(core.events_after(0), project, unit) {
+    let events = core.events_after(0);
+    let earlier = || queued_runs(events, project, unit).first().copied();
+    if let Some(run) = waiting_run(events, project, unit).or_else(earlier) {
         return start_waiting(core, project, executor, unit, run);
     }
     let (run_kind, needs) = match executor.needs(unit) {
@@ -171,7 +174,9 @@ pub fn start_line(
 }
 
 /// Launches a run that `start_line` left waiting; a refusal or failure ends it with no result, as in `start_line`
-/// (R-068). A run that is still held back stays waiting and nothing is written (R-067, R-115).
+/// (R-068). A run that is still held back stays waiting and nothing is written (R-067, R-115). A run that is not
+/// queued for the unit is refused: nothing is admitted, launched or written, and the answer is `Waiting`, so that a
+/// caller going through a run list passes on to its next run.
 pub fn start_waiting(
     core: &mut Core,
     project: &str,
@@ -180,13 +185,33 @@ pub fn start_waiting(
     run: RunId,
 ) -> Result<LineStart, StartLineError> {
     require_running(core, project, unit)?;
-    if is_held(core, project, executor, unit) {
+    let queued = queued_runs(core.events_after(0), project, unit).contains(&run);
+    if !queued || is_held(core, project, executor, unit) {
         return Ok(LineStart::Waiting(run));
     }
     match admit(core, executor, unit) {
         Ok(starter) => launch(core, project, executor, unit, run, starter),
         Err(rejected) => refuse(core, project, unit, Some(run), rejected),
     }
+}
+
+/// In queue order, the runs queued for the unit that were not started, finished or cancelled since (R-068).
+fn queued_runs(events: &[Recorded], project: &str, unit: &str) -> Vec<RunId> {
+    let mut queued = Vec::new();
+    for event in events.iter().map(Recorded::event).filter(|e| e.project == project) {
+        let named = event.run.as_deref().and_then(|run| run.parse().ok());
+        let gone = match event.kind.as_str() {
+            kind::RUN_QUEUED if event.unit.as_deref() == Some(unit) => {
+                queued.extend(named.map(RunId));
+                continue;
+            }
+            kind::RUN_STARTED | kind::RUN_FINISHED => named,
+            "run_cancelled" => event.data.as_ref().and_then(|data| data.get("run")?.as_u64()),
+            _ => continue,
+        };
+        queued.retain(|run| gone != Some(run.0));
+    }
+    queued
 }
 
 /// Whether the unit's run cannot start now: it must wait, or the sole device has no room for it (R-064, R-067).
@@ -519,6 +544,47 @@ mod tests {
             open_run(core.events_after(0), "p", "U-1"),
             Some((RunId(1), "dev-a".into()))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_waiting_unit_keeps_its_one_queued_run_when_it_is_started_again() -> R {
+        let (_dir, mut core, _result, _kinds) = run("again", &mut Busy(true))?;
+        let before = core.events_after(0).len();
+        let again = start_line(&mut core, "p", &mut Busy(true), "U-1").map_err(|e| format!("{e:?}"))?;
+        assert_eq!(
+            (again, core.events_after(0).len()),
+            (LineStart::Waiting(RunId(1)), before)
+        );
+        let free = start_line(&mut core, "p", &mut Busy(false), "U-1").map_err(|e| format!("{e:?}"))?;
+        assert_eq!(free, LineStart::Started(RunId(1)));
+        let recorded = core.events_after(0).iter().skip(before);
+        let kinds: Vec<_> = recorded.map(|r| r.event().kind.as_str()).collect();
+        assert_eq!(kinds, ["session_created", "run_started", "active_started"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_run_that_is_not_queued_for_the_unit_is_not_started() -> R {
+        let mut executor = Admitting {
+            answer: Ok(Some("S-9".into())),
+            launched: 0,
+        };
+        let (_dir, mut core, _result, _kinds) = run("unqueued", &mut executor)?;
+        let needs = Requirements::default();
+        // Run 1 is started; 2 is another unit's, 3 another project's, 4 finished, 5 cancelled, 6 unknown.
+        for (project, id, unit) in [("p", 2, "U-2"), ("q", 3, "U-1"), ("p", 4, "U-1"), ("p", 5, "U-1")] {
+            record_run_queued_with(&mut core, project, RunId(id), unit, RunKind::Short, &needs)?;
+        }
+        record_run_finished(&mut core, "p", RunId(4), "U-1", None, RunOutcome::NoResult)?;
+        let cancelled = json!({"run": 5});
+        core.record(draft_in("p", "run_cancelled", Role::Program, Some("U-1"), cancelled))?;
+        let before = core.events_after(0).len();
+        for id in 1..=6 {
+            let refused = start_waiting(&mut core, "p", &mut executor, "U-1", RunId(id));
+            assert_eq!(refused.map_err(|e| format!("{e:?}"))?, LineStart::Waiting(RunId(id)));
+        }
+        assert_eq!((executor.launched, core.events_after(0).len()), (1, before));
         Ok(())
     }
 

@@ -1,5 +1,6 @@
 //! The merge of a queued unit, prepared and checked in its own thread (R-041, R-076, R-077).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
@@ -7,6 +8,10 @@ use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 
 use crate::fullrunjob::record_merge_checked;
+use crate::limiterwait::wait_while_busy;
+use crate::localos::local_os;
+use crate::remoteclone::RemoteRepo;
+use crate::retryplace;
 use crate::suite::Suites;
 use kapel_core::core::Core;
 use kapel_gate::steps::Gate;
@@ -83,27 +88,36 @@ pub enum Settled {
 /// Merges and runs `steps` on the merged tree in a new thread. The queue, the journal and the
 /// main branch are left to the caller: the core cannot be sent into a thread.
 pub fn spawn_merge(ask: MergeAsk, steps: Vec<Step>, limiter: Limiter) -> JoinHandle<Ran> {
-    spawn_merge_flagged(ask, steps, limiter, None, Arc::default())
+    spawn_merge_flagged(ask, steps, limiter, None, Arc::default(), None)
 }
 
 /// [`spawn_merge`] with the package `version` of the unit's system as it is now, where the thread
-/// sets `waited` when the limiter is busy (R-072).
+/// sets `waited` when the limiter is busy (R-072). With a `place` the gate steps run on that
+/// device (R-064).
 pub(crate) fn spawn_merge_flagged(
     ask: MergeAsk,
     steps: Vec<Step>,
     limiter: Limiter,
     version: Option<u32>,
     waited: Arc<AtomicBool>,
+    place: Option<Arc<RemoteRepo>>,
 ) -> JoinHandle<Ran> {
     std::thread::spawn(move || {
-        let result = check_flagged(&ask, &steps, &limiter, version, &waited).map_err(|error| error.to_string());
+        let result = check_flagged(&ask, &steps, &limiter, version, &waited, place.as_ref());
+        let result = result.map_err(|error| error.to_string());
         Ran { ask, result }
     })
 }
 
 /// Prepares and checks the merge, and removes the merge folder if this run made it.
-pub(crate) fn check(ask: &MergeAsk, steps: &[Step], limiter: &Limiter) -> Result<Checked, MergeRunError> {
-    check_flagged(ask, steps, limiter, None, &AtomicBool::new(false))
+/// With a `place` the gate steps run on that device (R-064).
+pub(crate) fn check(
+    ask: &MergeAsk,
+    steps: &[Step],
+    limiter: &Limiter,
+    place: Option<&Arc<RemoteRepo>>,
+) -> Result<Checked, MergeRunError> {
+    check_flagged(ask, steps, limiter, None, &AtomicBool::new(false), place)
 }
 
 fn check_flagged(
@@ -112,6 +126,7 @@ fn check_flagged(
     limiter: &Limiter,
     version: Option<u32>,
     waited: &AtomicBool,
+    place: Option<&Arc<RemoteRepo>>,
 ) -> Result<Checked, MergeRunError> {
     let map = ask.code_map.as_deref();
     let (main, base) = (&ask.main_branch, ask.base.as_deref());
@@ -131,13 +146,11 @@ fn check_flagged(
                 // Read before the gate: nothing the gate writes can freshen a stale map.
                 let tree = MapTree::read(&ask.folder, ask.code_map.as_deref())?;
                 let run = match merge_sandbox(crate::wingate::sandbox(), &ask.project, &ask.folder) {
-                    Some(sandbox) => ask.suites.run_waiting(&ask.folder, steps, limiter, &sandbox, waited),
-                    None => GateRun {
-                        gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
-                        prepare_output: None,
-                        crashed: Vec::new(),
-                        limiter_busy: false,
+                    Some(sandbox) => match place {
+                        Some(remote) => run_on(remote, ask, &new, steps, (limiter, &sandbox), waited),
+                        None => ask.suites.run_waiting(&ask.folder, steps, limiter, &sandbox, waited),
                     },
+                    None => unrun(steps, false),
                 };
                 let GateRun {
                     gate,
@@ -163,6 +176,42 @@ fn check_flagged(
     checked
 }
 
+/// The gate of the merge `commit` on `remote`. Listed suites are first split into their parts
+/// here, in the merge folder, as for a local gate (R-064, R-071).
+fn run_on(
+    remote: &Arc<RemoteRepo>,
+    ask: &MergeAsk,
+    commit: &str,
+    steps: &[Step],
+    (limiter, sandbox): (&Limiter, &Sandbox),
+    waited: &AtomicBool,
+) -> GateRun {
+    let units = ask.folder.parent().unwrap_or(&ask.folder);
+    let run = || {
+        let (mut busy, steps) = (false, steps.to_vec());
+        let parts = ask
+            .suites
+            .expand(steps, &ask.folder, units, limiter, sandbox, &mut busy);
+        if busy {
+            return unrun(&parts, true);
+        }
+        let (remote, repo) = (Arc::clone(remote), ask.repo.clone());
+        let thread = retryplace::spawn_retry_gate(remote, repo, ask.unit.clone(), commit.to_owned(), parts.clone());
+        thread.join().unwrap_or_else(|_| unrun(&parts, false))
+    };
+    wait_while_busy(run, std::thread::sleep, waited)
+}
+
+/// A gate of which no step ran, which is no result.
+fn unrun(steps: &[Step], limiter_busy: bool) -> GateRun {
+    GateRun {
+        gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
+        prepare_output: None,
+        crashed: Vec::new(),
+        limiter_busy,
+    }
+}
+
 /// `base` as the sandbox of the merge gate of `project` in `folder`. Unit gate steps can write
 /// the build folder of the project store, so a cargo project gets one of the merge gate's own,
 /// made here. `None` means that it cannot be made, and then the gate must not run (R-077).
@@ -185,15 +234,20 @@ pub(crate) fn merge_sandbox(base: Sandbox, project: &str, folder: &Path) -> Opti
 /// Settles what the merge thread found, on the thread of the loop: a green merge moves the main
 /// branch, a conflict or a red gate fails the unit (R-041, R-049, R-076, R-077).
 pub fn settle(core: &mut Core, ran: Ran) -> Settled {
+    settle_on(core, ran, &BTreeMap::new())
+}
+
+/// [`settle`] with the devices a further try of the merge gate may run on.
+pub(crate) fn settle_on(core: &mut Core, ran: Ran, fleet: &BTreeMap<String, Arc<RemoteRepo>>) -> Settled {
     // A faulted journal cannot record the end of the merge: it runs again after recovery, and is never held.
     if let Some(fault) = core.journal_fault() {
         return Settled::Retry(fault.to_owned());
     }
-    settled(core, ran).unwrap_or_else(Settled::Held)
+    settled(core, ran, fleet).unwrap_or_else(Settled::Held)
 }
 
 /// [`settle`], where the error is why the unit is held.
-fn settled(core: &mut Core, ran: Ran) -> Result<Settled, String> {
+fn settled(core: &mut Core, ran: Ran, fleet: &BTreeMap<String, Arc<RemoteRepo>>) -> Result<Settled, String> {
     let Ran { ask, result } = ran;
     let checked = result?;
     if let Checked::Merged {
@@ -203,7 +257,7 @@ fn settled(core: &mut Core, ran: Ran) -> Result<Settled, String> {
     {
         let data = serde_json::json!({"output": output, "gate": "merge"});
         // A failed write is only printed, the fault stays set in the core (R-041).
-        if let Err(error) = record(core, &ask, "prepare_failed", data) {
+        if let Err(error) = record(core, &ask, "prepare_failed", data, None) {
             eprintln!("kapel: an event is not recorded: {error}");
         }
     }
@@ -237,7 +291,7 @@ fn settled(core: &mut Core, ran: Ran) -> Result<Settled, String> {
         Some((new, tree, gate, steps)) => match gate.outcome() {
             RunOutcome::Green => Some((new, tree, steps)),
             RunOutcome::Red => None,
-            RunOutcome::NoResult => return no_result(core, &ask),
+            RunOutcome::NoResult => return no_result(core, &ask, fleet),
         },
         None => None,
     };
@@ -270,26 +324,40 @@ fn settled(core: &mut Core, ran: Ran) -> Result<Settled, String> {
 }
 
 /// A merge gate with no result runs again for the same hand-in, journaled as `merge_retried`, as
-/// often as the setting device_loss_retries allows; then the unit is held (R-064).
-fn no_result(core: &mut Core, ask: &MergeAsk) -> Result<Settled, String> {
+/// often as the setting device_loss_retries allows; then the unit is held. The record names the
+/// device of the next try (R-064).
+fn no_result(core: &mut Core, ask: &MergeAsk, fleet: &BTreeMap<String, Arc<RemoteRepo>>) -> Result<Settled, String> {
     let why = "the merge gate gave no result";
     let limit = device_loss_retries(core.events_after(0), &ask.project);
-    let events = core.events_after(0).iter().rev().map(Recorded::event);
-    let own = events.filter(|e| e.project == ask.project && e.unit.as_deref() == Some(&ask.unit));
-    // Counted from the hand-in, not by commit: each try of a rollback makes a new revert commit.
-    let since = own.take_while(|e| e.kind != "result_handed_in");
-    let done = since.filter(|e| e.kind == "merge_retried").count() as u64;
+    let done = retries(core.events_after(0), &ask.project, &ask.unit);
     if done >= limit {
         return Err(why.to_owned());
     }
     let data = serde_json::json!({"try": done + 1});
     // A faulted journal is never a hold: the merge runs again after recovery.
-    let written = record(core, ask, "merge_retried", data);
+    let next = retryplace::place(fleet, local_os(), done + 1);
+    let device = next.as_ref().map_or("local", |remote| remote.device.id.as_str());
+    let written = record(core, ask, "merge_retried", data, Some(device.to_owned()));
     Ok(Settled::Retry(written.err().unwrap_or_else(|| why.to_owned())))
 }
 
+/// The `merge_retried` tries of `unit` since its hand-in.
+pub(crate) fn retries(events: &[Recorded], project: &str, unit: &str) -> u64 {
+    let events = events.iter().rev().map(Recorded::event);
+    let own = events.filter(|e| e.project == project && e.unit.as_deref() == Some(unit));
+    // Counted from the hand-in, not by commit: each try of a rollback makes a new revert commit.
+    let since = own.take_while(|e| e.kind != "result_handed_in");
+    since.filter(|e| e.kind == "merge_retried").count() as u64
+}
+
 /// Records the program event `kind` of the merge of `ask`.
-fn record(core: &mut Core, ask: &MergeAsk, kind: &str, data: serde_json::Value) -> Result<(), String> {
+fn record(
+    core: &mut Core,
+    ask: &MergeAsk,
+    kind: &str,
+    data: serde_json::Value,
+    device: Option<String>,
+) -> Result<(), String> {
     let event = Event {
         seq: 0,
         kind: kind.to_owned(),
@@ -303,7 +371,7 @@ fn record(core: &mut Core, ask: &MergeAsk, kind: &str, data: serde_json::Value) 
         unit: Some(ask.unit.clone()),
         attempt: None,
         run: None,
-        device: None,
+        device,
         commit: Some(ask.change.clone()),
         package_version: None,
         outcome: None,
@@ -568,7 +636,7 @@ pub(crate) mod tests {
             }
             let waited = Arc::new(AtomicBool::new(false));
             let steps = gate_steps(&project, "", 30);
-            let thread = spawn_merge_flagged(ask, steps, limiter, None, Arc::clone(&waited));
+            let thread = spawn_merge_flagged(ask, steps, limiter, None, Arc::clone(&waited), None);
             let ran = thread.join().map_err(|_| "the merge thread panicked")?;
             let Checked::Merged { gate, steps, .. } = ran.result? else {
                 return Err("expected a merge".into());

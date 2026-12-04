@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use super::Sample;
 use crate::data::Refusal;
 use crate::data::card::{
-    CardInfo, CardSource, Document, Environment, MergeState, Section, Structure, WaitingUnit, Work, WorkState,
+    CardInfo, CardSource, Document, Environment, Limit, LimitChange, MergeState, Section, Structure, WaitingUnit, Work,
+    WorkState,
 };
 use crate::text;
 
@@ -180,6 +181,27 @@ impl CardSource for Sample {
         })
     }
 
+    fn limits(&self, project: &str) -> Vec<Limit> {
+        if project != "shop-bot" {
+            return Vec::new();
+        }
+        let limit = |name: &str, value, history| Limit {
+            name: name.to_owned(),
+            value,
+            history,
+        };
+        let raised = LimitChange {
+            was: 4,
+            became: 6,
+            who: "owner".to_owned(),
+            why: "more units finish at once".to_owned(),
+        };
+        vec![
+            limit("merge_window", 6, vec![raised]),
+            limit("rules_core_limit", 200, Vec::new()),
+        ]
+    }
+
     fn systems_to_choose(&self) -> Vec<(String, String)> {
         self.card.info.systems.clone()
     }
@@ -270,6 +292,16 @@ mod tests {
         });
         assert_eq!(shown, Some((Some("3".to_owned()), (2, 2))));
         assert_eq!(sample.environment("crm-sync"), None);
+    }
+
+    #[test]
+    fn only_shop_bot_has_two_sample_limits_one_of_them_changed() {
+        let sample = Sample::default();
+        let limits = sample.limits("shop-bot");
+        let shown: Vec<_> = limits.iter().map(|l| (l.value, l.history.len())).collect();
+        assert_eq!(shown, [(6, 1), (200, 0)]);
+        assert_eq!(limits[0].history[0].became, limits[0].value);
+        assert!(sample.limits("crm-sync").is_empty());
     }
 
     #[test]

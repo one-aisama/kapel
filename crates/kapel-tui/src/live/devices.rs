@@ -1,5 +1,7 @@
 //! The live devices and Processes page: the devices and machines of the link, its jobs and their journal (R-120).
 
+mod run;
+
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kapel_link::{Action, DeviceRow, FinishedJob, JobKind, JobOutcome, Page, Query};
@@ -7,6 +9,7 @@ use kapel_link::{Action, DeviceRow, FinishedJob, JobKind, JobOutcome, Page, Quer
 use super::Live;
 use crate::data::Refusal;
 use crate::data::devices::{DeviceInfo, DeviceSource, Presence};
+use crate::data::processes::run::RunDetails;
 use crate::data::processes::{Job, JobState, Machine, ProcessSource};
 use crate::text::fill;
 
@@ -132,6 +135,17 @@ impl ProcessSource for Live {
         let now_ms = since_epoch.and_then(|passed| u64::try_from(passed.as_millis()).ok());
         let running = page.active.into_iter().map(|row| active(row, now_ms));
         running.chain(page.journal.into_iter().map(finished)).collect()
+    }
+
+    fn run_details(&self, project: &str, run: &str) -> Option<RunDetails> {
+        let query = Query::ProjectRun {
+            project: project.to_owned(),
+            run: run.to_owned(),
+        };
+        match self.page(&query) {
+            Some(Page::ProjectRun(page)) => Some(run::details(page)),
+            _ => None,
+        }
     }
 }
 

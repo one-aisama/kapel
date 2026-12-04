@@ -53,9 +53,11 @@ pub struct ServeOptions {
     pub claude: String,
 }
 
-/// The pages of a served core: live facts come from the driver's session host, none without one (R-125).
-pub fn pages(driver: Option<&Driver>) -> Box<dyn Pages> {
-    let Some((driver, host)) = driver.and_then(|driver| Some((driver, driver.host()?))) else {
+/// The pages of a served core: live facts come from the session hosts of the drivers, none without one (R-125).
+/// What belongs to no one project is the first driver's (R-060).
+pub fn pages<'a>(drivers: impl IntoIterator<Item = &'a Driver>) -> Box<dyn Pages> {
+    let mut hosted = drivers.into_iter().filter_map(|driver| Some((driver, driver.host()?)));
+    let Some((driver, host)) = hosted.next() else {
         return Box::new(Backend::new(NoLive));
     };
     let mut live = HostLive::new(host).with_ssh_devices(driver.ssh_devices().to_vec());
@@ -68,10 +70,13 @@ pub fn pages(driver: Option<&Driver>) -> Box<dyn Pages> {
     if let Some(parts) = driver.creation() {
         live = live.with_outside(PathBuf::from(&parts.claude)).with_creation(parts);
     }
-    match driver.served() {
-        Some((name, folder)) => Box::new(Backend::new(live.with_project(name, folder))),
-        None => Box::new(Backend::new(live)),
+    if let Some((name, folder)) = driver.served() {
+        live = live.with_project(name, folder);
     }
+    for (other, host) in hosted {
+        live = live.with_further(host, other.served(), other.creation());
+    }
+    Box::new(Backend::new(live))
 }
 
 /// The driver of `kapel serve --project`: checks this device, then builds with the local config and `claude`.
@@ -79,9 +84,11 @@ pub fn pages(driver: Option<&Driver>) -> Box<dyn Pages> {
 /// (R-060, R-063).
 pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -> Result<Driver, String> {
     if let Some(device) = device {
-        let name = read_project(core, &project)?.0.file.name;
+        let file = read_project(core, &project)?.0.file;
+        let name = file.name;
         let driver = crate::remoteserve::remote_driver(core, project, &device)?;
         let config = local_config_text(&|name| std::env::var(name).ok())?;
+        check_core_machine(core, &name, &file.env_version, "claude", &config)?;
         return with_ssh_desk(core, driver, &name, &config, &device);
     }
     if cfg!(windows) {
@@ -102,6 +109,26 @@ pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -
     check.accepted()?;
     let driver = driver.with_cleaning(kapel_runs::sandbox::Sandbox::default().host.data_home);
     with_local_desk(core, driver, &name, &config_text)
+}
+
+/// Records the check of the core's machine when the sessions run on an ssh device, so that the machine has its
+/// real card and state (R-062, R-067). A rejected card is only recorded; a check that cannot run is printed.
+fn check_core_machine(
+    core: &mut Core,
+    project: &str,
+    env_version: &str,
+    claude: &str,
+    config_text: &str,
+) -> Result<(), String> {
+    match check_local_device(claude, project, env_version, config_text) {
+        Ok(check) => {
+            record_local_check(core, &check.card, &check.verdict).map_err(named("the record of the local device check"))
+        }
+        Err(error) => {
+            eprintln!("kapel serve: the local device is not checked: {error}");
+            Ok(())
+        }
+    }
 }
 
 /// One [`local_driver`] per project folder, in the order given, on the one core, with one set of owner stops
@@ -579,6 +606,40 @@ done
         driver.turn(&mut core);
         let mut events = core.events_after(0).iter().map(|r| r.event());
         assert!(!events.any(|e| e.kind == "device_vanished" && e.device.as_deref() == Some("local")));
+        Ok(())
+    }
+
+    #[test]
+    fn the_check_of_the_cores_machine_ends_its_checking_state() -> Outcome {
+        let (dir, _) = sample("coremachine")?;
+        let claude = dir.0.join("claude");
+        // A child writes the script, as above.
+        let write = r#"printf '#!/bin/sh\necho "2.1.0 (Claude Code)"\n' > "$1" && chmod +x "$1""#;
+        let mut sh = std::process::Command::new("sh");
+        assert!(sh.args(["-c", write, "sh"]).arg(&claude).status()?.success());
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        // What the build of the driver leaves: the short card.
+        local_device_added(&mut core)?;
+        check_core_machine(&mut core, "demo", "3", &claude.to_string_lossy(), "")?;
+        let events: Vec<_> = core.events_after(0).iter().map(|r| r.event()).collect();
+        let [.., added, outcome] = events.as_slice() else {
+            return Err(format!("{events:#?}").into());
+        };
+        assert_eq!(
+            (added.kind.as_str(), added.device.as_deref()),
+            ("device_added", Some("local"))
+        );
+        assert!(
+            added.data.as_ref().is_some_and(|card| card["os_version"].is_string()),
+            "{added:?}"
+        );
+        assert!(
+            ["device_confirmed", "device_rejected"].contains(&outcome.kind.as_str()),
+            "{outcome:?}"
+        );
+        let id = kapel_device::DeviceId::new("local").map_err(|error| format!("{error:?}"))?;
+        let pool = crate::devpool::DevicePool::rebuild(core.events_after(0), "demo").pool;
+        assert_eq!(pool.state(&id), Some(kapel_device::PoolState::InPool), "{outcome:?}");
         Ok(())
     }
 
