@@ -2,21 +2,31 @@
 
 use crate::app::App;
 use crate::data::Refusal;
-use crate::data::devices::DeviceInfo;
+use crate::data::devices::{DeviceInfo, Presence};
 use crate::data::processes::{Job, JobState};
 use crate::draw::rows::{Align, Row, Table, blank, c, cs, head, info, kv, kv_styled, text};
 use crate::draw::view::{View, hints};
 use crate::pages::{Page, PageImpl, Win};
 use crate::text::{fill, t};
 use crate::theme;
+use ratatui::style::Style;
+
+/// The locale key of the state of the device and its style.
+pub(crate) fn state_of(device: &DeviceInfo) -> (&'static str, Style) {
+    if device.withdrawn {
+        return ("connect.state_withdrawn", theme::dim());
+    }
+    match device.presence {
+        Presence::Online => ("connect.state_online", theme::bright()),
+        Presence::Checking => ("connect.state_checking", theme::text()),
+        Presence::Vanished => ("connect.state_vanished", theme::dim()),
+        Presence::Unknown => ("connect.state_unknown", theme::dim()),
+    }
+}
 
 /// The state and the properties of the device.
 fn detail_rows(device: &DeviceInfo) -> Vec<Row> {
-    let (state, style) = if device.withdrawn {
-        ("connect.state_withdrawn", theme::dim())
-    } else {
-        ("connect.state_online", theme::bright())
-    };
+    let (state, style) = state_of(device);
     let places = device.busy.zip(device.slots);
     let places = places.map(|(busy, slots)| format!("{busy} / {slots}"));
     let memory = device.mem_used_gb.zip(device.mem_total_gb).map(|(used, total)| {
@@ -190,6 +200,25 @@ mod tests {
         let uncounted = t("connect.withdrawn_uncounted");
         assert_ne!(uncounted, "connect.withdrawn_uncounted");
         assert_eq!(withdrawn_text(None), uncounted);
+    }
+
+    #[test]
+    fn a_device_outside_the_pool_is_not_shown_as_online() {
+        let mut device = sample_app().source.devices().remove(0);
+        let cases = [
+            (Presence::Checking, "connect.state_checking"),
+            (Presence::Vanished, "connect.state_vanished"),
+            (Presence::Unknown, "connect.state_unknown"),
+        ];
+        for (presence, key) in cases {
+            device.presence = presence;
+            assert_ne!(t(key), key);
+            assert_ne!(t(key), t("connect.state_online"));
+            assert_eq!(detail_rows(&device)[0].cells[1].text, t(key));
+        }
+        device.withdrawn = true;
+        let shown = &detail_rows(&device)[0].cells[1].text;
+        assert_eq!(*shown, t("connect.state_withdrawn"));
     }
 
     #[test]

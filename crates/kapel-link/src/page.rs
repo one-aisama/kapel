@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     AttemptPage, ConnectionRow, Conversation, DeviceRow, EnvironmentSection, Folders, Health, Jobs, JournalPage,
     LimitRow, MergeSection, MetricLine, NewProjectChoices, NormsPage, Notification, Processes, ProjectInfo, ProjectRow,
-    ProjectSessions, ProjectSettings, ProjectState, RunPage, SettingRow, Structure, SystemPage, SystemRow,
-    VersionsPage,
+    ProjectSessions, ProjectSettings, ProjectState, RunPage, SessionDefaults, SettingRow, Structure, SystemPage,
+    SystemRow, VersionsPage,
 };
 
 /// The answer to a page query, one variant for each query.
@@ -38,6 +38,7 @@ pub enum Page {
     Notifications(Vec<Notification>),
     Settings(Vec<SettingRow>),
     NewProjectChoices(NewProjectChoices),
+    NewSessionDefaults(SessionDefaults),
     Folders(Folders),
     Health(Health),
     Journal(JournalPage),

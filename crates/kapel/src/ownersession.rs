@@ -37,7 +37,16 @@ pub fn continue_owner(
     closed: SessionRecord,
     message: &str,
 ) -> Result<SessionRecord, String> {
-    let harness = harness_session(core.events_after(0), &closed.number)
+    let (parameters, resumed) = continuation(core.events_after(0), closed)?;
+    launch(parts, core, project, parameters, message, Some(resumed), None)
+}
+
+/// The parameters of the session that continues `closed`, and `closed` with its harness id, for `launch`.
+pub(crate) fn continuation(
+    events: &[Recorded],
+    closed: SessionRecord,
+) -> Result<(NewSession, (SessionRecord, String)), String> {
+    let harness = harness_session(events, &closed.number)
         .ok_or_else(|| format!("session {} has no harness session to continue", closed.number))?;
     let parameters = NewSession {
         device: closed.device.clone(),
@@ -48,8 +57,7 @@ pub fn continue_owner(
         permissions: closed.permissions,
         started_by: closed.started_by.clone(),
     };
-    let resumed = Some((closed, harness));
-    launch(parts, core, project, parameters, message, resumed, None)
+    Ok((parameters, (closed, harness)))
 }
 
 /// The harness's own id of session `number`, as its latest session_init in the journal names it.
@@ -112,7 +120,7 @@ pub(crate) fn launch(
     launch.args.extend(resume_args);
     let record = started.record;
     let (program, args) = match far {
-        Some(far) => far.command(&parts.claude, &record, launch.args)?,
+        Some(far) => far.command(&parts.host, &parts.claude, &record, launch.args)?,
         None => {
             let args = claude_args(&record, &parts.claude, Path::new(&record.folder), launch.args);
             ("sh".to_string(), args)

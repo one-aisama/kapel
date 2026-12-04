@@ -26,12 +26,12 @@ pub struct Request {
     pub limit_secs: u64,
     /// The new file that takes both outputs of the step.
     pub output: PathBuf,
-    /// The file that takes the result.
+    /// The file that takes the result; it lies in the folder `result` of the run folder, which the step cannot write.
     pub result: PathBuf,
 }
 
 /// Runs the step of the request file at `path` and writes its exit code, or that it timed out, to the result file.
-/// Any failure is an error and leaves no result file.
+/// Any failure is an error and leaves no result file. Only Windows runs a step.
 pub fn run_request(path: &Path) -> io::Result<()> {
     let request: Request = serde_json::from_slice(&std::fs::read(path)?)?;
     // An earlier result must not pass for the result of this run.
@@ -59,9 +59,41 @@ fn code_of(text: &str) -> Option<i32> {
     (result_text(Some(code)) == text).then_some(code)
 }
 
-/// Runs the step and waits; `None` is a time out. No system runs a step yet.
+/// Starts the step under a write-restricted token in its own job and waits; `None` is a time out.
+#[cfg(windows)]
+fn run(request: &Request) -> io::Result<Option<i32>> {
+    use kapel_winsandbox::attrs::StdHandles;
+    use kapel_winsandbox::job::Job;
+    use kapel_winsandbox::sid::Sid;
+    use kapel_winsandbox::spawn::{Outcome, Start, spawn};
+    use kapel_winsandbox::token::Token;
+
+    let run = Sid::from_text(&request.run_sid)?;
+    let logon = Sid::current_logon()?;
+    let everyone = Sid::from_text("S-1-1-0")?;
+    let system = Sid::from_text("S-1-5-18")?;
+    let user = Sid::current_user()?;
+    let token = Token::write_restricted(&[&run, &logon, &everyone], &[&logon, &run, &system, &user])?;
+    let job = Job::kill_on_close()?;
+    let std = StdHandles::new(&request.output)?;
+    let pairs = request.environment.iter();
+    let environment: Vec<(&str, &str)> = pairs.map(|(name, value)| (name.as_str(), value.as_str())).collect();
+    let start = Start {
+        command_line: &request.command_line,
+        environment: &environment,
+        folder: &request.folder,
+        desktop: Some(&request.desktop),
+    };
+    let limit = std::time::Duration::from_secs(request.limit_secs);
+    match spawn(&token, &job, &std, &start)?.wait(limit)? {
+        Outcome::Exited(code) => Ok(Some(code.cast_signed())),
+        Outcome::TimedOut => Ok(None),
+    }
+}
+
+#[cfg(not(windows))]
 fn run(_request: &Request) -> io::Result<Option<i32>> {
-    let message = "running a Windows gate step is not supported";
+    let message = "a Windows gate step runs on Windows only";
     Err(io::Error::new(io::ErrorKind::Unsupported, message))
 }
 
@@ -139,5 +171,32 @@ mod tests {
         assert!(run_request(&written(&folder, &request)?).is_err());
         assert!(!request.result.exists());
         std::fs::remove_dir_all(folder)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cmd_runs_on_a_desktop_and_gives_its_code_or_times_out() -> io::Result<()> {
+        use kapel_winsandbox::desktop::Desktop;
+        use kapel_winsandbox::sid::Sid;
+
+        let user = Sid::current_user()?.to_text()?;
+        let desktop = Desktop::create(&user, &[&Sid::current_logon()?.to_text()?])?;
+        let root = std::env::var("SystemRoot").map_err(io::Error::other)?;
+        let long = format!(r"{root}\System32\ping.exe -n 60 127.0.0.1");
+        for (name, command, limit, code) in [("exit", "echo made&exit 7", 60, Some(7)), ("long", &long, 2, None)] {
+            let (folder, mut request) = prepared(name, &format!(r"{root}\System32\cmd.exe /d /c {command}"))?;
+            request.environment = vec![("SystemRoot".to_string(), root.clone())];
+            // Without the station: a test session may have another one than the interactive `WinSta0`.
+            request.desktop = desktop.name().trim_start_matches(r"WinSta0\").to_string();
+            request.limit_secs = limit;
+            // The console host of the step may hold its working folder for a moment after the job is empty.
+            request.folder = std::env::temp_dir();
+            run_request(&written(&folder, &request)?)?;
+            assert_eq!(std::fs::read_to_string(&request.result)?, result_text(code));
+            assert_eq!(read_result(&request.result), code);
+            assert!(code.is_none() || std::fs::read_to_string(&request.output)?.contains("made"));
+            std::fs::remove_dir_all(folder)?;
+        }
+        Ok(())
     }
 }

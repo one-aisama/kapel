@@ -14,7 +14,6 @@ use crate::remoteconnect::connect;
 use crate::remoteharness::RemoteHarness;
 use crate::serve::{ServeOptions, build_with};
 use kapel_core::core::Core;
-use kapel_device::SshDevice;
 use kapel_env::coderules::CodeRules;
 use kapel_plan::PlanFile;
 use kapel_wire::linestart::Executor;
@@ -52,8 +51,6 @@ pub struct Places {
     pub remote: Option<Arc<RemoteRepo>>,
     /// Empty with a pinned device.
     pub fleet: BTreeMap<String, Arc<RemoteRepo>>,
-    /// The ssh devices of the local config.
-    pub devices: Vec<SshDevice>,
 }
 
 /// The session executor of those places and the feed that reads from them; a fleet also gives the placer
@@ -64,7 +61,7 @@ pub fn wire(
     places: Places,
     (name, plan, rules): (String, PlanFile, CodeRules),
 ) -> (Box<dyn Executor + Send>, LocalFeed, Option<Placer>) {
-    let Places { remote, fleet, .. } = places;
+    let Places { remote, fleet } = places;
     if let Some(remote) = remote {
         let harness = RemoteHarness {
             local,
@@ -155,9 +152,7 @@ esac"#;
     fn a_pinned_device_serve_without_the_plan_file_builds_from_the_journal() -> Result<(), Box<dyn std::error::Error>> {
         let (dir, repo) = sample("pinned-journal")?;
         let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
-        // The build also installs the environment package: its git commands run here, under the stand-in's root.
-        let script = SWITCHED.replace("esac", "*git*) exec sh -c \"$last\";;\nesac");
-        let stand = Fixture::new("pinned-journal", &script);
+        let stand = Fixture::new("pinned-journal", SWITCHED);
         let config = config(&stand);
         let plan = std::fs::read_to_string(repo.join("plan.toml"))?;
         std::fs::remove_file(repo.join("plan.toml"))?;
