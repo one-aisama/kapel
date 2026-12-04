@@ -17,6 +17,7 @@ pub fn devices(events: &[Recorded]) -> Vec<DeviceRow> {
         let state = match event.kind.as_str() {
             "device_added" | "device_reconnected" => "checking",
             "device_confirmed" => "in_pool",
+            "device_rejected" => "rejected",
             "device_vanished" => "vanished",
             "device_retired" => "retired",
             _ => continue,
@@ -30,6 +31,19 @@ pub fn devices(events: &[Recorded]) -> Vec<DeviceRow> {
         state: state.into(),
     };
     states.into_iter().map(row).collect()
+}
+
+/// Whether `harness` on `device` cannot be used: the latest check of the device `local` found no Claude Code there.
+pub(crate) fn missing_here(events: &[Recorded], harness: &str, device: &str) -> bool {
+    if harness != "claude_code" || device != "local" {
+        return false;
+    }
+    let check = events.iter().rev().map(Recorded::event).find(|event| {
+        event.device.as_deref() == Some(device) && matches!(event.kind.as_str(), "device_confirmed" | "device_rejected")
+    });
+    let rejected = check.filter(|event| event.kind == "device_rejected");
+    let reason = rejected.and_then(|event| event.data.as_ref()?.get("reason")?.as_str());
+    reason.is_some_and(|reasons| reasons.split(',').any(|reason| reason == "claude_missing"))
 }
 
 /// One row for every environment that can be connected.
@@ -47,7 +61,7 @@ pub fn connections(events: &[Recorded]) -> Vec<ConnectionRow> {
                 .collect();
             ConnectionRow {
                 name: name.into(),
-                connected: links.is_connected(name),
+                connected: links.is_connected(name) && !missing_here(events, name, "local"),
                 projects: projects.into_iter().cloned().collect(),
                 open_sessions: open.iter().filter(|s| s.environment == name).map(|_| 1).sum(),
                 harness: name.into(),
@@ -127,6 +141,39 @@ mod tests {
         let who = json!({"role": role, "session": "s1"});
         let event = json!({"seq": 0, "kind": kind, "project": project, "who": who, "device": device, "data": data});
         core.record(serde_json::from_value(event)?)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_rejected_device_and_its_missing_claude_show_until_confirmed() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-rejected-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        core.record(link_event(LinkKind::Connected, "claude_code"))?;
+        let missing = "memory_overstated,claude_missing";
+        for (kind, device, reason, state, connected) in [
+            ("device_rejected", "far", missing, "rejected", true),
+            ("device_rejected", "local", missing, "rejected", false),
+            ("device_added", "local", "", "checking", false),
+            ("device_confirmed", "far", "", "in_pool", false),
+            ("device_confirmed", "local", "", "in_pool", true),
+            (
+                "device_rejected",
+                "local",
+                "claude_version_not_pinned",
+                "rejected",
+                true,
+            ),
+        ] {
+            let data = json!({"reason": reason});
+            put(&mut core, "kapel", kind, "program", Some(device), data)?;
+            let rows = devices(core.events_after(0));
+            let row = rows.iter().find(|row| row.id == device).ok_or("no row")?;
+            assert_eq!(row.state, state);
+            let rows = connections(core.events_after(0));
+            let claude = rows.iter().find(|row| row.name == "claude_code").ok_or("no claude")?;
+            assert_eq!(claude.connected, connected, "{kind} {device} {reason}");
+        }
         Ok(())
     }
 

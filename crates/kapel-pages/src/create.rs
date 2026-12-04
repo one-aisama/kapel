@@ -1,6 +1,6 @@
 //! The owner's creation of a project step by step, and what it can be created with (R-142).
 
-use crate::connect::{devices, systems};
+use crate::connect::{devices, missing_here, systems};
 use crate::live::Live;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
@@ -23,7 +23,10 @@ fn connected_records(events: &[Recorded]) -> Vec<ConnectionRow> {
     let links = Environments::from_events(events);
     let (projects, sessions) = (registry(events), Registry::from_events(events));
     let added = Connections::from_events(events);
-    let usable = added.list().iter().filter(|c| links.is_connected(&c.harness));
+    let usable = added
+        .list()
+        .iter()
+        .filter(|c| links.is_connected(&c.harness) && !missing_here(events, &c.harness, &c.device));
     let row = usable.map(|c| {
         let lists = |project: &&String| {
             project_connections(project, events).is_some_and(|set| set.connections.contains(&c.name))
@@ -71,9 +74,19 @@ pub fn create(core: &mut Core, live: &mut dyn Live, new: &NewProject) -> Result<
 /// gives the seq of the registration.
 pub fn record(core: &mut Core, new: &NewProject) -> Result<u64, Refusal> {
     let refused = |why: &str| Refusal::Refused(why.to_string());
-    let steps = [&new.name, &new.connection, &new.device, &new.folder, &new.system];
-    if steps.iter().any(|step| step.trim().is_empty()) {
-        return Err(refused("a step of the new project is blank"));
+    let steps = [
+        ("name", &new.name),
+        ("connection", &new.connection),
+        ("device", &new.device),
+        ("folder", &new.folder),
+        ("system", &new.system),
+    ];
+    if let Some((step, _)) = steps.iter().find(|(_, value)| value.trim().is_empty()) {
+        let why = match *step {
+            "connection" => "no connection is chosen, connect an IDE on the Connect page".to_string(),
+            step => format!("the step {step} of the new project is blank"),
+        };
+        return Err(Refusal::Refused(why));
     }
     let events = core.events_after(0);
     let listed: Vec<String> = std::iter::once(&new.connection)
@@ -249,6 +262,94 @@ mod tests {
                 ["conn-b", "claude_code", "d2", "home"],
             ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn choices_leave_out_claude_on_this_device_while_it_is_missing() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-missing-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        for (name, device) in [("here", "local"), ("there", "d1")] {
+            core.record(added_event(&Connection {
+                name: name.into(),
+                harness: "claude_code".into(),
+                login: name.into(),
+                device: device.into(),
+            }))?;
+        }
+        core.record(link_event(LinkKind::Connected, "claude_code"))?;
+        let names = |core: &Core| -> Vec<String> {
+            let rows = choices(core.events_after(0)).connections;
+            rows.into_iter().map(|row| row.name).collect()
+        };
+        put(
+            &mut core,
+            "device_rejected",
+            Some("local"),
+            json!({"reason": "claude_missing"}),
+        )?;
+        assert_eq!(names(&core), ["there"]);
+        put(&mut core, "device_confirmed", Some("local"), json!({}))?;
+        assert_eq!(names(&core), ["here", "there"]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_refusal_of_a_blank_step_names_it() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-blank-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let full = NewProject {
+            name: "p".into(),
+            connection: "conn-a".into(),
+            device: "d1".into(),
+            folder: "/work/p".into(),
+            extra_connections: Vec::new(),
+            extra_devices: Vec::new(),
+            system: "web".into(),
+        };
+        let blank = |step: &str| format!("the step {step} of the new project is blank");
+        let connection = "no connection is chosen, connect an IDE on the Connect page".to_string();
+        for (new, why) in [
+            (
+                NewProject {
+                    name: " ".into(),
+                    ..full.clone()
+                },
+                blank("name"),
+            ),
+            (
+                NewProject {
+                    connection: String::new(),
+                    ..full.clone()
+                },
+                connection,
+            ),
+            (
+                NewProject {
+                    device: String::new(),
+                    ..full.clone()
+                },
+                blank("device"),
+            ),
+            (
+                NewProject {
+                    folder: " ".into(),
+                    ..full.clone()
+                },
+                blank("folder"),
+            ),
+            (
+                NewProject {
+                    system: String::new(),
+                    ..full
+                },
+                blank("system"),
+            ),
+        ] {
+            assert_eq!(record(&mut core, &new), Err(Refusal::Refused(why)));
+        }
         Ok(())
     }
 
