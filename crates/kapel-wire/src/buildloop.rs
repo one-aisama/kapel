@@ -1,5 +1,6 @@
 //! Build loop: one step answers give-out and line start, gate and review result, rework, merge outcome, full run (R-091).
 
+use crate::batchstart::review_waiting;
 use crate::counter::record_counter;
 use crate::counteract::counteract;
 use crate::gated::{end_run, gated, no_hand_in, unclear};
@@ -250,7 +251,7 @@ pub fn step(
     reading: UsageReading,
     signal: Signal,
 ) -> Result<Vec<StepOutcome>, LoopError> {
-    let mut outcomes = Vec::new();
+    let mut outcomes = review_waiting(core, ctx.plan, ctx.project, executor)?;
     match signal {
         Signal::Next => {
             let picked = core.batch(|core| give_out_ready(core, ctx, reading))?;
