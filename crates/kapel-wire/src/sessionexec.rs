@@ -1411,7 +1411,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             assert_eq!(record.system.package_version, version);
         }
         assert_eq!(executor.harness.launched.len(), 4);
-        let [executor_gift, reviewer_gift, subcenter_gift, _] = executor.harness.gifts.as_slice() else {
+        let [executor_gift, reviewer_gift, subcenter_gift, unstored_gift] = executor.harness.gifts.as_slice() else {
             return Err("not four gifts".into());
         };
         for gift in [executor_gift, reviewer_gift, subcenter_gift] {
@@ -1419,6 +1419,8 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             let commands: Vec<_> = gift.hooks.iter().map(|h| h.command.as_str()).collect();
             assert_eq!(commands, ["body of guard"]);
         }
+        // The start without a stored system hands the harness an empty gift (R-005).
+        assert_eq!(*unstored_gift, SessionGift::default());
         // The same creation once more is a duplicate the replay refuses.
         let made = SystemStore::default().create(system, &author);
         let seq = core.next_seq()?;
