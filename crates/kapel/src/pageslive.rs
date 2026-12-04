@@ -23,7 +23,7 @@ use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_device::{DeviceCard, Os, SshDevice};
 use kapel_journal::Recorded;
-use kapel_link::{Ask, Document, Folders, Machine, NewProject};
+use kapel_link::{Ask, Conversation, Document, Folders, Machine, NewProject};
 use kapel_pages::live::{CreationEnd, Job, Live};
 use kapel_pages::sessionactions::Parameters;
 use kapel_plan::PlanFile;
@@ -228,6 +228,14 @@ impl Live for HostLive {
 
     fn asks(&mut self, session: &str) -> Vec<Ask> {
         self.host.asks(session)
+    }
+
+    fn conversation(&mut self, session: &str) -> Option<Conversation> {
+        self.host.talk(session)
+    }
+
+    fn say(&mut self, session: &str, text: &str) -> Result<(), Refusal> {
+        self.host.say(session, text).map_err(Refusal::Refused)
     }
 
     fn machines(&mut self, events: &[Recorded]) -> Vec<Machine> {
