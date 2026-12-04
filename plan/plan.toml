@@ -25577,3 +25577,172 @@ files = ["crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs", 
 size = 80
 check = "cargo test -p kapel"
 what = """R-060, review note on serving several projects: unit ids are not unique across projects, but the page actions that drop units from the merge queue pass only the ids, so withdrawing or archiving in one project also releases a held unit with the same id in another project. Carry the project with left_queue from the pages through the owner stops to the feeds, and let only the feed of that project drop the unit. Test: two projects hold a unit with one id and only the named project's hold is released."""
+
+# Item added by a sub-center for the center: SC-111: defects of the live check on a real computer
+[[item]]
+id = "P-072"
+title = "Live check defects: from the first template step to building units in the window"
+parent = ["R-109", "R-125", "R-039", "R-004", "R-139"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-072: SC-111: defects of the live check on a real computer
+
+[[unit]]
+id = "U-2289"
+item = "P-072"
+title = "test: the listing test waits for the session of its unit, not for any session"
+deps = []
+files = ["crates/kapel/tests/page_project_connections.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """R-140. Flaky test that turned several gates red: crates/kapel/tests/page_project_connections.rs, four_connections_are_offered_and_the_owner_changes_the_listing_of_a_project. First confirm the cause by reading the code: after the plan gets its unit, the wait accepts any session_init in the journal, while the driver can start another session (a sub-center or center) first, so the asserts after the wait look for the session of U-1 too early. Fix the cause: wait until the journal holds a session_created of unit U-1 AND a session_init of that same session. If the stand-in's $0.seen file can be read half written when two sessions write it, write it through a temp name and mv. Do not loosen any assertion. If you find another cause, fix that one and say so in the hand-in."""
+
+[[unit]]
+id = "U-2290"
+item = "P-072"
+title = "kapel: every template step tells the creation session what to write; no shell"
+deps = []
+files = ["crates/kapel/src/stepnotes.rs", "crates/kapel/src/pagescreation.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-023, R-109, R-006. Move DESCRIPTION_EVIDENCE, RETELLING_EVIDENCE and step_note from crates/kapel/src/pagescreation.rs into a new module crates/kapel/src/stepnotes.rs (pub(crate) fn step_note(project, events) -> String) and give EVERY step of kapel_project::template::Step a short evidence text: Principles (.kapel/template/principles.toml, key principles, list of strings); Requirements (the project's requirements file docs/requirements.md, each requirement '### R-001 Title' with lines '- What:', '- Check:', '- Source:', '- Origin: derived'); BaseVersion (no file: a reviewer session reads the requirements; fix them if it refuses); Stack (stack.toml, read kapel_project::stack::StackRecord for the fields and give an example that parses); Structure (structure.toml, tables system_in_environment and major_parts, each text and baseline = the baseline number of the requirements); Skeleton (skeleton.toml with build, linter, tests, timeout; the commands run in a sandbox on a fresh clone of the main branch; also ask to put the same commands as gate steps in .kapel/project.toml); Plan (plan/plan.toml with items and units, one example that parses with kapel_plan::parse_plan). The common text of the note and of the creation prompt says: this session has no shell (no Bash) by design and that is not a blocker; it only writes files in the project folder; the program commits them, runs the checks, records each passed step and sends the next step; steps that need the owner's word appear in Notifications. Keep the existing tests green (adjust expected substrings only where the text moved); add a test that every step has a non-empty evidence text and that the stack and plan examples parse."""
+
+[[unit]]
+id = "U-2291"
+item = "P-072"
+title = "kapel: one attempt on a template step, with the folder committed by the program"
+deps = ["U-2290"]
+files = ["crates/kapel/src/stepattempt.rs", "crates/kapel/src/seedfolder.rs", "crates/kapel/src/wire_projectcli.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-109, R-110, R-023. New module crates/kapel/src/stepattempt.rs, used by the running core later. pub(crate) fn commit_folder(repo) -> Result<(), String>: if the work tree has changes, git add -A with exclude pathspecs for likely secret files (.env, .env.*, *.pem, *.key) and commit as Kapel (same settings as AS_KAPEL in seedfolder.rs, make it pub(crate); use remoteclone::core_git); nothing to commit is Ok. pub(crate) enum Attempt { Done(Event), NotWritten, WaitsWord, Refused(String) }. pub(crate) fn attempt(project_dir, events, step, env: &wire_steps::StepEnv) -> Attempt: first commit_folder; NotWritten when the evidence file of the step is missing (.kapel/template/<name>.toml), or, for the Requirements and Plan steps, when the project's requirements or plan file still has exactly the seeded text of kapel_project::projectseed::seed_files (an untouched seed must never pass a step); BaseVersion has no file. Otherwise wire_steps::record_step with a Program who: Ok -> Done; Err with wire_steps::waits_for_word Some -> WaitsWord; else Refused(text). The Skeleton step on Windows is Refused. Also make raise_item in crates/kapel/src/wire_projectcli.rs pub(crate) so the keeper can raise the inbox item. Tests on a temp repository: a missing description is NotWritten, a good one is Done, a seeded requirements file is NotWritten, a retelling without the word is WaitsWord, commit_folder leaves a clean tree and does not commit a .env."""
+
+[[unit]]
+id = "U-2292"
+item = "P-072"
+title = "kapel: the step keeper checks the creation session's step and sends the next one"
+deps = ["U-2291"]
+files = ["crates/kapel/src/stepkeeper.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-109, R-124, R-010. New module crates/kapel/src/stepkeeper.rs: pub struct StepKeeper { project folder, claude program, limiter, review timeout 600 s, state per creation session }. pub fn turn_ended(&mut self, session_number) marks that session idle and due. pub fn advance(&mut self, core, project, host): never blocks the turn: an attempt (stepattempt::attempt on a clone of the events) runs on its own thread (the base version review and the skeleton run take minutes), at most one at a time; a session is due after its turn ended, and again when the journal holds more owner words of the project than at its last attempt. When the attempt returns: Done(event) -> only if steplog::progress(project).next() is still that step, record it, then start the attempt of the following step at once (the files may already be there); with no step left send the session one line that all template steps are done and building starts. NotWritten -> send the session stepnotes::step_note once per step. WaitsWord -> wire_projectcli::raise_item, send nothing more than once per step (that the item waits in Notifications). Refused(text) -> send the text and the step note, but never the same text twice and never rerun an attempt while the main tip and the number of owner words are unchanged (no token loop). Send with host.send only while host.talk(number) shows the session live and not busy; otherwise keep the message for a later advance. Tests with a temp project and journal and a real Host with a small stand-in shell script or by asserting the journal: description written -> project_step_done recorded; unwritten step records nothing."""
+
+[[unit]]
+id = "U-2293"
+item = "P-072"
+title = "usage: a project without listed connections reads the login its sessions run on"
+deps = []
+files = ["crates/kapel-wire/src/usagemeter.rs", "crates/kapel/src/usage.rs", "crates/kapel/src/feed.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-039, R-140. Defect: a project given by serve --project lists no connections, so crates/kapel/src/usage.rs usage_reading ignores the reading of the login and reports 0; at 99 percent used it still started center and executor sessions. Its sessions carry no connection and run under the default login of this device (no CLAUDE_CONFIG_DIR). In crates/kapel-wire/src/usagemeter.rs add pub fn default_login_percent(events, runs_default: impl Fn(&str) -> bool, now_secs) -> Option<u32>: over rate_limit events of any project whose data connection is absent, or names a connection for which runs_default is true, take the newest reading of each limit kind that still holds (same holding rules as connection_percent: before resets_at, else after the last core start); a rejection in force is 100; the result is the largest percent; None without readings. In usage_reading, when project_percent is None, use it before assumed and before the own rejected() scan (or fold that scan in); runs_default(name) is true for a connection on device local that has no mapped config folder: pass a closure built in crates/kapel/src/feed.rs from parts.host.connection_dir. 'usage_not_read' is recorded only when there is no reading at all. Test: a project without a listing, a 99 percent allowed reading journaled by a session of another project on a connection without a mapped folder -> 99; a reading of a connection with a mapped folder does not count."""
+
+[[unit]]
+id = "U-2294"
+item = "P-072"
+title = "serve: the running core records the template steps of a creation session"
+deps = ["U-2292", "U-2293"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/serve.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-109, R-142. Wire crates/kapel/src/stepkeeper.rs into the served core. crates/kapel/src/feed.rs: LocalFeed gets with_steps(keeper); in signals, a Seen::Line result line (not an error) of a session with an empty unit whose number starts with "creation-" calls keeper.turn_ended (also for such a Seen::Followed line only if no follow-up turn runs - Followed means a turn goes on, so not there), and once per signals call keeper.advance(core, project name, host). crates/kapel/src/serve.rs build_with: give the local feed a StepKeeper with the project folder, the claude program and the limiter (not for a driver pinned to an ssh device). Keep feed.rs edits small. Test in feed or serve: a driver whose host runs a stand-in creation session that writes .kapel/template/description.toml and ends its turn journals project_step_done for Description while the core is served."""
+
+[[unit]]
+id = "U-2295"
+item = "P-072"
+title = "serve: when the last template step passes, the driver reads the project anew"
+deps = ["U-2294"]
+files = ["crates/kapel/src/drive.rs", "crates/kapel/src/serve.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-109, R-110, R-142. The driver of a new project was built from the seeded folder (empty plan, no requirements), so after the Plan step nothing is given out until a restart. Add to crates/kapel/src/drive.rs a hook: Driver::with_reload(closure FnMut(&mut Core, Arc<Host>) -> Result<Driver, String>) kept only while the project's template has a next step at build time; at a turn where steplog::progress(project).next() has become None, build the fresh driver and take over from it the plan, base plan, requirements, known requirements, settings, executor, feed and the feed's owner stops, keeping this driver's journal gate (no second restart recovery: live sessions must not be dropped), host, desk, cleaner, remover and shared stops; the hook runs once; an error is printed and tried again only after the journal grows. In crates/kapel/src/serve.rs let build_with take an existing host (an internal function with Option<Arc<Host>>) and set the hook for a local driver of a new project. Test: a driver built on a seeded folder, then the plan and requirements are written and committed and all steps are journaled with steplog::step_event; the next turns give out the unit of the new plan."""
+
+[[unit]]
+id = "U-2296"
+item = "P-072"
+title = "test: a served core walks a new project from its first template step to a building unit"
+deps = ["U-2295"]
+files = ["crates/kapel/tests/creation_walk.rs", "crates/kapel/src/stepkeeper.rs", "crates/kapel/src/stepnotes.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-109, R-142, R-124. New served test crates/kapel/tests/creation_walk.rs (linux only; model it on tests/project_steps.rs and tests/page_project_connections.rs, whose serve_loop, CoreLink and stand-in patterns to reuse). A stand-in claude: for each user message it finds the current step named in the message and writes that step's evidence file into its folder (description, principles, requirements, retelling, stack, structure, skeleton with build/linter/tests = true, plan/plan.toml with one unit), answers init and a result; a reviewer prompt naming VERDICT gets 'VERDICT: pass'. The test serves a core with serving pages, creates a new project through the link (connection added first, as in the newcomer test), answers the view and stack items in Notifications with yes through the link (Action for an inbox answer, choice 0), and waits until the journal holds project_step_done for all nine steps in order and a session_created of the plan's unit. Assert that no kapel step command was used and the creation session was not dropped before the last step. Use generous time limits and wait on events, never on the number of sessions. If the walk exposes a small fault in the keeper or notes, fix it in this unit and say so."""
+
+[[unit]]
+id = "U-2297"
+item = "P-072"
+title = "sessions: continuing a finished creation session gives a creation session again"
+deps = ["U-2296"]
+files = ["crates/kapel/src/pagescreation.rs", "crates/kapel/src/pageslive.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-004, R-142, R-141. After a core restart the creation session is finished; continuing it today starts a one-turn owner session, so the project stays without a lasting session and its template steps are not checked. In crates/kapel/src/pagescreation.rs add launch of a continuation: when the closed record's number starts with "creation-" and its device is local, build the same launch as a creation start (center gift, author rules, write root = the record's folder) with a new number starting "creation-", the record taken by SessionRecord::resume of the closed one, the harness argument --resume <harness session id> (as ownersession::continuation finds it), and as prompt the owner's message followed by stepnotes::step_note. In crates/kapel/src/pageslive.rs continue_session uses it for such a record. The new session stays open after a turn and takes messages. Test with a stand-in claude: a closed creation record with a journaled session_init continues into a record that resumes it, has a creation- number, got --resume and the message, and can be sent a second message."""
+
+[[unit]]
+id = "U-2298"
+item = "P-072"
+title = "kapel-claude: a session runs in its own process group and the whole group is ended"
+deps = []
+files = ["crates/kapel-claude/src/process.rs", "crates/kapel-claude/Cargo.toml", "Cargo.lock"]
+size = 80
+check = "cargo test -p kapel-claude"
+what = """R-101, R-116. Defect: after kapel stop a helper (socat) started by Claude Code kept running, because only the session process is killed. In crates/kapel-claude/src/process.rs, on unix spawn the child with process_group(0) (std/tokio safe API; unsafe is forbidden), and make kill(), close() and Drop end the whole group with SIGKILL through rustix (add rustix with feature process as a unix dependency of kapel-claude; kapel-core already uses it). Never signal a group after the child was reaped and its id could be reused: signal the group before waiting. Also end the group when the child exits by itself and the session is closed, if that is safe under the rule above. Windows keeps today's behaviour. Test (unix): a shell session that starts a background sleep writing its pid to a file; after close, and separately after drop, that pid is gone (poll with a limit; kill nothing but the test's own processes)."""
+
+[[unit]]
+id = "U-2299"
+item = "P-072"
+title = "host: dropping the session host waits until its sessions are ended"
+deps = ["U-2298"]
+files = ["crates/kapel/src/host.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-101, R-116. Dropping crates/kapel/src/host.rs Host only closes the order channel; the host thread is not joined, so when the core stops the process can exit before the sessions (and their process groups) are killed. Keep the thread's JoinHandle and in Drop close the channel, then join with the tasks dropped (the runtime drops them when block_on returns; make sure the runtime is shut down and each session's process is killed before join returns, with a bounded wait so a stuck task cannot hang kapel stop). Check that kapel serve drops its drivers (and so the hosts) before the process exits; the Host is shared by Arc, so the last owner is what counts. Test (unix): launch a session of a stand-in script that starts a background sleep, drop the Host, both are gone immediately after drop returns."""
+
+[[unit]]
+id = "U-2300"
+item = "P-072"
+title = "tui: the second-Enter question and refusals are shown on the page where the text was typed"
+deps = []
+files = ["crates/kapel-tui/src/screen/mod.rs", "crates/kapel-tui/src/screen/input.rs"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """R-125, R-004. Defect: a message to a finished session seems to do nothing: crates/kapel-tui/src/screen/input.rs asks for a second Enter (app.confirm), but screen/mod.rs draws confirm and toast only inside an open window and the home page shows only the toast. When no window is open, draw app.confirm (accent) or else app.toast (bright) on a visible line of the conversation page and of the home page (for example in place of the footer hints), without covering the input text. Test with a rendered terminal: a session that refuses send with Finished shows the confirm text after one Enter, and the second Enter calls continue_session with the text and moves to the new session. Use a small stand-in source in the test if the sample has no finished session."""
+
+[[unit]]
+id = "U-2301"
+item = "P-072"
+title = "tui: an open window notices that the core stopped, says so, and Ctrl+R starts it again"
+deps = ["U-2300"]
+files = ["crates/kapel-tui/src/nocore.rs", "crates/kapel-tui/src/app.rs", "crates/kapel-tui/src/cli.rs", "crates/kapel-tui/src/run.rs", "crates/kapel/src/tuicore.rs", "locales/tui/shell.en.toml", "locales/tui/shell.ru.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-125, R-129, R-010. Defect: after the core stops, an open window shows empty lists and Ctrl+R does nothing, because app.waiting is not set again (crates/kapel-tui/src/nocore.rs). Add to CoreAccess fn alive(&mut self) -> bool (default true). The access is kept after a connect: App gets a field for the access of the linked core; App::retry, at most once per RETRY, asks alive() and on false puts the offline source back, moves the access to waiting, returns to the home page with an open session cleared (keep the typed input) and says that the core stopped and Ctrl+R starts it (new text keys in locales/tui/shell.en.toml and shell.ru.toml). crates/kapel-tui/src/cli.rs passes the access on also when the first connect succeeded (run takes it). crates/kapel/src/tuicore.rs: alive() is false only when a connect to the socket fails. Test in nocore.rs with the stand-in: connected, then the core goes down -> waiting again, the message shows, start_core connects anew."""
+
+[[unit]]
+id = "U-2302"
+item = "P-072"
+title = "notifications: the item of a center's question shows the question"
+deps = ["U-2294"]
+files = ["crates/kapel/src/sessionnotes.rs", "crates/kapel/src/feed.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-006, R-124. Defect: the notification of a question says only "center's question". In crates/kapel/src/sessionnotes.rs appeal, for a non-security request take the first question of host.asks(session number) and make the item text "center's question: <question>" (first line, at most 200 characters); without a question keep the old text. appeal then needs the host: pass it through from journal's caller if needed. Test: a note of a held question gives an inbox item whose title holds the question."""
+
+[[unit]]
+id = "U-2303"
+item = "P-072"
+title = "notifications: the usage notice has its own kind label"
+deps = ["U-2301"]
+files = ["crates/kapel-link/src/other.rs", "crates/kapel-pages/src/notices.rs", "crates/kapel-tui/src/data/notices.rs", "crates/kapel-tui/src/live/notices.rs", "crates/kapel-tui/src/pages/notices.rs", "locales/tui/notices.en.toml", "locales/tui/notices.ru.toml"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """R-039, R-124. Defect: the usage threshold notice is labelled 'session question'. Add a notification kind Usage to the link's NotificationKind (crates/kapel-link), map inbox kind usage_threshold to it in crates/kapel-pages/src/notices.rs, and in the TUI add NoticeKind::Usage with the label key notices.kind_usage (English 'usage', Russian in locales/tui/notices.ru.toml). It is answered exactly as today (the Seen option by digit); only the label and the done text may differ. Test: a usage threshold item gives the new kind and label and is still answered by digit 1."""
+
+[[unit]]
+id = "U-2304"
+item = "P-072"
+title = "tui: Settings in a window started with --lang shows that language"
+deps = []
+files = ["crates/kapel-tui/src/pages/settings.rs", "crates/kapel-tui/src/text.rs"]
+size = 50
+check = "cargo test -p kapel-tui"
+what = """R-125, R-120. Defect: in a window started with --lang en the Settings page shows Russian, because the Language row shows the saved value and not the language of the window. Check this against the code first (and check whether any other Settings text ignores --lang). In crates/kapel-tui/src/pages/settings.rs the row with key language shows the language the window is in (add a getter of the current language to text.rs), and stepping it starts from that language, so the first step changes what is seen. Test: a source whose saved language is ru, window set to English: the Settings page renders no Cyrillic and the row reads English; stepping it switches to Russian and saves ru or en consistently."""
