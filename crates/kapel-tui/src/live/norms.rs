@@ -1,11 +1,11 @@
 //! The live Norms page: the declared settings of the link and the owner's change of one (R-143, R-144, R-125).
 
-use kapel_link::{Action, DeclaredGroup, DeclaredRow, Page, Query};
+use kapel_link::{Action, ClauseMark, DeclaredGroup, DeclaredRow, Norm as LinkNorm, NormsPage, Page, Query};
 
 use super::Live;
 use super::card::date;
 use crate::data::Refusal;
-use crate::data::norms::{NormsSource, Setting, SettingChange, SettingGroup};
+use crate::data::norms::{Mark, Norm, NormsSource, Setting, SettingChange, SettingGroup};
 
 /// A declared setting of the link as a setting of the window, with the latest change of its history.
 fn setting(mut row: DeclaredRow) -> Setting {
@@ -25,22 +25,58 @@ fn setting(mut row: DeclaredRow) -> Setting {
     }
 }
 
-fn group(group: DeclaredGroup) -> SettingGroup {
+/// A group of the link with the clause counts the page gives for it.
+fn group(group: DeclaredGroup, page: &NormsPage) -> SettingGroup {
+    let counts = page.group_clauses.iter().find(|c| c.group == group.name);
     SettingGroup {
+        held_by_checks: counts.map_or(0, |c| c.held_by_checks),
+        switched_off: counts.map_or(0, |c| c.switched_off),
         name: group.name,
         settings: group.rows.into_iter().map(setting).collect(),
     }
 }
 
-impl NormsSource for Live {
-    fn setting_groups(&self, project: &str) -> Vec<SettingGroup> {
+fn norm(norm: LinkNorm) -> Norm {
+    let clauses = norm.clauses.into_iter().map(|clause| {
+        let mark = match clause.mark {
+            ClauseMark::Held { holders } => Mark::Held(holders.into_iter().map(|h| (h.kind, h.id)).collect()),
+            ClauseMark::Off { reason } => Mark::Off(reason),
+            ClauseMark::TextOnly => Mark::TextOnly,
+            ClauseMark::Gap => Mark::Gap,
+        };
+        (clause.title, mark)
+    });
+    Norm {
+        clauses: clauses.collect(),
+        name: norm.name,
+        version: norm.version,
+    }
+}
+
+impl Live {
+    fn norms_page(&self, project: &str) -> Option<NormsPage> {
         let query = Query::Norms {
             project: project.to_owned(),
         };
         match self.page(&query) {
-            Some(Page::Norms(page)) => page.groups.into_iter().map(group).collect(),
-            _ => Vec::new(),
+            Some(Page::Norms(page)) => Some(page),
+            _ => None,
         }
+    }
+}
+
+impl NormsSource for Live {
+    fn setting_groups(&self, project: &str) -> Vec<SettingGroup> {
+        let Some(mut page) = self.norms_page(project) else {
+            return Vec::new();
+        };
+        let groups = std::mem::take(&mut page.groups);
+        groups.into_iter().map(|g| group(g, &page)).collect()
+    }
+
+    fn norms(&self, project: &str) -> Vec<Norm> {
+        let page = self.norms_page(project);
+        page.map_or_else(Vec::new, |page| page.norms.into_iter().map(norm).collect())
     }
 
     fn set_setting(&mut self, project: &str, name: &str, value: &str, why: &str) -> Result<(), Refusal> {
@@ -55,7 +91,7 @@ impl NormsSource for Live {
 
 #[cfg(test)]
 mod tests {
-    use kapel_link::{DeclaredChange, Done, LinkError, NormsPage, SettingClass, SettingLevel};
+    use kapel_link::{DeclaredChange, Done, GroupClauses, LinkError, NormClause, SettingClass, SettingLevel};
 
     use super::super::tests::live;
     use super::*;
@@ -90,8 +126,20 @@ mod tests {
                 name: "net".to_owned(),
                 rows: vec![row],
             }],
-            norms: Vec::new(),
-            group_clauses: Vec::new(),
+            norms: vec![LinkNorm {
+                name: "n".to_owned(),
+                version: "2".to_owned(),
+                clauses: vec![NormClause {
+                    id: "1".to_owned(),
+                    title: "t".to_owned(),
+                    mark: ClauseMark::Off { reason: "r".to_owned() },
+                }],
+            }],
+            group_clauses: vec![GroupClauses {
+                group: "net".to_owned(),
+                held_by_checks: 3,
+                switched_off: 1,
+            }],
         };
         let (mut source, sent) = live(Ok(Page::Norms(page)), Ok(Done { seq: None }));
         let expected = Setting {
@@ -111,8 +159,12 @@ mod tests {
         let expected = SettingGroup {
             name: "net".to_owned(),
             settings: vec![expected],
+            held_by_checks: 3,
+            switched_off: 1,
         };
         assert_eq!(groups, [expected]);
+        let clauses = vec![("t".to_owned(), Mark::Off("r".to_owned()))];
+        assert_eq!(source.norms("p")[0].clauses, clauses);
         assert_eq!(NormsSource::set_setting(&mut source, "p", "tls", "on", "w"), Ok(()));
         let action = Action::SetDeclared {
             project: "p".to_owned(),

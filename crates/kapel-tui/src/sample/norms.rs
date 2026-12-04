@@ -2,11 +2,12 @@
 
 use super::Sample;
 use crate::data::Refusal;
-use crate::data::norms::{NormsSource, Setting, SettingChange, SettingGroup};
+use crate::data::norms::{HolderKind, Mark, Norm, NormsSource, Setting, SettingChange, SettingGroup};
 
 /// Sample state of the Norms page: the same settings for every project.
 pub struct State {
     pub groups: Vec<SettingGroup>,
+    pub norms: Vec<Norm>,
 }
 
 impl Default for State {
@@ -23,7 +24,11 @@ impl Default for State {
         secrets.norm = Some("Secure development".to_owned());
         secrets.clause = Some("secrets stay out of the code".to_owned());
         Self {
-            groups: vec![group("Quality", vec![review, tests]), group("Security", vec![secrets])],
+            groups: vec![
+                group("Quality", vec![review, tests], (0, 1)),
+                group("Security", vec![secrets], (1, 0)),
+            ],
+            norms: norms(),
         }
     }
 }
@@ -41,10 +46,33 @@ fn setting(name: &str, value: &str, choices: &[&str]) -> Setting {
     }
 }
 
-fn group(name: &str, settings: Vec<Setting>) -> SettingGroup {
+fn norms() -> Vec<Norm> {
+    let scan = Mark::Held(vec![(HolderKind::Check, "secret scan".to_owned())]);
+    let off = Mark::Off("a prototype without tests yet".to_owned());
+    vec![
+        norm("Secure development", "1.1", [("secrets stay out of the code", scan)]),
+        norm(
+            "Testing",
+            "2.0",
+            [("a change has tests", off), ("tests are readable", Mark::TextOnly)],
+        ),
+    ]
+}
+
+fn norm<const N: usize>(name: &str, version: &str, clauses: [(&str, Mark); N]) -> Norm {
+    Norm {
+        name: name.to_owned(),
+        version: version.to_owned(),
+        clauses: clauses.map(|(title, mark)| (title.to_owned(), mark)).into(),
+    }
+}
+
+fn group(name: &str, settings: Vec<Setting>, (held_by_checks, switched_off): (u32, u32)) -> SettingGroup {
     SettingGroup {
         name: name.to_owned(),
         settings,
+        held_by_checks,
+        switched_off,
     }
 }
 
@@ -54,6 +82,14 @@ impl NormsSource for Sample {
             self.norms.groups.clone()
         } else {
             Vec::new()
+        }
+    }
+
+    fn norms(&self, project: &str) -> Vec<Norm> {
+        if self.setting_groups(project).is_empty() {
+            Vec::new()
+        } else {
+            self.norms.norms.clone()
         }
     }
 
@@ -95,5 +131,7 @@ mod tests {
         assert!(settings.clone().any(|s| s.norm.is_some() && s.clause.is_some()));
         assert!(settings.clone().all(|s| s.choices.contains(&s.value)));
         assert!(sample.setting_groups("no such project").is_empty());
+        assert_eq!(sample.norms("shop-bot").len(), 2);
+        assert!(sample.norms("no such project").is_empty());
     }
 }
