@@ -2,8 +2,8 @@
 
 use crate::live::{Job, Live};
 use crate::{
-    answer, attemptpage, card, connect, connectionactions, conversationpage, create, deviceactions, envpage, jobs,
-    journalpage, lifecycle, limits, mergepage, metrics, newdefaults, notices, ownerword, projects, remarkaction,
+    answer, attemptpage, card, connect, connectionactions, conversationpage, create, declared, deviceactions, envpage,
+    jobs, journalpage, lifecycle, limits, mergepage, metrics, newdefaults, notices, ownerword, projects, remarkaction,
     runpage, sessionactions, stepword, structure, systemactions, systempage, tree, tuisettings, usageaction, versions,
     viewaction, withdrawunit,
 };
@@ -161,6 +161,7 @@ impl<L: Live> Backend<L> {
             | Query::ProjectVersions { project }
             | Query::ProjectAttempt { project, .. }
             | Query::ProjectRun { project, .. }
+            | Query::Norms { project }
             | Query::NewSessionDefaults { project } => Some(project.as_str()),
             Query::Journal { project, .. } => project.as_deref(),
             _ => None,
@@ -215,6 +216,7 @@ impl<L: Live> Backend<L> {
             (Query::ProjectEnvironment { .. }, Some(p)) => {
                 Page::ProjectEnvironment(envpage::section(events, p, &mut self.live))
             }
+            (Query::Norms { .. }, Some(p)) => Page::Norms(declared::page(events, p)?),
             (Query::Journal { unit, before_seq, .. }, p) => {
                 Page::Journal(journalpage::page(events, p, unit.as_deref(), *before_seq))
             }

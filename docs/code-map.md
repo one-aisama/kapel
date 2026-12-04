@@ -165,6 +165,7 @@
 | `crates/kapel-pages/src/connectionactions.rs` | The owner's new connection record and the connections of a project (R-140, R-099, R-125). |
 | `crates/kapel-pages/src/conversationpage.rs` | The conversation page of a session: a window of its kept entries and the session that continues it (R-125). |
 | `crates/kapel-pages/src/create.rs` | The owner's creation of a project step by step, and what it can be created with (R-142). |
+| `crates/kapel-pages/src/declared.rs` | The declared settings of a project's Norms page, by group, with their effective values (R-144, R-143). |
 | `crates/kapel-pages/src/deviceactions.rs` | The owner's withdraw, reconnect and places of a device, connect and disconnect of an environment (R-120, R-137, R-138). |
 | `crates/kapel-pages/src/envpage.rs` | The Environment section of a project: its system, package version, rules and documents (R-107, R-084). |
 | `crates/kapel-pages/src/jobs.rs` | Jobs of the Jobs tab and the Processes page: the active runs (R-120, R-127). |
