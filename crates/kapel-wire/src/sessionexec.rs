@@ -7,7 +7,7 @@ use crate::rolemodel::system_role_models;
 use crate::sessionconn::on_connection;
 use crate::subcenterhandoff::{center_number, handover};
 use crate::subcenterlines::{line_owner, review_owner};
-use crate::systemgift::system_gift;
+use crate::systemgift::{started_version, system_gift};
 use kapel_env::codeprompt::prompt_section;
 use kapel_env::coderules::CodeRules;
 use kapel_gate::reviewtask::ParentText;
@@ -134,11 +134,22 @@ impl<H: Harness> SessionExecutor<H> {
         Rejected { reason, event }
     }
 
-    /// Hands the harness what the request's system gives its session; refuses the start if that cannot be told.
+    /// Hands the harness what the request's system gives its session and sets the request to the version of
+    /// that system, if it is stored (R-135); refuses the start if that cannot be told.
     #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
-    fn hand_gift(&mut self, request: &WorkerRequest, unit: Option<&str>, events: &[Recorded]) -> Result<(), Rejected> {
-        let gift = system_gift(events, &request.system.name, request.session.role);
-        let gift = gift.map_err(|reason| self.refusal(request, unit, reason, events))?;
+    fn hand_gift(
+        &mut self,
+        request: &mut WorkerRequest,
+        unit: Option<&str>,
+        events: &[Recorded],
+    ) -> Result<(), Rejected> {
+        let name = &request.system.name;
+        let given = system_gift(events, name, request.session.role);
+        let given = given.and_then(|gift| Ok((gift, started_version(events, name)?)));
+        let (gift, version) = given.map_err(|reason| self.refusal(request, unit, reason, events))?;
+        if let Some(version) = version {
+            request.system.package_version = version;
+        }
         self.harness.gift(gift);
         Ok(())
     }
@@ -186,7 +197,7 @@ impl<H: Harness> SessionExecutor<H> {
         let commit = commit.ok_or_else(|| unrecorded(format!("unit {unit} has no handed-in commit")))?;
         let base = self.harness.base(unit).filter(|base| !base.trim().is_empty());
         let base = base.ok_or_else(|| unrecorded(format!("the base of unit {unit} is not known")))?;
-        self.hand_gift(&request, Some(unit), events)?;
+        self.hand_gift(&mut request, Some(unit), events)?;
         let mut started =
             start_reviewer(request, &self.project, unit, &self.plan, &parents, &base, commit).map_err(|refused| {
                 Rejected {
@@ -216,7 +227,7 @@ impl<H: Harness> SessionExecutor<H> {
         self.tell(ModelRole::SubCenter, Some(system), events);
         let mut request = self.requested(Role::Center, "")?;
         request.session.started_by = Some(center_number(events, &self.project));
-        self.hand_gift(&request, None, events)?;
+        self.hand_gift(&mut request, None, events)?;
         let scope = Scope {
             owner: request.number.clone(),
             items: ask.items.clone(),
@@ -282,7 +293,7 @@ impl<H: Harness> Executor for SessionExecutor<H> {
         let owner = line_owner(events, &self.project, &self.plan, unit);
         request.session.started_by = owner.or(request.session.started_by);
         self.under_unit_system(&request, unit, events)?;
-        self.hand_gift(&request, Some(unit), events)?;
+        self.hand_gift(&mut request, Some(unit), events)?;
         let status = State::from_events(events).status_in(&self.project, unit);
         let statuses: HashMap<_, _> = status.map(|s| (unit.to_string(), s)).into_iter().collect();
         let mut started = start_executor(
@@ -1276,9 +1287,26 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
         start_line(&mut core, "p", &mut executor, "U-001").map_err(|e| format!("{e:?}"))?;
         let reviewed = executor.review("U-001", core.events_after(0)).ok_or("no reviews")?;
-        reviewed.map_err(|refused| refused.reason)?;
+        let reviewed = reviewed.map_err(|refused| refused.reason)?;
         assert_eq!(executor.harness.launched.len(), 2);
-        let [executor_gift, reviewer_gift] = executor.harness.gifts.as_slice() else {
+        // The stored system is at version 1, the harness says 1.2: the sessions carry what they get (R-135).
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        let created = events.find(|e| e.kind == "session_created").ok_or("no session")?;
+        assert_eq!(created.package_version.as_deref(), Some("1"));
+        assert_eq!(reviewed.system.package_version, "1");
+        let ask = SubcenterAsk {
+            items: vec!["P-001".into()],
+            areas: Vec::new(),
+            worktree_roots: vec![dir.to_path_buf()],
+            line_cap: 2,
+        };
+        // Without a stored system the version of the harness stays.
+        for (events, version) in [(core.events_after(0), "1"), (&[], "1.2")] {
+            let outcome = executor.subcenter(&ask, &[], events).ok_or("no sub-centers")?;
+            let (record, _) = outcome.map_err(|refused| refused.reason)?;
+            assert_eq!(record.system.package_version, version);
+        }
+        let [executor_gift, reviewer_gift, ..] = executor.harness.gifts.as_slice() else {
             return Err("not two gifts".into());
         };
         for gift in [executor_gift, reviewer_gift] {
