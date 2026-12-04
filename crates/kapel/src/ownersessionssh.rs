@@ -3,11 +3,14 @@
 //! The folder check and the upload of a windows launcher run in place and wait for the device.
 
 use crate::claudeargs::claude_flags;
+use crate::ownersession::launch;
+use crate::pagescreation::CreationParts;
 use crate::pagessshfolders;
 use crate::remotelaunch::{launcher_text, linux_launch, windows_launch};
+use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_device::{Os, SshDevice};
-use kapel_sessions::SessionRecord;
+use kapel_sessions::{NewSession, SessionRecord};
 
 /// An ssh device of the local config and its system.
 pub struct Far {
@@ -51,15 +54,36 @@ impl Far {
     }
 }
 
+/// Launches the session of `project` with the owner's `parameters` on the ssh device `far` and records it;
+/// `message` is its first prompt. A folder that is not on the device is refused before anything is recorded.
+pub fn launch_owner_ssh(
+    parts: &CreationParts,
+    core: &mut Core,
+    project: &str,
+    parameters: NewSession,
+    message: &str,
+    far: &Far,
+) -> Result<SessionRecord, Refusal> {
+    far.folder(&parameters.folder)?;
+    launch(parts, core, project, parameters, message, None, Some(far)).map_err(Refusal::Refused)
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::host::Host;
     use crate::remoteclone::tests::Fixture;
+    use crate::wire_register::register_event;
+    use kapel_journal::Who;
     use kapel_model::Role;
-    use kapel_sessions::{Effort, NewSession, Permissions, SystemRef};
+    use kapel_project::card::ProjectKind;
+    use kapel_sessions::{Effort, Permissions, SystemRef};
+    use serde_json::json;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
-    fn record(folder: &str) -> Result<SessionRecord, Box<dyn std::error::Error>> {
-        let parameters = NewSession {
+    fn parameters(folder: &str) -> NewSession {
+        NewSession {
             device: "dev-a".into(),
             folder: folder.into(),
             role: Role::Executor,
@@ -67,12 +91,76 @@ mod tests {
             effort: Effort::High,
             permissions: Permissions::Plan,
             started_by: None,
-        };
+        }
+    }
+
+    fn record(folder: &str) -> Result<SessionRecord, Box<dyn std::error::Error>> {
         let system = SystemRef {
             name: "web".into(),
             package_version: "1".into(),
         };
-        Ok(SessionRecord::new(parameters, system, "owner-7".into())?)
+        Ok(SessionRecord::new(parameters(folder), system, "owner-7".into())?)
+    }
+
+    #[test]
+    fn an_owner_session_is_launched_on_an_ssh_device_or_not_recorded() -> Result<(), Box<dyn std::error::Error>> {
+        // The stand-in keeps the session's command and its input up to the prompt; the folder check runs in the local sh.
+        let script = r#"for last; do :; done
+case "$last" in
+*stand-claude*) { printf '%s\n' "$last"; while read -r line; do printf '%s\n' "$line"; case "$line" in *'"type":"user"'*) break ;; esac; done
+} > "$0.part" && mv "$0.part" "$0.seen"
+cat > /dev/null ;;
+*) exec sh -c "$last" ;;
+esac"#;
+        let fixture = Fixture::new("owner-launch", script);
+        let far = Far {
+            device: fixture.remote().device,
+            os: Os::Linux,
+        };
+        let mut core = Core::open(&fixture.0.join("journal.jsonl"))?;
+        let who: Who = serde_json::from_value(json!({"role": "owner"}))?;
+        let registered = register_event(core.events_after(0), "demo", ProjectKind::New, who)?;
+        core.record(registered.ok_or("already registered")?.1)?;
+        let parts = CreationParts {
+            host: Arc::new(Host::new()?),
+            claude: "stand-claude".into(),
+            model: "model-c".into(),
+            effort: Effort::Low,
+            pin: None,
+        };
+        let folder = fixture.0.display().to_string();
+        let before = core.events_after(0).to_vec();
+        let missing = parameters(&format!("{folder}/none"));
+        let refused = launch_owner_ssh(&parts, &mut core, "demo", missing, "look", &far);
+        assert_eq!(
+            refused.err(),
+            Some(Refusal::Refused("the folder does not exist".into()))
+        );
+        assert_eq!(core.events_after(0), before);
+        let started = launch_owner_ssh(
+            &parts,
+            &mut core,
+            "demo",
+            parameters(&folder),
+            "look at the tests",
+            &far,
+        );
+        let record = started.map_err(|why| format!("{why:?}"))?;
+        let seen_file = fixture.0.join("ssh.seen");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !seen_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let seen = std::fs::read_to_string(&seen_file)?;
+        for part in [folder.as_str(), "stand-claude", "model-o", "look at the tests"] {
+            assert!(seen.contains(part), "{part}: {seen}");
+        }
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        let event = events.find(|e| e.kind == "session_created");
+        let data = event.and_then(|e| e.data.as_ref()).ok_or("no session record")?;
+        assert_eq!(data, &serde_json::to_value(&record)?);
+        assert_eq!(data["device"], "dev-a");
+        Ok(())
     }
 
     #[test]
