@@ -18782,7 +18782,7 @@ what = """Requirement R-057. Where accept_hand_in in buildloop.rs starts the rev
 id = "U-1655"
 item = "P-051"
 title = "R-057: kapel serve splits a batch reviewer's answer into one verdict per unit"
-deps = ["U-1654"]
+deps = ["U-2285"]
 files = ["crates/kapel/src/batchanswer.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/harness.rs", "crates/kapel/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -25481,3 +25481,65 @@ files = ["crates/kapel-pages/src/answer.rs"]
 size = 60
 check = "cargo test -p kapel-pages"
 what = """R-088, R-022, R-051, test only, review note of the owner's answer on a waiting system change. In the test module of crates/kapel-pages/src/answer.rs: the system is changed while the change waits, then the owner says yes: the answer returns a refusal that says the answer is recorded and the text is stale, the owner word and the inbox answer are in the journal, and the system keeps the in-between content."""
+
+# ---------- cut of U-1654 by the center: draft over the size limit (352 added lines). U-1654 dropped; its draft is on unit/U-1654.
+
+[[unit]]
+id = "U-2280"
+item = "P-051"
+title = "R-057: the reviewer start is split into its commit range and its launch"
+deps = ["U-1653"]
+files = ["crates/kapel-wire/src/sessionexec.rs"]
+size = 45
+check = "cargo test -p kapel-wire"
+what = """Requirement R-057, preparation. In sessionexec.rs split SessionExecutor::start_review into two helpers as in the draft: review_range (base and latest handed-in commit of a unit) and launch_review (completes the prompt of an admitted reviewer and launches it, unit optional), plus the small rejected helper. No behaviour change; the existing tests stay as they are."""
+
+[[unit]]
+id = "U-2281"
+item = "P-051"
+title = "R-057: the session executor starts one reviewer for several units"
+deps = ["U-2280"]
+files = ["crates/kapel-wire/src/sessionexec.rs", "crates/kapel-wire/src/linestart.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """Requirement R-057. As in the draft: Executor::unit_diff and Executor::batch_review with defaults in linestart.rs, Harness::unit_diff with a default error in sessionexec.rs, and SessionExecutor::start_batch built on startreview's batch start and the two helpers of the previous part. Add the test the draft lacks, with the stand-in harness: one launch, both units in the prompt, no write root."""
+
+[[unit]]
+id = "U-2282"
+item = "P-051"
+title = "R-057: one start records the reviewer of a group of units"
+deps = ["U-2281"]
+files = ["crates/kapel-wire/src/batchstart.rs", "crates/kapel-wire/src/smallreview.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Requirement R-057. New module batchstart.rs, first part: start(): for a group of two or more units one reviewer through Executor::batch_review, recorded as a session without a unit plus one batch_review_started event per unit with the session number; a group of one is an ordinary review; a rejected start appends its event and gives a rejected outcome per unit. In smallreview.rs a batch_review_started event marks the standing hand-in as taken. Nothing calls start from the build loop yet. Test that calls start with a group."""
+
+[[unit]]
+id = "U-2283"
+item = "P-051"
+title = "R-057: an accepted hand-in waits for its batch or starts the review"
+deps = ["U-2282"]
+files = ["crates/kapel-wire/src/batchstart.rs", "crates/kapel-wire/src/handin.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Requirement R-057. In batchstart.rs ask and review_handed_in: ask smallreview for the handed-in unit; wait records review_waits_batch and starts nothing; otherwise start(). Replace the reviewer start in accept_hand_in (handin.rs) with this call; keep that edit small. Test through the build loop step with a stand-in executor: the first hand-in waits, the second starts one reviewer for both."""
+
+[[unit]]
+id = "U-2284"
+item = "P-051"
+title = "R-057: a waiting unit gets its review when the companion stops"
+deps = ["U-2283"]
+files = ["crates/kapel-wire/src/batchstart.rs", "crates/kapel-wire/src/buildloop.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Requirement R-057: when a companion stops running without a hand-in, the waiting units get their review at the next step. In batchstart.rs waits and review_waiting (nothing in an archived project), a rejected start records batch_review_rejected per unit and ends the wait; hook review_waiting into step in buildloop.rs with a small edit. Test: the companion ends without a hand-in and the waiting unit is reviewed."""
+
+[[unit]]
+id = "U-2285"
+item = "P-051"
+title = "R-057: the harness of kapel serve reads the diff of a unit commit"
+deps = ["U-2284"]
+files = ["crates/kapel/src/harness.rs", "crates/kapel/src/fleetharness.rs", "crates/kapel/src/remoteharness.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """Requirement R-057: without it kapel serve never batches, because Harness::unit_diff defaults to an error. Implement unit_diff in the harness of crates/kapel (harness.rs) from the project repository and the unit's base, reusing the diff reading of kapel_wire::unitdiff, and pass it through the wrapping harnesses (fleetharness.rs, remoteharness.rs) where they must. Test on a real repository: the diff of a committed unit is returned; an unknown base is an error."""
