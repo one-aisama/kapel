@@ -10,6 +10,7 @@ mod settings;
 mod work;
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 use kapel_link::{Action, Link, LinkError, Page, Query};
 
@@ -21,6 +22,8 @@ use crate::data::projects::{ProjectRow, ProjectState, ProjectsSource};
 pub struct Live {
     /// In a cell: a page query changes the link, and sources are read through `&self`.
     link: RefCell<Box<dyn Link>>,
+    /// The answers to asks with questions still open, by notification.
+    answers: BTreeMap<String, work::Answers>,
 }
 
 impl Live {
@@ -28,6 +31,7 @@ impl Live {
     pub fn new(link: Box<dyn Link>) -> Self {
         Self {
             link: RefCell::new(link),
+            answers: BTreeMap::new(),
         }
     }
 
