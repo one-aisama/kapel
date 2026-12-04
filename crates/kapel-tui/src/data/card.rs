@@ -167,6 +167,23 @@ pub struct Environment {
     pub documents: Vec<Document>,
 }
 
+/// One change of a numeric setting.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct LimitChange {
+    pub was: u64,
+    pub became: u64,
+    pub who: String,
+    pub why: String,
+}
+
+/// A numeric setting of a project with the history of its changes (R-106).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Limit {
+    pub name: String,
+    pub value: u64,
+    pub history: Vec<LimitChange>,
+}
+
 /// What the project card reads and does.
 pub trait CardSource {
     /// The structure of the project with this name.
@@ -201,6 +218,11 @@ pub trait CardSource {
     /// The environment of the project with this name.
     fn environment(&self, _project: &str) -> Option<Environment> {
         None
+    }
+
+    /// The numeric settings of the project with this name.
+    fn limits(&self, _project: &str) -> Vec<Limit> {
+        Vec::new()
     }
 
     /// Names and descriptions of the systems a project can use.
@@ -254,11 +276,12 @@ mod tests {
     }
 
     #[test]
-    fn a_source_gives_no_merge_or_environment_section_by_default() {
+    fn a_source_gives_no_merge_environment_or_limits_by_default() {
         struct Bare;
         impl CardSource for Bare {}
         assert_eq!(Bare.merge_state("p"), None);
         assert_eq!(Bare.environment("p"), None);
+        assert_eq!(Bare.limits("p"), Vec::new());
     }
 
     #[test]

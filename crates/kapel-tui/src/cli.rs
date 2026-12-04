@@ -4,6 +4,7 @@ use std::io::{self, Write};
 
 use kapel_link::{Link, Query};
 
+use crate::data::settings::SettingsSource;
 use crate::linkcache::LinkCache;
 use crate::live::Live;
 use crate::nocore::CoreAccess;
@@ -22,25 +23,34 @@ const MAX_SIDE: u16 = 1000;
 /// What the arguments ask for.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
-    Run { sample: bool, lang: Lang },
-    Shot { id: String, width: u16, height: u16 },
+    /// `lang` is the one of `--lang`, if it was given.
+    Run {
+        sample: bool,
+        lang: Option<Lang>,
+    },
+    Shot {
+        id: String,
+        width: u16,
+        height: u16,
+    },
 }
 
-/// The command of these arguments; without `--lang` the language is Russian. `--lang` also sets the language
-/// at once, so that a shot and the later errors use it.
+/// The command of these arguments. `--lang` also sets the language at once, so that a shot and the later errors
+/// use it; without it the language stays Russian until a run reads the one saved in its source.
 pub fn args(list: &[String]) -> Result<Command, String> {
-    let (mut sample, mut lang, mut shot) = (false, Lang::Ru, None);
+    let (mut sample, mut lang, mut shot) = (false, None, None);
     let mut rest = list.iter().map(String::as_str).peekable();
     while let Some(arg) = rest.next() {
         match arg {
             "--sample" => sample = true,
             "--lang" => {
-                lang = match rest.next() {
+                let given = match rest.next() {
                     Some("ru") => Lang::Ru,
                     Some("en") => Lang::En,
                     _ => return Err(t("common.cli_bad_lang")),
                 };
-                set_lang(lang);
+                set_lang(given);
+                lang = Some(given);
             }
             "--shot" => {
                 let id = rest.next().filter(|id| !id.starts_with("--"));
@@ -84,6 +94,19 @@ pub fn source(link: Option<impl Link + 'static>) -> Box<dyn Source> {
     }
 }
 
+/// The language a run starts in: the one of `--lang`, else the one saved in the source, else Russian.
+fn start_lang(given: Option<Lang>, source: &dyn Source) -> Lang {
+    given.unwrap_or_else(|| {
+        let saved = SettingsSource::settings(source)
+            .into_iter()
+            .find(|row| row.key == "language");
+        match saved {
+            Some(row) if row.value == "en" => Lang::En,
+            _ => Lang::Ru,
+        }
+    })
+}
+
 /// Runs the interface over the caller's source, or prints a shot, as the arguments ask.
 pub fn main(list: &[String], source: Box<dyn Source>) -> Result<(), String> {
     main_with(list, source, None)
@@ -98,7 +121,6 @@ pub fn main_with(list: &[String], source: Box<dyn Source>, access: Option<Box<dy
             io::stdout().write_all(text.as_bytes()).map_err(failed)
         }
         Command::Run { sample, lang } => {
-            set_lang(lang);
             // Sample data only on request, so that none of it is shown as real.
             let (source, access): (Box<dyn Source>, _) = match access {
                 _ if sample => (Box::new(Sample::default()), None),
@@ -109,6 +131,7 @@ pub fn main_with(list: &[String], source: Box<dyn Source>, access: Option<Box<dy
                 },
                 None => (source, None),
             };
+            set_lang(start_lang(lang, source.as_ref()));
             run(source, access).map_err(failed)
         }
     }
@@ -125,8 +148,9 @@ mod tests {
     #[test]
     fn arguments_are_parsed() {
         let run = |sample, lang| Ok(Command::Run { sample, lang });
-        assert_eq!(args(&[]), run(false, Lang::Ru));
-        assert_eq!(args(&list("--sample --lang en")), run(true, Lang::En));
+        assert_eq!(args(&[]), run(false, None));
+        assert_eq!(args(&list("--sample --lang en")), run(true, Some(Lang::En)));
+        assert_eq!(args(&list("--lang ru")), run(false, Some(Lang::Ru)));
         let shot = |id: &str, width, height| {
             let id = id.to_owned();
             Ok(Command::Shot { id, width, height })
@@ -145,6 +169,21 @@ mod tests {
         ] {
             assert!(args(&list(bad)).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_run_starts_in_the_saved_language() {
+        let mut sample = Sample::default();
+        assert_eq!(start_lang(None, &sample), Lang::Ru);
+        assert_eq!(sample.set_setting("language", "en"), Ok(()));
+        assert_eq!(start_lang(None, &sample), Lang::En);
+        assert_eq!(start_lang(Some(Lang::Ru), &sample), Lang::Ru);
+    }
+
+    #[test]
+    fn a_source_without_the_setting_starts_in_russian() {
+        assert_eq!(start_lang(None, &Offline), Lang::Ru);
+        assert_eq!(start_lang(Some(Lang::En), &Offline), Lang::En);
     }
 
     #[test]

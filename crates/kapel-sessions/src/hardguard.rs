@@ -461,11 +461,14 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
             "owner_request".to_string(),
             json!({ "tool": "Bash", "class": "security" }),
         );
+        let unruled = ("permission_no_rule".to_string(), json!({ "tool": "Bash" }));
         for asker in [Asker::Executor, Asker::Center] {
             for (effect, class, notes_expected) in [
                 (Effect::Ask, Some(Class::Security), vec![held.clone()]),
                 (Effect::Allow, None, Vec::new()),
                 (Effect::Deny, Some(Class::Security), Vec::new()),
+                (Effect::Ask, None, vec![unruled.clone()]),
+                (Effect::Ask, Some(Class::Other), vec![unruled.clone()]),
             ] {
                 let all = PermRule {
                     tool: "*".into(),
@@ -476,7 +479,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
                 let notes = extras.notes.clone();
                 let mut rule = session_rule_with(vec![all], asker, None, Os::Linux, extras);
                 let answer = rule(&can_use("Bash", Value::Null));
-                assert_eq!(answer.is_none(), effect == Effect::Ask, "{answer:?}");
+                assert_eq!(answer.is_none(), notes_expected.contains(&held), "{answer:?}");
                 assert_eq!(noted(&notes), notes_expected, "{asker:?} {effect:?}");
             }
         }

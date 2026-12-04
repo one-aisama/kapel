@@ -447,6 +447,9 @@ impl<L: Live> Pages for Backend<L> {
                 Ok(done)
             }
             Action::Remark { project, version, text } => {
+                if !registered(core.events_after(0), project) {
+                    return Err(Refusal::Refused(format!("no project {project}")));
+                }
                 let plan = live
                     .plan(project)
                     .or_else(|| from_journal(core.events_after(0), project));

@@ -1,15 +1,19 @@
 //! Where a further try of a run goes, and its gate on another device of the same system (R-064, R-063, R-133).
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::thread::JoinHandle;
 
 use kapel_device::Os;
 use kapel_gate::steps::Gate;
-use kapel_runs::local::{GateRun, Step};
+use kapel_runs::local::{GateRun, Limiter, Step};
+use kapel_runs::sandbox::Sandbox;
 
+use crate::limiterwait::wait_while_busy;
 use crate::remoteclone::RemoteRepo;
+use crate::suite::{Suites, unrun};
 use crate::systemsgate::spawn_system_gate;
 
 /// The device of the try number `attempt` of a run, where 0 is the first run; `None` is this
@@ -44,6 +48,43 @@ pub fn spawn_retry_gate(
         crashed: Vec::new(),
         limiter_busy: false,
     })
+}
+
+/// What a run of gate steps with split suites on another device is made of.
+pub(crate) struct SplitRun<'a> {
+    pub(crate) repo: &'a Path,
+    /// The local clone of the commit, where listed suites are split into their parts.
+    pub(crate) folder: &'a Path,
+    /// The name the gate folder on the device is made from.
+    pub(crate) unit: &'a str,
+    pub(crate) commit: &'a str,
+    pub(crate) suites: &'a Suites,
+}
+
+/// The gate of `steps` on `remote`. Listed suites are first split into their parts here, as for a
+/// local gate; a busy limiter is waited out, and a panic is no result (R-064, R-071).
+pub(crate) fn run_split_gate(
+    remote: &Arc<RemoteRepo>,
+    job: &SplitRun<'_>,
+    steps: &[Step],
+    (limiter, sandbox): (&Limiter, &Sandbox),
+    waited: &AtomicBool,
+) -> GateRun {
+    let units = job.folder.parent().unwrap_or(job.folder);
+    let run = || {
+        let mut busy = false;
+        let parts = job
+            .suites
+            .expand(steps.to_vec(), job.folder, units, limiter, sandbox, &mut busy);
+        if busy {
+            return unrun(&parts, true);
+        }
+        let (remote, repo) = (Arc::clone(remote), job.repo.to_path_buf());
+        let (unit, commit) = (job.unit.to_owned(), job.commit.to_owned());
+        let thread = spawn_retry_gate(remote, repo, unit, commit, parts.clone());
+        thread.join().unwrap_or_else(|_| unrun(&parts, false))
+    };
+    wait_while_busy(run, std::thread::sleep, waited)
 }
 
 #[cfg(test)]

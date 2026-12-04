@@ -1,19 +1,24 @@
 //! The Skeleton step: build, linter and tests each run in the gate sandbox on a fresh clone of the main tip (R-110).
 
-use crate::gatejob::spawn_gate;
 use crate::projectfiles::ProjectFiles;
+use crate::skeletonrun::{failed_checks, run_alone};
 use crate::unitdirs::main_tip;
-use kapel_gate::steps::outcome_of;
 use kapel_project::skeleton::{PartRun, Skeleton};
 use kapel_runs::local::{Limiter, Step};
+use kapel_wire::systemchecks::SystemCheck;
 
 /// Time limit of a part when skeleton.toml has no `timeout`.
 const TIMEOUT_SECS: u64 = 600;
 
 /// Runs the parts named in .kapel/template/skeleton.toml (keys build, linter, tests and timeout in seconds), each in
 /// its own gate on a fresh clone of the tip of the main branch, so a red part does not hide the next ones. A blank
-/// command stays a missing part. The outcomes are read from exit codes only (R-058).
-pub fn run_skeleton(files: &ProjectFiles, limiter: &Limiter) -> Result<Skeleton, String> {
+/// command stays a missing part. The outcomes are read from exit codes only (R-058). After the parts the `checks` of
+/// the system run the same way (R-145); the ids of those not green are given with the skeleton.
+pub fn run_skeleton(
+    files: &ProjectFiles,
+    limiter: &Limiter,
+    checks: &[SystemCheck],
+) -> Result<(Skeleton, Vec<String>), String> {
     let path = files.repo.join(".kapel/template/skeleton.toml");
     let named = |error: String| format!("{}: {error}", path.display());
     let text = std::fs::read_to_string(&path).map_err(|error| named(error.to_string()))?;
@@ -31,14 +36,15 @@ pub fn run_skeleton(files: &ProjectFiles, limiter: &Limiter) -> Result<Skeleton,
         let command = command.transpose()?.filter(|command| !command.trim().is_empty());
         Ok(command.map(|command| run_part(files, limiter, &tip, (key, command), timeout)))
     };
-    Ok(Skeleton {
+    let skeleton = Skeleton {
         build: part("build")?,
         linter: part("linter")?,
         tests: part("tests")?,
-    })
+    };
+    Ok((skeleton, failed_checks(files, limiter, &tip, timeout, checks)))
 }
 
-/// Runs the `(name, command)` as one heavy step of one gate on a fresh clone of `tip`; no exit code is no result.
+/// Runs the `(name, command)` as one heavy step of one gate on a fresh clone of `tip`.
 fn run_part(files: &ProjectFiles, limiter: &Limiter, tip: &str, (name, command): (&str, &str), secs: u64) -> PartRun {
     let step = Step {
         name: name.to_owned(),
@@ -46,25 +52,10 @@ fn run_part(files: &ProjectFiles, limiter: &Limiter, tip: &str, (name, command):
         heavy: true,
         timeout_secs: secs,
     };
-    let (repo, units) = (files.repo.clone(), files.units.clone());
-    let unit = format!("skeleton-{name}");
-    let thread = spawn_gate(
-        repo,
-        units,
-        unit,
-        tip.to_owned(),
-        vec![step],
-        limiter.clone(),
-        files.file.name.clone(),
-        Default::default(),
-    );
-    let exit = thread
-        .join()
-        .ok()
-        .and_then(|run| run.gate.steps.first().and_then(|step| step.exit));
+    let outcome = run_alone(files, limiter, tip, format!("skeleton-{name}"), step);
     PartRun {
         command: command.to_owned(),
-        outcome: Some(outcome_of(exit)),
+        outcome: Some(outcome),
     }
 }
 
@@ -114,7 +105,7 @@ pub(crate) mod tests {
         for (index, (commands, problems)) in cases.into_iter().enumerate() {
             let dir = Dir::new(&format!("skeleton-{index}"))?;
             commit_skeleton(&dir.0, commands)?;
-            let skeleton = run_skeleton(&load_project(&dir.0)?, &Limiter::default())?;
+            let (skeleton, _) = run_skeleton(&load_project(&dir.0)?, &Limiter::default(), &[])?;
             assert_eq!(skeleton.problems(), problems, "{commands:?}");
         }
         Ok(())

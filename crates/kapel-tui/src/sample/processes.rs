@@ -2,6 +2,8 @@
 
 use super::Sample;
 use crate::data::devices::{DeviceInfo, DeviceSource};
+use crate::data::processes::attempt::{AttemptDetails, AttemptRun, Step, StepState};
+use crate::data::processes::journal::{JournalEntry, UnitJournal};
 use crate::data::processes::run::{RunDetails, RunTest, TestState};
 use crate::data::processes::{Job, JobState, Machine, ProcessSource};
 use crate::data::work::Background;
@@ -10,6 +12,9 @@ use JobState::{Active, Done, Failed, Queued};
 
 /// The sample job without a session, the one whose run has details.
 const DETAILED_RUN: &str = "209";
+
+/// The project and the id of the sample work that has an attempt and a journal.
+const ATTEMPTED: (&str, &str) = ("crm-sync", "deals-report");
 
 /// A sample job; the session that started it is named like the project.
 fn job(id: &str, project: &str, what: &str, device: &str, state: JobState, time: &str) -> Job {
@@ -23,6 +28,24 @@ fn job(id: &str, project: &str, what: &str, device: &str, state: JobState, time:
         session: Some(project.to_owned()),
         merge: what.starts_with("merge"),
         waits: None,
+    }
+}
+
+/// A sample test of a run.
+fn test(name: &str, state: TestState) -> RunTest {
+    RunTest {
+        name: name.to_owned(),
+        state,
+    }
+}
+
+/// A sample event of a journal.
+fn event(time: &str, kind: &str, role: &str, outcome: Option<&str>) -> JournalEntry {
+    JournalEntry {
+        time: time.to_owned(),
+        kind: kind.to_owned(),
+        role: role.to_owned(),
+        outcome: outcome.map(str::to_owned),
     }
 }
 
@@ -79,10 +102,6 @@ impl ProcessSource for Sample {
         if job.id != DETAILED_RUN || !job.state.live() {
             return None;
         }
-        let test = |name: &str, state| RunTest {
-            name: name.to_owned(),
-            state,
-        };
         Some(RunDetails {
             unit: Some("U-12".to_owned()),
             attempt: Some(2),
@@ -94,6 +113,49 @@ impl ProcessSource for Sample {
                 test("a return restores the stock", TestState::Running),
                 test("a second return is refused", TestState::Pending),
             ],
+        })
+    }
+
+    fn attempt(&self, project: &str, unit: &str) -> Option<AttemptDetails> {
+        if (project, unit) != ATTEMPTED {
+            return None;
+        }
+        let step = |name: &str, state| Step {
+            name: name.to_owned(),
+            state,
+        };
+        let run = |id: &str, state: &str, outcome: Option<&str>| AttemptRun {
+            id: id.to_owned(),
+            state: state.to_owned(),
+            outcome: outcome.map(str::to_owned),
+        };
+        Some(AttemptDetails {
+            attempt: Some(2),
+            status: Some("waiting".to_owned()),
+            steps: vec![
+                step("code", StepState::Done),
+                step("check", StepState::Current),
+                step("merge", StepState::Pending),
+            ],
+            runs: vec![run("296", "finished", Some("failed")), run("298", "queued", None)],
+            tests: vec![
+                test("totals match the deals", TestState::Passed),
+                test("an empty month gives an empty report", TestState::Pending),
+            ],
+        })
+    }
+
+    fn unit_journal(&self, project: &str, unit: &str) -> Option<UnitJournal> {
+        if (project, unit) != ATTEMPTED {
+            return None;
+        }
+        Some(UnitJournal {
+            lines: vec![
+                event("11:40", "run started", "executor", None),
+                event("11:58", "run finished", "executor", Some("failed")),
+                event("12:02", "run queued", "checker", None),
+            ],
+            older: true,
         })
     }
 }
@@ -111,6 +173,7 @@ pub fn background(jobs: &[Job]) -> Background {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::card::CardSource;
     use crate::data::work::WorkSource;
 
     #[test]
@@ -136,6 +199,30 @@ mod tests {
             }
         }
         assert_eq!(sample.run_details("crm-sync", DETAILED_RUN), None);
+    }
+
+    #[test]
+    fn only_one_work_of_crm_sync_has_an_attempt() {
+        let sample = Sample::default();
+        let (project, unit) = ATTEMPTED;
+        let found = sample.attempt(project, unit);
+        let states = found.map(|a| a.steps.iter().map(|s| s.state).collect::<Vec<_>>());
+        let expected = [StepState::Done, StepState::Current, StepState::Pending];
+        assert_eq!(states, Some(expected.to_vec()));
+        let works = sample.structure(project).parts;
+        assert!(works.iter().any(|p| p.works.iter().any(|w| w.id == unit)));
+        assert_eq!(sample.attempt(project, "contact-channels"), None);
+        assert_eq!(sample.attempt("shop-bot", unit), None);
+    }
+
+    #[test]
+    fn the_work_with_an_attempt_has_a_journal_of_three_lines() {
+        let sample = Sample::default();
+        let (project, unit) = ATTEMPTED;
+        let found = sample.unit_journal(project, unit);
+        assert_eq!(found.map(|j| (j.lines.len(), j.older)), Some((3, true)));
+        assert_eq!(sample.unit_journal(project, "contact-channels"), None);
+        assert_eq!(sample.unit_journal("shop-bot", unit), None);
     }
 
     #[test]

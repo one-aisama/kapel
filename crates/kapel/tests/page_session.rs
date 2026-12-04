@@ -41,6 +41,10 @@ while read -r line; do
 done
 "#;
 
+/// Guards against a hang, not speed limits: a loaded machine takes many seconds to start the processes.
+const WAIT: Duration = Duration::from_secs(120);
+const LINK: Duration = Duration::from_secs(60);
+
 /// A temp folder that is removed on drop, also after a failed assert.
 struct TestDir(PathBuf);
 
@@ -50,11 +54,12 @@ impl Drop for TestDir {
     }
 }
 
-fn wait_for(what: &str, mut done: impl FnMut() -> bool) -> R {
+/// Looks until `look` is satisfied; its error says what it saw, and the last one is reported on a timeout.
+fn wait_for(what: &str, mut look: impl FnMut() -> Result<(), String>) -> R {
     let started = Instant::now();
-    while !done() {
-        if started.elapsed() > Duration::from_secs(10) {
-            return Err(format!("timed out waiting for {what}").into());
+    while let Err(saw) = look() {
+        if started.elapsed() > WAIT {
+            return Err(format!("timed out waiting for {what}; last seen: {saw}").into());
         }
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -62,13 +67,25 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) -> R {
 }
 
 /// The owner's sessions in the journal of finished sessions of the project page, newest first.
-fn finished(link: &mut CoreLink) -> Vec<FinishedSession> {
+fn finished(link: &mut CoreLink) -> Result<Vec<FinishedSession>, String> {
     let project = "sample".to_string();
-    let Ok(Page::ProjectSessions(mut page)) = link.page(&Query::ProjectSessions { project }) else {
-        return Vec::new();
-    };
-    page.finished.retain(|session| session.number.starts_with("owner-"));
-    page.finished
+    match link.page(&Query::ProjectSessions { project }) {
+        Ok(Page::ProjectSessions(mut page)) => {
+            page.finished.retain(|session| session.number.starts_with("owner-"));
+            Ok(page.finished)
+        }
+        other => Err(format!("{other:?}")),
+    }
+}
+
+/// Satisfied once exactly `count` owner sessions have finished.
+fn has_finished(link: &mut CoreLink, count: usize) -> Result<(), String> {
+    let seen = finished(link)?;
+    if seen.len() == count {
+        Ok(())
+    } else {
+        Err(format!("{seen:?}"))
+    }
 }
 
 #[test]
@@ -106,9 +123,12 @@ fn the_owner_creates_a_session_and_continues_it_through_the_socket() -> R {
     let every = Duration::from_millis(20);
     let served = std::thread::spawn(move || serve_loop(core, &path, stopped, every, Some(driver), live));
 
-    let mut link = CoreLink::new(socket, Duration::from_secs(5));
+    let mut link = CoreLink::new(socket, LINK);
     // The socket appears only once the serving thread has bound it.
-    wait_for("the socket", || link.page(&Query::Notifications).is_ok())?;
+    wait_for("the socket", || {
+        let answer = link.page(&Query::Notifications);
+        answer.map(drop).map_err(|e| format!("{e:?}"))
+    })?;
     let folder = chosen.display().to_string();
     link.act(&Action::NewSession {
         project: "sample".into(),
@@ -121,8 +141,8 @@ fn the_owner_creates_a_session_and_continues_it_through_the_socket() -> R {
         message: "look at the tests".into(),
     })
     .map_err(|e| format!("{e:?}"))?;
-    wait_for("the first session to finish", || finished(&mut link).len() == 1)?;
-    let first = finished(&mut link).pop().ok_or("no finished session")?;
+    wait_for("the first session to finish", || has_finished(&mut link, 1))?;
+    let first = finished(&mut link)?.pop().ok_or("no finished session")?;
     let shown = &first.details;
     assert_eq!(
         [&shown.device, &shown.folder, &shown.role, &shown.model],
@@ -137,8 +157,8 @@ fn the_owner_creates_a_session_and_continues_it_through_the_socket() -> R {
         message: "go on".into(),
     })
     .map_err(|e| format!("{e:?}"))?;
-    wait_for("the second session to finish", || finished(&mut link).len() == 2)?;
-    let both = finished(&mut link);
+    wait_for("the second session to finish", || has_finished(&mut link, 2))?;
+    let both = finished(&mut link)?;
     let [second, earlier] = both.as_slice() else {
         return Err(format!("not two finished sessions: {both:?}").into());
     };
