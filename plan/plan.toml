@@ -24094,3 +24094,45 @@ files = ["crates/kapel/tests/system_word.rs", "docs/code-map.md"]
 size = 95
 check = "cargo test -p kapel --test system_word"
 what = """R-088, R-021, test only. New test crates/kapel/tests/system_word.rs, Linux only, built like tests/system_session.rs (served core on its socket, stand-in claude that writes the system file): a change session switches off a security element of a stored system; the system is unchanged and a security notification waits; the owner answers yes through the client link; the element is off and the journal's system change cites the owner word. A second session answered with no leaves its system unchanged. Keep it compact; if a check cannot pass, report the product defect and do not weaken it."""
+
+# ---------- units added by a sub-center for item P-056: SC-95: non-blocking review notes (R-051)
+
+[[unit]]
+id = "U-2150"
+item = "P-056"
+title = "An owner session on the device local never goes over ssh"
+deps = []
+files = ["crates/kapel/src/pageslive.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """R-004, from a review note: an ssh device of the local config whose id is local takes the ssh route for a new or continued owner session. In pageslive.rs start_session and continue_session look up the ssh device only when the device is not local. One test with such a config: a new session on local is started here."""
+
+[[unit]]
+id = "U-2151"
+item = "P-056"
+title = "Pages backend: the slow start of an owner session has a job form"
+deps = []
+files = ["crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/sessionactions.rs", "crates/kapel-pages/src/backend.rs"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-004, from a review note: the start of an owner session on an ssh device waits for the device while the core is locked. As creation_job does for a new project, add to the Live trait in live.rs job forms for a new and a continued session (default None: the existing hooks are used), asked after the same checks, and run them in sessionactions.rs and backend.rs the way the creation job is run, outside the lock. Test with a stand-in Live: the job is run and its end gives the seq; a refused check asks for no job."""
+
+[[unit]]
+id = "U-2152"
+item = "P-056"
+title = "kapel serve starts an owner session on an ssh device outside the core lock"
+deps = ["U-2151", "U-2150"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/ownersessionssh.rs", "crates/kapel/src/ownersession.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-004. In pageslive.rs answer the job forms of the Live trait for an ssh device: the folder check and the upload happen in the job, its end only records and launches (split in ownersessionssh.rs and ownersession.rs as pagescreationssh.rs does). A local device keeps the direct hooks. Test with the stand-in ssh: the job prepares without the core and the end journals the session; a missing folder journals nothing."""
+
+[[unit]]
+id = "U-2153"
+item = "P-056"
+title = "A remote owner session carries the config folder of its connection: test"
+deps = ["U-2152"]
+files = ["crates/kapel/src/ownersessionssh.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-140, from a review note: no test shows that a remote launch passes the config folder of a mapped connection. Add one test in ownersessionssh.rs: a Host with a connection folder, the primary connection of the project mapped, and the stand-in ssh sees CLAUDE_CONFIG_DIR with that folder in the command of a new owner session."""
