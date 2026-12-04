@@ -25976,3 +25976,15 @@ files = ["crates/kapel/src/gatetests.rs"]
 size = 10
 check = "cargo test -p kapel gatetests"
 what = """Review note: in crates/kapel/src/gatetests.rs the test of the panicked gate thread loops until an event appears with no limit: give the loop a deadline and fail with a clear message when it passes. Test code only."""
+
+# ---------- units added by a sub-center for item P-055: SC-94b: non-blocking review note of the inbox item tests (R-051)
+
+[[unit]]
+id = "U-2327"
+item = "P-055"
+title = "One test helper reads the subject of the raised inbox item"
+deps = []
+files = ["crates/kapel/src/wire_projectcli.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """R-031: two tests in crates/kapel/src/wire_projectcli.rs (a_view_step_without_the_word_raises_one_item_and_not_a_second and the one that raises the item without plan.toml) repeat the same lines that read the journal, count the inbox_item_added events and check the subject against the retelling target. Move them into one test helper used by both; every assertion stays. No product code change."""
