@@ -1,5 +1,7 @@
 //! What the project's system gives a session at start: rules, hooks and subagent roles (R-005, R-006, R-011).
 
+use std::collections::BTreeSet;
+
 use kapel_journal::Recorded;
 use kapel_model::Role;
 use kapel_sessions::{SessionGift, SessionHook, SubRole};
@@ -11,7 +13,7 @@ use kapel_system::system::System;
 const AGENTS: &str = "agents/";
 
 /// The gift of the named system for a session of this role, rebuilt from the journal events.
-/// An unknown name gives an empty gift; a broken system event is an error.
+/// An unknown name gives an empty gift; a broken system event or two roles of one name is an error.
 pub fn system_gift(events: &[Recorded], system: &str, role: Role) -> Result<SessionGift, String> {
     let store =
         replay(events.iter().map(Recorded::event)).map_err(|e| format!("the systems cannot be replayed: {e:?}"))?;
@@ -19,16 +21,14 @@ pub fn system_gift(events: &[Recorded], system: &str, role: Role) -> Result<Sess
         return Ok(SessionGift::default());
     };
     let variant = entry.system().for_role(role);
-    let hooks = variant.hooks.iter();
-    let hooks = hooks.filter(|hook| hook.enabled && !hook.part.body.trim().is_empty());
     let agents = if matches!(role, Role::Executor | Role::Center) {
-        agents(&variant)
+        agents(&variant)?
     } else {
         Vec::new()
     };
     Ok(SessionGift {
         prompt: prompt(&variant),
-        hooks: hooks.map(session_hook).collect(),
+        hooks: session_hooks(&variant),
         agents,
     })
 }
@@ -45,6 +45,13 @@ fn prompt(system: &System) -> String {
     }
     blocks.retain(|block| !block.trim().is_empty());
     blocks.join("\n\n")
+}
+
+/// The enabled hooks that have something to run.
+fn session_hooks(system: &System) -> Vec<SessionHook> {
+    let hooks = system.hooks.iter();
+    let hooks = hooks.filter(|hook| hook.enabled && !hook.part.body.trim().is_empty());
+    hooks.map(session_hook).collect()
 }
 
 fn session_hook(hook: &Hook) -> SessionHook {
@@ -67,17 +74,28 @@ fn session_hook(hook: &Hook) -> SessionHook {
     }
 }
 
-fn agents(system: &System) -> Vec<SubRole> {
-    let utilities = system.utilities.iter();
-    let roles = utilities.filter_map(|p| {
-        let name = p.location.strip_prefix(AGENTS)?;
-        Some(SubRole {
+/// The role of a utility under `AGENTS` is named by the last segment of its location.
+fn agents(system: &System) -> Result<Vec<SubRole>, String> {
+    let mut names = BTreeSet::new();
+    let mut roles = Vec::new();
+    for utility in &system.utilities {
+        let Some(path) = utility.location.strip_prefix(AGENTS) else {
+            continue;
+        };
+        let name = path.rsplit_once('/').map_or(path, |(_, last)| last);
+        if name.is_empty() {
+            continue;
+        }
+        if !names.insert(name) {
+            return Err(format!("two subagent roles are named {name:?}"));
+        }
+        roles.push(SubRole {
             name: name.into(),
-            description: p.description.clone(),
-            prompt: p.body.clone(),
-        })
-    });
-    roles.collect()
+            description: utility.description.clone(),
+            prompt: utility.body.clone(),
+        });
+    }
+    Ok(roles)
 }
 
 #[cfg(test)]
@@ -217,5 +235,41 @@ mod tests {
         journal(&mut core)?;
         assert!(system_gift(core.events_after(0), "web", Role::Executor).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn a_role_name_is_the_last_segment_and_an_empty_one_gives_no_role() -> Result<(), String> {
+        let mut system = system();
+        system.utilities = vec![
+            part("bare", "agents/", "none"),
+            part("deep", "agents/team/lead/scout", "read"),
+            part("fmt", "bin/fmt", "format"),
+        ];
+        let roles = agents(&system)?;
+        let names: Vec<_> = roles.iter().map(|r| (&*r.name, &*r.prompt)).collect();
+        assert_eq!(names, [("scout", "read")]);
+        Ok(())
+    }
+
+    #[test]
+    fn two_roles_of_one_name_are_refused() {
+        let mut system = system();
+        system.utilities = vec![
+            part("scout", "agents/scout", "read"),
+            part("other", "agents/team/scout", "write"),
+        ];
+        let refused = Err("two subagent roles are named \"scout\"".to_string());
+        assert_eq!(agents(&system), refused);
+    }
+
+    #[test]
+    fn a_hook_with_a_blank_body_is_not_given() {
+        let mut system = system();
+        let mut blank = hook("blank", Moment::TurnEnd, ActionKind::Any, true);
+        blank.part.body = " \n\t".into();
+        system.hooks = vec![blank, hook("end", Moment::TurnEnd, ActionKind::Any, true)];
+        let given = session_hooks(&system);
+        let commands: Vec<_> = given.iter().map(|h| &*h.command).collect();
+        assert_eq!(commands, ["end"]);
     }
 }
