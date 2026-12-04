@@ -54,6 +54,13 @@ pub struct DeclaredGroup {
     pub rows: Vec<DeclaredRow>,
 }
 
+/// The Norms page of a project: its declared settings by group (R-143).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NormsPage {
+    pub groups: Vec<DeclaredGroup>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::{DeclaredChange, DeclaredGroup, DeclaredRow, SettingClass, SettingLevel};

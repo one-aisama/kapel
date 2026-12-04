@@ -4,8 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AttemptPage, ConnectionRow, DeviceRow, EnvironmentSection, Folders, Health, Jobs, JournalPage, LimitRow,
-    MergeSection, MetricLine, NewProjectChoices, Notification, Processes, ProjectInfo, ProjectRow, ProjectSessions,
-    ProjectSettings, ProjectState, RunPage, SettingRow, Structure, SystemPage, SystemRow, VersionsPage,
+    MergeSection, MetricLine, NewProjectChoices, NormsPage, Notification, Processes, ProjectInfo, ProjectRow,
+    ProjectSessions, ProjectSettings, ProjectState, RunPage, SettingRow, Structure, SystemPage, SystemRow,
+    VersionsPage,
 };
 
 /// The answer to a page query, one variant for each query.
@@ -26,6 +27,7 @@ pub enum Page {
     ProjectEnvironment(EnvironmentSection),
     ProjectAttempt(AttemptPage),
     ProjectRun(RunPage),
+    Norms(NormsPage),
     Sessions(Vec<ProjectSessions>),
     Processes(Processes),
     Devices(Vec<DeviceRow>),
@@ -43,10 +45,10 @@ pub enum Page {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Ask, NotificationKind, SystemItem, SystemRecord, SystemSection, SystemVersion};
+    use crate::{Ask, DeclaredGroup, NotificationKind, SystemItem, SystemRecord, SystemSection, SystemVersion};
 
     #[test]
-    fn notifications_project_settings_and_system_pages_round_trip_through_one_json_line()
+    fn notifications_project_settings_system_and_norms_pages_round_trip_through_one_json_line()
     -> Result<(), serde_json::Error> {
         let notification = Notification {
             id: "i".to_string(),
@@ -99,10 +101,17 @@ mod tests {
                 what: "w".to_string(),
             }],
         };
+        let norms = NormsPage {
+            groups: vec![DeclaredGroup {
+                name: "g".to_string(),
+                rows: Vec::new(),
+            }],
+        };
         let pages = [
             Page::Notifications(vec![notification]),
             Page::ProjectSettings(settings),
             Page::System(system),
+            Page::Norms(norms),
         ];
         for page in pages {
             let line = serde_json::to_string(&page)?;
