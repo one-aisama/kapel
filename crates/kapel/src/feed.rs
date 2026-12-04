@@ -467,7 +467,7 @@ impl Feed for LocalFeed {
                 )
             },
         ));
-        self.findings.record(core, &self.parts);
+        self.findings.record(core, &self.parts.project.name);
         signals.extend(self.merges(core));
         crate::wire_help::apply_not_helped(core, &self.parts.project.name);
         signals.extend(self.full.advance(core, &self.parts));

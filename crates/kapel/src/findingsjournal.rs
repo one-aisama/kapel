@@ -10,8 +10,9 @@ use kapel_runs::local::{Limiter, Step};
 use kapel_runs::sandbox::Sandbox;
 use serde_json::{Value, json};
 
-use crate::feed::{FeedParts, program_event, write};
+use crate::feed::write;
 use crate::gatejob::SYSTEM_CHECK;
+use crate::recover::program_event;
 use crate::stepoutput::run_step;
 
 /// What one red system check found in a commit of a unit.
@@ -79,11 +80,12 @@ impl FindingsJournal {
     }
 
     /// Journals an event check_findings for each red check sent so far; the journal replaces secrets.
-    pub(crate) fn record(&self, core: &mut Core, parts: &FeedParts) {
+    pub(crate) fn record(&self, core: &mut Core, project: &str) {
         for found in self.receiver.try_iter() {
             let places: Vec<Value> = found.findings.iter().map(data_of).collect();
             let data = json!({"check": found.check, "findings": places});
-            let mut event = program_event(parts, "check_findings", &found.unit, data);
+            let mut event = program_event(project, "check_findings", Some(&found.unit));
+            event.data = Some(data);
             event.commit = Some(found.commit);
             write(core, event);
         }
@@ -102,8 +104,6 @@ fn data_of(finding: &Finding) -> Value {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use std::sync::Arc;
-
     use kapel_runs::local::run_gate_report;
     use kapel_wire::systemchecks::SystemCheck;
 
@@ -115,28 +115,6 @@ mod tests {
     fn a_red_check_gives_an_event_with_file_and_line() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("kapel-findings", "red")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
-        let project = r#"
-            name = "demo"
-            plan = "plan.toml"
-            requirements = "requirements.md"
-            main_branch = "main"
-            units_folder = "units"
-            required_systems = ["linux"]
-            env_version = "1"
-            roles.executor = { model = "model-a", effort = "medium" }
-            roles.reviewer = { model = "model-b", effort = "high" }
-        "#;
-        let plan =
-            "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"";
-        let parts = FeedParts {
-            repo: dir.join("repo"),
-            units: dir.join("units"),
-            project: kapel_project::localproject::parse_project(project)?,
-            plan: kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?,
-            host: Arc::new(crate::host::Host::new()?),
-            limiter: Limiter::default(),
-            assumed: None,
-        };
         let journal = FindingsJournal::default();
         let (limiter, sandbox) = (Limiter::default(), Sandbox::default());
         for script in ["echo 'finding: src/a.rs:12 | long line'; exit 1", "echo plain; exit 1"] {
@@ -149,7 +127,7 @@ mod tests {
             let to = journal.sender();
             tell(&to, ("U-1", "abc"), &dir, &steps, &gate, &limiter, &sandbox);
         }
-        journal.record(&mut core, &parts);
+        journal.record(&mut core, "demo");
         let events = core.events_after(0).iter().map(|recorded| recorded.event());
         let found: Vec<_> = events.filter(|event| event.kind == "check_findings").collect();
         assert_eq!(found.len(), 1);
