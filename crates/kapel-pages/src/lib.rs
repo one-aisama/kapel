@@ -7,6 +7,7 @@ pub mod backend;
 pub mod card;
 pub mod connect;
 pub mod connectionactions;
+pub mod conversationpage;
 pub mod create;
 pub mod deviceactions;
 pub mod envpage;

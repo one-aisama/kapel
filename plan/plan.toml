@@ -23651,3 +23651,47 @@ files = ["crates/kapel-pages/src/viewaction.rs", "crates/kapel-pages/src/answer.
 size = 100
 check = "cargo test -p kapel-pages"
 what = """R-046. After a yes on a retelling (asked_view) answer.rs takes the plan of the project from live.plan before anything is recorded (without a plan: Refusal::Unavailable, the item keeps waiting). After the word is recorded, viewaction.rs applies the view with kapel_wire::viewimpact::apply_view on centerplan::with_cuts of that plan and closes the open sessions of the returned units (withdrawunit::close_open_sessions); a failure after the record says that the answer is recorded. One test with a recording Live and two running units under different requirements: yes parks only the affected one and closes only its session; a no leaves both running; a yes without a plan records nothing."""
+
+# ---------- cut of U-1693 by the center: over the size limit. U-1693 dropped; its draft is on unit/U-1693.
+
+[[unit]]
+id = "U-2108"
+item = "P-056"
+title = "Served program: three logins and a second harness are connected and a project's connections are changed"
+deps = ["U-1692"]
+files = ["crates/kapel/tests/page_project_connections.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-140 check through the real program. New test crates/kapel/tests/page_project_connections.rs on a served core through its socket: add three logins and one connection of a second harness, see all four listed by the page of choices for a new project (the Connections page lists only connectable harnesses), change the project's listing and primary connection with SetProjectConnections and see the owner's record. A session on the new primary is the next unit: keep the shared setup small and the file within the limit."""
+
+[[unit]]
+id = "U-2109"
+item = "P-056"
+title = "Served program: a unit given out after the primary change runs on the new primary under its login"
+deps = ["U-2108"]
+files = ["crates/kapel/tests/page_project_connections.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-140. Extend the test of page_project_connections.rs: with connection_dirs for the logins and a stand-in claude, a unit given out after the change gets a session whose events name the new primary connection and whose program saw that connection's config folder."""
+
+# ---------- units added by a sub-center for item P-053: SC-106: review notes of the Windows device fixes
+
+[[unit]]
+id = "U-2110"
+item = "P-053"
+title = "A Windows folder name that Windows would trim is refused"
+deps = []
+files = ["crates/kapel/src/pagessshfolderswin.rs"]
+size = 25
+check = "cargo test -p kapel"
+what = """R-142. Review note of the Windows folder browser: Windows strips trailing dots and spaces from a folder name, so creating a path whose last part ends in a dot or a space (for example C:/work/new.) can answer Ok while another folder exists or a differently named one is made. In crates/kapel/src/pagessshfolderswin.rs create refuses such a last part as a bad name before any ssh call. Test that fails today."""
+
+[[unit]]
+id = "U-2111"
+item = "P-053"
+title = "A reviewer refused for its version also names the missing capabilities"
+deps = []
+files = ["crates/kapel/src/reviews.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """R-008, R-057. Review note of the refused reviewer reason: for a version mismatch that also lacks required capabilities the failure text of the review names only the versions. In crates/kapel/src/reviews.rs add the missing capabilities to that text when the list is not empty. Test that fails today."""

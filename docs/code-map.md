@@ -61,6 +61,7 @@
 | `crates/kapel-env/src/coderules.rs` | Code rules with a scope mark, and the general ones that form a new project's template (R-095). |
 | `crates/kapel-env/src/counter.rs` | A counter that cannot exist without the action recorded for its threshold (R-090). |
 | `crates/kapel-env/src/countersignal.rs` | A reached threshold runs the recorded action and signals the center; the owner only per R-018 (R-090). |
+| `crates/kapel-env/src/declared.rs` | Facts of a project, the domain of a declared setting and its values (R-144). |
 | `crates/kapel-env/src/devicecheck.rs` | Version check of a device before work is given out (R-083). |
 | `crates/kapel-env/src/generalrules.rs` | The built-in general code rules of the new-project template (R-095). |
 | `crates/kapel-env/src/helpcount.rs` | The "did not help" count of a check and the verdict on whether it must be fixed. |
@@ -159,6 +160,7 @@
 | `crates/kapel-pages/src/card.rs` | The State and Information tabs of a project card, folded from the journal (R-127). |
 | `crates/kapel-pages/src/connect.rs` | The rows of the connect and systems pages, folded from the journal (R-120, R-136, R-137, R-138). |
 | `crates/kapel-pages/src/connectionactions.rs` | The owner's new connection record and the connections of a project (R-140, R-099, R-125). |
+| `crates/kapel-pages/src/conversationpage.rs` | The conversation page of a session: a window of its kept entries and the session that continues it (R-125). |
 | `crates/kapel-pages/src/create.rs` | The owner's creation of a project step by step, and what it can be created with (R-142). |
 | `crates/kapel-pages/src/deviceactions.rs` | The owner's withdraw, reconnect and places of a device, connect and disconnect of an environment (R-120, R-137, R-138). |
 | `crates/kapel-pages/src/envpage.rs` | The Environment section of a project: its system, package version, rules and documents (R-107, R-084). |
@@ -697,6 +699,7 @@
 | `crates/kapel/src/usage.rs` | The usage reading of a local run: of the listed connections, else a rejection or the assumed percent (R-039, R-140). |
 | `crates/kapel/src/verdictfile.rs` | The verdict file of a unit, written by the program with the tip fingerprint (R-057). |
 | `crates/kapel/src/wavekeeper.rs` | Records that a wave of the project begins and ends, and which items stay open over waves (R-049, R-043). |
+| `crates/kapel/src/wingate.rs` | The Windows gate settings of the core: read from the local config into every gate sandbox (R-077, R-133). |
 | `crates/kapel/src/wire_basereview.rs` | The project review of the requirements by a reviewer with no tools (R-028, R-109, R-057). |
 | `crates/kapel/src/wire_devices.rs` | The local device joins the event journal as a device_added event (R-098). |
 | `crates/kapel/src/wire_guard.rs` | A crashed gate step is recorded; a crashed system check also returns its system's package (R-096, R-117). |

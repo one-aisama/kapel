@@ -9,8 +9,8 @@ use crate::live::Live;
 use crate::nocore::CoreAccess;
 use crate::run::run;
 use crate::sample::Sample;
-use crate::screen::home::MENU;
-use crate::shot::{render_text, sample_app};
+use crate::shot::render_text;
+use crate::shotlist::{IDS, app_for};
 use crate::source::{Offline, Source};
 use crate::text::{Lang, fill, set_lang, t};
 
@@ -67,27 +67,12 @@ fn size(text: &str) -> Option<(u16, u16)> {
     Some((side(width)?, side(height)?))
 }
 
-/// The shots without a window: the home screen and the work area.
-const SCREENS: [&str; 2] = ["main", "work"];
-
-/// The text of a shot of the sample source: a screen, or the page of a menu command over the home.
+/// The text of a shot of the template by its id; `list` gives the ids, one per line.
 fn shot_text(id: &str, width: u16, height: u16) -> Result<String, String> {
-    let pages = MENU
-        .iter()
-        .map(|(_, command, page)| (command.trim_start_matches('/'), page));
     if id == "list" {
-        let ids = SCREENS.into_iter().chain(pages.map(|(name, _)| name));
-        return Ok(ids.map(|id| format!("{id}\n")).collect());
+        return Ok(IDS.iter().map(|id| format!("{id}\n")).collect());
     }
-    let mut app = sample_app();
-    if id != "work" {
-        app.go_home();
-    }
-    if !SCREENS.contains(&id) {
-        let found = pages.into_iter().find(|(name, _)| *name == id);
-        let (_, page) = found.ok_or_else(|| fill("common.cli_bad_shot", &[("id", id)]))?;
-        app.go(page.clone());
-    }
+    let mut app = app_for(id).ok_or_else(|| fill("common.cli_bad_shot", &[("id", id)]))?;
     Ok(render_text(&mut app, width, height))
 }
 
@@ -169,5 +154,21 @@ mod tests {
         let error = fill("common.cli_bad_shot", &[("id", "nowhere")]);
         assert!(error.contains("nowhere"));
         assert_eq!(result, Err(error));
+    }
+
+    #[test]
+    fn the_shot_list_is_the_one_of_the_template() {
+        let listed = shot_text("list", 80, 24).map(|text| text.lines().map(str::to_owned).collect::<Vec<_>>());
+        assert_eq!(listed, Ok(IDS.iter().map(|&id| id.to_owned()).collect()));
+    }
+
+    #[test]
+    fn a_shot_shows_the_template_way_to_its_id() {
+        // A screen, a card tab and a form: none of the last two is a page of the home menu.
+        for id in ["work", "project-jobs", "device-new"] {
+            let expected = app_for(id).map(|mut app| render_text(&mut app, 100, 30));
+            assert_eq!(shot_text(id, 100, 30).ok(), expected, "{id}");
+            assert!(expected.is_some(), "{id}");
+        }
     }
 }

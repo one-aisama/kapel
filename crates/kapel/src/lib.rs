@@ -123,6 +123,7 @@ pub mod unitgone;
 pub mod usage;
 pub mod verdictfile;
 pub mod wavekeeper;
+pub mod wingate;
 pub mod wire_basereview;
 pub mod wire_devices;
 pub mod wire_guard;

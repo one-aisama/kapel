@@ -216,6 +216,7 @@ pub fn build_with(
         .clone();
     let limiter = kapel_runs::local::parse_limiter(&config_text).map_err(named("the limiter of the local config"))?;
     let assumed = crate::usage::assumed_percent(&config_text)?;
+    crate::wingate::load(&config_text)?;
     let pin = local_pin(&config_text, probed)?;
     let ssh_devices = parse_ssh_devices(&config_text).map_err(named("the ssh devices of the local config"))?;
     let name = file.name.clone();
@@ -275,7 +276,10 @@ pub fn build_with(
     let known = ids.map(|(rule, (_, check))| (rule.id.clone(), check.clone())).collect();
     let rules = loaded.rules;
     let read_limit = settings.get("read_limit_lines");
-    let harness = LocalHarness::new(parts, next).with_read_limit(read_limit);
+    let cards = crate::devcard::cards_from_events(core.events_after(0), &name);
+    let harness = LocalHarness::new(parts, next)
+        .with_read_limit(read_limit)
+        .with_device_cards(&cards);
     let remote = remote.map(Arc::new);
     // The package of a pinned device is the desk's to check, off the turn: no install over ssh here (R-010).
     let env_check = match &remote {
