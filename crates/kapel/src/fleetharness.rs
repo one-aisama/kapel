@@ -138,6 +138,11 @@ impl Harness for FleetHarness {
         Ok(request)
     }
 
+    /// A batch reviewer starts in the project repository, with no clone (R-057).
+    fn batch_request(&mut self, first: &str) -> Result<WorkerRequest, String> {
+        self.local.batch_request(first)
+    }
+
     fn parents(&mut self, unit: &str) -> Vec<ParentText> {
         self.local.parents(unit)
     }
@@ -194,6 +199,7 @@ mod tests {
     use kapel_plan::MoveProof;
     use kapel_runs::device::DeviceView;
     use kapel_runs::run::{Os, RunId};
+    use kapel_sessions::startreview::{BatchReview, start_batch_reviewer};
     use kapel_wire::linestart::{LineStart, start_line, start_waiting};
     use kapel_wire::sessionexec::SessionExecutor;
     use kapel_wire::status::record_move_in;
@@ -412,6 +418,25 @@ mod tests {
         harness.on_ssh.clear();
         let again = harness.request(Role::Reviewer, "U-1")?;
         assert!(again.session.folder.ends_with(&format!("review-U-1-{}", again.number)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_batch_reviewer_starts_in_the_project_repository_without_a_clone() -> Outcome {
+        let (fixture, mut harness) = setup("fleet-batch", Some("dev-a"))?;
+        let repo = fixture.0.join("repo");
+        let request = harness.batch_request("U-1")?;
+        assert_eq!(Path::new(&request.session.folder), repo);
+        let (plan, parents) = (harness.local.parts().plan.clone(), harness.parents("U-1"));
+        let review = BatchReview {
+            unit_id: "U-1",
+            parents: &parents,
+            base: "b0",
+            commit: "c1",
+        };
+        let started = start_batch_reviewer(request, "demo", &plan, &[review]).map_err(|refused| refused.error)?;
+        harness.launch(&started)?;
+        assert_eq!(seen(&fixture)?, repo.to_string_lossy());
         Ok(())
     }
 

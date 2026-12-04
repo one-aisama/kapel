@@ -72,6 +72,11 @@ impl Harness for RemoteHarness {
         Ok(request)
     }
 
+    /// A batch reviewer starts in the project repository, with no clone (R-057).
+    fn batch_request(&mut self, first: &str) -> Result<WorkerRequest, String> {
+        self.local.batch_request(first)
+    }
+
     fn parents(&mut self, unit: &str) -> Vec<ParentText> {
         self.local.parents(unit)
     }
@@ -85,8 +90,8 @@ impl Harness for RemoteHarness {
     }
 
     fn launch(&mut self, started: &Started) -> Result<(), String> {
-        // A sub-center runs on this device (R-016).
-        if started.record.role == Role::Center {
+        // A sub-center and a batch reviewer run on this device, as the local harness starts them (R-016, R-057).
+        if started.record.role == Role::Center || self.local.is_batch_review(&started.record) {
             return self.local.launch(started);
         }
         let launched = launch_remote(&mut self.local, &self.remote, started, None);
@@ -215,6 +220,7 @@ mod tests {
     use crate::sessiontask::Pin;
     use kapel_claude::Incoming;
     use kapel_sessions::RejectReason;
+    use kapel_sessions::startreview::{BatchReview, start_batch_reviewer};
     use std::collections::HashMap;
     use std::process::Command;
     use std::time::{Duration, Instant};
@@ -441,6 +447,29 @@ mod tests {
         assert_eq!(seen.lines().next(), Some(clone.to_string_lossy().as_ref()));
         let head = core_git(&clone, &["rev-parse", "HEAD"])?;
         assert_eq!(String::from_utf8(head)?.trim(), tip);
+        Ok(())
+    }
+
+    #[test]
+    fn a_batch_reviewer_starts_in_the_project_repository_without_a_clone() -> Outcome {
+        let (fixture, mut harness) = setup("batch")?;
+        let repo = fixture.0.join("repo");
+        let request = harness.batch_request("U-1")?;
+        let session = &request.session;
+        assert_eq!(
+            (session.device.as_str(), std::path::Path::new(&session.folder)),
+            ("local", repo.as_path())
+        );
+        let (plan, parents) = (harness.local.parts().plan.clone(), harness.parents("U-1"));
+        let review = BatchReview {
+            unit_id: "U-1",
+            parents: &parents,
+            base: "b0",
+            commit: "c1",
+        };
+        let started = start_batch_reviewer(request, "demo", &plan, &[review]).map_err(|refused| refused.error)?;
+        harness.launch(&started)?;
+        assert_eq!(seen(&fixture)?.lines().next(), Some(repo.to_string_lossy().as_ref()));
         Ok(())
     }
 
