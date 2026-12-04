@@ -22523,7 +22523,7 @@ what = """R-144. New module declaredvalue in kapel-wire: the declared settings o
 id = "U-2009"
 item = "P-060"
 title = "wire: the history of a declared setting at both levels"
-deps = ["U-2008"]
+deps = ["U-2202"]
 files = ["crates/kapel-wire/src/declaredhistory.rs", "crates/kapel-wire/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -22533,7 +22533,7 @@ what = """R-144, R-106. New module declaredhistory in kapel-wire: for one settin
 id = "U-2010"
 item = "P-060"
 title = "wire: a setting switches a check of the system"
-deps = ["U-2190", "U-2008"]
+deps = ["U-2190", "U-2202"]
 files = ["crates/kapel-wire/src/systemchecks.rs", "crates/kapel-wire/src/skeletonchecks.rs"]
 size = 80
 check = "cargo test -p kapel-wire"
@@ -24614,3 +24614,141 @@ files = ["crates/kapel-wire/src/systemwaits.rs"]
 size = 40
 check = "cargo test -p kapel-wire"
 what = """R-088, R-021, test only. In the test module of crates/kapel-wire/src/systemwaits.rs add two tests of answered: a no records system_session_failed with the reason of the owner's no and leaves the system; a yes after the system was changed in between records the failure as stale, returns it as the error and does not overwrite the system."""
+
+# ---------- units added by a sub-center for item P-053: SC-109: the Windows run of main hangs in a kapel status test
+
+[[unit]]
+id = "U-2199"
+item = "P-053"
+title = "The status test of a reply without a state cannot hang on Windows"
+deps = []
+files = ["crates/kapel/src/main.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """The test tests::status_tells_an_error_reply_from_a_close_without_an_answer in crates/kapel/src/main.rs hangs for ever on Windows. Cause: on Windows kapel_core::channel::connect reads the access key file next to the socket, the stand-in only binds a listener and writes no key, so the probe of status fails after the key wait, status returns not running after one connection and the stand-in waits in its second accept with no limit. status itself returns, so the product is not changed. Fix the test: call kapel_core::channel::owner_only on the socket right after the bind (as the stand-in in crates/kapel/src/stop.rs does), and give the stand-in time limits so that it can never hang a whole run: a non-blocking listener whose accept gives up after a deadline of tens of seconds, the accepted stream set back to blocking with a read timeout (see accept in the tests of stop.rs). Keep the same three cases and assertions. Look at the other tests of main.rs and of crates/kapel/src/tuicore.rs that bind a stand-in listener and give them the same two protections if they lack them."""
+
+# ---------- cut of U-2008 by the center: over the size limit (about 190 added lines, limit 150). U-2008 dropped; its draft is on unit/U-2008.
+
+[[unit]]
+id = "U-2200"
+item = "P-060"
+title = "wire: the recorded facts of a project"
+deps = ["U-2162"]
+files = ["crates/kapel-wire/src/declaredfacts.rs", "crates/kapel-wire/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-144. New module declaredfacts in kapel-wire: a function that records whether a project serves a network or stores user data (event project_fact with fact networked and the value), and the facts of a project for the defaults of declared settings: new or existing from its registration, networked from the latest such fact. Test with a journal. Take only this part of the draft."""
+
+[[unit]]
+id = "U-2201"
+item = "P-060"
+title = "wire: the effective values of the declared settings of a project"
+deps = ["U-2200"]
+files = ["crates/kapel-wire/src/declaredvalue.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-144. New module declaredvalue in kapel-wire: the declared settings of the project's current system, in package order, with their effective values: the project override (declaredlog replay) when it fits the declaration, else the system's default for the project's facts (module declaredfacts), with the mark whether the value is the default and the default's reason; a project without a system has none; unreadable history or declaration is an error. One compact test with a journal. The mark of a stale override comes in the next unit. Take only this part of the draft."""
+
+[[unit]]
+id = "U-2202"
+item = "P-060"
+title = "wire: a stale override is marked and stays replayable"
+deps = ["U-2201"]
+files = ["crates/kapel-wire/src/declaredvalue.rs", "crates/kapel-wire/src/declaredlog.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-144, R-106. In kapel-wire declaredvalue an override whose value no longer fits the declaration is ignored and the setting is marked stale. Fix in declaredlog: a new override over a stale one records 'was' as the effective default while the replay demands the 'became' of the previous record, so the project's overrides would fail with a mismatch; make the recorded 'was' of a new override the value of the previous override of that name when there is one (the check of an equal value stays against the effective value). Test: a stale override, then a new one, and the replay and the effective values both work."""
+
+# ---------- units added by a sub-center for item P-049: SC-105b: review notes of the version and owner word units
+
+[[unit]]
+id = "U-2203"
+item = "P-049"
+title = "serve test: the creation session carries the version of the chosen system, not of another one"
+deps = []
+files = ["crates/kapel/src/pagescreation.rs"]
+size = 20
+check = "cargo test -p kapel --lib pagescreation"
+what = """R-135, R-051, test only, review note of the version of center and creation sessions. In the creation test of crates/kapel/src/pagescreation.rs that stores two systems with the same package version, give them different versions, so the test fails if the version of any system but the chosen one is read. Keep every assert."""
+
+[[unit]]
+id = "U-2204"
+item = "P-049"
+title = "wire test: a rewrite with two changes that need the owner's word is refused whole"
+deps = []
+files = ["crates/kapel-wire/src/systemauthored.rs"]
+size = 50
+check = "cargo test -p kapel-wire"
+what = """R-088, R-051, test only, review note of the cited owner word. In the test module of crates/kapel-wire/src/systemauthored.rs: a rewrite that changes two security elements, applied by apply_by_word with one recorded yes about the system, is refused and records nothing; both elements stay as they were."""
+
+# ---------- units added by a sub-center for item P-048: SC-104b: rollback and bisection retries, review notes (R-051)
+
+[[unit]]
+id = "U-2205"
+item = "P-048"
+title = "A rollback merge without a result is retried on another device"
+deps = []
+files = ["crates/kapel/src/rollbackjob.rs", "crates/kapel/src/fullrunner.rs", "crates/kapel/src/mergejob.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-064, R-078, R-082: the revert merge of a guilty unit (crates/kapel/src/rollbackjob.rs, started by fullrunner.rs roll_back) whose gate gives no result records rollback_failed at once and is not run again until a restart. Run it again up to the setting device_loss_retries (kapel_wire::settingslog) further times, each journaled as rollback_retried (snapshot, unit, try, device) and counted from the journal for that red, placed with crate::retryplace from the try number (FullRunner has the fleet; the local system as for its full run), with the gate of the prepared revert merge run on the chosen device as the merge stack does (crates/kapel/src/mergejob.rs); the revert itself, the code map check and the move of main stay local. A red gate or a conflict is not retried. After the limit the behaviour is today's. Test: with one stand-in ssh device a rollback whose local gate gives no result moves main after its gate runs green on the device."""
+
+[[unit]]
+id = "U-2206"
+item = "P-048"
+title = "The run of gate steps on another device with split suites is written once"
+deps = ["U-2205"]
+files = ["crates/kapel/src/retryplace.rs", "crates/kapel/src/mergejob.rs", "crates/kapel/src/fullrunner.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """Review note: spawn_remote_try in crates/kapel/src/fullrunner.rs repeats run_on and unrun of crates/kapel/src/mergejob.rs (expand the listed suites in a local folder, wait while the limiter is busy, run the parts on the device with retryplace::spawn_retry_gate, a panic is no result). Keep one function for that in crates/kapel/src/retryplace.rs and use it from both. No behaviour change."""
+
+[[unit]]
+id = "U-2207"
+item = "P-048"
+title = "A repeated bisection probes on another device"
+deps = ["U-2206"]
+files = ["crates/kapel/src/redbisect.rs", "crates/kapel/src/fullrunner.rs", "crates/kapel/src/fullrunjob.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-064, R-078: an inconclusive bisection is run again (full_run_retried marked as bisection) but its probes always run on this device (crates/kapel/src/redbisect.rs). Place the repeated bisection with crate::retryplace from its try number: every probe of that try makes its clone with the reverts here as today and runs the steps on the chosen device from that clone at its new head, using the shared function of retryplace for split suites. Test: with one stand-in ssh device a bisection whose local probes give no result finds the guilty unit on its second try."""
+
+[[unit]]
+id = "U-2208"
+item = "P-048"
+title = "The retry gate on another device needs no second thread"
+deps = ["U-2207"]
+files = ["crates/kapel/src/retryplace.rs", "crates/kapel/src/systemsgate.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """Review note: spawn_retry_gate in crates/kapel/src/retryplace.rs starts a thread only to join the thread of systemsgate::spawn_system_gate and wrap its Gate into a GateRun. Remove the extra thread, for example by splitting spawn_system_gate in crates/kapel/src/systemsgate.rs into the plain function its thread runs, and calling that from one thread. No behaviour change."""
+
+[[unit]]
+id = "U-2209"
+item = "P-048"
+title = "A replaced unit gate stops its retry on another device"
+deps = ["U-2208"]
+files = ["crates/kapel/src/reviews.rs", "crates/kapel/src/retryplace.rs", "crates/kapel/src/systemsgate.rs", "crates/kapel/src/remoterun.rs", "crates/kapel/src/othersystems.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-055, review note: a unit gate retry on another device ignores the cancel flag of its review (crates/kapel/src/reviews.rs), so when a new hand-in replaces it the old remote gate runs all its steps. Pass the flag to the remote gate (crates/kapel/src/retryplace.rs, systemsgate.rs, remoterun.rs): once it is set no further step starts, the rest has no result, and the gate folder on the device is removed as usual. Test with the stand-in ssh: a flag set during the first step keeps the second step from starting."""
+
+[[unit]]
+id = "U-2210"
+item = "P-048"
+title = "The name of this device in run events is written once"
+deps = ["U-2209"]
+files = ["crates/kapel/src/retryplace.rs", "crates/kapel/src/mergejob.rs", "crates/kapel/src/mergestack.rs", "crates/kapel/src/rollbackjob.rs", "crates/kapel/src/fullrunner.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/gaterun.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """Review note: the name of this device in run and retry events is written as the literal local in several places (crates/kapel/src/mergejob.rs, mergestack.rs, rollbackjob.rs, fullrunner.rs) beside the constants and the helper of reviews.rs, gaterun.rs and crates/kapel-wire/src/runevents.rs. Keep one public constant and one helper that names the device of a retry placement (None is this device) in crates/kapel/src/retryplace.rs and use them in the retry code. No behaviour change."""
+
+[[unit]]
+id = "U-2211"
+item = "P-048"
+title = "The rule that a restore takes the bad version out of stable is written once"
+deps = ["U-2120"]
+files = ["crates/kapel-wire/src/versions.rs", "crates/kapel-wire/src/release.rs"]
+size = 40
+check = "cargo test -p kapel-wire"
+what = """R-082, review note: that a version_restored event removes its bad version from the stable list is written twice, in channels_from_journal of crates/kapel-wire/src/versions.rs and in replay_releases of crates/kapel-wire/src/release.rs, where the event kind is also a literal instead of the constant of versions.rs. Keep one function for the rule and use the constant. No behaviour change."""

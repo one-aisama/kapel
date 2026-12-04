@@ -5,9 +5,10 @@ use crate::fleetharness::launch_review;
 use crate::harness::LocalHarness;
 use crate::host::{Launching, Tag};
 use crate::placer::lacks;
-use crate::remoteclone::{RemoteRepo, create};
+use crate::remoteclone::RemoteRepo;
 use crate::remoteenv;
 use crate::remotelaunch::{linux_launch, login_launcher_text, windows_launch};
+use crate::remoteprep::prepare_folder;
 use crate::unitdirs;
 use kapel_device::Os;
 use kapel_gate::reviewtask::ParentText;
@@ -21,7 +22,6 @@ use kapel_sessions::{
 };
 use kapel_wire::sessionexec::Harness;
 use serde_json::json;
-use std::path::Path;
 use std::sync::Arc;
 
 /// Asks for the sessions of a run on one ssh device; the core's own folders keep the bases.
@@ -192,30 +192,6 @@ pub(crate) fn launch_remote(
     parts
         .host
         .launch_prepared(launching, remote.device.id.as_str(), prepare)
-}
-
-/// Makes the unit folder on the device and records its base; a based unit keeps the folder it has there.
-fn prepare_folder(
-    remote: &RemoteRepo,
-    repo: &Path,
-    units: &Path,
-    unit: &str,
-    tip: Option<String>,
-) -> Result<(), String> {
-    // Read here: an earlier preparation on this device may have recorded the base since the turn.
-    let Some(base) = unitdirs::base_of(units, unit) else {
-        let tip = tip.ok_or_else(|| format!("the base of unit {unit} is gone"))?;
-        create(remote, repo, unit, &tip)?;
-        let file = units.join(format!("{unit}.base"));
-        std::fs::create_dir_all(units).map_err(|e| e.to_string())?;
-        return std::fs::write(&file, tip).map_err(|e| format!("cannot write {}: {e}", file.display()));
-    };
-    // A line retried on another device has the base but no folder there.
-    let probe = ["-C", &remote.folder(unit), "rev-parse", "--git-dir"];
-    if remote.git(&probe, &[], b"")?.code != 0 {
-        create(remote, repo, unit, &base)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]

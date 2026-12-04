@@ -1,10 +1,10 @@
 //! The live work area: the conversation with a session (R-125).
 
-use kapel_link::{ConversationEntry, Page, Query};
+use kapel_link::{ConversationEntry, OpenAsk, Page, Query};
 
 use super::Live;
 use crate::data::work::{Message, WorkSource};
-use crate::text::fill;
+use crate::text::{fill, t};
 
 /// An entry of the link as a message of the work area.
 fn message(entry: ConversationEntry) -> Message {
@@ -17,6 +17,22 @@ fn message(entry: ConversationEntry) -> Message {
             result: String::new(),
         },
         ConversationEntry::Note { text } => Message::Note(text),
+    }
+}
+
+/// The open ask as a question box: its first question, or the permission request.
+fn question(ask: OpenAsk) -> Message {
+    let (text, options) = match ask.questions.into_iter().next() {
+        Some(first) => (first.question, first.options),
+        None => (
+            format!("{} {}", ask.tool, ask.line),
+            vec![t("work.allow"), t("work.deny")],
+        ),
+    };
+    Message::Question {
+        text,
+        options,
+        answered: None,
     }
 }
 
@@ -33,7 +49,11 @@ impl WorkSource for Live {
         let count = page.first.to_string();
         let earlier = (page.first > 0).then(|| Message::Note(fill("work.earlier", &[("count", &count)])));
         let entries = page.entries.into_iter().map(message);
-        earlier.into_iter().chain(entries).collect()
+        earlier
+            .into_iter()
+            .chain(entries)
+            .chain(page.ask.map(question))
+            .collect()
     }
 
     fn journal_fault(&self) -> Option<String> {
@@ -46,7 +66,7 @@ impl WorkSource for Live {
 
 #[cfg(test)]
 mod tests {
-    use kapel_link::{Conversation, Done};
+    use kapel_link::{Ask, Conversation, Done};
 
     use super::super::tests::live;
     use super::*;
@@ -71,6 +91,40 @@ mod tests {
             ask: None,
             continued_as: None,
         })
+    }
+
+    #[test]
+    fn both_kinds_of_ask_are_mapped_as_the_last_message() {
+        let asked = Ask {
+            question: "which?".to_owned(),
+            options: vec!["c".to_owned()],
+            multi: false,
+        };
+        let permission = ("run ls", vec![t("work.allow"), t("work.deny")]);
+        let cases = [
+            (Vec::new(), permission),
+            (vec![asked], ("which?", vec!["c".to_owned()])),
+        ];
+        for (questions, (text, options)) in cases {
+            let Page::Conversation(mut conversation) = page(0) else {
+                unreachable!()
+            };
+            conversation.ask = Some(OpenAsk {
+                notification: "i".to_owned(),
+                tool: "run".to_owned(),
+                line: "ls".to_owned(),
+                questions,
+            });
+            let (source, _) = live(Ok(Page::Conversation(conversation)), Ok(Done { seq: None }));
+            let got = source.conversation("1");
+            let expected = Message::Question {
+                text: text.to_owned(),
+                options,
+                answered: None,
+            };
+            assert_eq!(got.len(), 5);
+            assert_eq!(got.last(), Some(&expected));
+        }
     }
 
     #[test]

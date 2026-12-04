@@ -470,6 +470,7 @@
 | `crates/kapel-wire/src/counter.rs` | Wiring of the usage counter to the journal. |
 | `crates/kapel-wire/src/counteract.rs` | What the unit counter asks after a failure, recorded by the program (R-048, R-059, R-119). |
 | `crates/kapel-wire/src/creationstart.rs` | The creation session of a new project starts in the primary folder on the primary connection (R-142, R-140). |
+| `crates/kapel-wire/src/declaredfacts.rs` | The recorded facts of a project that the defaults of declared settings depend on (R-144). |
 | `crates/kapel-wire/src/declaredlog.rs` | Project overrides of declared settings, journaled with their level and folded back (R-144, R-106). |
 | `crates/kapel-wire/src/device.rs` | Device pool rebuilt from journal events. |
 | `crates/kapel-wire/src/deviceplaces.rs` | The owner's setting of how many runs a device is shown to have room for (R-120, R-099). |
@@ -673,6 +674,7 @@
 | `crates/kapel/src/remotehandin.rs` | Reads the tip of a remote unit folder in the judge repository (R-058, R-077, R-015). |
 | `crates/kapel/src/remoteharness.rs` | The harness of a remote device: workers are sessions that run over ssh (R-005, R-013, R-057). |
 | `crates/kapel/src/remotelaunch.rs` | The command line of a remote Claude Code session on Linux and Windows, over ssh (R-005, R-013, R-057, R-133). |
+| `crates/kapel/src/remoteprep.rs` | The preparation of a unit folder on an ssh device, repeatable after a break at any step (R-005, R-061). |
 | `crates/kapel/src/remoteremove.rs` | Look at and removal of the folders of a unit on an ssh device: folder, judge repository, launchers (R-005, R-015, R-077). |
 | `crates/kapel/src/remoterun.rs` | The sandbox prefix and the gate of a remote device: prepare, steps, Windows (R-077, R-053, R-064, R-133). |
 | `crates/kapel/src/remotesandbox.rs` | The sandbox command in front of a step on a remote Linux device (R-077, R-053). |

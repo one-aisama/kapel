@@ -121,6 +121,7 @@ impl LocalFeed {
         let id = remote.device.id.as_str().to_owned();
         self.stack.fleet = BTreeMap::from([(id, remote.clone())]);
         self.reviews.set_fleet(self.stack.fleet.clone());
+        self.full.fleet = self.stack.fleet.clone();
         self.remote = Some(remote);
         self
     }
@@ -129,6 +130,7 @@ impl LocalFeed {
     pub fn with_fleet(mut self, fleet: BTreeMap<String, Arc<RemoteRepo>>) -> Self {
         self.reviews.set_fleet(fleet.clone());
         self.stack.fleet = fleet.clone();
+        self.full.fleet = fleet.clone();
         self.fleet = fleet;
         self
     }
