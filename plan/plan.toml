@@ -26110,3 +26110,25 @@ files = ["crates/kapel-tui/src/pages/norms.rs", "locales/tui/card.en.toml", "loc
 size = 70
 check = "cargo test -p kapel-tui"
 what = """R-143. The Norms page shows in each group row the clauses held by checks and switched off, and below the groups each norm with its version and every clause with its mark; texts in both locales. Page tests. Take only this part of the draft."""
+
+# ---------- units added by a sub-center for item P-060: non-blocking review notes
+
+[[unit]]
+id = "U-2339"
+item = "P-060"
+title = "wire: the history of a system default says why the system was changed"
+deps = []
+files = ["crates/kapel-wire/src/declaredhistory.rs", "crates/kapel-pages/src/declared.rs"]
+size = 50
+check = "cargo test -p kapel-wire"
+what = """R-106, R-144. In kapel-wire declaredhistory a row of the system level takes as its why the reason of the new default from the declaration; the history of R-106 asks why the change was made. Give the row the reason recorded with the change of the system (the default's reason only when the change records none). Adapt the tests that expect the old text."""
+
+[[unit]]
+id = "U-2340"
+item = "P-060"
+title = "pages: the owner's change of a quality setting cites a recorded owner's word"
+deps = ["U-2339"]
+files = ["crates/kapel-pages/src/declared.rs"]
+size = 60
+check = "cargo test -p kapel-pages"
+what = """R-106, R-144, R-088. In kapel-pages declared the owner's change of a security setting records the owner's word and cites it, but a change of a quality setting cites a made-up reference that points to no journal entry. Record the owner's word for both and cite it; the refusal of a value outside the choices reads as a sentence, not as a debug form. Test: an owner change of a quality setting, with the cited entry in the journal."""
