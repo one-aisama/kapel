@@ -21,6 +21,10 @@ const PERMISSIONS: usize = 6;
 const MESSAGE: usize = 7;
 const NUMBER: usize = 8;
 const START: usize = 9;
+/// The values of the rows with a fixed choice.
+const ROLES: &[&str] = &["center", "executor", "reviewer"];
+const EFFORTS: &[&str] = &["low", "medium", "high", "max"];
+const MODES: &[&str] = &["default", "accept_edits", "plan", "bypass"];
 
 /// The fields of the panel.
 #[derive(Default)]
@@ -63,7 +67,37 @@ fn field(form: &mut NewSessionForm, row: usize) -> Option<&mut String> {
     }
 }
 
-/// Whether the value of the row is one of a fixed choice.
+/// The one after `current` among `all`, or before it, round the ends; none of an empty list.
+fn neighbour(mut all: Vec<String>, current: &str, forward: bool) -> Option<String> {
+    if !forward {
+        all.reverse();
+    }
+    let next = all.iter().position(|one| one == current).map_or(0, |at| at + 1);
+    all.iter().cycle().nth(next).cloned()
+}
+
+/// Changes the choice of a row; another project brings its own defaults.
+fn change(app: &mut App, row: usize, forward: bool) {
+    let (draft, source) = (&mut app.pages.new_session.draft, app.source.as_ref());
+    let fixed = |all: &[&str]| all.iter().map(|&one| one.to_owned()).collect();
+    let (all, value): (Vec<String>, &mut String) = match row {
+        PROJECT => {
+            let names = source.projects().into_iter().map(|p| p.name);
+            if let Some(next) = neighbour(names.collect(), &draft.project, forward) {
+                *draft = defaults(source, &next);
+            }
+            return;
+        }
+        ROLE => (fixed(ROLES), &mut draft.role),
+        EFFORT => (fixed(EFFORTS), &mut draft.effort),
+        _ => (fixed(MODES), &mut draft.permissions),
+    };
+    if let Some(next) = neighbour(all, value, forward) {
+        *value = next;
+    }
+}
+
+/// Whether the row is changed with the left and right arrows.
 fn chosen(row: usize) -> bool {
     matches!(row, PROJECT | ROLE | EFFORT | PERMISSIONS)
 }
@@ -109,27 +143,40 @@ impl PageImpl for NewSession {
     }
 
     fn view(&self, app: &App, win: &Win) -> View {
-        let (step, back) = (t("newproject.hint_step"), t("newproject.hint_back"));
+        let (step, choose) = (t("newproject.hint_step"), t("newproject.hint_choose"));
+        let back = t("newproject.hint_back");
+        let mut pairs = vec![("↑↓", &*step)];
+        if chosen(win.sel) {
+            pairs.push(("←→", &*choose));
+        }
+        pairs.push(("Esc", &*back));
         View {
             rows: form_rows(&app.pages.new_session, win.sel),
-            hints: hints(&[("↑↓", &step), ("Esc", &back)]),
+            hints: hints(&pairs),
             ..View::default()
         }
     }
 
     fn form_key(&self, app: &mut App, win: &Win, key: KeyEvent) -> bool {
         let command = key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
-        let Some(text) = field(&mut app.pages.new_session, win.sel) else {
-            return false;
-        };
         match key.code {
-            // A Ctrl or Alt combination is not text of a field.
-            KeyCode::Char(_) if command => {}
-            KeyCode::Char(ch) => text.push(ch),
-            KeyCode::Backspace => {
-                text.pop();
+            KeyCode::Left | KeyCode::Right if chosen(win.sel) => {
+                change(app, win.sel, key.code == KeyCode::Right);
             }
-            _ => return false,
+            code => {
+                let Some(text) = field(&mut app.pages.new_session, win.sel) else {
+                    return false;
+                };
+                match code {
+                    // A Ctrl or Alt combination is not text of a field.
+                    KeyCode::Char(_) if command => {}
+                    KeyCode::Char(ch) => text.push(ch),
+                    KeyCode::Backspace => {
+                        text.pop();
+                    }
+                    _ => return false,
+                }
+            }
         }
         true
     }
@@ -138,6 +185,8 @@ impl PageImpl for NewSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::projects::{ProjectRow, ProjectState};
+    use crate::data::work::WorkSource;
     use crate::shot::{ctrl, press, render_text, sample_app, typed};
 
     #[test]
@@ -186,5 +235,90 @@ mod tests {
         typed(&mut app, "?");
         assert!(app.help);
         assert_eq!(app.pages.new_session.draft, expected);
+    }
+
+    /// A stand-in source with two projects, each with its own defaults.
+    struct Standing;
+
+    impl crate::data::work::WorkSource for Standing {
+        fn session_defaults(&self, project: &str) -> Option<SessionDraft> {
+            Some(SessionDraft {
+                project: project.to_owned(),
+                device: format!("{project}-device"),
+                role: "center".to_owned(),
+                effort: "high".to_owned(),
+                permissions: "default".to_owned(),
+                ..SessionDraft::default()
+            })
+        }
+    }
+
+    impl crate::data::projects::ProjectsSource for Standing {
+        fn projects(&self) -> Vec<ProjectRow> {
+            let row = |name: &str| ProjectRow {
+                name: name.to_owned(),
+                system: String::new(),
+                sessions: 0,
+                main_green: None,
+                state: ProjectState::Active,
+            };
+            vec![row("one"), row("two")]
+        }
+    }
+
+    impl crate::data::sessions::SessionsSource for Standing {}
+    impl crate::data::notices::NoticeSource for Standing {}
+    impl crate::data::card::CardSource for Standing {}
+    impl crate::data::newproject::NewProjectSource for Standing {}
+    impl crate::data::processes::ProcessSource for Standing {}
+    impl crate::data::devices::DeviceSource for Standing {}
+    impl crate::data::harness::HarnessSource for Standing {}
+    impl crate::data::systems::SystemsSource for Standing {}
+    impl crate::data::norms::NormsSource for Standing {}
+    impl crate::data::settings::SettingsSource for Standing {}
+
+    #[test]
+    fn arrows_change_the_choices_and_another_project_brings_its_defaults() {
+        let mut app = App::new(Box::new(Standing));
+        open(&mut app, "one");
+        let arrows = |app: &App| {
+            let win = app.win()?;
+            Some(NewSession.view(app, win).hints.iter().any(|(key, _)| key == "←→"))
+        };
+        assert_eq!(arrows(&app), Some(false));
+        press(&mut app, &[KeyCode::Home]);
+        assert_eq!(arrows(&app), Some(true));
+        let own = |name: &str| Standing.session_defaults(name);
+        // Round both ends of the two projects; an edit does not survive another project.
+        for (key, name) in [(KeyCode::Right, "two"), (KeyCode::Right, "one"), (KeyCode::Left, "two")] {
+            app.pages.new_session.draft.message = "typed".to_owned();
+            press(&mut app, &[key]);
+            assert_eq!(Some(&app.pages.new_session.draft), own(name).as_ref());
+        }
+        let mut expected = app.pages.new_session.draft.clone();
+        press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down]);
+        assert_eq!(arrows(&app), Some(true));
+        press(&mut app, &[KeyCode::Left]);
+        assert_eq!(app.pages.new_session.draft.role, "reviewer");
+        press(&mut app, &[KeyCode::Right, KeyCode::Right]);
+        expected.role = "executor".to_owned();
+        assert_eq!(app.pages.new_session.draft, expected);
+        press(
+            &mut app,
+            &[KeyCode::Down, KeyCode::Down, KeyCode::Right, KeyCode::Right],
+        );
+        assert_eq!(arrows(&app), Some(true));
+        assert_eq!(app.pages.new_session.draft.effort, "low");
+        press(&mut app, &[KeyCode::Left, KeyCode::Left, KeyCode::Left]);
+        expected.effort = "medium".to_owned();
+        assert_eq!(app.pages.new_session.draft, expected);
+        press(&mut app, &[KeyCode::Down, KeyCode::Left]);
+        assert_eq!(arrows(&app), Some(true));
+        assert_eq!(app.pages.new_session.draft.permissions, "bypass");
+        press(&mut app, &[KeyCode::Right, KeyCode::Right]);
+        expected.permissions = "accept_edits".to_owned();
+        assert_eq!(app.pages.new_session.draft, expected);
+        press(&mut app, &[KeyCode::Right]);
+        assert_eq!(app.pages.new_session.draft.permissions, "plan");
     }
 }
