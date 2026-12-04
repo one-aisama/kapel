@@ -2,16 +2,19 @@
 
 use std::collections::HashSet;
 use std::mem::take;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use crate::host::Host;
 
+/// A unit that left the merge queue: its project and its id, which other projects may use too (R-060).
+pub type Left = (String, String);
+
 /// The numbers of the sessions to close and the units that left the merge queue.
-type Pending = (Vec<String>, Vec<String>);
+type Pending = (Vec<String>, Vec<Left>);
 
 /// The stops waiting for the feed; every clone shares them.
 #[derive(Clone, Default)]
-pub struct OwnerStops(Arc<Mutex<Pending>>);
+pub struct OwnerStops(Arc<Mutex<Pending>>, Arc<OnceLock<String>>);
 
 impl OwnerStops {
     /// The sessions whose processes the run must stop.
@@ -19,13 +22,19 @@ impl OwnerStops {
         self.pending().0.extend_from_slice(numbers);
     }
 
-    /// The units the run must drop from its merge queue.
-    pub fn left_queue(&self, units: &[String]) {
-        self.pending().1.extend_from_slice(units);
+    /// Makes these the stops of the feed of `project`; stops of no feed take the units of every project.
+    pub(crate) fn serve(&self, project: &str) {
+        self.1.get_or_init(|| project.to_owned());
+    }
+
+    /// The units the run must drop from its merge queue; a feed's stops pass over those of other projects.
+    pub fn left_queue(&self, units: &[Left]) {
+        let own = |left: &&Left| self.1.get().is_none_or(|project| *project == left.0);
+        self.pending().1.extend(units.iter().filter(own).cloned());
     }
 
     /// The pending session numbers and units; none stay pending.
-    pub fn take(&self) -> (Vec<String>, Vec<String>) {
+    pub fn take(&self) -> (Vec<String>, Vec<Left>) {
         take(&mut *self.pending())
     }
 
@@ -36,7 +45,7 @@ impl OwnerStops {
             host.close(&number);
             stopped.insert(number);
         }
-        for unit in units {
+        for (_, unit) in units {
             held.remove(&unit);
         }
     }
@@ -60,8 +69,9 @@ mod tests {
     fn take_empties_what_every_clone_wrote() {
         let stops = OwnerStops::default();
         stops.clone().close_sessions(&["7".to_owned()]);
-        stops.clone().left_queue(&["U-001".to_owned()]);
-        assert_eq!(stops.take(), (vec!["7".to_owned()], vec!["U-001".to_owned()]));
+        let left = ("demo".to_owned(), "U-001".to_owned());
+        stops.clone().left_queue(std::slice::from_ref(&left));
+        assert_eq!(stops.take(), (vec!["7".to_owned()], vec![left]));
         assert_eq!(stops.take(), Pending::default());
     }
 
@@ -97,7 +107,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(500));
         feed.held.insert("U-001".to_owned());
         feed.stops().close_sessions(&["7".to_owned()]);
-        feed.stops().left_queue(&["U-001".to_owned()]);
+        feed.stops().left_queue(&[("demo".to_owned(), "U-001".to_owned())]);
         let deadline = Instant::now() + Duration::from_secs(10);
         while !feed.finished.contains("7") && Instant::now() < deadline {
             assert!(feed.signals(&mut core).is_empty());

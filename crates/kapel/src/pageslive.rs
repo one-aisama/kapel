@@ -552,9 +552,10 @@ impl Live for HostLive {
         }
     }
 
-    fn left_queue(&mut self, units: &[String]) {
+    fn left_queue(&mut self, project: &str, units: &[String]) {
         if let Some(stops) = &self.stops {
-            stops.left_queue(units);
+            let left = units.iter().map(|unit| (project.to_owned(), unit.clone()));
+            stops.left_queue(&left.collect::<Vec<_>>());
         }
     }
 }
@@ -652,8 +653,9 @@ mod tests {
         let stops = OwnerStops::default();
         let mut live = HostLive::new(Arc::new(Host::new()?)).with_stops(stops.clone());
         live.close_sessions(&["7".into()]);
-        live.left_queue(&["U-001".into()]);
-        assert_eq!(stops.take(), (vec!["7".to_string()], vec!["U-001".to_string()]));
+        live.left_queue("demo", &["U-001".into()]);
+        let left = ("demo".to_string(), "U-001".to_string());
+        assert_eq!(stops.take(), (vec!["7".to_string()], vec![left]));
         Ok(())
     }
 

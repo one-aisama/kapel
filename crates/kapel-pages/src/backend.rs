@@ -460,7 +460,7 @@ impl<L: Live> Pages for Backend<L> {
                 let plan = plan.ok_or_else(|| Refusal::Unavailable("no plan for this project".to_string()))?;
                 let plan = with_cuts(&plan, core.events_after(0), project);
                 let done = withdrawunit::withdraw(core, &plan, project, unit, reason)?;
-                live.left_queue(std::slice::from_ref(unit));
+                live.left_queue(project, std::slice::from_ref(unit));
                 withdrawunit::close_open_sessions(live, core.events_after(0), project, unit);
                 Ok(done)
             }
