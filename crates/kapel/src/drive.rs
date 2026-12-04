@@ -1,5 +1,6 @@
 //! Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091).
 
+use crate::cardversions::CardVersions;
 use crate::cleaning::Cleaner;
 use crate::devdesk::{DeviceDesk, Verdict};
 use crate::devload::MeasuredLoads;
@@ -250,6 +251,8 @@ pub struct Driver {
     clock: Box<dyn Fn() -> u64 + Send>,
     /// Set only by [`Driver::with_env_check`]; without it `inputs.env_version_checked` stays as built.
     env: Option<EnvGate>,
+    /// Set only by [`Driver::with_card_versions`]; each turn they follow the journal.
+    pub(crate) card_versions: Option<CardVersions>,
     /// The session host the executor and the feed run on, if they run on one.
     host: Option<Arc<Host>>,
     /// The owner stops of the feed, if given to [`Driver::with_stops`].
@@ -302,6 +305,7 @@ impl Driver {
             remover: None,
             clock: Box::new(system_secs),
             env: None,
+            card_versions: None,
             host: None,
             stops: None,
             feed_stops: None,
@@ -327,6 +331,12 @@ impl Driver {
     pub fn without_env_check(mut self) -> Self {
         self.env = None;
         self.inputs.env_version_checked = true;
+        self
+    }
+
+    /// Has `versions` follow the device cards of the journal, so that a later launch pins by a rechecked card (R-083).
+    pub fn with_card_versions(mut self, versions: CardVersions) -> Self {
+        self.card_versions = Some(versions);
         self
     }
 
@@ -544,6 +554,9 @@ impl Driver {
             settings: &self.settings,
             running_subcenters: &self.running_subcenters,
         };
+        if let Some(versions) = &self.card_versions {
+            versions.follow(core.events_after(0), &self.project);
+        }
         let executor = self.executor.as_mut();
         let steps = signals.into_iter().map(|s| step(core, &ctx, executor, reading, s));
         let mut results: Vec<_> = steps.collect();
