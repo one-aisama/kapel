@@ -22777,3 +22777,155 @@ files = ["crates/kapel-core/src/peer.rs", "crates/kapel-core/src/failures.rs", "
 size = 45
 check = "cargo test -p kapel-core -p kapel"
 what = """R-021, R-100. Only Linux can tell an agent client of the core's socket from the owner (kapel-core peer.rs: elsewhere, Windows included, every client is taken as the owner), and nothing says so. Add to kapel-core a constant in peer.rs telling whether this system checks clients (true on Linux only) and in failures.rs a pure builder that takes that flag and returns None when clients are checked, else a program event of kind agent_check_unavailable, project KAPEL_WIDE, data with system (std::env::consts::OS) and a short English sentence: this system has no agent-origin check, every socket client counts as the owner. In crates/kapel/src/main.rs serve_core records the event, if any, right after the core is opened (once per start of serve); Core::open itself stays unchanged. Tests (run on Linux): with the flag false the event has that kind, role program, the system and the sentence; with it true there is none; the constant matches cfg!(target_os = "linux")."""
+
+# ---------- units added by a sub-center for item P-038: SC-107: the owner talks with sessions in the window (R-125)
+
+[[unit]]
+id = "U-2033"
+item = "P-038"
+title = "kapel-claude: a short line for each tool call of a message"
+deps = []
+files = ["crates/kapel-claude/src/turn.rs", "crates/kapel-claude/tests/samples.rs", "crates/kapel-sessions/src/stream.rs"]
+size = 50
+check = "cargo test -p kapel-claude"
+what = """R-125: the conversation shows tool calls as short lines. In crates/kapel-claude/src/turn.rs add to Turn::Message a field `tool_lines: Vec<String>`, one entry per item of `tool_uses` in the same order: the first non-blank string among the tool input keys command, file_path, path, pattern, url, description, prompt; only its first line, at most 120 characters (cut on a char boundary); empty when none. Keep `tool_uses` as it is. Update the places that name all fields of Turn::Message (tests/samples.rs; the pattern in crates/kapel-sessions/src/stream.rs gets `..`; the journal events stay unchanged: no input values are journaled). Test: a message with a Bash call (two-line command), a Read call and a call without any of the keys gives the three lines; a long value is cut."""
+
+[[unit]]
+id = "U-2034"
+item = "P-038"
+title = "link: the query and page of a session's conversation"
+deps = []
+files = ["crates/kapel-link/src/conversation.rs", "crates/kapel-link/src/lib.rs", "crates/kapel-link/src/query.rs", "crates/kapel-link/src/page.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-link"
+what = """R-125, R-139. New module crates/kapel-link/src/conversation.rs (declared and re-exported in lib.rs), types Debug, Clone, PartialEq, Eq, Serialize, Deserialize: enum ConversationEntry (serde tag "kind", snake_case) { Owner{text: String}, Model{text: String}, Tool{name: String, line: String}, Note{text: String} }; struct OpenAsk { notification: String, tool: String, line: String, questions: Vec<Ask> } (the oldest open permission request or question of the session; questions is empty for a permission request); struct Conversation { session: String, entries: Vec<ConversationEntry> (oldest first), first: u64 (position, from 0, of entries[0] in the whole conversation), total: u64, open: bool (the session takes a message now), busy: bool (a turn is running), ask: Option<OpenAsk>, continued_as: Option<String> (number of the session that continues this one) }. Query::Conversation { session: String, before: Option<u64>, limit: u32 } in query.rs (add it to the round-trip test) and Page::Conversation(Conversation) in page.rs. Test in conversation.rs: a page with every entry kind and an open question round-trips through one JSON line."""
+
+[[unit]]
+id = "U-2035"
+item = "P-038"
+title = "kapel: the kept conversations of hosted sessions"
+deps = ["U-2033", "U-2034"]
+files = ["crates/kapel/src/transcript.rs", "crates/kapel/src/lib.rs", "crates/kapel/Cargo.toml", "Cargo.lock", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-125. New module crates/kapel/src/transcript.rs (declared in lib.rs; add dependencies only if missing): pub struct Transcripts (Clone, Default; an Arc<Mutex<..>> map by session number, kept in memory only, never written anywhere). Per session: entries (kapel_link::ConversationEntry), the count of entries already dropped (at most 500 entries are kept, the oldest are dropped), busy, live (false once ended), ask: Option<kapel_link::OpenAsk>. Methods: begin(number, resumes: Option<&str>) creates the log, live and not busy, copying the kept entries of the resumed session when there are some; push(number, entry) cuts a text longer than 20000 characters on a char boundary; line(number, &kapel_claude::Incoming): an assistant Turn::Message without parent_tool_use_id gives one Model entry for its non-blank texts joined by a newline, then one Tool entry per tool call (name from tool_uses, line from tool_lines); an Incoming::Result sets busy false, and an error result adds a Note with its subtype; all other lines give nothing; set_busy(number); set_ask(number, Option<OpenAsk>); end(number): live false, busy false, ask None; get(number) -> Option<kapel_link::Conversation> with all kept entries, first = dropped count, total = first + entries, open = false and continued_as = None (the caller decides open), busy and ask from the log, plus pub fn live(number) -> bool. Tests: assistant text and tool calls become entries and a subagent message none; the limit drops the oldest and moves `first`; a resumed log starts with the old entries."""
+
+[[unit]]
+id = "U-2036"
+item = "P-038"
+title = "kapel: the session host records each session's conversation"
+deps = ["U-2035"]
+files = ["crates/kapel/src/sessiontask.rs", "crates/kapel/src/host.rs", "crates/kapel/src/hostprep.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-125: the host keeps the conversation of every session it runs, with crates/kapel/src/transcript.rs. Turn the type alias Asked of sessiontask.rs into a struct (Clone, Default) holding the existing questions map and a Transcripts, so signatures stay. In sessiontask::run: after a successful start call begin(number, record.resumes) and push the first prompt: an Owner entry when the unit is empty and the number starts with "owner-", else a Note entry; set busy. Every stream line goes to Transcripts::line before it is emitted. Command::Send (a message of the program) pushes a Note entry and sets busy. publish() also sets the ask of the transcript from the oldest open request: notification "session/<number>", tool = tool name, line = the first non-blank string of the input keys command, file_path, path, pattern, url, description (first line, at most 120 chars), questions as published for a question and empty otherwise. At the end of the task call end(number). Host::talk(number) -> Option<kapel_link::Conversation> returns the transcript, with open = true when the session is live, its unit is empty, and either the number starts with "creation-", or it starts with "owner-" and a turn is running. Test in host.rs with the existing sh stand-ins: an owner-numbered session without a unit shows the prompt as Owner entry and an open question with its ask; after close, open is false and the entries stay."""
+
+[[unit]]
+id = "U-2037"
+item = "P-038"
+title = "pages: the core answers the conversation query"
+deps = ["U-2034"]
+files = ["crates/kapel-pages/src/conversationpage.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-125. crates/kapel-pages: the Live hook gets `fn conversation(&mut self, _session: &str) -> Option<kapel_link::Conversation> { None }` (all kept entries). New module src/conversationpage.rs: page(events, live, session, before, limit) -> Result<Conversation, Refusal>: refused "no session <n>" when kapel_sessions::Registry has none; with no hook answer an empty conversation (open false). Window: end = before (a position) or total, clamped to [first, total]; limit clamped to 1..=500; the entries returned are the last `limit` before end, and first is the position of the first returned one. continued_as = the number of the latest session of the registry whose record.resumes is this session. backend.rs answers Query::Conversation with it. Tests with a stand-in Live: paging over 5 entries with limit 2 (latest page, then the page before it), an unknown session refused, continued_as set after a resuming session is recorded."""
+
+[[unit]]
+id = "U-2038"
+item = "P-038"
+title = "link and pages: the owner action that sends a message to a session"
+deps = ["U-2037"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/sessionactions.rs", "crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs"]
+size = 95
+check = "cargo test -p kapel-pages"
+what = """R-125. crates/kapel-link/src/action.rs: Action::SendMessage { session: String, text: String } (add to the round-trip test). crates/kapel-pages: Live hook `fn say(&mut self, _session: &str, _text: &str) -> Result<(), Refusal>` (default Unavailable "no live session host"). In src/sessionactions.rs: say(core, live, session, text): blank text refused; unknown session refused "no session <n>"; the project must be registered and not archived (reuse open_project); call live.say; on success record an event "owner_message" of the session (who owner, session number, project; data {"chars": n}; never the text) and return Done with its seq. backend.rs dispatches the action. Tests with a stand-in Live: the text reaches the hook and the event holds no text; blank and unknown refused; a refusal of the hook is passed on and nothing is recorded."""
+
+[[unit]]
+id = "U-2039"
+item = "P-038"
+title = "kapel: a message of the owner reaches a hosted session at the right moment"
+deps = ["U-2036"]
+files = ["crates/kapel/src/sessiontask.rs", "crates/kapel/src/host.rs", "crates/kapel/src/hostprep.rs", "crates/kapel/src/feed.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-125: Host::say(number, text) -> Result<(), String> blocks for the session task's reply. sessiontask.rs: Command::Say(String, Reply). Refused with "session <n> takes no messages of the owner" unless the unit is empty and the number starts with "owner-" or "creation-"; refused "session <n> is finished" for an "owner-" session with no turn running (it is closed after its turn) and by Host::say when there is no live session. While a turn runs the message is queued (an Owner entry in the transcript at once); without a running turn (creation sessions) it is sent at once. When a Result line arrives and a message is queued, the task emits the new Seen::Followed(line) instead of Seen::Line(line), then sends the oldest queued message and stays busy (the transcript too). feed.rs handles Followed: it journals the line's events with session_result renamed to "owner_turn" and does nothing else (the session is not closed, no turn end is handled). hostprep.rs: a Say before the start is answered with an error. Tests in sessiontask.rs with an sh stand-in that answers each user message: a message said during a turn is delivered after its result (Followed, then the answer); an idle owner session and a unit session refuse."""
+
+[[unit]]
+id = "U-2040"
+item = "P-038"
+title = "kapel serve: the conversation and the owner's message through the served core"
+deps = ["U-2036", "U-2037", "U-2038", "U-2039"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/tests/page_conversation.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel --test page_conversation"
+what = """R-125. crates/kapel/src/pageslive.rs: HostLive implements the Live hooks conversation (host.talk) and say (host.say; the host's text becomes Refusal::Refused). New end-to-end test crates/kapel/tests/page_conversation.rs, Linux only, built like tests/page_session.rs (serve_loop on a temp project, a stand-in claude sh script, CoreLink): the stand-in on its first user message prints an assistant message with a text and a tool call, then a can_use_tool control_request of AskUserQuestion, and after the control_response a result; on a second user message prints an assistant text that answers it and a result. The test creates an owner session with role center through Action::NewSession, reads Query::Conversation until the owner's prompt, the model's text, the tool line and the ask are there, sends Action::SendMessage during the turn, answers the ask with Action::Answer (Reply::Text), then reads the conversation until the model's answer to the sent message follows it; after the session ends open is false and SendMessage is refused with a reason that says it is finished."""
+
+[[unit]]
+id = "U-2041"
+item = "P-038"
+title = "TUI: the work area reads the conversation from the core and sends a message"
+deps = ["U-2038"]
+files = ["crates/kapel-tui/src/live/work.rs", "crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/data/mod.rs", "crates/kapel-tui/src/screen/input.rs", "crates/kapel-tui/src/screen/conversation.rs", "locales/tui/work.ru.toml", "locales/tui/work.en.toml", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-125. New module crates/kapel-tui/src/live/work.rs holding `impl WorkSource for Live` (move journal_fault there from live.rs; live.rs only declares the module). conversation(id): Query::Conversation{session: id, before: None, limit: 500}; entries map to Message::User, Message::Agent, Message::Tool{name, arg: line, result: empty}, Message::Note; when first > 0 a leading Note with the new locale text work.earlier ({count}); when there is an ask, a last Message::Question with answered None: for a permission request text "<tool> <line>" and the options of the new locale keys work.allow and work.deny; for a question its first question and option labels. The drawing of a Tool message in screen/conversation.rs leaves out the result line when result is empty. send(id, text): when the ask is a question, Action::Answer{notification, reply: Reply::Text}; else Action::SendMessage; a refused send of a session whose conversation page is not open gives the new Refusal::Finished (data/mod.rs; its text work.refused_finished in both locale files, shown by screen/input.rs refused). Tests with the stand-in link of live.rs tests: entries and ask are mapped; send gives SendMessage, and Finished when refused and not open."""
+
+[[unit]]
+id = "U-2042"
+item = "P-038"
+title = "TUI: an open permission request or question is answered in the work area"
+deps = ["U-2041"]
+files = ["crates/kapel-tui/src/live/work.rs", "crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/screen/input.rs", "crates/kapel-tui/src/screen/footer.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-125, R-006. crates/kapel-tui/src/live/work.rs: answer(id, option from 0): read the conversation page of the session; no ask gives Refusal::Already; permission request: option 0 sends Action::Answer{notification, Reply::Allow}, option 1 Reply::Deny{reason: "denied by the owner"}, others Refusal::Invalid. A question: the chosen label of its first unanswered question is remembered per notification; once every question has an answer, send Reply::Answers{question text -> [label]} and forget them; until then conversation() shows the next unanswered question (add the memory to Live). Input: screen/input.rs asking_session and screen/footer.rs decide that a digit answers by an unanswered Message::Question in source.conversation(id), not by peek. Tests: allow, deny and a two-question ask send the right replies; the existing sample tests stay green."""
+
+[[unit]]
+id = "U-2043"
+item = "P-038"
+title = "TUI: a message to a finished session continues it on a second Enter"
+deps = ["U-2042"]
+files = ["crates/kapel-tui/src/data/work.rs", "crates/kapel-tui/src/live/work.rs", "crates/kapel-tui/src/screen/input.rs", "locales/tui/work.ru.toml", "locales/tui/work.en.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """R-125, R-004. WorkSource (data/work.rs) gets continue_session(&mut self, id, text) -> Result<String, Refusal> (default Unavailable). live/work.rs: sends Action::ContinueSession{number: id, message: text}, then reads the conversation page of id and returns continued_as (Refusal::NotFound when absent). screen/input.rs send(): on Refusal::Finished it asks for a second Enter with app.dangerous("work.continue_confirm") (locale text in both files: the session is finished, Enter again continues it); on the second press it calls continue_session, makes the returned id the work area (app.session, scroll 0) and clears the input; the typed text stays until then. Tests with a small stand-in source in screen/input.rs: first Enter keeps the text and shows the confirm, second continues and switches the session."""
+
+[[unit]]
+id = "U-2044"
+item = "P-038"
+title = "TUI: without a running core the home page says so, retries and offers to start it"
+deps = []
+files = ["crates/kapel-tui/src/nocore.rs", "crates/kapel-tui/src/lib.rs", "crates/kapel-tui/src/app.rs", "crates/kapel-tui/src/keys.rs", "crates/kapel-tui/src/screen/home.rs", "crates/kapel-tui/src/run.rs", "crates/kapel-tui/src/cli.rs", "locales/tui/shell.ru.toml", "locales/tui/shell.en.toml", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-125, R-129. New module crates/kapel-tui/src/nocore.rs: pub trait CoreAccess { fn connect(&mut self) -> Option<Box<dyn Source>>; fn start(&mut self) -> Result<(), String>; }. App gets `pub waiting: Option<Box<dyn CoreAccess>>` (None by default) and the time of the last try; App::retry(now) tries connect at most every 2 seconds and on success replaces app.source and drops waiting. While waiting is set the home box shows the new locale line shell.no_core (no core is running, key Ctrl+R starts it) in place of the notices lines, and Ctrl+R (read by key place as the other Ctrl keys, keys.rs) calls start(); an error is said as toast with the text shell.core_start_failed ({error}), a success retries at once. run.rs: run takes the optional access and calls retry each turn of the loop. cli.rs: new pub fn main_with(list, source, access: Option<Box<dyn CoreAccess>>); the access is set only for a run without --sample whose source is offline (find that out with access.connect(), using its source when it gives one); main() calls it with None. Texts neutral, in both locale files. Tests with a stand-in access: the home shows the line, retry switches the source and removes it, Ctrl+R calls start."""
+
+[[unit]]
+id = "U-2045"
+item = "P-038"
+title = "kapel tui: connects to a core that starts later and can start it"
+deps = ["U-2044"]
+files = ["crates/kapel/src/main.rs", "crates/kapel/src/tuicore.rs", "crates/kapel/src/lib.rs", "crates/kapel/tests/tui_core_start.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-125, R-010. crates/kapel/src/main.rs, command tui: pass to kapel_tui::cli::main_with an implementation of kapel_tui::nocore::CoreAccess (in a new module of the binary or library, whichever fits the crate's layout): connect() builds a CoreLink on the default socket and returns Some(source) only when it answers a health query (reuse the logic of kapel_tui::cli::source); start() starts a detached core on the default journal and socket the way `kapel start` does, without printing to the terminal (make the existing launch function usable for it), with the error naming the log file. Without a home directory no access is given. Linux and Windows both build. Test (Linux): start on temp paths starts a core that connect then reaches; the test stops that core with `kapel stop` on the same socket."""
+
+[[unit]]
+id = "U-2046"
+item = "P-038"
+title = "kapel step: a step that waits for the owner's word raises an item in Notifications"
+deps = []
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_projectcli.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-109, R-124: the view confirmation and stack steps wait for the owner's word. crates/kapel/src/wire_steps.rs: pub fn waits_for_word(project_dir, events, step) -> Option<(String target, String title)>: Some only for Step::ViewConfirmation and Step::Stack when the step is refused now but would pass if the journal held the owner's yes on its target (check by evaluating the same evidence with such a word added to the words, without recording it); target = retelling.target() or StackRecord::target(); title = the retelling text, or the stack context and its recommended option. In wire_projectcli.rs, when record_step refuses and waits_for_word is Some and no open inbox item of the project has that subject, record an inbox item: id "step/<project>/<next seq>", built with kapel_word::InboxItem::question(id, project, title, target, ["Yes","No"], 0, None), with kind StackChoice for the stack step, through kapel_wire::inbox::record_item; the step command still reports the refusal. Tests: a view step without the word raises one item with subject = target and not a second one on a retry; a step refused for another reason (an earlier step missing) raises none."""
+
+[[unit]]
+id = "U-2047"
+item = "P-038"
+title = "pages: the answer to a waiting template step records the owner's yes or no"
+deps = []
+files = ["crates/kapel-pages/src/answer.rs"]
+size = 70
+check = "cargo test -p kapel-pages"
+what = """R-109, R-124: an inbox item whose id starts with "step/" is the owner's word on a template step. crates/kapel-pages/src/answer.rs, answer_inbox: for such an item the reply is turned into a verdict as for a plan item change (verdict_reply: choice 0 is yes, choice 1 is no, or Reply Yes/No; make its refusal text fit both), so the recorded owner word of kind View or Stack with subject target = the item's subject has verdict yes or no. Test: record a step item of kind view question with options Yes and No, answer it through the answer function with Reply::Choice index 0, and kapel_project::retelling::confirmed is true for the retelling whose target is the subject; index 1 records a no; the item leaves Notifications."""
