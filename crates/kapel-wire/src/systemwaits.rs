@@ -63,7 +63,8 @@ mod tests {
         wait_for_word(&mut core, "system-2", "web", "new text", "secrets goes off")?;
         let reopened = Core::open(&path)?;
         let events = reopened.events_after(0);
-        let [waits, added] = &events[before.len()..] else {
+        // The last record is the start of the reopened program.
+        let [waits, added, _] = &events[before.len()..] else {
             return Err("not two records".into());
         };
         let waits = waits.event();
