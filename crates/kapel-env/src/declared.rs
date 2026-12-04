@@ -47,6 +47,16 @@ impl Domain {
     }
 }
 
+/// A further default that holds for a project with this fact.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FactDefault {
+    pub fact: Fact,
+    pub default: Value,
+    /// Reason of this default.
+    pub reason: String,
+}
+
 /// A declared setting.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -60,6 +70,18 @@ pub struct Declaration {
     pub reason: String,
     pub norm: Option<String>,
     pub clause: Option<String>,
+    /// Further defaults by a fact of the project, in declaration order.
+    #[serde(default)]
+    pub fact_defaults: Vec<FactDefault>,
+}
+
+impl Declaration {
+    /// The default and its reason for a project with these facts: the first matching further
+    /// default in declaration order, else the plain default.
+    pub fn default_for(&self, facts: &[Fact]) -> (&Value, &str) {
+        let matching = self.fact_defaults.iter().find(|d| facts.contains(&d.fact));
+        matching.map_or((&self.default, &self.reason), |d| (&d.default, &d.reason))
+    }
 }
 
 /// Why a setting declaration is refused.
@@ -75,7 +97,7 @@ pub enum DeclarationError {
 }
 
 /// Reads a declaration; refuses unknown keys, a bad name, a blank group or reason, a list domain
-/// without values and a default outside the domain.
+/// without values and a default outside the domain; further defaults are checked like the plain one.
 pub fn parse_declaration(text: &str) -> Result<Declaration, DeclarationError> {
     let declared: Declaration = toml::from_str(text).map_err(|e| DeclarationError::Syntax(e.to_string()))?;
     let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
@@ -85,13 +107,15 @@ pub fn parse_declaration(text: &str) -> Result<Declaration, DeclarationError> {
     if is_blank_text(&declared.group) {
         return Err(DeclarationError::BlankGroup);
     }
-    if is_blank_text(&declared.reason) {
+    let further = &declared.fact_defaults;
+    if is_blank_text(&declared.reason) || further.iter().any(|d| is_blank_text(&d.reason)) {
         return Err(DeclarationError::BlankReason);
     }
     if matches!(&declared.domain, Domain::Values(list) if list.is_empty()) {
         return Err(DeclarationError::EmptyDomain);
     }
-    if !declared.domain.fits(&declared.default) {
+    let fits = |value| declared.domain.fits(value);
+    if !fits(&declared.default) || !further.iter().all(|d| fits(&d.default)) {
         return Err(DeclarationError::DefaultOutsideDomain);
     }
     Ok(declared)
@@ -137,6 +161,7 @@ reason = "safe"
             reason: "safe".into(),
             norm: None,
             clause: None,
+            fact_defaults: Vec::new(),
         };
         assert_eq!(parse_declaration(SWITCH), Ok(switch));
         let number = SWITCH
@@ -169,5 +194,41 @@ reason = "safe"
         assert_eq!(empty, Err(DeclarationError::EmptyDomain));
         let outside = refused("default = \"on\"", "default = \"strict\"");
         assert_eq!(outside, Err(DeclarationError::DefaultOutsideDomain));
+    }
+
+    const FURTHER: &str = r#"
+[[fact_defaults]]
+fact = "networked"
+default = "on"
+reason = "exposed"
+[[fact_defaults]]
+fact = "new"
+default = "off"
+reason = "young"
+"#;
+
+    #[test]
+    fn the_first_matching_fact_default_wins() {
+        let plain = SWITCH.replace("default = \"on\"", "default = \"off\"");
+        let parsed = parse_declaration(&format!("{plain}{FURTHER}"));
+        assert!(parsed.is_ok(), "{parsed:?}");
+        let Ok(declared) = parsed else { return };
+        let (on, off) = (Value::Text("on".into()), Value::Text("off".into()));
+        assert_eq!(declared.default_for(&[]), (&off, "safe"));
+        assert_eq!(declared.default_for(&[Fact::Existing]), (&off, "safe"));
+        assert_eq!(declared.default_for(&[Fact::New]), (&off, "young"));
+        let both = [Fact::New, Fact::Networked];
+        assert_eq!(declared.default_for(&both), (&on, "exposed"));
+    }
+
+    #[test]
+    fn a_bad_fact_default_is_refused() {
+        let refused = |from: &str, to: &str| parse_declaration(&format!("{SWITCH}{}", FURTHER.replace(from, to)));
+        assert_eq!(refused("\"young\"", "\" \""), Err(DeclarationError::BlankReason));
+        let outside = refused("\"off\"", "\"strict\"");
+        assert_eq!(outside, Err(DeclarationError::DefaultOutsideDomain));
+        for (from, to) in [("\"new\"", "\"old\""), ("reason = \"young\"", "")] {
+            assert!(matches!(refused(from, to), Err(DeclarationError::Syntax(_))));
+        }
     }
 }
