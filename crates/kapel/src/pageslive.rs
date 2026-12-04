@@ -633,6 +633,30 @@ mod tests {
     }
 
     #[test]
+    fn without_the_plan_file_a_system_session_start_loads_the_project() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, repo) = sample("pagessystemnoplan")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let plan = load_project(&repo)?.plan;
+        record_plan_file(&mut core, "demo", &plan)?;
+        std::fs::remove_file(repo.join("plan.toml"))?;
+        let host = Arc::new(Host::new()?);
+        let parts = CreationParts {
+            host: host.clone(),
+            claude: "claude".into(),
+            model: "model-c".into(),
+            effort: Effort::Low,
+            pin: None,
+        };
+        let mut live = HostLive::new(host)
+            .with_project("demo".into(), repo)
+            .with_creation(Arc::new(parts));
+        // An unknown system is refused only after the project is loaded, and nothing is launched.
+        let started = live.start_system_session(&mut core, Some("web"), "test first");
+        assert_eq!(started, Err(Refusal::Refused("there is no system web".into())));
+        Ok(())
+    }
+
+    #[test]
     fn only_the_served_project_gets_the_served_model_and_effort() -> Result<(), Box<dyn std::error::Error>> {
         let host = Arc::new(Host::new()?);
         let parts = CreationParts {
