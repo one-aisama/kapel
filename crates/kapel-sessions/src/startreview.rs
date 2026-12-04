@@ -26,6 +26,52 @@ pub fn start_reviewer(
     }
 }
 
+/// One unit of a batch review: its id, parent texts and the commit range under review.
+#[derive(Debug, Clone, Copy)]
+pub struct BatchReview<'a> {
+    pub unit_id: &'a str,
+    pub parents: &'a [ParentText],
+    pub base: &'a str,
+    pub commit: &'a str,
+}
+
+/// How a reviewer of a batch answers; `parse_batch_verdicts` reads it.
+const BATCH_ANSWER: &str = "Answer for every unit above, each on its own. For each unit write a line `UNIT <id>`, \
+then on the next line exactly `VERDICT: pass` or `VERDICT: fail`, then the reasons.\n\
+Write each non-blocking finding on a line of its own among the reasons of its unit, exactly as \
+`FINDING: <file> | <estimated added lines> | <what> | <way of checking or ->`.\n";
+
+/// The start of one reviewer for a batch of units, admitted as `start_reviewer` is; no write root.
+pub fn start_batch_reviewer(
+    req: WorkerRequest,
+    project: &str,
+    plan: &PlanFile,
+    units: &[BatchReview<'_>],
+) -> Result<Started, Box<Refused>> {
+    let first = units.first().map_or("", |u| u.unit_id);
+    let record = admit(req, Role::Reviewer, project, first)?;
+    if units.is_empty() {
+        let error = StartError::UnknownUnit(String::new());
+        return Err(refused(&record, project, None, error));
+    }
+    let mut prompt = String::new();
+    for u in units {
+        match review_task(plan, u.unit_id, u.parents) {
+            Ok(task) => prompt.push_str(&format!(
+                "## UNIT {}\n{task}The change under review is the commit range `{}..{}`.\n\n",
+                u.unit_id, u.base, u.commit
+            )),
+            Err(error) => return Err(refused(&record, project, Some(u.unit_id), error)),
+        }
+    }
+    prompt.push_str(BATCH_ANSWER);
+    Ok(Started {
+        prompt,
+        write_roots: Vec::new(),
+        record,
+    })
+}
+
 /// The review task of a planned unit; `parents` must be its item's parent list, in the same order.
 fn review_task(plan: &PlanFile, unit_id: &str, parents: &[ParentText]) -> Result<String, StartError> {
     let unknown = || StartError::UnknownUnit(unit_id.to_string());
@@ -94,6 +140,44 @@ unit = [
         let task = build_review_task("One", "Item", &parents(&["R-1", "R-2"]));
         assert_eq!(Ok(got.prompt), task.map(|task| task + &answer_section("b0", "c1")));
         assert!(got.write_roots.is_empty());
+    }
+
+    fn batch(req: WorkerRequest, units: &[(&str, &str)]) -> Result<Started, Box<Refused>> {
+        let plan = parse_plan(PLAN).expect("plan");
+        let texts = parents(&["R-1", "R-2"]);
+        let units: Vec<_> = units
+            .iter()
+            .map(|&(unit_id, commit)| BatchReview {
+                unit_id,
+                parents: &texts,
+                base: "b0",
+                commit,
+            })
+            .collect();
+        start_batch_reviewer(req, "p", &plan, &units)
+    }
+
+    #[test]
+    fn batch_prompt_holds_each_task_and_range_and_there_is_no_write_root() {
+        let got = batch(reviewer(), &[("U-001", "c1"), ("U-001", "c2")]).expect("started");
+        let task = build_review_task("One", "Item", &parents(&["R-1", "R-2"])).expect("task");
+        for commit in ["c1", "c2"] {
+            let part = format!("## UNIT U-001\n{task}The change under review is the commit range `b0..{commit}`.\n");
+            assert!(got.prompt.contains(&part), "{}", got.prompt);
+        }
+        assert!(got.prompt.ends_with(BATCH_ANSWER));
+        assert!(got.write_roots.is_empty());
+    }
+
+    #[test]
+    fn batch_is_refused_as_a_single_start_is() {
+        let wrong = batch(request(), &[("U-001", "c1")]).expect_err("role");
+        assert_eq!(wrong.error, StartError::WrongRole(Role::Executor));
+        let unknown = batch(reviewer(), &[("U-001", "c1"), ("U-009", "c2")]).expect_err("unit");
+        assert_eq!(unknown.error, StartError::UnknownUnit("U-009".into()));
+        assert_eq!(unknown.event.expect("event").data["unit"], "U-009");
+        let empty = batch(reviewer(), &[]).expect_err("empty");
+        assert_eq!(empty.error, StartError::UnknownUnit(String::new()));
     }
 
     #[test]
