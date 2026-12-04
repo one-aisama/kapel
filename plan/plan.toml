@@ -22133,7 +22133,7 @@ what = """R-004: the owner specifies the device. New module crates/kapel/src/own
 id = "U-1973"
 item = "P-056"
 title = "kapel: an owner session is continued on an ssh device"
-deps = ["U-1972"]
+deps = ["U-2063"]
 files = ["crates/kapel/src/ownersessionssh.rs", "crates/kapel/src/ownersession.rs"]
 size = 80
 check = "cargo test -p kapel"
@@ -23151,3 +23151,25 @@ files = ["crates/kapel-env/src/checkscope.rs"]
 size = 95
 check = "cargo test -p kapel-env"
 what = """R-145. In kapel-env checkscope: read the scope from a check's script: the lines of the form '#kapel <key>: <value>' (shell comments, so the script runs unchanged) in the leading block of comment and blank lines give step, paths (comma separated, a final slash dropped) and setting; a line that only starts like it (another word) is a plain comment; an unknown key, an unknown step, a repeated key or an empty value is an error naming the line. Tests, with Windows line ends. Draft: the dropped unit's code is on branch unit/U-1985 (`git show unit/U-1985:crates/kapel-env/src/checkscope.rs`); take only this part."""
+
+# ---------- cut of U-1972 by the center: over the size limit. U-1972 dropped; its draft is on unit/U-1972.
+
+[[unit]]
+id = "U-2062"
+item = "P-056"
+title = "kapel: the ssh command of an owner session and its folder check"
+deps = ["U-1688"]
+files = ["crates/kapel/src/ownersessionssh.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-004: the owner specifies the device. New module crates/kapel/src/ownersessionssh.rs following pagescreationssh.rs: the struct of an ssh device with its system, the folder check on the device (pagessshfolders) and the Linux and Windows forms of the remote command of an owner session, as functions with tests (command for both systems; a missing folder is refused). The launch is the next unit."""
+
+[[unit]]
+id = "U-2063"
+item = "P-056"
+title = "kapel: an owner session is launched on an ssh device"
+deps = ["U-2062"]
+files = ["crates/kapel/src/ownersessionssh.rs", "crates/kapel/src/ownersession.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-004: in ownersessionssh.rs add launch_owner_ssh; the shared launch of ownersession.rs takes the optional far device. Test with the stand-in ssh: the command and the prompt reach the device and the record is journaled; a missing folder journals nothing."""
