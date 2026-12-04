@@ -9,7 +9,7 @@ use crate::draw::rows::{Cell, Row, Table, blank, c, cs, info, item, text};
 use crate::draw::view::{View, hints};
 use crate::pages::{FolderTarget, Page, PageImpl, Win};
 use crate::source::Source;
-use crate::text::t;
+use crate::text::{fill, t};
 use crate::theme;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -202,8 +202,25 @@ fn change(app: &mut App, step: usize, forward: bool) {
     draft.tidy(source);
 }
 
-/// Creates the project of the draft, resets the draft and opens the creation session.
-/// A refused project leaves the draft as it is.
+/// Creates the folder on the device unless it is there: one level at a time from its nearest
+/// existing parent. The home folder and the root count as existing.
+fn make_folder(source: &mut dyn Source, device: &str, folder: &str) -> Result<(), Refusal> {
+    let mut path = folder.trim_end_matches('/');
+    let mut missing = Vec::new();
+    while !matches!(path, "" | "~") && !source.folder_exists(device, path) {
+        let (parent, name) = path.rsplit_once('/').ok_or(Refusal::Invalid)?;
+        missing.push((parent, name));
+        path = parent;
+    }
+    for (parent, name) in missing.into_iter().rev() {
+        source.create_folder(device, parent, name)?;
+    }
+    Ok(())
+}
+
+/// Creates the folder and the project of the draft, resets the draft and opens the creation
+/// session; without one the form closes and the creation is said.
+/// A refused folder or project leaves the draft as it is.
 fn create(app: &mut App) {
     let (draft, source) = (&app.pages.new_project, app.source.as_ref());
     let mut named = NewProjectDraft {
@@ -223,10 +240,18 @@ fn create(app: &mut App) {
         extra: draft.extra.clone(),
         system: draft.system_name(source),
     };
+    if make_folder(app.source.as_mut(), &project.device, &project.folder).is_err() {
+        return app.say(t("newproject.folders_refused"));
+    }
     match app.source.create_project(&project) {
         Ok(id) => {
             app.pages.new_project = NewProjectDraft::default();
-            app.open_session(&id);
+            if id.is_empty() {
+                app.back();
+                app.say(fill("newproject.created", &[("name", &project.name)]));
+            } else {
+                app.open_session(&id);
+            }
         }
         Err(Refusal::Already) => app.say(t("newproject.create_taken")),
         Err(_) => app.say(t("newproject.create_refused")),
@@ -326,9 +351,12 @@ mod tests {
     use super::*;
     use crate::data::devices::{DeviceInfo, DeviceSource};
     use crate::data::harness::HarnessSource;
+    use crate::data::newproject::NewProjectSource;
     use crate::draw::rows::row_text;
     use crate::sample::Sample;
     use crate::shot::{ctrl, press, sample_app, typed};
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     #[test]
     fn the_steps_come_in_order_with_their_defaults() {
@@ -469,10 +497,35 @@ mod tests {
     }
 
     /// A source with the sample connections and devices, as the link carries them: no
-    /// connection says its devices.
+    /// connection says its devices. It creates projects without a session.
     struct Bare {
         links: Vec<HarnessLink>,
         devices: Vec<DeviceInfo>,
+        /// The one folder that is there; not even the home folder is listed.
+        there: &'static str,
+        refuses: bool,
+        /// The folders and projects asked for, in their order.
+        asked: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl NewProjectSource for Bare {
+        fn folder_exists(&self, _device: &str, path: &str) -> bool {
+            path == self.there
+        }
+
+        fn create_folder(&mut self, _device: &str, parent: &str, name: &str) -> Result<String, Refusal> {
+            let path = format!("{parent}/{name}");
+            self.asked.borrow_mut().push(path.clone());
+            if self.refuses {
+                return Err(Refusal::Invalid);
+            }
+            Ok(path)
+        }
+
+        fn create_project(&mut self, project: &NewProject) -> Result<String, Refusal> {
+            self.asked.borrow_mut().push(project.name.clone());
+            Ok(String::new())
+        }
     }
 
     impl HarnessSource for Bare {
@@ -492,7 +545,6 @@ mod tests {
     impl crate::data::notices::NoticeSource for Bare {}
     impl crate::data::projects::ProjectsSource for Bare {}
     impl crate::data::card::CardSource for Bare {}
-    impl crate::data::newproject::NewProjectSource for Bare {}
     impl crate::data::processes::ProcessSource for Bare {}
     impl crate::data::systems::SystemsSource for Bare {}
     impl crate::data::norms::NormsSource for Bare {}
@@ -503,7 +555,60 @@ mod tests {
         let mut links = sample.links();
         links.iter_mut().for_each(|link| link.devices.clear());
         let devices = sample.devices();
-        Bare { links, devices }
+        Bare {
+            links,
+            devices,
+            there: "",
+            refuses: false,
+            asked: Rc::default(),
+        }
+    }
+
+    /// Creates a project in the folder over the projects page; gives the app and what was asked.
+    fn created_over(source: Bare, folder: &str) -> (App, Vec<String>) {
+        let asked = Rc::clone(&source.asked);
+        let mut app = App::new(Box::new(source));
+        app.go(Page::Projects);
+        app.open(Page::NewProject);
+        app.pages.new_project.name = "sample-app".to_owned();
+        app.pages.new_project.folder = Some(folder.to_owned());
+        press(&mut app, &[KeyCode::End, KeyCode::Enter]);
+        let asked = asked.borrow().clone();
+        (app, asked)
+    }
+
+    #[test]
+    fn missing_folders_are_made_level_by_level_and_the_creation_is_said() {
+        let (app, asked) = created_over(bare(), "~/work/sample-app/");
+        assert_eq!(asked, ["~/work", "~/work/sample-app", "sample-app"]);
+        assert_eq!(app.win().map(|w| &w.page), Some(&Page::Projects));
+        let said = fill("newproject.created", &[("name", "sample-app")]);
+        assert_eq!(app.toast, Some(said));
+        assert!(app.pages.new_project.name.is_empty());
+        let source = Bare {
+            there: "/srv",
+            ..bare()
+        };
+        let (_, asked) = created_over(source, "/srv/apps/one");
+        assert_eq!(asked, ["/srv/apps", "/srv/apps/one", "sample-app"]);
+        let source = Bare {
+            there: "~/old",
+            ..bare()
+        };
+        assert_eq!(created_over(source, "~/old").1, ["sample-app"]);
+    }
+
+    #[test]
+    fn a_refused_folder_is_said_and_no_project_is_created() {
+        let source = Bare {
+            refuses: true,
+            ..bare()
+        };
+        let (app, asked) = created_over(source, "~/work/sample-app");
+        assert_eq!(asked, ["~/work"]);
+        assert_eq!(app.toast, Some(t("newproject.folders_refused")));
+        assert_eq!(app.win().map(|w| &w.page), Some(&Page::NewProject));
+        assert_eq!(app.pages.new_project.name, "sample-app");
     }
 
     #[test]
