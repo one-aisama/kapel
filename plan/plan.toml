@@ -26302,3 +26302,25 @@ files = ["crates/kapel/src/stepkeeper.rs", "crates/kapel/src/lib.rs", "docs/code
 size = 100
 check = "cargo test -p kapel"
 what = """R-109, R-124, R-010. Second part of the step keeper. New module crates/kapel/src/stepkeeper.rs on top of stepmail.rs: pub struct StepKeeper::new(folder, claude, limiter) with a review limit of 600 s; turn_ended(session_number) marks the session due; advance(core, project, host) never blocks: it takes a returned attempt, starts a due one on its own thread (due after a turn end, or when the owner words of the project grew), at most one at a time, then delivers the outboxes. The thread commits the folder, reads the main tip and skips the attempt when step, tip and words equal the last refused one. Done: record only while the step is still next, then start the following step at once, or queue the line that all template steps are done and building starts. WaitsWord also calls wire_projectcli::raise_item. Add the module line to lib.rs and rebuild docs/code-map.md. One test as in the draft: an unwritten step records nothing, a written description and the following written steps are recorded up to the one that waits for the word, with one inbox item. Draft: the dropped unit's code is on branch unit/U-2292 (git show unit/U-2292:crates/kapel/src/stepkeeper.rs); take only this part."""
+
+# ---------- units added by a sub-center for item P-052: review notes of U-2192 and U-2332 (R-051)
+
+[[unit]]
+id = "U-2357"
+item = "P-052"
+title = "pages: the owner's word is about the oldest open request of a session"
+deps = []
+files = ["crates/kapel-pages/src/answer.rs"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """R-006. Review note of U-2192: in kapel-pages answer.rs session_word takes the latest permission_request of the session, but the owner's reply answers the oldest open one. Take the oldest request that has no permission_answered yet, so the word names its tool and kind, also when an executor holds a security request and a later question. Keep the records of answers consistent so that one reply counts once. Test with that case."""
+
+[[unit]]
+id = "U-2358"
+item = "P-052"
+title = "serve: the record of a dropped center answer names the request"
+deps = []
+files = ["crates/kapel/src/host.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """R-006. Review note of U-2332: in crates/kapel host.rs the journal record answer_not_delivered for a kept center answer that is dropped carries the id of the question request it was for. Test."""
