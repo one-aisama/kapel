@@ -74,6 +74,12 @@ impl ProjectsSource for Live {
             project: name.to_owned(),
         })
     }
+
+    fn return_project(&mut self, name: &str) -> Result<(), Refusal> {
+        self.act(&Action::ReturnProject {
+            project: name.to_owned(),
+        })
+    }
 }
 
 impl WorkSource for Live {
@@ -174,6 +180,14 @@ mod tests {
     }
 
     #[test]
+    fn a_returned_project_is_sent_as_an_action() {
+        let (mut source, sent) = live(Ok(Page::Projects(Vec::new())), Ok(Done { seq: None }));
+        assert_eq!(source.return_project("a"), Ok(()));
+        let project = "a".to_owned();
+        assert_eq!(*sent.borrow(), [Action::ReturnProject { project }]);
+    }
+
+    #[test]
     fn the_health_page_gives_the_journal_fault() {
         for journal_fault in [Some("disk full".to_owned()), None] {
             let health = kapel_link::Health {
@@ -189,6 +203,7 @@ mod tests {
         let reason = "no".to_owned();
         let (mut source, _) = live(Ok(Page::Projects(Vec::new())), Err(LinkError::Refused { reason }));
         assert_eq!(source.archive_project("a"), Err(Refusal::Invalid));
+        assert_eq!(source.return_project("a"), Err(Refusal::Invalid));
     }
 
     #[test]

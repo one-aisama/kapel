@@ -1,5 +1,6 @@
 //! Pending reviews: the gate and the review of a handed-in commit join into the Gated signal (R-050, R-057, R-058).
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::mem::take;
 use std::path::Path;
@@ -33,6 +34,7 @@ use crate::limiterwait::{SlotDesk, is_busy};
 use crate::othersystems::OtherSystems;
 use crate::remoteclone::RemoteRepo;
 use crate::reviewjournal::accepted_hand_in;
+use crate::touched;
 use crate::verdictfile;
 use crate::wire_weakening::{Next, next, second_reviewer};
 
@@ -68,6 +70,8 @@ pub type SystemSteps<'a> = dyn Fn(Os, &str, Vec<SystemCheck>) -> Vec<(Step, bool
 struct Pending {
     commit: String,
     base: String,
+    /// The paths the commit changes against the base, read once; `None` inside when they cannot be told.
+    changed: OnceCell<Option<Vec<String>>>,
     thread: Option<JoinHandle<GateRun>>,
     /// Set to stop the running gate.
     cancel: Arc<AtomicBool>,
@@ -115,6 +119,7 @@ impl Reviews {
         let review = Pending {
             commit: commit.to_owned(),
             base: base.to_owned(),
+            changed: OnceCell::new(),
             thread: None,
             cancel: Arc::default(),
             started: None,
@@ -136,6 +141,12 @@ impl Reviews {
             old.cancel.store(true, Ordering::Relaxed);
             self.cancelled.push((unit.to_owned(), old.commit));
         }
+    }
+
+    /// The changed paths of each pending unit whose paths can be told, for the checks of its gate (R-145).
+    pub fn changed(&self, repo: &Path) -> BTreeMap<String, Vec<String>> {
+        let known = |(unit, review): (&String, &Pending)| Some((unit.clone(), review.paths(repo)?.to_vec()));
+        self.pending.iter().filter_map(known).collect()
     }
 
     pub fn waits_for_review(&self, unit: &str) -> bool {
@@ -174,11 +185,15 @@ impl Reviews {
         why: &RejectReason,
     ) -> Option<Signal> {
         self.open_to(core, ctx, unit, reviewer)?;
+        let lacking = |missing: &[String]| format!("missing capabilities: {}", missing.join(", "));
         let why = match why {
-            RejectReason::VersionMismatch { pinned, seen, .. } => {
+            RejectReason::VersionMismatch { pinned, seen, missing } if missing.is_empty() => {
                 format!("version mismatch, pinned {pinned}, seen {seen}")
             }
-            RejectReason::MissingCapabilities(missing) => format!("missing capabilities: {}", missing.join(", ")),
+            RejectReason::VersionMismatch { pinned, seen, missing } => {
+                format!("version mismatch, pinned {pinned}, seen {seen}, {}", lacking(missing))
+            }
+            RejectReason::MissingCapabilities(missing) => lacking(missing),
         };
         let reason = format!("the reviewer session was rejected: {why}");
         Some(self.give_up(core, ctx, unit, &reason))
@@ -251,6 +266,11 @@ impl Reviews {
 }
 
 impl Pending {
+    fn paths(&self, repo: &Path) -> Option<&[String]> {
+        let read = || touched::changed(repo, &self.base, &self.commit);
+        self.changed.get_or_init(read).as_deref()
+    }
+
     /// Stops the gate of a review that is dropped, and ends its run.
     fn abandon(mut self, core: &mut Core, project: &str) {
         self.cancel.store(true, Ordering::Relaxed);
@@ -368,7 +388,8 @@ impl Pending {
         // A list that cannot be read is refused where the unit is settled.
         let settings = settings_from_events(core.events_after(0), project).ok();
         if let Some(required) = settings.and_then(|settings| required_systems(&settings).ok()) {
-            let steps = |system| steps(system, unit, checks.clone());
+            let changed = self.paths(ctx.repo);
+            let steps = |system| steps(system, unit, touched::applying(checks.clone(), changed));
             let required = required.systems();
             if !others.ready(core, ctx, unit, &self.commit, required, ctx.system, &steps) {
                 return Ok(None);
@@ -700,6 +721,24 @@ mod tests {
         let want = "the reviewer session was rejected: missing capabilities: a, b";
         assert_eq!(reason, Some(json!(want)));
         assert_eq!(reviews.refused(&mut temp.1, &ctx(), "U-1", "2", &why), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_reviewer_refused_for_its_version_also_names_the_missing_capabilities() -> R {
+        for (missing, tail) in [
+            (vec!["a".into(), "b".into()], ", missing capabilities: a, b"),
+            (Vec::new(), ""),
+        ] {
+            let (mut temp, mut reviews) = (Temp::new("refused-version")?, handed_in());
+            let (pinned, seen) = ("2".into(), "1".into());
+            let why = RejectReason::VersionMismatch { pinned, seen, missing };
+            reviews.refused(&mut temp.1, &ctx(), "U-1", "2", &why);
+            let last = temp.1.events_after(0).last().map(Recorded::event);
+            let reason = last.and_then(|e| e.data.as_ref()).map(|data| data["reason"].clone());
+            let want = format!("the reviewer session was rejected: version mismatch, pinned 2, seen 1{tail}");
+            assert_eq!(reason, Some(json!(want)));
+        }
         Ok(())
     }
 
