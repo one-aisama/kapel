@@ -69,10 +69,15 @@ impl Host {
         self
     }
 
-    /// Runs a local session of a mapped connection under that login; over ssh the variable would not arrive.
+    /// The config folder of the login of `connection`, a path on the device of that connection (R-140).
+    pub fn connection_dir(&self, connection: Option<&str>) -> Option<&str> {
+        self.connection_dirs.get(connection?).map(String::as_str)
+    }
+
+    /// Runs a local session of a mapped connection under that login; over ssh the variable would not arrive,
+    /// so a remote command sets it itself.
     fn log_in(&self, l: &mut Launching) {
-        let connection = l.tag.record.connection.as_ref();
-        let Some(dir) = connection.and_then(|name| self.connection_dirs.get(name)) else {
+        let Some(dir) = self.connection_dir(l.tag.record.connection.as_deref()) else {
             return;
         };
         if Path::new(&l.program).file_stem().is_some_and(|stem| stem == "ssh") {
