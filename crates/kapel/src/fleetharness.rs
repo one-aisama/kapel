@@ -181,6 +181,8 @@ mod tests {
     use crate::remoteclone::tests::{Fixture, LOCAL_SH};
     use crate::remoteenv;
     use crate::remotehandin::read_remote_hand_in;
+    use kapel_env::class::{Class, ElementKind, Topic, create_element};
+    use kapel_env::package::{Package, Version};
     use kapel_runs::device::DeviceView;
     use kapel_runs::run::Os;
     use kapel_wire::unitclone::HandInRead;
@@ -306,6 +308,43 @@ mod tests {
         assert!(matches!(&events[..], [event] if matches!(&event.seen, Seen::Closed(Some(e)) if e == reason)));
         assert!(!fixture.0.join("claude.seen").exists());
         assert_eq!(harness.base("U-1"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_install_on_a_reachable_device_ends_the_session_with_its_reason_before_any_folder() -> Outcome {
+        let (fixture, mut harness) = setup("fleet-refused", Some("dev-a"))?;
+        let remote = fixture.remote();
+        // The device holds an older package with a security rule that the project's one drops.
+        let (topic, class) = (Topic::Secrets, Some(Class::Security));
+        let rule = create_element("s", ElementKind::Rule, topic, class, "x").map_err(|e| format!("{e:?}"))?;
+        let old = Package {
+            version: Version(2),
+            elements: vec![rule],
+            docs: Vec::new(),
+        };
+        let repository = format!("{}/{}/.environment.git", remote.device.root, remote.project);
+        let dir = format!("--git-dir={repository}");
+        remote.git(&["init", "-q", "--bare", &repository], &[], b"")?;
+        let text = serde_json::to_vec(&old)?;
+        let id = remote.git(&[&dir, "hash-object", "-w", "--stdin"], &[], &text)?.stdout;
+        let id = String::from_utf8(id)?;
+        remote.git(&[&dir, "update-ref", "refs/kapel/environment", id.trim()], &[], b"")?;
+        let folder = remote.folder("U-1");
+        launched(&mut harness, "dev-a", &folder)?;
+        let host = &harness.local.parts().host;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut events = Vec::new();
+        while events.is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+            events = host.drain();
+        }
+        let reason = "install needs the owner's word";
+        assert!(matches!(&events[..], [event] if matches!(&event.seen, Seen::Closed(Some(e)) if e == reason)));
+        assert!(!Path::new(&folder).exists() && !Path::new(&remote.judge("U-1")).exists());
+        assert!(!fixture.0.join("claude.seen").exists());
+        assert_eq!(harness.base("U-1"), None);
+        assert_eq!(remoteenv::installed(&remote)?, Some(old));
         Ok(())
     }
 
