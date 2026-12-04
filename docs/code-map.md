@@ -397,6 +397,7 @@
 | `crates/kapel-tui/src/pages/harness.rs` | The harness page: the details of a connection and the capabilities checked at connect (R-125). |
 | `crates/kapel-tui/src/pages/harness_new.rs` | The new connection page: the harnesses with their account counts; Enter adds an account (R-125). |
 | `crates/kapel-tui/src/pages/mod.rs` | The page and window types of the interface (R-120, R-129). |
+| `crates/kapel-tui/src/pages/new_session.rs` | The new session panel: what a session starts with, or the number of one to continue (R-004). |
 | `crates/kapel-tui/src/pages/newproject.rs` | The new project form: the draft of its steps and their view (R-142). |
 | `crates/kapel-tui/src/pages/norms.rs` | The Norms page of a project: its setting groups, each opened in place into its settings (R-143, R-144). |
 | `crates/kapel-tui/src/pages/notices.rs` | The Notifications window: every item that waits for the owner, answered in place (R-124). |
