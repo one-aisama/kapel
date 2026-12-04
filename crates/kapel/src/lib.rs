@@ -54,6 +54,7 @@ pub mod ownerstops;
 pub mod pagescreation;
 pub mod pagescreationssh;
 pub mod pagesdevices;
+mod pagesdocs;
 pub mod pagesfolders;
 pub mod pageslive;
 pub mod pagesoutside;

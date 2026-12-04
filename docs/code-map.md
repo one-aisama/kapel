@@ -608,6 +608,7 @@
 | `crates/kapel/src/pagescreation.rs` | The creation session of a new project: its start, what is refused, and its launch (R-142). |
 | `crates/kapel/src/pagescreationssh.rs` | The creation session of a new project on an ssh device: its folder check and its launch over ssh (R-142, R-005). |
 | `crates/kapel/src/pagesdevices.rs` | The device cards and machines of the served core, rebuilt from the journal (R-120, R-137). |
+| `crates/kapel/src/pagesdocs.rs` | The documents and repository of the served project as the pages show them (R-107, R-127). |
 | `crates/kapel/src/pagesfolders.rs` | The folder browser of this device as the pages ask for it: list and create folders (R-142). |
 | `crates/kapel/src/pageslive.rs` | The live hook of the pages over the session host: owner answers and closes reach the sessions (R-125, R-139). |
 | `crates/kapel/src/pagesoutside.rs` | The sessions started outside Kapel as the pages show them, read from the harness listing (R-009). |
