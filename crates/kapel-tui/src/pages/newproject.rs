@@ -19,6 +19,8 @@ const WORK_FOLDER: &str = "~/work";
 const UNNAMED: &str = "new-project";
 /// This device: the core itself makes the missing folder of a creation it accepts.
 const LOCAL_DEVICE: &str = "local";
+/// The end of the core's words before the cause of a creation session that did not start.
+const NOT_STARTED: &str = "did not start: ";
 /// The positions of the typed steps, which show a cursor when selected.
 const NAME: usize = 0;
 const FOLDER: usize = 3;
@@ -280,7 +282,10 @@ fn create(app: &mut App) {
         Err(refusal) if !known && listed(app.source.as_ref(), &project.name) => {
             let said = match &refusal {
                 Refusal::Said(reason) => {
-                    let values = [("name", project.name.as_str()), ("reason", reason)];
+                    let cause = reason
+                        .split_once(NOT_STARTED)
+                        .map_or(reason.as_str(), |(_, cause)| cause);
+                    let values = [("name", project.name.as_str()), ("reason", cause)];
                     fill("newproject.created_no_session", &values)
                 }
                 _ => created(),
@@ -714,15 +719,18 @@ mod tests {
 
     #[test]
     fn a_recorded_project_without_a_session_closes_the_form_with_the_reason() {
+        let core = "the project was created, but its creation session did not start: no session";
         let source = Bare {
-            answer: Some(Refusal::Said("no session".to_owned())),
+            answer: Some(Refusal::Said(core.to_owned())),
             records: true,
             ..bare()
         };
         let (app, _) = created_over(source, OTHER, "~/work/sample-app");
         let values = [("name", "sample-app"), ("reason", "no session")];
         assert_eq!(app.toast, Some(fill("newproject.created_no_session", &values)));
-        assert!(app.toast.is_some_and(|text| text.contains("no session")));
+        let said = app.toast.unwrap_or_default();
+        assert_eq!(said.matches("no session").count(), 1);
+        assert!(!said.contains(NOT_STARTED));
         assert_eq!(app.stack.last().map(|w| &w.page), Some(&Page::Projects));
         assert!(app.pages.new_project.name.is_empty());
     }
