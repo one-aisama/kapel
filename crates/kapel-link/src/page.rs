@@ -106,6 +106,8 @@ mod tests {
                 name: "g".to_string(),
                 rows: Vec::new(),
             }],
+            norms: Vec::new(),
+            group_clauses: Vec::new(),
         };
         let pages = [
             Page::Notifications(vec![notification]),
