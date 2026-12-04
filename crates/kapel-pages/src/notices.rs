@@ -41,6 +41,7 @@ pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
                 id: format!("inbox/{}", item.id),
                 project: item.project,
                 kind: match item.kind.as_str() {
+                    "usage_threshold" => NotificationKind::Usage,
                     _ if seen => NotificationKind::Question,
                     "view_question" | "center_question" | "stack_choice" | "plan_item_change" => {
                         NotificationKind::Question

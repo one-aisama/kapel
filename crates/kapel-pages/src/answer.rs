@@ -728,7 +728,9 @@ mod tests {
                 }
             };
             if item.options == ["Seen"] {
-                assert_eq!(item.kind, kapel_link::NotificationKind::Question);
+                use kapel_link::NotificationKind::{Question, Usage};
+                let usage = InboxKind::all()[n] == InboxKind::UsageThreshold;
+                assert_eq!(item.kind, if usage { Usage } else { Question });
                 let other = Reply::Choice {
                     index: 1,
                     text: "Seen".into(),
