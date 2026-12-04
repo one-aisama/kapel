@@ -496,6 +496,7 @@ mod tests {
     impl crate::data::processes::ProcessSource for Bare {}
     impl crate::data::systems::SystemsSource for Bare {}
     impl crate::data::norms::NormsSource for Bare {}
+    impl crate::data::settings::SettingsSource for Bare {}
 
     fn bare() -> Bare {
         let sample = Sample::default();
