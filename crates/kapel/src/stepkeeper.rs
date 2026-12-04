@@ -69,9 +69,7 @@ impl StepKeeper {
     /// Starts an attempt of the session `number` on the next step, if one is left.
     fn start(&mut self, events: &[Recorded], project: &str, number: String) {
         let words = owner_words(project, events);
-        let Some(session) = self.sessions.get_mut(&number) else {
-            return;
-        };
+        let session = self.sessions.entry(number.clone()).or_default();
         (session.due, session.words) = (false, words);
         let Some(step) = progress(project, events).next() else {
             return;
@@ -86,9 +84,7 @@ impl StepKeeper {
     fn returned(&mut self, core: &mut Core, project: &str, run: Running) -> Result<(), String> {
         let (number, step, words) = (run.number.clone(), run.step, run.words);
         let (tip, outcome) = run.join()?;
-        let Some(session) = self.sessions.get_mut(&number) else {
-            return Ok(());
-        };
+        let session = self.sessions.entry(number.clone()).or_default();
         match outcome {
             None => {}
             Some(Attempt::Done(event)) => {
