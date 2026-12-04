@@ -125,8 +125,8 @@ mod tests {
 
     /// Runs the stop against a stand-in that admits each connection as the server does, reads nothing more from the probe,
     /// reads the two request lines (hello and the command) of the second one and then does `then`; it never waits for the
-    /// end of a stream. The socket file stays unless `then` removes it. `wait` is the stop's wait: `SHORT` only where it is to expire. Returns the exit code and
-    /// stdout.
+    /// end of a stream. The socket file stays unless `then` removes it. `wait` is the stop's wait: `SHORT` only where it
+    /// is to expire. Returns the exit code and stdout.
     fn against(name: &str, then: Then, wait: Duration) -> io::Result<(i32, String)> {
         let dir = Dir::new(name)?;
         let socket = dir.0.join("s.sock");
