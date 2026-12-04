@@ -104,6 +104,7 @@ mod sessionnotes;
 pub mod sessionnumbers;
 pub mod sessiontask;
 mod silent;
+mod skeletonrun;
 pub mod stepoutput;
 pub mod stop;
 mod subdesk;
