@@ -680,6 +680,7 @@
 | `crates/kapel/src/systemturn.rs` | The end of a turn of a system session: the written system is saved, or the session is nudged once (R-011, R-136, R-010). |
 | `crates/kapel/src/systemwait.rs` | A handed-in unit waiting for a required system that no fleet device has asks the owner once (R-133, R-068). |
 | `crates/kapel/src/testdir.rs` | Test-only temp folder guard that removes the folder when dropped. |
+| `crates/kapel/src/transcript.rs` | The kept conversations of hosted sessions, held in memory only (R-125). |
 | `crates/kapel/src/turns.rs` | What the end of an executor's turn means: hand-in, unclear view, one nudge, or give up (R-015, R-019, R-058). |
 | `crates/kapel/src/unitdirs.rs` | The unit folders of a local run and the base each one was made from (R-015, R-077). |
 | `crates/kapel/src/unitgone.rs` | Which unit folders are due for removal, folded from the journal (R-015, R-077). |

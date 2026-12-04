@@ -114,6 +114,7 @@ pub mod systemturn;
 mod systemwait;
 #[cfg(test)]
 mod testdir;
+pub mod transcript;
 pub mod turns;
 pub mod unitdirs;
 pub mod unitgone;

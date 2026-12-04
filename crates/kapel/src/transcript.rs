@@ -1,0 +1,139 @@
+//! The kept conversations of hosted sessions, held in memory only (R-125).
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use kapel_link::{Conversation, ConversationEntry, OpenAsk};
+
+const KEPT_ENTRIES: usize = 500;
+const TEXT_CHARS: usize = 20_000;
+
+#[derive(Default)]
+struct Log {
+    entries: VecDeque<ConversationEntry>,
+    dropped: u64,
+    busy: bool,
+    live: bool,
+    ask: Option<OpenAsk>,
+}
+
+/// The conversations by session number; clones share one map, and nothing is written anywhere.
+#[derive(Clone, Default)]
+pub struct Transcripts {
+    logs: Arc<Mutex<HashMap<String, Log>>>,
+}
+
+impl Transcripts {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Log>> {
+        self.logs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn change(&self, number: &str, change: impl FnOnce(&mut Log)) {
+        if let Some(log) = self.lock().get_mut(number) {
+            change(log);
+        }
+    }
+
+    /// A new live log; it starts with the kept entries of the session it resumes.
+    pub fn begin(&self, number: &str, resumes: Option<&str>) {
+        let mut logs = self.lock();
+        let old = resumes.and_then(|old| logs.get(old));
+        let log = Log {
+            entries: old.map(|log| log.entries.clone()).unwrap_or_default(),
+            live: true,
+            ..Log::default()
+        };
+        logs.insert(number.to_string(), log);
+    }
+
+    pub fn push(&self, number: &str, mut entry: ConversationEntry) {
+        let text = match &mut entry {
+            ConversationEntry::Owner { text }
+            | ConversationEntry::Model { text }
+            | ConversationEntry::Note { text } => text,
+            ConversationEntry::Tool { line, .. } => line,
+        };
+        if let Some((end, _)) = text.char_indices().nth(TEXT_CHARS) {
+            text.truncate(end);
+        }
+        self.change(number, |log| {
+            log.entries.push_back(entry);
+            if log.entries.len() > KEPT_ENTRIES {
+                log.entries.pop_front();
+                log.dropped += 1;
+            }
+        });
+    }
+
+    pub fn set_busy(&self, number: &str) {
+        self.change(number, |log| log.busy = true);
+    }
+
+    pub fn set_ask(&self, number: &str, ask: Option<OpenAsk>) {
+        self.change(number, |log| log.ask = ask);
+    }
+
+    pub fn end(&self, number: &str) {
+        self.change(number, |log| {
+            log.live = false;
+            log.busy = false;
+            log.ask = None;
+        });
+    }
+
+    /// All kept entries; whether the session takes a message and what continues it is left to the caller.
+    pub fn get(&self, number: &str) -> Option<Conversation> {
+        let logs = self.lock();
+        let log = logs.get(number)?;
+        Some(Conversation {
+            session: number.to_string(),
+            entries: log.entries.iter().cloned().collect(),
+            first: log.dropped,
+            total: log.dropped + log.entries.len() as u64,
+            open: false,
+            busy: log.busy,
+            ask: log.ask.clone(),
+            continued_as: None,
+        })
+    }
+
+    pub fn live(&self, number: &str) -> bool {
+        self.lock().get(number).is_some_and(|log| log.live)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note(text: &str) -> ConversationEntry {
+        ConversationEntry::Note { text: text.into() }
+    }
+
+    fn entries(logs: &Transcripts, number: &str) -> Vec<ConversationEntry> {
+        logs.get(number).map(|page| page.entries).unwrap_or_default()
+    }
+
+    #[test]
+    fn the_limit_drops_the_oldest_and_moves_first() {
+        let logs = Transcripts::default();
+        logs.begin("1", None);
+        for n in 0..KEPT_ENTRIES + 2 {
+            logs.push("1", note(&n.to_string()));
+        }
+        let page = logs.get("1");
+        let seen = page.map(|p| (p.first, p.total, p.entries.len(), p.entries.first().cloned()));
+        assert_eq!(seen, Some((2, 502, 500, Some(note("2")))));
+    }
+
+    #[test]
+    fn a_resumed_log_starts_with_the_old_entries() {
+        let logs = Transcripts::default();
+        logs.begin("1", None);
+        logs.push("1", note("old"));
+        logs.end("1");
+        logs.begin("2", Some("1"));
+        assert_eq!(entries(&logs, "2"), [note("old")]);
+        assert!(logs.live("2") && !logs.live("1"));
+    }
+}
