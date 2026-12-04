@@ -29,6 +29,8 @@ pub enum CaseKind {
     NoRule,
     /// A unit that a changed view of the owner affects: the center decides on it (R-046).
     Redirected,
+    /// A proposed edit that waits for the center's mark: the case's unit field holds the proposal id (R-051).
+    Edit,
 }
 
 impl CaseKind {
@@ -44,6 +46,7 @@ impl CaseKind {
             Self::Uncomposed => "uncomposed",
             Self::NoRule => "no_rule",
             Self::Redirected => "redirected",
+            Self::Edit => "edit",
         }
     }
 }
@@ -57,7 +60,8 @@ pub struct Case {
 }
 
 /// The open cases of the project: at most one per plan unit, in plan order,
-/// then one per item of the current wave that has no unit, in item order.
+/// then one per item of the current wave that has no unit, in item order,
+/// then one per proposed edit, in journal order.
 pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case> {
     let state = State::from_events(events);
     let handled = |case: &Case| {
@@ -97,7 +101,19 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
             seq: made.unwrap_or(0),
         }
     });
-    cases.chain(uncomposed.filter(|case| !handled(case))).collect()
+    let proposed = events.iter().map(Recorded::event);
+    let proposed = proposed.filter(|e| e.kind == "edit_proposed" && e.project == project);
+    let edits = proposed.filter_map(|e| {
+        let id = e.data.as_ref()?.get("id")?.as_str()?;
+        Some(Case {
+            unit: id.to_string(),
+            kind: CaseKind::Edit,
+            seq: e.seq,
+        })
+    });
+    cases
+        .chain(uncomposed.chain(edits).filter(|case| !handled(case)))
+        .collect()
 }
 
 /// For each tool, its first request under no rule in a unit of the plan, handled or not (R-006).
