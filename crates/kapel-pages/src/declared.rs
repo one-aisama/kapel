@@ -1,6 +1,7 @@
 //! The declared settings of a project's Norms page, by group, and the owner's change of one (R-144, R-143, R-088).
 
 use crate::backend::registered;
+use crate::norms;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_env::change::Actor;
@@ -64,10 +65,13 @@ fn row(effective: Effective) -> DeclaredRow {
 }
 
 /// The Norms page of a registered project: the groups in the order of the first setting of each,
-/// their settings in package order, each with its history. Norms and clause counts are not filled yet.
+/// their settings in package order, each with its history; the norms and the clause counts of the groups.
 pub fn page(events: &[Recorded], project: &str) -> Result<NormsPage, Refusal> {
     let refused = |error: DeclaredValueError| Refusal::Refused(error.to_string());
     let settings = effective_settings(events, project).map_err(refused)?;
+    let current = settings.iter().map(|e| &e.setting);
+    let values = current.map(|s| (s.declaration.name.clone(), s.current.clone()));
+    let values = values.collect();
     let mut groups: Vec<DeclaredGroup> = Vec::new();
     for mut row in settings.into_iter().map(row) {
         row.history = history(events, project, &row.name).map_err(refused)?;
@@ -79,10 +83,11 @@ pub fn page(events: &[Recorded], project: &str) -> Result<NormsPage, Refusal> {
             }),
         }
     }
+    let (norms, group_clauses) = norms::marked(events, project, &values, &groups)?;
     Ok(NormsPage {
         groups,
-        norms: Vec::new(),
-        group_clauses: Vec::new(),
+        norms,
+        group_clauses,
     })
 }
 
@@ -148,7 +153,7 @@ mod tests {
     use kapel_env::change::{Actor, Change};
     use kapel_env::declared::Value;
     use kapel_journal::Who;
-    use kapel_link::{Action, Page, Query, SettingLevel};
+    use kapel_link::{Action, ClauseHolder, ClauseMark, GroupClauses, HolderKind, Page, Query, SettingLevel};
     use kapel_model::Role;
     use kapel_system::{record::Author, system::System};
     use kapel_wire::declaredlog::override_setting;
@@ -179,11 +184,19 @@ mod tests {
         };
         let mut auth = element("auth", "audit");
         auth["class"] = json!("security");
+        let other = |id: &str, kind: &str, text: &str| json!({"id": id, "kind": kind, "class": "quality", "topic": "other", "enabled": true, "text": text});
+        let norm = "name = 'safe'\nversion = '2'\n\
+                    [[clauses]]\nid = '1'\ntitle = 'sealed'\nelements = ['sealer']\n\
+                    [[clauses]]\nid = '2'\ntitle = 'bound'\nelements = ['binder']\n\
+                    [[clauses]]\nid = '3'\ntitle = 'reviewed'";
         let elements = [
             element("tls", "net"),
             element("log", "audit"),
             element("port", "net"),
             auth,
+            other("sealer", "check", "#kapel setting: tls\ntrue\n"),
+            other("binder", "check", "#kapel setting: port\ntrue\n"),
+            other("safe", "norm", norm),
         ];
         let package = json!({"version": 1, "elements": elements, "docs": []});
         let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
@@ -234,6 +247,20 @@ mod tests {
         });
         let expected = [("net", vec!["tls", "port"]), ("audit", vec!["log", "auth"])];
         assert_eq!(names.collect::<Vec<_>>(), expected);
+        let marks = page.norms.iter().flat_map(|n| &n.clauses).map(|c| c.mark.clone());
+        let off = ClauseMark::Off { reason: "slow".into() };
+        let binder = ClauseHolder {
+            kind: HolderKind::Check,
+            id: "binder".into(),
+        };
+        let held = ClauseMark::Held { holders: vec![binder] };
+        assert_eq!(marks.collect::<Vec<_>>(), [off, held, ClauseMark::TextOnly]);
+        let counts = GroupClauses {
+            group: "net".into(),
+            held_by_checks: 1,
+            switched_off: 1,
+        };
+        assert_eq!(page.group_clauses, [counts]);
         let tls = &page.groups[0].rows[0];
         assert_eq!((tls.value.as_str(), tls.is_default), ("off", false));
         assert_eq!((&*tls.default_reason, &*tls.choices.join(",")), ("exposed", "off,on"));
