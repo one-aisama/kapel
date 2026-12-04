@@ -14,13 +14,13 @@ use kapel_project::folders::ensure_folder;
 use kapel_project::registry::registry;
 use kapel_sessions::rolemodel::ModelRole;
 use kapel_sessions::start::Started;
-use kapel_sessions::start_center;
 use kapel_sessions::workerinput::WorkerInput;
 use kapel_sessions::{Effort, NewSession, Permissions, SessionRecord, StartItem, SystemRef, WorkerRequest};
+use kapel_sessions::{author_rules, start_center};
 use kapel_wire::rolemodel::system_role_models;
 use kapel_wire::session::record_created;
 use kapel_wire::systemgift::started_version;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// What the start of a creation session works with.
@@ -72,17 +72,25 @@ pub(crate) fn center_start(parts: &CreationParts, events: &[Recorded], new: &New
     };
     let mut started = start_center(request, &new.name, "", prompt(new)).map_err(|refused| refused.error.to_string())?;
     started.record.connection = Some(new.connection.clone());
+    // The session writes the new project, so its folder is its only write root (R-023).
+    started.write_roots = vec![PathBuf::from(&new.folder)];
     Ok(started)
 }
 
 /// Launches the creation session of `new` on this device and records it; a session that cannot be recorded is closed.
 pub fn launch_creation(parts: &CreationParts, core: &mut Core, new: &NewProject) -> Result<SessionRecord, String> {
-    let started = creation_start(parts, core.events_after(0), new)?;
+    let launching = creation_launching(parts, core.events_after(0), new)?;
+    launch_recorded(parts, core, &new.name, launching)
+}
+
+/// Builds, without launching it, the launch of the creation session of `new` on this device.
+fn creation_launching(parts: &CreationParts, events: &[Recorded], new: &NewProject) -> Result<Launching, String> {
+    let started = creation_start(parts, events, new)?;
     let here = Some(Path::new(&started.record.folder));
-    let (launch, notes) = gifted_launch(&started, core.events_after(0), local_os(), String::new(), here)?;
+    let (launch, notes) = gifted_launch(&started, events, local_os(), author_rules(), String::new(), here)?;
     let record = started.record;
     let folder = Path::new(&record.folder);
-    let launching = Launching {
+    Ok(Launching {
         tag: Tag {
             record: record.clone(),
             unit: String::new(),
@@ -94,8 +102,7 @@ pub fn launch_creation(parts: &CreationParts, core: &mut Core, new: &NewProject)
         prompt: started.prompt,
         pin: parts.pin.clone(),
         notes,
-    };
-    launch_recorded(parts, core, &new.name, launching)
+    })
 }
 
 /// Launches the session of `project` on the host and records it; one that cannot be recorded is closed.
@@ -143,6 +150,8 @@ mod tests {
     use super::*;
     use crate::serve::tests::sample;
     use crate::wire_register::register_event;
+    use kapel_claude::Incoming;
+    use kapel_claude::session::Answer;
     use kapel_env::change::Actor;
     use kapel_env::package::{Package, Version};
     use kapel_journal::Who;
@@ -269,6 +278,21 @@ cat > /dev/null
         assert_eq!(record.system.package_version, version);
         for part in ["demo", &new.folder, "web", "conn-b", "far (/work/far)"] {
             assert!(started.prompt.contains(part), "{part}: {}", started.prompt);
+        }
+        assert_eq!(started.write_roots, std::slice::from_ref(&folder));
+        let mut launching = creation_launching(&parts, core.events_after(0), &new)?;
+        for (tool, input, allowed) in [
+            ("Write", json!({ "file_path": folder.join("a.md") }), true),
+            ("Write", json!({ "file_path": dir.0.join("a.md") }), false),
+            ("Bash", json!({ "command": "ls" }), false),
+        ] {
+            let answer = (launching.rule)(&Incoming::CanUseTool {
+                request_id: "q".into(),
+                tool_name: tool.into(),
+                input,
+            });
+            assert_eq!(matches!(answer, Some(Answer::Allow)), allowed, "{tool}: {answer:?}");
+            assert_eq!(matches!(answer, Some(Answer::Deny(_))), !allowed, "{tool}: {answer:?}");
         }
         Ok(())
     }
