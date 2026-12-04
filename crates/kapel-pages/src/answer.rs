@@ -170,6 +170,13 @@ fn answer_inbox(core: &mut Core, live: &mut dyn Live, id: &str, reply: &Reply, n
             waits_unit: item.waits_unit,
             ..rebuilt.map_err(|e| refused(format!("{e:?}")))?
         };
+    }
+    // The owner's word on a template step, like a plan item change, is a yes or a no, not an option.
+    let step = id.starts_with("step/");
+    if step {
+        item.options.clear();
+    }
+    if step || kind == InboxKind::PlanItemChange {
         reply = verdict_reply(reply)?;
     }
     let seen = item.options.is_empty() && crate::notices::acknowledged(kind.machine_name());
@@ -204,13 +211,13 @@ fn answer_inbox(core: &mut Core, live: &mut dyn Live, id: &str, reply: &Reply, n
     })
 }
 
-/// A reply to a plan item change as a verdict: the first choice is yes, the second is no.
+/// A reply to a plan item change or a template step as a verdict: the first choice is yes, the second is no.
 fn verdict_reply(reply: Reply) -> Result<Reply, Refusal> {
     match reply {
         Reply::Yes { .. } | Reply::No { .. } => Ok(reply),
         Reply::Choice { index: 0, text } => Ok(Reply::Yes { text }),
         Reply::Choice { index: 1, text } => Ok(Reply::No { reason: text }),
-        _ => Err(refused("this reply does not fit a plan item change")),
+        _ => Err(refused("this reply does not fit a yes or no item")),
     }
 }
 
@@ -414,6 +421,39 @@ mod tests {
         put(&mut core, None, "inbox_item_added", bare)?;
         let yes = Reply::Yes { text: "go".into() };
         assert!(answer(&mut core, &mut host, "inbox/i3", &yes, 6).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn waiting_template_step_records_the_owners_yes_or_no() -> R {
+        use kapel_project::retelling::{Retelling, confirmed};
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-step-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut host = Host::default();
+        for (number, index, yes) in [(1, 0, true), (2, 1, false)] {
+            let told = Retelling {
+                number,
+                text: "a list".into(),
+            };
+            let id = format!("step/{number}");
+            let options = vec!["Yes".to_string(), "No".to_string()];
+            let item = InboxItem::question(&id, "p", "View?", &told.target(), options.clone(), 0, None);
+            kapel_wire::inbox::record_item(&mut core, &item.map_err(|e| format!("{e:?}"))?)?;
+            let listed = crate::notices::notifications(core.events_after(0), 0);
+            assert_eq!(listed[0].options, options);
+            let other = Reply::Text { text: "maybe".into() };
+            assert!(answer(&mut core, &mut host, &listed[0].id, &other, 4).is_err());
+            let text = options[index as usize].clone();
+            let choice = Reply::Choice { index, text };
+            answer(&mut core, &mut host, &listed[0].id, &choice, 5).map_err(|e| format!("{e:?}"))?;
+            let words = kapel_wire::word::words_from_events(core.events_after(0));
+            let word = words.last().ok_or("no owner word")?;
+            assert_eq!((word.kind, &word.subject.target), (WordKind::View, &told.target()));
+            assert_eq!(word.verdict, Some(if yes { Verdict::Yes } else { Verdict::No }));
+            assert_eq!(confirmed("p", &told, &words), yes);
+            assert!(crate::notices::notifications(core.events_after(0), 0).is_empty());
+        }
         Ok(())
     }
 
