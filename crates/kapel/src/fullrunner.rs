@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
-use kapel_core::core::Core;
+use kapel_core::core::{Core, CoreError};
 use kapel_journal::Event;
 use kapel_merge::bisect::{BisectError, Guilty};
 use kapel_metrics::settings::Settings;
@@ -24,8 +24,9 @@ use serde_json::json;
 
 use crate::feed::{FeedParts, program_event};
 use crate::fullrunjob::{commit_reverts, full_steps, reused, spawn_full_run};
+use crate::gaterun;
 use crate::localos::local_os;
-use crate::mergejob::{MergeAsk, Ran, Settled, merge_sandbox};
+use crate::mergejob::{Checked, MergeAsk, Ran, Settled, merge_sandbox};
 use crate::redbisect::spawn_bisect;
 use crate::remoteclone::RemoteRepo;
 use crate::retryplace::{self, SplitRun, device_name, run_split_gate};
@@ -66,8 +67,11 @@ pub struct FullRunner {
     bisecting: Option<Bisecting>,
     /// The commit whose version publish was refused with no journal fault: only a restart tries it again.
     unpublished: Option<String>,
-    /// The unit being rolled back, its guilty merge commit and the thread of the revert.
-    rolling: Option<(String, String, JoinHandle<Ran>)>,
+    /// The unit being rolled back, its guilty merge commit, the run list entry of this try and the
+    /// thread of the revert.
+    rolling: Option<(String, String, Option<RunId>, JoinHandle<Ran>)>,
+    /// Whether the revert check runs left open by the previous process are ended.
+    swept: bool,
     /// The devices a further try of a full run, of a bisection or of a rollback gate may run on (R-064).
     pub(crate) fleet: BTreeMap<String, Arc<RemoteRepo>>,
 }
@@ -76,6 +80,10 @@ impl FullRunner {
     /// Ends a finished full run, or else takes a snapshot and starts its run; the signals come only
     /// after their events are written.
     pub fn advance(&mut self, core: &mut Core, parts: &FeedParts) -> Vec<Signal> {
+        // Never while a revert is checked: its own entry is open then.
+        if !self.swept && self.rolling.is_none() {
+            self.swept = noted(gaterun::end_left_reverts(core, &parts.project.name)).is_some();
+        }
         if core.journal_fault().is_none()
             && let Some(commit) = unversioned_green(core.events_after(0), &parts.project.name)
             && self.unpublished.as_ref() != Some(&commit)
@@ -133,12 +141,17 @@ impl FullRunner {
     fn red(&mut self, core: &mut Core, parts: &FeedParts, runs: &FullRuns) {
         let data = runs.open_red.as_ref().and_then(|red| red.data.as_ref());
         let number = data.and_then(|data| data["number"].as_u64()).unwrap_or_default();
-        if let Some((unit, change, thread)) = self.rolling.take() {
+        if let Some((unit, change, run, thread)) = self.rolling.take() {
             if !thread.is_finished() {
-                self.rolling = Some((unit, change, thread));
+                self.rolling = Some((unit, change, run, thread));
                 return;
             }
-            let why = match thread.join() {
+            let joined = thread.join();
+            if let Some(run) = run {
+                let outcome = joined.as_ref().map_or(RunOutcome::NoResult, revert_outcome);
+                noted(gaterun::end(core, &parts.project.name, run, outcome));
+            }
+            let why = match joined {
                 Ok(ran) if gave_no_result(&ran) && self.revert_again(core, parts, runs, number, &unit, &change) => {
                     return;
                 }
@@ -253,7 +266,15 @@ impl FullRunner {
 
     /// Starts the revert of the guilty merge `change` of `unit`; the tries of the red `number` that
     /// the journal holds place its gate on this device or on a device of the fleet (R-064).
-    fn revert(&mut self, core: &Core, parts: &FeedParts, runs: &FullRuns, number: u64, unit: String, change: String) {
+    fn revert(
+        &mut self,
+        core: &mut Core,
+        parts: &FeedParts,
+        runs: &FullRuns,
+        number: u64,
+        unit: String,
+        change: String,
+    ) {
         let tries = rollback_tries(core, &parts.project.name, number);
         let place = retryplace::place(&self.fleet, local_os(), tries);
         let merged = runs.since_green.iter().map(|(merge, _)| merge.0.clone());
@@ -277,8 +298,10 @@ impl FullRunner {
             prepared: Default::default(),
             suites: Suites::of(&parts.project, core.events_after(0)),
         };
+        let device = device_name(place.as_deref());
+        let run = noted(gaterun::begin_revert(core, &parts.project.name, &unit, device));
         let thread = spawn_rollback(ask, &unit, &change, steps, parts.limiter.clone(), place);
-        self.rolling = Some((unit, change, thread));
+        self.rolling = Some((unit, change, run, thread));
     }
 
     fn finish(&mut self, core: &mut Core, parts: &FeedParts, going: Going) -> Vec<Signal> {
@@ -317,6 +340,16 @@ impl FullRunner {
             }
         }
         Vec::new()
+    }
+}
+
+/// The outcome of the gate of a checked revert; no result when no gate gave one.
+fn revert_outcome(ran: &Ran) -> RunOutcome {
+    match &ran.result {
+        Ok(Checked::Merged { gate, .. }) => gate.outcome(),
+        // `spawn_rollback` hands a red gate on as this error.
+        Err(why) if why == "the merge gate is red" => RunOutcome::Red,
+        _ => RunOutcome::NoResult,
     }
 }
 
@@ -532,6 +565,12 @@ fn journal_wait(core: &mut Core, parts: &FeedParts, waited: &mut Option<Arc<Atom
         event.unit = None;
         record(core, event);
     }
+}
+
+/// A failed write is only printed, the fault stays set in the core (R-041).
+fn noted<T>(written: Result<T, CoreError>) -> Option<T> {
+    let print = |error: &CoreError| eprintln!("kapel: an event is not recorded: {error}");
+    written.inspect_err(print).ok()
 }
 
 /// Records an event; a failed write is only printed, the fault stays set in the core.
@@ -1004,6 +1043,62 @@ mod tests {
         );
         assert!(of_kind(&core, "rollback_failed").is_empty());
         assert_ne!(temp.git(&["rev-parse", "main"])?, head);
+        let ends = [("local", RunOutcome::NoResult), ("dev-a", RunOutcome::Green)];
+        assert_eq!(finished_runs(&core), ends.map(|(device, end)| (device.to_owned(), end)));
+        Ok(())
+    }
+
+    /// The device and the outcome of every finished run.
+    fn finished_runs(core: &Core) -> Vec<(String, RunOutcome)> {
+        let events = core.events_after(0).iter().map(|r| r.event());
+        let ends = events.filter(|e| e.kind == "run_finished");
+        ends.filter_map(|e| Some((e.device.clone()?, e.outcome?))).collect()
+    }
+
+    #[test]
+    fn the_run_list_sees_the_run_of_a_revert_start_and_leave() -> Outcome {
+        let heavy = PROJECT.replace("test -f shared", "test ! -f unit.rs");
+        let heavy = heavy.replace("timeout = 60 }", "timeout = 60, heavy = true }");
+        // The heavy gate of the revert ends with the given code; the probes of the bisection run.
+        for (code, end) in [(0, RunOutcome::Green), (1, RunOutcome::Red)] {
+            let script = format!(r#"case "$PWD" in */rollback-*) [ {code} = 0 ] || exit {code};; esac; exec "$@""#);
+            let (temp, parts, mut core) = merged(&format!("fullrun-revert-listed-{code}"), &heavy, &script)?;
+            let head = temp.git(&["rev-parse", "main"])?;
+            snapshot_red(&mut core, "demo", 1, &head, &["U-1".to_owned()])?;
+            let mut runner = FullRunner::default();
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while runner.rolling.is_none() && Instant::now() < deadline {
+                assert!(runner.advance(&mut core, &parts).is_empty());
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let mirror = RunMirror::from_events(core.events_after(0), "demo");
+            assert_eq!(mirror.list.running_on("local"), [RunId(1)]);
+            while runner.rolling.is_some() && Instant::now() < deadline {
+                assert!(runner.advance(&mut core, &parts).is_empty());
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let mirror = RunMirror::from_events(core.events_after(0), "demo");
+            assert!(mirror.list.runs().is_empty() && mirror.list.running_on("local").is_empty());
+            assert_eq!(finished_runs(&core), [("local".to_owned(), end)]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_revert_run_left_open_by_a_restart_is_ended_and_no_other() -> Outcome {
+        let (temp, parts, mut core) = merged("fullrun-revert-left", PROJECT, "exit 1")?;
+        let done = json!({"status": kapel_model::UnitStatus::Done});
+        record(&mut core, program_event(&parts, STATUS_KIND, "U-1", done));
+        let head = temp.git(&["rev-parse", "main"])?;
+        snapshot_green(&mut core, "demo", 1, &head, &["U-1".to_owned()], false)?;
+        gaterun::begin_revert(&mut core, "demo", "U-1", "local")?;
+        let rollback = gaterun::begin_rollback(&mut core, "demo", "rollback-0.1.1", "local")?;
+        let merge = gaterun::begin_merge(&mut core, "demo", "U-2", "local")?;
+        let unit_gate = gaterun::begin(&mut core, "demo", "U-3", "local")?;
+        assert!(FullRunner::default().advance(&mut core, &parts).is_empty());
+        let mirror = RunMirror::from_events(core.events_after(0), "demo");
+        assert_eq!(mirror.list.running_on("local"), [rollback, merge, unit_gate]);
+        assert_eq!(finished_runs(&core), [("local".to_owned(), RunOutcome::NoResult)]);
         Ok(())
     }
 

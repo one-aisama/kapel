@@ -1,4 +1,4 @@
-//! The unit gate of a handed-in commit and the merge gates of units and rollbacks as entries of the common run list (R-065).
+//! The unit gate of a handed-in commit and the merge gates of units, rollbacks and reverts as entries of the common run list (R-065).
 
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Event, Recorded};
@@ -16,6 +16,8 @@ const MARK: &str = "gate";
 const MERGE_MARK: &str = "merge_gate";
 /// The mark of the merge gate run of a rollback (R-082), apart for the same reason.
 const ROLLBACK_MARK: &str = "rollback_gate";
+/// The mark of the check of the revert of a guilty merge (R-078), apart for the same reason.
+const REVERT_MARK: &str = "revert_gate";
 
 /// A run event of a gate. It has no unit in the envelope: the open run of a unit is its line.
 fn event(project: &str, kind: &str, run: RunId, data: Value) -> Event {
@@ -39,6 +41,11 @@ pub fn begin_merge(core: &mut Core, project: &str, unit: &str, device: &str) -> 
 /// [`begin_merge`] for the merge that takes a version back (R-082).
 pub fn begin_rollback(core: &mut Core, project: &str, unit: &str, device: &str) -> Result<RunId, CoreError> {
     queue(core, project, (unit, device), (ROLLBACK_MARK, RunKind::HoldsOtherWork))
+}
+
+/// [`begin_merge`] for the check of the revert of the guilty merge of `unit` (R-078).
+pub fn begin_revert(core: &mut Core, project: &str, unit: &str, device: &str) -> Result<RunId, CoreError> {
+    queue(core, project, (unit, device), (REVERT_MARK, RunKind::HoldsOtherWork))
 }
 
 fn queue(
@@ -83,6 +90,11 @@ pub fn end_left_merges(core: &mut Core, project: &str) -> Result<(), CoreError> 
 /// [`end_left`] for the rollback merge gate runs.
 pub fn end_left_rollbacks(core: &mut Core, project: &str) -> Result<(), CoreError> {
     sweep(core, project, ROLLBACK_MARK)
+}
+
+/// [`end_left`] for the revert check runs.
+pub fn end_left_reverts(core: &mut Core, project: &str) -> Result<(), CoreError> {
+    sweep(core, project, REVERT_MARK)
 }
 
 fn sweep(core: &mut Core, project: &str, mark: &str) -> Result<(), CoreError> {
