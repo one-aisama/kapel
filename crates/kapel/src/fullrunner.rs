@@ -23,12 +23,12 @@ use kapel_wire::unitclone::create_unit_folder;
 use serde_json::json;
 
 use crate::feed::{FeedParts, program_event};
-use crate::fullrunjob::{full_steps, reused, spawn_full_run};
+use crate::fullrunjob::{commit_reverts, full_steps, reused, spawn_full_run};
 use crate::localos::local_os;
 use crate::mergejob::{MergeAsk, Ran, Settled, merge_sandbox};
 use crate::redbisect::spawn_bisect;
 use crate::remoteclone::RemoteRepo;
-use crate::retryplace::{self, SplitRun, run_split_gate};
+use crate::retryplace::{self, SplitRun, device_name, run_split_gate};
 use crate::rollbackjob::{gave_no_result, settle_rollback, spawn_rollback};
 use crate::suite::{Suites, unrun};
 use crate::wire_guard::record_full_crashes;
@@ -68,7 +68,7 @@ pub struct FullRunner {
     unpublished: Option<String>,
     /// The unit being rolled back, its guilty merge commit and the thread of the revert.
     rolling: Option<(String, String, JoinHandle<Ran>)>,
-    /// The devices a further try of a full run or of a rollback gate may run on; bisections stay here (R-064).
+    /// The devices a further try of a full run, of a bisection or of a rollback gate may run on (R-064).
     pub(crate) fleet: BTreeMap<String, Arc<RemoteRepo>>,
 }
 
@@ -195,6 +195,7 @@ impl FullRunner {
             self.tried = Some(number);
             let folder = parts.units.join(format!("bisect-{number}-{}", std::process::id()));
             let waited = Arc::new(AtomicBool::new(false));
+            let tries = bisect_tries(core, &parts.project.name, number);
             let thread = spawn_bisect(
                 parts.repo.clone(),
                 folder,
@@ -204,6 +205,7 @@ impl FullRunner {
                 core.events_after(0),
                 &parts.limiter,
                 Arc::clone(&waited),
+                retryplace::place(&self.fleet, local_os(), tries),
             );
             self.bisecting = Some(Bisecting {
                 thread,
@@ -240,7 +242,7 @@ impl FullRunner {
         let next = retryplace::place(&self.fleet, local_os(), done + 1);
         let data = json!({"snapshot": number, "try": done + 1});
         let mut event = program_event(parts, "rollback_retried", unit, data);
-        event.device = Some(next.map_or("local".to_owned(), |remote| remote.device.id.as_str().to_owned()));
+        event.device = Some(device_name(next.as_deref()).to_owned());
         if let Err(error) = core.record(event) {
             eprintln!("kapel: an event is not recorded: {error}");
             return false;
@@ -336,7 +338,7 @@ fn start(
     let project = parts.project.name.clone();
     let run = next_run_id(core.events_after(0));
     let remote = retryplace::place(fleet, local_os(), tries);
-    let device = remote.as_ref().map_or("local", |remote| remote.device.id.as_str());
+    let device = device_name(remote.as_deref());
     let kind = full_kind(core, &project);
     if let Err(error) = record_full_run_started_on(core, &project, run, number, kind, device) {
         eprintln!("kapel: an event is not recorded: {error}");
@@ -351,6 +353,7 @@ fn start(
                 repo,
                 folder,
                 head: head.clone(),
+                reverts: Vec::new(),
                 project,
                 unit,
             };
@@ -379,19 +382,21 @@ fn start(
     }
 }
 
-/// What a try of a full run on another device is made of.
-struct RemoteTry {
-    repo: PathBuf,
-    folder: PathBuf,
-    head: String,
-    project: String,
+/// What a try of a full run, or a probe of a bisection, on another device is made of.
+pub(crate) struct RemoteTry {
+    pub(crate) repo: PathBuf,
+    pub(crate) folder: PathBuf,
+    pub(crate) head: String,
+    /// The merge commits taken out of `head`.
+    pub(crate) reverts: Vec<String>,
+    pub(crate) project: String,
     /// The name the gate folder on the device is made from.
-    unit: String,
+    pub(crate) unit: String,
 }
 
-/// Runs `steps` on the snapshot head on `remote`, in a thread. Listed suites are first split into
-/// their parts in a clone here, as for a merge gate; no clone or sandbox gives no result (R-064, R-071).
-fn spawn_remote_try(
+/// Runs `steps` on the head less the reverts on `remote`, in a thread. Listed suites are first split into
+/// their parts in a clone here, as for a merge gate; no clone, revert or sandbox gives no result (R-064, R-071).
+pub(crate) fn spawn_remote_try(
     remote: Arc<RemoteRepo>,
     ask: RemoteTry,
     steps: Vec<Step>,
@@ -404,18 +409,22 @@ fn spawn_remote_try(
             eprintln!("kapel: no full run for {:?}: {error}", ask.head);
             return unrun(&steps, false);
         }
-        let run = match merge_sandbox(crate::wingate::sandbox(), &ask.project, &ask.folder) {
-            Some(sandbox) => {
+        let head = commit_reverts(&ask.folder, &ask.head, &ask.reverts)
+            .inspect_err(|error| eprintln!("kapel: no run of {:?}, its revert failed: {error}", ask.head));
+        let sandbox = merge_sandbox(crate::wingate::sandbox(), &ask.project, &ask.folder);
+        let run = match (head, sandbox) {
+            (Ok(head), Some(sandbox)) => {
+                // The commit of the reverts is only in the clone.
                 let job = SplitRun {
-                    repo: &ask.repo,
+                    repo: &ask.folder,
                     folder: &ask.folder,
                     unit: &ask.unit,
-                    commit: &ask.head,
+                    commit: &head,
                     suites: &suites,
                 };
                 run_split_gate(&remote, &job, &steps, (&limiter, &sandbox), &waited)
             }
-            None => unrun(&steps, false),
+            _ => unrun(&steps, false),
         };
         // A failed removal must not change the result of the run.
         drop(std::fs::remove_dir_all(&ask.folder));
@@ -850,6 +859,32 @@ mod tests {
         let bisection = |try_: u64| json!({"snapshot": 2, "bisection": true, "try": try_});
         assert_eq!(of_kind(&core, "full_run_retried")[2..], [bisection(1), bisection(2)]);
         assert_eq!(of_kind(&core, "snapshot_bisect_failed")[2]["reason"], "Inconclusive");
+        Ok(())
+    }
+
+    #[test]
+    fn a_bisection_with_no_result_here_finds_the_guilty_unit_on_a_device() -> Outcome {
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+        let heavy = PROJECT.replace("test -f shared", "test ! -f unit.rs");
+        let heavy = heavy.replace("timeout = 60 }", "timeout = 60, heavy = true }");
+        // Every heavy run on this device ends like a timeout, which is no result.
+        let (temp, parts, mut core) = merged("fullrun-bisect-device", &heavy, "exit 124")?;
+        let head = temp.git(&["rev-parse", "main"])?;
+        snapshot_red(&mut core, "demo", 1, &head, &["U-1".to_owned()])?;
+        let fixture = Fixture::new("fullrun-bisect-device", LOCAL_SH);
+        let fleet = BTreeMap::from([("dev-a".to_owned(), Arc::new(fixture.remote()))]);
+        let mut runner = FullRunner {
+            fleet,
+            ..FullRunner::default()
+        };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while of_kind(&core, "snapshot_bisected").is_empty() && Instant::now() < deadline {
+            assert!(runner.advance(&mut core, &parts).is_empty());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(of_kind(&core, "snapshot_bisected")[0]["unit"], "U-1");
+        let retried = json!({"snapshot": 1, "bisection": true, "try": 1});
+        assert_eq!(of_kind(&core, "full_run_retried"), [retried]);
         Ok(())
     }
 

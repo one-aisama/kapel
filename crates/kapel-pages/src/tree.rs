@@ -3,6 +3,7 @@
 use kapel_journal::{Event, Recorded};
 use kapel_link::projects::SessionDetails;
 use kapel_link::{ContextUse, FinishedSession, ProjectSessions, SessionNode, SessionState};
+use kapel_metrics::kind::CONTEXT_USE;
 use kapel_model::Role;
 use kapel_sessions::{Entry, Group, Overview, Registry, SessionRow, sessions_by_state, state};
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,7 +38,7 @@ fn of_project(registry: &Registry, overview: &Overview, events: &[Recorded], pro
     roots.sort_by_key(|(entry, _)| entry.record.role != Role::Center);
     // A later report of a session replaces its earlier one.
     let reports = events.iter().map(Recorded::event);
-    let reports = reports.filter(|e| e.kind == "context_use" && e.project == project);
+    let reports = reports.filter(|e| e.kind == CONTEXT_USE && e.project == project);
     let contexts: Contexts = reports.filter_map(context_use).collect();
     let mut done: BTreeMap<&str, Pair> = done.into_iter().map(|p| (p.1.number.as_str(), p)).collect();
     // Backwards through the journal, the first event met of a session is its last: newest first.

@@ -157,6 +157,7 @@ fn a_stuck_unit_is_answered_by_the_center() -> R {
     // The sessions of the center desk: sub-centers have the role "center" too (R-016).
     let centers = events.iter().filter(|e| e.kind == "session_created");
     let called = centers.filter(|e| e.who.session.as_ref().is_some_and(|s| s.starts_with("center-")));
-    assert_eq!(called.count(), 1);
+    // One for the stuck unit, one for the review of the wave that ended while the unit was stuck (R-043).
+    assert_eq!(called.count(), 2);
     Ok(())
 }

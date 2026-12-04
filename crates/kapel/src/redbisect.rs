@@ -14,12 +14,15 @@ use kapel_runs::local::Limiter;
 use kapel_wire::fullrun::Merge as Journaled;
 
 use crate::fullrunjob::{full_steps, spawn_full_run};
+use crate::fullrunner::{RemoteTry, spawn_remote_try};
+use crate::remoteclone::RemoteRepo;
 use crate::suite::Suites;
 
 /// Bisects the merges since the last green snapshot on a thread of its own. The steps of every
 /// prefix are computed here, before the thread starts: it gets no core. A prefix is probed on the
 /// merge commit of its last merge, less the merges rolled back after it, with the checks of its units only.
-/// A probe that waits for a busy limiter sets `waited`.
+/// A probe that waits for a busy limiter sets `waited`. With a `place` every probe runs its steps on that
+/// device, from its clone here (R-064).
 #[allow(clippy::too_many_arguments, reason = "each is one input of the thread")]
 pub fn spawn_bisect(
     repo: PathBuf,
@@ -30,6 +33,7 @@ pub fn spawn_bisect(
     events: &[Recorded],
     limiter: &Limiter,
     waited: Arc<AtomicBool>,
+    place: Option<Arc<RemoteRepo>>,
 ) -> JoinHandle<Result<Guilty, BisectError>> {
     let merges: Vec<Merge> = since_green
         .iter()
@@ -50,17 +54,33 @@ pub fn spawn_bisect(
             let Some(head) = prefix.last() else {
                 return Verdict::NoResult;
             };
-            let run = spawn_full_run(
-                repo.clone(),
-                folder.clone(),
-                head.clone(),
-                reverts[prefix.len() - 1].clone(),
-                steps[prefix.len() - 1].clone(),
-                limiter.clone(),
-                name.clone(),
-                Arc::clone(&waited),
-                suites.clone(),
-            );
+            let (repo, folder, head) = (repo.clone(), folder.clone(), head.clone());
+            let (reverts, steps) = (reverts[prefix.len() - 1].clone(), steps[prefix.len() - 1].clone());
+            let (limiter, project, waited) = (limiter.clone(), name.clone(), Arc::clone(&waited));
+            let run = match &place {
+                Some(remote) => {
+                    let ask = RemoteTry {
+                        repo,
+                        folder,
+                        head,
+                        reverts,
+                        project,
+                        unit: "bisect".to_owned(),
+                    };
+                    spawn_remote_try(Arc::clone(remote), ask, steps, limiter, waited, suites.clone())
+                }
+                None => spawn_full_run(
+                    repo,
+                    folder,
+                    head,
+                    reverts,
+                    steps,
+                    limiter,
+                    project,
+                    waited,
+                    suites.clone(),
+                ),
+            };
             match run.join().map(|run| run.gate.outcome()) {
                 Ok(RunOutcome::Green) => Verdict::Green,
                 Ok(RunOutcome::Red) => Verdict::Red,
@@ -149,6 +169,7 @@ mod tests {
             &[],
             &Limiter::default(),
             Default::default(),
+            None,
         );
         let result = thread.join().map_err(|_| "the thread panicked")?;
         drop(std::fs::remove_dir_all(&temp));

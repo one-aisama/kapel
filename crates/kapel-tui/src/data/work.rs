@@ -33,6 +33,19 @@ pub struct Background {
     pub merges: usize,
 }
 
+/// What a new session starts with.
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub struct SessionDraft {
+    pub project: String,
+    pub device: String,
+    pub folder: String,
+    pub role: String,
+    pub model: String,
+    pub effort: String,
+    pub permissions: String,
+    pub message: String,
+}
+
 /// What the work area reads and does.
 pub trait WorkSource {
     /// The conversation with the session of this id, oldest first.
@@ -56,6 +69,16 @@ pub trait WorkSource {
 
     /// Continues a finished session with the owner's message; gives the id of the new session.
     fn continue_session(&mut self, _id: &str, _text: &str) -> Result<String, Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
+    /// What a new session of the project starts with unless changed; `None` when not known.
+    fn session_defaults(&self, _project: &str) -> Option<SessionDraft> {
+        None
+    }
+
+    /// Starts a session; gives the id of the new session.
+    fn start_session(&mut self, _draft: &SessionDraft) -> Result<String, Refusal> {
         Err(Refusal::Unavailable)
     }
 

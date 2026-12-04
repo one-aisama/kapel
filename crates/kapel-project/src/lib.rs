@@ -11,6 +11,7 @@ pub mod folders;
 pub mod localproject;
 pub mod newproject;
 pub mod projectfolders;
+pub mod projectseed;
 pub mod projectsystem;
 pub mod registry;
 pub mod retelling;

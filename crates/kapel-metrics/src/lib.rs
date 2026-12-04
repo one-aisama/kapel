@@ -49,6 +49,8 @@ pub mod kind {
     pub const GUARD_TRIGGER: &str = "guard_trigger";
     /// Data field `tokens` (u64); the role is the event's `who.role`.
     pub const TOKENS_USED: &str = "tokens_used";
+    /// The context a session has used: data `used` and `available` (unsigned integers).
+    pub const CONTEXT_USE: &str = "context_use";
     pub const CODEMAP_BUILT: &str = "codemap_built";
     pub const MERGE_FINISHED: &str = "merge_finished";
     /// Data field `rule`, the rule name.

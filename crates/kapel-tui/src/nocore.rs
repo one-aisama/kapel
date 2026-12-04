@@ -15,6 +15,10 @@ pub trait CoreAccess {
     fn connect(&mut self) -> Option<Box<dyn Source>>;
     /// Starts the core; the error says why it did not start.
     fn start(&mut self) -> Result<(), String>;
+    /// Asked after a failed connect: true when a core accepted the connection but did not answer.
+    fn busy(&mut self) -> bool {
+        false
+    }
 }
 
 impl App {
@@ -30,6 +34,9 @@ impl App {
         if let Some(source) = access.connect() {
             self.source = source;
             self.waiting = None;
+            self.core_busy = false;
+        } else {
+            self.core_busy = access.busy();
         }
     }
 
@@ -63,6 +70,7 @@ mod tests {
     struct Core {
         up: Cell<bool>,
         broken: Cell<bool>,
+        busy: Cell<bool>,
         tries: Cell<u32>,
         starts: Cell<u32>,
     }
@@ -81,6 +89,10 @@ mod tests {
             self.up.set(true);
             Ok(())
         }
+
+        fn busy(&mut self) -> bool {
+            self.busy.get()
+        }
     }
 
     fn waiting() -> (App, Rc<Core>) {
@@ -95,6 +107,19 @@ mod tests {
         let (mut app, _) = waiting();
         let text = render_text(&mut app, 160, 48);
         assert!(text.contains(&t("shell.no_core")) && !text.contains(&t("shell.no_notices")));
+    }
+
+    #[test]
+    fn the_home_tells_a_busy_core_from_an_absent_one() {
+        let (mut app, core) = waiting();
+        let first = Instant::now();
+        for (at, busy) in [(first, true), (first + RETRY, false)] {
+            core.busy.set(busy);
+            app.retry(at);
+            let text = render_text(&mut app, 160, 48);
+            assert_eq!(text.contains(&t("shell.core_busy")), busy, "{text}");
+            assert_eq!(text.contains(&t("shell.no_core")), !busy, "{text}");
+        }
     }
 
     #[test]

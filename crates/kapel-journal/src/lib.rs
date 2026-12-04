@@ -5,6 +5,7 @@
 //! ```
 
 pub mod chain;
+pub mod corelog;
 pub mod event;
 pub mod read;
 pub mod secrets;
@@ -15,7 +16,7 @@ pub mod write;
 #[cfg(test)]
 mod testdir;
 
-pub use event::{Event, KAPEL_WIDE, Recorded, Who};
+pub use event::{Event, KAPEL_WIDE, Recorded, Times, Who};
 pub use read::{ReadError, ReadOutcome, read_all};
 pub use secrets::Secrets;
 pub use state::{State, UnitState};

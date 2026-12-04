@@ -20,6 +20,7 @@ use kapel_reqs::form;
 use kapel_runs::local::Limiter;
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::settingslog::settings_from_events;
+use kapel_wire::skeletonchecks::skeleton_checks;
 use kapel_wire::word::words_from_events;
 use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
 use sha2::{Digest, Sha256};
@@ -148,7 +149,13 @@ pub fn record_step(
             })
         }
         Step::Skeleton => {
-            let skeleton = run_skeleton(&files, &env.limiter)?;
+            let refused = |error: String| format!("step {} refused: {error}", step.label());
+            let checks = skeleton_checks(project, events).map_err(|error| refused(error.to_string()))?;
+            let (skeleton, failed) = run_skeleton(&files, &env.limiter, &checks)?;
+            if !failed.is_empty() {
+                let (ids, problems) = (failed.join(", "), skeleton.problems());
+                return Err(refused(format!("skeleton checks not green: {ids}; {problems:?}")));
+            }
             record(Evidence::Skeleton(&skeleton)).map_err(|error| format!("{error}: {:?}", skeleton.problems()))
         }
         Step::Plan => record(Evidence::Plan {
@@ -494,6 +501,76 @@ decision = { owner = { option = 0 } }"#,
             walk(&mut dir, Step::Skeleton)?;
             commit_skeleton(&dir.0, ["true", linter, "true"])?;
             let error = record_step(&dir.0, &dir.events()?, who(), Step::Skeleton, &env("claude")).err();
+            assert_eq!(error.is_none(), expected.is_empty(), "{error:?}");
+            assert!(error.is_none_or(|error| error.contains(expected)));
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_red_skeleton_check_of_the_system_keeps_the_skeleton_step_unpassed() -> Outcome {
+        use crate::wire_skeleton::tests::commit_skeleton;
+        use kapel_core::core::Core;
+        use kapel_env::change::Actor;
+        use kapel_env::class::{Class, Element, ElementKind, Topic};
+        use kapel_env::package::{Package, Version};
+        use kapel_system::record::Author;
+        use kapel_system::system::System;
+        use kapel_wire::projectlife::switch_project_system;
+        use kapel_wire::systemword::{Asked, create_system};
+        // The command of the second check, and what the error holds.
+        let cases = [("true", ""), ("exit 4", "skeleton checks not green: second;")];
+        for (index, (command, expected)) in cases.into_iter().enumerate() {
+            let mut dir = Dir::new(&format!("step-check-{index}"))?;
+            walk(&mut dir, Step::Skeleton)?;
+            commit_skeleton(&dir.0, ["true", "true", "true"])?;
+            let mut core = Core::open(&dir.0.join("core.jsonl"))?;
+            for recorded in dir.events()? {
+                core.record(recorded.event().clone())?;
+            }
+            let author = Who {
+                role: kapel_model::Role::Center,
+                session: Some("s1".into()),
+                ..who()
+            };
+            let author = Author::new(author).map_err(|e| format!("{e:?}"))?;
+            let asked = Asked {
+                project: "demo",
+                actor: &Actor::Center,
+                author: &author,
+            };
+            let check = |(id, command): (&str, &str)| Element {
+                id: id.into(),
+                kind: ElementKind::Check,
+                class: Class::Quality,
+                topic: Topic::Other,
+                enabled: true,
+                text: format!("#kapel step: skeleton\n{command}"),
+            };
+            let system = System {
+                name: "web".into(),
+                logic: "build in steps".into(),
+                steps: vec![],
+                rules: vec![],
+                utilities: vec![],
+                hooks: vec![],
+                watchers: vec![],
+                counters: vec![],
+                plan_template: "template".into(),
+                package: Package {
+                    version: Version(1),
+                    elements: [("first", "test -f plan.toml"), ("second", command)].map(check).into(),
+                    docs: vec![],
+                },
+            };
+            create_system(&mut core, asked, system).map_err(|e| format!("{e:?}"))?;
+            let owner = Who {
+                role: kapel_model::Role::Owner,
+                ..who()
+            };
+            switch_project_system(&mut core, "demo", owner, "web")?;
+            let error = record_step(&dir.0, core.events_after(0), who(), Step::Skeleton, &env("claude")).err();
             assert_eq!(error.is_none(), expected.is_empty(), "{error:?}");
             assert!(error.is_none_or(|error| error.contains(expected)));
         }

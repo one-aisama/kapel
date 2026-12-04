@@ -87,7 +87,7 @@ pub fn count_kind(events: &[EventView], kind: &str, window: Window) -> u64 {
     events.iter().filter(hit).count() as u64
 }
 
-/// Number of owner_appeal events in the window.
+/// Number of appeals to the owner in the window: inbox items added.
 pub fn owner_appeals(events: &[EventView], window: Window) -> u64 {
     count_kind(events, OWNER_APPEAL, window)
 }

@@ -28,7 +28,8 @@ impl Secrets {
         self.0.is_empty()
     }
 
-    fn scrub_str(&self, text: &str) -> String {
+    /// Replaces every occurrence of a secret value in a plain text.
+    pub fn scrub_text(&self, text: &str) -> String {
         let mut out = text.to_owned();
         for (name, value) in &self.0 {
             out = out.replace(value.as_str(), &format!("secret:{name}"));
@@ -39,13 +40,13 @@ impl Secrets {
     /// Replaces every occurrence of a secret value in any string, object key included.
     pub fn scrub(&self, value: &mut Value) {
         match value {
-            Value::String(s) => *s = self.scrub_str(s),
+            Value::String(s) => *s = self.scrub_text(s),
             Value::Array(items) => items.iter_mut().for_each(|v| self.scrub(v)),
             Value::Object(map) => {
                 let old = std::mem::take(map);
                 for (k, mut v) in old {
                     self.scrub(&mut v);
-                    map.insert(self.scrub_str(&k), v);
+                    map.insert(self.scrub_text(&k), v);
                 }
             }
             _ => {}
@@ -65,6 +66,16 @@ mod tests {
         let text = v.to_string();
         assert!(!text.contains("abc123"));
         assert!(text.contains("secret:token") && text.contains("\"n\":5"));
+    }
+
+    #[test]
+    fn plain_text_loses_every_value_longest_first() {
+        let s = Secrets::new([("short", "abc"), ("long", "abcdef"), ("empty", "")]);
+        assert_eq!(
+            s.scrub_text("abcdef, abc, abc"),
+            "secret:long, secret:short, secret:short"
+        );
+        assert_eq!(Secrets::default().scrub_text("abc"), "abc");
     }
 
     #[test]

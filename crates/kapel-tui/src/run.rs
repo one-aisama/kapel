@@ -46,6 +46,8 @@ pub fn run(source: Box<dyn Source>, access: Option<Box<dyn CoreAccess>>) -> io::
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut app = App::new(source);
     app.waiting = access;
+    // The caller has made the first try already.
+    app.core_busy = app.waiting.as_mut().is_some_and(|access| access.busy());
     while !app.quit {
         app.retry(Instant::now());
         terminal.draw(|f| screen::draw(f, &mut app))?;

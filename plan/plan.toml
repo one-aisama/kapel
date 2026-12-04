@@ -18762,7 +18762,7 @@ what = """Requirement R-057: small units of one module (each at most the setting
 id = "U-1653"
 item = "P-051"
 title = "R-057: one reviewer task for several units with one verdict each"
-deps = ["U-1652"]
+deps = ["U-2257"]
 files = ["crates/kapel-sessions/src/startreview.rs", "crates/kapel-gate/src/batch.rs"]
 size = 95
 check = "cargo test -p kapel-sessions -p kapel-gate"
@@ -22563,7 +22563,7 @@ what = """R-144, R-143. Add the query Norms {project} and its page Norms with a 
 id = "U-2013"
 item = "P-060"
 title = "pages: the core answers the Norms page with the declared settings"
-deps = ["U-2009", "U-2012"]
+deps = ["U-2250", "U-2012"]
 files = ["crates/kapel-pages/src/declared.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs"]
 size = 90
 check = "cargo test -p kapel-pages"
@@ -22573,7 +22573,7 @@ what = """R-144, R-143. The core answers the query Norms {project} from the decl
 id = "U-2014"
 item = "P-060"
 title = "pages: the owner changes a declared setting of a project"
-deps = ["U-2013"]
+deps = ["U-2261"]
 files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/declared.rs", "crates/kapel-pages/src/backend.rs"]
 size = 90
 check = "cargo test -p kapel-pages"
@@ -23016,7 +23016,7 @@ what = """R-004, R-125. crates/kapel-tui/src/data/work.rs: pub struct SessionDra
 id = "U-2054"
 item = "P-038"
 title = "TUI: the New session panel and its fields"
-deps = ["U-2053", "U-2044"]
+deps = ["U-2248", "U-2044"]
 files = ["crates/kapel-tui/src/pages/new_session.rs", "crates/kapel-tui/src/pages/mod.rs", "crates/kapel-tui/src/app.rs", "locales/tui/work.ru.toml", "locales/tui/work.en.toml", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-tui"
@@ -23026,7 +23026,7 @@ what = """R-004. New page crates/kapel-tui/src/pages/new_session.rs (Page::NewSe
 id = "U-2055"
 item = "P-038"
 title = "TUI: the New session panel starts or continues a session and opens it"
-deps = ["U-2054"]
+deps = ["U-2253"]
 files = ["crates/kapel-tui/src/pages/new_session.rs", "locales/tui/work.ru.toml", "locales/tui/work.en.toml"]
 size = 90
 check = "cargo test -p kapel-tui"
@@ -24997,3 +24997,443 @@ files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_projectcli.rs"
 size = 80
 check = "cargo test -p kapel"
 what = """R-031: the commands of a stopped core read the project through load_project, which requires the plan file. record_step and waits_for_word (wire_steps.rs) and raise_item (wire_projectcli.rs) use projectfiles::load_project_or with kapel_wire::planrebuild::from_journal over the events they already have. device_connect (main.rs) loads the project inside the on_stopped_core closure the same way. register stays as it is (an unregistered project has no plan record). Without a plan record the error stays as today. Tests: with the plan file deleted and the plan record in the journal (record_plan_file) the Plan step is recorded with the journal's item count; without the record it is refused with the file error."""
+
+# ---------- units added by a sub-center for item P-054: sc93b: run times in the journal, scrubbed core log, review notes of journal and pages
+
+[[unit]]
+id = "U-2235"
+item = "P-054"
+title = "Journal sets queued, started and finished times on the entry that ends a run"
+deps = []
+files = ["crates/kapel-journal/src/times.rs", "crates/kapel-journal/src/event.rs", "crates/kapel-journal/src/stamp.rs", "crates/kapel-journal/src/write.rs", "crates/kapel-journal/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-journal"
+what = """R-100 (three times, set by the program). In crates/kapel-journal: event.rs gets `pub struct Times { queued_ms: Option<u64>, started_ms: Option<u64>, finished_ms: u64 }` (public fields, serde, empty options omitted) and `Recorded` an optional `times` (serialized only when present, read back from the file, accessor `times()`; `Event` gets no such field, so a writer cannot set it). New module times.rs: a memory of open runs keyed by (project, envelope run): `run_queued` remembers its journal time, `run_started` too; `run_finished` gets Times from them with finished_ms = its own time, and the run is forgotten. Hook it into write.rs through the existing Stamps (stamp.rs): rebuilt from the file on open, taken back when a batch is rolled back. Tests: all three times; a run never started has no started time; survives a reopen and reads back; a rolled back batch leaves no trace; an input JSON event with a times field is rejected."""
+
+[[unit]]
+id = "U-2236"
+item = "P-054"
+title = "Journal times of cancelled and returned runs"
+deps = ["U-2267"]
+files = ["crates/kapel-journal/src/times.rs"]
+size = 70
+check = "cargo test -p kapel-journal"
+what = """R-100: in crates/kapel-journal/src/times.rs: `run_cancelled` also ends a run: the run number is the envelope run, else the number `data.run`; it gets queued and started as far as known and finished_ms; with no run number known it gets finished_ms only. `run_returned` (it may be written for no project and carry `data.run`) puts the run back to the queue: its started time is forgotten for that run number in every project. Tests for each."""
+
+[[unit]]
+id = "U-2237"
+item = "P-054"
+title = "Journal times of ended active items and ended gate tests"
+deps = ["U-2236"]
+files = ["crates/kapel-journal/src/times.rs"]
+size = 80
+check = "cargo test -p kapel-journal"
+what = """R-100 (an ended entry of another kind carries the times that apply): extend crates/kapel-journal/src/times.rs: `active_ended` gets started_ms from the `active_started` with the same (project, data.kind, data.id) and finished_ms; `gate_tests_finished` gets queued_ms from `gate_tests_planned` and started_ms from the first `gate_test_started` of the same (project, unit, commit), and finished_ms. Ended keys are forgotten; reopen and batch rollback behave as for runs. Tests for both."""
+
+[[unit]]
+id = "U-2238"
+item = "P-054"
+title = "Journal times of ended sessions and merges"
+deps = ["U-2237"]
+files = ["crates/kapel-journal/src/times.rs"]
+size = 90
+check = "cargo test -p kapel-journal"
+what = """R-100 (an ended entry of another kind carries the times that apply): extend crates/kapel-journal/src/times.rs: `session_broke_off` and `session_dropped` get started_ms from the `session_created` of the same project and session (read where those events keep the session number: who.session or data.session; look at the writers) and finished_ms. `merge_finished` gets queued_ms from the latest `status` event of the unit with data.status in_merge_queue, started_ms from a later `main_move_started` whose data.units lists the unit, and finished_ms. Tests for both, also with nothing known (finished only)."""
+
+[[unit]]
+id = "U-2239"
+item = "P-054"
+title = "A log line writer that scrubs secret values"
+deps = []
+files = ["crates/kapel-journal/src/corelog.rs", "crates/kapel-journal/src/secrets.rs", "crates/kapel-journal/src/lib.rs", "docs/code-map.md"]
+size = 70
+check = "cargo test -p kapel-journal"
+what = """R-102: the log of the core on stderr must not hold secret values. New module crates/kapel-journal/src/corelog.rs (public): `set_secrets(pairs: Vec<(String, String)>)` keeps the process-wide secrets once and installs a panic hook that writes the panic report through `line`; `scrubbed(text: &str) -> String`; `line(args: std::fmt::Arguments)` writes the scrubbed text to stderr with std::eprintln (before set_secrets the text is unchanged). secrets.rs: make a public way to scrub a plain text. Tests of the pure scrubbing and of line before and after (one test function sets the global, no other test relies on it being unset)."""
+
+[[unit]]
+id = "U-2240"
+item = "P-054"
+title = "The stderr log of the kapel program is scrubbed like the journal"
+deps = ["U-2239"]
+files = ["crates/kapel/src/logline.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/main.rs", "crates/kapel/src/wire_projectcli.rs", "crates/kapel/tests/log_secrets.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel"
+what = """R-102: every message the program writes to stderr goes through kapel_journal::corelog::line. In the kapel crate add module logline.rs with a macro_rules named `eprintln` forwarding format_args to corelog::line, declared in lib.rs as the very first module with #[macro_use], so it shadows the std macro in all modules after it without editing their call sites; main.rs (a separate crate) defines or includes the same. Call corelog::set_secrets with the same pairs the journal gets, in serve_core (main.rs) and on_stopped_core (wire_projectcli.rs). Tests in tests/log_secrets.rs (cfg unix or linux as the neighbours): run the built binary with an environment variable named like a token holding a test value and a serve project path that contains that value and does not exist, config and journal in a temp folder: stderr names secret:<name> and never the value; a second test reads lib.rs and asserts the macro module is the first `mod` item."""
+
+[[unit]]
+id = "U-2241"
+item = "P-054"
+title = "Messages of the wire crate on stderr are scrubbed"
+deps = ["U-2239"]
+files = ["crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/subcentercase.rs"]
+size = 25
+check = "cargo test -p kapel-wire"
+what = """R-102: the eprintln calls in product code of crates/kapel-wire/src/centerreply.rs and subcentercase.rs run in the core process: write them through kapel_journal::corelog::line(format_args!(..)). No other change."""
+
+[[unit]]
+id = "U-2242"
+item = "P-054"
+title = "A panicked gate thread still gets a finished entry for its tests"
+deps = []
+files = ["crates/kapel/src/gatetests.rs", "crates/kapel/src/reviews.rs"]
+size = 75
+check = "cargo test -p kapel gatetests"
+what = """R-104, R-101: when the gate thread of a unit review panics (crates/kapel/src/reviews.rs, `the gate thread panicked`), gate_tests_planned stays without an end. Before the error is returned write gate_tests_finished for the unit and commit: its data.tests lists the names of the latest gate_tests_planned of that unit and commit, each with exit null. Put the writing into crates/kapel/src/gatetests.rs. Test with a gate thread that panics."""
+
+[[unit]]
+id = "U-2243"
+item = "P-054"
+title = "A rolled back unit leaves the merged list of the Merge section"
+deps = []
+files = ["crates/kapel-pages/src/mergepage.rs"]
+size = 40
+check = "cargo test -p kapel-pages mergepage"
+what = """R-107: in crates/kapel-pages/src/mergepage.rs a unit whose status becomes rolled_back is removed from the merged list; if it is merged again later it is listed again. Test both."""
+
+[[unit]]
+id = "U-2244"
+item = "P-054"
+title = "The Environment page shows its rest when systems cannot be read from the journal"
+deps = []
+files = ["crates/kapel-pages/src/envpage.rs", "crates/kapel-pages/src/backend.rs"]
+size = 45
+check = "cargo test -p kapel-pages envpage"
+what = """R-107: crates/kapel-pages/src/envpage.rs: when systems_from_journal fails (a broken system record), the section is still answered with the system name, rules and documents; only package_version is None. section() then cannot fail: change its signature and the one call in backend.rs. Test with a broken system record in the journal."""
+
+[[unit]]
+id = "U-2245"
+item = "P-054"
+title = "A corrupt setting record answers Unavailable"
+deps = []
+files = ["crates/kapel-pages/src/limits.rs"]
+size = 45
+check = "cargo test -p kapel-pages limits"
+what = """R-106: crates/kapel-pages/src/limits.rs: when the settings of a project cannot be rebuilt from the journal (a corrupt setting record), the limits page and the owner's change answer Refusal::Unavailable, not Refused; refusals of the owner's own input stay Refused. Test both the page and the change."""
+
+[[unit]]
+id = "U-2246"
+item = "P-054"
+title = "Names in the metrics source: owner appeals comment and the context use kind"
+deps = []
+files = ["crates/kapel-metrics/src/plan.rs", "crates/kapel-metrics/src/lib.rs", "crates/kapel-sessions/src/stream.rs", "crates/kapel-pages/src/tree.rs"]
+size = 20
+check = "cargo test -p kapel-metrics -p kapel-sessions -p kapel-pages"
+what = """R-105, review notes: crates/kapel-metrics/src/plan.rs: the doc comment of owner_appeals still names the old event owner_appeal; it counts appeals to the owner, which are inbox items added. Add the constant kind::CONTEXT_USE = "context_use" with a short doc comment in crates/kapel-metrics/src/lib.rs next to TOKENS_USED and use it where product code writes or reads that kind: crates/kapel-sessions/src/stream.rs and crates/kapel-pages/src/tree.rs. No behaviour change, no new tests."""
+
+# ---------- cut of U-2053 by the center: over the size limit (about 192 added lines). U-2053 dropped; its draft is on unit/U-2053.
+
+[[unit]]
+id = "U-2247"
+item = "P-038"
+title = "TUI: the work source gives the defaults of a new session"
+deps = ["U-2050", "U-2043"]
+files = ["crates/kapel-tui/src/data/work.rs", "crates/kapel-tui/src/live/work.rs", "locales/tui/work.ru.toml", "locales/tui/work.en.toml"]
+size = 75
+check = "cargo test -p kapel-tui"
+what = """R-004, R-125. crates/kapel-tui/src/data/work.rs: pub struct SessionDraft { project, device, folder, role, model, effort, permissions, message: all String } (Clone, Default, PartialEq, Eq, Debug); WorkSource gets session_defaults(&self, project) -> Option<SessionDraft> (default None). crates/kapel-tui/src/live/work.rs: session_defaults reads Query::NewSessionDefaults, with the message of the new locale key work.first_message (both files; a neutral request to read the project and report its state). Test with the stand-in link: the defaults come with the first message. Starting a session is the next unit. Draft: the dropped unit's code is on branch unit/U-2053 (`git show unit/U-2053:crates/kapel-tui/src/live/work.rs` and its diff); take only this part."""
+
+[[unit]]
+id = "U-2248"
+item = "P-038"
+title = "TUI: the work source starts a session"
+deps = ["U-2247"]
+files = ["crates/kapel-tui/src/data/work.rs", "crates/kapel-tui/src/live/work.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-004, R-125. crates/kapel-tui/src/data/work.rs: WorkSource gets start_session(&mut self, &SessionDraft) -> Result<String, Refusal> (default Unavailable; returns the id of the new session). crates/kapel-tui/src/live/work.rs: start_session collects the session numbers of Query::ProjectSessions of the project (active tree and finished), sends Action::NewSession with the draft, reads the page again and returns the new number that starts with "owner-" (Refusal::NotFound when none). Test with a compact stand-in link: the action carries the draft and the new number is returned; no new owner number gives NotFound; a refused action gives Invalid. Keep the added lines under the limit of 150. Draft: branch unit/U-2053 (`git show unit/U-2053:crates/kapel-tui/src/live/work.rs`); this part completes the draft."""
+
+# ---------- cut of U-2009 by the center: over the size limit (178 added lines, limit 150). U-2009 dropped; its draft is on unit/U-2009.
+
+[[unit]]
+id = "U-2249"
+item = "P-060"
+title = "wire: the history of a declared setting at the system level"
+deps = ["U-2202"]
+files = ["crates/kapel-wire/src/declaredhistory.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-144, R-106. New module declaredhistory in kapel-wire: the level of a change (system, project), a history row (level, journal sequence and time, was, became, who, reference of the owner's word, why) and a function giving, for one setting of a project, the changes of its default in the successive versions of the project's current system (read from the journal, for the facts the project has now; the reason is that of the new default; a change that leaves the default gives no row). Test with a system change and a change that leaves the default. Project overrides come in the next unit. Keep the test fixture small. Take only this part of the draft."""
+
+[[unit]]
+id = "U-2250"
+item = "P-060"
+title = "wire: the project overrides in the history of a declared setting"
+deps = ["U-2249"]
+files = ["crates/kapel-wire/src/declaredhistory.rs"]
+size = 55
+check = "cargo test -p kapel-wire"
+what = """R-144, R-106. In kapel-wire declaredhistory merge the project overrides of the setting (declaredlog replay) into the rows in journal order with level project. Test: a system change and a project override both appear with their level. Take only this part of the draft."""
+
+# ---------- cut of U-2054 by the center: over the size limit (244 added lines). U-2054 dropped; its draft is on unit/U-2054.
+
+[[unit]]
+id = "U-2251"
+item = "P-038"
+title = "TUI: the New session panel page and its rows"
+deps = ["U-2248", "U-2044"]
+files = ["crates/kapel-tui/src/pages/new_session.rs", "crates/kapel-tui/src/pages/mod.rs", "crates/kapel-tui/src/app.rs", "locales/tui/work.ru.toml", "locales/tui/work.en.toml", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-004. New page crates/kapel-tui/src/pages/new_session.rs (Page::NewSession in pages/mod.rs, in implementation() and in the page test list): NewSessionForm { draft: SessionDraft, number: String } kept in app::PageStates; pub fn open(app, project) fills the draft from source.session_defaults(project) (an empty draft with that project without one), opens the page and puts the cursor on the start row. The view shows the rows project, device, folder, role, model, effort, permissions, message, session number to continue (empty = a new session) and the start row; project, role, effort and permissions are marked as choices; labels are the locale keys work.new_* in both locale files; the hints reuse the newproject hint keys. Changing the fields is the next units; no left/right hint yet is needed. Test, without a stand-in source: on the sample source open gives a draft of that project with the cursor on the start row. Draft: the dropped unit's code is on branch unit/U-2054 (`git show unit/U-2054:crates/kapel-tui/src/pages/new_session.rs` and its diff); take only this part. Keep the added lines under the limit of 150."""
+
+[[unit]]
+id = "U-2252"
+item = "P-038"
+title = "TUI: typing into the fields of the New session panel"
+deps = ["U-2251"]
+files = ["crates/kapel-tui/src/pages/new_session.rs"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """R-004. crates/kapel-tui/src/pages/new_session.rs: form_key of the page: typing and Backspace edit the text of the rows device, folder, model, message and session number (a Ctrl or Alt combination adds no text); other rows leave the key to the common handling. Test with key presses on the sample source: the typed texts land in their fields. Choices with the arrows are the next unit. Draft: branch unit/U-2054 (`git show unit/U-2054:crates/kapel-tui/src/pages/new_session.rs`); take only this part."""
+
+[[unit]]
+id = "U-2253"
+item = "P-038"
+title = "TUI: the arrows change the choices of the New session panel"
+deps = ["U-2252"]
+files = ["crates/kapel-tui/src/pages/new_session.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-004. crates/kapel-tui/src/pages/new_session.rs: left and right change project (names of source.projects(), round the ends; another project refills the whole draft from its defaults), role (center, executor, reviewer), effort (low, medium, high, max) and permissions (default, accept_edits, plan, bypass); the hint of the arrows shows on these rows. Test with a stand-in source with two projects: the arrows change the choices and the draft of another project comes from its defaults. Draft: branch unit/U-2054 (`git show unit/U-2054:crates/kapel-tui/src/pages/new_session.rs`); this part completes the draft. Keep the added lines under the limit of 150."""
+
+# ---------- units added by a sub-center for item P-055: SC-94b: non-blocking review note of the served wave review test (R-051)
+
+[[unit]]
+id = "U-2254"
+item = "P-055"
+title = "The served wave review test checks the outcome value and the refused first answer"
+deps = []
+files = ["crates/kapel/tests/wave_review.rs"]
+size = 25
+check = "cargo test -p kapel"
+what = """R-043: in crates/kapel/tests/wave_review.rs the accepted answer is checked only by the item of the recorded item_outcome, and the refusal of the first answer only indirectly. Assert also the recorded outcome value of P-1 (the one the stand-in claude answers), and that exactly one wave_reviewed is recorded and no wave_review_gave_up, and that the stand-in was asked a second time (two sessions' worth of input or the retry message seen, whatever the test can observe without product changes). No product code change."""
+
+# ---------- units added by a sub-center for item P-048: SC-104b: review note of U-2211 (R-051)
+
+[[unit]]
+id = "U-2255"
+item = "P-048"
+title = "The metrics report uses the constant of the restored version event"
+deps = []
+files = ["crates/kapel-wire/src/metricsreport.rs"]
+size = 10
+check = "cargo test -p kapel-wire"
+what = """Review note: crates/kapel-wire/src/metricsreport.rs still writes the event kind version_restored as a literal. Use the RESTORED constant of crates/kapel-wire/src/versions.rs there. No behaviour change."""
+
+# ---------- cut of U-1652 by the center: draft over the size limit (177 added lines). U-1652 dropped; its draft is on unit/U-1652.
+
+[[unit]]
+id = "U-2256"
+item = "P-051"
+title = "R-057: which unit may be reviewed in a batch"
+deps = ["U-1651"]
+files = ["crates/kapel-wire/src/smallreview.rs", "crates/kapel-wire/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Requirement R-057: small units of one module (each at most the setting small_review_lines of the plan, tests only or an edit from a review finding) may be reviewed together. New module smallreview.rs, first part: from the plan view, the journal and the unit's real diff (diffcheck::diff_lines and the touched files) build the kapel_gate::batch::BatchUnit of a unit: module = the common parent folder of its files; tests only = every touched file lies under a tests folder; from a finding = it has edit_unit_added. A public function gives it for a unit and commit and refuses through check_batch, with the reason, a unit above the setting or of neither kind. Not in this part: waiting and grouping of hand-ins. Tests."""
+
+[[unit]]
+id = "U-2257"
+item = "P-051"
+title = "R-057: a handed-in small unit waits or joins a review group"
+deps = ["U-2256"]
+files = ["crates/kapel-wire/src/smallreview.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Requirement R-057. In smallreview.rs, on top of the eligibility of the previous part: for a handed-in eligible unit answer wait (another eligible unit of the same module is running and not handed in; its planned size and files tell eligibility) or the group, in plan order, of handed-in eligible units of the module without a reviewer, checked by kapel_gate::batch::check_batch. A hand-in counts until a status move follows it; a reviewer session after it means it is taken. A unit without a waiting hand-in is an error. Tests on a real journal."""
+
+# ---------- units added by a sub-center for item P-053: SC-109: non-blocking review notes as own units (R-051)
+
+[[unit]]
+id = "U-2258"
+item = "P-053"
+title = "One scan for the queued runs of a unit"
+deps = ["U-2172", "U-2177"]
+files = ["crates/kapel-wire/src/linestart.rs", "crates/kapel-wire/src/centercase.rs", "crates/kapel/src/deadruns.rs"]
+size = 80
+check = "cargo test -p kapel-wire -p kapel"
+what = """In crates/kapel-wire/src/linestart.rs two functions scan the journal for the same thing: queued_runs (all runs queued for the unit and not started, finished or cancelled, in queue order) and waiting_run (only the latest queued one), and start_line asks both. Keep one: make queued_runs public, remove waiting_run, and let start_line take the latest of queued_runs, else none. Keep the behaviour of start_line and start_waiting. In crates/kapel-wire/src/centercase.rs a running unit has a pending retry when queued_runs is not empty. In crates/kapel/src/deadruns.rs close every queued run of a unit that is not running, not only the latest one, so that an old journal with two queued runs of one unit is cleared in one call. Add a deadruns test with two queued runs of one done unit; the existing tests stay."""
+
+[[unit]]
+id = "U-2259"
+item = "P-053"
+title = "The terminal interface judges a busy core by its last connect"
+deps = []
+files = ["crates/kapel/src/tuicore.rs", "crates/kapel/src/main.rs", "crates/kapel/tests/tui_core_start.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """In crates/kapel/src/tuicore.rs TuiCore::busy opens a fresh connection to the socket when asked, so a core that starts or stops between connect and busy is told wrongly, a busy core gets one more connection, and a core that answers the health request with an error counts as busy. Keep a field in TuiCore that connect sets: true only when the socket connected and the health request got no answer (a timeout or a close without a reply); false when nothing could be connected to, when the core answered with an error, and after a success. busy returns that field. Adapt the places that build TuiCore (crates/kapel/src/main.rs and crates/kapel/tests/tui_core_start.rs). Tests: a stand-in listener (with kapel_core::channel::owner_only on the socket and a time limit on every wait) that never answers gives busy after connect; no socket gives not busy."""
+
+# ---------- cut of U-2013 by the center: over the size limit (180 added lines, limit 150). U-2013 dropped; its draft is on unit/U-2013.
+
+[[unit]]
+id = "U-2260"
+item = "P-060"
+title = "pages: the core answers the Norms page with the declared settings"
+deps = ["U-2250", "U-2012"]
+files = ["crates/kapel-pages/src/declared.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-144, R-143. The core answers the query Norms {project} from the declared settings of the project's system and their effective values (kapel_wire declaredvalue), grouped by group in the order of the first setting of each, rows in package order, with class, value, choices, the mark of the default and its reason, norm and clause; histories, norms and clause counts stay empty for now; an unknown project is refused as the other project queries refuse it. A compact test through the backend: group order, value, default reason, choices, unknown project. Take only this part of the draft and keep the test fixture small."""
+
+[[unit]]
+id = "U-2261"
+item = "P-060"
+title = "pages: the history of each setting on the Norms page"
+deps = ["U-2260"]
+files = ["crates/kapel-pages/src/declared.rs"]
+size = 80
+check = "cargo test -p kapel-pages"
+what = """R-144, R-106. In kapel-pages declared fill the history of each setting row from kapel_wire declaredhistory (was, became, who, time, why, level). Test: a change of the system default and a project override both show with level, values, who and why. Take only this part of the draft."""
+
+# ---------- units added by a sub-center for item P-059: non-blocking review notes
+
+[[unit]]
+id = "U-2262"
+item = "P-059"
+title = "gate: read the place of a finding with a column and refuse empty places"
+deps = []
+files = ["crates/kapel-gate/src/place.rs"]
+size = 40
+check = "cargo test -p kapel-gate"
+what = """R-145. In kapel-gate place: a place written as file:line:column reads as that file and line (now the line is taken for the file's end and the column for the line); line 0 is not a line, the place is then the file; 'package' with an empty name gives the place Unknown and keeps what the line says. Tests for each."""
+
+[[unit]]
+id = "U-2263"
+item = "P-059"
+title = "serve: the merge gate leaves out checks whose paths the change does not touch"
+deps = []
+files = ["crates/kapel/src/mergestack.rs", "crates/kapel/src/feed.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-145. The gate of the merge stack builds its steps without the changed paths, so a check limited to paths runs there although the first gate left it out. Give the merge gate the paths the change touches between its base and its commit and filter the system checks the same way (module touched); when the paths cannot be told every check runs. Test."""
+
+[[unit]]
+id = "U-2264"
+item = "P-059"
+title = "serve: findings of a red system check on Windows devices"
+deps = ["U-2263"]
+files = ["crates/kapel/src/findingsjournal.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-145. In kapel findingsjournal the output of a system check is kept only outside Windows, so a red check there journals no findings. Keep both streams of a system check on Windows too (a step there is one line of the Windows command shell; the exit code must stay) and read the kept file with a command that shell has. Tests of the built step lines; verify on Windows with the center's Windows check tool."""
+
+# ---------- cut of U-2235 by the center: sc93b: over size. U-2235 dropped; its draft is on unit/U-2235.
+
+[[unit]]
+id = "U-2265"
+item = "P-054"
+title = "A stored journal record can carry the times of an ended entry"
+deps = []
+files = ["crates/kapel-journal/src/event.rs", "crates/kapel-journal/src/lib.rs"]
+size = 55
+check = "cargo test -p kapel-journal"
+what = """R-100 (three times, set by the program). In crates/kapel-journal event.rs: `pub struct Times { queued_ms: Option<u64>, started_ms: Option<u64>, finished_ms: u64 }` (public fields, serde, empty options omitted, exported from lib.rs) and `Recorded` an optional `times`: serialized only when present, read back from the file, accessor `times()`. `Event` gets no such field, so a writer cannot set it. Nothing sets times yet. Tests: a record with times is written and parsed back; one without times writes no times key; an input JSON event with a times field is rejected. Draft: the dropped unit's code is on branch unit/U-2235 (`git show unit/U-2235:<path>`); take only this part."""
+
+[[unit]]
+id = "U-2266"
+item = "P-054"
+title = "Journal sets queued, started and finished times on a finished run"
+deps = ["U-2265"]
+files = ["crates/kapel-journal/src/times.rs", "crates/kapel-journal/src/event.rs", "crates/kapel-journal/src/stamp.rs", "crates/kapel-journal/src/write.rs", "crates/kapel-journal/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-journal"
+what = """R-100: new module crates/kapel-journal/src/times.rs: a memory of open runs keyed by (project, envelope run): `run_queued` remembers its journal time, `run_started` too; `run_finished` gets Times from them with finished_ms = its own time, and the run is forgotten. Hook it into write.rs through the existing Stamps (stamp.rs), so it is also rebuilt from the file on open. Taking it back on a batch rollback is the next unit. Tests: all three times, the run forgotten after; a run never started has no started time. Draft: the dropped unit's code is on branch unit/U-2235 (`git show unit/U-2235:<path>`); take only this part."""
+
+[[unit]]
+id = "U-2267"
+item = "P-054"
+title = "Run times survive a reopen and a rolled back batch leaves no trace in them"
+deps = ["U-2266"]
+files = ["crates/kapel-journal/src/times.rs", "crates/kapel-journal/src/stamp.rs"]
+size = 70
+check = "cargo test -p kapel-journal"
+what = """R-100: crates/kapel-journal/src/times.rs: the memory of open runs is made permanent and taken back together with the other stamps (keep and undo, called from stamp.rs), so a rolled back batch leaves nothing. Tests: times survive a reopen and read back from the file; a rolled back batch leaves no trace. Draft: the dropped unit's code is on branch unit/U-2235 (`git show unit/U-2235:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-060: non-blocking review notes
+
+[[unit]]
+id = "U-2268"
+item = "P-060"
+title = "wire: a switched-off setting element declares nothing"
+deps = []
+files = ["crates/kapel-wire/src/declaredvalue.rs", "crates/kapel-wire/src/systemchecks.rs", "crates/kapel-wire/src/declaredhistory.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-144, R-145. A setting element of a system that is disabled is still listed among the declared settings, its value still switches checks and its default still appears in the history. Leave disabled setting elements out of the effective values (declaredvalue), of the switched-off settings (systemchecks) and of the system history (declaredhistory). Tests, with one that also covers the error for a declaration that cannot be read."""
+
+[[unit]]
+id = "U-2269"
+item = "P-060"
+title = "env: refuse a declaration with two defaults for one fact"
+deps = []
+files = ["crates/kapel-env/src/declared.rs"]
+size = 40
+check = "cargo test -p kapel-env"
+what = """R-144. In kapel-env declared a declaration that names the same fact in two further defaults is refused with an error naming the fact (now only the first ever counts). Test."""
+
+# ---------- units added by a sub-center for item P-061: non-blocking review notes
+
+[[unit]]
+id = "U-2270"
+item = "P-061"
+title = "env: refuse a blank clause title and clause ids that differ only by spaces"
+deps = []
+files = ["crates/kapel-env/src/norms.rs"]
+size = 35
+check = "cargo test -p kapel-env"
+what = """R-143. In kapel-env norms a clause with a blank title is refused, and two clause ids that differ only by surrounding spaces count as a repeated id. Tests."""
+
+# ---------- units added by a sub-center for item P-038: SC-107: non-blocking review findings of the session panel (R-051)
+
+[[unit]]
+id = "U-2271"
+item = "P-038"
+title = "TUI: the stand-in link checks the query of the new session defaults"
+deps = []
+files = ["crates/kapel-tui/src/live.rs"]
+size = 15
+check = "cargo test -p kapel-tui"
+what = """R-051, R-004 (review finding). The stand-in link of the tests in crates/kapel-tui/src/live.rs does not check the query when its page is Page::NewSessionDefaults, so a wrong query would not fail the test of the defaults. It asserts there that the query is Query::NewSessionDefaults for the project the test of the defaults in live/work.rs asks about."""
+
+[[unit]]
+id = "U-2272"
+item = "P-038"
+title = "TUI: tests of the project chosen by key n on the Sessions page"
+deps = []
+files = ["crates/kapel-tui/src/pages/sessions.rs"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """R-051, R-004 (review finding). crates/kapel-tui/src/pages/sessions.rs, tests only: key n takes the project of the current session when no row gives one, the first project of the source when there is no current session either, and without any project says the text of work.new_no_project and opens no panel. Use small stand-in sources or the sample source; keep the added lines under the limit of 150. A case that cannot be reached through the page is left out and said in the report of the unit."""
+
+# ---------- units added by a sub-center for item P-055: SC-94b: non-blocking review notes of the journal fallback units (R-051)
+
+[[unit]]
+id = "U-2273"
+item = "P-055"
+title = "Test: a yes on a retelling without any plan is refused and records nothing"
+deps = []
+files = ["crates/kapel-pages/src/answer.rs"]
+size = 35
+check = "cargo test -p kapel-pages"
+what = """R-031: the refusal 'no plan for this project' of the yes on a retelling in crates/kapel-pages/src/answer.rs has no test. Add one: a Live without a plan and a journal without a plan record; the yes is refused with that text, nothing is recorded and the inbox item keeps waiting. No product code change."""
+
+[[unit]]
+id = "U-2274"
+item = "P-055"
+title = "Test: a system session starts on a project folder without its plan file"
+deps = []
+files = ["crates/kapel/src/pageslive.rs"]
+size = 45
+check = "cargo test -p kapel"
+what = """R-031: start_system_session in crates/kapel/src/pageslive.rs takes the journal's plan when the plan file is missing, but no test covers it. Add one with the helpers the tests of that file already have: the plan recorded in the journal, plan.toml deleted, the call gets past loading the project (it starts, or fails with an error that can only come after loading). No product code change."""
+
+[[unit]]
+id = "U-2275"
+item = "P-055"
+title = "Tests: item count of the Plan step and the journal plan in the inbox item of a refused step"
+deps = ["U-2234"]
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_projectcli.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-031: in the tests of crates/kapel/src/wire_steps.rs the Plan step recorded without a plan file is not compared with the journal plan's item count: assert it on the recorded event. Add one test in crates/kapel/src/wire_projectcli.rs that a step waiting for the owner's word, refused on a folder without plan.toml but with the plan record in the journal, still raises its inbox item. No product code change."""

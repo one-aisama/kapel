@@ -8,8 +8,9 @@ use kapel_link::{Done, LimitChange, LimitRow};
 use kapel_metrics::settings::{Change, DEFAULTS, Settings};
 use kapel_wire::settingslog::{SettingsLogError, change_setting, settings_from_events};
 
+/// A journal whose setting records do not rebuild is not the asker's fault: it answers `Unavailable`.
 fn settings(events: &[Recorded], project: &str) -> Result<Settings, Refusal> {
-    settings_from_events(events, project).map_err(|e| Refusal::Refused(e.to_string()))
+    settings_from_events(events, project).map_err(|e| Refusal::Unavailable(e.to_string()))
 }
 
 fn shown(change: &Change) -> LimitChange {
@@ -145,6 +146,25 @@ mod tests {
         assert_eq!(core.events_after(0).len(), before);
         let unknown = page(&mut core, "q");
         assert!(matches!(unknown, Err(Refusal::Refused(_))), "{unknown:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_corrupt_setting_record_makes_the_page_and_the_change_unavailable() -> R {
+        let unparsed = json!({"name": "merge_window"});
+        let unknown = json!({"name": "nope", "was": 1, "became": 2, "who": "owner", "why": "x", "at_ms": 1});
+        for (name, data) in [("unparsed", unparsed), ("unreplayed", unknown)] {
+            let (_dir, mut core) = open(name)?;
+            let who = json!({"role": "program"});
+            let event = json!({"seq": 0, "kind": "setting_changed", "project": "p", "who": who, "data": data});
+            core.record(serde_json::from_value(event)?)?;
+            let before = core.events_after(0).len();
+            let shown = page(&mut core, "p");
+            assert!(matches!(shown, Err(Refusal::Unavailable(_))), "{shown:?}");
+            let changed = Backend::new(NoLive).act(&mut core, &set("p", "merge_window", 6, "room"));
+            assert!(matches!(changed, Err(Refusal::Unavailable(_))), "{changed:?}");
+            assert_eq!(core.events_after(0).len(), before);
+        }
         Ok(())
     }
 }
