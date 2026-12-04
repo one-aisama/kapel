@@ -25555,3 +25555,25 @@ files = ["crates/kapel/src/othersystems.rs", "crates/kapel/src/systemsgate.rs"]
 size = 80
 check = "cargo test -p kapel"
 what = """R-064, R-133: in crates/kapel/src/othersystems.rs a gate of another required system that gives no result is run again (system_gate_retried), but systemsgate::pick always takes the first fleet device of that system by id, so every further try goes to the same device. Place each try from the number of its further tries in the journal (the same count that retry uses: unit, commit, system, environment version): rotate over the fleet devices with that system in id order, so two tries in a row are never on the same device when the fleet holds another one; with one device it stays that device. Put the choice into crates/kapel/src/systemsgate.rs (pick takes the try number) and name the device in the data of system_gate_retried. Test with two stand-in ssh devices: a gate that gives no result on the first is green on the second."""
+
+# ---------- units added by a sub-center for item P-053: SC-91b: non-blocking review notes as own units (R-051)
+
+[[unit]]
+id = "U-2287"
+item = "P-053"
+title = "A waiting run of another project that waits for a busy device holds the next start"
+deps = []
+files = ["crates/kapel/src/devdesk.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-060, R-066, R-068, review note on the shared device pool: DeviceDesk::decide orders only the waiting runs of its own project, so a project can give a new line out although a run of another project that comes first in the order of all projects waits for a busy device. Judge the order over the waiting runs of all projects (as startable does), so such a run holds the next start as an own one does. Wait reasons and questions are still journaled only for runs of the own project; a run that no device fits or that only finds its devices full holds nothing back. Tests on a journal with two projects."""
+
+[[unit]]
+id = "U-2288"
+item = "P-053"
+title = "A unit dropped from the merge queue is named with its project"
+deps = []
+files = ["crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lifecycle.rs", "crates/kapel-pages/src/withdrawunit.rs", "crates/kapel/src/pageslive.rs", "crates/kapel/src/ownerstops.rs", "crates/kapel/src/drive.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-060, review note on serving several projects: unit ids are not unique across projects, but the page actions that drop units from the merge queue pass only the ids, so withdrawing or archiving in one project also releases a held unit with the same id in another project. Carry the project with left_queue from the pages through the owner stops to the feeds, and let only the feed of that project drop the unit. Test: two projects hold a unit with one id and only the named project's hold is released."""
