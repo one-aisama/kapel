@@ -123,8 +123,11 @@ mod tests {
     use kapel_journal::Who;
     use kapel_model::Role;
     use kapel_project::card::ProjectKind;
+    use kapel_project::connections::set_connections;
     use kapel_sessions::{Effort, Permissions, SystemRef, created_event};
+    use kapel_system::connection::{Connection, added_event};
     use serde_json::json;
+    use std::collections::HashMap;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
@@ -340,6 +343,54 @@ case "$last" in *WriteAllText*) printf '%s' "$last" > "$0.upload"; exec cat > "$
         let start = "@echo off\r\ncd /d \"C:\\a b\" || exit /b 1\r\nclaude \"--output-format\"";
         assert!(launcher.starts_with(start), "{launcher}");
         assert!(launcher.contains("\"--resume\" \"h-1\""), "{launcher}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_owner_session_on_an_ssh_device_carries_the_config_folder_of_its_connection()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let script = r#"for last; do :; done
+case "$last" in
+*stand-claude*) printf '%s' "$last" > "$0.part" && mv "$0.part" "$0.seen"; cat > /dev/null ;;
+*) exec sh -c "$last" ;;
+esac"#;
+        let fixture = Fixture::new("owner-login", script);
+        let far = Far {
+            device: fixture.remote().device,
+            os: Os::Linux,
+        };
+        let mut core = Core::open(&fixture.0.join("journal.jsonl"))?;
+        let who: Who = serde_json::from_value(json!({"role": "owner"}))?;
+        let registered = register_event(core.events_after(0), "demo", ProjectKind::New, who.clone())?;
+        core.record(registered.ok_or("already registered")?.1)?;
+        core.record(added_event(&Connection {
+            name: "mapped".into(),
+            harness: "claude_code".into(),
+            login: "mapped".into(),
+            device: "dev-a".into(),
+        }))?;
+        let names = ["mapped".to_string()];
+        let listed = set_connections("demo", core.events_after(0), who, &names, "mapped")?;
+        core.record(listed)?;
+        let dirs = HashMap::from([("mapped".to_string(), "/logins/mapped".to_string())]);
+        let parts = CreationParts {
+            host: Arc::new(Host::new()?.with_connection_dirs(dirs)),
+            claude: "stand-claude".into(),
+            model: "model-c".into(),
+            effort: Effort::Low,
+            pin: None,
+        };
+        let folder = fixture.0.display().to_string();
+        let started = launch_owner_ssh(&parts, &mut core, "demo", parameters(&folder), "look", &far);
+        started.map_err(|why| format!("{why:?}"))?;
+        let seen_file = fixture.0.join("ssh.seen");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !seen_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let seen = std::fs::read_to_string(&seen_file)?;
+        let login = r"export CLAUDE_CONFIG_DIR='\''/logins/mapped'\'' && ";
+        assert!(seen.contains(login), "{seen}");
         Ok(())
     }
 
