@@ -34,6 +34,7 @@ fn a_started_core_is_reached_by_connect() -> Result<(), Box<dyn std::error::Erro
         program: || Ok(env!("CARGO_BIN_EXE_kapel").into()),
         journal: dir.join("j/j.jsonl"),
         socket: guard.1.clone(),
+        busy: false,
     };
     assert!(core.connect().is_none());
     // A folder where the journal belongs keeps the core from starting.
@@ -43,7 +44,7 @@ fn a_started_core_is_reached_by_connect() -> Result<(), Box<dyn std::error::Erro
     assert!(error.contains(&log.display().to_string()), "{error}");
     std::fs::remove_dir(&core.journal)?;
     core.start()?;
-    assert!(core.connect().is_some());
+    assert!(core.connect().is_some() && !core.busy());
     // A second start finds the running core.
     core.start()?;
     assert!(guard.stop());
