@@ -23050,3 +23050,15 @@ parent = ["R-145", "R-147", "R-158"]
 wave = 3
 
 # ---------- units added by a sub-center for item P-064: SC-102: norms of the default system, later steps (items only)
+
+# ---------- units added by a sub-center for item P-017: SC-101: a Windows gate needs the prepare step
+
+[[unit]]
+id = "U-2057"
+item = "P-017"
+title = "kapel-runs: the prepare step of a gate on Windows, else no result"
+deps = ["U-1848"]
+files = ["crates/kapel-runs/src/prepare.rs", "crates/kapel-runs/src/host.rs", "crates/kapel-runs/src/winstep.rs"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133. A gate step on Windows runs without network, but the prepare step (cargo fetch outside the sandbox, as the owner, without project code) exists only for Linux: prepare.rs returns no result elsewhere, and a Windows gate that skipped it would turn missing dependencies into a false red. Make Prepare::CargoFetch work on Windows under the same rules as on Linux: current directory the root of the system drive, never the project; a cleared environment with only PATH, SystemRoot, USERPROFILE (the owner's home), CARGO_HOME, RUSTUP_HOME and LANG if present; the same refusals (linked manifest, lock or target; a refused toolchain pin), the same locked fetch and git protocol limits; one time limit for all commands, enforced by polling and, on expiry, ending the process tree with taskkill of the system folder (/T /F). On Windows the host takes the home from USERPROFILE when HOME is unset. In the Windows gate path (winstep.rs) every prepare of the sandbox runs before the steps, and one that does not succeed gives no result or red exactly as in local.rs. Linux is unchanged. Tests: on all systems the home fallback; on Windows a folder without a manifest gives exit 0 and a linked manifest or a zero limit gives no result (skip the link case if the session may not make links). Run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh test -p kapel-runs'; it must pass (exit 78 means busy: try again)."""
