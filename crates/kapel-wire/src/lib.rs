@@ -104,6 +104,7 @@ pub mod silence;
 pub mod sizegate;
 pub mod skeletonchecks;
 pub mod skeletongate;
+pub mod smallreview;
 pub mod status;
 pub mod subcenter;
 pub mod subcentercase;
