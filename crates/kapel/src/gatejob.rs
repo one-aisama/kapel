@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::thread::JoinHandle;
 
-use kapel_gate::steps::Gate;
 use kapel_project::localproject::LocalProject;
 use kapel_runs::local::{GateRun, Limiter, Step, run_gate_telling};
 use kapel_runs::sandbox::Sandbox;
@@ -14,7 +13,7 @@ use kapel_wire::systemchecks::{SystemCheck, SystemChecksError};
 use kapel_wire::unitclone::create_unit_folder;
 
 use crate::findingsjournal::{self, CheckFindings};
-use crate::suite::Suites;
+use crate::suite::{Suites, unrun};
 
 /// What the name of the step of a system check starts with; the id of the check follows.
 pub(crate) const SYSTEM_CHECK: &str = "system check ";
@@ -106,7 +105,8 @@ pub fn spawn_gate(
 /// [`spawn_gate`] whose owner can receive on the other end of `started` the name of each step
 /// just before it starts (R-104). The channel closes when the gate thread ends. Each of the
 /// `suites` among the steps runs in parts, and their times are kept in `units` (R-071). The
-/// findings of a red system check are sent to `findings` (R-145).
+/// findings of a red system check are sent to `findings` (R-145). A limiter too busy to run a
+/// list command gives a busy report with no step run, as a busy step does (R-072).
 #[allow(clippy::too_many_arguments, reason = "each is one input of the gate thread")]
 pub(crate) fn spawn_gate_telling(
     repo: PathBuf,
@@ -127,18 +127,20 @@ pub(crate) fn spawn_gate_telling(
         let folder = units.join(format!("gate-{unit}-{}-{number}", std::process::id()));
         if let Err(error) = create_unit_folder(&repo, &folder, &unit, &commit) {
             eprintln!("kapel: no gate for unit {unit:?}: {error}");
-            return GateRun {
-                gate: Gate::planned(steps.iter().map(|step| step.name.as_str())),
-                prepare_output: None,
-                crashed: Vec::new(),
-                limiter_busy: false,
-            };
+            return unrun(&steps, false);
         }
         let sandbox = Sandbox {
             project: Some(project),
             ..crate::wingate::sandbox()
         };
-        let mut steps = suites.expand(steps, &folder, &units, &limiter, &sandbox, &mut false);
+        let mut busy = false;
+        let expanded = suites.expand(steps.clone(), &folder, &units, &limiter, &sandbox, &mut busy);
+        if busy {
+            // A failed removal must not change the result of the gate.
+            drop(std::fs::remove_dir_all(&folder));
+            return unrun(&steps, true);
+        }
+        let mut steps = expanded;
         if findings.is_some() {
             steps = findingsjournal::keeping_output(steps);
         }
@@ -158,6 +160,8 @@ pub(crate) fn spawn_gate_telling(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    use kapel_gate::steps::Gate;
     #[cfg(target_os = "linux")]
     use kapel_model::RunOutcome;
     use kapel_project::localproject::{GateStep, parse_project};
@@ -407,6 +411,46 @@ mod tests {
             let times = std::fs::read_to_string(units.join("suite.times"))?;
             assert!(times.contains("a.txt 1\n"), "{times}");
             assert_eq!(std::fs::read_dir(&units)?.count(), 1);
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_busy_limiter_at_the_list_command_is_busy_and_a_failed_list_is_not() -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new("busylist")?;
+        let mut project = project(&[("test", true, 60)])?;
+        project.gate[0].list = Some("false".to_owned());
+        let (units, log) = (temp.0.join("units"), temp.0.join("calls"));
+        for (answer, busy) in [("exit 78", true), ("exec \"$@\"", false)] {
+            let script = format!("echo call >> '{}'; {answer}", log.display());
+            let limiter = Limiter {
+                prefix: ["sh", "-c", &script, "limiter"].map(str::to_owned).to_vec(),
+                busy_code: 78,
+                ..Limiter::default()
+            };
+            std::fs::write(&log, "")?;
+            let thread = spawn_gate_telling(
+                temp.0.join("repo"),
+                units.clone(),
+                "U-1".to_owned(),
+                temp.git(&["rev-parse", "HEAD"])?,
+                gate_steps(&project, "", 60),
+                limiter,
+                "demo".to_owned(),
+                Arc::default(),
+                None,
+                Suites::of(&project, &[]),
+                None,
+            );
+            let run = thread.join().map_err(|_| "the gate thread panicked")?;
+            assert_eq!(run.limiter_busy, busy);
+            assert_eq!(run.gate.outcome(), RunOutcome::NoResult);
+            let names: Vec<&str> = run.gate.steps.iter().map(|step| step.name.as_str()).collect();
+            assert_eq!(names, ["test"]);
+            // Only the list command asked the limiter, and the gate folder is gone.
+            assert_eq!(std::fs::read_to_string(&log)?.lines().count(), 1);
+            assert_eq!(std::fs::read_dir(&units)?.count(), 0);
         }
         Ok(())
     }
