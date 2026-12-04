@@ -1,15 +1,15 @@
 //! Entry point of the `kapel` program: parses the command line and resolves the default paths.
 
-use kapel::detach::{RELAY, relay, start_core};
+use kapel::detach::{RELAY, relay};
 use kapel::drive::{Driver, TURN, serve_loop};
 use kapel::localconfig::local_config_text;
 use kapel::localdevices::{connect_device, list_devices};
 use kapel::projectfiles::load_project;
 use kapel::serve::{local_driver, pages};
 use kapel::stop::stop;
+use kapel::tuicore::{TuiCore, launch};
 use kapel::wire_projectcli::{on_stopped_core, register, run, run_step};
 use kapel_core::channel::{UnixStream, connect};
-use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 use kapel_core::failures::agent_check_unavailable;
 use kapel_core::peer::CHECKS_CLIENTS;
@@ -18,11 +18,13 @@ use kapel_core::peer::MARKER;
 use kapel_core::protocol::Response;
 use kapel_core::server::request;
 use kapel_project::card::ProjectKind;
+use kapel_tui::nocore::CoreAccess;
+use kapel_tui::source::Offline;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] [--project <dir> [--device <id>]] | start [--journal <path>] [--socket <path>] | status [--socket <path>] | stop [--socket <path>] | register --project <dir> --kind new|existing [--journal <path>] [--socket <path>] | step <step> --project <dir> [--journal <path>] [--socket <path>] | device list | device connect <id> --project <folder> [--journal <path>] | tui [--sample] [--lang ru|en] [--shot <id> [WxH]]";
 
@@ -270,7 +272,7 @@ fn start(journal: &Path, socket: &Path) -> i32 {
         return 0;
     }
     let log = journal.with_file_name("core.log");
-    match launch(journal, socket, &log) {
+    match std::env::current_exe().and_then(|exe| launch(&exe, journal, socket, &log)) {
         Ok(pid) => {
             println!("kapel core started, pid {pid}");
             0
@@ -280,35 +282,6 @@ fn start(journal: &Path, socket: &Path) -> i32 {
             1
         }
     }
-}
-
-/// Starts `serve` and waits for its socket; a core that does not get there is killed.
-fn launch(journal: &Path, socket: &Path, log: &Path) -> std::io::Result<u32> {
-    for dir in [journal.parent(), socket.parent()].into_iter().flatten() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let args = [
-        "serve".into(),
-        "--journal".into(),
-        journal.into(),
-        "--socket".into(),
-        socket.into(),
-    ];
-    // Windows gets longer: the start goes through PowerShell, which is slow to start.
-    let deadline = Instant::now() + Duration::from_secs(if cfg!(windows) { 20 } else { 5 });
-    let mut core = start_core(&std::env::current_exe()?, &args, log, deadline)?;
-    // The deadline is checked after a try: `start_core` may return at or past it with a healthy core.
-    while core.may_be_running() {
-        if UnixStream::connect(socket).is_ok() {
-            return Ok(core.pid);
-        }
-        if Instant::now() >= deadline {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    core.kill();
-    Err(std::io::Error::other("the core did not start"))
 }
 
 /// Longest `status` waits for the state of a core it has connected to.
@@ -433,8 +406,16 @@ fn main() {
         }),
         Command::Relay => relay().map_or(1, |()| 0),
         Command::Tui(list) => {
-            let link = default_socket.map(|socket| CoreLink::new(socket, Duration::from_secs(5)));
-            kapel_tui::cli::main(&list, kapel_tui::cli::source(link)).map_or_else(
+            // Without a home directory there are no default paths, so no core to reach or to start.
+            let access = defaults.clone().map(|(journal, socket)| {
+                let program = std::env::current_exe;
+                Box::new(TuiCore {
+                    program,
+                    journal,
+                    socket,
+                }) as Box<dyn CoreAccess>
+            });
+            kapel_tui::cli::main_with(&list, Box::new(Offline), access).map_or_else(
                 |e| {
                     eprintln!("kapel tui: {e}");
                     1
