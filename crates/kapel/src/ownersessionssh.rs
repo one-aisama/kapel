@@ -5,7 +5,7 @@
 
 use crate::claudeargs::claude_flags;
 use crate::host::{Host, Launching};
-use crate::ownersession::{continuation, prepare};
+use crate::ownersession::{OwnerProject, continuation, prepare};
 use crate::pagescreation::{CreationParts, launch_recorded};
 use crate::pagessshfolders;
 use crate::remotelaunch::{linux_launch, login_launcher_text, windows_launch};
@@ -65,20 +65,20 @@ impl Far {
 pub fn launch_owner_ssh(
     parts: &CreationParts,
     core: &mut Core,
-    project: &str,
+    project: OwnerProject,
     parameters: NewSession,
     message: &str,
     far: &Far,
 ) -> Result<SessionRecord, Refusal> {
     let launching = owner_launching_ssh(parts, core.events_after(0), project, parameters, message, far)?;
-    launch_recorded(parts, core, project, launching).map_err(Refusal::Refused)
+    launch_recorded(parts, core, project.name, launching).map_err(Refusal::Refused)
 }
 
 /// Builds, without launching it, the session `launch_owner_ssh` launches.
 pub fn owner_launching_ssh(
     parts: &CreationParts,
     events: &[Recorded],
-    project: &str,
+    project: OwnerProject,
     parameters: NewSession,
     message: &str,
     far: &Far,
@@ -92,20 +92,20 @@ pub fn owner_launching_ssh(
 pub fn continue_owner_ssh(
     parts: &CreationParts,
     core: &mut Core,
-    project: &str,
+    project: OwnerProject,
     closed: SessionRecord,
     message: &str,
     far: &Far,
 ) -> Result<SessionRecord, Refusal> {
     let launching = continuation_launching_ssh(parts, core.events_after(0), project, closed, message, far)?;
-    launch_recorded(parts, core, project, launching).map_err(Refusal::Refused)
+    launch_recorded(parts, core, project.name, launching).map_err(Refusal::Refused)
 }
 
 /// Builds, without launching it, the session `continue_owner_ssh` launches.
 pub fn continuation_launching_ssh(
     parts: &CreationParts,
     events: &[Recorded],
-    project: &str,
+    project: OwnerProject,
     closed: SessionRecord,
     message: &str,
     far: &Far,
@@ -130,6 +130,11 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
+
+    const DEMO: OwnerProject = OwnerProject {
+        name: "demo",
+        main_branch: "main",
+    };
 
     fn parameters(folder: &str) -> NewSession {
         NewSession {
@@ -184,20 +189,13 @@ esac"#;
         let folder = fixture.0.display().to_string();
         let before = core.events_after(0).to_vec();
         let missing = parameters(&format!("{folder}/none"));
-        let refused = launch_owner_ssh(&parts, &mut core, "demo", missing, "look", &far);
+        let refused = launch_owner_ssh(&parts, &mut core, DEMO, missing, "look", &far);
         assert_eq!(
             refused.err(),
             Some(Refusal::Refused("the folder does not exist".into()))
         );
         assert_eq!(core.events_after(0), before);
-        let started = launch_owner_ssh(
-            &parts,
-            &mut core,
-            "demo",
-            parameters(&folder),
-            "look at the tests",
-            &far,
-        );
+        let started = launch_owner_ssh(&parts, &mut core, DEMO, parameters(&folder), "look at the tests", &far);
         let record = started.map_err(|why| format!("{why:?}"))?;
         let seen_file = fixture.0.join("ssh.seen");
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -219,7 +217,7 @@ esac"#;
             ..record
         };
         let before = core.events_after(0).to_vec();
-        let refused = continue_owner_ssh(&parts, &mut core, "demo", closed.clone(), "go on", &far);
+        let refused = continue_owner_ssh(&parts, &mut core, DEMO, closed.clone(), "go on", &far);
         let why = format!("session {} has no harness session to continue", closed.number);
         assert_eq!(refused.err(), Some(Refusal::Refused(why)));
         assert_eq!(core.events_after(0), before);
@@ -229,7 +227,7 @@ esac"#;
         let seq = core.next_seq()?;
         core.record(init.into_event(seq))?;
         std::fs::remove_file(&seen_file)?;
-        let next = continue_owner_ssh(&parts, &mut core, "demo", closed.clone(), "go on", &far);
+        let next = continue_owner_ssh(&parts, &mut core, DEMO, closed.clone(), "go on", &far);
         let next = next.map_err(|why| format!("{why:?}"))?;
         assert_eq!(next, SessionRecord::resume(&closed, next.number.clone()));
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -246,7 +244,7 @@ esac"#;
             folder: r"C:\a b".into(),
             ..closed
         };
-        let next = continue_owner_ssh(&parts, &mut core, "demo", closed.clone(), "go on", &far);
+        let next = continue_owner_ssh(&parts, &mut core, DEMO, closed.clone(), "go on", &far);
         let next = next.map_err(|why| format!("{why:?}"))?;
         assert_eq!(next, SessionRecord::resume(&closed, next.number.clone()));
         let launcher = std::fs::read_to_string(fixture.0.join("ssh.launcher"))?;
@@ -286,13 +284,13 @@ case "$last" in *stand-claude*) cat > /dev/null ;; *) exec sh -c "$last" ;; esac
         // The snapshot is all the preparation sees of the journal.
         let events = core.events_after(0).to_vec();
         let missing = parameters(&format!("{folder}/none"));
-        let refused = owner_launching_ssh(&parts, &events, "demo", missing, "look", &far);
+        let refused = owner_launching_ssh(&parts, &events, DEMO, missing, "look", &far);
         assert_eq!(
             refused.err(),
             Some(Refusal::Refused("the folder does not exist".into()))
         );
         assert_eq!(core.events_after(0), events);
-        let launching = owner_launching_ssh(&parts, &events, "demo", parameters(&folder), "look", &far);
+        let launching = owner_launching_ssh(&parts, &events, DEMO, parameters(&folder), "look", &far);
         let launching = launching.map_err(|why| format!("{why:?}"))?;
         assert_eq!(core.events_after(0), events);
         let record = launch_recorded(&parts, &mut core, "demo", launching)?;
@@ -307,7 +305,7 @@ case "$last" in *stand-claude*) cat > /dev/null ;; *) exec sh -c "$last" ;; esac
         let seq = core.next_seq()?;
         core.record(init.into_event(seq))?;
         let events = core.events_after(0).to_vec();
-        let launching = continuation_launching_ssh(&parts, &events, "demo", record.clone(), "go on", &far);
+        let launching = continuation_launching_ssh(&parts, &events, DEMO, record.clone(), "go on", &far);
         let launching = launching.map_err(|why| format!("{why:?}"))?;
         assert_eq!(core.events_after(0), events);
         let next = launch_recorded(&parts, &mut core, "demo", launching)?;
@@ -381,7 +379,7 @@ esac"#;
             pin: None,
         };
         let folder = fixture.0.display().to_string();
-        let started = launch_owner_ssh(&parts, &mut core, "demo", parameters(&folder), "look", &far);
+        let started = launch_owner_ssh(&parts, &mut core, DEMO, parameters(&folder), "look", &far);
         started.map_err(|why| format!("{why:?}"))?;
         let seen_file = fixture.0.join("ssh.seen");
         let deadline = Instant::now() + Duration::from_secs(10);
