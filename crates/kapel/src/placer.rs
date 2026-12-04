@@ -10,7 +10,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-/// What the desk offers: the devices, their cards and running runs, the devices each unit should avoid and the
+/// What the desk offers: the devices, their cards and running runs, the devices each unit avoids and the
 /// devices that get no line.
 #[derive(Default)]
 pub struct Offer {
@@ -33,6 +33,18 @@ impl Offer {
         });
         views.map(|view| &view.name)
     }
+
+    /// R-064, R-115: the fitting devices that the unit does not avoid.
+    fn fitting_unit<'a>(
+        &'a self,
+        project: &'a str,
+        unit: &str,
+        needs: &'a Requirements,
+    ) -> impl Iterator<Item = &'a String> {
+        let avoid = self.avoid.get(unit);
+        let fitting = self.fitting(project, needs);
+        fitting.filter(move |name| !avoid.is_some_and(|devices| devices.contains(name)))
+    }
 }
 
 /// The latest offer, shared between the desk and the harness.
@@ -49,14 +61,11 @@ impl Placer {
         *self.offer() = offer;
     }
 
-    /// R-063, R-067, R-115: the fitting device with the fewest runs, one the unit avoids only when no other fits.
+    /// R-063, R-067, R-115: the fitting device with the fewest runs, never one the unit avoids.
     pub fn pick(&self, project: &str, unit: &str, needs: &Requirements) -> Result<String, String> {
         let mut offer = self.offer();
-        let avoid = offer.avoid.get(unit);
-        let best = offer.fitting(project, needs).min_by_key(|&name| {
-            let avoided = avoid.is_some_and(|devices| devices.contains(name));
-            (avoided, offer.running.get(name).copied().unwrap_or(0), name)
-        });
+        let free = offer.fitting_unit(project, unit, needs);
+        let best = free.min_by_key(|&name| (offer.running.get(name).copied().unwrap_or(0), name));
         let Some(name) = best.cloned() else {
             return Err(format!("no device can take the line of unit {unit} of {project}"));
         };
@@ -64,7 +73,13 @@ impl Placer {
         Ok(name)
     }
 
-    /// R-067, R-068: whether some device of the offer would be picked for such a run of the project.
+    /// R-064, R-115: whether some device would fit the unit's run if nothing was avoided, but none fits now.
+    pub fn must_hold(&self, project: &str, unit: &str, needs: &Requirements) -> bool {
+        let offer = self.offer();
+        offer.fitting(project, needs).next().is_some() && offer.fitting_unit(project, unit, needs).next().is_none()
+    }
+
+    /// R-067, R-068: whether some device of the offer fits such a run of the project, whatever its unit avoids.
     pub fn can_take(&self, project: &str, needs: &Requirements) -> bool {
         self.offer().fitting(project, needs).next().is_some()
     }
@@ -247,15 +262,21 @@ mod tests {
     }
 
     #[test]
-    fn an_avoided_device_is_used_only_when_no_other_fits() -> R {
+    fn an_avoided_device_is_never_picked_and_a_unit_with_no_other_is_held() -> R {
         let placer = Placer::default();
-        for (names, expected) in [(&["a", "b"][..], "b"), (&["a"][..], "a")] {
+        let needs = Requirements::default();
+        assert!(!placer.must_hold("p", "U-1", &needs));
+        for (names, expected) in [(&["a", "b"][..], Some("b")), (&["a"][..], None)] {
             let mut next = offer(names)?;
             next.avoid.insert("U-1".to_owned(), vec!["a".to_owned()]);
             next.running.insert("b".to_owned(), 5);
             placer.publish(next);
-            assert_eq!(placer.pick("p", "U-1", &Requirements::default())?, expected);
+            assert_eq!(placer.must_hold("p", "U-1", &needs), expected.is_none());
+            assert_eq!(placer.pick("p", "U-1", &needs).ok().as_deref(), expected);
         }
+        // Another unit avoids nothing, and a project the device does not admit has nothing to wait for.
+        assert!(!placer.must_hold("p", "U-2", &needs) && !placer.must_hold("other", "U-1", &needs));
+        assert_eq!(placer.pick("p", "U-2", &needs)?, "a");
         Ok(())
     }
 
