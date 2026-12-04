@@ -22563,7 +22563,7 @@ what = """R-144, R-143. Add the query Norms {project} and its page Norms with a 
 id = "U-2013"
 item = "P-060"
 title = "pages: the core answers the Norms page with the declared settings"
-deps = ["U-2009", "U-2012"]
+deps = ["U-2250", "U-2012"]
 files = ["crates/kapel-pages/src/declared.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs"]
 size = 90
 check = "cargo test -p kapel-pages"
@@ -25141,3 +25141,25 @@ files = ["crates/kapel-tui/src/data/work.rs", "crates/kapel-tui/src/live/work.rs
 size = 100
 check = "cargo test -p kapel-tui"
 what = """R-004, R-125. crates/kapel-tui/src/data/work.rs: WorkSource gets start_session(&mut self, &SessionDraft) -> Result<String, Refusal> (default Unavailable; returns the id of the new session). crates/kapel-tui/src/live/work.rs: start_session collects the session numbers of Query::ProjectSessions of the project (active tree and finished), sends Action::NewSession with the draft, reads the page again and returns the new number that starts with "owner-" (Refusal::NotFound when none). Test with a compact stand-in link: the action carries the draft and the new number is returned; no new owner number gives NotFound; a refused action gives Invalid. Keep the added lines under the limit of 150. Draft: branch unit/U-2053 (`git show unit/U-2053:crates/kapel-tui/src/live/work.rs`); this part completes the draft."""
+
+# ---------- cut of U-2009 by the center: over the size limit (178 added lines, limit 150). U-2009 dropped; its draft is on unit/U-2009.
+
+[[unit]]
+id = "U-2249"
+item = "P-060"
+title = "wire: the history of a declared setting at the system level"
+deps = ["U-2202"]
+files = ["crates/kapel-wire/src/declaredhistory.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-144, R-106. New module declaredhistory in kapel-wire: the level of a change (system, project), a history row (level, journal sequence and time, was, became, who, reference of the owner's word, why) and a function giving, for one setting of a project, the changes of its default in the successive versions of the project's current system (read from the journal, for the facts the project has now; the reason is that of the new default; a change that leaves the default gives no row). Test with a system change and a change that leaves the default. Project overrides come in the next unit. Keep the test fixture small. Take only this part of the draft."""
+
+[[unit]]
+id = "U-2250"
+item = "P-060"
+title = "wire: the project overrides in the history of a declared setting"
+deps = ["U-2249"]
+files = ["crates/kapel-wire/src/declaredhistory.rs"]
+size = 55
+check = "cargo test -p kapel-wire"
+what = """R-144, R-106. In kapel-wire declaredhistory merge the project overrides of the setting (declaredlog replay) into the rows in journal order with level project. Test: a system change and a project override both appear with their level. Take only this part of the draft."""
