@@ -213,7 +213,7 @@ impl<L: Live> Backend<L> {
                 Page::ProjectRun(runpage::page(events, p, run).map_err(Refusal::Refused)?)
             }
             (Query::ProjectEnvironment { .. }, Some(p)) => {
-                Page::ProjectEnvironment(envpage::section(events, p, &mut self.live).map_err(Refusal::Refused)?)
+                Page::ProjectEnvironment(envpage::section(events, p, &mut self.live))
             }
             (Query::Journal { unit, before_seq, .. }, p) => {
                 Page::Journal(journalpage::page(events, p, unit.as_deref(), *before_seq))
