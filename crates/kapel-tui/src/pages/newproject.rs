@@ -17,6 +17,8 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 const WORK_FOLDER: &str = "~/work";
 /// The name of a project created without one.
 const UNNAMED: &str = "new-project";
+/// This device: the core itself makes the missing folder of a creation it accepts.
+const LOCAL_DEVICE: &str = "local";
 /// The positions of the typed steps, which show a cursor when selected.
 const NAME: usize = 0;
 const FOLDER: usize = 3;
@@ -238,8 +240,8 @@ fn close(app: &mut App, said: String) {
     app.say(said);
 }
 
-/// Creates the folder and the project of the draft, resets the draft and opens the creation
-/// session; without one the form closes and the creation is said.
+/// Creates the project of the draft, on another device than this one its folder first, resets the
+/// draft and opens the creation session; without one the form closes and the creation is said.
 /// A refused folder or project leaves the draft as it is, unless the project got recorded.
 fn create(app: &mut App) {
     let (draft, source) = (&app.pages.new_project, app.source.as_ref());
@@ -260,7 +262,9 @@ fn create(app: &mut App) {
         extra: draft.extra.clone(),
         system: draft.system_name(source),
     };
-    if let Err(refusal) = make_folder(app.source.as_mut(), &project.device, &project.folder) {
+    if project.device != LOCAL_DEVICE
+        && let Err(refusal) = make_folder(app.source.as_mut(), &project.device, &project.folder)
+    {
         let because = "newproject.folders_refused_because";
         return app.say(why(&refusal, "newproject.folders_refused", because));
     }
@@ -618,13 +622,18 @@ mod tests {
         }
     }
 
-    /// Creates a project in the folder over the projects page; gives the app and what was asked.
-    fn created_over(source: Bare, folder: &str) -> (App, Vec<String>) {
+    /// A device that is not this one.
+    const OTHER: &str = "console-linux";
+
+    /// Creates a project in the folder of the device over the projects page; gives the app and
+    /// what was asked.
+    fn created_over(source: Bare, device: &str, folder: &str) -> (App, Vec<String>) {
         let asked = Rc::clone(&source.asked);
         let mut app = App::new(Box::new(source));
         app.go(Page::Projects);
         app.open(Page::NewProject);
         app.pages.new_project.name = "sample-app".to_owned();
+        app.pages.new_project.device = Some(device.to_owned());
         app.pages.new_project.folder = Some(folder.to_owned());
         press(&mut app, &[KeyCode::End, KeyCode::Enter]);
         let asked = asked.borrow().clone();
@@ -633,7 +642,7 @@ mod tests {
 
     #[test]
     fn missing_folders_are_made_level_by_level_and_the_creation_is_said() {
-        let (app, asked) = created_over(bare(), "~/work/sample-app/");
+        let (app, asked) = created_over(bare(), OTHER, "~/work/sample-app/");
         assert_eq!(asked, ["~/work", "~/work/sample-app", "sample-app"]);
         assert_eq!(app.win().map(|w| &w.page), Some(&Page::Projects));
         let said = fill("newproject.created", &[("name", "sample-app")]);
@@ -643,13 +652,28 @@ mod tests {
             there: "/srv",
             ..bare()
         };
-        let (_, asked) = created_over(source, "/srv/apps/one");
+        let (_, asked) = created_over(source, OTHER, "/srv/apps/one");
         assert_eq!(asked, ["/srv/apps", "/srv/apps/one", "sample-app"]);
         let source = Bare {
             there: "~/old",
             ..bare()
         };
-        assert_eq!(created_over(source, "~/old").1, ["sample-app"]);
+        assert_eq!(created_over(source, OTHER, "~/old").1, ["sample-app"]);
+    }
+
+    #[test]
+    fn on_this_device_no_folder_is_asked_for_even_when_the_creation_is_refused() {
+        let (_, asked) = created_over(bare(), LOCAL_DEVICE, "~/work/sample-app");
+        assert_eq!(asked, ["sample-app"]);
+        let source = Bare {
+            refuses: Some(Refusal::Invalid),
+            answer: Some(Refusal::Invalid),
+            ..bare()
+        };
+        let (app, asked) = created_over(source, LOCAL_DEVICE, "~/work/sample-app");
+        assert_eq!(asked, ["sample-app"]);
+        assert_eq!(app.toast, Some(t("newproject.create_refused")));
+        assert_eq!(app.pages.new_project.name, "sample-app");
     }
 
     #[test]
@@ -658,7 +682,7 @@ mod tests {
             refuses: Some(Refusal::Invalid),
             ..bare()
         };
-        let (app, asked) = created_over(source, "~/work/sample-app");
+        let (app, asked) = created_over(source, OTHER, "~/work/sample-app");
         assert_eq!(asked, ["~/work"]);
         assert_eq!(app.toast, Some(t("newproject.folders_refused")));
         assert_eq!(app.win().map(|w| &w.page), Some(&Page::NewProject));
@@ -681,7 +705,7 @@ mod tests {
             (project, "newproject.create_refused_because"),
         ];
         for (source, key) in cases {
-            let (app, _) = created_over(source, "~/work/sample-app");
+            let (app, _) = created_over(source, OTHER, "~/work/sample-app");
             assert_eq!(app.toast, Some(fill(key, &[("reason", "no room")])));
             assert!(app.toast.is_some_and(|text| text.contains("no room")));
             assert_eq!(app.pages.new_project.name, "sample-app");
@@ -695,7 +719,7 @@ mod tests {
             records: true,
             ..bare()
         };
-        let (app, _) = created_over(source, "~/work/sample-app");
+        let (app, _) = created_over(source, OTHER, "~/work/sample-app");
         let values = [("name", "sample-app"), ("reason", "no session")];
         assert_eq!(app.toast, Some(fill("newproject.created_no_session", &values)));
         assert!(app.toast.is_some_and(|text| text.contains("no session")));
@@ -710,7 +734,7 @@ mod tests {
             listed: vec!["sample-app".to_owned()],
             ..bare()
         };
-        let (app, _) = created_over(source, "~/work/sample-app");
+        let (app, _) = created_over(source, OTHER, "~/work/sample-app");
         assert_eq!(app.toast, Some(t("newproject.create_taken")));
         assert_eq!(app.win().map(|w| &w.page), Some(&Page::NewProject));
         assert_eq!(app.pages.new_project.name, "sample-app");
