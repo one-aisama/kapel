@@ -22483,7 +22483,7 @@ what = """R-144. New module declared in kapel-env: the declaration of a setting,
 id = "U-2005"
 item = "P-060"
 title = "env: a setting is an element of the package"
-deps = ["U-1982", "U-1984", "U-2004"]
+deps = ["U-1982", "U-1984", "U-2101"]
 files = ["crates/kapel-env/src/class.rs", "crates/kapel-env/src/package.rs", "crates/kapel-system/src/view.rs", "crates/kapel-system/src/feed/claude_code.rs", "crates/kapel-wire/src/systemgift.rs"]
 size = 80
 check = "cargo test -p kapel-env"
@@ -23553,3 +23553,35 @@ files = ["crates/kapel-wire/src/sessionexec.rs"]
 size = 40
 check = "cargo test -p kapel-wire"
 what = """R-013, R-051, review note on U-2021. In crates/kapel-wire/src/sessionexec.rs launch_subcenter: the system is current_system(project, events), else the project name, for both the system told to the harness and the role models read (ModelRole::SubCenter), the same rule centerlaunch.rs uses, so that a model set for the system named as the project applies to the center and to the sub-center alike. Adjust the existing test of unchanged behaviour without losing its checks: without a switch and without a set model the request is unchanged; with a model set for the system of the project name the sub-center asks for it."""
+
+# ---------- cut of U-2004 by the center: over the size limit (about 169 added lines, limit 150). U-2004 dropped; its draft is on unit/U-2004.
+
+[[unit]]
+id = "U-2099"
+item = "P-060"
+title = "env: the domain of a declared setting and its values"
+deps = []
+files = ["crates/kapel-env/src/declared.rs", "crates/kapel-env/src/lib.rs"]
+size = 60
+check = "cargo test -p kapel-env"
+what = """R-144. New module declared in kapel-env: a recorded fact of a project (new, existing, networked: serves a network or stores user data), the domain of a setting (a closed list of values, a number, or a list of words), a value, and the check that a value fits a domain (a number is finite, a word is not empty and holds no whitespace). Tests. No declaration yet. Take only this part of the draft."""
+
+[[unit]]
+id = "U-2100"
+item = "P-060"
+title = "env: read the declaration of a setting"
+deps = ["U-2099"]
+files = ["crates/kapel-env/src/declared.rs", "crates/kapel-env/Cargo.toml", "Cargo.lock"]
+size = 95
+check = "cargo test -p kapel-env"
+what = """R-144. In kapel-env declared: the declaration of a setting read from TOML text: name (lower case, digits, underscores), group, domain, default, reason of the default, optional norm and clause; unknown keys, a bad name, a blank group or reason, a domain without values and a default outside the domain are refused with distinct errors. No strictness levels. Defaults by fact come in the next unit. Tests. The toml dependency of the crate goes in with this unit together with its line in the lock file. Take only this part of the draft."""
+
+[[unit]]
+id = "U-2101"
+item = "P-060"
+title = "env: defaults of a setting by a fact of the project"
+deps = ["U-2100"]
+files = ["crates/kapel-env/src/declared.rs"]
+size = 55
+check = "cargo test -p kapel-env"
+what = """R-144. In kapel-env declared: a declaration may give further defaults, each for a fact of the project with its own reason (checked like the plain default: not blank, inside the domain); a function gives the default and its reason for given facts, the first matching entry in declaration order winning over the plain default. Tests. Take only this part of the draft."""
