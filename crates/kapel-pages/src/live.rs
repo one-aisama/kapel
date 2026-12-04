@@ -91,6 +91,10 @@ pub trait Live: Send {
     fn outside_job(&mut self, _events: &[Recorded], _project: &str) -> Option<Job<Vec<String>>> {
         None
     }
+    /// The defaults of a new session of the project; `found` is what the journal gives (R-004).
+    fn session_defaults(&mut self, _project: &str, found: kapel_link::SessionDefaults) -> kapel_link::SessionDefaults {
+        found
+    }
     /// The ids of the code rules of the project.
     fn rules(&mut self, _project: &str) -> Vec<String> {
         Vec::new()
