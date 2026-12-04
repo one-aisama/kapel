@@ -77,6 +77,11 @@ pub trait WorkSource {
         None
     }
 
+    /// Starts a session; gives the id of the new session.
+    fn start_session(&mut self, _draft: &SessionDraft) -> Result<String, Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
     /// Answers the open question of a session; `option` counts from 0.
     fn answer(&mut self, _id: &str, _option: usize) -> Result<(), Refusal> {
         Err(Refusal::Unavailable)
