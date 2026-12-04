@@ -1,8 +1,10 @@
 //! The rows of the connect and systems pages, folded from the journal (R-120, R-136, R-137, R-138).
 
 use kapel_journal::Recorded;
-use kapel_link::{ConnectionRow, DeviceRow, SystemRow};
-use kapel_project::systemuse::users_of;
+use kapel_link::{ConnectionRecordRow, ConnectionRow, DeviceRow, SystemRow};
+use kapel_project::{connections::project_connections, systemuse::users_of};
+use kapel_sessions::Registry;
+use kapel_system::connection::Connections;
 use kapel_system::envlink::Environments;
 use kapel_system::feed::Harness;
 use kapel_wire::{envjournal::role_uses, envsessions::open_sessions, systemword::systems_from_journal};
@@ -56,6 +58,31 @@ pub fn connections(events: &[Recorded]) -> Vec<ConnectionRow> {
         .collect()
 }
 
+/// One row for every connection the project lists, the primary first; none while it has no listing (R-140).
+pub fn connection_records(events: &[Recorded], project: &str) -> Vec<ConnectionRecordRow> {
+    let Some(listing) = project_connections(project, events) else {
+        return Vec::new();
+    };
+    let links = Environments::from_events(events);
+    let (added, sessions) = (Connections::from_events(events), Registry::from_events(events));
+    let row = |name: &str| {
+        let record = added.get(name);
+        let open = sessions.list().into_iter().filter(|entry| {
+            entry.state.is_none_or(|state| !state.is_terminal()) && entry.record.connection.as_deref() == Some(name)
+        });
+        ConnectionRecordRow {
+            name: name.to_string(),
+            harness: record.map(|c| c.harness.clone()).unwrap_or_default(),
+            login: record.map(|c| c.login.clone()).unwrap_or_default(),
+            device: record.map(|c| c.device.clone()).unwrap_or_default(),
+            connected: record.is_some_and(|c| links.is_connected(&c.harness)),
+            primary: name == listing.primary,
+            open_sessions: open.map(|_| 1).sum(),
+        }
+    };
+    listing.order().into_iter().map(row).collect()
+}
+
 /// One row for every system, archived ones too, sorted by name.
 pub fn systems(events: &[Recorded]) -> Result<Vec<SystemRow>, String> {
     let store = systems_from_journal(events).map_err(|error| format!("{error:?}"))?;
@@ -74,7 +101,12 @@ pub fn systems(events: &[Recorded]) -> Result<Vec<SystemRow>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::Backend;
+    use crate::live::NoLive;
     use kapel_core::core::Core;
+    use kapel_core::pages::{Pages, Refusal};
+    use kapel_link::{Action, Page, Query};
+    use kapel_system::connection::{Connection, added_event};
     use kapel_system::envlink::{LinkKind, link_event};
     use serde_json::{Value, json};
     use std::path::PathBuf;
@@ -164,6 +196,56 @@ mod tests {
         assert_eq!(serde_json::to_value(systems(core.events_after(0))?)?, expected);
         put(&mut core, "p", "system_created", "center", None, json!({}))?;
         assert!(systems(core.events_after(0)).is_err_and(|error| error.contains("Replay")));
+        Ok(())
+    }
+
+    #[test]
+    fn the_connection_records_of_a_project_show_its_listed_ones_the_primary_first() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-records-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let package = json!({"version": 1, "elements": [], "docs": []});
+        let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
+        let data = json!({"card": card, "package": package});
+        put(&mut core, "p", "project_registered", "owner", None, data)?;
+        for name in ["a", "b", "c"] {
+            core.record(added_event(&Connection {
+                name: name.into(),
+                harness: "claude_code".into(),
+                login: format!("login-{name}"),
+                device: "d1".into(),
+            }))?;
+        }
+        core.record(link_event(LinkKind::Connected, "claude_code"))?;
+        let session = json!({
+            "number": "1", "device": "d1", "folder": "f", "role": "executor", "model": "m",
+            "effort": "low", "permissions": "default", "variant": "executor",
+            "system": {"name": "web", "package_version": "1"}, "connection": "c",
+        });
+        put(&mut core, "p", "session_created", "executor", None, session)?;
+        let mut backend = Backend::new(NoLive);
+        let query = Query::ConnectionRecords { project: "p".into() };
+        assert_eq!(backend.page_at(&core, &query, 0), Ok(Page::ConnectionRecords(vec![])));
+        let set = Action::SetProjectConnections {
+            project: "p".into(),
+            connections: vec!["a".into(), "c".into()],
+            primary: "c".into(),
+        };
+        backend.act(&mut core, &set).map_err(|e| format!("{e:?}"))?;
+        let row = |name: &str, primary: bool, open_sessions: u32| ConnectionRecordRow {
+            name: name.into(),
+            harness: "claude_code".into(),
+            login: format!("login-{name}"),
+            device: "d1".into(),
+            connected: true,
+            primary,
+            open_sessions,
+        };
+        let expected = vec![row("c", true, 1), row("a", false, 0)];
+        assert_eq!(backend.page_at(&core, &query, 0), Ok(Page::ConnectionRecords(expected)));
+        let unknown = Query::ConnectionRecords { project: "nope".into() };
+        let refused = backend.page_at(&core, &unknown, 0);
+        assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
         Ok(())
     }
 }
