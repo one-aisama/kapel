@@ -315,22 +315,32 @@ fn launch(journal: &Path, socket: &Path, log: &Path) -> std::io::Result<u32> {
 const STATUS_WAIT: Duration = Duration::from_secs(5);
 
 /// Asks the core on `socket` for its units and writes `<id> <status or ->` per line; exit code 3 when nothing can be
-/// connected to, 4 when the core accepts the connection but gives no state within `wait`.
+/// connected to, 1 with the core's message when it answers with an error, 4 when it gives no state and no error within
+/// `wait` or before it closes.
 fn status(socket: &Path, out: &mut impl Write, wait: Duration) -> i32 {
     // `request` does not tell a failed connect from a failed reply, so the connect is tried on its own first.
     if connect(socket).is_err() {
         drop(writeln!(out, "kapel core is not running"));
         return 3;
     }
-    let state = request(socket, "{\"type\":\"state\"}", wait).ok().and_then(|lines| {
+    // The first error is the cause: after a refused hello the core refuses the state request too.
+    let answer = request(socket, "{\"type\":\"state\"}", wait).ok().and_then(|lines| {
         lines.iter().find_map(|l| match serde_json::from_str(l) {
-            Ok(Response::State { units, journal_fault }) => Some((units, journal_fault)),
+            Ok(Response::State { units, journal_fault }) => Some(Ok((units, journal_fault))),
+            Ok(Response::Error { message, .. }) => Some(Err(message)),
             _ => None,
         })
     });
-    let Some((units, fault)) = state else {
-        drop(writeln!(out, "kapel core is busy"));
-        return 4;
+    let (units, fault) = match answer {
+        Some(Ok(state)) => state,
+        Some(Err(message)) => {
+            drop(writeln!(out, "kapel core error: {message}"));
+            return 1;
+        }
+        None => {
+            drop(writeln!(out, "kapel core is busy"));
+            return 4;
+        }
     };
     if let Some(line) = kapel::wire_health::fault_line(fault.as_deref()) {
         let _ = writeln!(out, "{line}");
@@ -446,7 +456,9 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_core::channel::UnixListener;
     use kapel_core::server::serve_ticking;
+    use std::io::Read;
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -718,6 +730,43 @@ mod tests {
             (gone_code, String::from_utf8(gone)?),
             (3, "kapel core is not running\n".to_string())
         );
+        Ok(())
+    }
+
+    #[test]
+    fn status_tells_an_error_reply_from_a_close_without_an_answer() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = temp("reply")?;
+        let refused = concat!(
+            r#"{"type":"error","code":"unsupported_version","message":"this core speaks protocol version 2"}"#,
+            "\n",
+            r#"{"type":"error","code":"not_ready","message":"send hello first"}"#,
+            "\n",
+        );
+        let hello = "{\"type\":\"hello\",\"version\":1,\"core\":\"0.1.0\"}\n";
+        let cases = [
+            (refused, 1, "kapel core error: this core speaks protocol version 2\n"),
+            (hello, 4, "kapel core is busy\n"),
+            ("", 4, "kapel core is busy\n"),
+        ];
+        for (n, (reply, code, text)) in cases.into_iter().enumerate() {
+            let socket = dir.join(format!("{n}.sock"));
+            let listener = UnixListener::bind(&socket)?;
+            // `status` connects twice: the probe, then the request.
+            let server = std::thread::spawn(move || -> std::io::Result<()> {
+                for _ in 0..2 {
+                    let mut stream = listener.accept()?.0;
+                    // Everything is read first: closing on unread input can reset the connection.
+                    stream.read_to_end(&mut Vec::new())?;
+                    // The probe is already gone, so its write may fail.
+                    drop(stream.write_all(reply.as_bytes()));
+                }
+                Ok(())
+            });
+            let mut out = Vec::new();
+            let got = status(&socket, &mut out, STATUS_WAIT);
+            server.join().map_err(|_| "server thread panicked")??;
+            assert_eq!((got, String::from_utf8(out)?), (code, text.to_string()));
+        }
         Ok(())
     }
 
