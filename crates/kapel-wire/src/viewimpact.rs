@@ -3,16 +3,22 @@
 use crate::base::draft_in;
 use crate::centerapply::ApplyError;
 use crate::gated::end_run;
+use crate::linestart::open_run;
 use crate::pick::statuses;
+use crate::status::record_move_in;
 use crate::viewchange::view_record;
 use crate::word::words_from_events;
 use kapel_core::core::Core;
 use kapel_model::{Role, RunOutcome, UnitStatus};
-use kapel_plan::PlanFile;
+use kapel_plan::{MoveProof, PlanFile};
 use kapel_reqs::redirect::confirmed_impact;
 use serde_json::json;
 
 const IMPACT: &str = "view_impact";
+const NO_PROOF: MoveProof = MoveProof {
+    merged: false,
+    full_run_green: false,
+};
 
 /// Applies the confirmed view `id` once and returns the units it parked; without the owner's yes it is refused and
 /// nothing is recorded. A second call records nothing and parks nothing.
@@ -38,8 +44,15 @@ pub fn apply_view(core: &mut Core, project: &str, plan: &PlanFile, id: &str) -> 
             let data = json!({"id": id, "retelling": record.retelling()});
             core.record(draft_in(project, "view_redirected", Role::Program, Some(&unit), data))?;
             if statuses.get(&unit) == Some(&UnitStatus::Running) {
-                end_run(core, project, &unit, RunOutcome::NoResult, UnitStatus::WaitsAnswer)
-                    .map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
+                // A unit is running from the moment it is given out, so it may have no run to end yet.
+                if open_run(core.events_after(0), project, &unit).is_some() {
+                    end_run(core, project, &unit, RunOutcome::NoResult, UnitStatus::WaitsAnswer)
+                        .map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
+                } else {
+                    let to = UnitStatus::WaitsAnswer;
+                    record_move_in(core, project, &unit, to, Role::Program, &NO_PROOF)
+                        .map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
+                }
                 parked.push(unit);
             }
         }
@@ -52,13 +65,11 @@ mod tests {
     use super::*;
     use crate::centercase::open_cases;
     use crate::centerfacts::case_prompt;
-    use crate::linestart::open_run;
     use crate::runevents::record_run_started;
-    use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use crate::viewchange::{record_request, record_retelling};
     use crate::word::record_word;
-    use kapel_plan::{MoveProof, parse_plan};
+    use kapel_plan::parse_plan;
     use kapel_runs::run::RunId;
     use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
 
@@ -70,17 +81,16 @@ mod tests {
             "wave=1\nitem=[{id='A',title='t',wave=1,parent=['R-046']},{id='B',title='t',wave=1,parent=['R-001']}]\n"
                 .to_string();
         let units = ["U-1", "U-2", "U-3", "U-4", "U-5"];
-        let proof = MoveProof {
-            merged: false,
-            full_run_green: false,
-        };
         for (n, unit) in (1..).zip(units) {
             let item = if n == 2 || n == 4 { "A" } else { "B" };
             text += &format!("[[unit]]\nid='{unit}'\nitem='{item}'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n");
             for to in [UnitStatus::InList, UnitStatus::Running] {
-                record_move_in(&mut core, "web", unit, to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+                record_move_in(&mut core, "web", unit, to, Role::Program, &NO_PROOF).map_err(|e| format!("{e:?}"))?;
             }
-            record_run_started(&mut core, "web", RunId(n), unit, "d")?;
+            // The affected U-4 is given out only: running, with no run started.
+            if n != 4 {
+                record_run_started(&mut core, "web", RunId(n), unit, "d")?;
+            }
         }
         let plan = parse_plan(&text).map_err(|e| format!("{e:?}"))?;
         let id = record_request(&mut core, "web", "new").map_err(|e| format!("{e:?}"))?;
