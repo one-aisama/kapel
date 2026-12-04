@@ -1,6 +1,6 @@
 //! Records in the journal which listed units wait for a slot (R-040).
 
-use crate::pick::statuses;
+use crate::pick::{enlist, statuses};
 use crate::status::{MoveRecordError, record_move_in};
 use kapel_core::core::Core;
 use kapel_model::{Role, UnitStatus};
@@ -23,6 +23,24 @@ pub fn sync(core: &mut Core, project: &str, plan: &PlanFile) -> Result<(), MoveR
             _ => continue,
         };
         record_move_in(core, project, &entry.unit, to, Role::Program, &proof)?;
+    }
+    Ok(())
+}
+
+/// For a start the device desk holds back: enlists the plan units that have no status and moves every ready unit
+/// of the list to `WaitsSlot`; records nothing when nothing changes (R-039). [`sync`] puts them back.
+pub fn hold(core: &mut Core, project: &str, plan: &PlanFile) -> Result<(), MoveRecordError> {
+    enlist(core, project, plan)?;
+    let known = statuses(core, project);
+    let proof = MoveProof {
+        merged: false,
+        full_run_green: false,
+    };
+    let ready = task_list(plan, &known, None)
+        .into_iter()
+        .filter(|e| e.state == TaskState::Ready && known.get(&e.unit) == Some(&UnitStatus::InList));
+    for entry in ready {
+        record_move_in(core, project, &entry.unit, UnitStatus::WaitsSlot, Role::Program, &proof)?;
     }
     Ok(())
 }
