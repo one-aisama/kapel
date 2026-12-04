@@ -88,6 +88,12 @@ pub enum Action {
         login: String,
         device: String,
     },
+    /// The connections a project lists from now on and its primary one (R-140).
+    SetProjectConnections {
+        project: String,
+        connections: Vec<String>,
+        primary: String,
+    },
     ArchiveSystem {
         name: String,
     },
@@ -220,6 +226,11 @@ mod tests {
                 harness: s(),
                 login: s(),
                 device: s(),
+            },
+            Action::SetProjectConnections {
+                project: s(),
+                connections: vec![s()],
+                primary: s(),
             },
             Action::ArchiveSystem { name: s() },
             Action::CopySystem {

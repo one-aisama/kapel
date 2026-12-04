@@ -11,11 +11,11 @@ use kapel_core::pages::{ActLater, Later, Pages, Refusal};
 use kapel_device::DeviceId;
 use kapel_journal::Recorded;
 use kapel_link::{
-    Action, DeviceRow, Done, Health, Machine, NewProject, NotificationKind, Page, Processes, ProjectInfo,
-    ProjectSessions, ProjectSettings, Query,
+    Action, ConnectionRow, DeviceRow, Done, Health, Machine, NewProject, NotificationKind, Page, Processes,
+    ProjectInfo, ProjectSessions, ProjectSettings, Query,
 };
 use kapel_plan::PlanFile;
-use kapel_project::{archive, projectsystem, registry::registry};
+use kapel_project::{archive, connections::project_connections, projectsystem, registry::registry};
 use kapel_runs::list::RunList;
 use kapel_system::connection::Connection;
 use kapel_wire::centerplan::with_cuts;
@@ -43,6 +43,25 @@ fn machine(row: DeviceRow, events: &[Recorded]) -> Machine {
         memory_total_mb: None,
         cpu_percent: None,
     }
+}
+
+/// The connections the project lists, the primary first; every environment while it has no listing (R-140).
+fn settings_connections(events: &[Recorded], project: &str) -> Vec<ConnectionRow> {
+    let Some(listing) = project_connections(project, events) else {
+        return connect::connections(events);
+    };
+    let usable = create::choices(events).connections;
+    let row = |name: &str| {
+        let found = usable.iter().find(|row| row.name == name).cloned();
+        // The choices leave out a connection only while its harness is not connected.
+        found.unwrap_or_else(|| ConnectionRow {
+            name: name.to_string(),
+            connected: false,
+            projects: vec![project.to_string()],
+            open_sessions: 0,
+        })
+    };
+    listing.order().into_iter().map(row).collect()
 }
 
 /// The plan as the journal changes it (R-031). The pages have no requirements document: a parent the plan
@@ -172,7 +191,7 @@ impl<L: Live> Backend<L> {
                     archived: archive::archived(p, events),
                     system: projectsystem::current_system(p, events),
                     systems: systems.into_iter().filter(|s| !s.archived).map(|s| s.name).collect(),
-                    connections: connect::connections(events),
+                    connections: settings_connections(events, p),
                 })
             }
             (Query::ProjectMetrics { .. }, Some(p)) => {
@@ -326,6 +345,11 @@ impl<L: Live> Pages for Backend<L> {
                 };
                 connectionactions::add(core, &connection)
             }
+            Action::SetProjectConnections {
+                project,
+                connections,
+                primary,
+            } => connectionactions::set(core, project, connections, primary),
             Action::ArchiveSystem { name } => systemactions::archive(core, name),
             Action::CopySystem {
                 source,
