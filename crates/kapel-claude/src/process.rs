@@ -24,7 +24,7 @@ pub enum Event {
     ReadError(std::io::Error),
 }
 
-/// A running child with a line-based two-way stream; killed when dropped.
+/// A running child with a line-based two-way stream; killed when dropped (on unix with its whole process group).
 pub struct Process {
     child: Child,
     stdin: ChildStdin,
@@ -34,7 +34,11 @@ pub struct Process {
 impl Process {
     /// Start `program args…` (a local `claude` or an `ssh user@host /path/to/run.sh` command).
     pub fn spawn(program: &str, args: &[String]) -> Result<Self, ProcessError> {
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        // A group of its own, so that the helpers the child starts can be ended with it (R-101).
+        #[cfg(unix)]
+        command.process_group(0);
+        let mut child = command
             .args(args)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -98,13 +102,91 @@ impl Process {
         self.lines.recv().await
     }
 
-    /// Kill the child and wait for it.
+    /// Kill the child (on unix its whole process group) and wait for it.
     pub async fn kill(&mut self) -> Result<(), ProcessError> {
+        self.end_group();
         Ok(self.child.kill().await?)
     }
 
-    /// Kill the child and wait for it.
+    /// Kill the child (on unix its whole process group, also if the child already exited) and wait for it.
     pub async fn close(mut self) -> Result<(), ProcessError> {
         self.kill().await
+    }
+
+    /// SIGKILL to the child's process group, only while the child is not reaped: until then its id cannot be reused.
+    #[cfg(unix)]
+    fn end_group(&self) {
+        use rustix::process::{Pid, Signal, kill_process_group};
+        // `id` is `None` once the child was waited for.
+        let id = self.child.id().and_then(|id| i32::try_from(id).ok());
+        if let Some(group) = id.and_then(Pid::from_raw) {
+            // A failure leaves nothing more to do for the group; the child itself is killed by the caller.
+            let _ = kill_process_group(group, Signal::KILL);
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn end_group(&self) {}
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        // Runs before `child` is dropped, so the group is signalled before anything can reap the child.
+        self.end_group();
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use rustix::process::{Pid, test_kill_process};
+    use std::time::Duration;
+
+    type R = Result<(), Box<dyn std::error::Error>>;
+
+    /// A shell that starts a background sleep, writes the sleep's pid to the file `$0` and waits for it.
+    const HELPER: &str = r#"sleep 30 & echo $! > "$0.new" && mv "$0.new" "$0"; wait"#;
+
+    /// Start the shell; returns it with the pid of its background sleep.
+    async fn with_helper(name: &str) -> Result<(Process, Pid), Box<dyn std::error::Error>> {
+        let file = std::env::temp_dir().join(format!("kapel-claude-group-{}-{name}", std::process::id()));
+        let path = file.to_str().ok_or("path is not UTF-8")?;
+        let process = Process::spawn("sh", &["-c".into(), HELPER.into(), path.into()])?;
+        for _ in 0..100 {
+            if let Ok(text) = std::fs::read_to_string(&file) {
+                std::fs::remove_file(&file)?;
+                let pid = Pid::from_raw(text.trim().parse()?).ok_or("pid is zero")?;
+                test_kill_process(pid)?;
+                return Ok((process, pid));
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Err("no pid file".into())
+    }
+
+    async fn gone_within_5s(pid: Pid) -> bool {
+        for _ in 0..100 {
+            if test_kill_process(pid).is_err() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        false
+    }
+
+    #[tokio::test]
+    async fn close_ends_the_helpers_of_the_child() -> R {
+        let (process, helper) = with_helper("close").await?;
+        process.close().await?;
+        assert!(gone_within_5s(helper).await);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn drop_ends_the_helpers_of_the_child() -> R {
+        let (process, helper) = with_helper("drop").await?;
+        drop(process);
+        assert!(gone_within_5s(helper).await);
+        Ok(())
     }
 }
