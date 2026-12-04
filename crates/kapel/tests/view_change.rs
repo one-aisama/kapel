@@ -2,8 +2,7 @@
 #![cfg(unix)]
 
 use kapel_core::client::CoreLink;
-use kapel_journal::State;
-use kapel_journal::read::read_all;
+use kapel_journal::{State, read::read_all};
 use kapel_link::{Action, Link, Page, Query};
 use kapel_model::UnitStatus;
 use std::path::PathBuf;
@@ -37,20 +36,15 @@ unit = [
 ]
 "#;
 
-/// The stand-in claude. An executor writes its process id to `$OUT.<unit>` and keeps its turn open. The center
-/// retells the view.
+/// The stand-in claude: an executor writes its process id to `$OUT.<unit>`; the center retells the view.
 const CLAUDE: &str = r#"#!/bin/sh
 [ "$1" = --version ] && { echo 1.0.0; exit 0; }
-model="$*"
 init='{"type":"system","subtype":"init","session_id":"s","model":"m1","claude_code_version":"1.0.0","capabilities":[]}'
 while read -r line; do
     case "$line" in *'"type":"user"'*) ;; *) continue ;; esac
-    case "$model" in
+    case "$*" in
         *c1*)
-            case "$line" in
-                *'changed a view'*)
-                    answer='DECISION: view\n{\"retelling\":\"the wall is blue\",\"requirements\":[1]}' ;;
-            esac
+            case "$line" in *'changed a view'*) answer='DECISION: view\n{\"retelling\":\"the wall is blue\",\"requirements\":[1]}' ;; esac
             echo "$init"
             printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"'"$answer"'"}' ;;
         *)
@@ -61,8 +55,7 @@ while read -r line; do
 done
 "#;
 
-/// Builds the temp project and the stand-in programs; a child writes the scripts, so this
-/// process never holds them open.
+/// Builds the temp project and the stand-ins in a child, so this process never holds them open.
 const SETUP: &str = r#"
 mkdir -p "$1/repo/.kapel" "$1/bin" && printf '%s' "$4" > "$1/bin/claude" &&
 printf '#!/bin/sh\necho 1.0\n' > "$1/bin/bwrap" && cp "$1/bin/bwrap" "$1/bin/socat" && chmod +x "$1"/bin/* &&
@@ -72,13 +65,12 @@ printf '### R-001 One\n- What: a wall\n\n### R-002 Two\n- What: a door\n' > reqs
 git add -A && git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm start
 "#;
 
-/// The served core, once started, and its temp folder; both go away also after a failed assert.
+/// The served core and its temp folder, removed also after a failed assert: stop ends the sessions, kill the core.
 struct Served(Option<Child>, PathBuf);
 
 impl Drop for Served {
     fn drop(&mut self) {
         if let Some(core) = &mut self.0 {
-            // A stop ends the sessions too; the kill is for a core that does not answer.
             let mut stop = Command::new(env!("CARGO_BIN_EXE_kapel"));
             drop(stop.arg("stop").arg("--socket").arg(self.1.join("s.sock")).output());
             drop(core.kill());
@@ -106,34 +98,26 @@ fn a_sent_view_comes_back_as_a_retelling_to_confirm() -> R {
     let mut sh = Command::new("sh");
     sh.args(["-c", SETUP, "sh"]).arg(&dir).args([PROJECT, PLAN, CLAUDE]);
     assert!(sh.status()?.success());
-    let (journal, socket, out) = (dir.join("j.jsonl"), dir.join("s.sock"), dir.join("out"));
-    let log = dir.join("core.log");
-    let mut path = dir.join("bin").into_os_string();
-    path.push(":");
-    path.push(std::env::var_os("PATH").unwrap_or_default());
+    let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
+    let path = format!("{}:{}", dir.join("bin").display(), std::env::var("PATH")?);
     let mut serve = Command::new(env!("CARGO_BIN_EXE_kapel"));
-    serve.arg("serve").arg("--journal").arg(&journal);
-    serve
-        .arg("--socket")
-        .arg(&socket)
-        .arg("--project")
-        .arg(dir.join("repo"));
-    serve.env("PATH", path).env("HOME", &dir).env("OUT", &out);
+    serve.args(["serve", "--journal", "j.jsonl"]);
+    serve.args(["--socket", "s.sock", "--project", "repo"]);
+    serve.current_dir(&dir).env("PATH", path).env("HOME", &dir);
     serve.env("XDG_CONFIG_HOME", &dir).env("XDG_DATA_HOME", &dir);
-    serve.stdout(Stdio::null()).stderr(std::fs::File::create(&log)?);
+    serve.env("OUT", dir.join("out")).stdout(Stdio::null());
+    serve.stderr(std::fs::File::create(dir.join("core.log"))?);
     served.0 = Some(serve.spawn()?);
     let seen = || {
-        let log = std::fs::read_to_string(&log).unwrap_or_default();
+        let log = std::fs::read_to_string(dir.join("core.log")).unwrap_or_default();
         let events = read_all(&journal).map(|read| read.events);
         format!("the core: {log}\njournal: {events:#?}")
     };
     let (first, second) = (dir.join("out.U-1"), dir.join("out.U-2"));
     wait_for("both executor sessions", &seen, || first.exists() && second.exists())?;
     let mut link = CoreLink::new(socket.clone(), Duration::from_secs(5));
-    let change = Action::ChangeView {
-        project: "sample".into(),
-        text: "paint the wall blue".into(),
-    };
+    let (project, text) = ("sample".into(), "paint the wall blue".into());
+    let change = Action::ChangeView { project, text };
     link.act(&change).map_err(|e| format!("{e:?}; {}", seen()))?;
     let mut asked = None;
     wait_for("the retelling to confirm", &seen, || {
@@ -142,15 +126,14 @@ fn a_sent_view_comes_back_as_a_retelling_to_confirm() -> R {
         }
         asked.is_some()
     })?;
-    let asked = asked.ok_or("no notification")?;
-    assert!(asked.title.contains("the wall is blue"), "{asked:?}");
+    let title = asked.ok_or("no notification")?.title;
+    assert!(title.contains("the wall is blue"), "{title}");
     let state = State::from_events(&read_all(&journal)?.events);
     for (unit, file) in [("U-1", &first), ("U-2", &second)] {
         let status = state.status_in("sample", unit);
         assert_eq!(status, Some(UnitStatus::Running), "{unit}; {}", seen());
-        let mut probe = Command::new("sh");
-        probe.args(["-c", r#"kill -0 "$1""#, "sh"]);
-        probe.arg(std::fs::read_to_string(file)?.trim());
+        let (mut probe, pid) = (Command::new("sh"), std::fs::read_to_string(file)?);
+        probe.args(["-c", r#"kill -0 "$1""#, "sh", pid.trim()]);
         assert!(probe.status()?.success(), "{unit}; {}", seen());
     }
     Ok(())
