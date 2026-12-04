@@ -29,6 +29,7 @@ impl PageImpl for Notices {
                 NoticeKind::Question => "notices.kind_question",
                 NoticeKind::Release => "notices.kind_release",
                 NoticeKind::Security => "notices.kind_security",
+                NoticeKind::Usage => "notices.kind_usage",
                 NoticeKind::Other => "notices.kind_other",
             });
             let answers = answers(&notice);
@@ -74,10 +75,10 @@ impl PageImpl for Notices {
         let Some(notice) = app.source.notices().into_iter().nth(win.sel) else {
             return;
         };
-        let question = notice.kind == NoticeKind::Question;
+        let by_digit = notice.kind.by_digit();
         let option = match key {
-            '1'..='9' if question => usize::from(key as u8 - b'1'),
-            'y' | 'n' if !question => usize::from(key == 'n'),
+            '1'..='9' if by_digit => usize::from(key as u8 - b'1'),
+            'y' | 'n' if !by_digit => usize::from(key == 'n'),
             'y' | 'n' => return app.say(t("notices.need_digit")),
             '1'..='9' => return app.say(t("notices.need_yes_no")),
             _ => return,
@@ -86,7 +87,7 @@ impl PageImpl for Notices {
             return app.say(t("notices.no_option"));
         };
         let done = match notice.kind {
-            NoticeKind::Question => "notices.done_question",
+            NoticeKind::Question | NoticeKind::Usage => "notices.done_question",
             NoticeKind::Release => "notices.done_release",
             NoticeKind::Security => "notices.done_security",
             NoticeKind::Other => "notices.done_other",
@@ -104,7 +105,7 @@ impl PageImpl for Notices {
 
 /// The answer keys of an item with their words, in the order of the options.
 fn answers(notice: &Notice) -> Vec<(String, String)> {
-    if notice.kind == NoticeKind::Question {
+    if notice.kind.by_digit() {
         let numbered = notice.options.iter().enumerate();
         return numbered.map(|(k, word)| ((k + 1).to_string(), word.clone())).collect();
     }

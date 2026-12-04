@@ -62,6 +62,8 @@ pub enum NotificationKind {
     Question,
     VersionRelease,
     Security,
+    /// The usage of a subscription reached its threshold.
+    Usage,
     Other,
 }
 

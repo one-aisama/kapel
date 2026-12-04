@@ -25,6 +25,7 @@ fn kind(item: &Notification) -> NoticeKind {
         NotificationKind::Other if options(item).is_empty() => NoticeKind::Other,
         NotificationKind::Question | NotificationKind::Other => NoticeKind::Question,
         NotificationKind::VersionRelease => NoticeKind::Release,
+        NotificationKind::Usage => NoticeKind::Usage,
         NotificationKind::Permission | NotificationKind::Security => NoticeKind::Security,
     }
 }
@@ -33,7 +34,7 @@ fn kind(item: &Notification) -> NoticeKind {
 fn notice(item: Notification) -> Notice {
     let kind = kind(&item);
     let options = match kind {
-        NoticeKind::Question => options(&item).to_vec(),
+        NoticeKind::Question | NoticeKind::Usage => options(&item).to_vec(),
         NoticeKind::Release | NoticeKind::Security | NoticeKind::Other => Vec::new(),
     };
     let project = || Target::Project(item.project.clone());
@@ -52,7 +53,7 @@ fn notice(item: Notification) -> Notice {
 /// answers to its question, allow or deny to its permission request. The words of a yes, a no
 /// and a deny are fixed English ones: the record does not depend on the interface language.
 fn reply(item: &Notification, option: usize) -> Option<Reply> {
-    if kind(item) == NoticeKind::Question {
+    if kind(item).by_digit() {
         let text = options(item).get(option)?.clone();
         return match item.questions.first() {
             Some(ask) => Some(Reply::Answers {
@@ -234,6 +235,29 @@ mod tests {
         let expected = Action::Answer {
             notification: "bare".to_owned(),
             reply: Reply::Yes { text: "yes".to_owned() },
+        };
+        assert_eq!(*sent.borrow(), [expected]);
+    }
+
+    #[test]
+    fn a_usage_item_has_its_own_label_and_is_answered_by_digit() {
+        let usage = vec![item("usage", NotificationKind::Usage, None, &["Seen"])];
+        let (source, sent) = live(Ok(Page::Notifications(usage)), Ok(Done { seq: None }));
+        assert_eq!(source.notices()[0].kind, NoticeKind::Usage);
+        let mut app = App::new(Box::new(source));
+        ctrl(&mut app, 'w');
+        let shown = render_text(&mut app, 160, 48);
+        assert!(shown.contains(&t("notices.kind_usage")));
+        assert!(!shown.contains(&t("notices.kind_question")));
+        typed(&mut app, "1");
+        let done = fill("notices.done_question", &[("answer", "Seen")]);
+        assert!(render_text(&mut app, 160, 48).contains(&done));
+        let expected = Action::Answer {
+            notification: "usage".to_owned(),
+            reply: Reply::Choice {
+                index: 0,
+                text: "Seen".to_owned(),
+            },
         };
         assert_eq!(*sent.borrow(), [expected]);
     }

@@ -8,8 +8,17 @@ pub enum NoticeKind {
     Question,
     Release,
     Security,
+    /// The usage of a subscription reached its threshold.
+    Usage,
     /// Any other yes or no item.
     Other,
+}
+
+impl NoticeKind {
+    /// Whether an item of this kind is answered by the digit of an option, not by yes or no.
+    pub fn by_digit(self) -> bool {
+        matches!(self, Self::Question | Self::Usage)
+    }
 }
 
 /// What an item is about.
@@ -31,7 +40,7 @@ pub struct Notice {
     pub source: String,
     pub text: String,
     pub kind: NoticeKind,
-    /// The options of a question; empty for the other kinds, which are answered yes or no.
+    /// The options of an item answered by digit; empty for the other kinds, which are answered yes or no.
     pub options: Vec<String>,
     pub target: Target,
 }
