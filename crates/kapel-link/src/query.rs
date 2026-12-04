@@ -48,6 +48,9 @@ pub enum Query {
         project: String,
         run: String,
     },
+    Norms {
+        project: String,
+    },
     Sessions,
     Processes,
     Devices,
@@ -99,6 +102,7 @@ mod tests {
                 project: project(),
                 run: "r".to_string(),
             },
+            Query::Norms { project: project() },
             Query::Sessions,
             Query::Processes,
             Query::Devices,

@@ -65,6 +65,7 @@ pub struct SessionExecutor<H: Harness> {
     rules: CodeRules,
     line_cap: Option<RunCap>,
     admitted: Option<(String, Started)>,
+    sole_device: Option<String>,
 }
 
 impl<H: Harness> SessionExecutor<H> {
@@ -76,7 +77,15 @@ impl<H: Harness> SessionExecutor<H> {
             rules,
             line_cap,
             admitted: None,
+            sole_device: None,
         }
+    }
+
+    /// Every run of this executor goes to the device `name`, so it waits for room there (R-064, R-067).
+    #[must_use]
+    pub fn with_sole_device(mut self, name: impl Into<String>) -> Self {
+        self.sole_device = Some(name.into());
+        self
     }
 
     /// What the harness asks for; a blank session number is refused without an event.
@@ -260,6 +269,10 @@ impl<H: Harness> Executor for SessionExecutor<H> {
     fn must_wait(&mut self, unit: &str) -> bool {
         let needs = self.needs(unit);
         needs.is_ok_and(|(_, needs)| self.harness.must_wait(unit, &needs))
+    }
+
+    fn sole_device(&self) -> Option<String> {
+        self.sole_device.clone()
     }
 
     fn admit(&mut self, unit: &str, events: &[Recorded]) -> Result<Option<String>, Rejected> {

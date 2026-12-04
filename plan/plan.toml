@@ -20804,7 +20804,7 @@ what = """R-077, R-133, R-053. winrunner.rs plus the dependency kapel-winsandbox
 id = "U-1847"
 item = "P-017"
 title = "kapel-runs: the owner side starts the runner as the gate user"
-deps = ["U-1846", "U-1842"]
+deps = ["U-2069", "U-1842"]
 files = ["crates/kapel-runs/src/winowner.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-runs"
@@ -23173,3 +23173,69 @@ files = ["crates/kapel/src/ownersessionssh.rs", "crates/kapel/src/ownersession.r
 size = 90
 check = "cargo test -p kapel"
 what = """R-004: in ownersessionssh.rs add launch_owner_ssh; the shared launch of ownersession.rs takes the optional far device. Test with the stand-in ssh: the command and the prompt reach the device and the record is journaled; a missing folder journals nothing."""
+
+# ---------- units added by a sub-center for item P-049: SC-105: the creation session takes the chosen system's center model
+
+[[unit]]
+id = "U-2064"
+item = "P-049"
+title = "The creation session of a new project takes the chosen system's center model"
+deps = []
+files = ["crates/kapel/src/pagescreation.rs"]
+size = 55
+check = "cargo test -p kapel"
+what = """R-142, R-013, R-106. crates/kapel/src/pagescreation.rs center_start (used for this device and for ssh devices): the session model is kapel_wire::rolemodel::system_role_models(events, &new.system).get(kapel_sessions::rolemodel::ModelRole::Center) when set, else parts.model (as centerlaunch.rs launch_center does). The effort stays parts.effort. One compact test in the module using its existing helpers: with a role_model_changed for the chosen system (set through set_system_role_model on a journal that holds that system) the creation start asks for that model; a model set for another system changes nothing."""
+
+# ---------- units added by a sub-center for item P-048: SC-104: review notes (R-051)
+
+[[unit]]
+id = "U-2065"
+item = "P-048"
+title = "Test: the versions page shows a restored version"
+deps = []
+files = ["crates/kapel-pages/src/versions.rs"]
+size = 50
+check = "cargo test -p kapel-pages"
+what = """R-051 review note, R-082: no test of the versions page of kapel-pages covers a restored version. Add one test in the style of the existing test of versions.rs: a journal where stable was rolled back so that a restored version exists; the page row of the restored version holds the version whose code it holds, the restored commit and the stable mark, and the current stable number is the restored one. Tests only."""
+
+[[unit]]
+id = "U-2066"
+item = "P-048"
+title = "Test: a failed version publish is not tried again by the same process"
+deps = []
+files = ["crates/kapel/src/fullrunner.rs"]
+size = 45
+check = "cargo test -p kapel"
+what = """R-051 review note, R-080: no test covers the repair of a missing version in fullrunner.rs when the publish fails without a journal fault (for example an unreadable earlier version_published event of the project). Add one test beside the existing repair test: after an advance the full runner remembers the commit as unpublished, a further advance publishes nothing and keeps it, and no journal fault is set. Tests only."""
+
+[[unit]]
+id = "U-2067"
+item = "P-048"
+title = "Test: a second END_WAVE line and END_WAVE where only gaps are read are refused"
+deps = []
+files = ["crates/kapel-wire/src/centergap.rs"]
+size = 30
+check = "cargo test -p kapel-wire"
+what = """R-051 review note, R-049: the unit tests of centergap.rs cover neither the refusal of a second END_WAVE line by split_lines nor the refusal of an END_WAVE line by split_gaps. Add tests for both in the style of the existing ones. Tests only."""
+
+# ---------- cut of U-1846 by the center: SC-101: 163 added lines, over the size limit; the result file must lie where the step cannot write. U-1846 dropped; its draft is on unit/U-1846.
+
+[[unit]]
+id = "U-2068"
+item = "P-017"
+title = "kapel-runs: the request and the result of a Windows gate step"
+deps = ["U-2049", "U-1839"]
+files = ["crates/kapel-runs/src/winrunner.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-053. winrunner.rs, the part for all systems: the Request of one step (serde, the JSON of a request file, unknown fields refused), run_request(path) which removes an earlier result file, runs the step and writes the exit code or 'timed out' to the result file (any failure is an error and leaves no result file), and read_result giving Option<i32>: a missing, partial or other text and a time out are no result. In this unit the function that runs the step only fails as unsupported, on every system. Draft: the dropped unit's code is on branch unit/U-1846 (git show unit/U-1846:crates/kapel-runs/src/winrunner.rs); take only this part, its all-systems tests and the module line in lib.rs; no new dependency."""
+
+[[unit]]
+id = "U-2069"
+item = "P-017"
+title = "kapel-runs: the runner starts a Windows gate step under a restricted token"
+deps = ["U-2068"]
+files = ["crates/kapel-runs/src/winrunner.rs", "crates/kapel-runs/src/wingrant.rs", "crates/kapel-runs/Cargo.toml", "docs/code-map.md", "Cargo.lock"]
+size = 90
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-053. winrunner.rs, the Windows run, with the dependency kapel-winsandbox: restricted token (restricting SIDs: run SID, logon SID, Everyone; default access list: logon SID, run SID, SYSTEM, own user), kill-on-close job, start of the step on the desktop of the request, wait with the time limit; other systems keep failing. The step must not be able to write its own result: in wingrant.rs add the folder 'result' of the run folder to the entries as modify for the gate user only, never for the run SID, say why in a comment, and adjust the entry test; the result file of a request lies there. Draft: branch unit/U-1846 (git show unit/U-1846:crates/kapel-runs/src/winrunner.rs); take only the Windows run and its Windows test (it uses the system temp folder as the working folder of the step). The Linux gate does not compile this part, so before handing in run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh test -p kapel-runs'; it must pass (exit 78 means busy: try again)."""

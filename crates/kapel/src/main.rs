@@ -8,7 +8,7 @@ use kapel::projectfiles::load_project;
 use kapel::serve::{local_driver, pages};
 use kapel::stop::stop;
 use kapel::wire_projectcli::{on_stopped_core, register, run, run_step};
-use kapel_core::channel::UnixStream;
+use kapel_core::channel::{UnixStream, connect};
 use kapel_core::client::CoreLink;
 use kapel_core::core::Core;
 use kapel_core::failures::agent_check_unavailable;
@@ -311,19 +311,26 @@ fn launch(journal: &Path, socket: &Path, log: &Path) -> std::io::Result<u32> {
     Err(std::io::Error::other("the core did not start"))
 }
 
-/// Asks the core on `socket` for its units and writes `<id> <status or ->` per line; exit code 3 when no core answers.
-fn status(socket: &Path, out: &mut impl Write) -> i32 {
-    let state = request(socket, "{\"type\":\"state\"}", Duration::from_secs(5))
-        .ok()
-        .and_then(|lines| {
-            lines.iter().find_map(|l| match serde_json::from_str(l) {
-                Ok(Response::State { units, journal_fault }) => Some((units, journal_fault)),
-                _ => None,
-            })
-        });
-    let Some((units, fault)) = state else {
+/// Longest `status` waits for the state of a core it has connected to.
+const STATUS_WAIT: Duration = Duration::from_secs(5);
+
+/// Asks the core on `socket` for its units and writes `<id> <status or ->` per line; exit code 3 when nothing can be
+/// connected to, 4 when the core accepts the connection but gives no state within `wait`.
+fn status(socket: &Path, out: &mut impl Write, wait: Duration) -> i32 {
+    // `request` does not tell a failed connect from a failed reply, so the connect is tried on its own first.
+    if connect(socket).is_err() {
         drop(writeln!(out, "kapel core is not running"));
         return 3;
+    }
+    let state = request(socket, "{\"type\":\"state\"}", wait).ok().and_then(|lines| {
+        lines.iter().find_map(|l| match serde_json::from_str(l) {
+            Ok(Response::State { units, journal_fault }) => Some((units, journal_fault)),
+            _ => None,
+        })
+    });
+    let Some((units, fault)) = state else {
+        drop(writeln!(out, "kapel core is busy"));
+        return 4;
     };
     if let Some(line) = kapel::wire_health::fault_line(fault.as_deref()) {
         let _ = writeln!(out, "{line}");
@@ -390,7 +397,7 @@ fn main() {
             }
         },
         Command::Status { socket } => match socket.or(default_socket) {
-            Some(socket) => status(&socket, &mut std::io::stdout()),
+            Some(socket) => status(&socket, &mut std::io::stdout(), STATUS_WAIT),
             None => {
                 eprintln!("kapel status: no home directory; pass --socket");
                 2
@@ -439,6 +446,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_core::server::serve_ticking;
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -663,11 +671,53 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         let mut out = Vec::new();
-        let code = status(&socket, &mut out);
+        let code = status(&socket, &mut out, STATUS_WAIT);
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         let served = server.join().map_err(|_| "server thread panicked")?;
         served?;
         assert_eq!((code, String::from_utf8(out)?), (0, "U-1 running\n".to_string()));
+        Ok(())
+    }
+
+    #[test]
+    fn status_tells_a_busy_core_from_one_that_is_not_running() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = temp("busy")?;
+        let socket = dir.join("s.sock");
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let unit = serde_json::json!({"seq": 1, "kind": "status", "project": "kapel", "who": {"role": "program"},
+            "unit": "U-1", "data": {"status": "running"}});
+        core.append(serde_json::from_value(unit)?)?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let (s, flag) = (socket.clone(), stop.clone());
+        let (entered, in_tick) = std::sync::mpsc::channel();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            serve_ticking(core, &s, flag, Duration::MAX, move |_| {
+                let _ = entered.send(());
+                let _ = held.recv();
+            })
+        });
+        // A guard against a hang, not a speed limit.
+        let patience = Duration::from_secs(60);
+        in_tick.recv_timeout(patience)?;
+        let mut busy = Vec::new();
+        let busy_code = status(&socket, &mut busy, Duration::from_millis(200));
+        drop(release);
+        let mut free = Vec::new();
+        let free_code = status(&socket, &mut free, patience);
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        server.join().map_err(|_| "server thread panicked")??;
+        let mut gone = Vec::new();
+        let gone_code = status(&socket, &mut gone, patience);
+        assert_eq!(
+            (busy_code, String::from_utf8(busy)?),
+            (4, "kapel core is busy\n".to_string())
+        );
+        assert_eq!((free_code, String::from_utf8(free)?), (0, "U-1 running\n".to_string()));
+        assert_eq!(
+            (gone_code, String::from_utf8(gone)?),
+            (3, "kapel core is not running\n".to_string())
+        );
         Ok(())
     }
 
@@ -735,7 +785,7 @@ mod tests {
     fn status_without_a_core_exits_with_code_3() -> Result<(), Box<dyn std::error::Error>> {
         let dir = temp("none")?;
         let mut out = Vec::new();
-        let code = status(&dir.join("none.sock"), &mut out);
+        let code = status(&dir.join("none.sock"), &mut out, STATUS_WAIT);
         assert_eq!(
             (code, String::from_utf8(out)?),
             (3, "kapel core is not running\n".to_string())
