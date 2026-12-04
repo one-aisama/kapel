@@ -1,8 +1,8 @@
 //! The Settings tab of the project card: the project system and the connections with their settings (R-127).
 
 use crate::app::App;
-use crate::data::card::{CardInfo, Link};
-use crate::draw::rows::{Align, Row, Table, blank, c, cols, cs, head, item, text};
+use crate::data::card::{CardInfo, Limit, Link};
+use crate::draw::rows::{Align, Row, Table, blank, c, cols, cs, head, item, kv, text};
 use crate::draw::view::View;
 use crate::pages::{Page, PageImpl, Win};
 use crate::text::{fill, t};
@@ -28,6 +28,28 @@ fn settings_rows(card: &CardInfo) -> Vec<Row> {
         item(vec![c(&link.label), model, effort, c(link.state.label())]).t(&table)
     }));
     rows.extend([blank(), text(t("card.links_added_in_connect"))]);
+    rows
+}
+
+/// The read-only block of limits: each setting with its value, then one line per change of it.
+fn limit_rows(limits: &[Limit]) -> Vec<Row> {
+    if limits.is_empty() {
+        return Vec::new();
+    }
+    let mut rows = vec![blank(), head(t("card.head_limits"))];
+    for limit in limits {
+        rows.push(kv(&limit.name, limit.value.to_string()));
+        rows.extend(limit.history.iter().map(|change| {
+            let (was, became) = (change.was.to_string(), change.became.to_string());
+            let values = [
+                ("was", was.as_str()),
+                ("became", became.as_str()),
+                ("who", change.who.as_str()),
+                ("why", change.why.as_str()),
+            ];
+            text(fill("card.limit_change", &values))
+        }));
+    }
     rows
 }
 
@@ -67,8 +89,10 @@ impl PageImpl for Settings {
         };
         let card = app.source.card_info(name);
         let none = || vec![text(t("card.no_info"))];
+        let mut rows = card.map_or_else(none, |card| settings_rows(&card));
+        rows.extend(limit_rows(&app.source.limits(name)));
         View {
-            rows: card.map_or_else(none, |card| settings_rows(&card)),
+            rows,
             ..View::default()
         }
     }
@@ -112,7 +136,41 @@ mod tests {
         assert_eq!(labels[..2], [system, t("card.norms_row")]);
         assert_eq!(labels[2..], links);
         let lines: Vec<_> = view.rows.iter().map(row_text).collect();
-        assert_eq!(lines.len(), 6 + links.len() + 1, "{lines:?}");
+        assert_eq!(lines.len(), 6 + links.len() + 1 + 5, "{lines:?}");
+    }
+
+    fn lines_of(project: &str) -> Vec<String> {
+        let mut app = sample_app();
+        app.project_page(project, 5);
+        let view = app.win().map(|w| Settings.view(&app, w)).unwrap_or_default();
+        view.rows.iter().map(row_text).collect()
+    }
+
+    #[test]
+    fn the_limits_with_their_changes_follow_the_connections() {
+        let values = [
+            ("was", "4"),
+            ("became", "6"),
+            ("who", "owner"),
+            ("why", "more units finish at once"),
+        ];
+        let expected = [
+            t("card.links_added_in_connect"),
+            String::new(),
+            t("card.head_limits"),
+            "merge_window 6".to_owned(),
+            fill("card.limit_change", &values),
+            "rules_core_limit 200".to_owned(),
+        ];
+        let lines = lines_of("shop-bot");
+        assert!(lines.ends_with(&expected), "{lines:?}");
+    }
+
+    #[test]
+    fn without_limits_there_is_no_block() {
+        let lines = lines_of("crm-sync");
+        assert_eq!(lines.last(), Some(&t("card.links_added_in_connect")), "{lines:?}");
+        assert!(!lines.contains(&t("card.head_limits")), "{lines:?}");
     }
 
     #[test]
