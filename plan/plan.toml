@@ -23026,7 +23026,7 @@ what = """R-004. New page crates/kapel-tui/src/pages/new_session.rs (Page::NewSe
 id = "U-2055"
 item = "P-038"
 title = "TUI: the New session panel starts or continues a session and opens it"
-deps = ["U-2054"]
+deps = ["U-2253"]
 files = ["crates/kapel-tui/src/pages/new_session.rs", "locales/tui/work.ru.toml", "locales/tui/work.en.toml"]
 size = 90
 check = "cargo test -p kapel-tui"
@@ -25163,3 +25163,35 @@ files = ["crates/kapel-wire/src/declaredhistory.rs"]
 size = 55
 check = "cargo test -p kapel-wire"
 what = """R-144, R-106. In kapel-wire declaredhistory merge the project overrides of the setting (declaredlog replay) into the rows in journal order with level project. Test: a system change and a project override both appear with their level. Take only this part of the draft."""
+
+# ---------- cut of U-2054 by the center: over the size limit (244 added lines). U-2054 dropped; its draft is on unit/U-2054.
+
+[[unit]]
+id = "U-2251"
+item = "P-038"
+title = "TUI: the New session panel page and its rows"
+deps = ["U-2248", "U-2044"]
+files = ["crates/kapel-tui/src/pages/new_session.rs", "crates/kapel-tui/src/pages/mod.rs", "crates/kapel-tui/src/app.rs", "locales/tui/work.ru.toml", "locales/tui/work.en.toml", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-004. New page crates/kapel-tui/src/pages/new_session.rs (Page::NewSession in pages/mod.rs, in implementation() and in the page test list): NewSessionForm { draft: SessionDraft, number: String } kept in app::PageStates; pub fn open(app, project) fills the draft from source.session_defaults(project) (an empty draft with that project without one), opens the page and puts the cursor on the start row. The view shows the rows project, device, folder, role, model, effort, permissions, message, session number to continue (empty = a new session) and the start row; project, role, effort and permissions are marked as choices; labels are the locale keys work.new_* in both locale files; the hints reuse the newproject hint keys. Changing the fields is the next units; no left/right hint yet is needed. Test, without a stand-in source: on the sample source open gives a draft of that project with the cursor on the start row. Draft: the dropped unit's code is on branch unit/U-2054 (`git show unit/U-2054:crates/kapel-tui/src/pages/new_session.rs` and its diff); take only this part. Keep the added lines under the limit of 150."""
+
+[[unit]]
+id = "U-2252"
+item = "P-038"
+title = "TUI: typing into the fields of the New session panel"
+deps = ["U-2251"]
+files = ["crates/kapel-tui/src/pages/new_session.rs"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """R-004. crates/kapel-tui/src/pages/new_session.rs: form_key of the page: typing and Backspace edit the text of the rows device, folder, model, message and session number (a Ctrl or Alt combination adds no text); other rows leave the key to the common handling. Test with key presses on the sample source: the typed texts land in their fields. Choices with the arrows are the next unit. Draft: branch unit/U-2054 (`git show unit/U-2054:crates/kapel-tui/src/pages/new_session.rs`); take only this part."""
+
+[[unit]]
+id = "U-2253"
+item = "P-038"
+title = "TUI: the arrows change the choices of the New session panel"
+deps = ["U-2252"]
+files = ["crates/kapel-tui/src/pages/new_session.rs"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-004. crates/kapel-tui/src/pages/new_session.rs: left and right change project (names of source.projects(), round the ends; another project refills the whole draft from its defaults), role (center, executor, reviewer), effort (low, medium, high, max) and permissions (default, accept_edits, plan, bypass); the hint of the arrows shows on these rows. Test with a stand-in source with two projects: the arrows change the choices and the draft of another project comes from its defaults. Draft: branch unit/U-2054 (`git show unit/U-2054:crates/kapel-tui/src/pages/new_session.rs`); this part completes the draft. Keep the added lines under the limit of 150."""
