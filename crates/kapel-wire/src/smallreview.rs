@@ -88,8 +88,8 @@ pub enum SmallReview {
     Group(Vec<BatchUnit>),
 }
 
-/// The commit of the unit's hand-in that no status move follows, and whether a later reviewer session or
-/// batch review took it.
+/// The commit of the unit's hand-in that no status move follows, and whether a later reviewer session, batch
+/// review or rejected batch review took it.
 fn standing_hand_in<'a>(events: &'a [Recorded], project: &str, unit: &str) -> Option<(&'a str, bool)> {
     let mut found = None;
     let ours = events.iter().map(Recorded::event);
@@ -98,7 +98,7 @@ fn standing_hand_in<'a>(events: &'a [Recorded], project: &str, unit: &str) -> Op
             "result_handed_in" => found = e.commit.as_deref().map(|commit| (commit, false)),
             STATUS_KIND => found = None,
             "session_created" if e.who.role == Role::Reviewer => found = found.map(|(commit, _)| (commit, true)),
-            "batch_review_started" => found = found.map(|(commit, _)| (commit, true)),
+            "batch_review_started" | "batch_review_rejected" => found = found.map(|(commit, _)| (commit, true)),
             _ => {}
         }
     }
@@ -313,6 +313,21 @@ mod tests {
         assert!(review(&core, "B").is_err_and(|why| why.contains("bad revision")));
         handed_in_at(&mut core, "B", "large")?;
         assert_eq!(review(&core, "A")?, "A");
+        Ok(())
+    }
+
+    #[test]
+    fn a_hand_in_of_a_rejected_batch_joins_no_later_group() -> R {
+        let dir = TestDir::new("smallreview", "rejected")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        handed_in(&mut core, "A")?;
+        handed_in(&mut core, "B")?;
+        let rejected = draft_in("p", "batch_review_rejected", Role::Program, Some("B"), json!({}));
+        core.record(rejected)?;
+        assert_eq!(review(&core, "A")?, "A");
+        assert!(review(&core, "B").is_err_and(|why| why.contains("no hand-in waiting")));
+        handed_in(&mut core, "B")?;
+        assert_eq!(review(&core, "A")?, "BA");
         Ok(())
     }
 
