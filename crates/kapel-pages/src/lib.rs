@@ -31,4 +31,5 @@ pub mod tree;
 pub mod tuisettings;
 pub mod usageaction;
 pub mod versions;
+pub mod viewaction;
 pub mod withdrawunit;

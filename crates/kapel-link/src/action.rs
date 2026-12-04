@@ -167,6 +167,11 @@ pub enum Action {
         version: Option<String>,
         text: String,
     },
+    /// The owner's changed view of a project, in their own words (R-046).
+    ChangeView {
+        project: String,
+        text: String,
+    },
 }
 
 #[cfg(test)]
@@ -294,6 +299,10 @@ mod tests {
             Action::Remark {
                 project: s(),
                 version: Some(s()),
+                text: s(),
+            },
+            Action::ChangeView {
+                project: s(),
                 text: s(),
             },
         ];
