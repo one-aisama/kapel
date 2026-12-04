@@ -283,6 +283,15 @@ mod tests {
     }
 
     #[test]
+    fn setting_elements_are_listed_in_no_section() {
+        let mut web = packaged();
+        let listed = |web: &System| ViewSection::ALL.map(|s| items(web, s));
+        let before = listed(&web);
+        web.package.elements.push(element("tls", ElementKind::Setting, true));
+        assert_eq!(listed(&web), before);
+    }
+
+    #[test]
     fn the_code_map_is_listed_apart_from_the_other_docs() {
         let mut web = system("web");
         web.package.docs = vec![doc("guide"), doc("code-map"), doc("api")];

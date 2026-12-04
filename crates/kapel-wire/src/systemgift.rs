@@ -38,7 +38,8 @@ fn prompt(system: &System) -> String {
     let mut blocks = vec![format!("## Rules of the system {}", system.name), system.logic.clone()];
     let rules = system.rules.iter();
     blocks.extend(rules.map(|p| format!("### {}: {}\n{}", p.id, p.description, p.body)));
-    let elements = system.package.elements.iter().filter(|e| e.enabled);
+    let elements = system.package.elements.iter();
+    let elements = elements.filter(|e| e.enabled && e.kind != ElementKind::Setting);
     let (rules, others): (Vec<&Element>, Vec<&Element>) = elements.partition(|e| e.kind == ElementKind::Rule);
     blocks.extend(rules.iter().map(|e| format!("### {}\n{}", e.id, e.text)));
     if !others.is_empty() {
@@ -153,6 +154,10 @@ mod tests {
                     element("tone", ElementKind::Rule, true),
                     element("lint", ElementKind::Check, true),
                     element("gone", ElementKind::Rule, false),
+                    Element {
+                        text: "name = 'tls'\ngroup = 'net'\ndomain = 'number'\ndefault = 1\nreason = 'safe'".into(),
+                        ..element("tls", ElementKind::Setting, true)
+                    },
                 ],
                 docs: vec![],
             },

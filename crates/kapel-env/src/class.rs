@@ -10,7 +10,7 @@ pub enum Class {
     Quality,
 }
 
-/// Whether an element is a guard, a check or a rule.
+/// Whether an element is a guard, a check, a rule or a setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ElementKind {
@@ -18,6 +18,8 @@ pub enum ElementKind {
     Check,
     /// Text given to agents, never run.
     Rule,
+    /// A declaration of a setting (R-144); its class is the class of the setting.
+    Setting,
 }
 
 /// Subject of the rule; the first four topics always make an element security-class.
@@ -38,7 +40,7 @@ impl Topic {
     }
 }
 
-/// A guard, check or rule with its class.
+/// A guard, check, rule or setting with its class.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Element {
     pub id: String,
@@ -160,6 +162,13 @@ mod tests {
         let s = serde_json::to_string(&ElementKind::Rule).unwrap_or_default();
         assert_eq!(s, "\"rule\"");
         assert_eq!(serde_json::from_str::<ElementKind>(&s).ok(), Some(ElementKind::Rule));
+    }
+
+    #[test]
+    fn a_setting_kind_is_named_setting() {
+        let s = serde_json::to_string(&ElementKind::Setting).unwrap_or_default();
+        assert_eq!(s, "\"setting\"");
+        assert_eq!(serde_json::from_str::<ElementKind>(&s).ok(), Some(ElementKind::Setting));
     }
 
     #[test]
