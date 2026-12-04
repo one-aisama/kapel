@@ -111,72 +111,56 @@ mod tests {
     use kapel_journal::{Journal, read_all};
     use kapel_project::steplog::step_event;
     use kapel_runs::local::Limiter;
-    use std::path::PathBuf;
     use std::time::Duration;
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
-    fn env() -> StepEnv {
-        StepEnv {
+    /// A temp project repository.
+    fn project(tag: &str) -> Result<Dir, Box<dyn std::error::Error>> {
+        let dir = Dir::new(tag)?;
+        core_git(&dir.0, &["init", "-q", "-b", "main"])?;
+        Ok(dir)
+    }
+
+    #[test]
+    fn attempts_follow_what_is_written_and_what_the_owner_said() -> Outcome {
+        let dir = project("attempt-steps")?;
+        let path = dir.0.join("journal.jsonl");
+        let env = StepEnv {
             claude: "claude".into(),
             limiter: Limiter::default(),
             review_timeout: Duration::from_secs(10),
-        }
-    }
-
-    /// A temp project repository and its journal.
-    fn project(tag: &str) -> Result<(Dir, PathBuf), Box<dyn std::error::Error>> {
-        let dir = Dir::new(tag)?;
-        core_git(&dir.0, &["init", "-q", "-b", "main"])?;
-        let journal = dir.0.join("journal.jsonl");
-        Ok((dir, journal))
-    }
-
-    fn tried(dir: &Dir, journal: &Path, step: Step) -> Result<Attempt, Box<dyn std::error::Error>> {
-        Ok(attempt(&dir.0, &read_all(journal)?.events, step, &env()))
-    }
-
-    fn pass(journal: &Path, step: Step) -> Outcome {
-        Journal::open(journal)?.append(step_event("demo", step, program()))?;
-        Ok(())
-    }
-
-    #[test]
-    fn a_missing_description_is_not_written_and_a_good_one_is_done() -> Outcome {
-        let (dir, journal) = project("attempt-description")?;
+        };
+        let tried = |step| read_all(&path).map(|read| attempt(&dir.0, &read.events, step, &env));
         let file = dir.0.join(".kapel/template/description.toml");
         let text = std::fs::read_to_string(&file)?;
         std::fs::remove_file(&file)?;
-        let result = tried(&dir, &journal, Step::Description)?;
+        let result = tried(Step::Description)?;
         assert!(matches!(result, Attempt::NotWritten), "{result:?}");
         std::fs::write(&file, text)?;
-        let result = tried(&dir, &journal, Step::Description)?;
-        assert!(matches!(result, Attempt::Done(_)), "{result:?}");
-        Ok(())
-    }
-
-    #[test]
-    fn a_seeded_requirements_file_is_not_written_and_a_retelling_waits_for_the_word() -> Outcome {
-        let (dir, journal) = project("attempt-word")?;
-        for step in [Step::Description, Step::Principles] {
-            pass(&journal, step)?;
-        }
-        for (path, text) in seed_files("demo", "main", "linux") {
-            if path == "docs/requirements.md" {
-                std::fs::write(dir.0.join("requirements.md"), text)?;
+        let result = tried(Step::Description)?;
+        let Attempt::Done(done) = result else {
+            return Err(format!("{result:?}").into());
+        };
+        let mut journal = Journal::open(&path)?;
+        journal.append(done)?;
+        journal.append(step_event("demo", Step::Principles, program()))?;
+        for (at, seeded) in seed_files("demo", "main", "linux") {
+            if at == "docs/requirements.md" {
+                std::fs::write(dir.0.join("requirements.md"), seeded)?;
             }
         }
-        let result = tried(&dir, &journal, Step::Requirements)?;
+        let result = tried(Step::Requirements)?;
         assert!(matches!(result, Attempt::NotWritten), "{result:?}");
-        pass(&journal, Step::Requirements)?;
-        let result = tried(&dir, &journal, Step::ViewConfirmation)?;
+        journal.append(step_event("demo", Step::Requirements, program()))?;
+        let result = tried(Step::ViewConfirmation)?;
         assert!(matches!(result, Attempt::WaitsWord), "{result:?}");
         Ok(())
     }
 
     #[test]
     fn commit_folder_leaves_only_the_secret_files_uncommitted() -> Outcome {
-        let (dir, _) = project("attempt-commit")?;
+        let dir = project("attempt-commit")?;
         std::fs::write(dir.0.join(".env"), "x")?;
         std::fs::write(dir.0.join(".kapel/server.key"), "x")?;
         // The second call has nothing to commit but the secret files.
