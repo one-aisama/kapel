@@ -362,6 +362,7 @@
 | `crates/kapel-tui/src/live.rs` | The live source of the pages: reads and acts over the client link (R-125). |
 | `crates/kapel-tui/src/live/card.rs` | The live project card: the structure and information of a project and the choice of its system (R-127). |
 | `crates/kapel-tui/src/live/card/environment.rs` | The mapping of the environment section of the link to the project card (R-107, R-084). |
+| `crates/kapel-tui/src/live/card/limits.rs` | The mapping of the numeric settings of the link to the project card (R-106). |
 | `crates/kapel-tui/src/live/card/merge.rs` | The mapping of the merge section of the link to the project card (R-107). |
 | `crates/kapel-tui/src/live/devices.rs` | The live devices and Processes page: the devices and machines of the link, its jobs and their journal (R-120). |
 | `crates/kapel-tui/src/live/newproject.rs` | The live new project steps: the folders of a device and the creation of folders and projects (R-142). |
