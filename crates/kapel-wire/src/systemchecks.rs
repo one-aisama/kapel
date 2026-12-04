@@ -1,6 +1,7 @@
 //! The checks of the system a unit works under, for the gate to run (R-135, R-084, R-053).
 
 use crate::systemword::{JournalSystemsError, systems_from_journal};
+use kapel_env::checkscope::{ScopeError, Step, read_scope};
 use kapel_env::class::ElementKind;
 use kapel_journal::Recorded;
 use kapel_project::systemuse::system_of_unit;
@@ -19,10 +20,13 @@ pub enum SystemChecksError {
     History(JournalSystemsError),
     #[error("the system the unit was given out under is not known: {0}")]
     Unknown(String),
+    #[error("the scope of the check {check} cannot be read: {error}")]
+    Scope { check: String, error: ScopeError },
 }
 
-/// The enabled checks, in package order, of the current content of the system the unit was given
-/// out under; guards are not gate steps. Empty when no give-out under a system was recorded.
+/// The enabled checks of the gate step, in package order, of the current content of the system the
+/// unit was given out under; guards and rules are not gate steps. Empty when no give-out under a
+/// system was recorded.
 pub fn system_checks(project: &str, unit: &str, events: &[Recorded]) -> Result<Vec<SystemCheck>, SystemChecksError> {
     let Some(name) = system_of_unit(project, unit, events) else {
         return Ok(Vec::new());
@@ -31,14 +35,23 @@ pub fn system_checks(project: &str, unit: &str, events: &[Recorded]) -> Result<V
     let Some(entry) = store.get(&name) else {
         return Err(SystemChecksError::Unknown(name));
     };
-    let elements = entry.system().package.elements.iter();
-    Ok(elements
-        .filter(|element| element.kind == ElementKind::Check && element.enabled)
-        .map(|element| SystemCheck {
-            id: element.id.clone(),
-            script: element.text.clone(),
-        })
-        .collect())
+    let mut checks = Vec::new();
+    for element in &entry.system().package.elements {
+        if element.kind != ElementKind::Check || !element.enabled {
+            continue;
+        }
+        let scope = read_scope(&element.text).map_err(|error| SystemChecksError::Scope {
+            check: element.id.clone(),
+            error,
+        })?;
+        if scope.step == Step::Gate {
+            checks.push(SystemCheck {
+                id: element.id.clone(),
+                script: element.text.clone(),
+            });
+        }
+    }
+    Ok(checks)
 }
 
 #[cfg(test)]
@@ -88,6 +101,67 @@ mod tests {
                 docs: vec![],
             },
         }
+    }
+
+    fn scoped(id: &str, kind: ElementKind, text: &str) -> Element {
+        Element {
+            text: text.into(),
+            ..element(id, kind)
+        }
+    }
+
+    #[test]
+    fn only_checks_of_the_gate_step_are_returned_and_a_bad_scope_is_an_error() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = TestDir::new("systemchecks", "scope")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let who = |role| Who {
+            role,
+            session: Some("s7".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "kapel",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let check = |id, text| scoped(id, ElementKind::Check, text);
+        let mixed = vec![
+            check("skeleton", "#kapel step: skeleton\ntrue"),
+            check("named", "#kapel step: gate\ntrue"),
+            check("release", "#kapel step: release\ntrue"),
+            check("plain", "true"),
+            scoped("rule", ElementKind::Rule, "#kapel step: gate\nbe brief"),
+            scoped("words", ElementKind::Rule, "#kapel step: never"),
+        ];
+        let broken = vec![check("fine", "true"), check("bad", "#!/bin/sh\n#kapel step: never")];
+        for made in [system("mixed", mixed), system("broken", broken)] {
+            create_system(&mut core, asked, made).map_err(|e| format!("{e:?}"))?;
+        }
+        let guard = element("guard", ElementKind::Guard);
+        let reg = register(1, "p", ProjectKind::New, &system("x", vec![guard]).package);
+        core.record(registration_event(
+            &reg.map_err(|e| format!("{e:?}"))?,
+            who(Role::Owner),
+        )?)?;
+        for (name, unit) in [("mixed", "U-1"), ("broken", "U-2")] {
+            switch_project_system(&mut core, "p", who(Role::Owner), name)?;
+            let record = given_out_event("p", unit, core.events_after(0)).ok_or("no record")?;
+            core.record(record)?;
+        }
+
+        let got = system_checks("p", "U-1", core.events_after(0))?;
+        let ids: Vec<&str> = got.iter().map(|check| check.id.as_str()).collect();
+        assert_eq!(ids, ["named", "plain"]);
+
+        let error = system_checks("p", "U-2", core.events_after(0)).map_err(|error| error.to_string());
+        assert_eq!(
+            error,
+            Err("the scope of the check bad cannot be read: line 2: unknown step".to_string())
+        );
+        Ok(())
     }
 
     #[test]
