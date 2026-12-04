@@ -1,9 +1,9 @@
 //! Library of the `kapel` program: what the binary drives.
 
-pub mod cardversions;
 #[macro_use]
 mod logline;
 
+pub mod cardversions;
 pub mod centerdesk;
 pub mod centerlaunch;
 mod claudeargs;

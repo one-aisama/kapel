@@ -65,7 +65,6 @@ impl CardVersions {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::harness::tests::{Dir, harness};
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
