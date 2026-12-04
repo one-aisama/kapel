@@ -4,8 +4,10 @@ use crate::base::draft_in;
 use crate::buildloop::{LoopError, StepOutcome, refuse_archived};
 use crate::linestart::{Executor, Rejected};
 use crate::session::{record_created, record_created_for};
+use crate::smallreview::{SmallReview, small_review};
 use kapel_core::core::Core;
 use kapel_model::Role;
+use kapel_plan::PlanFile;
 use serde_json::json;
 
 /// Asks the executor for one fresh reviewer of the `units` and records the start. A group of one is an
@@ -57,14 +59,51 @@ pub fn start(
     }
 }
 
+/// The units one reviewer takes now that `unit` is handed in; `None`: it waits for its batch. A unit that gets no
+/// batch review, for one because its diff is not read, is reviewed alone.
+fn ask(core: &Core, plan: &PlanFile, project: &str, executor: &dyn Executor, unit: &str) -> Option<Vec<String>> {
+    let diff = |unit: &str, commit: &str| executor.unit_diff(unit, commit);
+    match small_review(plan, core.events_after(0), project, unit, &diff) {
+        Ok(SmallReview::Wait) => None,
+        Ok(SmallReview::Group(group)) => Some(group.into_iter().map(|u| u.id).collect()),
+        Err(_) => Some(vec![unit.to_string()]),
+    }
+}
+
+/// Reviews the accepted hand-in of `unit`: records `review_waits_batch` and starts nothing, or starts the reviewer.
+pub(crate) fn review_handed_in(
+    core: &mut Core,
+    plan: &PlanFile,
+    project: &str,
+    executor: &mut dyn Executor,
+    unit: &str,
+) -> Result<Vec<StepOutcome>, LoopError> {
+    let Some(units) = ask(core, plan, project, executor, unit) else {
+        let waits = draft_in(project, "review_waits_batch", Role::Program, Some(unit), json!({}));
+        core.record(waits)?;
+        return Ok(Vec::new());
+    };
+    start(core, project, executor, &units)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::buildloop::{Signal, step};
+    use crate::giveout::GiveOutInputs;
+    use crate::linestart::ExecutorStart;
+    use crate::pick::LoopContext;
     use crate::sessionexec::SessionExecutor;
     use crate::sessionexec::tests::StandIn;
+    use crate::status::record_move_in;
     use crate::testdir::TestDir;
+    use crate::unitdiff::UnitDiffError;
     use kapel_env::coderules::CodeRules;
-    use kapel_plan::parse_plan;
+    use kapel_journal::Recorded;
+    use kapel_metrics::settings::Settings;
+    use kapel_model::UnitStatus;
+    use kapel_plan::{MoveProof, UsageReading, parse_plan};
+    use kapel_sessions::SessionRecord;
 
     const PLAN: &str = r#"
 wave = 1
@@ -121,6 +160,100 @@ unit = [
             let last = core.events_after(0).last().ok_or("no event")?;
             assert_eq!(last.event().data, Some(json!({"session": "S-2"})));
         }
+        Ok(())
+    }
+
+    /// Every unit's commit adds one line under tests; keeps the units of each batch reviewer asked for.
+    struct Batching {
+        reviewer: SessionRecord,
+        batches: Vec<Vec<String>>,
+    }
+
+    impl Executor for Batching {
+        fn start(&mut self, _unit: &str) -> Result<ExecutorStart, String> {
+            Err("no executor starts here".into())
+        }
+
+        fn unit_diff(&self, unit: &str, _commit: &str) -> Result<String, UnitDiffError> {
+            Ok(format!(
+                "--- /dev/null\n+++ b/m/tests/{unit}.rs\n@@ -0,0 +1 @@\n+fn f() {{}}\n"
+            ))
+        }
+
+        fn batch_review(&mut self, units: &[String], _events: &[Recorded]) -> Option<Result<SessionRecord, Rejected>> {
+            self.batches.push(units.to_vec());
+            Some(Ok(self.reviewer.clone()))
+        }
+    }
+
+    #[test]
+    fn the_first_hand_in_waits_and_the_second_starts_one_reviewer_for_both() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("batchstart", "step")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let files = PLAN.replacen("files = []", r#"files = ["m/tests/U-001.rs"]"#, 1);
+        let plan = parse_plan(&files.replacen("files = []", r#"files = ["m/tests/U-002.rs"]"#, 1));
+        let plan = plan.map_err(|e| format!("{e:?}"))?;
+        let mut session = crate::buildloop::tests::StandIn(None).start("U-001")?.session;
+        session.folder = dir.to_string_lossy().into_owned();
+        let proof = MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        for (unit, number) in [("U-001", "S-1"), ("U-002", "S-2")] {
+            for to in [UnitStatus::InList, UnitStatus::Running] {
+                record_move_in(&mut core, "p", unit, to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+            }
+            session.number = number.into();
+            record_created_for(&mut core, &session, "p", unit)?;
+        }
+        session.number = "S-3".into();
+        session.role = Role::Reviewer;
+        let mut executor = Batching {
+            reviewer: session,
+            batches: Vec::new(),
+        };
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: Vec::new(),
+        };
+        let ctx = LoopContext {
+            plan: &plan,
+            project: "p",
+            inputs: &inputs,
+            settings: &Settings::default(),
+            running_subcenters: &[],
+        };
+        let mut hand_in = |session: &str, unit: &str| {
+            let before = core.events_after(0).len();
+            let signal = Signal::HandedIn {
+                session: session.into(),
+                unit: unit.into(),
+                commit: "c1".into(),
+            };
+            let reading = UsageReading { percent: 10 };
+            let outcomes = step(&mut core, &ctx, &mut executor, reading, signal).map_err(|e| format!("{e:?}"))?;
+            let recorded = core.events_after(0).iter().skip(before);
+            let kinds: Vec<_> = recorded.map(|r| r.event().kind.clone()).collect();
+            Ok::<_, String>((outcomes, kinds, executor.batches.clone()))
+        };
+        let accepted = |unit: &str| StepOutcome::HandedIn {
+            unit: unit.into(),
+            commit: "c1".into(),
+        };
+        let (outcomes, kinds, batches) = hand_in("S-1", "U-001")?;
+        assert_eq!(outcomes, [accepted("U-001")]);
+        assert_eq!(kinds, ["result_handed_in", "review_waits_batch"]);
+        assert!(batches.is_empty(), "{batches:?}");
+        let (outcomes, kinds, batches) = hand_in("S-2", "U-002")?;
+        let started = |unit: &str| StepOutcome::ReviewStarted {
+            unit: unit.into(),
+            session: "S-3".into(),
+        };
+        assert_eq!(outcomes, [accepted("U-002"), started("U-001"), started("U-002")]);
+        let batch = "batch_review_started";
+        assert_eq!(kinds, ["result_handed_in", "session_created", batch, batch]);
+        assert_eq!(batches, [["U-001", "U-002"]]);
         Ok(())
     }
 }
