@@ -1,4 +1,4 @@
-//! Connections of two harnesses are added to a served core and a project's listing is changed through its socket (R-140).
+//! Connections are added to a served core and a project's listing is changed; a later unit runs on the new primary (R-140).
 #![cfg(target_os = "linux")]
 
 use kapel::drive::serve_loop;
@@ -11,6 +11,7 @@ use kapel_project::connections::{CONNECTIONS_SET, project_connections};
 use kapel_system::connection::Connection;
 use kapel_system::envlink::{LinkKind, link_event};
 use kapel_wire::connectionlife::add_connection;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
@@ -32,6 +33,22 @@ required_systems = ["linux"]
 env_version = "1"
 roles.executor = { model = "m1", effort = "low" }
 roles.reviewer = { model = "m1", effort = "low" }
+"#;
+
+const PLAN: &str = r#"
+wave = 1
+item = [{ id = "P-1", title = "t", parent = ["R-001"], wave = 1 }]
+unit = [{ id = "U-1", item = "P-1", title = "t", files = ["b.txt"], size = 10, check = "test -f b.txt", what = "w" }]
+"#;
+
+/// The stand-in claude: on a user message writes the config folder it sees to `$0.seen` and answers with an
+/// init, without a result: its session stays the only one.
+const CLAUDE: &str = r#"#!/bin/sh
+while read -r line; do
+    case "$line" in *'"type":"user"'*) ;; *) continue ;; esac
+    printf '%s' "$CLAUDE_CONFIG_DIR" > "$0.seen"
+    printf '%s\n' '{"type":"system","subtype":"init","session_id":"h-1","model":"m1","capabilities":[]}'
+done
 "#;
 
 /// A temp folder that is removed on drop, also after a failed assert.
@@ -67,17 +84,40 @@ fn four_connections_are_offered_and_the_owner_changes_the_listing_of_a_project()
     ] {
         std::fs::write(repo.join(file), text)?;
     }
-    assert!(Command::new("git").args(["init", "-q"]).arg(&repo).status()?.success());
+    let git = |args: &[&str]| -> R {
+        let who = [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@localhost",
+            "-c",
+            "commit.gpgsign=false",
+        ];
+        let status = Command::new("git").arg("-C").arg(&repo).args(who).args(args).status()?;
+        assert!(status.success(), "git {args:?}");
+        Ok(())
+    };
+    git(&["init", "-q", "-b", "main"])?;
+    let claude = dir.join("claude");
+    // This binary has one test: no other thread starts a process while the script is open for writing.
+    std::fs::write(&claude, CLAUDE)?;
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755))?;
+    let logins = ["first", "second", "third"];
+    let folder = |login: &str| dir.join("logins").join(login).display().to_string();
+    let mut config_text = "usage_assumed_percent = 10\n[connection_dirs]\n".to_string();
+    for login in logins {
+        config_text += &format!("{login} = '{}'\n", folder(login));
+    }
+    let options = || ServeOptions {
+        project: repo.clone(),
+        config_text: config_text.clone(),
+        claude: claude.display().to_string(),
+    };
 
     let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
     let mut core = Core::open(&journal)?;
-    let options = ServeOptions {
-        project: repo,
-        config_text: "usage_assumed_percent = 10".into(),
-        // The plan holds no unit: no session is started.
-        claude: "true".into(),
-    };
-    let driver = build_driver(&mut core, options)?;
+    // The plan holds no unit yet: no session is started before the listing is changed.
+    let driver = build_driver(&mut core, options())?;
     // The socket refuses a harness that cannot be connected yet: the second harness is recorded directly.
     let foreign = Connection {
         name: "foreign".into(),
@@ -96,7 +136,6 @@ fn four_connections_are_offered_and_the_owner_changes_the_listing_of_a_project()
     let mut link = CoreLink::new(socket, LIMIT);
     // The socket appears only once the serving thread has bound it.
     wait_for("the socket", || link.page(&Query::Notifications).is_ok())?;
-    let logins = ["first", "second", "third"];
     for login in logins {
         link.act(&Action::AddConnection {
             name: login.into(),
@@ -122,11 +161,12 @@ fn four_connections_are_offered_and_the_owner_changes_the_listing_of_a_project()
         .map_err(|e| format!("{e:?}"))
     };
     set(["first", "second"], "first")?;
-    let changed = set(["second", "foreign"], "foreign")?;
+    set(["second", "foreign"], "foreign")?;
+    let changed = set(["second", "third"], "third")?;
 
     stop.store(true, SeqCst);
     served.join().map_err(|_| "server thread panicked")??;
-    let core = Core::open(&journal)?;
+    let mut core = Core::open(&journal)?;
     let events = core.events_after(0);
     let record = events.iter().map(|r| r.event()).rfind(|e| e.kind == CONNECTIONS_SET);
     let record = record.ok_or("no record of the listing")?;
@@ -135,6 +175,33 @@ fn four_connections_are_offered_and_the_owner_changes_the_listing_of_a_project()
         (Role::Owner, "sample", changed.seq)
     );
     let listed = project_connections("sample", events).ok_or("no connections")?;
-    assert_eq!(listed.order(), ["foreign", "second"]);
+    assert_eq!(listed.order(), ["third", "second"]);
+
+    // The plan gets its unit only now, so it is given out after the change.
+    std::fs::write(repo.join("plan.toml"), PLAN)?;
+    git(&["add", "-A"])?;
+    git(&["commit", "-q", "-m", "start"])?;
+    let mut driver = build_driver(&mut core, options())?;
+    let mut turns = Vec::new();
+    wait_for("the session of the unit", || {
+        turns.push(format!("{:?}", driver.turn(&mut core)));
+        core.events_after(0).iter().any(|r| r.event().kind == "session_init")
+    })
+    .map_err(|e| format!("{e}; last turn: {:?}", turns.last()))?;
+    let events: Vec<_> = core.events_after(0).iter().map(|r| r.event()).collect();
+    let created = events
+        .iter()
+        .find(|e| e.kind == "session_created" && e.unit.as_deref() == Some("U-1"));
+    let session = &created.ok_or("no session of the unit")?.who.session;
+    let of_session: Vec<_> = events
+        .iter()
+        .filter(|e| session.is_some() && e.who.session == *session)
+        .collect();
+    assert!(of_session.iter().any(|e| e.kind == "session_init"), "{of_session:#?}");
+    for event in of_session {
+        let named = event.data.as_ref().map(|d| &d["connection"]);
+        assert_eq!(named.and_then(|name| name.as_str()), Some("third"), "{event:?}");
+    }
+    assert_eq!(std::fs::read_to_string(dir.join("claude.seen"))?, folder("third"));
     Ok(())
 }
