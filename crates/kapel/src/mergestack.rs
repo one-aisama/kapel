@@ -7,8 +7,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 
-use kapel_core::core::Core;
+use kapel_core::core::{Core, CoreError};
 use kapel_journal::Recorded;
+use kapel_model::RunOutcome;
+use kapel_runs::run::RunId;
 use kapel_wire::buildloop::Signal;
 use kapel_wire::fullrun::fold;
 use kapel_wire::mergewindow::window_size;
@@ -16,11 +18,12 @@ use kapel_wire::settingslog::settings_from_events;
 use serde_json::{Value, json};
 
 use crate::feed::{FeedParts, program_event, steps_of_change, write};
+use crate::gaterun;
 use crate::localos::local_os;
-use crate::mergejob::{MergeAsk, Ran, Settled, retries, settle_on, spawn_merge_flagged};
+use crate::mergejob::{Checked, MergeAsk, Ran, Settled, retries, settle_on, spawn_merge_flagged};
 use crate::queued::next_queued;
 use crate::remoteclone::{RemoteRepo, core_git};
-use crate::retryplace;
+use crate::retryplace::{self, device_name};
 use crate::suite::Suites;
 use crate::touched;
 
@@ -32,6 +35,8 @@ pub(crate) struct Running {
     waited: Option<Arc<AtomicBool>>,
     /// The merge commit the next one starts on, as in [`MergeAsk::prepared`].
     prepared: Arc<OnceLock<Option<String>>>,
+    /// The entry of its gate in the run list (R-065).
+    run: Option<RunId>,
 }
 
 impl Running {
@@ -42,6 +47,7 @@ impl Running {
             thread,
             waited: None,
             prepared: Arc::default(),
+            run: None,
         }
     }
 }
@@ -52,6 +58,8 @@ pub(crate) struct MergeStack {
     pub(crate) running: VecDeque<Running>,
     /// The devices a further try of a merge gate may run on (R-064).
     pub(crate) fleet: BTreeMap<String, Arc<RemoteRepo>>,
+    /// Whether the merge gate runs left open by the previous process are ended.
+    swept: bool,
 }
 
 impl MergeStack {
@@ -59,6 +67,9 @@ impl MergeStack {
     /// it without a record. Merges start only in a call that settled nothing: until the loop has the
     /// signals of a settled merge, its unit still looks queued (R-041).
     pub(crate) fn step(&mut self, core: &mut Core, parts: &FeedParts, held: &mut HashSet<String>) -> Vec<Signal> {
+        if !self.swept {
+            self.swept = noted(gaterun::end_left_merges(core, &parts.project.name)).is_some();
+        }
         // Asked before the flags are read: a finished thread has set its flag, if it ever does.
         let finished = self.running.front().is_some_and(|run| run.thread.is_finished());
         for run in &mut self.running {
@@ -73,11 +84,18 @@ impl MergeStack {
             return Vec::new();
         };
         let ran = first.thread.join().map_err(|_| "the merge thread panicked".to_owned());
+        let outcome = match ran.as_ref().map(|ran| &ran.result) {
+            Ok(Ok(Checked::Merged { gate, .. })) => gate.outcome(),
+            _ => RunOutcome::NoResult,
+        };
+        end_run(core, parts, first.run, outcome);
         let settled = ran.map_or_else(Settled::Held, |ran| settle_on(core, ran, &self.fleet));
         let moved = matches!(&settled, Settled::Signals(signals)
             if signals.iter().any(|signal| matches!(signal, Signal::Merged { .. })));
         if !moved {
-            self.running.clear();
+            for dropped in self.running.drain(..) {
+                end_run(core, parts, dropped.run, RunOutcome::NoResult);
+            }
         }
         match settled {
             Settled::Signals(signals) => return signals,
@@ -94,7 +112,7 @@ impl MergeStack {
 
     /// Starts queued units while the check window has room, each on top of the prepared commit of
     /// the one before it; none while a red is open (R-074).
-    fn fill(&mut self, core: &Core, parts: &FeedParts, held: &HashSet<String>) {
+    fn fill(&mut self, core: &mut Core, parts: &FeedParts, held: &HashSet<String>) {
         let name = &parts.project.name;
         if fold(core, name).open_red.is_some() {
             return;
@@ -111,14 +129,17 @@ impl MergeStack {
             if matches!(below, Some(None)) {
                 return;
             }
+            let events = core.events_after(0);
             let Some((unit, change)) = next_queued(&parts.plan, events, name, &taken) else {
                 return;
             };
             taken.insert(unit.clone());
             let tries = retries(events, name, &unit);
             let place = retryplace::place(&self.fleet, local_os(), tries);
-            self.running
-                .push_back(start(parts, events, (unit, change), below.flatten(), place));
+            let device = device_name(place.as_deref()).to_owned();
+            let mut running = start(parts, events, (unit, change), below.flatten(), place);
+            running.run = noted(gaterun::begin_merge(core, name, &running.unit, &device));
+            self.running.push_back(running);
         }
     }
 }
@@ -161,6 +182,7 @@ fn start(
         thread,
         waited: Some(waited),
         prepared,
+        run: None,
     }
 }
 
@@ -174,6 +196,19 @@ fn touched_by(parts: &FeedParts, base: Option<&str>, change: &str) -> Option<Vec
     touched::changed(&parts.repo, fork.trim(), change)
 }
 
+/// Ends the run list entry of a merge that is settled or dropped.
+fn end_run(core: &mut Core, parts: &FeedParts, run: Option<RunId>, outcome: RunOutcome) {
+    if let Some(run) = run {
+        noted(gaterun::end(core, &parts.project.name, run, outcome));
+    }
+}
+
+/// A failed write is only printed, the fault stays set in the core (R-041).
+fn noted<T>(written: Result<T, CoreError>) -> Option<T> {
+    let print = |error: &CoreError| eprintln!("kapel: an event is not recorded: {error}");
+    written.inspect_err(print).ok()
+}
+
 fn note(core: &mut Core, parts: &FeedParts, kind: &str, unit: &str, data: Value) {
     write(core, program_event(parts, kind, unit, data));
 }
@@ -182,8 +217,8 @@ fn note(core: &mut Core, parts: &FeedParts, kind: &str, unit: &str, data: Value)
 mod tests {
     use super::*;
     use crate::host::Host;
-    use crate::mergejob::Checked;
     use crate::mergejob::tests::Temp;
+    use crate::runmirror::RunMirror;
     use kapel_env::change::Actor;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
@@ -244,6 +279,9 @@ mod tests {
         let (mut stack, mut held) = (MergeStack::default(), HashSet::new());
         let (mut merged, mut failed, mut at_once) = (Vec::new(), Vec::new(), 0);
         let deadline = Instant::now() + Duration::from_secs(60);
+        let pool = kapel_device::Pool::new();
+        let mut mirror = RunMirror::from_events(core.events_after(0), "demo");
+        let mut listed = 0;
         while merged.len() + failed.len() < 3 && Instant::now() < deadline {
             for signal in stack.step(&mut core, &parts, &mut held) {
                 match signal {
@@ -266,9 +304,23 @@ mod tests {
             }
             let running = stack.running.iter().filter(|run| !run.thread.is_finished());
             at_once = at_once.max(running.count());
+            mirror.follow(&mut core, &pool)?;
+            listed = listed.max(mirror.list.running_on("local").len());
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(at_once >= 2);
+        assert!(at_once >= 2 && listed >= 2);
+        mirror.follow(&mut core, &pool)?;
+        assert!(mirror.list.running_on("local").is_empty());
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let runs: Vec<_> = events.filter(|e| e.run.is_some()).collect();
+        assert!(runs.iter().all(|e| e.unit.is_none()));
+        let marked = |d: &Value| d["merge_gate"] == true && d["kind"] == "holds_other_work";
+        assert!(runs.iter().all(|e| e.data.as_ref().is_some_and(marked)));
+        let green = |e: &&&kapel_journal::Event| e.outcome == Some(RunOutcome::Green);
+        assert_eq!(runs.iter().filter(green).count(), 2);
+        assert!(runs.iter().any(|e| e.outcome == Some(RunOutcome::Red)));
+        let started = runs.iter().filter(|e| e.kind == "run_started").count();
+        assert_eq!(runs.iter().filter(|e| e.outcome.is_some()).count(), started);
         assert_eq!(merged, ["U-1", "U-3"]);
         assert_eq!(failed, ["U-2"]);
         let events = core.events_after(0).iter().map(Recorded::event);
@@ -358,6 +410,55 @@ mod tests {
             };
             assert_eq!(steps, want, "{change}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_left_merge_run_is_closed_after_a_restart_and_a_dropped_merge_leaves_none_open() -> Result<(), Box<dyn Error>> {
+        let temp = Temp::forked("stack-runs", "unit.rs")?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let parts = FeedParts {
+            repo: temp.0.join("repo"),
+            units: temp.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        };
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        gaterun::begin_merge(&mut core, "demo", "U-1", "local")?;
+        let unit_gate = gaterun::begin(&mut core, "demo", "U-2", "local")?;
+        let (mut stack, mut held) = (MergeStack::default(), HashSet::new());
+        stack.step(&mut core, &parts, &mut held);
+        let mirror = RunMirror::from_events(core.events_after(0), "demo");
+        assert_eq!(mirror.list.running_on("local"), [unit_gate]);
+        for unit in ["U-3", "U-4"] {
+            // The thread ends without a result, so the first merge is held and the second dropped.
+            let thread = std::thread::spawn(|| std::panic::resume_unwind(Box::new(())));
+            let mut running = Running::new(unit.to_owned(), thread);
+            running.run = Some(gaterun::begin_merge(&mut core, "demo", unit, "local")?);
+            stack.running.push_back(running);
+        }
+        while !stack.running[0].thread.is_finished() {
+            std::thread::yield_now();
+        }
+        stack.step(&mut core, &parts, &mut held);
+        let mirror = RunMirror::from_events(core.events_after(0), "demo");
+        assert_eq!(mirror.list.running_on("local"), [unit_gate]);
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let outcomes: Vec<_> = events.filter_map(|e| e.outcome).collect();
+        assert_eq!(outcomes, [RunOutcome::NoResult; 3]);
         Ok(())
     }
 }
