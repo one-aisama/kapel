@@ -50,6 +50,14 @@ fn row_of(session: &SessionInfo, prefix: String, project: String) -> Row {
         .pre(prefix)
 }
 
+/// The project column of a session outside the project trees.
+fn project_text(session: &SessionInfo) -> String {
+    match session.place {
+        Place::System => t("sessions.system_project"),
+        _ => session.project.clone().unwrap_or_default(),
+    }
+}
+
 /// The column names; the third column differs between the live list and the journal.
 fn columns(third: &str) -> Row {
     let keys = [
@@ -112,12 +120,8 @@ fn build(sessions: &[SessionInfo], projects: &[String], query: &str) -> (Vec<Row
         }
         rows.extend([blank(), head(t(title))]);
         rows.extend(live.map(|s| {
-            let project = match place {
-                Place::System => t("sessions.system_project"),
-                _ => s.project.clone().unwrap_or_default(),
-            };
             ids.push(s.id.clone());
-            row_of(s, String::new(), project)
+            row_of(s, String::new(), project_text(s))
         }));
     }
     // Ids so far are those of every live row: the project trees, system and outside sessions.
@@ -127,7 +131,7 @@ fn build(sessions: &[SessionInfo], projects: &[String], query: &str) -> (Vec<Row
     rows.extend([blank(), head(t("sessions.head_journal")), columns("sessions.col_when")]);
     let before = ids.len();
     for s in sessions.iter().filter(|s| s.state == SessionState::Done && found(s)) {
-        let project = c(s.project.clone().unwrap_or_default());
+        let project = c(project_text(s));
         let cells = vec![c(&s.name), project, c(&s.age), ending_cell(s)];
         rows.push(item(cells).t(&table()));
         ids.push(s.id.clone());
@@ -336,7 +340,7 @@ mod tests {
                 "center | alpha | —".to_owned(),
                 t("sessions.head_journal"),
                 "line | alpha | ".to_owned(),
-                "system | alpha | ".to_owned(),
+                format!("system | {} | ", t("sessions.system_project")),
                 "outside | alpha | ".to_owned(),
             ]
         );
