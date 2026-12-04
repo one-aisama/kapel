@@ -54,10 +54,12 @@ impl NewProjectDraft {
         })
     }
 
-    /// The device chosen by hand, otherwise the home device of the primary connection.
+    /// The device chosen by hand, otherwise the home device of the primary connection,
+    /// otherwise the only device there is.
     pub fn device_name(&self, source: &dyn Source) -> String {
         let home = || Some(self.primary_link(source)?.home_device()?.to_owned());
-        self.device.clone().or_else(home).unwrap_or_default()
+        let known = self.device.clone().or_else(home);
+        known.or_else(|| only_device(source)).unwrap_or_default()
     }
 
     /// The folder entered by hand, otherwise the one under the work folder by the name.
@@ -79,6 +81,13 @@ impl NewProjectDraft {
         let first = || Some(source.systems_to_choose().into_iter().next()?.0);
         self.system.clone().or_else(first).unwrap_or_default()
     }
+}
+
+/// The one device that is not withdrawn; none when there are several.
+fn only_device(source: &dyn Source) -> Option<String> {
+    let mut open = source.devices().into_iter().filter(|d| !d.withdrawn);
+    let first = open.next()?;
+    open.next().is_none().then_some(first.name)
 }
 
 /// A value that is changed with the left and right arrows.
@@ -315,7 +324,10 @@ impl PageImpl for Newproject {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::devices::{DeviceInfo, DeviceSource};
+    use crate::data::harness::HarnessSource;
     use crate::draw::rows::row_text;
+    use crate::sample::Sample;
     use crate::shot::{ctrl, press, sample_app, typed};
 
     #[test]
@@ -454,6 +466,62 @@ mod tests {
         assert_eq!(device(&app), "laptop-windows");
         press(&mut app, &[KeyCode::Left]);
         assert_eq!(device(&app), "desk-linux");
+    }
+
+    /// A source with the sample connections and devices, as the link carries them: no
+    /// connection says its devices.
+    struct Bare {
+        links: Vec<HarnessLink>,
+        devices: Vec<DeviceInfo>,
+    }
+
+    impl HarnessSource for Bare {
+        fn links(&self) -> Vec<HarnessLink> {
+            self.links.clone()
+        }
+    }
+
+    impl DeviceSource for Bare {
+        fn devices(&self) -> Vec<DeviceInfo> {
+            self.devices.clone()
+        }
+    }
+
+    impl crate::data::sessions::SessionsSource for Bare {}
+    impl crate::data::work::WorkSource for Bare {}
+    impl crate::data::notices::NoticeSource for Bare {}
+    impl crate::data::projects::ProjectsSource for Bare {}
+    impl crate::data::card::CardSource for Bare {}
+    impl crate::data::newproject::NewProjectSource for Bare {}
+    impl crate::data::processes::ProcessSource for Bare {}
+    impl crate::data::systems::SystemsSource for Bare {}
+    impl crate::data::norms::NormsSource for Bare {}
+
+    fn bare() -> Bare {
+        let sample = Sample::default();
+        let mut links = sample.links();
+        links.iter_mut().for_each(|link| link.devices.clear());
+        let devices = sample.devices();
+        Bare { links, devices }
+    }
+
+    #[test]
+    fn the_only_device_is_the_default_without_a_home_device() {
+        let mut source = bare();
+        let mut draft = NewProjectDraft::default();
+        assert_eq!(draft.device_name(&source), "");
+        source.devices[0].withdrawn = true;
+        assert_eq!(draft.device_name(&source), "");
+        source.devices[2].withdrawn = true;
+        assert_eq!(draft.device_name(&source), "console-linux");
+        draft.device = Some("laptop-windows".to_owned());
+        assert_eq!(draft.device_name(&source), "laptop-windows");
+        draft.device = None;
+        source.links[2].devices = vec!["desk-linux".to_owned()];
+        assert_eq!(draft.device_name(&source), "desk-linux");
+        source.links.clear();
+        source.devices.clear();
+        assert_eq!(draft.device_name(&source), "");
     }
 
     #[test]
