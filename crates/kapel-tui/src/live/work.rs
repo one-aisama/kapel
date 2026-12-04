@@ -6,7 +6,7 @@ use kapel_link::{Action, Ask, Conversation, ConversationEntry, OpenAsk, Page, Qu
 
 use super::Live;
 use crate::data::Refusal;
-use crate::data::work::{Message, WorkSource};
+use crate::data::work::{Message, SessionDraft, WorkSource};
 use crate::text::{fill, t};
 
 /// The labels chosen so far for the questions of one ask, by question text.
@@ -118,6 +118,25 @@ impl WorkSource for Live {
         page.and_then(|page| page.continued_as).ok_or(Refusal::NotFound)
     }
 
+    fn session_defaults(&self, project: &str) -> Option<SessionDraft> {
+        let query = Query::NewSessionDefaults {
+            project: project.to_owned(),
+        };
+        let Some(Page::NewSessionDefaults(defaults)) = self.page(&query) else {
+            return None;
+        };
+        Some(SessionDraft {
+            project: project.to_owned(),
+            device: defaults.device,
+            folder: defaults.folder,
+            role: defaults.role,
+            model: defaults.model,
+            effort: defaults.effort,
+            permissions: defaults.permissions,
+            message: t("work.first_message"),
+        })
+    }
+
     fn answer(&mut self, id: &str, option: usize) -> Result<(), Refusal> {
         let page = self.conversation_page(id).ok_or(Refusal::Unavailable)?;
         let ask = page.ask.ok_or(Refusal::Already)?;
@@ -152,10 +171,35 @@ impl WorkSource for Live {
 
 #[cfg(test)]
 mod tests {
-    use kapel_link::{Done, LinkError};
+    use kapel_link::{Done, LinkError, SessionDefaults};
 
     use super::super::tests::live;
     use super::*;
+
+    #[test]
+    fn the_defaults_of_a_session_come_with_the_first_message() {
+        let text = |text: &str| text.to_owned();
+        let page = Page::NewSessionDefaults(SessionDefaults {
+            device: text("d"),
+            folder: text("f"),
+            role: text("r"),
+            model: text("m"),
+            effort: text("e"),
+            permissions: text("a"),
+        });
+        let expected = SessionDraft {
+            project: text("p"),
+            device: text("d"),
+            folder: text("f"),
+            role: text("r"),
+            model: text("m"),
+            effort: text("e"),
+            permissions: text("a"),
+            message: t("work.first_message"),
+        };
+        let (source, _) = live(Ok(page), Ok(Done { seq: None }));
+        assert_eq!(source.session_defaults("p"), Some(expected));
+    }
 
     fn page(first: u64) -> Page {
         let text = |text: &str| text.to_owned();
