@@ -19,8 +19,9 @@ type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 /// The upper limit of a wait for an event, generous for a loaded machine; the wait ends on the event.
 const LIMIT: Duration = Duration::from_secs(120);
 
-/// The longest a turn may take: it allows a loaded machine and is far below the time the blocked stand-in holds.
-const TURN_BOUND: Duration = Duration::from_secs(60);
+/// The longest a turn may take: it allows a loaded machine and stays below the 30 s after which the program itself
+/// gives up on a sign of life, the shortest wait for the blocked stand-in; a higher bound would not see that wait.
+const TURN_BOUND: Duration = Duration::from_secs(25);
 
 const PROJECT: &str = r#"
 name = "sample"
