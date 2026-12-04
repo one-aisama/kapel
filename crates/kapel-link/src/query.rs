@@ -53,6 +53,9 @@ pub enum Query {
         before: Option<u64>,
         limit: u32,
     },
+    Norms {
+        project: String,
+    },
     Sessions,
     Processes,
     Devices,
@@ -109,6 +112,7 @@ mod tests {
                 before: Some(4),
                 limit: 2,
             },
+            Query::Norms { project: project() },
             Query::Sessions,
             Query::Processes,
             Query::Devices,

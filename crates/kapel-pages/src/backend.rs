@@ -2,9 +2,9 @@
 
 use crate::live::{Job, Live};
 use crate::{
-    answer, card, connect, connectionactions, create, deviceactions, envpage, jobs, journalpage, lifecycle, limits,
-    mergepage, metrics, notices, ownerword, projects, sessionactions, stepword, structure, systemactions, systempage,
-    tree, tuisettings, usageaction, versions, withdrawunit,
+    answer, attemptpage, card, connect, connectionactions, create, deviceactions, envpage, jobs, journalpage,
+    lifecycle, limits, mergepage, metrics, notices, ownerword, projects, sessionactions, stepword, structure,
+    systemactions, systempage, tree, tuisettings, usageaction, versions, withdrawunit,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{ActLater, Later, Pages, Refusal};
@@ -138,7 +138,8 @@ impl<L: Live> Backend<L> {
             | Query::ProjectLimits { project }
             | Query::ProjectMerge { project }
             | Query::ProjectEnvironment { project }
-            | Query::ProjectVersions { project } => Some(project.as_str()),
+            | Query::ProjectVersions { project }
+            | Query::ProjectAttempt { project, .. } => Some(project.as_str()),
             Query::Journal { project, .. } => project.as_deref(),
             _ => None,
         };
@@ -183,6 +184,9 @@ impl<L: Live> Backend<L> {
             }
             (Query::ProjectLimits { .. }, Some(p)) => Page::ProjectLimits(limits::rows(events, p)?),
             (Query::ProjectMerge { .. }, Some(p)) => Page::ProjectMerge(mergepage::section(core, p)),
+            (Query::ProjectAttempt { unit, .. }, Some(p)) => {
+                Page::ProjectAttempt(attemptpage::page(events, p, unit).map_err(Refusal::Refused)?)
+            }
             (Query::ProjectEnvironment { .. }, Some(p)) => {
                 Page::ProjectEnvironment(envpage::section(events, p, &mut self.live).map_err(Refusal::Refused)?)
             }
@@ -393,7 +397,7 @@ mod tests {
     use super::*;
     use crate::live::NoLive;
     use kapel_journal::KAPEL_WIDE;
-    use kapel_link::{Folders, MetricFigure, MetricLine};
+    use kapel_link::{Folders, MetricFigure, MetricLine, StepState};
     use kapel_metrics::MetricId;
     use kapel_model::Role;
     use kapel_plan::ItemOutcome;
@@ -496,6 +500,66 @@ mod tests {
         assert!(matches!(settings, Ok(Page::ProjectSettings(s)) if !s.archived));
         let notes = backend.page_at(&core, &Query::Notifications, 0);
         assert!(matches!(notes, Ok(Page::Notifications(n)) if n.len() == 1));
+        Ok(())
+    }
+
+    #[test]
+    fn the_attempt_page_of_a_unit_shows_its_runs_and_status_and_unknown_names_are_refused() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-attempt-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        for (project, kind, unit, mut event) in [
+            ("p", "run_queued", Some("U-1"), json!({"run": "1"})),
+            ("p", "run_finished", Some("U-1"), json!({"run": "1", "outcome": "red"})),
+            ("p", "run_queued", Some("U-1"), json!({"run": "2"})),
+            ("p", "run_cancelled", None, json!({"run": "2"})),
+            ("p", "run_queued", Some("U-2"), json!({"run": "3"})),
+            ("p", "run_queued", Some("U-1"), json!({"run": "4"})),
+            ("p", "run_started", None, json!({"run": "4"})),
+            (KAPEL_WIDE, "run_returned", None, json!({"data": {"run": 4}})),
+            ("p", "run_queued", None, json!({"run": "5", "data": {"unit": "U-1"}})),
+            ("p", "run_started", None, json!({"run": "5"})),
+            (
+                "p",
+                "status",
+                Some("U-1"),
+                json!({"data": {"status": "in_merge_queue"}}),
+            ),
+        ] {
+            event["seq"] = 0.into();
+            event["kind"] = kind.into();
+            event["project"] = project.into();
+            event["unit"] = unit.into();
+            event["who"] = json!({"role": "program"});
+            core.record(serde_json::from_value(event)?)?;
+        }
+        let mut backend = Backend::new(NoLive);
+        let mut ask = |project: &str, unit: &str| {
+            let (project, unit) = (project.into(), unit.into());
+            backend.page_at(&core, &Query::ProjectAttempt { project, unit }, 0)
+        };
+        let page = ask("p", "U-1");
+        let Ok(Page::ProjectAttempt(attempt)) = page else {
+            return Err(format!("{page:?}").into());
+        };
+        let runs = attempt.runs.iter();
+        let runs: Vec<_> = runs
+            .map(|r| (r.id.as_str(), r.state.as_str(), r.outcome.as_deref()))
+            .collect();
+        let expected = [
+            ("1", "finished", Some("red")),
+            ("2", "cancelled", None),
+            ("4", "queued", None),
+            ("5", "running", None),
+        ];
+        assert_eq!(runs, expected);
+        assert_eq!(attempt.status.as_deref(), Some("in merge queue"));
+        assert_eq!(attempt.steps.last().map(|s| s.state), Some(StepState::Current));
+        for (project, unit) in [("p", "U-9"), ("nope", "U-1")] {
+            let refused = ask(project, unit);
+            assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
+        }
         Ok(())
     }
 

@@ -20804,7 +20804,7 @@ what = """R-077, R-133, R-053. winrunner.rs plus the dependency kapel-winsandbox
 id = "U-1847"
 item = "P-017"
 title = "kapel-runs: the owner side starts the runner as the gate user"
-deps = ["U-1846", "U-1842"]
+deps = ["U-2069", "U-1842"]
 files = ["crates/kapel-runs/src/winowner.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-runs"
@@ -23217,3 +23217,25 @@ files = ["crates/kapel-wire/src/centergap.rs"]
 size = 30
 check = "cargo test -p kapel-wire"
 what = """R-051 review note, R-049: the unit tests of centergap.rs cover neither the refusal of a second END_WAVE line by split_lines nor the refusal of an END_WAVE line by split_gaps. Add tests for both in the style of the existing ones. Tests only."""
+
+# ---------- cut of U-1846 by the center: SC-101: 163 added lines, over the size limit; the result file must lie where the step cannot write. U-1846 dropped; its draft is on unit/U-1846.
+
+[[unit]]
+id = "U-2068"
+item = "P-017"
+title = "kapel-runs: the request and the result of a Windows gate step"
+deps = ["U-2049", "U-1839"]
+files = ["crates/kapel-runs/src/winrunner.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-053. winrunner.rs, the part for all systems: the Request of one step (serde, the JSON of a request file, unknown fields refused), run_request(path) which removes an earlier result file, runs the step and writes the exit code or 'timed out' to the result file (any failure is an error and leaves no result file), and read_result giving Option<i32>: a missing, partial or other text and a time out are no result. In this unit the function that runs the step only fails as unsupported, on every system. Draft: the dropped unit's code is on branch unit/U-1846 (git show unit/U-1846:crates/kapel-runs/src/winrunner.rs); take only this part, its all-systems tests and the module line in lib.rs; no new dependency."""
+
+[[unit]]
+id = "U-2069"
+item = "P-017"
+title = "kapel-runs: the runner starts a Windows gate step under a restricted token"
+deps = ["U-2068"]
+files = ["crates/kapel-runs/src/winrunner.rs", "crates/kapel-runs/src/wingrant.rs", "crates/kapel-runs/Cargo.toml", "docs/code-map.md", "Cargo.lock"]
+size = 90
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-053. winrunner.rs, the Windows run, with the dependency kapel-winsandbox: restricted token (restricting SIDs: run SID, logon SID, Everyone; default access list: logon SID, run SID, SYSTEM, own user), kill-on-close job, start of the step on the desktop of the request, wait with the time limit; other systems keep failing. The step must not be able to write its own result: in wingrant.rs add the folder 'result' of the run folder to the entries as modify for the gate user only, never for the run SID, say why in a comment, and adjust the entry test; the result file of a request lies there. Draft: branch unit/U-1846 (git show unit/U-1846:crates/kapel-runs/src/winrunner.rs); take only the Windows run and its Windows test (it uses the system temp folder as the working folder of the step). The Linux gate does not compile this part, so before handing in run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh test -p kapel-runs'; it must pass (exit 78 means busy: try again)."""

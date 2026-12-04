@@ -23,6 +23,7 @@ pub mod work;
 pub use action::{Action, NewProject, Reply};
 pub use attempt::{AttemptPage, AttemptStepRow, RunPage, RunRef, StepState, TestRow, TestState};
 pub use conversation::{Conversation, ConversationEntry, OpenAsk};
+pub use declared::{DeclaredChange, DeclaredGroup, DeclaredRow, NormsPage, SettingClass, SettingLevel};
 pub use declared::{DeclaredChange, DeclaredGroup, DeclaredRow, SettingClass, SettingLevel};
 pub use health::Health;
 pub use journal::{JournalLine, JournalPage};
