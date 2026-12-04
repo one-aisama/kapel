@@ -173,6 +173,7 @@
 | `crates/kapel-pages/src/live.rs` | The hook for what the journal does not hold: plans, asks, machines, folders, outside sessions (R-125, R-127). |
 | `crates/kapel-pages/src/mergepage.rs` | The Merge section of a project: its merge queue, merged units and red head, from the journal (R-107). |
 | `crates/kapel-pages/src/metrics.rs` | The metrics page of a project: the twenty metrics computed from its journal events (R-105). |
+| `crates/kapel-pages/src/newdefaults.rs` | The defaults of a new session of a project, folded from the journal (R-004). |
 | `crates/kapel-pages/src/notices.rs` | The notifications window: items that wait for the owner, folded from the journal (R-124, R-139). |
 | `crates/kapel-pages/src/ownerword.rs` | The owner's word given on its own: device admission, security elements and project weight (R-020). |
 | `crates/kapel-pages/src/projects.rs` | The rows of the projects page, folded from the journal (R-127, R-134, R-135). |
@@ -546,6 +547,7 @@
 | `crates/kapel-wire/src/systemgate.rs` | Required systems of the gate from the project setting, each system's gate mark in the journal, and a unit settled by the mark over all required systems (R-133, R-055, R-106, R-050, R-058). |
 | `crates/kapel-wire/src/systemgift.rs` | What the project's system gives a session at start: rules, hooks and subagent roles (R-005, R-006, R-011). |
 | `crates/kapel-wire/src/systemlife.rs` | Live archive of a system and the history of its life, both from the journal (R-136, R-099). |
+| `crates/kapel-wire/src/systemwaits.rs` | A system change that needs the owner's word waits as a notification (R-088, R-021, R-017). |
 | `crates/kapel-wire/src/systemword.rs` | A cited owner word must be an owner word record in the journal, used once (R-021, R-088). |
 | `crates/kapel-wire/src/testdir.rs` | Test-only temp folder guard that removes the folder when dropped. |
 | `crates/kapel-wire/src/unitclone.rs` | The unit folder of an agent: a local clone on the unit branch (R-015, R-077). |
@@ -707,6 +709,7 @@
 | `crates/kapel/src/unitgone.rs` | Which unit folders are due for removal, folded from the journal (R-015, R-077). |
 | `crates/kapel/src/usage.rs` | The usage reading of a local run: of the listed connections, else a rejection or the assumed percent (R-039, R-140). |
 | `crates/kapel/src/verdictfile.rs` | The verdict file of a unit, written by the program with the tip fingerprint (R-057). |
+| `crates/kapel/src/viewdesk.rs` | The end of a view retelling turn of the center: record it, ask once more or give up (R-046, R-014). |
 | `crates/kapel/src/wavekeeper.rs` | Records that a wave of the project begins and ends, and which items stay open over waves (R-049, R-043). |
 | `crates/kapel/src/wingate.rs` | The Windows gate settings of the core: read from the local config into every gate sandbox (R-077, R-133). |
 | `crates/kapel/src/wire_basereview.rs` | The project review of the requirements by a reviewer with no tools (R-028, R-109, R-057). |

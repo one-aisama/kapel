@@ -22513,7 +22513,7 @@ what = """R-144, R-106. New module declaredlog in kapel-wire: records an accepte
 id = "U-2008"
 item = "P-060"
 title = "wire: the value of a declared setting for a project"
-deps = ["U-2007"]
+deps = ["U-2162"]
 files = ["crates/kapel-wire/src/declaredvalue.rs", "crates/kapel-wire/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel-wire"
@@ -24212,3 +24212,57 @@ files = ["crates/kapel/src/pageslive.rs"]
 size = 80
 check = "cargo test -p kapel"
 what = """R-004. In pageslive.rs answer session_job and continuation_job of the Live trait for an ssh device with the preparation of ownersessionssh.rs in the job; its end only records and launches. A local device keeps the direct hooks. Test the job through the hooks."""
+
+# ---------- cut of U-2007 by the center: over the size limit (about 175 added lines, limit 150). U-2007 dropped; its draft is on unit/U-2007.
+
+[[unit]]
+id = "U-2161"
+item = "P-060"
+title = "wire: journal an override of a declared setting"
+deps = ["U-2006"]
+files = ["crates/kapel-wire/src/declaredlog.rs", "crates/kapel-wire/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-144, R-106. New module declaredlog in kapel-wire: checks a requested project override (kapel_env declaredchange) and records an accepted one as an event declared_setting_changed of the project with level project, name, was, became, who, why and the reference of the owner's word when the owner asked (the journal sets the time); a refused change records nothing. Tests with a journal that read the recorded event data. No folding yet. Take only this part of the draft."""
+
+[[unit]]
+id = "U-2162"
+item = "P-060"
+title = "wire: fold the overrides of declared settings from the journal"
+deps = ["U-2161"]
+files = ["crates/kapel-wire/src/declaredlog.rs"]
+size = 85
+check = "cargo test -p kapel-wire"
+what = """R-144, R-106. In kapel-wire declaredlog: fold the events declared_setting_changed of one project in journal order into the values in force by name and the history with the journal times; a record whose 'was' differs from the 'became' of the previous record of that name is a violation naming the event; unreadable data is an error. Tests, with a journal opened again. Take only this part of the draft."""
+
+# ---------- units added by a sub-center for item P-017: SC-101: non-blocking review notes as own units (R-051)
+
+[[unit]]
+id = "U-2163"
+item = "P-017"
+title = "kapel-runs: removing a run folder that is already gone does not retry"
+deps = []
+files = ["crates/kapel-runs/src/winparts.rs"]
+size = 25
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-051. In winparts.rs the Drop of the run folder guard retries removal for about ten seconds and reports a failure even when the folder no longer exists. A removal that fails because the folder is not found ends at once and quietly; every other failure is retried as before. Test on all systems if the guard builds there, else on Windows: dropping a guard whose folder was already removed returns at once. Run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh test -p kapel-runs'; it must pass (exit 78 means busy: try again)."""
+
+[[unit]]
+id = "U-2164"
+item = "P-017"
+title = "kapel-runs: the Windows gate step tests cover a heavy step behind a limiter"
+deps = []
+files = ["crates/kapel-runs/src/winstep.rs"]
+size = 30
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-051. In the Windows tests of winstep.rs no case reaches the rule that a heavy step has no result when a run limiter is configured, because the default limiter has no prefix. Add that case with a limiter that has a prefix: the heavy step has no result and its command did not run. Correct the comment of the existing test: the check that the gate user is usable fails before any prepare runs; the missing manifest is not what stops the gate. No product code changes, no test weakened. Run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh test -p kapel-runs'; it must pass (exit 78 means busy: try again)."""
+
+[[unit]]
+id = "U-2165"
+item = "P-017"
+title = "kapel-runs: the missing credential test cannot pass without reaching the credential"
+deps = []
+files = ["crates/kapel-runs/src/winowner.rs"]
+size = 10
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-051. The test in winowner.rs that a missing credential file gives no result takes the current user as the gate user on Windows from the variable USERNAME; when that is unset the preparation fails before the credential is read and the test still passes. On Windows make the test fail when the variable is unset or empty. No product code changes, no test weakened. Run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh test -p kapel-runs'; it must pass (exit 78 means busy: try again)."""

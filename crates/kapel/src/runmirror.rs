@@ -9,19 +9,29 @@ use kapel_runs::run::{ProjectId, Requirements, RunId, RunKind};
 use kapel_wire::unpinreplay::replay_unpinned;
 use kapel_wire::withdrawnruns::{FinishRunError, finish_listed_run};
 
-/// The run list of one project as the run events of the journal tell it, and the last event seen.
+/// The run list of one project, or of all projects, as the run events of the journal tell it, and the last event seen.
 pub struct RunMirror {
     pub list: RunList,
-    project: String,
+    /// `None`: the runs of all projects.
+    project: Option<String>,
     seen: u64,
 }
 
 impl RunMirror {
     /// Replays the run events of `project` in journal order, then the unpins.
     pub fn from_events(events: &[Recorded], project: &str) -> Self {
+        Self::replay(events, Some(project.to_owned()))
+    }
+
+    /// R-060, R-065: the one list of the runs of all projects, replayed the same way.
+    pub fn of_all_projects(events: &[Recorded]) -> Self {
+        Self::replay(events, None)
+    }
+
+    fn replay(events: &[Recorded], project: Option<String>) -> Self {
         let mut mirror = Self {
             list: RunList::default(),
-            project: project.to_owned(),
+            project,
             seen: 0,
         };
         for rec in events {
@@ -64,7 +74,7 @@ impl RunMirror {
         let Some(id) = e.run.as_deref().and_then(|run| run.parse().ok()).map(RunId) else {
             return Ok(());
         };
-        if e.project != self.project {
+        if self.project.as_ref().is_some_and(|own| *own != e.project) {
             return Ok(());
         }
         match (e.kind.as_str(), e.outcome, release) {
@@ -148,6 +158,22 @@ mod tests {
         record_run_finished(&mut core, "p", RunId(5), "U-5", None, RunOutcome::Red)?;
         mirror.follow(&mut core, &pool)?;
         assert!(mirror.list.running_on("a").is_empty() && mirror.list.runs().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn the_mirror_of_all_projects_holds_the_runs_of_both() -> R {
+        let mut core = journal("all")?;
+        record_run_queued(&mut core, "p", RunId(1), "U-1")?;
+        record_run_queued(&mut core, "q", RunId(2), "U-2")?;
+        record_run_queued(&mut core, "q", RunId(3), "U-3")?;
+        record_run_started(&mut core, "q", RunId(3), "U-3", "a")?;
+        let all = RunMirror::of_all_projects(core.events_after(0));
+        let waiting: Vec<_> = all.list.runs().iter().map(|r| r.id).collect();
+        assert_eq!(
+            (waiting, all.list.running_on("a")),
+            (vec![RunId(1), RunId(2)], vec![RunId(3)])
+        );
         Ok(())
     }
 

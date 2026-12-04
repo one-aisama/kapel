@@ -3,8 +3,8 @@
 use crate::live::{Job, Live};
 use crate::{
     answer, attemptpage, card, connect, connectionactions, conversationpage, create, deviceactions, envpage, jobs,
-    journalpage, lifecycle, limits, mergepage, metrics, notices, ownerword, projects, remarkaction, runpage,
-    sessionactions, stepword, structure, systemactions, systempage, tree, tuisettings, usageaction, versions,
+    journalpage, lifecycle, limits, mergepage, metrics, newdefaults, notices, ownerword, projects, remarkaction,
+    runpage, sessionactions, stepword, structure, systemactions, systempage, tree, tuisettings, usageaction, versions,
     viewaction, withdrawunit,
 };
 use kapel_core::core::Core;
@@ -160,7 +160,8 @@ impl<L: Live> Backend<L> {
             | Query::ProjectEnvironment { project }
             | Query::ProjectVersions { project }
             | Query::ProjectAttempt { project, .. }
-            | Query::ProjectRun { project, .. } => Some(project.as_str()),
+            | Query::ProjectRun { project, .. }
+            | Query::NewSessionDefaults { project } => Some(project.as_str()),
             Query::Journal { project, .. } => project.as_deref(),
             _ => None,
         };
@@ -238,6 +239,10 @@ impl<L: Live> Backend<L> {
             (Query::Connections, _) => Page::Connections(connect::connections(events)),
             (Query::Systems, _) => Page::Systems(connect::systems(events).map_err(Refusal::Refused)?),
             (Query::System { name }, _) => Page::System(systempage::page(events, name).map_err(Refusal::Refused)?),
+            (Query::NewSessionDefaults { .. }, Some(p)) => {
+                let found = newdefaults::defaults(events, p, now_ms);
+                Page::NewSessionDefaults(self.live.session_defaults(p, found))
+            }
             (Query::NewProjectChoices, _) => Page::NewProjectChoices(create::choices(events)),
             (Query::Notifications, _) => {
                 let mut items = notices::notifications(events, now_ms);
