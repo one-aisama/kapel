@@ -5,7 +5,7 @@ use crate::data::sessions::{Place, SessionInfo, SessionState};
 use crate::draw::rows::{Align, Cell, Row, Table, blank, c, cols, cs, head, item, keys, matches, text, text_cells};
 use crate::draw::view::{View, hints};
 use crate::draw::widgets::trunc;
-use crate::pages::{PageImpl, Win};
+use crate::pages::{PageImpl, Win, new_session};
 use crate::text::{fill, t};
 use crate::theme;
 use crate::tree::tree;
@@ -183,6 +183,19 @@ fn answer(app: &mut App, session: &SessionInfo, option: usize) {
     }
 }
 
+/// Opens the New session panel for the project of the selected session, else of the current
+/// one, else for the first project of the source.
+fn start_new(app: &mut App, win: &Win) {
+    let project = selected(app, win)
+        .and_then(|s| s.project)
+        .or_else(|| app.cur_session().and_then(|s| s.project))
+        .or_else(|| app.source.projects().into_iter().next().map(|p| p.name));
+    match project {
+        Some(name) => new_session::open(app, &name),
+        None => app.say(t("work.new_no_project")),
+    }
+}
+
 /// The keys of the window, which differ while peeking.
 fn page_hints(peek: bool) -> Vec<(String, String)> {
     if peek {
@@ -190,6 +203,7 @@ fn page_hints(peek: bool) -> Vec<(String, String)> {
             ("1–9", &t("sessions.hint_answer")),
             ("Space", &t("sessions.hint_hide")),
             ("Enter", &t("sessions.hint_open")),
+            ("n", &t("work.new_hint")),
             ("Esc", &t("sessions.hint_back")),
         ]);
     }
@@ -197,6 +211,7 @@ fn page_hints(peek: bool) -> Vec<(String, String)> {
         ("↑↓", &t("sessions.hint_select")),
         ("Space", &t("sessions.hint_peek")),
         ("Enter", &t("sessions.hint_open")),
+        ("n", &t("work.new_hint")),
         ("/", &t("sessions.hint_search")),
         ("Esc", &t("sessions.hint_close")),
     ])
@@ -227,7 +242,8 @@ impl PageImpl for Sessions {
         }
     }
 
-    /// Space shows or hides the peek; while it is shown, digits answer its question.
+    /// Space shows or hides the peek; while it is shown, digits answer its question. The key n
+    /// opens the New session panel.
     fn action(&self, app: &mut App, win: &Win, key: char) {
         match key {
             ' ' => {
@@ -240,6 +256,7 @@ impl PageImpl for Sessions {
                     answer(app, &session, usize::from(key as u8 - b'1'));
                 }
             }
+            'n' => start_new(app, win),
             _ => {}
         }
     }
@@ -439,6 +456,19 @@ mod tests {
         assert!(app.stack.is_empty());
         assert_eq!(app.session.as_ref(), ids.get(1));
         assert_eq!(app.cur_session().map(|s| s.name), Some("Warehouse".to_owned()));
+    }
+
+    #[test]
+    fn n_opens_the_new_session_panel_for_the_project_of_the_selected_row() {
+        for keys in ["n", " n"] {
+            let mut app = sample_app();
+            app.go(Page::Sessions);
+            // The eighth row is of another project than the current session.
+            press(&mut app, &[KeyCode::Down; 7]);
+            typed(&mut app, keys);
+            assert_eq!(app.win().map(|w| &w.page), Some(&Page::NewSession));
+            assert_eq!(app.pages.new_session.draft.project, "crm-sync");
+        }
     }
 
     #[test]
