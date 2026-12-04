@@ -4,7 +4,7 @@ use crate::base::draft_in;
 use crate::buildloop::{LoopError, StepOutcome, refuse_archived};
 use crate::linestart::{Executor, Rejected};
 use crate::session::{record_created, record_created_for};
-use crate::smallreview::{SmallReview, small_review};
+use crate::smallreview::{BatchUnitError, SmallReview, small_review};
 use kapel_core::core::Core;
 use kapel_journal::{Recorded, state::STATUS_KIND};
 use kapel_model::Role;
@@ -62,13 +62,26 @@ pub fn start(
 }
 
 /// The units one reviewer takes now that `unit` is handed in; `None`: it waits for its batch. A unit that gets no
-/// batch review, for one because its diff is not read, is reviewed alone.
-fn ask(core: &Core, plan: &PlanFile, project: &str, executor: &dyn Executor, unit: &str) -> Option<Vec<String>> {
+/// batch review is reviewed alone; unless it was refused as not eligible, `review_batch_unreadable` records why.
+fn ask(
+    core: &mut Core,
+    plan: &PlanFile,
+    project: &str,
+    executor: &dyn Executor,
+    unit: &str,
+) -> Result<Option<Vec<String>>, LoopError> {
     let diff = |unit: &str, commit: &str| executor.unit_diff(unit, commit);
     match small_review(plan, core.events_after(0), project, unit, &diff) {
-        Ok(SmallReview::Wait) => None,
-        Ok(SmallReview::Group(group)) => Some(group.into_iter().map(|u| u.id).collect()),
-        Err(_) => Some(vec![unit.to_string()]),
+        Ok(SmallReview::Wait) => Ok(None),
+        Ok(SmallReview::Group(group)) => Ok(Some(group.into_iter().map(|u| u.id).collect())),
+        Err(why) => {
+            if !matches!(why, BatchUnitError::Refused(_)) {
+                let data = json!({"reason": why.to_string()});
+                let event = draft_in(project, "review_batch_unreadable", Role::Program, Some(unit), data);
+                core.record(event)?;
+            }
+            Ok(Some(vec![unit.to_string()]))
+        }
     }
 }
 
@@ -80,7 +93,7 @@ pub(crate) fn review_handed_in(
     executor: &mut dyn Executor,
     unit: &str,
 ) -> Result<Vec<StepOutcome>, LoopError> {
-    let Some(units) = ask(core, plan, project, executor, unit) else {
+    let Some(units) = ask(core, plan, project, executor, unit)? else {
         let waits = draft_in(project, "review_waits_batch", Role::Program, Some(unit), json!({}));
         core.record(waits)?;
         return Ok(Vec::new());
@@ -126,7 +139,7 @@ pub(crate) fn review_waiting(
         if !waits(core.events_after(0), project).contains(&unit) {
             continue;
         }
-        let Some(units) = ask(core, plan, project, executor, &unit) else {
+        let Some(units) = ask(core, plan, project, executor, &unit)? else {
             continue;
         };
         let answered = start(core, project, executor, &units)?;
@@ -258,6 +271,42 @@ unit = [
             self.batches.push(units.to_vec());
             Some(Ok(self.reviewer.clone()))
         }
+    }
+
+    #[test]
+    fn an_unreadable_diff_is_recorded_and_an_ordinary_refusal_is_not() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("batchstart", "unreadable")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let mut plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let mut handed_in = draft_in("p", "result_handed_in", Role::Executor, Some("U-001"), json!({}));
+        handed_in.commit = Some("c1".into());
+        core.record(handed_in)?;
+        let mut blind = crate::buildloop::tests::StandIn(None);
+        review_handed_in(&mut core, &plan, "p", &mut blind, "U-001").map_err(|e| format!("{e:?}"))?;
+        let last = core.events_after(0).last().ok_or("no event")?.event();
+        assert_eq!(
+            (last.kind.as_str(), last.unit.as_deref()),
+            ("review_batch_unreadable", Some("U-001"))
+        );
+        let reason = "cannot run git: this executor reads no unit diffs";
+        assert_eq!(last.data, Some(json!({"reason": reason})));
+        plan.settings.small_review_lines = 0;
+        let mut reviewer = crate::buildloop::tests::StandIn(None).start("U-001")?.session;
+        reviewer.folder = dir.to_string_lossy().into_owned();
+        reviewer.role = Role::Reviewer;
+        let mut executor = Batching {
+            reviewer,
+            batches: Vec::new(),
+            refusal: None,
+        };
+        let before = core.events_after(0).len();
+        review_handed_in(&mut core, &plan, "p", &mut executor, "U-001").map_err(|e| format!("{e:?}"))?;
+        // A group of one is an ordinary review: its session is of the unit.
+        let recorded = core.events_after(0).iter().skip(before).map(Recorded::event);
+        let recorded: Vec<_> = recorded.map(|e| (e.kind.as_str(), e.unit.as_deref())).collect();
+        assert_eq!(recorded, [("session_created", Some("U-001"))]);
+        assert_eq!(executor.batches, [["U-001"]]);
+        Ok(())
     }
 
     #[test]

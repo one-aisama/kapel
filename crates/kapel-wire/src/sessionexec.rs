@@ -806,7 +806,10 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             session: "S-2".into(),
         };
         assert_eq!(outcomes.get(1), Some(&started));
-        assert_eq!(kinds, ["result_handed_in", "session_created"]);
+        assert_eq!(
+            kinds,
+            ["result_handed_in", "review_batch_unreadable", "session_created"]
+        );
         let task = build_review_task("One", "Item", &harness.parents("U-001")).map_err(|e| format!("{e:?}"))?;
         let prompt = task + &answer_section("b0", "c1");
         assert_eq!((harness.launched.get(1), harness.write_roots), (Some(&prompt), 0));
@@ -933,7 +936,10 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             reason: "the folder of a session must be absolute".into(),
         };
         assert_eq!(outcomes.get(1), Some(&rejected));
-        assert_eq!(kinds, ["result_handed_in", "session_start_rejected"]);
+        assert_eq!(
+            kinds,
+            ["result_handed_in", "review_batch_unreadable", "session_start_rejected"]
+        );
         assert_eq!(harness.launched.len(), 1);
         Ok(())
     }
@@ -947,7 +953,10 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             reason: "the harness did not start".into(),
         };
         assert_eq!(outcomes.get(1), Some(&rejected));
-        assert_eq!(kinds, ["result_handed_in", "session_start_rejected"]);
+        assert_eq!(
+            kinds,
+            ["result_handed_in", "review_batch_unreadable", "session_start_rejected"]
+        );
         let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
         let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
         let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);

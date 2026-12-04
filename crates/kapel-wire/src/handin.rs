@@ -209,7 +209,8 @@ mod tests {
         let recorded: Vec<_> = recorded
             .map(|e| (e.kind.as_str(), e.unit.as_deref(), e.commit.as_deref()))
             .collect();
-        assert_eq!(recorded, [("result_handed_in", Some("U-1"), Some("c1"))]);
+        let unreadable = ("review_batch_unreadable", Some("U-1"), None);
+        assert_eq!(recorded, [("result_handed_in", Some("U-1"), Some("c1")), unreadable]);
         Ok(())
     }
 
