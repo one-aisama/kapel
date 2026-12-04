@@ -4,6 +4,7 @@ use std::sync::mpsc::Receiver;
 
 use kapel_core::core::Core;
 use kapel_gate::steps::Gate;
+use kapel_journal::Recorded;
 use serde_json::{Value, json};
 
 use crate::reviews::{ReviewCtx, program_event, record};
@@ -27,6 +28,21 @@ pub(crate) fn finished(core: &mut Core, ctx: &ReviewCtx, unit: &str, commit: &st
     write(core, ctx, "gate_tests_finished", unit, commit, json!({"tests": tests}));
 }
 
+/// Records the end of a gate of `commit` whose thread panicked: each step of its latest plan, none with an exit code.
+pub(crate) fn panicked(core: &mut Core, ctx: &ReviewCtx, unit: &str, commit: &str) {
+    let mut events = core.events_after(0).iter().rev().map(Recorded::event);
+    let plan = events.find(|e| {
+        e.kind == "gate_tests_planned"
+            && e.project == ctx.project
+            && e.unit.as_deref() == Some(unit)
+            && e.commit.as_deref() == Some(commit)
+    });
+    let names = plan.and_then(|e| e.data.as_ref()?.get("tests")?.as_array());
+    let names = names.into_iter().flatten();
+    let tests: Vec<_> = names.map(|name| json!({"name": name, "exit": null})).collect();
+    write(core, ctx, "gate_tests_finished", unit, commit, json!({"tests": tests}));
+}
+
 fn write(core: &mut Core, ctx: &ReviewCtx, kind: &str, unit: &str, commit: &str, data: Value) {
     let mut event = program_event(ctx, kind, unit, data);
     event.commit = Some(commit.to_owned());
@@ -40,7 +56,6 @@ mod tests {
     use crate::testdir::TestDir;
     use kapel_device::card::Os;
     use kapel_gate::steps::StepResult;
-    use kapel_journal::Recorded;
     use kapel_runs::local::GateRun;
     use std::error::Error;
     use std::path::Path;
@@ -110,6 +125,58 @@ mod tests {
             want.push(entry("gate_tests_finished", json!({"tests": results})));
             assert_eq!(found(&core), want);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_panicked_gate_thread_journals_a_finished_entry_for_its_planned_tests() -> Result<(), Box<dyn Error>> {
+        let dir = TestDir::new("kapel-gatetests", "panic")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let handed_in = json!({"seq": 0, "kind": "result_handed_in", "project": "p",
+            "who": {"role": "executor"}, "data": {"unit": "U-1", "commit": "c1", "session": "1"}});
+        core.record(serde_json::from_value(handed_in)?)?;
+        let ctx = ReviewCtx {
+            repo: Path::new("repo"),
+            project: "p",
+            env_version: "env-1",
+            system: Os::Linux,
+        };
+        // An earlier plan of the same commit, which the latest one replaces.
+        planned(&mut core, &ctx, "U-1", "c1", &["old".to_owned()]);
+        let mut reviews = Reviews::default();
+        reviews.handed_in("U-1", "c1", "b0");
+        let commands = |_: &[Recorded], _: &str| {
+            let step = |name: &str| (name.to_owned(), format!("run {name}"));
+            vec![step("build"), step("test")]
+        };
+        while !core.events_after(0).iter().any(|r| r.event().kind == "review_failed") {
+            reviews.advance_reusing(
+                &mut core,
+                &ctx,
+                &commands,
+                &|_, _, _| Vec::new(),
+                &mut |_, _, _, _, _| {
+                    // Unwinds like a panic, without the message of the panic hook.
+                    std::thread::spawn(|| std::panic::resume_unwind(Box::new("gate")))
+                },
+            );
+            std::thread::yield_now();
+        }
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let ends = events.filter(|e| e.kind == "gate_tests_finished" || e.kind == "review_failed");
+        let ends: Vec<_> = ends
+            .map(|e| (e.kind.as_str(), e.commit.as_deref(), e.data.clone()))
+            .collect();
+        let tests = json!([{"name": "build", "exit": null}, {"name": "test", "exit": null}]);
+        let want = [
+            ("gate_tests_finished", Some("c1"), Some(json!({"tests": tests}))),
+            (
+                "review_failed",
+                None,
+                Some(json!({"reason": "the gate thread panicked"})),
+            ),
+        ];
+        assert_eq!(ends, want);
         Ok(())
     }
 }

@@ -380,7 +380,10 @@ impl Pending {
                     let ended = joined.as_ref().ok().filter(|run| !is_busy(run));
                     let outcome = ended.map_or(RunOutcome::NoResult, |run| run.gate.outcome());
                     self.end_run(core, ctx.project, outcome);
-                    let run = joined.map_err(|_| "the gate thread panicked")?;
+                    let Ok(run) = joined else {
+                        gatetests::panicked(core, ctx, unit, &self.commit);
+                        return Err("the gate thread panicked".to_owned());
+                    };
                     gatetests::finished(core, ctx, unit, &self.commit, &run.gate);
                     if is_busy(&run) {
                         self.slot_busy(core, ctx, unit);
