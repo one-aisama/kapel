@@ -18,6 +18,7 @@ fn job(id: &str, project: &str, what: &str, device: &str, state: JobState, time:
         time: time.to_owned(),
         session: Some(project.to_owned()),
         merge: what.starts_with("merge"),
+        waits: None,
     }
 }
 

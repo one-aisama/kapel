@@ -526,6 +526,33 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_version_publish_is_not_tried_again_by_the_same_runner() -> Outcome {
+        let (temp, parts, mut core) = merged("fullrun-unpublished", PROJECT, "exit 1")?;
+        let head = temp.git(&["rev-parse", "main"])?;
+        let done = json!({"status": kapel_model::UnitStatus::Done});
+        record(&mut core, program_event(&parts, STATUS_KIND, "U-1", done));
+        let mut unreadable = program_event(&parts, "version_published", "", json!({}));
+        unreadable.unit = None;
+        record(&mut core, unreadable);
+        snapshot_green(&mut core, "demo", 1, &head, &["U-1".to_owned()], false)?;
+        let mut runner = FullRunner::default();
+        for _ in 0..2 {
+            assert!(runner.advance(&mut core, &parts).is_empty());
+            assert_eq!(runner.unpublished.as_ref(), Some(&head));
+            assert_eq!(of_kind(&core, "version_published"), [json!({})]);
+            assert!(core.journal_fault().is_none());
+        }
+        // A journal where the publish would pass: only the memory of the runner holds it back.
+        let mut readable = Core::open(&temp.0.join("readable.jsonl"))?;
+        snapshot_green(&mut readable, "demo", 1, &head, &["U-1".to_owned()], false)?;
+        assert!(runner.advance(&mut readable, &parts).is_empty());
+        assert!(of_kind(&readable, "version_published").is_empty());
+        assert_eq!(runner.unpublished.as_ref(), Some(&head));
+        assert!(readable.journal_fault().is_none());
+        Ok(())
+    }
+
+    #[test]
     fn a_limiter_busy_twice_gives_a_green_full_run_and_one_wait_event() -> Outcome {
         let heavy = PROJECT.replace("timeout = 60 }", "timeout = 60, heavy = true }");
         // Busy for the first two calls, then it runs the command it is given.
