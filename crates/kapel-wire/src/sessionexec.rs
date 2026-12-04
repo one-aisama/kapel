@@ -287,6 +287,11 @@ impl<H: Harness> Executor for SessionExecutor<H> {
         Ok(Some(starter))
     }
 
+    fn target(&self, unit: &str) -> Option<String> {
+        let admitted = self.admitted.as_ref().filter(|(admitted, _)| admitted == unit);
+        admitted.map(|(_, started)| started.record.device.clone())
+    }
+
     fn start(&mut self, unit: &str) -> Result<ExecutorStart, String> {
         let (_, started) = self
             .admitted
@@ -498,6 +503,8 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         core.record(decision)?;
         let admitted = executor.admit("U-001", core.events_after(0));
         admitted.map_err(|refused| refused.reason)?;
+        let targets = ["U-001", "U-002"].map(|unit| executor.target(unit));
+        assert_eq!(targets, [Some("dev-a".to_string()), None]);
         executor.start("U-001")?;
         let [plain, reworked] = executor.harness.launched.as_slice() else {
             return Err("not two launches".into());

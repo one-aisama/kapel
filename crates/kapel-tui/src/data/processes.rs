@@ -43,16 +43,16 @@ pub struct Job {
     pub merge: bool,
 }
 
-/// A machine that runs jobs.
+/// A machine that runs jobs; a figure its source does not carry is `None`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Machine {
     pub name: String,
     /// Slots taken by active jobs.
-    pub busy: usize,
-    pub slots: usize,
-    pub mem_used_gb: u32,
-    pub mem_total_gb: u32,
-    pub cpu_percent: u32,
+    pub busy: Option<usize>,
+    pub slots: Option<usize>,
+    pub mem_used_gb: Option<u32>,
+    pub mem_total_gb: Option<u32>,
+    pub cpu_percent: Option<u32>,
     pub withdrawn: bool,
 }
 

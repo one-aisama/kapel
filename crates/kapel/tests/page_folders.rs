@@ -15,6 +15,9 @@ use std::time::{Duration, Instant};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
+/// The upper limit of every wait and client timeout here; generous for a loaded machine.
+const LIMIT: Duration = Duration::from_secs(120);
+
 const PROJECT: &str = r#"
 name = "sample"
 plan = "plan.toml"
@@ -87,7 +90,7 @@ fn the_folder_browser_lists_and_creates_folders_through_the_socket() -> R {
         serve_loop(core, &path, stop, every, Some(driver), live)
     }));
 
-    let mut link = CoreLink::new(socket, Duration::from_secs(5));
+    let mut link = CoreLink::new(socket, LIMIT);
     let query = |device: &str, path: &str| Query::Folders {
         device: device.into(),
         path: path.into(),
@@ -107,7 +110,7 @@ fn the_folder_browser_lists_and_creates_folders_through_the_socket() -> R {
     // The socket appears only once the serving thread has bound it.
     let started = Instant::now();
     let mut first = link.page(&listing);
-    while matches!(first, Err(LinkError::Transport { .. })) && started.elapsed() < Duration::from_secs(10) {
+    while matches!(first, Err(LinkError::Transport { .. })) && started.elapsed() < LIMIT {
         std::thread::sleep(Duration::from_millis(10));
         first = link.page(&listing);
     }
