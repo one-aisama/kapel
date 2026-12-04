@@ -426,6 +426,12 @@ impl<L: Live> Pages for Backend<L> {
                 value,
                 why,
             } => limits::change(core, project, name, *value, why, now_ms()),
+            Action::SetDeclared {
+                project,
+                name,
+                value,
+                why,
+            } => declared::set(core, project, name, value, why, now_ms()),
             Action::NewSession { .. } => {
                 let texts = session_texts(action);
                 let texts = texts.ok_or_else(|| Refusal::Unavailable("not served yet".to_string()))?;
