@@ -20,6 +20,11 @@ pub fn set_lang(lang: Lang) {
     CURRENT.set(lang);
 }
 
+/// The language of the current thread.
+pub fn lang() -> Lang {
+    CURRENT.get()
+}
+
 macro_rules! areas {
     ($($area:literal),*) => {
         /// Every area with its Russian and English files.

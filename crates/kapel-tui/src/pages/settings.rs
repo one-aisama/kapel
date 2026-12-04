@@ -1,11 +1,11 @@
 //! The settings page: the look section, then the settings of the source (R-120, R-121, R-125).
 
 use crate::app::App;
-use crate::data::settings::SettingsSource;
+use crate::data::settings::{SettingRow, SettingsSource};
 use crate::draw::rows::{Row, blank, c, cs, head, item};
 use crate::draw::view::{View, hints};
 use crate::pages::{PageImpl, Win};
-use crate::text::{Lang, set_lang, t};
+use crate::text::{Lang, lang, set_lang, t};
 use crate::theme;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
@@ -23,6 +23,20 @@ fn turned(at: usize, count: usize, forward: bool) -> usize {
     (at + by) % count
 }
 
+/// The settings of the source; the language row reads the language of the window, which `--lang`
+/// may set apart from the saved one.
+fn shown(app: &App) -> Vec<SettingRow> {
+    let mut rows = app.source.settings();
+    for row in rows.iter_mut().filter(|row| row.key == "language") {
+        let id = match lang() {
+            Lang::Ru => "ru",
+            Lang::En => "en",
+        };
+        row.value = id.to_owned();
+    }
+    rows
+}
+
 /// Steps the value of the selected row round its choices; the next frame applies it.
 fn step(app: &mut App, sel: usize, forward: bool) {
     match sel {
@@ -34,7 +48,7 @@ fn step(app: &mut App, sel: usize, forward: bool) {
 
 /// Asks the source for the next or previous choice of its setting; a refusal is said.
 fn step_source(app: &mut App, at: usize, forward: bool) {
-    let Some(row) = app.source.settings().into_iter().nth(at) else {
+    let Some(row) = shown(app).into_iter().nth(at) else {
         return;
     };
     let count = row.choices.len();
@@ -67,7 +81,7 @@ impl PageImpl for Settings {
             choice("settings.theme", theme::name(app.theme)),
             choice("settings.bg", theme::bg_name(app.theme, app.bg)),
         ];
-        let settings = app.source.settings();
+        let settings = shown(app);
         if !settings.is_empty() {
             rows.extend([blank(), head(t("settings.general"))]);
         }
@@ -197,6 +211,22 @@ mod tests {
         assert!(render_text(&mut app, 160, 48).contains(&t("settings.look")));
         press(&mut app, &[KeyCode::Left]);
         assert_eq!(t("settings.look"), russian);
+    }
+
+    #[test]
+    fn the_language_row_reads_the_language_of_the_window() {
+        let mut app = settings();
+        assert_eq!(values(&app), ["ru", "on"]);
+        // As `--lang en` does over a saved `ru`.
+        set_lang(Lang::En);
+        let page = render_text(&mut app, 160, 48);
+        assert!(!page.chars().any(|c| ('\u{400}'..='\u{4ff}').contains(&c)), "{page}");
+        let row = page.lines().find(|line| line.contains(&t("settings.key_language")));
+        assert!(row.is_some_and(|line| line.contains(&t("settings.value_en"))), "{page}");
+        press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Right]);
+        assert_eq!((lang(), values(&app)[0].as_str()), (Lang::Ru, "ru"));
+        press(&mut app, &[KeyCode::Right]);
+        assert_eq!((lang(), values(&app)[0].as_str()), (Lang::En, "en"));
     }
 
     #[test]
