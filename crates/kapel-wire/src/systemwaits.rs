@@ -203,6 +203,39 @@ mod tests {
     }
 
     #[test]
+    fn a_no_records_the_failure_with_the_reason_and_leaves_the_system() -> R {
+        let (_dir, mut core) = waits("no")?;
+        say(&mut core, Verdict::No)?;
+        let before = core.events_after(0).to_vec();
+        answered(&mut core, ITEM)?;
+        assert!(enabled(&core)?);
+        assert_eq!(core.events_after(0).len(), before.len() + 1);
+        let data = json!({"session": "system-2", "reason": "the owner said no"});
+        assert_eq!(last(&core)?, (FAILED, Some(data)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_yes_after_the_system_changed_records_a_stale_failure_and_does_not_overwrite() -> R {
+        let (_dir, mut core) = waits("stale")?;
+        let mut between = file(true);
+        between["logic"] = json!("build in small steps");
+        apply_authored(&mut core, "system-3", Some("web"), &between.to_string())?;
+        say(&mut core, Verdict::Yes)?;
+        let before = core.events_after(0).to_vec();
+        let reason = "the text is stale: system web changed while it waited";
+        assert_eq!(answered(&mut core, ITEM), Err(reason.to_string()));
+        assert_eq!(core.events_after(0).len(), before.len() + 1);
+        let data = json!({"session": "system-2", "reason": reason});
+        assert_eq!(last(&core)?, (FAILED, Some(data)));
+        let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
+        let system = store.get("web").ok_or("no web")?.system();
+        assert_eq!(system.logic, "build in small steps");
+        assert!(system.package.elements[0].enabled);
+        Ok(())
+    }
+
+    #[test]
     fn a_waiting_change_is_recorded_with_its_item_and_an_unknown_system_records_nothing()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("systemwaits", "wait")?;
