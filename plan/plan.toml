@@ -23453,3 +23453,15 @@ files = ["crates/kapel/tests/line_slow.rs", "crates/kapel/tests/package_slow.rs"
 size = 30
 check = "cargo test -p kapel --test line_slow --test package_slow --test device_slow"
 what = """R-055, R-010, flaky: crates/kapel/tests/line_slow.rs (the assert that a turn did not wait for ssh, red in the gates of two units) and crates/kapel/tests/package_slow.rs (the same assert, red once) fail on a loaded machine because one turn, which runs git and starts processes, can take more than 10 s. The check must keep its meaning, to tell a turn that waits for the blocked stand-in from one that does not: raise BOTH together, the time the blocked stand-in holds before it gives up (about 600 s, counted so that a slow machine only makes it longer) and the bound of a turn (60 s), so the bound stays far below the blocking time; the stand-in must still end when the temp folder is removed. Same change in crates/kapel/tests/device_slow.rs. Show with a temporary change (reverted) that a turn that does wait for the blocked stand-in still fails the test. Keep every assert; never mark a test ignored, no retry that accepts a failure. PROOF: reproduce first (a temporary delay, reverted, is fine) and name the cause; after the fix run the changed tests at least 20 times in a row, all green, through the run limiter, one run at a time, in the foreground."""
+
+# ---------- units added by a sub-center for item P-049: SC-105: R-142 checked with a system a session wrote
+
+[[unit]]
+id = "U-2090"
+item = "P-049"
+title = "Served program test: a project is created with a system a session wrote"
+deps = ["U-2077"]
+files = ["crates/kapel/tests/system_session.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-142, R-011, test only: extend crates/kapel/tests/system_session.rs. A connection is seeded in the journal before serving (kapel_system::connection::added_event, as in page_create.rs). After the new system is saved by its session, Query::NewProjectChoices offers it; the owner sends Action::CreateProject naming it, with this device and a chosen existing folder. Check: the creation session starts in the chosen folder (the stand-in claude's working directory leaves its file there), the journal's session_created of the new project has that folder and the written system's name, and there is no creation_session_failed. Keep it compact; the existing checks stay. If a check cannot pass, report the product defect; do not weaken it."""
