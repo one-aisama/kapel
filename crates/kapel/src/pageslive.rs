@@ -15,7 +15,7 @@ use crate::pagesdocs;
 use crate::pagesfolders;
 use crate::pagesoutside::OutsideListing;
 use crate::pagessshfolders;
-use crate::projectfiles::load_project;
+use crate::projectfiles::{load_project, load_project_or, read_local};
 use crate::systemsession::launch_system_session;
 use crate::wire_rules::load_rules;
 use crate::wire_versions::answer_version;
@@ -29,6 +29,7 @@ use kapel_pages::sessionactions::Parameters;
 use kapel_plan::PlanFile;
 use kapel_project::projectfolders::project_folders;
 use kapel_sessions::{NewSession, OwnerReply, Registry, SessionRecord};
+use kapel_wire::planrebuild::from_journal;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -296,8 +297,8 @@ impl Live for HostLive {
 
     fn rules(&mut self, project: &str) -> Vec<String> {
         let ids = || {
-            let files = load_project(self.folder(project)?).ok()?;
-            let loaded = load_rules(&files.repo, &files.file).ok()?;
+            let (repo, file) = read_local(self.folder(project)?).ok()?;
+            let loaded = load_rules(&repo, &file).ok()?;
             Some(loaded.rules.rules().iter().map(|rule| rule.id.clone()).collect())
         };
         ids().unwrap_or_default()
@@ -409,7 +410,8 @@ impl Live for HostLive {
                 "no live session host or served project".to_string(),
             ));
         };
-        let files = load_project(folder).map_err(Refusal::Refused)?;
+        let files = load_project_or(folder, |name| from_journal(core.events_after(0), name));
+        let files = files.map_err(Refusal::Refused)?;
         launch_system_session(parts, core, &files.units, system, instruction).map_err(Refusal::Refused)
     }
 
@@ -460,7 +462,8 @@ impl Live for HostLive {
         let Some(folder) = self.folder(project) else {
             return Err(Refusal::Unavailable("this core does not serve the project".to_string()));
         };
-        let files = load_project(folder).map_err(Refusal::Refused)?;
+        let files = load_project_or(folder, |name| from_journal(core.events_after(0), name));
+        let files = files.map_err(Refusal::Refused)?;
         answer_version(core, &files.file, &files.plan, version).map_err(Refusal::Refused)?;
         Ok(())
     }
@@ -509,6 +512,7 @@ mod tests {
     use kapel_model::Role;
     use kapel_project::card::ProjectKind;
     use kapel_sessions::{Effort, Permissions, created_event};
+    use kapel_wire::planjournal::record_plan_file;
     use std::time::{Duration, Instant};
 
     /// A stand-in that asks a question on a user message and echoes each answer it gets.
@@ -611,6 +615,20 @@ mod tests {
         assert!(matches!(&malformed, Err(Refusal::Refused(text)) if text.contains("not a version number")));
         std::fs::remove_file(repo.join("plan.toml"))?;
         assert_eq!(live.plan("demo"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn without_the_plan_file_rules_are_listed_and_a_version_answer_loads() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, repo) = sample("pagesnoplan")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let plan = load_project(&repo)?.plan;
+        record_plan_file(&mut core, "demo", &plan)?;
+        std::fs::remove_file(repo.join("plan.toml"))?;
+        let mut live = HostLive::new(Arc::new(Host::new()?)).with_project("demo".into(), repo);
+        assert!(!live.rules("demo").is_empty());
+        let answered = live.version_answered(&mut core, "demo", "x");
+        assert!(matches!(&answered, Err(Refusal::Refused(text)) if text.contains("not a version number")));
         Ok(())
     }
 
