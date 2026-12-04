@@ -24965,3 +24965,35 @@ files = ["crates/kapel/src/centerdesk.rs"]
 size = 80
 check = "cargo test -p kapel --lib centerdesk"
 what = """R-046, R-051. Review note of the center desk: two paths of a view call have no test. In the test module of crates/kapel/src/centerdesk.rs, following the existing desk tests: (1) a view call whose launch fails records view_gave_up and is not tried again; (2) a view call whose connection gets limited is ended and its request stays pending (no view_gave_up). Tests only; if the program does not do this, report it and do not weaken a test."""
+
+# ---------- units added by a sub-center for item P-055: SC-94b: commands that read the plan file directly get the journal fallback (R-031)
+
+[[unit]]
+id = "U-2232"
+item = "P-055"
+title = "The owner's view yes and unit withdrawal work without the plan file"
+deps = []
+files = ["crates/kapel-pages/src/answer.rs", "crates/kapel-pages/src/backend.rs"]
+size = 80
+check = "cargo test -p kapel-pages"
+what = """R-031: in kapel-pages two actions ask live.plan(project) without the fallback that the structure page and the remark action have (backend.rs): the owner's yes on a retelling (answer.rs, 'A yes on a retelling needs the plan') and Action::WithdrawUnit (backend.rs). Both take the journal's plan (kapel_wire::planrebuild::from_journal on the core's events) when live.plan gives None; with neither the refusal stays 'no plan for this project'. Tests: with a Live that has no plan and a journal holding the plan record (record_plan_file), each of the two actions succeeds; the existing refusal without any plan stays."""
+
+[[unit]]
+id = "U-2233"
+item = "P-055"
+title = "Served version answers, system sessions and rule lists work without the plan file"
+deps = []
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/projectfiles.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-031: three places of crates/kapel/src/pageslive.rs fail when the plan file is missing, because load_project requires it. version_answered and start_system_session use projectfiles::load_project_or with kapel_wire::planrebuild::from_journal over the core's events (as serve.rs read_project does). rules() needs only the folder and .kapel/project.toml: add to projectfiles.rs a pub fn that reads just those (repo path and LocalProject), use it inside load_project_or too, and call it from rules(). A plan file that exists and does not parse stays an error where it was one. Tests: a project folder without the plan file still lists its rules; version_answered on such a folder with the plan record in the journal gets past loading the project."""
+
+[[unit]]
+id = "U-2234"
+item = "P-055"
+title = "Template steps and device connect work without the plan file once the journal holds the plan"
+deps = []
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_projectcli.rs", "crates/kapel/src/main.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-031: the commands of a stopped core read the project through load_project, which requires the plan file. record_step and waits_for_word (wire_steps.rs) and raise_item (wire_projectcli.rs) use projectfiles::load_project_or with kapel_wire::planrebuild::from_journal over the events they already have. device_connect (main.rs) loads the project inside the on_stopped_core closure the same way. register stays as it is (an unregistered project has no plan record). Without a plan record the error stays as today. Tests: with the plan file deleted and the plan record in the journal (record_plan_file) the Plan step is recorded with the journal's item count; without the record it is refused with the file error."""
