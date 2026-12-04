@@ -1,0 +1,165 @@
+//! The ended turns whose hand-in is being read from a remote device, off the core's turn (R-010, R-058, R-064).
+
+use kapel_core::core::Core;
+use kapel_journal::Recorded;
+use kapel_metrics::kind;
+use kapel_runs::run::RunId;
+use kapel_wire::linestart::open_run;
+use kapel_wire::unitclone::HandInRead;
+use serde_json::Value;
+
+use crate::handinjobs::HandInJobs;
+use crate::host::Tag;
+
+/// What a read of a hand-in gives.
+pub type Read = Result<HandInRead, String>;
+
+/// An ended turn of a session, kept while its hand-in is read.
+#[derive(Clone)]
+pub struct EndedTurn {
+    pub tag: Tag,
+    pub text: String,
+    pub is_error: bool,
+    /// Why the session closed, when it did while the read was pending.
+    pub closed: Option<Option<String>>,
+    /// The open run of the unit when the read was asked for.
+    run: Option<RunId>,
+}
+
+impl EndedTurn {
+    pub fn new(tag: &Tag, text: &str, is_error: bool) -> Self {
+        let (tag, text) = (tag.clone(), text.to_owned());
+        Self {
+            tag,
+            text,
+            is_error,
+            closed: None,
+            run: None,
+        }
+    }
+
+    /// Whether the run of the turn was returned meanwhile, as one lost with its device (R-063, R-064).
+    pub fn lost(&self, events: &[Recorded]) -> bool {
+        let Some(run) = self.run else { return false };
+        (events.iter().map(Recorded::event))
+            .filter(|e| e.kind == kind::RUN_RETURNED)
+            .any(|e| e.data.as_ref().and_then(|data| data.get("run").and_then(Value::as_u64)) == Some(run.0))
+    }
+}
+
+/// The pending reads and the turns they belong to, in order of asking.
+#[derive(Default)]
+pub struct HandInEnds {
+    jobs: HandInJobs,
+    turns: Vec<EndedTurn>,
+}
+
+impl HandInEnds {
+    /// Queues the read of the turn's hand-in by the session's device.
+    pub fn ask(&mut self, core: &Core, project: &str, mut turn: EndedTurn, job: Box<dyn FnOnce() -> Read + Send>) {
+        turn.run = open_run(core.events_after(0), project, &turn.tag.unit).map(|(run, _)| run);
+        self.jobs.ask(&turn.tag.record.number, &turn.tag.record.device, job);
+        self.turns.push(turn);
+    }
+
+    /// Notes that the session closed; false when no read of it is pending.
+    pub fn closed(&mut self, number: &str, why: &Option<String>) -> bool {
+        for turn in self.turns.iter_mut().filter(|turn| turn.tag.record.number == number) {
+            turn.closed = Some(why.clone());
+        }
+        self.jobs.reading(number)
+    }
+
+    /// The turns whose reads ended, each with what was read; does not block.
+    pub fn finished(&mut self) -> Vec<(EndedTurn, Read)> {
+        let mut done = Vec::new();
+        for (number, read) in self.jobs.finished() {
+            if let Some(at) = self.turns.iter().position(|turn| turn.tag.record.number == number) {
+                done.push((self.turns.remove(at), read));
+            }
+        }
+        done
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::sync::mpsc::{self, Sender};
+    use std::time::{Duration, Instant};
+
+    use crate::recover::program_event;
+    use kapel_runs::run::RunId;
+    use kapel_wire::runevents::{record_run_queued, record_run_started};
+    use serde_json::json;
+
+    use super::*;
+    use crate::sessiontask::tests::launching;
+    use crate::testdir::TestDir;
+
+    type R = Result<(), Box<dyn std::error::Error>>;
+    type Asked = (TestDir, Core, HandInEnds, Sender<Read>);
+
+    /// The time limit of every wait here, in the test and inside its jobs.
+    const LIMIT: Duration = Duration::from_secs(10);
+
+    /// A fresh journal and the turn of session 7, asked with a read that waits for what the sender gives.
+    fn asked(name: &str) -> Result<Asked, Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-handin-end", name)?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        record_run_queued(&mut core, "p", RunId(1), "U-001")?;
+        record_run_started(&mut core, "p", RunId(1), "U-001", "device-a")?;
+        let (release, wait) = mpsc::channel();
+        let job = move || wait.recv_timeout(LIMIT).unwrap_or_else(|error| Err(error.to_string()));
+        let mut ends = HandInEnds::default();
+        let turn = EndedTurn::new(&launching("sh")?.tag, "done", true);
+        ends.ask(&core, "p", turn, Box::new(job));
+        Ok((dir, core, ends, release))
+    }
+
+    fn collect(ends: &mut HandInEnds) -> Vec<(EndedTurn, Read)> {
+        let deadline = Instant::now() + LIMIT;
+        let mut done = ends.finished();
+        while done.is_empty() && Instant::now() < deadline {
+            std::thread::yield_now();
+            done = ends.finished();
+        }
+        done
+    }
+
+    #[test]
+    fn a_turn_comes_back_with_its_read_and_a_close_during_the_read_is_noted() -> R {
+        let (_dir, _core, mut ends, release) = asked("close")?;
+        assert!(ends.finished().is_empty());
+        let why = Some("gone".to_owned());
+        assert!(!ends.closed("8", &None));
+        assert!(ends.closed("7", &why));
+        release.send(Ok(HandInRead::Dirty))?;
+        let done = collect(&mut ends);
+        let [(turn, read)] = done.as_slice() else {
+            return Err("one turn was expected".into());
+        };
+        assert_eq!(
+            (turn.tag.unit.as_str(), turn.text.as_str(), turn.is_error),
+            ("U-001", "done", true)
+        );
+        assert_eq!((&turn.closed, read), (&Some(why), &Ok(HandInRead::Dirty)));
+        assert!(!ends.closed("7", &None));
+        Ok(())
+    }
+
+    #[test]
+    fn a_turn_whose_run_was_returned_reads_as_lost() -> R {
+        let (_dir, mut core, mut ends, release) = asked("lost")?;
+        release.send(Ok(HandInRead::NoCommit))?;
+        let done = collect(&mut ends);
+        let [(turn, _)] = done.as_slice() else {
+            return Err("one turn was expected".into());
+        };
+        assert!(turn.closed.is_none() && !turn.lost(core.events_after(0)));
+        let mut returned = program_event("", kind::RUN_RETURNED, None);
+        returned.data = Some(json!({"run": 1}));
+        core.record(returned)?;
+        assert!(turn.lost(core.events_after(0)));
+        Ok(())
+    }
+}
