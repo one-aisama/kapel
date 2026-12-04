@@ -15,6 +15,7 @@ workspace = true
 kapel-device = { path = "../kapel-device" }
 kapel-env = { path = "../kapel-env" }
 kapel-link = { path = "../kapel-link" }
+kapel-merge = { path = "../kapel-merge" }
 kapel-core = { path = "../kapel-core" }
 kapel-journal = { path = "../kapel-journal" }
 kapel-model = { path = "../kapel-model" }
