@@ -60,6 +60,8 @@ pub enum StartError {
     Cap(CapReached),
     #[error("unit {0} or its item is not in the plan")]
     UnknownUnit(String),
+    #[error("a batch review needs at least one unit")]
+    EmptyBatch,
     #[error("the parent texts do not match the parents of the plan item")]
     ParentTexts,
     #[error("a sub-center must be started by the center's session")]
