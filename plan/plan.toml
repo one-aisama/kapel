@@ -24764,3 +24764,182 @@ files = ["crates/kapel/src/main.rs"]
 size = 40
 check = "cargo test -p kapel"
 what = """The Windows run of main is cut off by time: the test tests::status_tells_an_error_reply_from_a_close_without_an_answer in crates/kapel/src/main.rs (brought by U-2079) never ends. Cause: on Windows kapel_core::channel::connect reads the access key file next to the socket; the stand-in only binds a listener and writes no key, so the probe of status fails, status returns after one connection and the stand-in blocks in its second accept. The product is right; fix only the test, as the stand-in in the tests of crates/kapel/src/stop.rs does: kapel_core::channel::owner_only right after the bind, a non-blocking listener whose accept gives up after a deadline of tens of seconds, the accepted stream set back to blocking with a read timeout. Keep the three cases and their assertions. Do not switch the test off on any system. U-2199 makes the same fix: first look at main, then at branch unit/U-2199 (`git show unit/U-2199:crates/kapel/src/main.rs`), and take the same lines for this test so that both merge cleanly. If main already holds the fix when you start, add nothing that repeats it and say so in your result."""
+
+# Item added by a sub-center for the center: SC-110: first start of Kapel from nothing
+[[item]]
+id = "P-071"
+title = "First start from nothing: serve without a project, create a project from the window, see its creation session work"
+parent = ["R-142", "R-155", "R-004", "R-023", "R-108", "R-139", "R-140"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-071: SC-110: first start of Kapel from nothing
+
+[[unit]]
+id = "U-2213"
+item = "P-071"
+title = "system: the default system that ships with Kapel is a journal record of the program"
+deps = []
+files = ["crates/kapel-system/src/shipped.rs", "crates/kapel-system/src/replay.rs", "crates/kapel-system/src/store.rs", "crates/kapel-system/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-system"
+what = """R-155. Today a system_created record is accepted only from a writing session (record.rs, replay.rs), so no system exists before a system session. Add a module shipped.rs: the constant DEFAULT_SYSTEM = "default" and a function that builds the system_created record of a shipped system, written by the role program without a session, with the data key shipped = true; it refuses another name than DEFAULT_SYSTEM and a system that does not validate. Replay accepts a system_created of the role program only for that name with that key; every other program or owner record stays refused. Tests: replay of the shipped record gives the stored system; the same record under another name or without the key is a fault; a session can still change the shipped system."""
+
+[[unit]]
+id = "U-2214"
+item = "P-071"
+title = "serve: from the first start the core has this device, the connected environments and the default system"
+deps = ["U-2213"]
+files = ["crates/kapel/src/firststart.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/main.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-155, R-108, R-142. kapel serve without --project journals nothing about this machine, so nothing can be created from the window. Add a module firststart.rs in crates/kapel with one function prepare(core): records the local device (wire_devices::local_device_added), the first connected environments (kapel_wire::envlife::record_first_connections) and, when the system store has no system named kapel_system::shipped::DEFAULT_SYSTEM, the shipped record of that system: its package is wire_register::default_package(), its steps, rules, utilities, hooks, watchers and counters are empty, logic and plan_template are one plain English sentence each. A second call records nothing; an archived default system is not recorded again. main.rs serve_core calls it on every start, before the drivers are built; a failure ends serve with its text. Do not change wire_register.rs. Test: two calls on a new journal give one device, one environment record per connectable harness and one system named default."""
+
+[[unit]]
+id = "U-2215"
+item = "P-071"
+title = "pages: a new project is offered the default system first"
+deps = ["U-2213"]
+files = ["crates/kapel-pages/src/create.rs"]
+size = 35
+check = "cargo test -p kapel-pages"
+what = """R-155, R-142. kapel_pages::create::choices lists the systems sorted by name and the window takes the first one as its default. Put the system named kapel_system::shipped::DEFAULT_SYSTEM first, the others keep their order. Test: with a system whose name sorts before it, the choices still begin with default."""
+
+[[unit]]
+id = "U-2216"
+item = "P-071"
+title = "pages: a creation whose session did not start is answered with the reason, not with success"
+deps = ["U-2215"]
+files = ["crates/kapel-pages/src/create.rs"]
+size = 70
+check = "cargo test -p kapel-pages -p kapel"
+what = """R-142, R-023. create::finish answers Done after it journals creation_session_failed, so the window says the project was created and nothing runs. It still journals the failure and keeps the project, and now answers a refusal of the same kind (Refused or Unavailable) with the text: the project was created, but its creation session did not start: <reason>. Both the immediate and the deferred start go through it. Adjust the tests that expect success (also in crates/kapel when they do)."""
+
+[[unit]]
+id = "U-2217"
+item = "P-071"
+title = "project: the files a new project needs so that the core can serve its folder"
+deps = []
+files = ["crates/kapel-project/src/projectseed.rs", "crates/kapel-project/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-project"
+what = """R-142, R-023, R-013. A module projectseed.rs in crates/kapel-project, pure data: a function of the project name, the main branch name and the required system name of this machine gives the list of (relative path, text) of a new project: .kapel/project.toml (plan = plan/plan.toml, requirements = docs/requirements.md, units_folder = .kapel/units, env_version = 1, roles center model opus effort high, executor model sonnet effort medium, reviewer model opus effort high, no gate steps), plan/plan.toml (wave 1 and no item or unit), docs/requirements.md (a heading and one line saying the requirements are written with the owner in the creation session) and .gitignore (the line .kapel/units/). Name and branch are written as proper TOML strings (quotes and backslashes escaped). Tests: crate::localproject::parse_project reads the project text back with these values, also for a name with a quote; a plan text parses as TOML."""
+
+[[unit]]
+id = "U-2218"
+item = "P-071"
+title = "kapel: the folder of a new project gets its files and a repository"
+deps = ["U-2217"]
+files = ["crates/kapel/src/seedfolder.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-142, R-023. A module seedfolder.rs in crates/kapel: seed(folder, name) writes the files of kapel_project::projectseed into the existing folder when it has no .kapel/project.toml (with one, it does nothing). A file that already exists is never overwritten; to an existing .gitignore the missing line is appended. A folder that is not a git repository gets git init with the main branch main; an existing repository keeps its current branch, which becomes main_branch. Only the written files are committed, with the identity given on the command line (user.name=Kapel, user.email=kapel@localhost, as kapel-wire mergerun.rs does), so it works without any git config; other uncommitted files stay uncommitted. Required system: the name of local_os() (kapel_gate::required::system_name). Tests: an empty folder is then read by projectfiles::load_project and has one commit on main; a second call changes nothing; a repository with its own requirements file keeps it."""
+
+[[unit]]
+id = "U-2219"
+item = "P-071"
+title = "serve loop: a project driver can be added while the core runs"
+deps = []
+files = ["crates/kapel/src/serving.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-060, R-010, R-134. The serve loop turns only the drivers it was started with. Add a module serving.rs in crates/kapel: a cloneable handle Serving that (a) takes a driver to be turned from the next tick on, (b) holds one shared OwnerStops that the pages write to, and at each tick hands what was written there to the feeds of all drivers, the initial and the added ones (this replaces drive::share_stops, which only covers the initial ones; keep its behaviour for tests that use it, or move them). drive.rs gets a serve loop variant that takes the handle and drains it at every tick; serve_loop keeps its signature and uses an empty handle. Test: a driver added through the handle while the loop runs is turned, and a stop written to the shared stops reaches its feed."""
+
+[[unit]]
+id = "U-2220"
+item = "P-071"
+title = "pages: a new project of this device is served before its creation session starts"
+deps = ["U-2219"]
+files = ["crates/kapel/src/pageslive.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-142, R-060. crates/kapel/src/pageslive.rs starts every creation session with the parts and the host of the first driver, whose feed belongs to another project, and without a driver none starts. HostLive gets with_newcomer(hook): a boxed function of (&mut Core, &NewProject) that gives the host, the served (name, folder) and the creation parts of a newly served project, or the reason. For a project of the device local that is not served yet, start_creation_session calls the hook, adds the result as a further served project (so its host answers conversations and its folder the pages) and launches the creation session with those parts on that host; a refused hook is the refusal of the start. Without a hook the behaviour is today's. A creation on an ssh device is unchanged. Test with a stand-in hook that gives a fresh Host: the session is launched on it and the project is served afterwards."""
+
+[[unit]]
+id = "U-2221"
+item = "P-071"
+title = "serve without a project: folders can be browsed and a created project is served without a restart"
+deps = ["U-2214", "U-2218", "U-2220"]
+files = ["crates/kapel/src/serve.rs", "crates/kapel/src/main.rs", "crates/kapel/src/newcomer.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-142, R-004, R-155. kapel serve without --project answers pages with Backend::new(NoLive): no folder browser and no creation session. In serve.rs pages(): always build a HostLive (without drivers on a fresh Host, with the ssh devices of the local config), give it the shared owner stops of the serving handle (crates/kapel/src/serving.rs), and the newcomer hook (pageslive with_newcomer): seed the folder (seedfolder::seed), build the driver with local_driver(core, folder, None), hand it to the serving handle, return its host, served pair and creation parts. A driver whose project name differs from the new project's is a refusal. main.rs serve_core builds the handle, adopts the initial drivers and runs the loop with it. Test (with a stand-in claude on PATH as other serve tests do, or through the hook's parts if the device check needs programs): on a core with no project the Folders query answers, and creating a project in an empty temp folder leaves .kapel/project.toml there and a recorded creation session."""
+
+[[unit]]
+id = "U-2222"
+item = "P-071"
+title = "serve: after a restart the projects created from the window are served again"
+deps = ["U-2221"]
+files = ["crates/kapel/src/journaled.rs", "crates/kapel/src/main.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-010, R-060, R-134, R-142. The core started by kapel tui has no --project, so after a restart a project made from the window would have no build loop. A module journaled.rs in crates/kapel: the folders of the registered, not archived projects whose recorded primary folder (kapel_project::projectfolders) is on the device local and holds .kapel/project.toml, without the folders already given by --project. serve builds a driver for each and adds it to the serving handle; one that cannot be built is printed to standard error and the others are served. Test: of a created, an archived and a folderless project only the first is listed; a --project folder is not listed twice."""
+
+[[unit]]
+id = "U-2223"
+item = "P-071"
+title = "tui: a refused creation keeps the reason the core gave"
+deps = []
+files = ["crates/kapel-tui/src/data/mod.rs", "crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/newproject.rs", "crates/kapel-tui/src/screen/input.rs"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """R-142. The live source (crates/kapel-tui/src/live.rs) turns every refusal of the link into Refusal::Invalid and drops its reason. Add the variant Refusal::Said(String) in data/mod.rs; creating a project and creating a folder (live/newproject.rs) answer a refusal of the link with Said(reason), and an unavailable answer with a reason likewise; other actions stay as they are. Every match on Refusal gets the arm (screen/input.rs shows the text itself). Tests: a refused and an unavailable creation give Said with the reason; a transport failure stays Unavailable."""
+
+[[unit]]
+id = "U-2224"
+item = "P-071"
+title = "tui: the new project form shows why it was refused"
+deps = ["U-2223"]
+files = ["crates/kapel-tui/src/pages/newproject.rs", "locales/tui/newproject.en.toml", "locales/tui/newproject.ru.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-142. crates/kapel-tui/src/pages/newproject.rs says only that the project was not created. For Refusal::Said(reason) of the folder or of the project the message holds the reason (new keys in locales/tui/newproject.en.toml and .ru.toml). The core answers a project that was recorded but whose creation session did not start with a refusal: when the project was not listed in source.projects() before the call and is listed after it, the form is reset and closed and the reason is shown. Tests with a stand-in source for both cases and for a name that was already taken, which keeps the draft."""
+
+[[unit]]
+id = "U-2225"
+item = "P-071"
+title = "link: a connection row carries its IDE, its device and its account label"
+deps = ["U-2216"]
+files = ["crates/kapel-link/src/other.rs", "crates/kapel-link/src/page.rs", "crates/kapel-pages/src/connect.rs", "crates/kapel-pages/src/create.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/live/other.rs"]
+size = 70
+check = "cargo test -p kapel-link -p kapel-pages -p kapel-tui"
+what = """R-140, R-142. kapel_link::ConnectionRow has a name only, so the window cannot default the device of a new project to the device of the primary connection or list two accounts of one IDE. Add the fields harness, device and login (strings, serde default). The rows of the environments (kapel-pages connect.rs) have harness = their name and empty device and login; the rows of added connections (create.rs choices and any other place that builds one) take all three from the connection record. The login is the owner's label, never a secret. Fix every place that builds the struct, the tests of kapel-tui included. Test: choices of two added claude_code connections give their harness, devices and labels."""
+
+[[unit]]
+id = "U-2226"
+item = "P-071"
+title = "tui: the live connections show their IDE, device and account"
+deps = ["U-2225"]
+files = ["crates/kapel-tui/src/live/other.rs", "crates/kapel-tui/src/data/harness.rs"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """R-140, R-142. crates/kapel-tui/src/live/other.rs links(): a link built from a connection row takes the IDE from harness, the account from login and its devices from device (when not empty), so the new project form takes the device of the primary connection by default; the row of an environment that has a connection of its name takes them from that connection. A label of a link with an empty account is the IDE name alone (data/harness.rs). Tests: two connections of one IDE are two links of that IDE with their labels and home devices."""
+
+[[unit]]
+id = "U-2227"
+item = "P-071"
+title = "tui: connecting an IDE takes an account label"
+deps = ["U-2226"]
+files = ["crates/kapel-tui/src/data/harness.rs", "crates/kapel-tui/src/live/other.rs", "crates/kapel-tui/src/sample/harness.rs", "crates/kapel-tui/src/pages/harness_new.rs"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """R-140. HarnessSource::connect_harness gets the account label. Live (live/other.rs): with no connection named as the IDE and an empty label it records today's connection; with a label the login is the label, and the connection name is the IDE name when that is free, else the label; an empty label when the IDE already has a connection of its name is refused as Already; a taken name is refused as Already. Sample source likewise adds a link with that label. pages/harness_new.rs passes an empty label for now. Tests: a second account with its own label is recorded under that name."""
+
+[[unit]]
+id = "U-2228"
+item = "P-071"
+title = "tui: the new connection page has a field for the account label"
+deps = ["U-2227"]
+files = ["crates/kapel-tui/src/pages/harness_new.rs", "crates/kapel-tui/src/pages/mod.rs", "locales/tui/connect.en.toml", "locales/tui/connect.ru.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-140. crates/kapel-tui/src/pages/harness_new.rs: under the list of IDEs a line to type the account label (typed characters and Backspace, as the typed fields of other forms do), empty by default; Enter connects the selected IDE with it; leaving the page clears it. A refusal Already says that this IDE is connected and a new account needs its own label (new keys in locales/tui/connect.en.toml and .ru.toml). Tests: typing a label and Enter adds an account with it."""
+
+[[unit]]
+id = "U-2229"
+item = "P-071"
+title = "tui: sessions that belong to no project are listed as system sessions"
+deps = []
+files = ["crates/kapel-tui/src/live/sessions.rs", "crates/kapel-tui/src/pages/sessions.rs"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """R-139, R-126, R-011. A session that writes a system is recorded for no project (the empty project name, kapel_journal::KAPEL_WIDE). crates/kapel-tui/src/live/sessions.rs gives it place Central with that empty project, and pages/sessions.rs draws active sessions only in the trees of registered projects or by place System or Outside, so a live system session is on no list. In the live source a session of the empty project gets place System (with all under it) and, in the journal list, the project text of system sessions (the existing key sessions.system_project). Test: an active and a finished session of the empty project both appear on the page, the active one under the systems heading."""
