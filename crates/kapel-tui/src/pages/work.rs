@@ -1,4 +1,4 @@
-//! The page of one work: title, state, section path and owner's word; removal, postponing, the word and remarks (R-127).
+//! The page of one work: title, state, section path, owner's word, attempt and journal; removal, postponing, the word and remarks (R-127).
 
 use crate::app::{App, Edit, EditKind};
 use crate::data::card::{Section, Work as Item, WorkState};
@@ -9,6 +9,7 @@ use crate::text::{fill, t};
 use crate::theme;
 
 mod attempt;
+mod journal;
 
 /// The name of a state.
 fn label(state: WorkState) -> String {
@@ -60,6 +61,8 @@ impl PageImpl for Work {
         ];
         let current = app.source.attempt(project, work);
         rows.extend(current.iter().flat_map(attempt::lines));
+        let events = app.source.unit_journal(project, work);
+        rows.extend(events.iter().flat_map(journal::lines));
         View {
             rows,
             hints: hints(&[
@@ -159,21 +162,21 @@ mod tests {
     }
 
     #[test]
-    fn up_and_down_scroll_to_the_attempt_below_the_fields() {
+    fn up_and_down_scroll_to_the_journal_below_the_fields() {
         let mut app = sample_app();
         app.project_page("crm-sync", 2);
         app.open(Page::Work {
             project: "crm-sync".to_owned(),
             work: "deals-report".to_owned(),
         });
-        let last = "an empty month gives an empty report";
+        let last = t("processes.unit_journal_older");
         let first = render_text(&mut app, 100, 20);
-        assert!(first.contains("Deals report") && !first.contains(last), "{first}");
+        assert!(first.contains("Deals report") && !first.contains(&last), "{first}");
         let below = app.win().map(|w| crate::pages::implementation(&w.page).view(&app, w));
         let steps = below.map_or(0, |v| v.rows.len() - 1);
         press(&mut app, &vec![KeyCode::Down; steps]);
         let end = render_text(&mut app, 100, 20);
-        assert!(end.contains(last), "{end}");
+        assert!(end.contains(&last), "{end}");
         press(&mut app, &vec![KeyCode::Up; steps]);
         assert_eq!(render_text(&mut app, 100, 20), first);
     }

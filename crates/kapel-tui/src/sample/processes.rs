@@ -3,6 +3,7 @@
 use super::Sample;
 use crate::data::devices::{DeviceInfo, DeviceSource};
 use crate::data::processes::attempt::{AttemptDetails, AttemptRun, Step, StepState};
+use crate::data::processes::journal::{JournalEntry, UnitJournal};
 use crate::data::processes::run::{RunDetails, RunTest, TestState};
 use crate::data::processes::{Job, JobState, Machine, ProcessSource};
 use crate::data::work::Background;
@@ -12,7 +13,7 @@ use JobState::{Active, Done, Failed, Queued};
 /// The sample job without a session, the one whose run has details.
 const DETAILED_RUN: &str = "209";
 
-/// The project and the id of the sample work that has an attempt.
+/// The project and the id of the sample work that has an attempt and a journal.
 const ATTEMPTED: (&str, &str) = ("crm-sync", "deals-report");
 
 /// A sample job; the session that started it is named like the project.
@@ -35,6 +36,16 @@ fn test(name: &str, state: TestState) -> RunTest {
     RunTest {
         name: name.to_owned(),
         state,
+    }
+}
+
+/// A sample event of a journal.
+fn event(time: &str, kind: &str, role: &str, outcome: Option<&str>) -> JournalEntry {
+    JournalEntry {
+        time: time.to_owned(),
+        kind: kind.to_owned(),
+        role: role.to_owned(),
+        outcome: outcome.map(str::to_owned),
     }
 }
 
@@ -133,6 +144,20 @@ impl ProcessSource for Sample {
             ],
         })
     }
+
+    fn unit_journal(&self, project: &str, unit: &str) -> Option<UnitJournal> {
+        if (project, unit) != ATTEMPTED {
+            return None;
+        }
+        Some(UnitJournal {
+            lines: vec![
+                event("11:40", "run started", "executor", None),
+                event("11:58", "run finished", "executor", Some("failed")),
+                event("12:02", "run queued", "checker", None),
+            ],
+            older: true,
+        })
+    }
 }
 
 /// The jobs and merges that run or wait, as the work area shows them.
@@ -188,6 +213,16 @@ mod tests {
         assert!(works.iter().any(|p| p.works.iter().any(|w| w.id == unit)));
         assert_eq!(sample.attempt(project, "contact-channels"), None);
         assert_eq!(sample.attempt("shop-bot", unit), None);
+    }
+
+    #[test]
+    fn the_work_with_an_attempt_has_a_journal_of_three_lines() {
+        let sample = Sample::default();
+        let (project, unit) = ATTEMPTED;
+        let found = sample.unit_journal(project, unit);
+        assert_eq!(found.map(|j| (j.lines.len(), j.older)), Some((3, true)));
+        assert_eq!(sample.unit_journal(project, "contact-channels"), None);
+        assert_eq!(sample.unit_journal("shop-bot", unit), None);
     }
 
     #[test]
