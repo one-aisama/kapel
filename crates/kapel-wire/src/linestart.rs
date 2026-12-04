@@ -481,8 +481,7 @@ mod tests {
     #[test]
     fn a_unit_with_a_queued_run_gets_no_second_one() -> R {
         let (_dir, mut core, first, _kinds) = run("twice", &mut Busy(true))?;
-        let mut again =
-            |core: &mut Core, held| start_line(core, "p", &mut Busy(held), "U-1").map_err(|e| format!("{e:?}"));
+        let again = |core: &mut Core, held| start_line(core, "p", &mut Busy(held), "U-1").map_err(|e| format!("{e:?}"));
         let second = again(&mut core, true)?;
         assert_eq!(
             (first, second),
