@@ -82,6 +82,11 @@ impl OpenRuns {
                 }
                 return None;
             }
+            // A unit that left the queue is no longer being merged.
+            "queue_left" => {
+                self.end(merge(&event.project, event.unit.as_deref()?));
+                return None;
+            }
             "main_move_started" => {
                 let units = event.data.as_ref()?.get("units")?.as_array()?;
                 for unit in units.iter().filter_map(|unit| unit.as_str()) {
@@ -473,5 +478,45 @@ mod tests {
             finished_ms: finished,
         };
         assert_eq!(again, Some(only));
+    }
+
+    #[test]
+    fn unit_that_left_the_queue_keeps_no_merge_times() {
+        let dir = TestDir::new("times", "left");
+        let path = dir.join("j.jsonl");
+        let mut j = Journal::open(&path).unwrap();
+        let unit = serde_json::json!({"unit": "U-1"});
+        let status = serde_json::json!({"unit": "U-1", "data": {"status": "in_merge_queue"}});
+        let moved = serde_json::json!({"data": {"units": ["U-1"]}});
+        let (queued, _) = send(&mut j, "p", "status", status.clone());
+        // Another project or unit leaving does not touch the entry.
+        send(&mut j, "q", "queue_left", unit.clone());
+        send(&mut j, "p", "queue_left", serde_json::json!({"unit": "U-2"}));
+        j.begin_batch();
+        send(&mut j, "p", "queue_left", unit.clone());
+        j.rollback_batch();
+        j.begin_batch();
+        let kept = send(&mut j, "p", "merge_finished", unit.clone()).1.unwrap();
+        assert_eq!((kept.queued_ms, kept.started_ms), (Some(queued), None));
+        j.rollback_batch();
+        send(&mut j, "p", "main_move_started", moved.clone());
+        let (_, none) = send(&mut j, "p", "queue_left", unit.clone());
+        assert_eq!(none, None);
+        // The removal is rebuilt from the file.
+        drop(j);
+        let mut j = Journal::open(&path).unwrap();
+        send(&mut j, "p", "main_move_started", moved.clone());
+        let (finished, times) = send(&mut j, "p", "merge_finished", unit.clone());
+        let only = Times {
+            queued_ms: None,
+            started_ms: None,
+            finished_ms: finished,
+        };
+        assert_eq!(times, Some(only));
+        send(&mut j, "p", "queue_left", unit.clone());
+        let (queued, _) = send(&mut j, "p", "status", status);
+        let (started, _) = send(&mut j, "p", "main_move_started", moved);
+        let times = send(&mut j, "p", "merge_finished", unit).1.unwrap();
+        assert_eq!((times.queued_ms, times.started_ms), (Some(queued), Some(started)));
     }
 }
