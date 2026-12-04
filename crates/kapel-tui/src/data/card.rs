@@ -135,6 +135,22 @@ pub struct CardInfo {
     pub jobs_total: Option<u32>,
 }
 
+/// A unit waiting in the merge queue.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct WaitingUnit {
+    pub unit: String,
+    /// Why the unit cannot merge; absent when nothing blocks it.
+    pub blocked: Option<String>,
+}
+
+/// The merge section of a project (R-107).
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct MergeState {
+    /// The head that left the main branch red.
+    pub red_head: Option<String>,
+    pub waiting: Vec<WaitingUnit>,
+}
+
 /// What the project card reads and does.
 pub trait CardSource {
     /// The structure of the project with this name.
@@ -158,6 +174,11 @@ pub trait CardSource {
 
     /// The information of the project with this name.
     fn card_info(&self, _project: &str) -> Option<CardInfo> {
+        None
+    }
+
+    /// The merge section of the project with this name.
+    fn merge_state(&self, _project: &str) -> Option<MergeState> {
         None
     }
 
@@ -209,6 +230,13 @@ mod tests {
         };
         sec.sections.push(sub);
         assert_eq!(sec.state(), PartState::Waiting);
+    }
+
+    #[test]
+    fn a_source_gives_no_merge_section_by_default() {
+        struct Bare;
+        impl CardSource for Bare {}
+        assert_eq!(Bare.merge_state("p"), None);
     }
 
     #[test]
