@@ -2,6 +2,19 @@
 
 use crate::data::Refusal;
 
+/// Where a device that is not withdrawn stands with the pool.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Presence {
+    #[default]
+    Online,
+    /// Not taken into the pool until it passes the check.
+    Checking,
+    /// It stopped answering.
+    Vanished,
+    /// The source names a state this interface does not know.
+    Unknown,
+}
+
 /// A connected device.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct DeviceInfo {
@@ -10,17 +23,19 @@ pub struct DeviceInfo {
     pub address: String,
     pub user: String,
     pub key_path: String,
-    /// Slots taken by active jobs.
-    pub busy: usize,
-    pub slots: usize,
-    pub mem_used_gb: u32,
-    pub mem_total_gb: u32,
-    pub cpu_percent: u32,
+    /// Slots taken by active jobs; a figure the source does not carry is `None`.
+    pub busy: Option<usize>,
+    pub slots: Option<usize>,
+    pub mem_used_gb: Option<u32>,
+    pub mem_total_gb: Option<u32>,
+    pub cpu_percent: Option<u32>,
     /// The programs found on the device.
     pub programs: Vec<String>,
     /// The names of the projects that use the device.
     pub projects: Vec<String>,
     pub withdrawn: bool,
+    /// Counts only while the device is not withdrawn.
+    pub presence: Presence,
 }
 
 /// What is entered to connect a device.
@@ -51,8 +66,8 @@ pub trait DeviceSource {
         Vec::new()
     }
 
-    /// Withdraws the device with this name; gives the number of jobs moved off it.
-    fn withdraw_device(&mut self, _name: &str) -> Result<usize, Refusal> {
+    /// Withdraws the device with this name; gives the number of jobs moved off it, if known.
+    fn withdraw_device(&mut self, _name: &str) -> Result<Option<usize>, Refusal> {
         Err(Refusal::Unavailable)
     }
 

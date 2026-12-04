@@ -1,7 +1,7 @@
-//! The Information tab of the project card: folders, repository, connections, use and totals (R-127).
+//! The Information tab of the project card: folders, repository, connections, use, totals and environment (R-127).
 
 use crate::app::App;
-use crate::data::card::{CardInfo, Folder, Link, TokenUse};
+use crate::data::card::{CardInfo, Environment, Folder, Link, TokenUse};
 use crate::draw::rows::{Align, Row, Table, blank, c, cols, cs, head, info, kv, text};
 use crate::draw::view::{View, bar};
 use crate::pages::{Page, PageImpl, Win};
@@ -10,6 +10,14 @@ use crate::theme;
 
 /// Width of a limit bar in cells.
 const BAR: u16 = 24;
+
+/// Shown in place of a figure the source does not know.
+const ABSENT: &str = "—";
+
+/// A total as text, a dash for an absent one.
+fn total(figure: Option<u32>) -> String {
+    figure.map_or_else(|| ABSENT.to_owned(), |n| n.to_string())
+}
 
 /// One line per device with the folder of the project on it, the primary one marked.
 fn folder_rows(folders: &[Folder]) -> Vec<Row> {
@@ -37,8 +45,10 @@ fn link_rows(links: &[Link]) -> Vec<Row> {
     let names = names.each_ref().map(String::as_str);
     let mut rows = vec![blank(), head(t("card.head_links")), cols(&table, &names)];
     rows.extend(links.iter().map(|link| {
-        let used = cs(bar(link.limit_percent, 100, BAR.into()), theme::dim());
-        let percent = cs(format!("{}%", link.limit_percent), theme::bright());
+        let filled = link.limit_percent.map(|p| bar(p, 100, BAR.into()));
+        let used = cs(filled.unwrap_or_default(), theme::dim());
+        let figure = link.limit_percent.map(|p| format!("{p}%"));
+        let percent = cs(figure.unwrap_or_else(|| ABSENT.to_owned()), theme::bright());
         info(vec![c(&link.label), c(&link.model), used, percent]).t(&table)
     }));
     rows
@@ -60,8 +70,20 @@ fn info_rows(card: &CardInfo) -> Vec<Row> {
     rows.extend(token_rows(&card.tokens));
     rows.extend([blank(), head(t("card.head_totals"))]);
     rows.push(kv(&t("card.project_system"), &card.system));
-    rows.push(kv(&t("card.sessions_total"), card.sessions_total.to_string()));
-    rows.push(kv(&t("card.jobs_total"), card.jobs_total.to_string()));
+    rows.push(kv(&t("card.sessions_total"), total(card.sessions_total)));
+    rows.push(kv(&t("card.jobs_total"), total(card.jobs_total)));
+    rows
+}
+
+/// The package version of the environment, then one line per connected document and per rule.
+fn environment_rows(env: &Environment) -> Vec<Row> {
+    let mut rows = vec![blank(), head(t("card.head_environment"))];
+    let version = env.package_version.as_deref().unwrap_or(ABSENT);
+    rows.push(kv(&t("card.package_version"), version));
+    rows.extend([blank(), head(t("card.head_documents"))]);
+    rows.extend(env.documents.iter().map(|doc| kv(&doc.name, &doc.path)));
+    rows.extend([blank(), head(t("card.head_rules"))]);
+    rows.extend(env.rules.iter().map(|rule| info(vec![c(rule)])));
     rows
 }
 
@@ -75,8 +97,11 @@ impl PageImpl for Info {
         };
         let card = app.source.card_info(name);
         let none = || vec![text(t("card.no_info"))];
+        let mut rows = card.map_or_else(none, |card| info_rows(&card));
+        let env = app.source.environment(name);
+        rows.extend(env.iter().flat_map(environment_rows));
         View {
-            rows: card.map_or_else(none, |card| info_rows(&card)),
+            rows,
             ..View::default()
         }
     }
@@ -101,7 +126,7 @@ mod tests {
             assert_eq!(app.source.set_project_system("shop-bot", system), Ok(()));
             let card = app.source.card_info("shop-bot");
             let totals = card.map(|i| (i.sessions_total, i.jobs_total));
-            assert_eq!(totals, Some((12, 40)));
+            assert_eq!(totals, Some((Some(12), Some(40))));
             let expected = [
                 t("card.head_totals"),
                 format!("{} {system}", t("card.project_system")),
@@ -109,10 +134,69 @@ mod tests {
                 format!("{} 40", t("card.jobs_total")),
             ];
             let lines = lines_of(&app);
-            assert!(lines.ends_with(&expected), "{lines:?}");
+            assert!(lines.windows(4).any(|four| four == expected), "{lines:?}");
             let used = [t("card.head_tokens"), "opus 1300k".to_owned()];
             assert!(lines.windows(2).any(|pair| pair == used), "{lines:?}");
         }
+    }
+
+    #[test]
+    fn an_absent_figure_is_a_dash_without_a_bar() {
+        let card = sample_app().source.card_info("shop-bot").map(|mut card| {
+            card.links.truncate(1);
+            card.links[0].limit_percent = None;
+            (card.sessions_total, card.jobs_total) = (None, None);
+            card
+        });
+        let rows = card.map(|card| info_rows(&card)).unwrap_or_default();
+        let lines: Vec<_> = rows.iter().map(row_text).collect();
+        for expected in [
+            "Claude Code · account 3 opus  —".to_owned(),
+            format!("{} —", t("card.sessions_total")),
+            format!("{} —", t("card.jobs_total")),
+        ] {
+            assert!(lines.contains(&expected), "{expected}: {lines:?}");
+        }
+    }
+
+    #[test]
+    fn the_environment_follows_the_totals() {
+        let mut app = sample_app();
+        app.project_page("shop-bot", 4);
+        let expected = [
+            format!("{} 40", t("card.jobs_total")),
+            String::new(),
+            t("card.head_environment"),
+            format!("{} 3", t("card.package_version")),
+            String::new(),
+            t("card.head_documents"),
+            "Requirements docs/requirements.md".to_owned(),
+            "Code map docs/code-map.md".to_owned(),
+            String::new(),
+            t("card.head_rules"),
+            "English only".to_owned(),
+            "Tests before merge".to_owned(),
+        ];
+        let lines = lines_of(&app);
+        assert!(lines.ends_with(&expected), "{lines:?}");
+    }
+
+    #[test]
+    fn without_an_environment_there_is_no_block() {
+        let mut app = sample_app();
+        app.project_page("crm-sync", 4);
+        let lines = lines_of(&app);
+        let last = lines.last().cloned().unwrap_or_default();
+        assert!(last.starts_with(&t("card.jobs_total")), "{lines:?}");
+        assert!(!lines.contains(&t("card.head_environment")), "{lines:?}");
+    }
+
+    #[test]
+    fn an_absent_package_version_is_a_dash() {
+        let rows = environment_rows(&Environment::default());
+        let lines: Vec<_> = rows.iter().map(row_text).collect();
+        let expected = format!("{} —", t("card.package_version"));
+        assert!(lines.contains(&expected), "{lines:?}");
     }
 
     #[test]

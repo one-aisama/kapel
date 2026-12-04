@@ -1,21 +1,56 @@
-//! The settings page: the look section with the theme and the background colour (R-120, R-121).
+//! The settings page: the look section, then the settings of the source (R-120, R-121, R-125).
 
 use crate::app::App;
-use crate::draw::rows::{c, cs, head, item};
+use crate::data::settings::SettingsSource;
+use crate::draw::rows::{Row, blank, c, cs, head, item};
 use crate::draw::view::{View, hints};
 use crate::pages::{PageImpl, Win};
-use crate::text::t;
+use crate::text::{Lang, set_lang, t};
 use crate::theme;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
+/// The number of rows of the look section that can be selected; the rows of the source follow them.
+const LOOK_ROWS: usize = 2;
+
+/// A row with a label and the value to choose.
+fn choice(label: &str, value: String) -> Row {
+    item(vec![c(t(label)), cs(format!("‹ {value} ›"), theme::bright())])
+}
+
+/// The index one step forward or back, round the ends of `count` choices.
+fn turned(at: usize, count: usize, forward: bool) -> usize {
+    let by = if forward { 1 } else { count - 1 };
+    (at + by) % count
+}
+
 /// Steps the value of the selected row round its choices; the next frame applies it.
 fn step(app: &mut App, sel: usize, forward: bool) {
-    let (value, count) = match sel {
-        0 => (&mut app.theme, theme::THEME_COUNT),
-        _ => (&mut app.bg, theme::BG_COUNT),
+    match sel {
+        0 => app.theme = turned(app.theme, theme::THEME_COUNT, forward),
+        1 => app.bg = turned(app.bg, theme::BG_COUNT, forward),
+        _ => step_source(app, sel - LOOK_ROWS, forward),
+    }
+}
+
+/// Asks the source for the next or previous choice of its setting; a refusal is said.
+fn step_source(app: &mut App, at: usize, forward: bool) {
+    let Some(row) = app.source.settings().into_iter().nth(at) else {
+        return;
     };
-    let by = if forward { 1 } else { count - 1 };
-    *value = (*value + by) % count;
+    let count = row.choices.len();
+    if count == 0 {
+        return;
+    }
+    let now = row.choices.iter().position(|choice| *choice == row.value);
+    let next = turned(now.unwrap_or(0), count, forward);
+    let Some(value) = row.choices.get(next) else {
+        return;
+    };
+    match SettingsSource::set_setting(&mut *app.source, &row.key, value) {
+        Ok(()) if row.key == "language" => set_lang(if value == "en" { Lang::En } else { Lang::Ru }),
+        Ok(()) => {}
+        Err(_) => app.say(t("settings.refused")),
+    }
 }
 
 /// The page.
@@ -27,13 +62,21 @@ impl PageImpl for Settings {
     }
 
     fn view(&self, app: &App, _win: &Win) -> View {
-        let choice = |label: &str, value: String| item(vec![c(t(label)), cs(format!("‹ {value} ›"), theme::bright())]);
+        let mut rows = vec![
+            head(t("settings.look")),
+            choice("settings.theme", theme::name(app.theme)),
+            choice("settings.bg", theme::bg_name(app.theme, app.bg)),
+        ];
+        let settings = app.source.settings();
+        if !settings.is_empty() {
+            rows.extend([blank(), head(t("settings.general"))]);
+        }
+        rows.extend(settings.into_iter().map(|row| {
+            let value = t(&format!("settings.value_{}", row.value));
+            choice(&format!("settings.key_{}", row.key), value)
+        }));
         View {
-            rows: vec![
-                head(t("settings.look")),
-                choice("settings.theme", theme::name(app.theme)),
-                choice("settings.bg", theme::bg_name(app.theme, app.bg)),
-            ],
+            rows,
             hints: hints(&[
                 ("↑↓", &t("settings.hint_select")),
                 ("←→", &t("settings.hint_value")),
@@ -65,8 +108,10 @@ mod tests {
     use super::*;
     use crate::draw::hit::Hit;
     use crate::pages::Page;
+    use crate::sample::Sample;
     use crate::screen;
-    use crate::shot::{click, press, sample_app};
+    use crate::shot::{click, press, render_text, sample_app};
+    use crate::source::Offline;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::style::Color;
@@ -118,5 +163,59 @@ mod tests {
         assert!(click(&mut app, Hit::Row(1)));
         assert_eq!(app.win().map(|w| w.sel), Some(1));
         assert_eq!((app.theme, app.bg), (0, 0));
+    }
+
+    /// The values of the settings of the source.
+    fn values(app: &App) -> Vec<String> {
+        app.source.settings().into_iter().map(|r| r.value).collect()
+    }
+
+    #[test]
+    fn the_settings_of_the_source_step_through_their_choices() {
+        let mut app = settings();
+        press(&mut app, &[KeyCode::End, KeyCode::Right]);
+        assert_eq!(values(&app), ["ru", "off"]);
+        press(&mut app, &[KeyCode::Left]);
+        assert_eq!(values(&app), ["ru", "on"]);
+        press(&mut app, &[KeyCode::Enter]);
+        assert_eq!(values(&app), ["ru", "off"]);
+        let shown = render_text(&mut app, 160, 48);
+        for key in ["settings.general", "settings.key_notifications", "settings.value_off"] {
+            assert_ne!(t(key), key);
+            assert!(shown.contains(&t(key)), "{key}");
+        }
+        assert_eq!((app.theme, app.bg), (0, 0));
+    }
+
+    #[test]
+    fn a_changed_language_changes_the_interface() {
+        let mut app = settings();
+        let russian = t("settings.look");
+        press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Right]);
+        assert_eq!(values(&app), ["en", "on"]);
+        assert_ne!(t("settings.look"), russian);
+        assert!(render_text(&mut app, 160, 48).contains(&t("settings.look")));
+        press(&mut app, &[KeyCode::Left]);
+        assert_eq!(t("settings.look"), russian);
+    }
+
+    #[test]
+    fn a_refusal_is_said() {
+        let mut sample = Sample::default();
+        // The sample checks the value against the first row of the key, so the second one is refused.
+        sample.settings.rows[1].key = "language".to_owned();
+        let mut app = App::new(Box::new(sample));
+        app.go(Page::Settings);
+        press(&mut app, &[KeyCode::End, KeyCode::Right]);
+        assert_eq!(app.toast, Some(t("settings.refused")));
+        assert_eq!(values(&app), ["ru", "on"]);
+    }
+
+    #[test]
+    fn without_settings_of_the_source_only_the_look_section_shows() {
+        let mut app = App::new(Box::new(Offline));
+        app.go(Page::Settings);
+        let view = app.win().map(|w| Settings.view(&app, w)).unwrap_or_default();
+        assert_eq!((view.rows.len(), view.nav_count()), (3, LOOK_ROWS));
     }
 }

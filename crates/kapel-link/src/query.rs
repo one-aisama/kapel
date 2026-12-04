@@ -28,6 +28,9 @@ pub enum Query {
     ProjectMetrics {
         project: String,
     },
+    ProjectVersions {
+        project: String,
+    },
     ProjectLimits {
         project: String,
     },
@@ -35,6 +38,22 @@ pub enum Query {
         project: String,
     },
     ProjectEnvironment {
+        project: String,
+    },
+    ProjectAttempt {
+        project: String,
+        unit: String,
+    },
+    ProjectRun {
+        project: String,
+        run: String,
+    },
+    Conversation {
+        session: String,
+        before: Option<u64>,
+        limit: u32,
+    },
+    Norms {
         project: String,
     },
     Sessions,
@@ -48,6 +67,9 @@ pub enum Query {
     Notifications,
     Settings,
     NewProjectChoices,
+    NewSessionDefaults {
+        project: String,
+    },
     Folders {
         device: String,
         path: String,
@@ -76,9 +98,24 @@ mod tests {
             Query::ProjectInfo { project: project() },
             Query::ProjectSettings { project: project() },
             Query::ProjectMetrics { project: project() },
+            Query::ProjectVersions { project: project() },
             Query::ProjectLimits { project: project() },
             Query::ProjectMerge { project: project() },
             Query::ProjectEnvironment { project: project() },
+            Query::ProjectAttempt {
+                project: project(),
+                unit: "u".to_string(),
+            },
+            Query::ProjectRun {
+                project: project(),
+                run: "r".to_string(),
+            },
+            Query::Conversation {
+                session: "1".to_string(),
+                before: Some(4),
+                limit: 2,
+            },
+            Query::Norms { project: project() },
             Query::Sessions,
             Query::Processes,
             Query::Devices,
@@ -88,6 +125,7 @@ mod tests {
             Query::Notifications,
             Query::Settings,
             Query::NewProjectChoices,
+            Query::NewSessionDefaults { project: project() },
             Query::Folders {
                 device: "d".to_string(),
                 path: "a\nb".to_string(),

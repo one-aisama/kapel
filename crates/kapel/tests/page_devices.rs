@@ -20,6 +20,9 @@ use std::time::{Duration, Instant};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
+/// The upper limit of every wait and timeout here, generous for a loaded machine; a wait ends on its event.
+const LIMIT: Duration = Duration::from_secs(120);
+
 const PROJECT: &str = r#"
 name = "sample"
 plan = "plan.toml"
@@ -109,12 +112,10 @@ fn a_device_of_the_processes_page_is_withdrawn_and_reconnected_through_the_socke
         serve_loop(core, &path, stop, every, Some(driver), live)
     }));
 
-    let mut link = CoreLink::new(socket, Duration::from_secs(5));
+    let mut link = CoreLink::new(socket, LIMIT);
     // The socket appears only once the serving thread has bound it.
     let started = Instant::now();
-    while matches!(link.page(&Query::Processes), Err(LinkError::Transport { .. }))
-        && started.elapsed() < Duration::from_secs(10)
-    {
+    while matches!(link.page(&Query::Processes), Err(LinkError::Transport { .. })) && started.elapsed() < LIMIT {
         std::thread::sleep(Duration::from_millis(10));
     }
     let mut shown = Machine {

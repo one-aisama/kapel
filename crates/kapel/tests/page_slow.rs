@@ -13,6 +13,9 @@ use std::time::{Duration, Instant};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
+/// An upper limit for a slow machine: every wait under it ends on its event.
+const LIMIT: Duration = Duration::from_secs(120);
+
 const PROJECT: &str = r#"
 name = "sample"
 plan = "plan.toml"
@@ -73,23 +76,23 @@ fn another_page_is_answered_while_an_ssh_folder_query_waits() -> R {
     let every = Duration::from_millis(20);
     let server = std::thread::spawn(move || serve_loop(core, &path, stopped, every, Some(driver), live));
 
-    let mut other = CoreLink::new(socket.clone(), Duration::from_secs(5));
+    let mut other = CoreLink::new(socket.clone(), LIMIT);
     // The socket appears only once the serving thread has bound it.
     let started = Instant::now();
     let mut first = other.page(&Query::Projects);
-    while matches!(first, Err(LinkError::Transport { .. })) && started.elapsed() < Duration::from_secs(10) {
+    while matches!(first, Err(LinkError::Transport { .. })) && started.elapsed() < LIMIT {
         std::thread::sleep(Duration::from_millis(10));
         first = other.page(&Query::Projects);
     }
     assert!(first.is_ok(), "{first:?}");
     let slow = std::thread::spawn(move || {
-        CoreLink::new(socket, Duration::from_secs(20)).page(&Query::Folders {
+        CoreLink::new(socket, LIMIT).page(&Query::Folders {
             device: "far".into(),
             path: String::new(),
         })
     });
     let started = Instant::now();
-    while !asked.exists() && started.elapsed() < Duration::from_secs(10) {
+    while !asked.exists() && started.elapsed() < LIMIT {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(asked.exists(), "the stand-in ssh was not asked");

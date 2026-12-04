@@ -137,8 +137,11 @@ fn a_reached_limit_stops_give_out_and_is_notified() -> R {
 #[test]
 fn a_system_that_hands_over_gives_the_unit_to_the_other_connection() -> R {
     let (events, titles) = served(Some("hand_over"), "session_created")?;
-    let created: Vec<&Event> = events.iter().filter(|e| e.kind == "session_created").collect();
-    let data = created.first().and_then(|e| e.data.as_ref()).ok_or("no session")?;
+    let created = events.iter().filter(|e| e.kind == "session_created");
+    let mut workers = created
+        .filter_map(|e| e.data.as_ref())
+        .filter(|d| d["role"] != "center");
+    let data = workers.next().ok_or("no session")?;
     assert_eq!(
         (&data["role"], &data["connection"]),
         (&json!("executor"), &json!("spare"))

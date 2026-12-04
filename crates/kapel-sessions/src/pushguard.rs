@@ -75,7 +75,18 @@ fn pushed(main_branch: &str, simple: &str) -> Vec<RefUpdate> {
 
 /// The updates of the words after `push`: options, then the remote and the refspecs.
 fn push_updates(main_branch: &str, words: &[&str]) -> Vec<RefUpdate> {
-    let (options, names): (Vec<&str>, Vec<&str>) = words.iter().partition(|w| w.starts_with('-'));
+    let (mut options, mut names) = (Vec::new(), Vec::new());
+    let mut all = words.iter().copied();
+    while let Some(word) = all.next() {
+        if !word.starts_with('-') {
+            names.push(word);
+            continue;
+        }
+        options.push(word);
+        if matches!(word, "-o" | "--push-option" | "--receive-pack" | "--exec" | "--repo") {
+            all.next();
+        }
+    }
     let delete = options.iter().any(|o| *o == "--delete" || *o == "-d");
     let update = |reference: &str, kind| RefUpdate {
         reference: reference.to_string(),
@@ -135,6 +146,9 @@ mod tests {
             "cd d && /usr/bin/git -c a=b push origin 'main'",
             "(cd d; git push origin main)",
             "git push origin \\\nmain",
+            "git push -o ci.skip origin",
+            "git push --receive-pack x origin",
+            "git push --push-option=ci.skip origin main",
         ];
         for command in commands {
             assert_eq!(push_refusal("main", command).as_deref(), Some(REFUSED), "{command}");
@@ -146,6 +160,7 @@ mod tests {
         let commands = [
             "git push origin unit/U-1",
             "git push -u origin unit/U-1 2>&1 | tail -n 1",
+            "git push -o ci.skip origin unit/U-1",
             "git log main",
         ];
         for command in commands {

@@ -132,8 +132,8 @@ pub fn pending_events(core: &Core, session: &mut Session) -> Vec<Response> {
         .map(|r| Response::Event {
             seq: r.event().seq,
             at_ms: r.at_ms(),
-            kind: r.event().kind.clone(),
-            unit: r.event().unit.clone(),
+            kind: core.scrub_text(&r.event().kind),
+            unit: r.event().unit.as_deref().map(|unit| core.scrub_text(unit)),
         })
         .collect();
     if let Some(last) = events.last() {
@@ -149,17 +149,11 @@ pub fn respond_line(core: &mut Core, session: &mut Session, line: &str) -> Vec<S
 
 /// Like `respond_line`, with `pages` answering pages and actions.
 pub fn respond_line_with(core: &mut Core, session: &mut Session, line: &str, pages: &mut dyn Pages) -> Vec<String> {
-    let request = match decode_request(line) {
-        Ok(request) => request,
-        Err(e) => return encoded(&error(ErrorCode::BadRequest, &e.to_string())),
+    let responses = match decode_request(line) {
+        Ok(request) => handle_with(core, session, request, pages),
+        Err(e) => error(ErrorCode::BadRequest, &e.to_string()),
     };
-    let is_page = matches!(request, Request::Page { .. });
-    let responses = handle_with(core, session, request, pages);
-    if is_page {
-        scrubbed(&responses, &core.secrets())
-    } else {
-        encoded(&responses)
-    }
+    scrubbed(&responses, &core.secrets())
 }
 
 fn encoded(responses: &[Response]) -> Vec<String> {
@@ -168,6 +162,9 @@ fn encoded(responses: &[Response]) -> Vec<String> {
 
 /// Like `encoded`, with the secret values replaced in the JSON of each response (R-102).
 fn scrubbed(responses: &[Response], secrets: &Secrets) -> Vec<String> {
+    if secrets.is_empty() {
+        return encoded(responses);
+    }
     let json = responses.iter().filter_map(|r| serde_json::to_value(r).ok());
     json.filter_map(|mut value| {
         secrets.scrub(&mut value);
@@ -218,7 +215,8 @@ pub fn later_lines(page: PageLater) -> Vec<String> {
 
 /// Ends a slow action on the core and encodes its response.
 pub fn finish_lines(core: &mut Core, finish: Finish) -> Vec<String> {
-    encoded(&acted(finish(core)))
+    let responses = acted(finish(core));
+    scrubbed(&responses, &core.secrets())
 }
 
 #[cfg(test)]
@@ -450,13 +448,22 @@ mod tests {
         }]))
     }
 
+    fn leaky_refusal() -> Result<kapel_link::Done, Refusal> {
+        Err(Refusal::Refused("dir-s3cr3t-value".to_string()))
+    }
+
     impl Pages for Leaky {
         fn page(&mut self, _core: &mut Core, _query: &kapel_link::Query) -> Result<kapel_link::Page, Refusal> {
             leaky_page()
         }
 
         fn act(&mut self, _core: &mut Core, _action: &kapel_link::Action) -> Result<kapel_link::Done, Refusal> {
-            Err(Refusal::Refused("no actions".to_string()))
+            leaky_refusal()
+        }
+
+        fn act_later(&mut self, _core: &mut Core, _action: &kapel_link::Action) -> Option<ActLater> {
+            let slow: ActLater = Box::new(|| Box::new(|_: &mut Core| leaky_refusal()));
+            self.slow.then_some(slow)
         }
 
         fn page_later(&mut self, _core: &mut Core, _query: &kapel_link::Query) -> Option<Later> {
@@ -484,6 +491,53 @@ mod tests {
             assert!(out[0].contains("dir-secret:api_key"), "{out:?}");
             assert!(!out[0].contains("s3cr3t-value"), "{out:?}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn immediate_and_slow_action_refusals_hold_no_secret_value() -> R {
+        let dir = TmpDir::new("handler", "leakyact")?;
+        let pairs = vec![("api_key".into(), "s3cr3t-value".into())];
+        let mut core = Core::open_with_secrets(&dir.join("j.jsonl"), pairs)?;
+        let mut s = Session::default();
+        respond_line(&mut core, &mut s, HELLO);
+        let action = kapel_link::Action::ArchiveProject { project: "p".into() };
+        let line = encode_line(&Request::Act { action })?;
+        for slow in [false, true] {
+            let out = match answer_line(&mut core, &mut s, &line, &mut Leaky { slow }) {
+                Answer::Now(lines) if !slow => lines,
+                Answer::ActLater(later) if slow => finish_lines(&mut core, later()),
+                _ => return Err(format!("wrong answer form, slow: {slow}").into()),
+            };
+            assert_eq!(out.len(), 1);
+            assert!(out[0].contains("dir-secret:api_key"), "{out:?}");
+            assert!(!out[0].contains("s3cr3t-value"), "{out:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn pushed_events_and_state_hold_no_secret_value() -> R {
+        let dir = TmpDir::new("handler", "leakyevent")?;
+        let path = dir.join("j.jsonl");
+        // Recorded while the value was not yet known as a secret, so the journal holds it.
+        let v = json!({"seq": 1, "kind": "s3cr3t-value", "project": "kapel", "who": {"role": "program"},
+            "unit": "U-s3cr3t-value"});
+        Core::open_quiet(&path)?.append(serde_json::from_value::<Event>(v)?)?;
+        let pairs = vec![("api_key".into(), "s3cr3t-value".into())];
+        let mut core = Core::open_with_secrets(&path, pairs)?;
+        let mut s = Session::default();
+        respond_line(&mut core, &mut s, HELLO);
+        let subscribe = Request::Subscribe { from_seq: Some(0) };
+        let pushed = handle(&mut core, &mut s, subscribe);
+        assert!(
+            matches!(&pushed[0], Response::Event { kind, unit: Some(unit), .. }
+                if kind == "secret:api_key" && unit == "U-secret:api_key"),
+            "{pushed:?}"
+        );
+        let state = respond_line(&mut core, &mut s, STATE);
+        assert!(state[0].contains("U-secret:api_key"), "{state:?}");
+        assert!(!state[0].contains("s3cr3t-value"), "{state:?}");
         Ok(())
     }
 

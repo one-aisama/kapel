@@ -1,0 +1,265 @@
+//! The running merges of one project, in queue order: the first one is next to move main (R-074, R-041).
+
+use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::num::NonZero;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::thread::JoinHandle;
+
+use kapel_core::core::Core;
+use kapel_journal::Recorded;
+use kapel_wire::buildloop::Signal;
+use kapel_wire::fullrun::fold;
+use kapel_wire::mergewindow::window_size;
+use kapel_wire::settingslog::settings_from_events;
+use serde_json::{Value, json};
+
+use crate::feed::{FeedParts, program_event, steps, write};
+use crate::localos::local_os;
+use crate::mergejob::{MergeAsk, Ran, Settled, retries, settle_on, spawn_merge_flagged};
+use crate::queued::next_queued;
+use crate::remoteclone::RemoteRepo;
+use crate::retryplace;
+use crate::suite::Suites;
+
+/// One running merge.
+pub(crate) struct Running {
+    pub(crate) unit: String,
+    pub(crate) thread: JoinHandle<Ran>,
+    /// Set by the thread when the limiter is busy; gone once the wait is journaled.
+    waited: Option<Arc<AtomicBool>>,
+    /// The merge commit the next one starts on, as in [`MergeAsk::prepared`].
+    prepared: Arc<OnceLock<Option<String>>>,
+}
+
+impl Running {
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn new(unit: String, thread: JoinHandle<Ran>) -> Self {
+        Self {
+            unit,
+            thread,
+            waited: None,
+            prepared: Arc::default(),
+        }
+    }
+}
+
+/// The merges in flight, the first one next to move the main branch.
+#[derive(Default)]
+pub(crate) struct MergeStack {
+    pub(crate) running: VecDeque<Running>,
+    /// The devices a further try of a merge gate may run on (R-064).
+    pub(crate) fleet: BTreeMap<String, Arc<RemoteRepo>>,
+}
+
+impl MergeStack {
+    /// Settles the first merge when it is finished; one that does not move main drops all on top of
+    /// it without a record. Merges start only in a call that settled nothing: until the loop has the
+    /// signals of a settled merge, its unit still looks queued (R-041).
+    pub(crate) fn step(&mut self, core: &mut Core, parts: &FeedParts, held: &mut HashSet<String>) -> Vec<Signal> {
+        // Asked before the flags are read: a finished thread has set its flag, if it ever does.
+        let finished = self.running.front().is_some_and(|run| run.thread.is_finished());
+        for run in &mut self.running {
+            let busy = |waited: &mut Arc<AtomicBool>| waited.load(Ordering::Acquire);
+            if run.waited.take_if(busy).is_some() {
+                let data = json!({"reason": "limiter busy", "gate": "merge"});
+                note(core, parts, "run_waits", &run.unit, data);
+            }
+        }
+        let Some(first) = finished.then(|| self.running.pop_front()).flatten() else {
+            self.fill(core, parts, held);
+            return Vec::new();
+        };
+        let ran = first.thread.join().map_err(|_| "the merge thread panicked".to_owned());
+        let settled = ran.map_or_else(Settled::Held, |ran| settle_on(core, ran, &self.fleet));
+        let moved = matches!(&settled, Settled::Signals(signals)
+            if signals.iter().any(|signal| matches!(signal, Signal::Merged { .. })));
+        if !moved {
+            self.running.clear();
+        }
+        match settled {
+            Settled::Signals(signals) => return signals,
+            Settled::Retry(why) => eprintln!("kapel: the merge of unit {:?} runs again: {why}", first.unit),
+            Settled::Held(why) => {
+                note(core, parts, "merge_blocked", &first.unit, json!({"reason": why}));
+                held.insert(first.unit);
+            }
+            // The picker leaves it out until it enters the queue again (R-134).
+            Settled::Left => {}
+        }
+        Vec::new()
+    }
+
+    /// Starts queued units while the check window has room, each on top of the prepared commit of
+    /// the one before it; none while a red is open (R-074).
+    fn fill(&mut self, core: &Core, parts: &FeedParts, held: &HashSet<String>) {
+        let name = &parts.project.name;
+        if fold(core, name).open_red.is_some() {
+            return;
+        }
+        let events = core.events_after(0);
+        let settings = settings_from_events(events, name).unwrap_or_default();
+        let free = std::thread::available_parallelism().map_or(1, NonZero::get);
+        let window = window_size(events, name, &settings, u32::try_from(free).unwrap_or(u32::MAX));
+        let mut taken = held.clone();
+        taken.extend(self.running.iter().map(|run| run.unit.clone()));
+        while self.running.len() < window as usize {
+            let below = self.running.back().map(|run| run.prepared.get().cloned().flatten());
+            // The merge below has no commit to stack on, or not yet.
+            if matches!(below, Some(None)) {
+                return;
+            }
+            let Some((unit, change)) = next_queued(&parts.plan, events, name, &taken) else {
+                return;
+            };
+            taken.insert(unit.clone());
+            let tries = retries(events, name, &unit);
+            let place = retryplace::place(&self.fleet, local_os(), tries);
+            self.running
+                .push_back(start(parts, events, (unit, change), below.flatten(), place));
+        }
+    }
+}
+
+/// Starts the merge of `unit` on top of `base`, or without one on the main branch; its gate runs
+/// on `place`, or on this device without one.
+fn start(
+    parts: &FeedParts,
+    events: &[Recorded],
+    (unit, change): (String, String),
+    base: Option<String>,
+    place: Option<Arc<RemoteRepo>>,
+) -> Running {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    let prepared = Arc::<OnceLock<Option<String>>>::default();
+    let ask = MergeAsk {
+        project: parts.project.name.clone(),
+        repo: parts.repo.clone(),
+        folder: parts
+            .units
+            .join(format!("merge-{unit}-{}-{number}", std::process::id())),
+        main_branch: parts.project.main_branch.clone(),
+        env_version: parts.project.env_version.clone(),
+        unit: unit.clone(),
+        change,
+        code_map: parts.project.code_map.as_ref().map(PathBuf::from),
+        base,
+        prepared: Arc::clone(&prepared),
+        suites: Suites::of(&parts.project, events),
+    };
+    let waited = Arc::new(AtomicBool::new(false));
+    let steps = steps(parts, &unit, events);
+    let version = crate::wire_guard::package_version(&parts.project.name, &unit, events);
+    let flag = Arc::clone(&waited);
+    let thread = spawn_merge_flagged(ask, steps, parts.limiter.clone(), version, flag, place);
+    Running {
+        unit,
+        thread,
+        waited: Some(waited),
+        prepared,
+    }
+}
+
+fn note(core: &mut Core, parts: &FeedParts, kind: &str, unit: &str, data: Value) {
+    write(core, program_event(parts, kind, unit, data));
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::host::Host;
+    use crate::mergejob::tests::Temp;
+    use kapel_journal::state::STATUS_KIND;
+    use kapel_model::UnitStatus;
+    use kapel_wire::mergeapply::{apply_merge, apply_merge_failure};
+    use std::collections::HashMap;
+    use std::error::Error;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_red_second_of_three_stacked_merges_fails_alone_and_the_others_merge() -> Result<(), Box<dyn Error>> {
+        let temp = Temp::forked("stack-window", "unit.rs")?;
+        for (unit, file) in [("U-2", "bad"), ("U-3", "third.rs")] {
+            temp.git(&["checkout", "-q", "-b", &format!("unit/{unit}"), "main"])?;
+            std::fs::write(temp.0.join("repo").join(file), unit)?;
+            temp.git(&["add", file])?;
+            temp.git(&["commit", "-q", "-m", unit])?;
+        }
+        temp.git(&["checkout", "-q", "main"])?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            gate = [{ name = "slow", run = "sleep 1; test ! -e bad", timeout = 60 }]
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let mut plan = "wave = 1".to_owned();
+        for id in ["U-1", "U-2", "U-3"] {
+            plan += &format!("\n[[unit]]\nid = \"{id}\"\nitem = \"P-1\"\ntitle = \"t\"\n");
+            plan += "files = []\nsize = 1\nwhat = \"w\"\n";
+        }
+        let parts = FeedParts {
+            repo: temp.0.join("repo"),
+            units: temp.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan(&plan).map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        };
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        for unit in ["U-1", "U-2", "U-3"] {
+            let change = temp.git(&["rev-parse", &format!("unit/{unit}")])?;
+            let handed = json!({"commit": change});
+            write(&mut core, program_event(&parts, "result_handed_in", unit, handed));
+            let entered = json!({"status": UnitStatus::InMergeQueue});
+            write(&mut core, program_event(&parts, STATUS_KIND, unit, entered));
+        }
+        let (mut stack, mut held) = (MergeStack::default(), HashSet::new());
+        let (mut merged, mut failed, mut at_once) = (Vec::new(), Vec::new(), 0);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while merged.len() + failed.len() < 3 && Instant::now() < deadline {
+            for signal in stack.step(&mut core, &parts, &mut held) {
+                match signal {
+                    Signal::Merged { admitted, .. } => {
+                        apply_merge(&mut core, "demo", &admitted, &HashMap::new())
+                            .map_err(|error| format!("{error:?}"))?;
+                        merged.extend(admitted.merged.into_iter().map(|entry| entry.unit));
+                    }
+                    Signal::MergeFailed(failure) => {
+                        apply_merge_failure(&mut core, "demo", &failure, &HashMap::new())
+                            .map_err(|error| format!("{error:?}"))?;
+                        // As the build loop does: the failed unit goes back to work.
+                        let working = json!({"status": UnitStatus::Running});
+                        let unit = failure.removed.unit;
+                        write(&mut core, program_event(&parts, STATUS_KIND, &unit, working));
+                        failed.push(unit);
+                    }
+                    _ => return Err("an unexpected signal".into()),
+                }
+            }
+            let running = stack.running.iter().filter(|run| !run.thread.is_finished());
+            at_once = at_once.max(running.count());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(at_once >= 2);
+        assert_eq!(merged, ["U-1", "U-3"]);
+        assert_eq!(failed, ["U-2"]);
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let bad = ["merge_failed", "merge_blocked", "merge_retried"];
+        let records = events.filter(|e| bad.contains(&e.kind.as_str()));
+        let records: Vec<_> = records.map(|e| (e.kind.as_str(), e.unit.as_deref())).collect();
+        assert_eq!(records, [("merge_failed", Some("U-2"))]);
+        let files = temp.git(&["ls-tree", "--name-only", "main"])?;
+        assert_eq!(files, "shared\nstart\nthird.rs\nunit.rs");
+        assert!(held.is_empty() && stack.running.is_empty());
+        Ok(())
+    }
+}

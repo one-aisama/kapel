@@ -10,12 +10,18 @@ pub enum Class {
     Quality,
 }
 
-/// Whether an element is a guard or a check.
+/// Whether an element is a guard, a check, a rule, a setting or a norm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ElementKind {
     Guard,
     Check,
+    /// Text given to agents, never run.
+    Rule,
+    /// A declaration of a setting (R-144); its class is the class of the setting.
+    Setting,
+    /// A declaration of a norm that the system applies (R-143).
+    Norm,
 }
 
 /// Subject of the rule; the first four topics always make an element security-class.
@@ -36,7 +42,7 @@ impl Topic {
     }
 }
 
-/// A guard or check with its class.
+/// A guard, check, rule, setting or norm with its class.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Element {
     pub id: String,
@@ -151,6 +157,27 @@ mod tests {
         let text = "  rule\n";
         let r = create_element("G-1", ElementKind::Guard, Topic::Other, Some(Class::Quality), text);
         assert_eq!(r.map(|e| e.text), Ok(text.to_string()));
+    }
+
+    #[test]
+    fn a_rule_kind_is_named_rule() {
+        let s = serde_json::to_string(&ElementKind::Rule).unwrap_or_default();
+        assert_eq!(s, "\"rule\"");
+        assert_eq!(serde_json::from_str::<ElementKind>(&s).ok(), Some(ElementKind::Rule));
+    }
+
+    #[test]
+    fn a_setting_kind_is_named_setting() {
+        let s = serde_json::to_string(&ElementKind::Setting).unwrap_or_default();
+        assert_eq!(s, "\"setting\"");
+        assert_eq!(serde_json::from_str::<ElementKind>(&s).ok(), Some(ElementKind::Setting));
+    }
+
+    #[test]
+    fn a_norm_kind_is_named_norm() {
+        let s = serde_json::to_string(&ElementKind::Norm).unwrap_or_default();
+        assert_eq!(s, "\"norm\"");
+        assert_eq!(serde_json::from_str::<ElementKind>(&s).ok(), Some(ElementKind::Norm));
     }
 
     #[test]

@@ -1,26 +1,29 @@
 //! The live source of the pages: reads and acts over the client link (R-125).
 
 mod card;
+mod devices;
+mod newproject;
 mod notices;
+mod other;
 mod sessions;
+mod settings;
+mod work;
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 use kapel_link::{Action, Link, LinkError, Page, Query};
 
 use crate::data::Refusal;
-use crate::data::devices::DeviceSource;
-use crate::data::harness::HarnessSource;
-use crate::data::newproject::NewProjectSource;
-use crate::data::processes::ProcessSource;
+use crate::data::norms::NormsSource;
 use crate::data::projects::{ProjectRow, ProjectState, ProjectsSource};
-use crate::data::systems::SystemsSource;
-use crate::data::work::WorkSource;
 
 /// The source while a core is linked.
 pub struct Live {
     /// In a cell: a page query changes the link, and sources are read through `&self`.
     link: RefCell<Box<dyn Link>>,
+    /// The answers to asks with questions still open, by notification.
+    answers: BTreeMap<String, work::Answers>,
 }
 
 impl Live {
@@ -28,6 +31,7 @@ impl Live {
     pub fn new(link: Box<dyn Link>) -> Self {
         Self {
             link: RefCell::new(link),
+            answers: BTreeMap::new(),
         }
     }
 
@@ -75,21 +79,15 @@ impl ProjectsSource for Live {
             project: name.to_owned(),
         })
     }
-}
 
-impl WorkSource for Live {
-    fn journal_fault(&self) -> Option<String> {
-        match self.page(&Query::Health) {
-            Some(Page::Health(health)) => health.journal_fault,
-            _ => None,
-        }
+    fn return_project(&mut self, name: &str) -> Result<(), Refusal> {
+        self.act(&Action::ReturnProject {
+            project: name.to_owned(),
+        })
     }
 }
-impl NewProjectSource for Live {}
-impl ProcessSource for Live {}
-impl DeviceSource for Live {}
-impl HarnessSource for Live {}
-impl SystemsSource for Live {}
+
+impl NormsSource for Live {}
 
 #[cfg(test)]
 mod tests {
@@ -98,6 +96,7 @@ mod tests {
     use kapel_link::Done;
 
     use super::*;
+    use crate::data::work::WorkSource;
     use crate::source::Source;
 
     /// A stand-in link: fixed answers, and the actions it was sent.
@@ -111,6 +110,26 @@ mod tests {
         fn page(&mut self, q: &Query) -> Result<Page, LinkError> {
             if matches!(self.page, Ok(Page::Health(_))) {
                 assert_eq!(*q, Query::Health);
+            }
+            if matches!(self.page, Ok(Page::Conversation(_))) {
+                assert!(matches!(
+                    q,
+                    Query::Conversation {
+                        before: None,
+                        limit: 500,
+                        ..
+                    }
+                ));
+            }
+            if matches!(self.page, Ok(Page::Devices(_))) {
+                assert_eq!(*q, Query::Devices);
+            }
+            if matches!(self.page, Ok(Page::Systems(_))) {
+                assert_eq!(*q, Query::Systems);
+            }
+            if matches!(self.page, Ok(Page::Folders(_))) {
+                assert!(matches!(q, Query::Folders { device, path }
+                    if device == "d" && (path.is_empty() || path.starts_with("/h"))));
             }
             self.page.clone()
         }
@@ -169,6 +188,14 @@ mod tests {
     }
 
     #[test]
+    fn a_returned_project_is_sent_as_an_action() {
+        let (mut source, sent) = live(Ok(Page::Projects(Vec::new())), Ok(Done { seq: None }));
+        assert_eq!(source.return_project("a"), Ok(()));
+        let project = "a".to_owned();
+        assert_eq!(*sent.borrow(), [Action::ReturnProject { project }]);
+    }
+
+    #[test]
     fn the_health_page_gives_the_journal_fault() {
         for journal_fault in [Some("disk full".to_owned()), None] {
             let health = kapel_link::Health {
@@ -184,6 +211,7 @@ mod tests {
         let reason = "no".to_owned();
         let (mut source, _) = live(Ok(Page::Projects(Vec::new())), Err(LinkError::Refused { reason }));
         assert_eq!(source.archive_project("a"), Err(Refusal::Invalid));
+        assert_eq!(source.return_project("a"), Err(Refusal::Invalid));
     }
 
     #[test]

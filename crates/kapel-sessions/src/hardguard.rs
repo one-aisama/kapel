@@ -125,7 +125,8 @@ pub fn session_rule(rules: Vec<PermRule>, asker: Asker, write_roots: Option<Vec<
 }
 
 /// [`session_rule`] that also serves Kapel's tool server, notes a request under no rule and
-/// leaves a question open for its answer, noting an executor's one (R-005, R-006, R-015).
+/// leaves a question open for its answer, noting an executor's one; a request held open for the
+/// owner leaves an `owner_request` note (R-005, R-006, R-015).
 pub fn session_rule_with(
     rules: Vec<PermRule>,
     asker: Asker,
@@ -137,7 +138,9 @@ pub fn session_rule_with(
     Box::new(move |incoming| match incoming {
         _ if let Some(deny) = read.as_ref().and_then(|guard| guard.answer(incoming, &notes)) => Some(deny),
         Incoming::CanUseTool { tool_name, input, .. } if tool_name == QUESTION_TOOL => {
-            if asker != Asker::Center {
+            if asker == Asker::Center {
+                notes.add("owner_request", json!({ "tool": tool_name, "class": "question" }));
+            } else {
                 let data = json!({ "tool": tool_name, "questions": input["questions"] });
                 notes.add("executor_question", data);
             }
@@ -150,8 +153,12 @@ pub fn session_rule_with(
                 asker,
             };
             let decision = decide_guarded(&rules, &req, write_roots.as_deref(), os);
-            if let Decision::DenyNoRule { tool } = &decision {
-                notes.add("permission_no_rule", json!({ "tool": tool }));
+            match &decision {
+                Decision::DenyNoRule { tool } => notes.add("permission_no_rule", json!({ "tool": tool })),
+                Decision::AskOwner { tool } => {
+                    notes.add("owner_request", json!({ "tool": tool, "class": "security" }));
+                }
+                Decision::Allow | Decision::Deny { .. } => {}
             }
             to_answer(&decision)
         }
@@ -431,18 +438,50 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
     }
 
     #[test]
-    fn a_question_stays_open_and_only_an_executors_is_noted() {
+    fn a_question_stays_open_and_is_noted_by_its_asker() {
         let questions = json!([{ "question": "which?" }]);
         for asker in [Asker::Executor, Asker::Center] {
             let (mut rule, notes) = noting(asker);
             let ask = can_use(QUESTION_TOOL, json!({ "questions": questions }));
             assert_eq!(rule(&ask), None);
-            let data = json!({ "tool": QUESTION_TOOL, "questions": questions });
             let expected = match asker {
-                Asker::Executor => vec![("executor_question".to_string(), data)],
-                Asker::Center => Vec::new(),
+                Asker::Executor => (
+                    "executor_question",
+                    json!({ "tool": QUESTION_TOOL, "questions": questions }),
+                ),
+                Asker::Center => ("owner_request", json!({ "tool": QUESTION_TOOL, "class": "question" })),
             };
-            assert_eq!(noted(&notes), expected);
+            assert_eq!(noted(&notes), [(expected.0.to_string(), expected.1)]);
+        }
+    }
+
+    #[test]
+    fn only_a_request_held_for_the_owner_is_noted_as_security() {
+        let held = (
+            "owner_request".to_string(),
+            json!({ "tool": "Bash", "class": "security" }),
+        );
+        let unruled = ("permission_no_rule".to_string(), json!({ "tool": "Bash" }));
+        for asker in [Asker::Executor, Asker::Center] {
+            for (effect, class, notes_expected) in [
+                (Effect::Ask, Some(Class::Security), vec![held.clone()]),
+                (Effect::Allow, None, Vec::new()),
+                (Effect::Deny, Some(Class::Security), Vec::new()),
+                (Effect::Ask, None, vec![unruled.clone()]),
+                (Effect::Ask, Some(Class::Other), vec![unruled.clone()]),
+            ] {
+                let all = PermRule {
+                    tool: "*".into(),
+                    effect,
+                    class,
+                };
+                let extras = SessionExtras::default();
+                let notes = extras.notes.clone();
+                let mut rule = session_rule_with(vec![all], asker, None, Os::Linux, extras);
+                let answer = rule(&can_use("Bash", Value::Null));
+                assert_eq!(answer.is_none(), notes_expected.contains(&held), "{answer:?}");
+                assert_eq!(noted(&notes), notes_expected, "{asker:?} {effect:?}");
+            }
         }
     }
 

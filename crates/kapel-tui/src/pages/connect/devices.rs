@@ -4,6 +4,7 @@ use crate::app::App;
 use crate::data::devices::DeviceInfo;
 use crate::draw::rows::{Align, Row, Table, c, cols, cs, item, matches, row_text};
 use crate::draw::view::View;
+use crate::pages::device::state_of;
 use crate::pages::device_new::DeviceForm;
 use crate::pages::{Page, PageImpl, Win};
 use crate::text::{fill, t};
@@ -16,17 +17,18 @@ fn table() -> Table {
 }
 
 fn row_of(device: &DeviceInfo) -> Row {
-    let (state, style) = if device.withdrawn {
-        ("connect.state_withdrawn", theme::dim())
-    } else {
-        ("connect.state_online", theme::bright())
-    };
-    let (used, total) = (device.mem_used_gb.to_string(), device.mem_total_gb.to_string());
+    let (state, style) = state_of(device);
+    let places = device.busy.zip(device.slots);
+    let places = places.map(|(busy, slots)| format!("{busy} / {slots}"));
+    let memory = device.mem_used_gb.zip(device.mem_total_gb).map(|(used, total)| {
+        let (used, total) = (used.to_string(), total.to_string());
+        fill("connect.memory", &[("used", &used), ("total", &total)])
+    });
     item(vec![
         c(&device.name),
         c(&device.os),
-        c(format!("{} / {}", device.busy, device.slots)),
-        c(fill("connect.memory", &[("used", &used), ("total", &total)])),
+        c(places.unwrap_or_default()),
+        c(memory.unwrap_or_default()),
         cs(t(state), style),
     ])
     .t(&table())
@@ -81,6 +83,7 @@ impl PageImpl for Devices {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::devices::Presence;
     use crate::shot::{press, sample_app, typed};
     use ratatui::crossterm::event::KeyCode;
 
@@ -100,7 +103,7 @@ mod tests {
     #[test]
     fn rows_show_every_device_and_end_with_the_new_one() {
         let mut app = page();
-        assert_eq!(app.source.withdraw_device("laptop-windows"), Ok(1));
+        assert_eq!(app.source.withdraw_device("laptop-windows"), Ok(Some(1)));
         let rows = texts(&app);
         let names: Vec<_> = rows.iter().map(|cells| cells[0].clone()).collect();
         let new = t("connect.new_device");
@@ -109,6 +112,28 @@ mod tests {
         let online = t("connect.state_online");
         assert_eq!(rows[0], ["desk-linux", "Linux", "2 / 16", &memory, &online]);
         assert_eq!(rows[2].last(), Some(&t("connect.state_withdrawn")));
+    }
+
+    #[test]
+    fn unknown_figures_stay_empty() {
+        let mut device = page().source.devices().remove(0);
+        (device.slots, device.mem_total_gb) = (None, None);
+        let cells = row_of(&device).cells;
+        assert!(cells[2].text.is_empty() && cells[3].text.is_empty());
+    }
+
+    #[test]
+    fn a_row_shows_that_a_device_is_checked_or_vanished() {
+        let mut device = page().source.devices().remove(0);
+        let cases = [
+            (Presence::Checking, "connect.state_checking"),
+            (Presence::Vanished, "connect.state_vanished"),
+        ];
+        for (presence, key) in cases {
+            device.presence = presence;
+            let cells = row_of(&device).cells;
+            assert_eq!(cells.last().map(|c| c.text.clone()), Some(t(key)));
+        }
     }
 
     #[test]

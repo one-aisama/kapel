@@ -105,6 +105,7 @@ pub fn map_incoming(rec: &SessionRecord, project: &str, incoming: &Incoming) -> 
             text,
             tool_uses,
             parent_tool_use_id,
+            ..
         }) => {
             let mut out = vec![];
             let link = |mut data: Value| {

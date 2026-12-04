@@ -17,6 +17,9 @@ use std::time::{Duration, Instant};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
+/// An upper limit for a slow machine: every wait under it ends on its event.
+const LIMIT: Duration = Duration::from_secs(120);
+
 const PROJECT: &str = r#"
 name = "sample"
 plan = "plan.toml"
@@ -28,6 +31,9 @@ env_version = "1"
 roles.executor = { model = "m1", effort = "low" }
 roles.reviewer = { model = "m1", effort = "low" }
 "#;
+
+/// The stand-in claude: reads until its input is closed, so no line of the host meets a broken pipe.
+const CLAUDE: &str = "#!/bin/sh\nexec cat > /dev/null\n";
 
 #[test]
 fn another_page_is_answered_while_a_slow_ssh_action_waits() -> R {
@@ -44,19 +50,23 @@ fn another_page_is_answered_while_a_slow_ssh_action_waits() -> R {
     assert!(Command::new("git").args(["init", "-q"]).arg(&repo).status()?.success());
     let root = dir.join("root");
     std::fs::create_dir_all(&root)?;
-    // The stand-in ssh notes that it was asked, waits for the release file, then runs the command here;
-    // a command that names the unreachable folder ends as ssh does without a connection.
+    // The stand-in ssh notes that it was asked, waits for the release file, then runs the command here with
+    // this folder as the home and first on PATH; a command that names the unreachable folder ends as ssh does
+    // without a connection.
     let (ssh, asked, release) = (dir.join("ssh"), dir.join("asked"), dir.join("release"));
     let script = format!(
-        "#!/bin/sh\nfor last; do :; done\n: > '{}'\nwhile [ -d '{}' ] && [ ! -e '{}' ]; do sleep 0.05; done\ncase \"$last\" in *unreachable-folder*) exit 255 ;; esac\nexec sh -c \"$last\"\n",
+        "#!/bin/sh\nfor last; do :; done\n: > '{0}'\nwhile [ -d '{1}' ] && [ ! -e '{2}' ]; do sleep 0.05; done\ncase \"$last\" in *unreachable-folder*) exit 255 ;; esac\nHOME='{1}' PATH='{1}':\"$PATH\" exec sh -c \"$last\"\n",
         asked.display(),
         dir.display(),
         release.display()
     );
-    // A child writes the program: a file this process wrote may be busy while it is forked.
+    let claude = dir.join("claude");
+    // A child writes the programs: a file this process wrote may be busy while it is forked.
     let write = "printf %s \"$1\" > \"$0\" && chmod 755 \"$0\"";
-    let written = Command::new("sh").args(["-c", write]).arg(&ssh).arg(script).status()?;
-    assert!(written.success());
+    for (program, text) in [(&ssh, script.as_str()), (&claude, CLAUDE)] {
+        let written = Command::new("sh").args(["-c", write]).arg(program).arg(text).status()?;
+        assert!(written.success());
+    }
     let config_text = format!(
         "usage_assumed_percent = 10\n[[ssh_device]]\nid = 'far'\nuser = 'someone'\naddress = 'host'\n\
          key = '/test-key'\nroot = '{}'\nprojects = []\nenv_version = '1'\nssh = '{}'\n",
@@ -84,7 +94,7 @@ fn another_page_is_answered_while_a_slow_ssh_action_waits() -> R {
         project: repo,
         config_text,
         // The creation session runs here through the stand-in ssh: never a real harness.
-        claude: "true".into(),
+        claude: claude.display().to_string(),
     };
     let driver = build_driver(&mut core, options)?;
     let live = pages(Some(&driver));
@@ -93,11 +103,11 @@ fn another_page_is_answered_while_a_slow_ssh_action_waits() -> R {
     let every = Duration::from_millis(20);
     let server = std::thread::spawn(move || serve_loop(core, &path, stopped, every, Some(driver), live));
 
-    let mut other = CoreLink::new(socket.clone(), Duration::from_secs(5));
+    let mut other = CoreLink::new(socket.clone(), LIMIT);
     // The socket appears only once the serving thread has bound it.
     let started = Instant::now();
     let mut first = other.page(&Query::Projects);
-    while matches!(first, Err(LinkError::Transport { .. })) && started.elapsed() < Duration::from_secs(10) {
+    while matches!(first, Err(LinkError::Transport { .. })) && started.elapsed() < LIMIT {
         std::thread::sleep(Duration::from_millis(10));
         first = other.page(&Query::Projects);
     }
@@ -124,9 +134,9 @@ fn another_page_is_answered_while_a_slow_ssh_action_waits() -> R {
             drop(std::fs::remove_file(marker));
         }
         let socket = socket.clone();
-        let slow = std::thread::spawn(move || CoreLink::new(socket, Duration::from_secs(20)).act(&action));
+        let slow = std::thread::spawn(move || CoreLink::new(socket, LIMIT).act(&action));
         let started = Instant::now();
-        while !asked.exists() && started.elapsed() < Duration::from_secs(10) {
+        while !asked.exists() && started.elapsed() < LIMIT {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(asked.exists(), "the stand-in ssh was not asked");

@@ -3,8 +3,9 @@
 use kapel_journal::state::STATUS_KIND;
 use kapel_journal::{Recorded, State};
 use kapel_link::{FinishedWork, Part, PartState, Structure, Work};
-use kapel_model::UnitStatus;
-use kapel_plan::{PlanFile, Unit};
+use kapel_model::{ItemStatus, UnitStatus};
+use kapel_plan::{Item, PlanFile, Unit};
+use kapel_wire::itemstatus;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
@@ -15,9 +16,15 @@ fn is_finished(status: UnitStatus) -> bool {
 /// The parts are the plan items in plan order; unit statuses are read for the project.
 pub fn structure(plan: &PlanFile, project: &str, events: &[Recorded]) -> Structure {
     let state = State::from_events(events);
+    let statuses = itemstatus::of(plan, events, project);
     let parts = plan.items.iter().map(|item| {
+        let mut held = statuses.iter().filter(|(id, _)| *id == item.id);
+        let held = held.find(|(_, s)| matches!(s, ItemStatus::Dropped | ItemStatus::Postponed));
+        if let Some((_, status)) = held {
+            return held_part(item, *status, project, events);
+        }
         let own = plan.units.iter().filter(|unit| unit.item == item.id);
-        part(&item.title, own, project, &state)
+        part(item, own, project, &state)
     });
     Structure {
         parts: parts.collect(),
@@ -25,7 +32,29 @@ pub fn structure(plan: &PlanFile, project: &str, events: &[Recorded]) -> Structu
     }
 }
 
-fn part<'a>(name: &str, units: impl Iterator<Item = &'a Unit>, project: &str, state: &State) -> Part {
+/// A withdrawn or deferred item stays visible as one work of its own, with the reason of its latest outcome (R-044).
+fn held_part(item: &Item, status: ItemStatus, project: &str, events: &[Recorded]) -> Part {
+    let newest_first = events.iter().rev().map(Recorded::event);
+    let outcomes = newest_first.filter(|e| e.kind == "item_outcome" && e.project == project);
+    let mut own = outcomes.filter_map(|e| e.data.as_ref().filter(|data| data["item"] == item.id.as_str()));
+    // An item whose units were all dropped may have no outcome, and so no reason.
+    let reason = own.next().and_then(|data| data["reason"].as_str());
+    let title = reason.map_or_else(|| item.title.clone(), |reason| format!("{}: {reason}", item.title));
+    let work = Work {
+        id: item.id.clone(),
+        title,
+        status: serde_json::json!(status).as_str().unwrap_or_default().to_string(),
+    };
+    Part {
+        name: item.title.clone(),
+        view: item.view,
+        state: PartState::Idle,
+        works: vec![work],
+        parts: Vec::new(),
+    }
+}
+
+fn part<'a>(item: &Item, units: impl Iterator<Item = &'a Unit>, project: &str, state: &State) -> Part {
     let mut works = Vec::new();
     let mut in_progress = false;
     for unit in units {
@@ -48,7 +77,8 @@ fn part<'a>(name: &str, units: impl Iterator<Item = &'a Unit>, project: &str, st
         (false, true) => PartState::Idle,
     };
     Part {
-        name: name.to_string(),
+        name: item.title.clone(),
+        view: item.view,
         state,
         works,
         parts: Vec::new(),
@@ -164,6 +194,28 @@ mod tests {
         let again = put(&mut core, "U-1", "merged")?;
         let journal = vec![("T U-1".to_string(), again), ("T U-3".to_string(), other)];
         assert_eq!(view(&core), (parts(idle, idle), journal));
+        Ok(())
+    }
+
+    #[test]
+    fn a_part_of_an_item_with_the_owner_view_is_marked_also_when_held() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-structure-view-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut text = "wave = 1\n".to_string();
+        for (id, view) in [("P-1", "view = true\n"), ("P-2", ""), ("P-3", "view = true\n")] {
+            text += &format!("[[item]]\nid = '{id}'\ntitle = '{id}'\nwave = 1\n{view}");
+        }
+        text += "[[unit]]\nid = 'U-3'\nitem = 'P-3'\ntitle = 'T'\nfiles = []\nsize = 1\nwhat = 'w'\n";
+        let plan = kapel_plan::parse_plan(&text).map_err(|e| format!("{e:?}"))?;
+        put(&mut core, "U-3", "dropped")?;
+        let page = structure(&plan, "p", core.events_after(0));
+        let marks: Vec<_> = page
+            .parts
+            .iter()
+            .map(|p| (p.name.as_str(), p.view, p.works.len()))
+            .collect();
+        assert_eq!(marks, [("P-1", true, 0), ("P-2", false, 0), ("P-3", true, 1)]);
         Ok(())
     }
 }

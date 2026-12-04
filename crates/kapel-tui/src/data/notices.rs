@@ -8,6 +8,8 @@ pub enum NoticeKind {
     Question,
     Release,
     Security,
+    /// Any other yes or no item.
+    Other,
 }
 
 /// What an item is about.

@@ -1,7 +1,7 @@
 //! The terminal run loop: sets the terminal up, feeds its events to the app and restores it (R-129).
 
 use std::io;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -10,6 +10,7 @@ use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode};
 
 use crate::app::App;
+use crate::nocore::CoreAccess;
 use crate::screen;
 use crate::source::Source;
 
@@ -31,8 +32,8 @@ impl Drop for Guard {
     }
 }
 
-/// Runs the interface over the source until the owner closes it.
-pub fn run(source: Box<dyn Source>) -> io::Result<()> {
+/// Runs the interface over the source until the owner closes it; with an access it awaits a core.
+pub fn run(source: Box<dyn Source>, access: Option<Box<dyn CoreAccess>>) -> io::Result<()> {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         // Before the previous hook, so that its message stays on the normal screen.
@@ -44,11 +45,33 @@ pub fn run(source: Box<dyn Source>) -> io::Result<()> {
     execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut app = App::new(source);
+    app.waiting = access;
     while !app.quit {
+        app.retry(Instant::now());
         terminal.draw(|f| screen::draw(f, &mut app))?;
         if event::poll(POLL)? {
-            handle_event(&mut app, event::read()?);
+            handle_waiting(&mut app, waiting_event)?;
         }
+    }
+    Ok(())
+}
+
+/// The next event of the terminal if one is already waiting; never blocks.
+fn waiting_event() -> io::Result<Option<Event>> {
+    if event::poll(Duration::ZERO)? {
+        event::read().map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+/// Handles every waiting event before the next draw; nothing more is read once the app wants to quit.
+fn handle_waiting(app: &mut App, mut next: impl FnMut() -> io::Result<Option<Event>>) -> io::Result<()> {
+    while !app.quit {
+        let Some(event) = next()? else {
+            break;
+        };
+        handle_event(app, event);
     }
     Ok(())
 }
@@ -91,5 +114,32 @@ mod tests {
         };
         handle_event(&mut app, Event::Mouse(wheel));
         assert_eq!(app.scroll, 3);
+    }
+
+    fn key(code: KeyCode, modifiers: KeyModifiers) -> Event {
+        Event::Key(KeyEvent::new(code, modifiers))
+    }
+
+    #[test]
+    fn every_waiting_event_is_handled_in_one_turn() -> io::Result<()> {
+        let mut app = App::new(Box::new(Offline));
+        let mut waiting = "abc".chars().map(|c| key(KeyCode::Char(c), KeyModifiers::NONE));
+        handle_waiting(&mut app, || Ok(waiting.next()))?;
+        assert_eq!(app.input, "abc");
+        Ok(())
+    }
+
+    #[test]
+    fn nothing_is_read_after_the_app_wants_to_quit() -> io::Result<()> {
+        let mut app = App::new(Box::new(Offline));
+        let mut waiting = [
+            key(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            key(KeyCode::Char('a'), KeyModifiers::NONE),
+        ]
+        .into_iter();
+        handle_waiting(&mut app, || Ok(waiting.next()))?;
+        assert!(app.quit);
+        assert_eq!(waiting.count(), 1);
+        Ok(())
     }
 }

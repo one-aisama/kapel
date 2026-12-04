@@ -15,6 +15,7 @@ use kapel_wire::versions::{fail_rollback, pending_rollbacks, restore_version};
 use serde_json::{Value, json};
 
 use crate::mergejob::{MergeAsk, Ran, Settled, settle, spawn_merge};
+use crate::suite::Suites;
 
 /// The running rollback merge with the bad version it takes back; at most one runs.
 #[derive(Default)]
@@ -95,6 +96,7 @@ impl Rollbacks {
             code_map: project.code_map.as_ref().map(Into::into),
             base: None,
             prepared: Default::default(),
+            suites: Suites::of(project, core.events_after(0)),
         };
         self.running = Some((of, bad, spawn_merge(ask, steps.to_vec(), limiter.clone())));
     }
@@ -253,8 +255,8 @@ mod tests {
         }
         assert!(merged(&core));
         let after = stable(&core)?;
-        assert_eq!(after[..2], before[..]);
-        assert!(after.len() == 3 && after[2] > before[1]);
+        assert_eq!(after[..1], before[..1]);
+        assert!(after.len() == 2 && after[1] > before[1]);
         assert!(git(&repo, &["cat-file", "-e", "main:x.txt"])?.status.success());
         assert!(!git(&repo, &["cat-file", "-e", "main:y.txt"])?.status.success());
         drop(std::fs::remove_dir_all(&dir));

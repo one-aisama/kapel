@@ -9,15 +9,19 @@ use crate::placer::lacks;
 use crate::sessionnumbers::next_number;
 use crate::sessiontask::Pin;
 use crate::unitdirs;
-use kapel_device::{Os, ProbeError, probe_plan};
+use kapel_device::{DeviceCard, Os, ProbeError, probe_plan};
 use kapel_gate::reviewtask::ParentText;
+use kapel_metrics::Settings;
 use kapel_model::Role;
 use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
 use kapel_runs::run::Requirements;
+use kapel_sessions::hardguard::ReadGuard;
 use kapel_sessions::workerinput::WorkerInput;
-use kapel_sessions::{NewSession, Notes, PermRule, Permissions, StartItem, Started, SystemRef, WorkerRequest};
-use kapel_sessions::{PlanTools, SessionBrief, SessionExtras, SessionGift, brief_of, gift_args};
+use kapel_sessions::{CodeTools, NewSession, Notes, PermRule, Permissions, StartItem, Started};
+use kapel_sessions::{
+    PlanTools, SessionBrief, SessionExtras, SessionGift, SystemRef, WorkerRequest, brief_of, gift_args,
+};
 use kapel_sessions::{center_rules, executor_rules, guard_main, reviewer_rules};
 use kapel_wire::sessionexec::Harness;
 use std::cell::Cell;
@@ -81,7 +85,7 @@ pub struct HarnessParts {
 
 /// Asks for the executor and reviewer sessions of a local run.
 pub struct LocalHarness {
-    parts: HarnessParts,
+    pub(crate) parts: HarnessParts,
     /// The first number the journal had free when this harness was built.
     first_free: u64,
     /// Session number -> the unit it was requested for.
@@ -94,6 +98,10 @@ pub struct LocalHarness {
     gift: Cell<Option<SessionGift>>,
     /// None until a run with requirements asks.
     facts: Option<Facts>,
+    /// The most lines a session may read whole (R-093); None sets no limit.
+    read_limit: Option<u64>,
+    /// Device id -> the Claude Code version its card records.
+    device_versions: BTreeMap<String, String>,
 }
 
 impl LocalHarness {
@@ -106,11 +114,44 @@ impl LocalHarness {
             role_model: None,
             gift: Cell::new(None),
             facts: None,
+            read_limit: Settings::default_of("read_limit_lines"),
+            device_versions: BTreeMap::new(),
         }
+    }
+
+    /// The read limit of the served settings; None keeps the built-in default.
+    pub fn with_read_limit(mut self, lines: Option<u64>) -> LocalHarness {
+        self.read_limit = lines.or(self.read_limit);
+        self
+    }
+
+    /// The Claude Code versions the device cards record, for the sessions on those devices (R-008).
+    pub fn with_device_cards(mut self, cards: &[DeviceCard]) -> LocalHarness {
+        let version = |card: &DeviceCard| Some((card.id.as_str().to_string(), card.programs.get("claude")?.clone()));
+        self.device_versions = cards.iter().filter_map(version).collect();
+        self
+    }
+
+    /// The pin of a session on the ssh device `device`: the version its card records, else the global pin;
+    /// the required capabilities are the global ones.
+    pub(crate) fn pin_on(&self, device: &str) -> Option<Pin> {
+        let global = self.parts.pin.clone();
+        let Some(version) = self.device_versions.get(device) else {
+            return global;
+        };
+        Some(Pin {
+            version: Some(version.clone()),
+            required: global.map(|pin| pin.required).unwrap_or_default(),
+        })
     }
 
     pub(crate) fn parts(&self) -> &HarnessParts {
         &self.parts
+    }
+
+    /// The gift of the next launch, forgotten here; an empty one if there is none.
+    pub(crate) fn take_gift(&self) -> SessionGift {
+        self.gift.take().unwrap_or_default()
     }
 
     /// The own folder of the sub-center session `number`.
@@ -261,7 +302,7 @@ impl LocalHarness {
         rules: Vec<PermRule>,
     ) -> Result<(), String> {
         let (parts, record) = (&self.parts, &started.record);
-        let gift = self.gift.take().unwrap_or_default();
+        let gift = self.take_gift();
         let given = Some(unit.as_str()).filter(|unit| !unit.is_empty());
         let plan = brief_of(&parts.plan, given);
         let task = match record.role {
@@ -275,10 +316,17 @@ impl LocalHarness {
             task,
             notes: notes.clone(),
         };
+        let code = CodeTools {
+            root: folder.to_path_buf(),
+        };
+        let read = self.read_limit.map(|lines| ReadGuard {
+            limit_lines: usize::try_from(lines).unwrap_or(usize::MAX),
+            folder: folder.to_path_buf(),
+        });
         let extras = SessionExtras {
-            tools: vec![Box::new(PlanTools(brief))],
+            tools: vec![Box::new(PlanTools(brief)), Box::new(code)],
             notes: notes.clone(),
-            read: None,
+            read,
         };
         let launch = started
             .launch_with(local_os(), rules, extras)
@@ -303,7 +351,7 @@ impl LocalHarness {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use kapel_sessions::{Effort, SessionHook};
+    use kapel_sessions::Effort;
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
@@ -475,6 +523,7 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
     #[cfg(unix)]
     #[test]
     fn an_executor_launch_makes_the_unit_folder_and_a_reviewer_runs_in_it() -> Outcome {
+        use kapel_sessions::SessionHook;
         use std::process::Command;
         use std::time::{Duration, Instant};
         let dir = temp("launch");
@@ -589,6 +638,66 @@ cat > "$0.stdin"
             std::thread::sleep(Duration::from_millis(10));
         };
         assert_eq!(tag.unit, "");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_local_session_gets_the_code_tools_and_the_read_limit() -> Outcome {
+        let dir = temp("narrow");
+        let folder = dir.0.join("units").join("U-1");
+        std::fs::create_dir_all(&folder)?;
+        std::fs::write(folder.join("long.rs"), "a\nb\nc\nd\n")?;
+        let claude = dir.0.join("claude");
+        let script = r#"#!/bin/sh
+while read -r line; do case "$line" in
+    *'"type":"user"'*)
+        echo '{"type":"control_request","request_id":"h1","request":{"subtype":"hook_callback","callback_id":"read_guard","input":{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"long.rs"}}}}'
+        echo '{"type":"control_request","request_id":"m1","request":{"subtype":"mcp_message","server_name":"kapel","message":{"jsonrpc":"2.0","id":1,"method":"tools/list"}}}' ;;
+    *'"type":"control_response"'*) printf '%s\n' "$line" >> "$0.answers" ;;
+esac; done
+"#;
+        // A child writes the script: no handle of this process can keep it busy when it is run.
+        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
+        let mut sh = Command::new("sh");
+        sh.args(["-c", write, "sh", script]).arg(&claude);
+        assert!(sh.status()?.success());
+        let mut harness = harness(&dir, &claude.to_string_lossy())?.with_read_limit(Some(3));
+        let request = harness.request(Role::Reviewer, "U-1")?;
+        let parents = harness.parents("U-1");
+        let plan = &harness.parts.plan;
+        let started = kapel_sessions::start_reviewer(request, "demo", "U-1", plan, &parents, "b0", "c1")
+            .map_err(|refused| refused.error)?;
+        harness.launch(&started)?;
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let mut answers = String::new();
+        while answers.lines().count() < 2 {
+            assert!(std::time::Instant::now() < deadline, "no answers: {answers}");
+            std::thread::sleep(Duration::from_millis(10));
+            answers = std::fs::read_to_string(dir.0.join("claude.answers")).unwrap_or_default();
+        }
+        let answer = |id: &str| answers.lines().find(|line| line.contains(id)).ok_or("no answer");
+        let denied = answer("\"h1\"")?;
+        assert!(denied.contains(r#""permissionDecision":"deny""#), "{denied}");
+        let listed = answer("\"m1\"")?;
+        for name in ["code_map", "file_skeleton", "code_window", "code_search"] {
+            assert!(listed.contains(name), "{name}: {listed}");
+        }
+        harness.parts.host.close(&started.record.number);
+        let note = loop {
+            let mut events = harness.parts.host.drain().into_iter();
+            let noted = events.find_map(|event| match event.seen {
+                crate::host::Seen::Note(note) => Some(note),
+                _ => None,
+            });
+            if let Some(note) = noted {
+                break note;
+            }
+            assert!(std::time::Instant::now() < deadline, "no note");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(note.kind, "read_refused");
+        assert_eq!(note.data["limit"], 3);
         Ok(())
     }
 

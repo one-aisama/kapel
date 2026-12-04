@@ -1,5 +1,6 @@
 //! The footer hints: the keys that work in the current place (R-121).
 
+use super::input::asking_session;
 use super::slash;
 use crate::app::App;
 use crate::text::t;
@@ -32,9 +33,8 @@ pub fn hints(app: &App) -> Vec<(String, String)> {
     }
     let mut keys = vec![("Enter", "shell.foot_send"), ("/", "shell.foot_commands")];
     keys.extend(PLACES);
-    // The digits answer only while the input line is empty.
-    let asked = |id: &str| app.source.peek(id).question.is_some();
-    if app.input.is_empty() && app.session.as_deref().is_some_and(asked) {
+    // The hint stands exactly while a digit answers.
+    if asking_session(app).is_some() {
         keys.insert(0, ("1 2 3", "shell.foot_answer"));
     }
     words(&keys)

@@ -49,7 +49,7 @@ case "$last" in
 *os_version*) echo os=linux; echo os_version=6.1;;
 *MemTotal*) echo memory_mib=8192;;
 *nproc*) echo cores=4; echo cpu_model=cpu-x;;
-*claude_version*) echo claude_version=2.1.0;;
+*claude_version*) echo 'claude_version=2.1.0 (Claude Code)';;
 *program:*) name=${last#*program:}; name=${name%%=*}; echo "program:$name=$name 1.0";;
 esac
 "#;
@@ -156,7 +156,9 @@ fn a_line_is_held_while_the_measured_devices_are_loaded() -> R {
         waits[0].data.as_ref().ok_or("no data")?["reason"],
         WaitReason::Busy.label()
     );
-    assert!(of_kind(&core, "session_created").is_empty() && of_kind(&core, "run_started").is_empty());
+    // Only sub-centers, whose sessions have the role "center", start while the line is held.
+    let center = |e: &&Event| e.data.as_ref().is_some_and(|d| d["role"] == "center");
+    assert!(of_kind(&core, "session_created").iter().all(center) && of_kind(&core, "run_started").is_empty());
 
     // The same desk measures again after the interval and sees the idle ssh device.
     std::fs::write(dir.0.join("load"), IDLE)?;

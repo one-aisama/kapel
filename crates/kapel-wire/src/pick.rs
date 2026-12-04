@@ -1,6 +1,7 @@
 //! Build loop: enters plan units in the list and gives out the next ready one (R-091, R-039).
 
 use crate::giveout::{GiveOutError, GiveOutInputs, give_out_next};
+use crate::outcomeview::held;
 use crate::refusals::record_refusal;
 use crate::skeletongate::awaits_skeleton;
 use crate::status::{MoveRecordError, record_move_in};
@@ -79,12 +80,22 @@ fn record_waiting(core: &mut Core, ctx: &LoopContext) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// The plan without the not yet started units of held items, so that they neither start nor claim files.
+fn without_held(core: &Core, ctx: &LoopContext) -> PlanFile {
+    let (held, known) = (held(core.events_after(0), ctx.project), statuses(core, ctx.project));
+    let waiting = |id: &str| matches!(known.get(id), None | Some(UnitStatus::InList | UnitStatus::WaitsSlot));
+    let mut open = ctx.plan.clone();
+    open.units.retain(|u| !held.contains(&u.item) || !waiting(&u.id));
+    open
+}
+
 /// Gives out the first ready unit in plan order that is not refused, at most one per call;
 /// a usage threshold refusal ends the call. A new project before a ready skeleton and an archived project get none
 /// (R-091, R-039, R-110, R-134).
 pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading) -> Result<Picked, MoveRecordError> {
     enlist(core, ctx.project, ctx.plan)?;
-    waitslot::sync(core, ctx.project, ctx.plan)?;
+    let open = without_held(core, ctx);
+    waitslot::sync(core, ctx.project, &open)?;
     let mut picked = Picked {
         unit: None,
         refused: Vec::new(),
@@ -93,7 +104,7 @@ pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading)
     if !gives_out(ctx.project, core.events_after(0)) {
         return Ok(picked);
     }
-    let ready = ready_units(ctx.plan, &statuses(core, ctx.project));
+    let ready = ready_units(&open, &statuses(core, ctx.project));
     if !ready.is_empty() && awaits_skeleton(ctx.project, core.events_after(0)) {
         picked.awaiting_skeleton = true;
         return Ok(picked);
@@ -113,7 +124,7 @@ pub fn give_out_ready(core: &mut Core, ctx: &LoopContext, reading: UsageReading)
         match result {
             Ok(()) => {
                 record_system(core, ctx.project, id)?;
-                waitslot::sync(core, ctx.project, ctx.plan)?;
+                waitslot::sync(core, ctx.project, &open)?;
                 picked.unit = Some(id.to_string());
                 break;
             }

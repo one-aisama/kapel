@@ -1,10 +1,17 @@
 //! The live project card: the structure and information of a project and the choice of its system (R-127).
 
+mod environment;
+mod limits;
+mod merge;
+
 use kapel_link::{Action, ConnectionRow, DeviceFolder, ModelTokens, Page, Part, Query};
 
 use super::Live;
 use crate::data::Refusal;
-use crate::data::card::{CardInfo, CardSource, Folder, Link, LinkState, Section, Structure, TokenUse, Work, WorkState};
+use crate::data::card::{
+    CardInfo, CardSource, Environment, Folder, Limit, Link, LinkState, MergeState, Section, Structure, TokenUse, Work,
+    WorkState,
+};
 
 /// A work of the link; of the statuses of a work in the tree only "in list" is waiting.
 fn work(work: kapel_link::Work) -> Work {
@@ -82,7 +89,7 @@ fn connection(row: ConnectionRow) -> Link {
         model: String::new(),
         effort: String::new(),
         state,
-        limit_percent: 0,
+        limit_percent: None,
     }
 }
 
@@ -117,9 +124,33 @@ impl CardSource for Live {
             links: own.map(connection).collect(),
             system: settings.system.unwrap_or_default(),
             // The link does not carry the totals of all time.
-            sessions_total: 0,
-            jobs_total: 0,
+            sessions_total: None,
+            jobs_total: None,
         })
+    }
+
+    fn merge_state(&self, project: &str) -> Option<MergeState> {
+        let project = project.to_owned();
+        match self.page(&Query::ProjectMerge { project })? {
+            Page::ProjectMerge(section) => Some(merge::state(section)),
+            _ => None,
+        }
+    }
+
+    fn environment(&self, project: &str) -> Option<Environment> {
+        let project = project.to_owned();
+        match self.page(&Query::ProjectEnvironment { project })? {
+            Page::ProjectEnvironment(section) => Some(environment::environment(section)),
+            _ => None,
+        }
+    }
+
+    fn limits(&self, project: &str) -> Vec<Limit> {
+        let project = project.to_owned();
+        match self.page(&Query::ProjectLimits { project }) {
+            Some(Page::ProjectLimits(rows)) => rows.into_iter().map(limits::limit).collect(),
+            _ => Vec::new(),
+        }
     }
 
     fn systems_to_choose(&self) -> Vec<(String, String)> {
@@ -155,6 +186,7 @@ mod tests {
         };
         let part = |name: &str, works, parts| Part {
             name: name.to_owned(),
+            view: false,
             state: PartState::Idle,
             works,
             parts,
@@ -237,8 +269,13 @@ mod tests {
             let tokens: Vec<_> = card.tokens.into_iter().map(|u| (u.percent, u.amount)).collect();
             let expected = [(75, "3k"), (24, "999"), (0, "")];
             assert_eq!(tokens, expected.map(|(p, a)| (p, a.to_owned())));
-            let links: Vec<_> = card.links.into_iter().map(|l| (l.id, l.state, l.model)).collect();
-            assert_eq!(links, [("own".to_owned(), LinkState::Connected, String::new())]);
+            let links: Vec<_> = card
+                .links
+                .into_iter()
+                .map(|l| (l.id, l.state, l.model, l.limit_percent))
+                .collect();
+            assert_eq!(links, [("own".to_owned(), LinkState::Connected, String::new(), None)]);
+            assert_eq!((card.sessions_total, card.jobs_total), (None, None));
             (card.repository, card.system)
         });
         assert_eq!(shown, Some((String::new(), "s".to_owned())));

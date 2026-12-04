@@ -42,7 +42,7 @@ case "$last" in
 *os_version*) echo os=linux; echo os_version=6.1;;
 *MemTotal*) echo memory_mib=8192;;
 *nproc*) echo cores=4; echo cpu_model=cpu-x;;
-*claude_version*) echo claude_version=2.1.0;;
+*claude_version*) echo 'claude_version=2.1.0 (Claude Code)';;
 *program:*) name=${last#*program:}; name=${name%%=*}; echo "program:$name=$name 1.0";;
 esac
 "#;
@@ -72,9 +72,9 @@ fn since_the_loss(core: &Core, device: &str) -> Vec<String> {
     after.map(|e| e.kind.clone()).collect()
 }
 
-/// Turns the driver until the events of `dev-a` since its loss are `count`, at most for a minute.
+/// Turns the driver until the events of `dev-a` since its loss are `count`, at most for two minutes.
 fn turn_until(core: &mut Core, driver: &mut Driver, count: usize) {
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while since_the_loss(core, "dev-a").len() < count && Instant::now() < deadline {
         driver.turn(core);
         std::thread::sleep(Duration::from_millis(50));
@@ -96,8 +96,9 @@ fn the_desk_of_a_fleet_serve_loses_a_silent_device_and_takes_it_back() -> R {
     let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
     // The fleet of the driver is made from the devices connected before it is built.
     connect_device(&mut core, &config, "dev-a", "sample")?;
+    // The silence limit leaves room for a probe that is slow on a loaded machine: a device that is up stays.
     let mut settings = Settings::default();
-    for (name, secs) in [("device_probe_secs", 1), ("device_silent_secs", 3)] {
+    for (name, secs) in [("device_probe_secs", 1), ("device_silent_secs", 15)] {
         change_setting(&mut core, &mut settings, "sample", name, secs, "owner", "test", 1)?;
     }
     let options = ServeOptions {

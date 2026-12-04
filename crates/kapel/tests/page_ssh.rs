@@ -19,6 +19,9 @@ use std::time::{Duration, Instant};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
+/// A generous upper limit for a loaded machine: every wait ends as soon as its event arrives.
+const LIMIT: Duration = Duration::from_secs(120);
+
 const PROJECT: &str = r#"
 name = "sample"
 plan = "plan.toml"
@@ -51,7 +54,7 @@ impl Drop for TestDir {
 fn wait_for(what: &str, mut done: impl FnMut() -> bool) -> R {
     let started = Instant::now();
     while !done() {
-        if started.elapsed() > Duration::from_secs(10) {
+        if started.elapsed() > LIMIT {
             return Err(format!("timed out waiting for {what}").into());
         }
         std::thread::sleep(Duration::from_millis(10));
@@ -124,7 +127,7 @@ fn a_project_on_an_ssh_device_gets_its_creation_session_and_lists_the_outside_se
     let every = Duration::from_millis(20);
     let served = std::thread::spawn(move || serve_loop(core, &path, stopped, every, Some(driver), live));
 
-    let mut link = CoreLink::new(socket, Duration::from_secs(10));
+    let mut link = CoreLink::new(socket, LIMIT);
     // The socket appears only once the serving thread has bound it.
     wait_for("the socket", || link.page(&Query::Notifications).is_ok())?;
     let create = Action::CreateProject {

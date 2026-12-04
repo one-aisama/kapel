@@ -19,10 +19,10 @@ fn options(item: &Notification) -> &[String] {
 }
 
 /// The kind as the window knows it: a permission request is a security one, and an item of
-/// another kind is a question when it has options, else a yes or no item, shown as security.
+/// another kind is a question when it has options, else a yes or no item of the neutral kind.
 fn kind(item: &Notification) -> NoticeKind {
     match item.kind {
-        NotificationKind::Other if options(item).is_empty() => NoticeKind::Security,
+        NotificationKind::Other if options(item).is_empty() => NoticeKind::Other,
         NotificationKind::Question | NotificationKind::Other => NoticeKind::Question,
         NotificationKind::VersionRelease => NoticeKind::Release,
         NotificationKind::Permission | NotificationKind::Security => NoticeKind::Security,
@@ -34,7 +34,7 @@ fn notice(item: Notification) -> Notice {
     let kind = kind(&item);
     let options = match kind {
         NoticeKind::Question => options(&item).to_vec(),
-        NoticeKind::Release | NoticeKind::Security => Vec::new(),
+        NoticeKind::Release | NoticeKind::Security | NoticeKind::Other => Vec::new(),
     };
     let project = || Target::Project(item.project.clone());
     Notice {
@@ -102,6 +102,9 @@ mod tests {
 
     use super::super::tests::live;
     use super::*;
+    use crate::app::App;
+    use crate::shot::{ctrl, render_text, typed};
+    use crate::text::{fill, t};
 
     fn item(id: &str, kind: NotificationKind, session: Option<&str>, options: &[&str]) -> Notification {
         Notification {
@@ -198,7 +201,7 @@ mod tests {
         let (mut source, sent) = live(Ok(Page::Notifications(others)), Ok(Done { seq: None }));
         let got = source.notices();
         let kinds: Vec<NoticeKind> = got.iter().map(|n| n.kind).collect();
-        assert_eq!(kinds, [NoticeKind::Security, NoticeKind::Question]);
+        assert_eq!(kinds, [NoticeKind::Other, NoticeKind::Question]);
         assert_eq!(source.answer_notice("bare", 0), Ok(()));
         assert_eq!(source.answer_notice("bare", 1), Ok(()));
         assert_eq!(source.answer_notice("bare", 2), Err(Refusal::Invalid));
@@ -213,6 +216,26 @@ mod tests {
             }),
         ];
         assert_eq!(*sent.borrow(), expected);
+    }
+
+    #[test]
+    fn another_item_has_a_neutral_label_and_done_message() {
+        let bare = vec![item("bare", NotificationKind::Other, None, &[])];
+        let (source, sent) = live(Ok(Page::Notifications(bare)), Ok(Done { seq: None }));
+        let mut app = App::new(Box::new(source));
+        ctrl(&mut app, 'w');
+        let shown = render_text(&mut app, 160, 48);
+        assert!(shown.contains(&t("notices.kind_other")));
+        assert!(!shown.contains(&t("notices.kind_security")));
+        typed(&mut app, "y");
+        let yes = t("notices.yes");
+        let done = fill("notices.done_other", &[("source", "p"), ("answer", &yes)]);
+        assert!(render_text(&mut app, 160, 48).contains(&done));
+        let expected = Action::Answer {
+            notification: "bare".to_owned(),
+            reply: Reply::Yes { text: "yes".to_owned() },
+        };
+        assert_eq!(*sent.borrow(), [expected]);
     }
 
     #[test]

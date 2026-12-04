@@ -4,11 +4,10 @@ use std::collections::HashSet;
 
 use kapel_core::core::Core;
 use kapel_journal::Recorded;
-use kapel_metrics::settings::Settings;
 use kapel_model::Role;
 use kapel_sessions::Registry;
 use kapel_wire::buildloop::Signal;
-use kapel_wire::settingslog::settings_from_events;
+use kapel_wire::settingslog::device_loss_retries;
 
 use crate::host::{Host, Tag};
 use crate::lostline::{LostLine, broken_connection, settle_lost};
@@ -17,12 +16,7 @@ use crate::lostline::{LostLine, broken_connection, settle_lost};
 /// marked finished, so their end gives no signal. A retried unit is given out by the resume; one that used up its
 /// retries gives NoHandIn.
 pub fn signals(core: &mut Core, project: &str, host: &Host, finished: &mut HashSet<String>) -> Vec<Signal> {
-    let name = "device_loss_retries";
-    let retries = settings_from_events(core.events_after(0), project)
-        .ok()
-        .and_then(|settings| settings.get(name))
-        .or_else(|| Settings::default_of(name))
-        .unwrap_or_default();
+    let retries = device_loss_retries(core.events_after(0), project);
     let lines = match settle_lost(core, project, retries) {
         Ok(lines) => lines,
         Err(error) => {
@@ -86,6 +80,7 @@ mod tests {
     use crate::sessiontask::Pin;
     use crate::sessiontask::tests::launching;
     use kapel_metrics::kind;
+    use kapel_metrics::settings::Settings;
     use kapel_model::RunOutcome;
     use kapel_runs::outcome::DEVICE_LOST;
     use kapel_runs::run::RunId;
@@ -136,7 +131,7 @@ mod tests {
     }
 
     fn closed(host: &Host) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(120);
         while Instant::now() < deadline {
             if host.drain().iter().any(|event| matches!(event.seen, Seen::Closed(_))) {
                 return true;
@@ -231,11 +226,12 @@ mod tests {
                     required: Vec::new(),
                 });
             } else {
-                session.args = vec!["-c".into(), "read -r line".into()];
+                // It ends after both lines of the start are read: `initialize` and the first prompt.
+                session.args = vec!["-c".into(), "read -r line; read -r line".into()];
             }
             record_created_for(&mut core, &session.tag.record, "p", "U-001")?;
             host.launch(session)?;
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let deadline = Instant::now() + Duration::from_secs(120);
             while !feed.finished.contains("7") && Instant::now() < deadline {
                 given.extend(feed.signals(&mut core));
                 std::thread::sleep(Duration::from_millis(10));
@@ -245,6 +241,12 @@ mod tests {
             let no_result = (core.events_after(0).iter().map(Recorded::event))
                 .any(|e| e.kind == kind::RUN_FINISHED && e.outcome == Some(RunOutcome::NoResult));
             assert_eq!((returned(&core), no_result), (!rejected, !rejected));
+            // Each case ends the way it names: by the pin's refusal, or by a drop with no turn.
+            let seen = |kind: &str| core.events_after(0).iter().any(|r| r.event().kind == kind);
+            assert_eq!(
+                (seen("session_start_rejected"), seen("session_dropped")),
+                (rejected, !rejected)
+            );
             let unit = "U-001".to_owned();
             let counted = if rejected {
                 vec![Signal::NoHandIn { unit }]

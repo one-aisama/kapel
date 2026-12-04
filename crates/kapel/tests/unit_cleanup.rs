@@ -14,6 +14,8 @@ use kapel_wire::settingslog::change_setting;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -78,6 +80,14 @@ fn turn_until(core: &mut Core, driver: &mut Driver, done: impl Fn(&Core) -> bool
     }
 }
 
+/// Turns the driver a number of times that gives an ended removal time to be taken in.
+fn turn_on(core: &mut Core, driver: &mut Driver) {
+    for _ in 0..20 {
+        driver.turn(core);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// How many calls the stand-in ssh noted in `file`.
 fn lines(file: &Path) -> usize {
     std::fs::read_to_string(file).map_or(0, |text| text.lines().count())
@@ -129,7 +139,10 @@ fn the_folders_of_merged_and_dropped_units_go_on_the_core_at_once_and_on_a_devic
         config_text: config,
         claude: "claude".into(),
     };
-    let mut driver = build_driver(&mut core, options)?;
+    // The stand-in clock of the removals: it moves only when this test moves it.
+    let clock = Arc::new(AtomicU64::new(1000));
+    let seen = clock.clone();
+    let mut driver = build_driver(&mut core, options)?.with_clock(move || seen.load(Ordering::SeqCst));
     for (run, unit, status) in [(1, "U-1", "merged"), (2, "U-2", "dropped")] {
         record_run_started(&mut core, "sample", RunId(run), unit, "dev-a")?;
         record_run_finished(&mut core, "sample", RunId(run), unit, Some("dev-a"), RunOutcome::Green)?;
@@ -156,20 +169,26 @@ fn the_folders_of_merged_and_dropped_units_go_on_the_core_at_once_and_on_a_devic
         assert_eq!(entry?.file_name(), ".environment.json");
     }
 
-    let released = Instant::now();
     std::fs::remove_file(&hold)?;
-    // Under load a turn can outlast the retry time, so a retry may fail here too.
     turn_until(&mut core, &mut driver, |_| lines(&failed) >= 2);
-    // Some more turns take the failures in; nothing is journaled for the unreachable device.
-    let taken_in = Instant::now() + Duration::from_millis(500);
-    turn_until(&mut core, &mut driver, |_| Instant::now() >= taken_in);
+    // The clock stands at 1000: the failures are taken in and nothing is retried or journaled.
+    turn_on(&mut core, &mut driver);
+    assert_eq!((lines(&called), lines(&failed)), (2, 2));
     assert_eq!(removed(&core), core_done);
     assert_eq!(std::fs::read_dir(&device)?.count(), 4);
 
     std::fs::remove_file(&down)?;
+    // One second before the retry time of 1003.
+    clock.store(1002, Ordering::SeqCst);
+    turn_on(&mut core, &mut driver);
+    assert_eq!((lines(&called), lines(&failed)), (2, 2));
+    assert_eq!(removed(&core), core_done);
+
+    // Past it, also for a failure that was only taken in at 1002.
+    clock.store(1006, Ordering::SeqCst);
     turn_until(&mut core, &mut driver, |core| removed(core).len() >= 4);
-    // The retry waits for the setting, counted in whole seconds.
-    assert!(released.elapsed() >= Duration::from_secs(2));
+    turn_on(&mut core, &mut driver);
+    assert_eq!((lines(&called), lines(&failed)), (4, 2));
     let device_done = [expected("dev-a", "U-1"), expected("dev-a", "U-2")];
     assert_eq!(removed(&core), [core_done, device_done].concat());
     assert_eq!(std::fs::read_dir(&device)?.count(), 0);

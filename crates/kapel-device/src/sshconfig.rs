@@ -21,7 +21,8 @@ pub struct SshDevice {
     pub busy_code: i32,
 }
 
-fn device(mut table: Table, position: &str) -> Result<SshDevice, ConfigError> {
+/// One table: the device and its own Claude Code version, when it pins one.
+fn device(mut table: Table, position: &str) -> Result<(SshDevice, Option<String>), ConfigError> {
     let id: String = required(&mut table, position, "id")?;
     let id = DeviceId::new(id).map_err(|_| refused(position, "id", "empty"))?;
     let (table, name) = (&mut table, id.as_str());
@@ -48,10 +49,14 @@ fn device(mut table: Table, position: &str) -> Result<SshDevice, ConfigError> {
     let kind = optional(table, name, "kind")?.unwrap_or(Kind::Own);
     let limiter = optional(table, name, "limiter")?.unwrap_or_default();
     let busy_code = optional(table, name, "limiter_busy_code")?.unwrap_or(78);
+    let pin: Option<String> = optional(table, name, "claude_version")?;
+    if pin.as_deref().is_some_and(|version| version.trim().is_empty()) {
+        return Err(refused(name, "claude_version", "empty"));
+    }
     if let Some(unknown) = table.keys().next() {
         return Err(refused(name, unknown, "unknown key"));
     }
-    Ok(SshDevice {
+    let device = SshDevice {
         target: target.with_program(program.as_deref().unwrap_or("ssh")),
         id,
         root,
@@ -60,11 +65,24 @@ fn device(mut table: Table, position: &str) -> Result<SshDevice, ConfigError> {
         kind,
         limiter,
         busy_code,
-    })
+    };
+    Ok((device, pin))
 }
 
 /// The `[[ssh_device]]` tables of the local machine config; its other top-level keys are ignored.
 pub fn parse_ssh_devices(config_text: &str) -> Result<Vec<SshDevice>, ConfigError> {
+    Ok(entries(config_text)?.into_iter().map(|(device, _)| device).collect())
+}
+
+/// The `claude_version` of the ssh device `device_id`; None when it pins none or no table has that id.
+pub fn device_claude_version(config_text: &str, device_id: &str) -> Result<Option<String>, ConfigError> {
+    let mut found = entries(config_text)?.into_iter();
+    Ok(found
+        .find(|(device, _)| device.id.as_str() == device_id)
+        .and_then(|(_, pin)| pin))
+}
+
+fn entries(config_text: &str) -> Result<Vec<(SshDevice, Option<String>)>, ConfigError> {
     let mut config: Table = config_text.parse().map_err(|_| ConfigError::Syntax)?;
     let Some(value) = config.remove("ssh_device") else {
         return Ok(Vec::new());
@@ -72,11 +90,11 @@ pub fn parse_ssh_devices(config_text: &str) -> Result<Vec<SshDevice>, ConfigErro
     let tables: Vec<Table> = value
         .try_into()
         .map_err(|_| refused("#1", "ssh_device", "not a list of tables"))?;
-    let mut devices: Vec<SshDevice> = Vec::new();
+    let mut devices: Vec<(SshDevice, Option<String>)> = Vec::new();
     for (index, table) in tables.into_iter().enumerate() {
         let next = device(table, &format!("#{}", index + 1))?;
-        if devices.iter().any(|seen| seen.id == next.id) {
-            return Err(refused(next.id.as_str(), "id", "duplicate"));
+        if devices.iter().any(|(seen, _)| seen.id == next.0.id) {
+            return Err(refused(next.0.id.as_str(), "id", "duplicate"));
         }
         devices.push(next);
     }
@@ -101,7 +119,7 @@ mod tests {
     }
 
     fn parsed(text: &str) -> Result<SshDevice, ConfigError> {
-        device(text.parse().unwrap(), "#1")
+        device(text.parse().unwrap(), "#1").map(|(device, _)| device)
     }
 
     fn expected() -> SshDevice {
@@ -157,6 +175,28 @@ mod tests {
             let error = parsed(&minimal().replace(from, to)).unwrap_err();
             let named = matches!(&error, ConfigError::Key { device: d, key: k, .. } if d == device && k == key);
             assert!(named, "{to:?}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_table_may_pin_its_own_claude_version() {
+        let plain = format!("[[ssh_device]]\n{}", minimal());
+        let pinned = plain.replace("dev-a", "dev-b") + "claude_version = '1.2.3'\n";
+        let text = format!("claude_version = '9.9.9'\n{plain}{pinned}");
+        assert_eq!(parse_ssh_devices(&text).map(|devices| devices.len()), Ok(2));
+        assert_eq!(device_claude_version(&text, "dev-b"), Ok(Some("1.2.3".into())));
+        assert_eq!(device_claude_version(&text, "dev-a"), Ok(None));
+        assert_eq!(device_claude_version(&text, "dev-c"), Ok(None));
+    }
+
+    #[test]
+    fn a_bad_claude_version_is_refused_without_quoting_it() {
+        for (value, problem) in [("7777", "bad value"), ("['7777']", "bad value"), ("' '", "empty")] {
+            let text = format!("[[ssh_device]]\n{}claude_version = {value}\n", minimal());
+            let error = refused("dev-a", "claude_version", problem);
+            assert!(!error.to_string().contains("7777"));
+            assert_eq!(device_claude_version(&text, "dev-a"), Err(error.clone()));
+            assert_eq!(parse_ssh_devices(&text), Err(error));
         }
     }
 

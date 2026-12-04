@@ -16,4 +16,5 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 kapel-gate = { path = "../kapel-gate" }
 kapel-model = { path = "../kapel-model" }
+kapel-winsandbox = { path = "../kapel-winsandbox" }
 toml = "0.8"

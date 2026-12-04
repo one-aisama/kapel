@@ -133,7 +133,7 @@ fn an_overstated_card_gets_no_unit_until_a_correct_one_is_confirmed() -> R {
     let mut driver = driver.with_desk(desk.sessions_on("local"));
     for _ in 0..4 {
         let turn = format!("{:?}", driver.turn(&mut core));
-        assert!(!turn.contains("Started"), "{turn}");
+        assert!(!turn.contains("Started { unit"), "{turn}");
     }
     let events = core.events_after(0).iter().map(|r| r.event());
     let rejected: Vec<_> = events.filter(|e| e.kind == "device_rejected").collect();

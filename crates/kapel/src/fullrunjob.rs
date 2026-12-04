@@ -12,14 +12,13 @@ use kapel_journal::{Event, Recorded, State, Who};
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
-use kapel_runs::local::{GateRun, Limiter, Step, run_gate_report};
-use kapel_runs::sandbox::Sandbox;
+use kapel_runs::local::{GateRun, Limiter, Step};
 use kapel_wire::systemchecks::{SystemCheck, system_checks};
 use kapel_wire::unitclone::create_unit_folder;
 
 use crate::gatejob::{gate_steps, with_system_checks};
-use crate::limiterwait::wait_while_busy;
 use crate::mergejob::merge_sandbox;
+use crate::suite::Suites;
 
 /// The gate steps of the project, the system checks of the merged units, then the plan check of
 /// every merged and every done unit (once per distinct command): a later merge may break an earlier unit's check.
@@ -136,6 +135,7 @@ pub fn spawn_full_run(
     limiter: Limiter,
     project: String,
     waited: Arc<AtomicBool>,
+    suites: Suites,
 ) -> JoinHandle<GateRun> {
     std::thread::spawn(move || {
         let planned = |steps: &[Step]| GateRun {
@@ -149,12 +149,8 @@ pub fn spawn_full_run(
             return planned(&steps);
         }
         let run = match revert_in(&folder, &reverts) {
-            Ok(()) => match merge_sandbox(Sandbox::default(), &project, &folder) {
-                Some(sandbox) => wait_while_busy(
-                    || run_gate_report(&folder, &steps, &limiter, &sandbox),
-                    std::thread::sleep,
-                    &waited,
-                ),
+            Ok(()) => match merge_sandbox(crate::wingate::sandbox(), &project, &folder) {
+                Some(sandbox) => suites.run_waiting(&folder, &steps, &limiter, &sandbox, &waited),
                 None => planned(&steps),
             },
             Err(error) => {
@@ -307,6 +303,7 @@ mod tests {
                 limiter,
                 "demo".to_owned(),
                 Arc::default(),
+                Suites::default(),
             );
             thread.join().map(|run| run.gate.outcome())
         };

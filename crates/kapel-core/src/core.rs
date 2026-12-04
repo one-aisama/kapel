@@ -107,7 +107,7 @@ pub struct Core {
     torn_tail: bool,
     /// `Some` while a batch is open; true once an inner batch has failed.
     batch: Option<bool>,
-    /// What page answers are scrubbed of (R-102); empty unless opened with secrets.
+    /// What answers and pushed events are scrubbed of (R-102); empty unless opened with secrets.
     secrets: Arc<Secrets>,
 }
 
@@ -132,7 +132,7 @@ impl Core {
         Ok(self)
     }
 
-    /// Like `open`; recorded events and page answers have the secret values (name, value) replaced (R-102).
+    /// Like `open`; recorded events, answers and pushed events have the secret values (name, value) replaced (R-102).
     pub fn open_with_secrets(path: &Path, pairs: Vec<(String, String)>) -> Result<Self, CoreError> {
         let secrets = Arc::new(Secrets::new(pairs.clone()));
         let mut core = Self::open_with_sink(path, |p| {
@@ -145,6 +145,13 @@ impl Core {
 
     pub(crate) fn secrets(&self) -> Arc<Secrets> {
         Arc::clone(&self.secrets)
+    }
+
+    /// `text` with the secret values replaced (R-102).
+    pub(crate) fn scrub_text(&self, text: &str) -> String {
+        let mut value = Value::String(text.to_owned());
+        self.secrets.scrub(&mut value);
+        value.as_str().unwrap_or_default().to_owned()
     }
 
     pub(crate) fn open_with_sink(

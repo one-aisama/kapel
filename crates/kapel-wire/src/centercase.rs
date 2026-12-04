@@ -7,6 +7,7 @@ use kapel_metrics::kind::RUN_FINISHED;
 use kapel_model::UnitStatus;
 use kapel_plan::PlanFile;
 use serde_json::Value;
+use std::collections::HashSet;
 
 /// The event kinds after which a session asks nothing any more.
 const SESSION_ENDS: [&str; 3] = ["session_result", "session_dropped", "session_start_rejected"];
@@ -24,6 +25,10 @@ pub enum CaseKind {
     Unclear,
     /// A plan item without units: the case's unit field holds the item id (R-014).
     Uncomposed,
+    /// A tool that was asked for under no rule: the center proposes one (R-006).
+    NoRule,
+    /// A unit that a changed view of the owner affects: the center decides on it (R-046).
+    Redirected,
 }
 
 impl CaseKind {
@@ -37,6 +42,8 @@ impl CaseKind {
             Self::Answered => "answered",
             Self::Unclear => "unclear",
             Self::Uncomposed => "uncomposed",
+            Self::NoRule => "no_rule",
+            Self::Redirected => "redirected",
         }
     }
 }
@@ -61,12 +68,17 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
                 && e.cause == Some(case.seq)
         })
     };
+    let no_rules = no_rules(events, project, plan);
     let units = plan.units.iter();
     let cases = units.filter_map(|u| {
         let question = questions(events, project, &u.id).find(|case| !handled(case));
-        question.or_else(|| {
+        let first = question.or_else(|| {
             let status = state.status_in(project, &u.id)?;
             case_of(events, project, &u.id, status).filter(|case| !handled(case))
+        });
+        first.or_else(|| {
+            let mut own = no_rules.iter().filter(|case| case.unit == u.id);
+            own.find(|case| !handled(case)).cloned()
         })
     });
     let view = with_cuts(plan, events, project);
@@ -86,6 +98,24 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
         }
     });
     cases.chain(uncomposed.filter(|case| !handled(case))).collect()
+}
+
+/// For each tool, its first request under no rule in a unit of the plan, handled or not (R-006).
+fn no_rules(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case> {
+    let mut tools = HashSet::new();
+    let asked = events.iter().map(Recorded::event);
+    let ours = asked.filter(|e| e.kind == "permission_no_rule" && e.project == project);
+    let cases = ours.filter_map(|e| {
+        let unit = e.unit.as_ref()?;
+        plan.units.iter().find(|u| u.id == *unit)?;
+        let tool = e.data.as_ref()?.get("tool")?.as_str()?;
+        tools.insert(tool).then(|| Case {
+            unit: unit.clone(),
+            kind: CaseKind::NoRule,
+            seq: e.seq,
+        })
+    });
+    cases.collect()
 }
 
 /// The questions of the unit's executors whose session has not ended, handled or not, oldest first.
@@ -122,6 +152,12 @@ fn case_of(events: &[Recorded], project: &str, unit: &str, status: UnitStatus) -
         let value = e.data.as_ref().and_then(|d| d.get(key));
         value.and_then(Value::as_str) == Some(want)
     };
+    let closed = matches!(status, UnitStatus::Done | UnitStatus::Merged | UnitStatus::Dropped);
+    let redirected = last_seq(events, |e| ours(e, "view_redirected")).filter(|_| !closed);
+    let undecided = |seq: &u64| last_seq(events, |e| e.seq > *seq && ours(e, "center_decision")).is_none();
+    if let Some(seq) = redirected.filter(undecided) {
+        return case(CaseKind::Redirected, seq);
+    }
     // An asked question comes first: the unit waits for the answer, then for the center to read it.
     let asked = last_seq(events, |e| ours(e, "center_decision") && says(e, "outcome", "ask"));
     if let Some(asked) = asked {
@@ -129,7 +165,6 @@ fn case_of(events: &[Recorded], project: &str, unit: &str, status: UnitStatus) -
             e.seq > asked && e.kind == "inbox_item_answered" && says(e, "unit_to_release", unit)
         })?;
         let read = last_seq(events, |e| e.seq > answer && ours(e, "center_decision")).is_some();
-        let closed = matches!(status, UnitStatus::Done | UnitStatus::Merged | UnitStatus::Dropped);
         if !read && !closed {
             return case(CaseKind::Answered, answer);
         }
@@ -374,6 +409,38 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
             event.cause = Some(seq);
             core.record(event)?;
             assert_eq!(cases(&core, "kapel")?, next);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_first_request_of_a_tool_under_no_rule_is_a_case_after_the_others() -> R {
+        let (_dir, mut core) = journal("norule")?;
+        let ask = |core: &mut Core, project, unit, tool| {
+            note(core, "permission_no_rule", project, unit, json!({"tool": tool}))
+        };
+        ask(&mut core, "other", "U-1", "Read")?;
+        ask(&mut core, "kapel", "U-9", "Read")?;
+        let read = ask(&mut core, "kapel", "U-1", "Read")?;
+        ask(&mut core, "kapel", "U-2", "Read")?;
+        let web = ask(&mut core, "kapel", "U-1", "Web")?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 no_rule {read}")]);
+        let stuck = moves(&mut core, "U-1", &[InList, Running, Stuck])?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 stuck {stuck}")]);
+        let rest = [
+            vec![format!("U-1 no_rule {read}")],
+            vec![format!("U-1 no_rule {web}")],
+            vec![],
+        ];
+        for (kind, cause, want) in [
+            ("center_gave_up", stuck, &rest[0]),
+            ("center_decision", read, &rest[1]),
+            ("center_gave_up", web, &rest[2]),
+        ] {
+            let mut event = draft_in("kapel", kind, Role::Program, Some("U-1"), json!({}));
+            event.cause = Some(cause);
+            core.record(event)?;
+            assert_eq!(&cases(&core, "kapel")?, want);
         }
         Ok(())
     }

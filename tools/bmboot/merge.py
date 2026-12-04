@@ -71,20 +71,21 @@ def run(unit, tries=18, batch_size=None):
     if git("rev-parse", "--abbrev-ref", "HEAD", cwd=root) != "main" or git("status", "--porcelain", cwd=root):
         return "refused", "the main folder is not on main or has uncommitted changes"
     n = int(batch_size or plan.settings().get("merge_batch_size", BATCH_SIZE))
-    extra = candidates(unit, n - 1)
-    outcome, why = attempt(unit, extra, root, tries)
+    # More than fit: units that conflict with main do not take the places of those that merge (batches of 2-3 units
+    # while 10 waited, 2026-12-04). attempt() leaves in `extra` only the units that are in the batch.
+    extra = candidates(unit, 4 * n) if n > 1 else []
+    outcome, why = attempt(unit, extra, root, tries, n)
     if outcome == "batch_red":
         heads = [head_of(u) for u in extra]
         outcome, why = attempt(unit, [], root, tries)
-        if outcome in ("green", "red"):
-            sure = outcome == "green" and len(heads) == 1  # green alone: the others broke the batch
-            journal.append("merge_suspect", unit=unit, heads=heads, points=2 if sure else 1)
-        if outcome == "red":
+        if outcome == "green":  # green alone: the others broke the batch
+            journal.append("merge_suspect", unit=unit, heads=heads, points=2 if len(heads) == 1 else 1)
+        if outcome == "red":  # red alone explains the batch: nothing is known against the others
             journal.append("merge_suspect", unit=unit, heads=[head], points=2)
     return outcome, why
 
 
-def attempt(unit, extra, root, tries):
+def attempt(unit, extra, root, tries, size=1):
     """Merge `unit` and then `extra` in a merge worktree, run the full gate on the tip, fast-forward main if green.
     Returns "batch_red" when a batch of more than one unit is red (main untouched)."""
     old = git("rev-parse", "main")
@@ -96,6 +97,8 @@ def attempt(unit, extra, root, tries):
     try:
         os.chdir(tmp)
         for u in [unit, *extra]:
+            if len(merged) >= size:
+                break
             if merge_one(u):
                 merged[u] = git("rev-parse", "HEAD")
             elif u == unit:
@@ -103,6 +106,7 @@ def attempt(unit, extra, root, tries):
                 git("worktree", "remove", "--force", tmp, check=False)
                 journal.append("merge", unit=unit, outcome="red", cause="conflict with main", commit=head_of(unit))
                 return "red", "conflict with main: for the center"
+        extra[:] = [u for u in merged if u != unit]
         tip = git("rev-parse", "HEAD")
         checks = " && ".join(dict.fromkeys(c for c in (plan.unit(u).get("check") for u in merged) if c and not repeated(c)))
         outcome, _ = gate.run(unit, who="program", tries=tries, check=checks, size=len(merged) == 1)

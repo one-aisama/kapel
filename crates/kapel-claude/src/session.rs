@@ -19,7 +19,7 @@ pub enum SessionError {
     Mismatch,
     /// The rule's answer did not fit its request; the request is handed back to be answered via `answer()`.
     #[error("rule answer does not fit the request")]
-    RuleMismatch(Incoming),
+    RuleMismatch(Box<Incoming>),
 }
 
 /// A rule's answer to a `can_use_tool`, `hook_callback` or `mcp_message` request.
@@ -103,7 +103,7 @@ impl Session {
             && let Err(e) = self.answer(&req, answer).await
         {
             return Some(Err(match e {
-                SessionError::Mismatch => SessionError::RuleMismatch(req),
+                SessionError::Mismatch => SessionError::RuleMismatch(Box::new(req)),
                 e => e,
             }));
         }

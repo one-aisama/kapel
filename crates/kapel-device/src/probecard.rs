@@ -4,7 +4,7 @@ use crate::card::{DeviceCard, DeviceId, Kind, Processor, session_programs};
 use crate::probe::Probed;
 
 /// The version in a printed line, cut out the way `confirm` cuts it; "0" when no word holds one.
-fn bare_version(printed: &str) -> String {
+pub fn bare_version(printed: &str) -> String {
     printed
         .split_whitespace()
         .map(|w| {

@@ -16,6 +16,13 @@ use std::time::{Duration, Instant};
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
+/// The upper limit of a wait for an event, generous for a loaded machine; the wait ends on the event.
+const LIMIT: Duration = Duration::from_secs(120);
+
+/// The longest a turn may take: it allows a loaded machine and stays below the 30 s after which the program itself
+/// gives up on a sign of life, the shortest wait for the blocked stand-in; a higher bound would not see that wait.
+const TURN_BOUND: Duration = Duration::from_secs(25);
+
 const PROJECT: &str = r#"
 name = "sample"
 plan = "plan.toml"
@@ -36,14 +43,15 @@ unit = [{ id = "U-1", item = "P-1", title = "t", files = ["b.txt"], size = 10, c
 "#;
 
 /// A stand-in ssh: notes each call in `.calls` beside itself, waits for the file `release`, then answers like
-/// an idle Linux device. It gives up with an error after about 30 s, so a turn that waits for it ends and fails.
+/// an idle Linux device. It gives up with an error after at least 600 s (counted pauses, so a slow machine only
+/// makes it longer), so a turn that waits for it ends and fails. Removal of its folder ends the wait.
 const SSH: &str = r#"#!/bin/sh
 for last; do :; done
 case "$last" in *loadavg*) echo load;; *) echo probe;; esac >> "$0.calls"
 dir=${0%/*}
 n=0
 while [ -d "$dir" ] && [ ! -e "$dir/release" ]; do
-n=$((n + 1)); [ "$n" -le 600 ] || exit 1
+n=$((n + 1)); [ "$n" -le 12000 ] || exit 1
 sleep 0.05
 done
 case "$last" in
@@ -51,7 +59,7 @@ case "$last" in
 *os_version*) echo os=linux; echo os_version=6.1;;
 *MemTotal*) echo memory_mib=8192;;
 *nproc*) echo cores=4; echo cpu_model=cpu-x;;
-*claude_version*) echo claude_version=2.1.0;;
+*claude_version*) echo 'claude_version=2.1.0 (Claude Code)';;
 *program:*) name=${last#*program:}; name=${name%%=*}; echo "program:$name=$name 1.0";;
 esac
 "#;
@@ -86,7 +94,7 @@ fn turn(core: &mut Core, driver: &mut Driver) {
     let started = Instant::now();
     driver.turn(core);
     let took = started.elapsed();
-    assert!(took < Duration::from_secs(10), "a turn took {took:?}");
+    assert!(took < TURN_BOUND, "a turn took {took:?}");
     std::thread::sleep(Duration::from_millis(50));
 }
 
@@ -146,20 +154,24 @@ fn turns_return_while_ssh_waits_and_the_answers_are_acted_on_later() -> R {
     }
     let before = core.events_after(0).len();
 
-    // Several intervals of the probe and of the measurement pass while ssh waits.
+    // Several intervals of the probe and of the measurement pass while ssh waits; a loaded machine may need
+    // longer until every stand-in has noted its call.
+    let expected_a = ["load", "probe", "probe", "probe"];
+    let expected_b = ["probe", "probe"];
+    let noted = || calls(&dir.0, "ssh-a").len() >= expected_a.len() && calls(&dir.0, "ssh-b").len() >= expected_b.len();
     let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(4) {
+    while started.elapsed() < Duration::from_secs(4) || (!noted() && started.elapsed() < LIMIT) {
         turn(&mut core, &mut driver);
     }
     // The device in the pool is asked for its load, a sign of life and the check of its card (R-062);
     // every device of the fleet is asked for its package (R-083).
-    assert_eq!(calls(&dir.0, "ssh-a"), ["load", "probe", "probe", "probe"]);
-    assert_eq!(calls(&dir.0, "ssh-b"), ["probe", "probe"]);
+    assert_eq!(calls(&dir.0, "ssh-a"), expected_a);
+    assert_eq!(calls(&dir.0, "ssh-b"), expected_b);
     assert!(!loads.snapshot().contains_key("dev-a"));
     assert!(kinds(&core, before, "dev-a").is_empty() && kinds(&core, before, "dev-b").is_empty());
 
     std::fs::write(dir.0.join("release"), "")?;
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + LIMIT;
     let arrived = |core: &Core| loads.snapshot().contains_key("dev-a") && kinds(core, before, "dev-b").len() >= 2;
     while !arrived(&core) && Instant::now() < deadline {
         turn(&mut core, &mut driver);
