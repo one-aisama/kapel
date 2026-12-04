@@ -4,11 +4,11 @@ use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Recorded, State};
 use kapel_metrics::kind;
 use kapel_model::{RunOutcome, UnitStatus};
-use kapel_wire::linestart::waiting_run;
+use kapel_wire::linestart::queued_runs;
 use kapel_wire::runevents::record_run_finished;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Finishes with no result the waiting run of every unit of `project` whose status is no longer running. A unit
+/// Finishes with no result every queued run of every unit of `project` whose status is no longer running. A unit
 /// without a status is left alone, and so is a run that belongs to no unit.
 pub fn close(core: &mut Core, project: &str) -> Result<(), CoreError> {
     let events = core.events_after(0);
@@ -20,7 +20,10 @@ pub fn close(core: &mut Core, project: &str) -> Result<(), CoreError> {
     let dead: Vec<_> = unended(events, project)
         .into_iter()
         .filter(left)
-        .filter_map(|unit| Some((waiting_run(events, project, unit)?, unit.to_owned())))
+        .flat_map(|unit| {
+            let runs = queued_runs(events, project, unit).into_iter();
+            runs.map(move |run| (run, unit.to_owned()))
+        })
         .collect();
     for (run, unit) in dead {
         record_run_finished(core, project, run, &unit, None, RunOutcome::NoResult)?;
@@ -28,7 +31,7 @@ pub fn close(core: &mut Core, project: &str) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// The units with a queued run that neither started nor finished: only these can have a waiting run, so that a
+/// The units with a queued run that neither started nor finished: only these can have a queued run, so that a
 /// turn does not search the whole journal once for every unit it ever queued.
 fn unended<'a>(events: &'a [Recorded], project: &str) -> BTreeSet<&'a str> {
     let mut open = BTreeMap::new();
@@ -123,11 +126,27 @@ mod tests {
             )
         });
         assert_eq!(seen, want);
-        assert_eq!(waiting_run(core.events_after(0), "p", "U-4"), Some(RunId(4)));
-        assert_eq!(waiting_run(core.events_after(0), "p", "U-5"), Some(RunId(5)));
+        assert_eq!(queued_runs(core.events_after(0), "p", "U-4"), [RunId(4)]);
+        assert_eq!(queued_runs(core.events_after(0), "p", "U-5"), [RunId(5)]);
         let after = core.events_after(0).len();
         close(&mut core, "p")?;
         assert_eq!(core.events_after(0).len(), after);
+        Ok(())
+    }
+
+    #[test]
+    fn both_queued_runs_of_a_done_unit_are_closed_in_one_call() -> R {
+        let (_dir, mut core) = open("two")?;
+        for run in [1, 2] {
+            record_run_queued(&mut core, "p", RunId(run), "U-1")?;
+        }
+        set_status(&mut core, "U-1", UnitStatus::Done)?;
+        let before = core.events_after(0).len();
+        close(&mut core, "p")?;
+        let closed = core.events_after(0).iter().skip(before).map(Recorded::event);
+        let seen: Vec<_> = closed.map(|e| (e.kind.as_str(), e.run.as_deref())).collect();
+        assert_eq!(seen, ["1", "2"].map(|run| (kind::RUN_FINISHED, Some(run))));
+        assert!(queued_runs(core.events_after(0), "p", "U-1").is_empty());
         Ok(())
     }
 
