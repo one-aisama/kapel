@@ -53,9 +53,11 @@ pub struct ServeOptions {
     pub claude: String,
 }
 
-/// The pages of a served core: live facts come from the driver's session host, none without one (R-125).
-pub fn pages(driver: Option<&Driver>) -> Box<dyn Pages> {
-    let Some((driver, host)) = driver.and_then(|driver| Some((driver, driver.host()?))) else {
+/// The pages of a served core: live facts come from the session hosts of the drivers, none without one (R-125).
+/// What belongs to no one project is the first driver's (R-060).
+pub fn pages<'a>(drivers: impl IntoIterator<Item = &'a Driver>) -> Box<dyn Pages> {
+    let mut hosted = drivers.into_iter().filter_map(|driver| Some((driver, driver.host()?)));
+    let Some((driver, host)) = hosted.next() else {
         return Box::new(Backend::new(NoLive));
     };
     let mut live = HostLive::new(host).with_ssh_devices(driver.ssh_devices().to_vec());
@@ -68,10 +70,13 @@ pub fn pages(driver: Option<&Driver>) -> Box<dyn Pages> {
     if let Some(parts) = driver.creation() {
         live = live.with_outside(PathBuf::from(&parts.claude)).with_creation(parts);
     }
-    match driver.served() {
-        Some((name, folder)) => Box::new(Backend::new(live.with_project(name, folder))),
-        None => Box::new(Backend::new(live)),
+    if let Some((name, folder)) = driver.served() {
+        live = live.with_project(name, folder);
     }
+    for (other, host) in hosted {
+        live = live.with_further(host, other.served(), other.creation());
+    }
+    Box::new(Backend::new(live))
 }
 
 /// The driver of `kapel serve --project`: checks this device, then builds with the local config and `claude`.
