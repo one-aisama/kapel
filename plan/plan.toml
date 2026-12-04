@@ -25746,3 +25746,35 @@ files = ["crates/kapel-tui/src/pages/settings.rs", "crates/kapel-tui/src/text.rs
 size = 50
 check = "cargo test -p kapel-tui"
 what = """R-125, R-120. Defect: in a window started with --lang en the Settings page shows Russian, because the Language row shows the saved value and not the language of the window. Check this against the code first (and check whether any other Settings text ignores --lang). In crates/kapel-tui/src/pages/settings.rs the row with key language shows the language the window is in (add a getter of the current language to text.rs), and stepping it starts from that language, so the first step changes what is seen. Test: a source whose saved language is ru, window set to English: the Settings page renders no Cyrillic and the row reads English; stepping it switches to Russian and saves ru or en consistently."""
+
+# ---------- units added by a sub-center for item P-056: SC-95b: an owner session takes the permissions the owner chose and Kapel's guards stay
+
+[[unit]]
+id = "U-2305"
+item = "P-056"
+title = "sessions: a launch that skips the harness questions keeps Kapel's security rules"
+deps = []
+files = ["crates/kapel-sessions/src/keptrules.rs", "crates/kapel-sessions/src/hardguard.rs", "crates/kapel-sessions/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel-sessions"
+what = """R-004, R-006, R-088. Under the permission modes AcceptEdits and Bypass the harness stops asking, so Kapel's own rules must still reach it. New module kapel-sessions/src/keptrules.rs: a function that takes the launch arguments and the permission rules and puts into the --settings value (merging with an existing one, such as the sandbox settings, or adding the flag when there is none) permissions.ask with the tools of the rules that are Effect::Ask of Class::Security, and permissions.deny with the tools of the Deny rules; nothing is added when both lists are empty. In hardguard.rs Started::launch_with applies it when the record's permissions are AcceptEdits or Bypass; Default and Plan keep today's arguments; hooks and rule are unchanged (the write guard hook stays in force). Tests: with and without an existing --settings value; a Started record with Bypass on Linux and on Windows carries the ask list with WebFetch and WebSearch of the executor rules; Default adds nothing."""
+
+[[unit]]
+id = "U-2306"
+item = "P-056"
+title = "sessions: a session the owner creates takes accept-edits and bypass permissions"
+deps = ["U-2305"]
+files = ["crates/kapel-sessions/src/startowner.rs", "crates/kapel-sessions/src/start.rs"]
+size = 70
+check = "cargo test -p kapel-sessions"
+what = """R-004 (decision of the build center): a session the owner creates takes the permissions the owner chose, AcceptEdits and Bypass included; Kapel's own guards stay in force and only the harness's own questions change. start_owner (startowner.rs) no longer refuses these modes: split the check in start.rs so that the owner start checks the absolute folder (and everything else it checks today) without the permission mode, while admit for every agent start (executor, reviewer, center, sub-center) keeps refusing AcceptEdits and Bypass as today. Update the owner test that expects the refusal. Tests: an owner executor with Bypass and an owner reviewer with AcceptEdits start with the write roots of their role; the launch of the Bypass reviewer still denies a write by its hook and has WebFetch in the ask list of its settings; a relative folder of an owner start is still refused; an agent start with Bypass is still refused."""
+
+[[unit]]
+id = "U-2307"
+item = "P-056"
+title = "kapel: a session the owner creates is behind the push guard"
+deps = ["U-2306", "U-2153"]
+files = ["crates/kapel/src/ownersession.rs", "crates/kapel/src/ownersessionssh.rs", "crates/kapel/src/pageslive.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-004, R-077 (decision of the build center): Kapel's push guard stays in force for a session the owner creates, whatever its permissions. Today the rule of an owner launch (ownersession.rs, and the ssh path) is not wrapped in guard_main, unlike the center and worker launches. Wrap it with the main branch of the project the session is created in; pass the main branch in from the caller in pageslive.rs, which loads the project files (load_project_or and file.main_branch, as other actions there do) for the served or further project; when the files of that project cannot be loaded the start is refused. Tests: the rule of a launched or prepared owner session with Bypass permissions denies a Bash command that pushes to the configured main branch; the launch of a local owner session with accept_edits passes --permission-mode acceptEdits to the stand-in claude."""
