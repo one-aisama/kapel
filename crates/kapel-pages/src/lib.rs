@@ -20,6 +20,7 @@ pub mod live;
 pub mod mergepage;
 pub mod metrics;
 pub mod newdefaults;
+pub mod norms;
 pub mod notices;
 pub mod ownerword;
 pub mod projects;
