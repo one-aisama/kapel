@@ -6,6 +6,7 @@ use kapel_model::Role;
 use kapel_sessions::{SessionGift, SessionHook, SubRole};
 use kapel_system::content::{ActionKind, Hook, Moment};
 use kapel_system::replay::replay;
+use kapel_system::store::SystemStore;
 use kapel_system::system::System;
 
 /// Utilities stored under this prefix are subagent roles.
@@ -14,8 +15,7 @@ const AGENTS: &str = "agents/";
 /// The gift of the named system for a session of this role, rebuilt from the journal events.
 /// An unknown name gives an empty gift; a broken system event is an error.
 pub fn system_gift(events: &[Recorded], system: &str, role: Role) -> Result<SessionGift, String> {
-    let store =
-        replay(events.iter().map(Recorded::event)).map_err(|e| format!("the systems cannot be replayed: {e:?}"))?;
+    let store = stored(events)?;
     let Some(entry) = store.get(system) else {
         return Ok(SessionGift::default());
     };
@@ -32,6 +32,16 @@ pub fn system_gift(events: &[Recorded], system: &str, role: Role) -> Result<Sess
         hooks: hooks.map(session_hook).collect(),
         agents,
     })
+}
+
+/// The current package version of the stored system of this name; `None` for a name no stored system has.
+pub fn started_version(events: &[Recorded], system: &str) -> Result<Option<String>, String> {
+    let store = stored(events)?;
+    Ok(store.get(system).map(|entry| entry.system().version().0.to_string()))
+}
+
+fn stored(events: &[Recorded]) -> Result<SystemStore, String> {
+    replay(events.iter().map(Recorded::event)).map_err(|e| format!("the systems cannot be replayed: {e:?}"))
 }
 
 fn prompt(system: &System) -> String {
@@ -93,7 +103,6 @@ mod tests {
     use kapel_journal::Who;
     use kapel_system::content::Part;
     use kapel_system::record::Author;
-    use kapel_system::store::SystemStore;
 
     fn part(id: &str, location: &str, body: &str) -> Part {
         Part {
