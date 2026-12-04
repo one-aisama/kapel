@@ -59,6 +59,7 @@ mod tests {
     use kapel_runs::local::GateRun;
     use std::error::Error;
     use std::path::Path;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn a_green_and_a_red_gate_journal_their_tests_and_results() -> Result<(), Box<dyn Error>> {
@@ -149,7 +150,12 @@ mod tests {
             let step = |name: &str| (name.to_owned(), format!("run {name}"));
             vec![step("build"), step("test")]
         };
+        let deadline = Instant::now() + Duration::from_secs(60);
         while !core.events_after(0).iter().any(|r| r.event().kind == "review_failed") {
+            assert!(
+                Instant::now() < deadline,
+                "the panicked gate thread led to no review_failed event within 60 s"
+            );
             reviews.advance_reusing(
                 &mut core,
                 &ctx,
