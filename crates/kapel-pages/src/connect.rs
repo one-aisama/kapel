@@ -48,6 +48,9 @@ pub fn connections(events: &[Recorded]) -> Vec<ConnectionRow> {
                 connected: links.is_connected(name),
                 projects: projects.into_iter().cloned().collect(),
                 open_sessions: open.iter().filter(|s| s.environment == name).map(|_| 1).sum(),
+                harness: name.into(),
+                device: String::new(),
+                login: String::new(),
             }
         })
         .collect()
@@ -131,6 +134,9 @@ mod tests {
             connected: true,
             projects: vec!["p".into()],
             open_sessions: 1,
+            harness: "claude_code".into(),
+            device: String::new(),
+            login: String::new(),
         };
         assert_eq!(connections(core.events_after(0)), std::slice::from_ref(&row));
         core.record(link_event(LinkKind::Disconnected, "claude_code"))?;

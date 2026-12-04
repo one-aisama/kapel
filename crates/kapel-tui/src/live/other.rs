@@ -226,6 +226,9 @@ mod tests {
             connected,
             projects: vec!["p".to_owned()],
             open_sessions: 1,
+            harness: String::new(),
+            device: String::new(),
+            login: String::new(),
         }
     }
 
