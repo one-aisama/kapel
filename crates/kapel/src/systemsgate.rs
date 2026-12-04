@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -56,12 +56,20 @@ pub fn spawn_system_gate(
     commit: String,
     steps: Vec<(Step, bool)>,
 ) -> JoinHandle<Gate> {
-    std::thread::spawn(move || system_gate(&remote, &repo, &unit, &commit, &steps))
+    std::thread::spawn(move || system_gate(&remote, &repo, &unit, &commit, &steps, &AtomicBool::default()))
 }
 
 /// Runs [`remote_gate`] on a new folder of the device at exactly `commit`, never the folder of the
 /// executor, and removes it again. No steps, or a folder that cannot be made, give no result.
-pub(crate) fn system_gate(remote: &RemoteRepo, repo: &Path, unit: &str, commit: &str, steps: &[(Step, bool)]) -> Gate {
+/// `cancel` stops the gate between steps, as in [`remote_gate`].
+pub(crate) fn system_gate(
+    remote: &RemoteRepo,
+    repo: &Path,
+    unit: &str,
+    commit: &str,
+    steps: &[(Step, bool)],
+    cancel: &AtomicBool,
+) -> Gate {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let planned = || Gate::planned(steps.iter().map(|(step, _)| step.name.as_str()));
     if steps.is_empty() {
@@ -70,7 +78,7 @@ pub(crate) fn system_gate(remote: &RemoteRepo, repo: &Path, unit: &str, commit: 
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
     let name = format!("gate-{unit}-{}-{number}", std::process::id());
     let gate = match create(remote, repo, &name, commit) {
-        Ok(()) => remote_gate(remote, &remote.folder(&name), steps),
+        Ok(()) => remote_gate(remote, &remote.folder(&name), steps, cancel),
         Err(error) => {
             eprintln!("kapel: no gate for unit {unit:?}: {error}");
             planned()

@@ -22573,7 +22573,7 @@ what = """R-144, R-143. The core answers the query Norms {project} from the decl
 id = "U-2014"
 item = "P-060"
 title = "pages: the owner changes a declared setting of a project"
-deps = ["U-2013"]
+deps = ["U-2261"]
 files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/declared.rs", "crates/kapel-pages/src/backend.rs"]
 size = 90
 check = "cargo test -p kapel-pages"
@@ -25014,7 +25014,7 @@ what = """R-100 (three times, set by the program). In crates/kapel-journal: even
 id = "U-2236"
 item = "P-054"
 title = "Journal times of cancelled and returned runs"
-deps = ["U-2235"]
+deps = ["U-2267"]
 files = ["crates/kapel-journal/src/times.rs"]
 size = 70
 check = "cargo test -p kapel-journal"
@@ -25263,3 +25263,89 @@ files = ["crates/kapel/src/tuicore.rs", "crates/kapel/src/main.rs", "crates/kape
 size = 70
 check = "cargo test -p kapel"
 what = """In crates/kapel/src/tuicore.rs TuiCore::busy opens a fresh connection to the socket when asked, so a core that starts or stops between connect and busy is told wrongly, a busy core gets one more connection, and a core that answers the health request with an error counts as busy. Keep a field in TuiCore that connect sets: true only when the socket connected and the health request got no answer (a timeout or a close without a reply); false when nothing could be connected to, when the core answered with an error, and after a success. busy returns that field. Adapt the places that build TuiCore (crates/kapel/src/main.rs and crates/kapel/tests/tui_core_start.rs). Tests: a stand-in listener (with kapel_core::channel::owner_only on the socket and a time limit on every wait) that never answers gives busy after connect; no socket gives not busy."""
+
+# ---------- cut of U-2013 by the center: over the size limit (180 added lines, limit 150). U-2013 dropped; its draft is on unit/U-2013.
+
+[[unit]]
+id = "U-2260"
+item = "P-060"
+title = "pages: the core answers the Norms page with the declared settings"
+deps = ["U-2250", "U-2012"]
+files = ["crates/kapel-pages/src/declared.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-144, R-143. The core answers the query Norms {project} from the declared settings of the project's system and their effective values (kapel_wire declaredvalue), grouped by group in the order of the first setting of each, rows in package order, with class, value, choices, the mark of the default and its reason, norm and clause; histories, norms and clause counts stay empty for now; an unknown project is refused as the other project queries refuse it. A compact test through the backend: group order, value, default reason, choices, unknown project. Take only this part of the draft and keep the test fixture small."""
+
+[[unit]]
+id = "U-2261"
+item = "P-060"
+title = "pages: the history of each setting on the Norms page"
+deps = ["U-2260"]
+files = ["crates/kapel-pages/src/declared.rs"]
+size = 80
+check = "cargo test -p kapel-pages"
+what = """R-144, R-106. In kapel-pages declared fill the history of each setting row from kapel_wire declaredhistory (was, became, who, time, why, level). Test: a change of the system default and a project override both show with level, values, who and why. Take only this part of the draft."""
+
+# ---------- units added by a sub-center for item P-059: non-blocking review notes
+
+[[unit]]
+id = "U-2262"
+item = "P-059"
+title = "gate: read the place of a finding with a column and refuse empty places"
+deps = []
+files = ["crates/kapel-gate/src/place.rs"]
+size = 40
+check = "cargo test -p kapel-gate"
+what = """R-145. In kapel-gate place: a place written as file:line:column reads as that file and line (now the line is taken for the file's end and the column for the line); line 0 is not a line, the place is then the file; 'package' with an empty name gives the place Unknown and keeps what the line says. Tests for each."""
+
+[[unit]]
+id = "U-2263"
+item = "P-059"
+title = "serve: the merge gate leaves out checks whose paths the change does not touch"
+deps = []
+files = ["crates/kapel/src/mergestack.rs", "crates/kapel/src/feed.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-145. The gate of the merge stack builds its steps without the changed paths, so a check limited to paths runs there although the first gate left it out. Give the merge gate the paths the change touches between its base and its commit and filter the system checks the same way (module touched); when the paths cannot be told every check runs. Test."""
+
+[[unit]]
+id = "U-2264"
+item = "P-059"
+title = "serve: findings of a red system check on Windows devices"
+deps = ["U-2263"]
+files = ["crates/kapel/src/findingsjournal.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-145. In kapel findingsjournal the output of a system check is kept only outside Windows, so a red check there journals no findings. Keep both streams of a system check on Windows too (a step there is one line of the Windows command shell; the exit code must stay) and read the kept file with a command that shell has. Tests of the built step lines; verify on Windows with the center's Windows check tool."""
+
+# ---------- cut of U-2235 by the center: sc93b: over size. U-2235 dropped; its draft is on unit/U-2235.
+
+[[unit]]
+id = "U-2265"
+item = "P-054"
+title = "A stored journal record can carry the times of an ended entry"
+deps = []
+files = ["crates/kapel-journal/src/event.rs", "crates/kapel-journal/src/lib.rs"]
+size = 55
+check = "cargo test -p kapel-journal"
+what = """R-100 (three times, set by the program). In crates/kapel-journal event.rs: `pub struct Times { queued_ms: Option<u64>, started_ms: Option<u64>, finished_ms: u64 }` (public fields, serde, empty options omitted, exported from lib.rs) and `Recorded` an optional `times`: serialized only when present, read back from the file, accessor `times()`. `Event` gets no such field, so a writer cannot set it. Nothing sets times yet. Tests: a record with times is written and parsed back; one without times writes no times key; an input JSON event with a times field is rejected. Draft: the dropped unit's code is on branch unit/U-2235 (`git show unit/U-2235:<path>`); take only this part."""
+
+[[unit]]
+id = "U-2266"
+item = "P-054"
+title = "Journal sets queued, started and finished times on a finished run"
+deps = ["U-2265"]
+files = ["crates/kapel-journal/src/times.rs", "crates/kapel-journal/src/event.rs", "crates/kapel-journal/src/stamp.rs", "crates/kapel-journal/src/write.rs", "crates/kapel-journal/src/lib.rs", "docs/code-map.md"]
+size = 95
+check = "cargo test -p kapel-journal"
+what = """R-100: new module crates/kapel-journal/src/times.rs: a memory of open runs keyed by (project, envelope run): `run_queued` remembers its journal time, `run_started` too; `run_finished` gets Times from them with finished_ms = its own time, and the run is forgotten. Hook it into write.rs through the existing Stamps (stamp.rs), so it is also rebuilt from the file on open. Taking it back on a batch rollback is the next unit. Tests: all three times, the run forgotten after; a run never started has no started time. Draft: the dropped unit's code is on branch unit/U-2235 (`git show unit/U-2235:<path>`); take only this part."""
+
+[[unit]]
+id = "U-2267"
+item = "P-054"
+title = "Run times survive a reopen and a rolled back batch leaves no trace in them"
+deps = ["U-2266"]
+files = ["crates/kapel-journal/src/times.rs", "crates/kapel-journal/src/stamp.rs"]
+size = 70
+check = "cargo test -p kapel-journal"
+what = """R-100: crates/kapel-journal/src/times.rs: the memory of open runs is made permanent and taken back together with the other stamps (keep and undo, called from stamp.rs), so a rolled back batch leaves nothing. Tests: times survive a reopen and read back from the file; a rolled back batch leaves no trace. Draft: the dropped unit's code is on branch unit/U-2235 (`git show unit/U-2235:<path>`); take only this part."""

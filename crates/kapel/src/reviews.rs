@@ -340,6 +340,7 @@ impl Pending {
             unit.to_owned(),
             commit,
             steps,
+            self.cancel.clone(),
         ));
         self.started = None;
         Ok(())

@@ -3,7 +3,7 @@
 use crate::record::SessionRecord;
 use kapel_claude::{Incoming, Turn};
 use kapel_journal::{Event, Who};
-use kapel_metrics::kind::{RULES_LOADED, SESSION_STARTED, TOKENS_USED};
+use kapel_metrics::kind::{CONTEXT_USE, RULES_LOADED, SESSION_STARTED, TOKENS_USED};
 use kapel_model::EnvValue;
 use serde_json::{Value, json};
 
@@ -74,7 +74,7 @@ pub fn map_incoming(rec: &SessionRecord, project: &str, incoming: &Incoming) -> 
             if let Some(usage) = usage {
                 out.push(ev(TOKENS_USED, json!({"tokens": usage.tokens})));
                 if let (Some(used), Some(available)) = (usage.context_used, usage.context_window) {
-                    out.push(ev("context_use", json!({"used": used, "available": available})));
+                    out.push(ev(CONTEXT_USE, json!({"used": used, "available": available})));
                 }
             }
             out

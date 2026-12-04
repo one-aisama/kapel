@@ -10,6 +10,7 @@ use kapel_model::Role;
 use kapel_sessions::openrequest::OwnerReply;
 use kapel_sessions::{Group, QUESTION_TOOL, Registry, SessionRecord, sessions_by_state};
 use kapel_wire::planrebuild::from_journal;
+use kapel_wire::systemwaits;
 use kapel_word::{
     Inbox, InboxItem, InboxKind, ItemState, Origin, OwnerWord, PlanChange, Subject, Verdict, WordKind, WordRecorder,
 };
@@ -173,9 +174,11 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
             ..rebuilt.map_err(|e| refused(format!("{e:?}")))?
         };
     }
-    // The owner's word on a template step or a retold view, like a plan item change, is a yes or a no, not an option.
+    // The owner's word on a template step, a retold view or a waiting system change, like a plan item change,
+    // is a yes or a no, not an option.
     let view = asked_view(events, &item).map(str::to_string);
-    let confirms = id.starts_with("step/") || view.is_some();
+    let system_waits = id.starts_with(systemwaits::ITEM_PREFIX);
+    let confirms = id.starts_with("step/") || system_waits || view.is_some();
     if confirms {
         item.options.clear();
     }
@@ -217,6 +220,9 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
         live.version_answered(core, &text("project"), &text("subject"))
             .map_err(after_record)?;
     }
+    if system_waits {
+        systemwaits::answered(core, id).map_err(|e| after_record(refused(e)))?;
+    }
     if let Some((view, plan)) = redirect {
         confirmed(core, live, &plan, &text("project"), &view).map_err(after_record)?;
     }
@@ -231,7 +237,7 @@ fn after_record(refusal: Refusal) -> Refusal {
     refused(format!("the answer is recorded; {why}"))
 }
 
-/// A reply to a plan item change or a template step as a verdict: the first choice is yes, the second is no.
+/// A reply to an item that takes only a yes or a no as a verdict: the first choice is yes, the second is no.
 fn verdict_reply(reply: Reply) -> Result<Reply, Refusal> {
     match reply {
         Reply::Yes { .. } | Reply::No { .. } => Ok(reply),
@@ -536,6 +542,47 @@ mod tests {
         answer(&mut core, &mut NoLive, &asked, &yes, 5).map_err(|e| format!("{e:?}"))?;
         let state = State::from_events(core.events_after(0));
         assert_eq!(state.status_in("p", "U-1"), Some(UnitStatus::WaitsAnswer));
+        Ok(())
+    }
+
+    #[test]
+    fn a_waiting_system_change_is_carried_out_by_the_owners_yes_or_no() -> R {
+        use kapel_wire::systemauthored::apply_authored;
+        use kapel_wire::systemword::systems_from_journal;
+        let file = |enabled: bool| {
+            json!({
+                "name": "web", "logic": "build in steps", "plan_template": "template",
+                "steps": [], "rules": [], "utilities": [], "hooks": [], "watchers": [], "counters": [],
+                "package": {"version": 3, "docs": [], "elements": [{"id": "secrets", "kind": "guard",
+                    "class": "security", "topic": "secrets", "enabled": enabled, "text": "no secrets"}]},
+            })
+            .to_string()
+        };
+        let yes = Reply::Choice {
+            index: 0,
+            text: "Yes".into(),
+        };
+        let no = Reply::No {
+            reason: "keep it".into(),
+        };
+        for (name, reply, enabled) in [("yes", yes, false), ("no", no, true)] {
+            let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-system-{name}-{}", std::process::id())));
+            std::fs::create_dir_all(&dir.0)?;
+            let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+            let mut host = Host::default();
+            apply_authored(&mut core, "system-1", None, &file(true)).map_err(|e| e.reason)?;
+            systemwaits::wait_for_word(&mut core, "system-2", "web", &file(false), "secrets goes off")?;
+            let asked = format!("inbox/{}system-2", systemwaits::ITEM_PREFIX);
+            let before = core.events_after(0).len();
+            let other = Reply::Text { text: "maybe".into() };
+            assert!(answer(&mut core, &mut host, &asked, &other, 4).is_err());
+            assert_eq!(core.events_after(0).len(), before);
+            answer(&mut core, &mut host, &asked, &reply, 5).map_err(|e| format!("{e:?}"))?;
+            let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
+            let system = store.get("web").ok_or("no web")?.system();
+            assert_eq!(system.package.elements[0].enabled, enabled);
+            assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
+        }
         Ok(())
     }
 
