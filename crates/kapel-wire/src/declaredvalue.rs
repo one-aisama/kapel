@@ -35,7 +35,8 @@ pub enum DeclaredValueError {
     Declaration { id: String, error: DeclarationError },
 }
 
-/// The settings the project's current system declares, in package order; none without a system.
+/// The settings the enabled elements of the project's current system declare, in package order; none
+/// without a system.
 /// An override counts while it fits the declaration, else it is stale and the default for the
 /// project's facts holds.
 pub fn effective_settings(events: &[Recorded], project: &str) -> Result<Vec<Effective>, DeclaredValueError> {
@@ -50,7 +51,7 @@ pub fn effective_settings(events: &[Recorded], project: &str) -> Result<Vec<Effe
     let facts = project_facts(events, project);
     let elements = entry.system().package.elements.iter();
     elements
-        .filter(|element| element.kind == ElementKind::Setting)
+        .filter(|element| element.kind == ElementKind::Setting && element.enabled)
         .map(|element| {
             let declaration = parse_declaration(&element.text).map_err(|error| DeclaredValueError::Declaration {
                 id: element.id.clone(),

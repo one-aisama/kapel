@@ -34,13 +34,13 @@ pub struct Row {
     pub why: String,
 }
 
-/// The declaration of the setting in the system content stored under `key`, if it has one.
+/// The declaration of the setting in the system content stored under `key`, if an enabled element has it.
 fn declared(data: &Json, key: &str, name: &str) -> Result<Option<Declaration>, DeclaredValueError> {
     let Some(system) = data.get(key).and_then(|value| System::deserialize(value).ok()) else {
         return Ok(None);
     };
     let elements = system.package.elements.iter();
-    for element in elements.filter(|element| element.kind == ElementKind::Setting) {
+    for element in elements.filter(|e| e.kind == ElementKind::Setting && e.enabled) {
         let declaration = parse_declaration(&element.text).map_err(|error| DeclaredValueError::Declaration {
             id: element.id.clone(),
             error,
@@ -218,6 +218,14 @@ mod tests {
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[..2], [expected, overridden]);
         assert_eq!((rows[2].level, rows[2].why.as_str()), (Level::System, "closed"));
+        // A switched-off element declares nothing: no value in force, no row for its default.
+        change_system_guard(&mut core, asked, "web", "tls", Change::SwitchOff, "unused")
+            .map_err(|e| format!("{e:?}"))?;
+        assert!(effective_settings(core.events_after(0), "p")?.is_empty());
+        let new_text = declaration("on", "hidden");
+        let edit = Change::Edit { new_text };
+        change_system_guard(&mut core, asked, "web", "tls", edit, "edited").map_err(|e| format!("{e:?}"))?;
+        assert_eq!(declared_history(core.events_after(0), "p", "tls")?, rows);
         Ok(())
     }
 }
