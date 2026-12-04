@@ -21,6 +21,7 @@ use kapel_sessions::{
     gift_args, guard_main,
 };
 use kapel_wire::sessionexec::Harness;
+use kapel_wire::unitdiff::UnitDiffError;
 use serde_json::json;
 use std::sync::Arc;
 
@@ -77,6 +78,10 @@ impl Harness for RemoteHarness {
 
     fn base(&mut self, unit: &str) -> Option<String> {
         self.local.base(unit)
+    }
+
+    fn unit_diff(&self, unit: &str, commit: &str) -> Result<String, UnitDiffError> {
+        self.local.unit_diff(unit, commit)
     }
 
     fn launch(&mut self, started: &Started) -> Result<(), String> {
@@ -421,6 +426,8 @@ mod tests {
             .trim()
             .to_string();
         core_git(&repo, &["checkout", "-q", "main"])?;
+        // The handed-in commit is empty; the trait's default would be an error.
+        assert_eq!(harness.unit_diff("U-1", &tip)?, "");
         let request = harness.request(Role::Reviewer, "U-1")?;
         let clone = units.join(format!("review-U-1-{}", request.number));
         let session = &request.session;
