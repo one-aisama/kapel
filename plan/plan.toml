@@ -20794,7 +20794,7 @@ what = """R-077, R-133, R-053. wingrant.rs. For one run the gate user and the ru
 id = "U-1846"
 item = "P-017"
 title = "kapel-runs: the runner of a Windows gate step inside the gate user"
-deps = ["U-1845", "U-1839"]
+deps = ["U-2049", "U-1839"]
 files = ["crates/kapel-runs/src/winrunner.rs", "crates/kapel-runs/src/lib.rs", "crates/kapel-runs/Cargo.toml", "docs/code-map.md", "Cargo.lock"]
 size = 100
 check = "cargo test -p kapel-runs"
@@ -22938,3 +22938,25 @@ parent = ["R-155", "R-161", "R-108", "R-095"]
 wave = 3
 
 # ---------- units added by a sub-center for item P-062: SC-102: norms of the default system, later steps (items only)
+
+# ---------- cut of U-1845 by the center: SC-101: 211 added lines, over the size limit; icacls /grant refuses a run SID that names no account. U-1845 dropped; its draft is on unit/U-1845.
+
+[[unit]]
+id = "U-2048"
+item = "P-017"
+title = "kapel-runs: the access entries of one Windows gate run, as pure data and arguments"
+deps = ["U-1844"]
+files = ["crates/kapel-runs/src/wingrant.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-053. wingrant.rs, the part for all systems (no process is started): for one run the gate user and the run SID get modify rights (inherited by files and folders) on the step folder, the build folder and the temp and profile folders of the run folder; the gate user alone gets read and execute on the run folder and on the project cargo home. icacls /grant refuses a SID that names no account (error 1332), as a run SID does: the entries of an account with a name use /grant and /remove:g, the entry of the run SID goes through a list saved with icacls /save, a pure edit of its SDDL line, and /restore. Provide the entry list, the argument lists and the list edit, with their tests on all systems. Draft: the dropped unit's code is on branch unit/U-1845 (git show unit/U-1845:crates/kapel-runs/src/wingrant.rs); take only the pure part, its three all-systems tests and the module line in lib.rs."""
+
+[[unit]]
+id = "U-2049"
+item = "P-017"
+title = "kapel-runs: the guard that gives one Windows gate run its rights and removes them"
+deps = ["U-2048"]
+files = ["crates/kapel-runs/src/wingrant.rs"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, R-133, R-053. wingrant.rs, the Windows part on top of the pure part: a guard that grants every entry of a run by running icacls.exe of the system folder by its absolute path (no unsafe code), removes what it added on Drop (a failure there is printed to standard error) and, when one grant fails, removes what was already added and returns the error. Runs of one device can share folders (the project cargo home, a build folder), and removing the entries of one run would take them from another: before the first grant the guard takes an exclusive lock (std File lock) on a file named grants.lock in the parent folder of the run folder and holds it until after the last removal, so only one run at a time holds rights; say so in a comment. Windows test: with the current user as the gate user and a made-up run SID, the entries appear on a folder and on a file in it, are gone after Drop, and a failing grant leaves none. Draft: branch unit/U-1845 (git show unit/U-1845:crates/kapel-runs/src/wingrant.rs); take only the Windows part and its test, and add the lock. The Linux gate does not compile this part, so before handing in run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh test -p kapel-runs'; it must pass (exit 78 means busy: try again)."""
