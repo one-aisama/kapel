@@ -692,8 +692,10 @@ dependencies = [
  "kapel-core",
  "kapel-device",
  "kapel-env",
+ "kapel-gate",
  "kapel-journal",
  "kapel-link",
+ "kapel-merge",
  "kapel-metrics",
  "kapel-model",
  "kapel-plan",
@@ -758,6 +760,7 @@ version = "0.1.0"
 dependencies = [
  "kapel-gate",
  "kapel-model",
+ "kapel-winsandbox",
  "serde",
  "serde_json",
  "toml",

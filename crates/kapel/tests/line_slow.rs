@@ -6,7 +6,9 @@ use kapel::remoteconnect::connect;
 use kapel::serve::{ServeOptions, build_with, with_ssh_desk};
 use kapel_core::core::Core;
 use kapel_journal::{Event, Recorded};
+use kapel_metrics::{EventView, attempts_per_unit};
 use kapel_model::{Role, RunOutcome, UnitStatus};
+use kapel_wire::unitcounter::unit_counter;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -54,7 +56,7 @@ case "$last" in
 *os_version*) echo os=linux; echo os_version=6.1;;
 *MemTotal*) echo memory_mib=8192;;
 *nproc*) echo cores=4; echo cpu_model=cpu-x;;
-*claude_version*) echo claude_version=2.1.0;;
+*claude_version*) echo 'claude_version=2.1.0 (Claude Code)';;
 *program:*) name=${last#*program:}; name=${name%%=*}; echo "program:$name=$name 1.0";;
 *loadavg*) printf 'MemTotal: 8388608 kB\nMemAvailable: 8000000 kB\n0.00 0.00 0.00 1/1 1\n';;
 *) exec sh -c "$last";;
@@ -175,5 +177,19 @@ fn a_failed_creation_of_the_unit_folder_is_a_run_with_no_result_and_a_retry() ->
     assert!(reason.is_some_and(|r| r.contains("stand-in: no route")), "{events:#?}");
     let created = of_executor(&core).filter(|e| e.kind == "session_created");
     assert_eq!(created.count(), 2);
+    // The failed run is no attempt of the unit and no red: of its two runs only the green one counts.
+    let all = || events.iter().map(Recorded::event);
+    let queued = all().filter(|e| e.kind == "run_queued" && e.unit.is_some());
+    assert_eq!(queued.count(), 2, "{events:#?}");
+    assert!(all().all(|e| e.outcome != Some(RunOutcome::Red)), "{events:#?}");
+    let views: Vec<EventView> = events.iter().map(EventView::from).collect();
+    let unit = ("sample".to_string(), "U-1".to_string());
+    assert_eq!(attempts_per_unit(&views).get(&unit), Some(&1), "{events:#?}");
+    let failures = unit_counter(events, "sample", "U-1")?;
+    assert_eq!(
+        (failures.counter.failures, failures.returns_left),
+        (0, 3),
+        "{events:#?}"
+    );
     Ok(())
 }

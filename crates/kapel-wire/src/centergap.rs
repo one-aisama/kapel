@@ -166,6 +166,22 @@ mod tests {
     }
 
     #[test]
+    fn a_second_end_wave_line_is_refused_and_so_is_one_where_only_gaps_are_read() -> R {
+        let line = "END_WAVE: {\"reason\":\"done\"}\n";
+        let one = format!("{line}DECISION: rework\n{{}}");
+        let (_, _, end, rest) = split_lines(&one)?;
+        assert_eq!((end.as_deref(), rest), (Some("done"), "DECISION: rework\n{}"));
+        let second = split_lines(&format!("{line}{one}")).err();
+        assert_eq!(second.as_deref(), Some("only one END_WAVE line is accepted"));
+        let gaps_only = split_gaps(&one).err();
+        assert_eq!(
+            gaps_only.as_deref(),
+            Some("a RESEARCH or END_WAVE line is not accepted here")
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_gap_is_added_once_by_the_center_with_its_plan_change() -> R {
         let dir = TestDir::new("centergap", "once")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
