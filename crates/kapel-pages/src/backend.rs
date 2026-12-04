@@ -438,7 +438,9 @@ impl<L: Live> Pages for Backend<L> {
                 reply,
             } => ownerword::give(core, project, kind, target, reply, now_ms()),
             Action::WithdrawUnit { project, unit, reason } => {
+                // Without a live plan the journal's own records of it are the plan (R-031).
                 let plan = live.plan(project);
+                let plan = plan.or_else(|| from_journal(core.events_after(0), project));
                 let plan = plan.ok_or_else(|| Refusal::Unavailable("no plan for this project".to_string()))?;
                 let plan = with_cuts(&plan, core.events_after(0), project);
                 let done = withdrawunit::withdraw(core, &plan, project, unit, reason)?;
@@ -473,6 +475,7 @@ mod tests {
     use kapel_wire::itemoutcome::{OutcomeAsk, record};
     use kapel_wire::planjournal::record_plan_file;
     use kapel_wire::settingslog::settings_from_events;
+    use kapel_wire::status::record_move_in;
     use kapel_wire::word::words_from_events;
     use serde_json::json;
     use std::path::PathBuf;
@@ -717,6 +720,35 @@ mod tests {
             "Old P-1: P-1 Old P-1: not needed dropped",
         ];
         assert_eq!(parts.collect::<Vec<_>>(), expected);
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_is_withdrawn_on_the_journals_plan_without_a_live_one() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-withdraw-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        let text = "wave=1\nunit=[{id='U-1',item='P-1',title='t',files=[],size=1,what='w'}]\n";
+        let plan = kapel_plan::parse_plan(text).map_err(|e| format!("{e:?}"))?;
+        record_plan_file(&mut core, "p", &plan)?;
+        let proof = kapel_plan::MoveProof {
+            merged: false,
+            full_run_green: false,
+        };
+        let listed = kapel_model::UnitStatus::InList;
+        record_move_in(&mut core, "p", "U-1", listed, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        let action = Action::WithdrawUnit {
+            project: "p".into(),
+            unit: "U-1".into(),
+            reason: "no need".into(),
+        };
+        let done = Backend::new(NoLive).act(&mut core, &action);
+        let done = done.map_err(|e| format!("{e:?}"))?;
+        let last = core.events_after(0).last().ok_or("no event")?.event();
+        assert_eq!((last.kind.as_str(), Some(last.seq)), ("plan_change", done.seq));
+        let state = kapel_journal::State::from_events(core.events_after(0));
+        assert_eq!(state.status_in("p", "U-1"), Some(kapel_model::UnitStatus::Dropped));
         Ok(())
     }
 
