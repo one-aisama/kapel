@@ -24266,3 +24266,15 @@ files = ["crates/kapel-runs/src/winowner.rs"]
 size = 10
 check = "cargo test -p kapel-runs"
 what = """R-077, R-133, R-051. The test in winowner.rs that a missing credential file gives no result takes the current user as the gate user on Windows from the variable USERNAME; when that is unset the preparation fails before the credential is read and the test still passes. On Windows make the test fail when the variable is unset or empty. No product code changes, no test weakened. Run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh test -p kapel-runs'; it must pass (exit 78 means busy: try again)."""
+
+# ---------- units added by a sub-center for item P-038: SC-73e: found by running the program, creation from the window with a typed new folder and its answer
+
+[[unit]]
+id = "U-2166"
+item = "P-038"
+title = "TUI new project makes the typed folder and says it was created"
+deps = ["U-2155"]
+files = ["crates/kapel-tui/src/pages/newproject.rs", "locales/tui/newproject.ru.toml", "locales/tui/newproject.en.toml"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """R-142: two faults found by running the program, in src/pages/newproject.rs. (1) A typed or proposed folder that does not exist is sent as it is: the project is recorded but its creation session fails. Before create_project, when the source says the folder of the main device does not exist, create it with create_folder, one level at a time from its nearest existing parent (the home folder counts as existing); a refused folder is said with the existing folder text and no project is created. (2) The live source answers a creation with an empty session id and the form only resets, so nothing seems to happen: with an empty id close the form (back to the page below it) and say that the project was created, with its name (new locale key in newproject ru and en). With a session id the behaviour stays. Tests with the sample source or a stand-in source. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
