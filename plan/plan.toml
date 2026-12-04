@@ -24278,3 +24278,135 @@ files = ["crates/kapel-tui/src/pages/newproject.rs", "locales/tui/newproject.ru.
 size = 95
 check = "cargo test -p kapel-tui"
 what = """R-142: two faults found by running the program, in src/pages/newproject.rs. (1) A typed or proposed folder that does not exist is sent as it is: the project is recorded but its creation session fails. Before create_project, when the source says the folder of the main device does not exist, create it with create_folder, one level at a time from its nearest existing parent (the home folder counts as existing); a refused folder is said with the existing folder text and no project is created. (2) The live source answers a creation with an empty session id and the form only resets, so nothing seems to happen: with an empty id close the form (back to the page below it) and say that the project was created, with its name (new locale key in newproject ru and en). With a session id the behaviour stays. Tests with the sample source or a stand-in source. Rules for kapel-tui: texts are locale keys in both the ru and en files, no Cyrillic in code or tests, no unwrap/expect/panic outside tests, items by string ids or names. A failed action returns a Refusal. When no run slot is free wait and retry (as many times as needed, up to about an hour) instead of stopping."""
+
+# ---------- units added by a sub-center for item P-053: SC-109: defects of the second live check on a real Windows device
+
+[[unit]]
+id = "U-2167"
+item = "P-053"
+title = "Look at and remove a half-made unit folder on an ssh device"
+deps = []
+files = ["crates/kapel/src/remoteremove.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """In crates/kapel/src/remoteremove.rs add two public functions next to remove_remote_unit, for Linux and Windows devices, with the same name checks (plain_name) and error wording that never holds what ssh or the device printed. (1) present_remote_unit(remote, unit) gives a struct of two bools: whether the unit folder (RemoteRepo::folder) and whether the judge repository (RemoteRepo::judge) exist on the device; a link counts as existing. (2) remove_half_made(remote, unit, judge: bool) removes the unit folder, and the judge repository only when judge is true; launcher files and every other name stay; a missing path is fine; a link is removed as the link and followed nowhere. Reuse the existing sh script and PowerShell removal by passing which names to take. Tests with the stand-in ssh: present answers for none, folder only and both; remove_half_made with judge false keeps the judge and a neighbour unit; the Windows command text is checked like the existing one; an unreachable device is an error."""
+
+[[unit]]
+id = "U-2168"
+item = "P-053"
+title = "The preparation of a remote unit folder can be repeated after a break at any step"
+deps = ["U-2167"]
+files = ["crates/kapel/src/remoteprep.rs", "crates/kapel/src/remoteharness.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Today a link that breaks between the end of git clone and the end of the folder preparation leaves the folder on the device with no base recorded, so every retry calls remoteclone::create again, git refuses the existing folder and the unit goes to stuck. Move prepare_folder out of crates/kapel/src/remoteharness.rs into a new module crates/kapel/src/remoteprep.rs and make it repeatable with a record on the core: a file <unit>.making.<device id> in the units folder, present while a preparation on that device has not finished, so no session ever had that folder. Its text names what the preparation may remove: folder, and also judge when the judge repository was absent when the file was written. Rules: (1) the file exists: remove those paths with remoteremove::remove_half_made, then create as in a first preparation, keeping the file; (2) no file, base recorded and the probe (rev-parse --git-dir in the folder) succeeds: keep the folder, as today; (3) otherwise, without a file, ask remoteremove::present_remote_unit first: if the unit folder is already there it is not one this preparation made, so fail with an error that names the unit and the device and says Kapel did not make the folder; nothing is written and nothing is removed; else write the file, then create; (4) after create succeeds record the base if none is recorded (at the tip, as today), then delete the file; an error at any step keeps the file. When the base is already recorded create uses it, else the tip. Tests with a stand-in ssh over a real git: the link fails once at the first git config call after the clone, the first preparation is an error, the second succeeds, the folder is on the unit branch with the identity set, the base is recorded and no making file is left; a foreign folder at the unit path stays untouched after two tries and no making file appears; a based unit with a good folder is not remade."""
+
+[[unit]]
+id = "U-2169"
+item = "P-053"
+title = "The removal of a finished unit on the core takes its unfinished preparation records"
+deps = ["U-2168"]
+files = ["crates/kapel/src/coreremove.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """crates/kapel/src/coreremove.rs removes the base file and the review folders of a unit. Let it also remove the files <unit>.making.<device id> of that unit in the units folder (written by remoteprep) and name them in the list it returns; the files of another unit (U-1 against U-10) stay and a link is removed as a link. Extend the existing tests for this."""
+
+[[unit]]
+id = "U-2170"
+item = "P-053"
+title = "A unit with a queued run gets no second one"
+deps = []
+files = ["crates/kapel-wire/src/linestart.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """A dropped run is queued twice: by the automatic retry and again by the rework of the center. In crates/kapel-wire/src/linestart.rs add pub fn waiting_run(events, project, unit) -> Option<RunId>: the latest run_queued of the unit in the project, if that run has no run_started, no run_finished and no run_cancelled (which names the run in data.run) since. In start_line, after require_running: when waiting_run gives a run, do not queue another one; hand that run to start_waiting and return its result. Update the doc comment. Tests: start_line twice on a held unit leaves exactly one run_queued and returns Waiting with the same run both times; when the executor no longer holds it, the next start_line launches that same run; after that run finished with no result, start_line queues a new one."""
+
+[[unit]]
+id = "U-2171"
+item = "P-053"
+title = "No failed-run case for a unit whose retry is queued or due"
+deps = ["U-2170"]
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """In crates/kapel-wire/src/centercase.rs a running unit with no started run gets the case run_failed even while the automatic retry is queued or about to be queued, and the center answers rework. Give no run_failed case to a unit in status Running when linestart::waiting_run gives a run, or when the latest of its events of the kinds unit_orphaned and run_queued in the project is unit_orphaned (the program gives it out again). A unit at the gate, a stuck unit and every other case are unchanged. Tests: after a run finished with no result there is a case; after unit_orphaned there is none; after the retry is queued there is none; after that run started and finished with no result and nothing orphaned it, the case is back."""
+
+[[unit]]
+id = "U-2172"
+item = "P-053"
+title = "A queued run that will never start is closed and its device question withdrawn"
+deps = ["U-2170"]
+files = ["crates/kapel/src/deadruns.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """The driver only starts runs of units in status Running, so a queued line run of a unit that left that status stays on the Processes page as waiting for ever, with its device question in the inbox. New module crates/kapel/src/deadruns.rs: close(core, project) records run_finished with outcome NoResult (kapel_wire::runevents::record_run_finished, no device) for every unit of the project whose linestart::waiting_run gives a run while the journal shows a status of that unit other than Running; a unit without a status and runs without a unit in the envelope (gate and full runs) are left alone. Call it once in each turn of crates/kapel/src/drive.rs after the signals are stepped and before the waiting runs are started; an error is printed, like the other records of the turn. The device desk already withdraws the question of a run that left the list. Tests: in deadruns, a queued run of a done, a merged and a stuck unit is closed once, a running unit keeps its run, a second call writes nothing; with a DeviceDesk, a queued run that raised a device-for-run question and whose unit then is done: after close and one desk tick the question is withdrawn and the run is not listed."""
+
+[[unit]]
+id = "U-2173"
+item = "P-053"
+title = "With a pinned ssh device the machine of the core gets its real state"
+deps = []
+files = ["crates/kapel/src/serve.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """With serve --project --device the machine of the core (device local) is added by build_with but never checked, so the Devices page shows it as checking for good and without load figures. In crates/kapel/src/serve.rs add a function that runs devcheck::check_local_device for the served project (its name and env_version, the claude command and the text of the local config are parameters) and records the result with devjournal::record_local_check; call it in the --device branch of local_driver after the driver is built and before the desk is opened (so that the desk sees the card). A rejected card is only recorded: the core still serves, because the sessions run on the ssh device. A check that cannot run is printed and ignored. Test with a stand-in claude script that prints a version: after the function the journal has a device_added of local with a full card (os_version present) and a device_confirmed or device_rejected after it, and a DevicePool rebuilt from the journal no longer shows local as checking."""
+
+[[unit]]
+id = "U-2174"
+item = "P-053"
+title = "A regular check that finds a changed card records it"
+deps = []
+files = ["crates/kapel/src/poolcheck.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """In crates/kapel/src/poolcheck.rs a passed regular check of a device in the pool records nothing, so a new Claude Code version on the device reaches the journal only after a restart. When a regular check passes, no unconfirmed return of that device is open, and the card data it gave differs from the data of the latest device_added of that device in the journal, record device_added with the new data and then device_confirmed in one batch (so the device stays in the pool), and report that something was recorded. Equal data records nothing; the handling of returns and of failed checks stays. Tests: changed programs give the two events once and the pool still has the device; the same data again writes nothing; with an open return that is not yet due, a changed regular answer writes nothing."""
+
+[[unit]]
+id = "U-2175"
+item = "P-053"
+title = "The Claude Code versions of the device cards are shared and can follow the journal"
+deps = []
+files = ["crates/kapel/src/cardversions.rs", "crates/kapel/src/harness.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """The harness reads the versions of the device cards once, when serve builds (LocalHarness::with_device_cards in crates/kapel/src/harness.rs), so a card checked again later is not used until a restart. New module crates/kapel/src/cardversions.rs: CardVersions, a cheap clone sharing a map device id -> Claude Code version (Arc and Mutex, a poisoned lock is recovered as in devload::MeasuredLoads) plus the number of the last journal event seen; new from cards; get(device); follow(events, project) reads only the events after the last seen one and, for every card that devcard::cards_from_events gives from them, sets or removes the version of that device (a card without a claude program removes it). LocalHarness keeps a CardVersions instead of its own map, with_device_cards fills it, pin_on reads it, and a new method card_versions() gives a clone. Tests: follow over a journal with a first and a later device_added changes the version, other devices keep theirs, and pin_on of a harness changes after follow on the clone."""
+
+[[unit]]
+id = "U-2176"
+item = "P-053"
+title = "The served driver reads the device versions again after a recheck"
+deps = ["U-2175", "U-2173", "U-2172"]
+files = ["crates/kapel/src/serve.rs", "crates/kapel/src/drive.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """Wire cardversions::CardVersions into the served driver: build_with in crates/kapel/src/serve.rs takes harness.card_versions() before the harness is wired away and gives it to the driver with a new builder Driver::with_card_versions in crates/kapel/src/drive.rs; each turn the driver calls follow with the events of the journal and its project before it steps the signals, so that a session launched after a recheck recorded a new card is pinned to the new version. Test: a driver built over a sample project, a later device_added of an ssh device with another claude version is recorded in the journal, after one turn the shared CardVersions gives the new version."""
+
+[[unit]]
+id = "U-2177"
+item = "P-053"
+title = "Lost lines and failed starts count the failures of a unit the same way"
+deps = ["U-2170"]
+files = ["crates/kapel-wire/src/linestart.rs", "crates/kapel/src/lostline.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """The failed-start path counts failed starts plus runs returned for a lost device (the function failures in crates/kapel-wire/src/linestart.rs); the lost-line path (settle_lost in crates/kapel/src/lostline.rs) counts only returned runs, so failed starts on the local device do not count there. Make failures public and let settle_lost give up when failures(events, project, unit) is greater than the allowed retries. Tests in lostline: with retries 1, one start_failed event of the unit on the device local followed by one run lost with its device gives GiveUp; without the start_failed it gives Retry; the existing tests stay as they are."""
+
+[[unit]]
+id = "U-2178"
+item = "P-053"
+title = "kapel stop says busy for a core that does not answer in time"
+deps = []
+files = ["crates/kapel/src/stop.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """In crates/kapel/src/stop.rs, when the connect succeeded but the core gives no reply within the wait, or the connection closes without a reply, and the core is not gone, print the line kapel core is busy on the given writer, keep the cause on stderr, and exit with code 4, as kapel status does. Not connected stays code 3 and not running; an error reply and a confirmed stop whose core stays stay code 1. Update the doc comment and the existing tests that expect code 1 for no reply."""
+
+[[unit]]
+id = "U-2179"
+item = "P-053"
+title = "The terminal interface says that a busy core is busy, not that none is running"
+deps = []
+files = ["crates/kapel-tui/src/nocore.rs", "crates/kapel-tui/src/app.rs", "crates/kapel-tui/src/cli.rs", "crates/kapel-tui/src/run.rs", "crates/kapel-tui/src/screen/home.rs", "locales/tui/shell.en.toml", "locales/tui/shell.ru.toml", "crates/kapel/src/tuicore.rs"]
+size = 100
+check = "cargo test -p kapel-tui -p kapel"
+what = """When the core is busy, kapel tui shows the home screen of a missing core: No core is running. In crates/kapel-tui/src/nocore.rs give the trait CoreAccess a method busy(&mut self) -> bool with the default false: true when the last connect found a core that accepted the connection but did not answer. App keeps that flag from its last try (and the first try in cli::main_with sets it too), and crates/kapel-tui/src/screen/home.rs shows the new text shell.core_busy (English: The core is busy; trying again) instead of shell.no_core when it is set; add the key to locales/tui/shell.en.toml and locales/tui/shell.ru.toml. In crates/kapel/src/tuicore.rs TuiCore sets it when the socket connects but the health request fails. Tests: a stand-in access that is busy renders core_busy and not no_core, one that is absent renders no_core; TuiCore over a socket that accepts and never answers is busy, over no socket it is not."""
