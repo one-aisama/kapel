@@ -356,7 +356,7 @@ cat > /dev/null
             actor: &Actor::Center,
             author: &author,
         };
-        for name in ["web", "cli"] {
+        for (name, version) in [("web", 7), ("cli", 9)] {
             let system = System {
                 name: name.into(),
                 logic: "build in steps".into(),
@@ -368,7 +368,7 @@ cat > /dev/null
                 counters: vec![],
                 plan_template: "template".into(),
                 package: Package {
-                    version: Version(7),
+                    version: Version(version),
                     elements: vec![],
                     docs: vec![],
                 },

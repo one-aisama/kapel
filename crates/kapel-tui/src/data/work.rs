@@ -54,6 +54,11 @@ pub trait WorkSource {
         Err(Refusal::Unavailable)
     }
 
+    /// Continues a finished session with the owner's message; gives the id of the new session.
+    fn continue_session(&mut self, _id: &str, _text: &str) -> Result<String, Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
     /// Answers the open question of a session; `option` counts from 0.
     fn answer(&mut self, _id: &str, _option: usize) -> Result<(), Refusal> {
         Err(Refusal::Unavailable)

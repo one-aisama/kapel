@@ -109,6 +109,15 @@ impl WorkSource for Live {
         }
     }
 
+    fn continue_session(&mut self, id: &str, text: &str) -> Result<String, Refusal> {
+        self.act(&Action::ContinueSession {
+            number: id.to_owned(),
+            message: text.to_owned(),
+        })?;
+        let page = self.conversation_page(id);
+        page.and_then(|page| page.continued_as).ok_or(Refusal::NotFound)
+    }
+
     fn answer(&mut self, id: &str, option: usize) -> Result<(), Refusal> {
         let page = self.conversation_page(id).ok_or(Refusal::Unavailable)?;
         let ask = page.ask.ok_or(Refusal::Already)?;

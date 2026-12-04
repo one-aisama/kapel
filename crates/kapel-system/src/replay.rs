@@ -11,6 +11,7 @@ use crate::copy::CopyError;
 use crate::hookrules::check_hooks;
 use crate::record::{Author, AuthorError, LifeAuthor};
 use crate::replayguard::{Breach, recheck};
+use crate::shipped::is_shipped;
 use crate::store::{Revision, StoreError, SystemStore};
 use crate::system::{System, SystemError};
 
@@ -83,13 +84,18 @@ fn actor(data: &Value) -> Result<Actor, Fault> {
 }
 
 fn created(store: &mut SystemStore, data: &Value, who: &Who) -> Result<(), Fault> {
-    let author = Author::new(who.clone()).map_err(Fault::Author)?;
+    // The program writes only the shipped system, and never with the owner's word.
+    let name = data.get("system").and_then(Value::as_str);
+    let shipped = name.is_some_and(|name| is_shipped(name, data, who));
+    if !shipped {
+        Author::new(who.clone()).map_err(Fault::Author)?;
+    }
     let content: System = field(data, "content")?;
     if field::<String>(data, "system")? != content.name {
         return Err(Fault::Data("system"));
     }
-    let actor = actor(data)?;
-    store.create_with(content, &actor, &author).map_err(Fault::Create)?;
+    let actor = if shipped { Actor::Center } else { actor(data)? };
+    store.save_new(content, &actor, who).map_err(Fault::Create)?;
     Ok(())
 }
 

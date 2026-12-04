@@ -48,7 +48,11 @@ fn list(
     marks: &mut Marks,
 ) {
     let selectable = view.selectable();
-    let sel = sel.min(selectable.saturating_sub(1));
+    // Without selectable rows the position is a line to scroll to.
+    let sel = match selectable {
+        0 => sel,
+        n => sel.min(n - 1),
+    };
     let items = view.rows.iter().enumerate().filter(|(_, r)| r.kind == Kind::Item);
     let sel_row = items.map(|(i, _)| i).nth(sel).unwrap_or(0);
     let keys_below = view.rows.get(sel_row + 1).is_some_and(|r| r.kind == Kind::Keys);
