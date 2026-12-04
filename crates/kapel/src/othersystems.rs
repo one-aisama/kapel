@@ -161,15 +161,16 @@ fn retry(core: &mut Core, ctx: &ReviewCtx, (unit, commit): (&str, &str), system:
     let own = events.filter(|e| e.kind == RETRIED && e.project == project);
     let same = own.filter(|e| e.unit.as_deref() == Some(unit) && e.commit.as_deref() == Some(commit));
     let done = same
-        .filter_map(|e| e.data.as_ref())
-        .filter(|data| data["system"] == system && data["env_version"] == version)
+        .filter(|e| e.package_version.as_deref() == Some(version))
+        .filter(|e| e.data.as_ref().is_some_and(|data| data["system"] == system))
         .count() as u64;
     if done >= limit {
         return Ok(false);
     }
     let mut event = program_event(project, RETRIED, Some(unit));
     event.commit = Some(commit.to_owned());
-    event.data = Some(json!({"system": system, "env_version": version, "try": done + 1}));
+    event.package_version = Some(version.to_owned());
+    event.data = Some(json!({"system": system, "try": done + 1}));
     core.record(event)?;
     Ok(true)
 }
@@ -259,8 +260,7 @@ mod tests {
         let events = core.events_after(0).iter().map(|recorded| recorded.event());
         let retried = events.clone().filter(|e| e.kind == RETRIED);
         let tries: Vec<_> = retried.map(|e| (e.unit.clone(), e.data.clone())).collect();
-        let data = |n| json!({"system": "linux", "env_version": "env-1", "try": n});
-        let wanted = (1..runs).map(|n| (Some("U-1".to_owned()), Some(data(n))));
+        let wanted = (1..runs).map(|n| (Some("U-1".to_owned()), Some(json!({"system": "linux", "try": n}))));
         assert_eq!(tries, wanted.collect::<Vec<_>>(), "{run}");
         let marks: Vec<_> = events.filter(|e| e.kind == "system_gate_result").collect();
         assert_eq!(marks.len(), 1, "{run}");
