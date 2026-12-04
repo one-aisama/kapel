@@ -18,13 +18,13 @@ use crate::sessiontask::Tag;
 const REQUEST_ITEM: &str = "owner-request/";
 
 /// Answers a question of the session with a denial that says `why`. The host keeps the answer until the question is
-/// the oldest open request; `withdraw_requests` delivers it. The feed records `permission_answered` when the host
-/// reports it.
+/// the oldest open request; `withdraw_requests` delivers it, or journals that it is dropped because the question is
+/// gone. The feed records `permission_answered` when the host reports it.
 pub(crate) fn deny_question(host: &Host, session: &str, why: String) {
     host.keep_answer(session, why);
 }
 
-/// Delivers the kept answers to questions; one that cannot be delivered is journaled (R-006).
+/// Delivers the kept answers to questions; a dropped one is journaled (R-006).
 fn deliver_answers(core: &mut Core, host: &Host, project: &str) {
     for (session, reason) in host.deliver_kept() {
         let event = Event {
@@ -340,6 +340,38 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].kind, "answer_not_delivered");
         let want = json!({"session": "7", "reason": "the session has no open request"});
+        assert_eq!(events[0].data, Some(want));
+        Ok(())
+    }
+
+    #[test]
+    fn a_kept_answer_goes_with_its_question_and_not_to_a_later_one() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("sessionnotes", "bound")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let host = Host::new()?;
+        let mut launching = crate::sessiontask::tests::launching("sh")?;
+        launching.args = vec!["-c".into(), BEHIND.into()];
+        host.launch(launching)?;
+        let asks = |line: &Incoming| matches!(line, Incoming::CanUseTool { .. });
+        assert_eq!(lines(&host, 2, asks).len(), 2);
+        let start = core.events_after(0).last().map_or(0, |recorded| recorded.event().seq);
+        deny_question(&host, "7", "take blue".into());
+        // The owner answers the older request and then the question itself, before any delivery.
+        host.answer("7", OwnerReply::Allow)?;
+        host.answer("7", OwnerReply::Text("red".into()))?;
+        host.send("7", "again");
+        assert_eq!(lines(&host, 2, asks).len(), 2);
+        host.answer("7", OwnerReply::Allow)?;
+        withdraw_requests(&mut core, &host, "demo");
+        assert_eq!(host.asks("7").len(), 1);
+        let events: Vec<_> = core
+            .events_after(start)
+            .iter()
+            .map(|recorded| recorded.event())
+            .collect();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, "answer_not_delivered");
+        let want = json!({"session": "7", "reason": "its question was answered otherwise"});
         assert_eq!(events[0].data, Some(want));
         Ok(())
     }
