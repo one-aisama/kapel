@@ -320,12 +320,17 @@ impl CenterDesk {
 
     /// Takes every answer to an executor's question recorded after the first `seen` events to its session (R-006).
     fn deliver(&self, core: &Core, seen: usize) {
-        let new = core.events_after(0).iter().skip(seen).map(Recorded::event);
+        let events = core.events_after(0);
+        let new = events.iter().skip(seen).map(Recorded::event);
         for event in new.filter(|e| e.kind == "executor_question_answered") {
             let text = |key| event.data.as_ref()?.get(key).and_then(Value::as_str);
             if let (Some(session), Some(answer)) = (text("session"), text("answer")) {
                 let why = format!("The center answers: {answer}");
-                crate::sessionnotes::deny_question(&self.parts.host, session, why);
+                // The answer's cause is the note of the question, which names its request.
+                let mut all = events.iter().map(Recorded::event);
+                let asked = all.find(|e| Some(e.seq) == event.cause);
+                let request = asked.and_then(|e| e.data.as_ref()?["request"].as_str());
+                crate::sessionnotes::deny_question(&self.parts.host, session, request.unwrap_or_default(), why);
             }
         }
     }

@@ -12,7 +12,7 @@ use kapel_sessions::{
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 /// Which session an event belongs to: its record and its unit.
@@ -145,10 +145,19 @@ pub(crate) struct Asked {
     /// The questions of each live session's oldest open request (R-124, R-139). A session whose
     /// oldest open request is no question, or that has none, has no entry.
     pub(crate) questions: Arc<Mutex<HashMap<String, Vec<Ask>>>>,
+    /// The ids of each live session's open requests, oldest first (R-006).
+    requests: Arc<Mutex<HashMap<String, VecDeque<String>>>>,
     /// The conversations (R-125).
     pub(crate) transcripts: Transcripts,
     /// The started sessions that have no unit.
     pub(crate) unitless: Arc<Mutex<HashSet<String>>>,
+}
+
+impl Asked {
+    pub(crate) fn requests(&self) -> MutexGuard<'_, HashMap<String, VecDeque<String>>> {
+        // The map stays usable whatever a panicking holder of the lock did.
+        self.requests.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// The questions of `request`; none if it is not a question.
@@ -260,7 +269,17 @@ pub(crate) async fn run(
         let tag = tag.clone();
         drop(seen.send(HostEvent { tag, seen: what }));
     };
-    let drain = || notes.take().into_iter().for_each(|note| emit(Seen::Note(note)));
+    // An executor's question is noted with the id of its request, `line`: its answer is bound to it.
+    let drain = |line: Option<&Incoming>| {
+        for mut note in notes.take() {
+            if note.kind == "executor_question"
+                && let Some(Incoming::CanUseTool { request_id, .. }) = line
+            {
+                note.data["request"] = request_id.clone().into();
+            }
+            emit(Seen::Note(note));
+        }
+    };
     // Whether a turn runs, and the messages of the owner that wait for its end.
     let (mut busy, mut queued) = (true, VecDeque::new());
     let error = loop {
@@ -297,7 +316,8 @@ pub(crate) async fn run(
                 Some(Command::Answer(owner, reply)) => {
                     let outcome = answer_open(&mut open, &tag.record.number, &owner, &mut session).await;
                     if outcome.is_ok() {
-                        // Before the reply: both are there when the caller goes on.
+                        // Before the reply: all are there when the caller goes on.
+                        asked.requests().get_mut(number).and_then(VecDeque::pop_front);
                         publish(&asked, &tag.record.number, &open);
                         emit(Seen::Answered);
                     }
@@ -312,11 +332,15 @@ pub(crate) async fn run(
                     let asking = matches!(line, Incoming::CanUseTool { .. });
                     let ruled = asking && answered.load(Ordering::Relaxed);
                     if asking && !ruled {
-                        open.hold(&tag.record.number, &line);
+                        if open.hold(number, &line)
+                            && let Incoming::CanUseTool { request_id, .. } = &line
+                        {
+                            asked.requests().entry(number.into()).or_default().push_back(request_id.clone());
+                        }
                         publish(&asked, &tag.record.number, &open);
                     }
                     // `next()` has run the rule: its notes go out before the line is acted on.
-                    drain();
+                    drain(Some(&line));
                     let ended = matches!(line, Incoming::Result { .. });
                     let follows = if ended { queued.pop_front() } else { None };
                     busy = follows.is_some() || busy && !ended;
@@ -350,9 +374,10 @@ pub(crate) async fn run(
         }
     };
     open.forget(&tag.record.number);
+    asked.requests().remove(number);
     publish(&asked, &tag.record.number, &open);
     // A rule may have run in a `next()` that gave no line.
-    drain();
+    drain(None);
     // The process may have exited already; there is nothing to do about a failed kill.
     drop(session.close().await);
     talk.end(number);
