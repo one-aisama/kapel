@@ -148,6 +148,11 @@ pub enum Action {
         number: String,
         message: String,
     },
+    /// The owner's message to a session by its number (R-125).
+    SendMessage {
+        session: String,
+        text: String,
+    },
     /// A word of the owner that no page of a step or notification asks for; `kind` is the machine name of the word kind (R-020).
     GiveWord {
         project: String,
@@ -279,6 +284,10 @@ mod tests {
             Action::ContinueSession {
                 number: s(),
                 message: s(),
+            },
+            Action::SendMessage {
+                session: s(),
+                text: s(),
             },
             Action::GiveWord {
                 project: s(),

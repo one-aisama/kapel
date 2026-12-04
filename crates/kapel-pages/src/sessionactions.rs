@@ -1,15 +1,15 @@
-//! The owner's new session and continuation of a closed one, validated for the live host (R-004).
+//! The owner's new session, continuation of a closed one and message to a session, validated for the live host (R-004, R-125).
 
 use crate::backend::registered;
 use crate::live::Live;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
-use kapel_journal::Recorded;
+use kapel_journal::{Event, Recorded};
 use kapel_link::Done;
 use kapel_model::Role;
 use kapel_project::archive::archived;
 use kapel_sessions::{Effort, Permissions, Registry};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn refused(why: String) -> Refusal {
     Refusal::Refused(why)
@@ -103,6 +103,23 @@ pub fn resume(core: &mut Core, live: &mut impl Live, number: &str, message: &str
     Ok(Done { seq: Some(seq) })
 }
 
+/// Hands the owner's message to the session `session`; the journal keeps its length, never its text.
+pub fn say(core: &mut Core, live: &mut impl Live, session: &str, text: &str) -> Result<Done, Refusal> {
+    not_blank("text", text)?;
+    let registry = Registry::from_events(core.events_after(0));
+    let entry = registry.get(session);
+    let entry = entry.ok_or_else(|| refused(format!("no session {session}")))?;
+    open_project(core.events_after(0), &entry.project)?;
+    live.say(session, text)?;
+    let who = json!({"role": "owner", "session": session});
+    let data = json!({"chars": text.chars().count()});
+    let event = json!({"seq": 0, "kind": "owner_message", "project": entry.project, "who": who, "data": data});
+    let event: Event = serde_json::from_value(event).map_err(|e| Refusal::Unavailable(e.to_string()))?;
+    let recorded = core.record(event).map_err(|e| Refusal::Unavailable(e.to_string()))?;
+    let seq = Some(recorded.event().seq);
+    Ok(Done { seq })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,15 +128,23 @@ mod tests {
     use kapel_core::pages::Pages;
     use kapel_link::Action;
     use kapel_sessions::SessionRecord;
-    use serde_json::{Value, json};
 
     type R = Result<(), Box<dyn std::error::Error>>;
 
     /// Keeps what the hook was handed.
     #[derive(Default)]
-    struct Host(Vec<(String, String, String)>, Vec<(String, Parameters, String)>);
+    struct Host(
+        Vec<(String, String, String)>,
+        Vec<(String, Parameters, String)>,
+        Vec<(String, String)>,
+    );
 
     impl Live for Host {
+        fn say(&mut self, session: &str, text: &str) -> Result<(), Refusal> {
+            self.2.push((session.into(), text.into()));
+            Ok(())
+        }
+
         fn continue_session(&mut self, _: &mut Core, project: &str, c: SessionRecord, m: &str) -> Result<u64, Refusal> {
             self.0.push((project.into(), c.number, m.into()));
             Ok(42)
@@ -275,6 +300,42 @@ mod tests {
         assert_eq!(backend.live.1.len(), 1);
         let unserved = Backend::new(NoLive).act(&mut core, &new("d"));
         assert!(matches!(unserved, Err(Refusal::Unavailable(_))), "{unserved:?}");
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_message_reaches_the_hook_and_only_its_length_is_recorded() -> R {
+        let (dir, mut core) = core_with_project("saysession")?;
+        let record = json!({
+            "number": "1", "device": "d", "folder": "f", "role": "executor", "model": "m",
+            "effort": "low", "permissions": "plan", "variant": "executor",
+            "system": {"name": "web", "package_version": "1"}, "resumes": null,
+        });
+        put(&mut core, "session_created", "p", Some("1"), record)?;
+        let send = |session: &str, text: &str| Action::SendMessage {
+            session: session.into(),
+            text: text.into(),
+        };
+        let mut backend = Backend::new(Host::default());
+        let done = backend.act(&mut core, &send("1", "secret words"));
+        assert_eq!(backend.live.2, [("1".into(), "secret words".into())]);
+        let last = core.events_after(0).last().ok_or("no event")?.event();
+        assert_eq!(done, Ok(Done { seq: Some(last.seq) }));
+        let kept = serde_json::to_value(last)?;
+        assert_eq!(kept["kind"], "owner_message");
+        assert_eq!(kept["project"], "p");
+        assert_eq!(kept["who"], json!({"role": "owner", "session": "1"}));
+        assert_eq!(kept["data"], json!({"chars": 12}));
+        let count = core.events_after(0).len();
+        for (session, text) in [("1", " \n"), ("9", "on")] {
+            let refusal = backend.act(&mut core, &send(session, text));
+            assert!(matches!(refusal, Err(Refusal::Refused(_))), "{refusal:?}");
+        }
+        assert_eq!(backend.live.2.len(), 1);
+        let unserved = Backend::new(NoLive).act(&mut core, &send("1", "on"));
+        assert_eq!(unserved, Err(Refusal::Unavailable("no live session host".into())));
+        assert_eq!(core.events_after(0).len(), count);
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }

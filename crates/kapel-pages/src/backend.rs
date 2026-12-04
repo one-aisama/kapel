@@ -409,6 +409,7 @@ impl<L: Live> Pages for Backend<L> {
                 sessionactions::start(core, live, texts)
             }
             Action::ContinueSession { number, message } => sessionactions::resume(core, live, number, message),
+            Action::SendMessage { session, text } => sessionactions::say(core, live, session, text),
             Action::GiveWord {
                 project,
                 kind,

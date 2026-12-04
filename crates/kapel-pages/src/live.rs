@@ -76,6 +76,10 @@ pub trait Live: Send {
     ) -> Result<u64, Refusal> {
         Err(Refusal::Unavailable("no live session host".to_string()))
     }
+    /// Hands the owner's message to the running session (R-125).
+    fn say(&mut self, _session: &str, _text: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable("no live session host".to_string()))
+    }
     fn device_cards(&mut self, _events: &[Recorded]) -> Vec<kapel_device::DeviceCard> {
         Vec::new()
     }
