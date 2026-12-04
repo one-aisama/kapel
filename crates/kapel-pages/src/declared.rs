@@ -153,9 +153,7 @@ mod tests {
     use kapel_env::change::{Actor, Change};
     use kapel_env::declared::Value;
     use kapel_journal::Who;
-    use kapel_link::{
-        Action, ClauseHolder, ClauseMark, GroupClauses, HolderKind, NormsPage, Page, Query, SettingLevel,
-    };
+    use kapel_link::{Action, ClauseHolder, ClauseMark, GroupClauses, HolderKind, Page, Query, SettingLevel};
     use kapel_model::Role;
     use kapel_system::{record::Author, system::System};
     use kapel_wire::declaredlog::override_setting;
