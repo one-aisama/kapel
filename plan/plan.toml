@@ -23111,3 +23111,12 @@ parent = ["R-153", "R-161"]
 wave = 3
 
 # ---------- units added by a sub-center for item P-067: SC-102: norms of the default system, later steps (items only)
+
+# Item added by a sub-center for the center: SC-102: norms of the default system, later steps (items only)
+[[item]]
+id = "P-068"
+title = "Norms step 9: observability of the built program"
+parent = ["R-160"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-068: SC-102: norms of the default system, later steps (items only)
