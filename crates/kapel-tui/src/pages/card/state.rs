@@ -1,7 +1,7 @@
 //! The State tab of the project card: sessions by state, token use by model and the project block (R-127).
 
 use crate::app::App;
-use crate::data::card::{Section, TokenUse, WorkState};
+use crate::data::card::{MergeState, Section, TokenUse, WorkState};
 use crate::data::processes::{Job, JobState};
 use crate::data::sessions::{SessionInfo, SessionState};
 use crate::draw::rows::{Align, Row, Table, blank, c, cs, head, info, kv, kv_styled};
@@ -58,16 +58,43 @@ fn works_in(sections: &[Section], state: WorkState) -> usize {
     sections.iter().map(of).sum()
 }
 
-/// The main branch of the project, the works of its structure and its jobs.
-fn project_rows(main_green: Option<bool>, parts: &[Section], jobs: &[Job], project: &str) -> Vec<Row> {
+/// The numbers of waiting and blocked units of the merge queue, then each blocked unit.
+fn queue_rows(merge: &MergeState) -> Vec<Row> {
+    let blocked: Vec<_> = merge
+        .waiting
+        .iter()
+        .filter_map(|u| u.blocked.as_ref().map(|reason| (&u.unit, reason)))
+        .collect();
+    let waiting = (merge.waiting.len() - blocked.len()).to_string();
+    let count = blocked.len().to_string();
+    let values = [("waiting", waiting.as_str()), ("blocked", count.as_str())];
+    let mut rows = vec![kv(&t("card.merge_queue"), fill("card.merge_queue_value", &values))];
+    rows.extend(blocked.into_iter().map(|(unit, reason)| kv(unit, reason)));
+    rows
+}
+
+/// The main branch of the project, the works of its structure, its jobs and its merge queue.
+fn project_rows(
+    main_green: Option<bool>,
+    merge: Option<&MergeState>,
+    parts: &[Section],
+    jobs: &[Job],
+    project: &str,
+) -> Vec<Row> {
     let mut rows = vec![blank(), head(t("card.head_project"))];
-    if let Some(green) = main_green {
-        let key = if green {
-            "projects.main_green"
-        } else {
-            "projects.main_red"
-        };
-        rows.push(kv(&t("card.main_branch"), t(key)));
+    let red_head = merge.and_then(|m| m.red_head.as_deref());
+    let main = match red_head {
+        Some(head) => Some(fill("card.main_red_head", &[("head", head)])),
+        None => main_green.map(|green| {
+            t(if green {
+                "projects.main_green"
+            } else {
+                "projects.main_red"
+            })
+        }),
+    };
+    if let Some(main) = main {
+        rows.push(kv(&t("card.main_branch"), main));
     }
     let works = |state| works_in(parts, state).to_string();
     let (active, waiting) = (works(WorkState::Active), works(WorkState::Waiting));
@@ -85,6 +112,7 @@ fn project_rows(main_green: Option<bool>, parts: &[Section], jobs: &[Job], proje
         ("failed", failed.as_str()),
     ];
     rows.push(kv(&t("card.jobs"), fill("card.jobs_value", &values)));
+    rows.extend(merge.map(queue_rows).unwrap_or_default());
     rows
 }
 
@@ -102,7 +130,9 @@ impl PageImpl for State {
         let found = app.source.projects().into_iter().find(|p| p.name == *name);
         let main_green = found.and_then(|p| p.main_green);
         let parts = app.source.structure(name).parts;
-        rows.extend(project_rows(main_green, &parts, &app.source.jobs(), name));
+        let merge = app.source.merge_state(name);
+        let jobs = app.source.jobs();
+        rows.extend(project_rows(main_green, merge.as_ref(), &parts, &jobs, name));
         View {
             rows,
             ..View::default()
@@ -113,6 +143,7 @@ impl PageImpl for State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::card::WaitingUnit;
     use crate::shot::sample_app;
 
     fn rows_of(project: &str) -> Vec<Row> {
@@ -153,8 +184,9 @@ mod tests {
             ("kapel", "projects.main_red", ["1", "1"], ["0", "0", "0"]),
         ] {
             let rows = rows_of(project);
-            let block = &rows[rows.len() - 4..];
-            assert_eq!(texts(&block[0]), [t("card.head_project")]);
+            let start = rows.iter().position(|r| texts(r) == [t("card.head_project")]);
+            let block = &rows[start.unwrap()..];
+            assert_eq!(block.len(), if project == "shop-bot" { 6 } else { 4 });
             assert_eq!(texts(&block[1]), [t("card.main_branch"), t(main)]);
             let values = [("active", works[0]), ("waiting", works[1])];
             let expected = fill("card.works_value", &values);
@@ -163,5 +195,39 @@ mod tests {
             let expected = fill("card.jobs_value", &values);
             assert_eq!(texts(&block[3]), [t("card.jobs"), expected]);
         }
+    }
+
+    #[test]
+    fn the_sample_merge_queue_stands_below_the_jobs() {
+        let rows = rows_of("shop-bot");
+        let end = &rows[rows.len() - 2..];
+        let values = [("waiting", "1"), ("blocked", "1")];
+        let expected = fill("card.merge_queue_value", &values);
+        assert_eq!(texts(&end[0]), [t("card.merge_queue"), expected]);
+        assert_eq!(texts(&end[1]), ["U-15", "conflict with the main branch"]);
+    }
+
+    #[test]
+    fn a_red_head_makes_the_main_branch_red() {
+        let unit = WaitingUnit {
+            unit: "U-1".to_owned(),
+            blocked: None,
+        };
+        let mut merge = MergeState {
+            red_head: Some("abc123".to_owned()),
+            waiting: vec![unit],
+        };
+        let red = fill("card.main_red_head", &[("head", "abc123")]);
+        for main_green in [None, Some(true)] {
+            let rows = project_rows(main_green, Some(&merge), &[], &[], "p");
+            assert_eq!(texts(&rows[2]), [t("card.main_branch"), red.clone()]);
+            assert_eq!(rows.len(), 6);
+        }
+        merge.red_head = None;
+        let rows = project_rows(None, Some(&merge), &[], &[], "p");
+        assert_eq!(texts(&rows[2])[0], t("card.works"));
+        let values = [("waiting", "1"), ("blocked", "0")];
+        assert_eq!(texts(&rows[4])[1], fill("card.merge_queue_value", &values));
+        assert_eq!(project_rows(None, None, &[], &[], "p").len(), 4);
     }
 }
