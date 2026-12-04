@@ -47,17 +47,19 @@ case "$last" in
 esac
 "#;
 
-/// The first executor session ends after reading its prompt, with no result; the next one gets the work done.
+/// The first executor session (its prompt tells how to hand in) ends after reading it, with no result; the next one
+/// gets the work done. The sub-center and any other session only end their turns.
 const CLAUDE: &str = r#"#!/bin/sh
 while read -r line; do
     case "$line" in *'"type":"user"'*) ;; *) continue ;; esac
     case "$line" in
         *VERDICT*) answer='VERDICT: pass\nfine' ;;
-        *)
+        *'## Hand-in'*)
             [ -e "$0.cut" ] || { : > "$0.cut"; exit 0; }
             echo b > b.txt && git add -A &&
                 git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm work || exit 1
             answer=done ;;
+        *) answer=ready ;;
     esac
     printf '%s\n' '{"type":"system","subtype":"init","session_id":"s","model":"m1","capabilities":[]}'
     printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"'"$answer"'"}'
