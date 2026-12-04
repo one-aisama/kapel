@@ -31,7 +31,7 @@ use crate::mergejob::{MergeAsk, Ran, Settled, merge_sandbox};
 use crate::redbisect::spawn_bisect;
 use crate::remoteclone::RemoteRepo;
 use crate::retryplace;
-use crate::rollbackjob::{settle_rollback, spawn_rollback};
+use crate::rollbackjob::{gave_no_result, settle_rollback, spawn_rollback};
 use crate::suite::Suites;
 use crate::wire_guard::record_full_crashes;
 use crate::wire_versions::{published, unversioned_green};
@@ -68,8 +68,9 @@ pub struct FullRunner {
     bisecting: Option<Bisecting>,
     /// The commit whose version publish was refused with no journal fault: only a restart tries it again.
     unpublished: Option<String>,
-    rolling: Option<(String, JoinHandle<Ran>)>,
-    /// The devices a further try of a full run may run on; bisections and rollbacks stay here (R-064).
+    /// The unit being rolled back, its guilty merge commit and the thread of the revert.
+    rolling: Option<(String, String, JoinHandle<Ran>)>,
+    /// The devices a further try of a full run or of a rollback gate may run on; bisections stay here (R-064).
     pub(crate) fleet: BTreeMap<String, Arc<RemoteRepo>>,
 }
 
@@ -134,12 +135,15 @@ impl FullRunner {
     fn red(&mut self, core: &mut Core, parts: &FeedParts, runs: &FullRuns) {
         let data = runs.open_red.as_ref().and_then(|red| red.data.as_ref());
         let number = data.and_then(|data| data["number"].as_u64()).unwrap_or_default();
-        if let Some((unit, thread)) = self.rolling.take() {
+        if let Some((unit, change, thread)) = self.rolling.take() {
             if !thread.is_finished() {
-                self.rolling = Some((unit, thread));
+                self.rolling = Some((unit, change, thread));
                 return;
             }
             let why = match thread.join() {
+                Ok(ran) if gave_no_result(&ran) && self.revert_again(core, parts, runs, number, &unit, &change) => {
+                    return;
+                }
                 // A failed settle records `rollback_failed` itself.
                 Ok(ran) => match settle_rollback(core, ran, &unit) {
                     Settled::Held(why) | Settled::Retry(why) => why,
@@ -217,6 +221,41 @@ impl FullRunner {
         } = guilty;
         let data = json!({"snapshot": number, "unit": unit, "commit": change, "probes": probes});
         record(core, program_event(parts, "snapshot_bisected", &unit, data));
+        self.revert(core, parts, runs, number, unit, change);
+    }
+
+    /// Journals one more try of the rollback of `unit` for the red `number` and starts it; false when
+    /// the setting device_loss_retries allows no more, or the try cannot be journaled (R-064).
+    fn revert_again(
+        &mut self,
+        core: &mut Core,
+        parts: &FeedParts,
+        runs: &FullRuns,
+        number: u64,
+        unit: &str,
+        change: &str,
+    ) -> bool {
+        let done = rollback_tries(core, &parts.project.name, number);
+        if done >= device_loss_retries(core.events_after(0), &parts.project.name) {
+            return false;
+        }
+        let next = retryplace::place(&self.fleet, local_os(), done + 1);
+        let data = json!({"snapshot": number, "try": done + 1});
+        let mut event = program_event(parts, "rollback_retried", unit, data);
+        event.device = Some(next.map_or("local".to_owned(), |remote| remote.device.id.as_str().to_owned()));
+        if let Err(error) = core.record(event) {
+            eprintln!("kapel: an event is not recorded: {error}");
+            return false;
+        }
+        self.revert(core, parts, runs, number, unit.to_owned(), change.to_owned());
+        true
+    }
+
+    /// Starts the revert of the guilty merge `change` of `unit`; the tries of the red `number` that
+    /// the journal holds place its gate on this device or on a device of the fleet (R-064).
+    fn revert(&mut self, core: &Core, parts: &FeedParts, runs: &FullRuns, number: u64, unit: String, change: String) {
+        let tries = rollback_tries(core, &parts.project.name, number);
+        let place = retryplace::place(&self.fleet, local_os(), tries);
         let merged = runs.since_green.iter().map(|(merge, _)| merge.0.clone());
         let others: Vec<String> = merged.filter(|other| *other != unit).collect();
         // The plan check of the guilty unit must not judge its own revert, even when the unit is done.
@@ -226,7 +265,9 @@ impl FullRunner {
         let ask = MergeAsk {
             project: parts.project.name.clone(),
             repo: parts.repo.clone(),
-            folder: parts.units.join(format!("rollback-{unit}-{}", std::process::id())),
+            folder: parts
+                .units
+                .join(format!("rollback-{unit}-{}-{tries}", std::process::id())),
             main_branch: parts.project.main_branch.clone(),
             env_version: parts.project.env_version.clone(),
             unit: unit.clone(),
@@ -236,8 +277,8 @@ impl FullRunner {
             prepared: Default::default(),
             suites: Suites::of(&parts.project, core.events_after(0)),
         };
-        let thread = spawn_rollback(ask, &unit, &change, steps, parts.limiter.clone());
-        self.rolling = Some((unit, thread));
+        let thread = spawn_rollback(ask, &unit, &change, steps, parts.limiter.clone(), place);
+        self.rolling = Some((unit, change, thread));
     }
 
     fn finish(&mut self, core: &mut Core, parts: &FeedParts, going: Going) -> Vec<Signal> {
@@ -432,6 +473,14 @@ fn bisect_tries(core: &Core, project: &str, number: u64) -> u64 {
     let data = retried.filter_map(|e| e.data.as_ref());
     data.filter(|data| data["bisection"] == true && data["snapshot"] == number)
         .fold(0, |done, _| done + 1)
+}
+
+/// The further tries of the rollback for the red snapshot `number` that the journal holds.
+fn rollback_tries(core: &Core, project: &str, number: u64) -> u64 {
+    let events = core.events_after(0).iter().map(|r| r.event());
+    let retried = events.filter(|e| e.project == project && e.kind == "rollback_retried");
+    let own = retried.filter(|e| e.data.as_ref().is_some_and(|data| data["snapshot"] == number));
+    own.fold(0, |done, _| done + 1)
 }
 
 /// Journals one more try, described by `data`, of what gave no result, after `done` further tries; false when
@@ -891,6 +940,39 @@ mod tests {
         assert_eq!(data["commit"], merged["new"]);
         assert!(events.iter().any(|event| event.kind == "fix_unit_needed"));
         assert!(fold(&core, &parts.project.name).open_red.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_rollback_with_no_result_here_moves_main_after_a_green_gate_on_a_device() -> Outcome {
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+        let heavy = PROJECT.replace("test -f shared", "test ! -f unit.rs");
+        let heavy = heavy.replace("timeout = 60 }", "timeout = 60, heavy = true }");
+        // The heavy gate of the revert ends here like a timeout; the probes of the bisection run.
+        let script = r#"case "$PWD" in */rollback-*) exit 124;; esac; exec "$@""#;
+        let (temp, parts, mut core) = merged("fullrun-rollback-device", &heavy, script)?;
+        let head = temp.git(&["rev-parse", "main"])?;
+        snapshot_red(&mut core, "demo", 1, &head, &["U-1".to_owned()])?;
+        let fixture = Fixture::new("fullrun-rollback-device", LOCAL_SH);
+        let fleet = BTreeMap::from([("dev-a".to_owned(), Arc::new(fixture.remote()))]);
+        let mut runner = FullRunner {
+            fleet,
+            ..FullRunner::default()
+        };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while of_kind(&core, "fix_unit_needed").is_empty() && Instant::now() < deadline {
+            assert!(runner.advance(&mut core, &parts).is_empty());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(of_kind(&core, "rollback_retried"), [json!({"snapshot": 1, "try": 1})]);
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        let retried = events.find(|e| e.kind == "rollback_retried").ok_or("no retry")?;
+        assert_eq!(
+            (retried.unit.as_deref(), retried.device.as_deref()),
+            (Some("U-1"), Some("dev-a"))
+        );
+        assert!(of_kind(&core, "rollback_failed").is_empty());
+        assert_ne!(temp.git(&["rev-parse", "main"])?, head);
         Ok(())
     }
 

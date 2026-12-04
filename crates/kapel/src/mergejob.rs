@@ -110,8 +110,14 @@ pub(crate) fn spawn_merge_flagged(
 }
 
 /// Prepares and checks the merge, and removes the merge folder if this run made it.
-pub(crate) fn check(ask: &MergeAsk, steps: &[Step], limiter: &Limiter) -> Result<Checked, MergeRunError> {
-    check_flagged(ask, steps, limiter, None, &AtomicBool::new(false), None)
+/// With a `place` the gate steps run on that device (R-064).
+pub(crate) fn check(
+    ask: &MergeAsk,
+    steps: &[Step],
+    limiter: &Limiter,
+    place: Option<&Arc<RemoteRepo>>,
+) -> Result<Checked, MergeRunError> {
+    check_flagged(ask, steps, limiter, None, &AtomicBool::new(false), place)
 }
 
 fn check_flagged(
