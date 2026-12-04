@@ -17504,7 +17504,7 @@ what = """R-011, R-136, R-010. New module systemturn.rs: `pub fn turn_ended(core
 id = "U-1533"
 item = "P-049"
 title = "Served program: a system is written by a session started over the client link"
-deps = ["U-1530", "U-1532"]
+deps = ["U-1530", "U-2059"]
 files = ["crates/kapel/src/pageslive.rs", "crates/kapel/tests/system_session.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel"
@@ -23062,3 +23062,25 @@ files = ["crates/kapel-runs/src/prepare.rs", "crates/kapel-runs/src/host.rs", "c
 size = 100
 check = "cargo test -p kapel-runs"
 what = """R-077, R-133. A gate step on Windows runs without network, but the prepare step (cargo fetch outside the sandbox, as the owner, without project code) exists only for Linux: prepare.rs returns no result elsewhere, and a Windows gate that skipped it would turn missing dependencies into a false red. Make Prepare::CargoFetch work on Windows under the same rules as on Linux: current directory the root of the system drive, never the project; a cleared environment with only PATH, SystemRoot, USERPROFILE (the owner's home), CARGO_HOME, RUSTUP_HOME and LANG if present; the same refusals (linked manifest, lock or target; a refused toolchain pin), the same locked fetch and git protocol limits; one time limit for all commands, enforced by polling and, on expiry, ending the process tree with taskkill of the system folder (/T /F). On Windows the host takes the home from USERPROFILE when HOME is unset. In the Windows gate path (winstep.rs) every prepare of the sandbox runs before the steps, and one that does not succeed gives no result or red exactly as in local.rs. Linux is unchanged. Tests: on all systems the home fallback; on Windows a folder without a manifest gives exit 0 and a linked manifest or a zero limit gives no result (skip the link case if the session may not make links). Run the center's Windows check tool wincheck.sh (next to kcargo.sh) from the unit worktree: 'wincheck.sh test -p kapel-runs'; it must pass (exit 78 means busy: try again)."""
+
+# ---------- cut of U-1532 by the center: over the size limit: 161 lines. U-1532 dropped; its draft is on unit/U-1532.
+
+[[unit]]
+id = "U-2058"
+item = "P-049"
+title = "kapel: what the end of a system session turn records"
+deps = ["U-1806"]
+files = ["crates/kapel/src/systemturn.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """Draft: the dropped unit's code is on branch unit/U-1532 (`git show unit/U-1532:crates/kapel/src/systemturn.rs`), never compiled; reshape and take only this part. R-011, R-136, R-010. New module systemturn.rs: `pub enum Settled { Closed, Nudge(String) }` (derive Debug, PartialEq) and `pub fn settle(core: &mut Core, tag: &Tag, is_error: bool) -> Option<Settled>`; None, with nothing recorded, when kapel_wire::systemauthored::request_of finds no request for tag.record.number. Otherwise: unless is_error, read <tag.record.folder>/system.json and call apply_authored with the requested name; on success record `system_authored` {session, system} and return Closed; on a missing file, a refusal or is_error the first time record `system_session_nudged` {session, reason} and return Nudge with a text holding the reason and asking to fix system.json and end the turn, the second time record `system_session_failed` {session, reason} and return Closed. Whether it was nudged is read from the journal. Events: project KAPEL_WIDE, who program. This part has no host, no feed.rs change. Tests use only a Core on a temp journal and a Tag built as in sessiontask tests: a written system (the example of system_prompt) is saved; a missing file nudges once and then fails; a session of another number gives None."""
+
+[[unit]]
+id = "U-2059"
+item = "P-049"
+title = "kapel serve: the end of a system session turn nudges or closes the session"
+deps = ["U-2058"]
+files = ["crates/kapel/src/systemturn.rs", "crates/kapel/src/feed.rs"]
+size = 75
+check = "cargo test -p kapel"
+what = """R-011, R-136, R-010. In systemturn.rs add `pub fn turn_ended(core: &mut Core, host: &Host, tag: &Tag, is_error: bool) -> Option<Settled>`: calls settle; on Nudge host.send the text to the session; on Closed host.close it. In feed.rs add only a small hook in the Seen::Line Result branch: a session with an empty tag.unit that is not finished or stopped goes to turn_ended; when it answers Closed the session is put into self.finished (so Closed is not taken for a drop); when it answers Nudge nothing more is done; None falls through to the existing branches, so other sessions without a unit (creation sessions) stay as before. Test of turn_ended with a real Host and a stand-in claude: a missing file is sent back to the session, the second turn end closes it. Draft of the host test: branch unit/U-1532 (`git show unit/U-1532:crates/kapel/src/systemturn.rs`, and `git diff main...unit/U-1532 -- crates/kapel/src/feed.rs`); take only this part."""
