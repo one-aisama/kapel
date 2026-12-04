@@ -39,10 +39,13 @@ pub enum NormError {
     BlankName,
     BlankVersion,
     BlankClauseId,
+    /// Carries the id of the clause.
+    BlankClauseTitle(String),
     DuplicateClause(String),
 }
 
-/// Reads a norm; refuses unknown keys, a blank name, version or clause id and a repeated clause id.
+/// Reads a norm; refuses unknown keys, a blank name, version, clause id or clause title and a clause id
+/// repeated up to surrounding spaces.
 pub fn parse_norm(text: &str) -> Result<Norm, NormError> {
     let norm: Norm = toml::from_str(text).map_err(|e| NormError::Syntax(e.to_string()))?;
     if is_blank_text(&norm.name) {
@@ -56,7 +59,10 @@ pub fn parse_norm(text: &str) -> Result<Norm, NormError> {
         if is_blank_text(&clause.id) {
             return Err(NormError::BlankClauseId);
         }
-        if !ids.insert(&clause.id) {
+        if is_blank_text(&clause.title) {
+            return Err(NormError::BlankClauseTitle(clause.id.clone()));
+        }
+        if !ids.insert(clause.id.trim()) {
             return Err(NormError::DuplicateClause(clause.id.clone()));
         }
     }
@@ -122,5 +128,12 @@ mod tests {
         assert_eq!(parse_norm(&blank_id), Err(NormError::BlankClauseId));
         let twice = format!("{HEAD}{}{}", clause("c"), clause("c"));
         assert_eq!(parse_norm(&twice), Err(NormError::DuplicateClause("c".into())));
+        let spaced = format!("{HEAD}{}{}", clause("c"), clause(" c "));
+        assert_eq!(parse_norm(&spaced), Err(NormError::DuplicateClause(" c ".into())));
+        for title in ["", " "] {
+            let untitled = format!("{HEAD}[[clauses]]\nid = \"c\"\ntitle = \"{title}\"\n");
+            let refused = Err(NormError::BlankClauseTitle("c".into()));
+            assert_eq!(parse_norm(&untitled), refused);
+        }
     }
 }
