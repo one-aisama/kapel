@@ -1,8 +1,10 @@
 //! A note of a session's rule is journaled as an event of that session (R-006, R-015, R-093).
 
+use std::collections::VecDeque;
+
 use kapel_core::core::Core;
 use kapel_core::failures::core_started;
-use kapel_journal::Event;
+use kapel_journal::{Event, Recorded};
 use kapel_sessions::{Note, created_event};
 use kapel_wire::inbox::{raise_question, record_withdrawal, waiting_from_events};
 use kapel_word::reason::CallReason;
@@ -66,18 +68,63 @@ fn appeal(core: &mut Core, tag: &Tag, project: &str, note: &Note) {
     }
 }
 
-/// Delivers the kept answers, then withdraws the items of the sessions that wait for no request any more: it is
-/// answered, or the session has ended.
+/// The inbox items of session `number` whose own request is answered, read from the journal. A session's held
+/// requests, those its rule noted, are answered oldest first; a `permission_answered` right after a request
+/// without such a note is the rule's own answer.
+fn answered_items(events: &[Recorded], number: &str) -> Vec<String> {
+    let own = format!("{REQUEST_ITEM}{number}/");
+    let target = format!("session/{number}");
+    let (mut raised, mut noted, mut ruled) = (None, None, false);
+    let (mut open, mut over) = (VecDeque::new(), Vec::new());
+    // Whether the event before is the owner's word to this session.
+    let mut worded = false;
+    for event in events.iter().map(Recorded::event) {
+        let word = event.data.as_ref().filter(|_| event.kind == "owner_word");
+        let after_word = std::mem::replace(&mut worded, word.is_some_and(|w| w["subject"]["target"] == *target));
+        if event.kind == "inbox_item_added" {
+            let id = event.data.as_ref().and_then(|data| data["id"].as_str());
+            raised = id.filter(|id| id.starts_with(&own)).map(String::from).or(raised);
+        }
+        if event.who.session.as_deref() != Some(number) {
+            continue;
+        }
+        match event.kind.as_str() {
+            "owner_request" => noted = Some(raised.take()),
+            "executor_question" => noted = Some(None),
+            "permission_request" => {
+                let held = noted.take();
+                ruled = held.is_none();
+                open.extend(held);
+            }
+            // The pages record an owner's reply a second time, right after the word; the host's record counts.
+            "permission_answered" if !after_word => {
+                let by_rule = std::mem::take(&mut ruled);
+                if !by_rule {
+                    over.extend(open.pop_front().flatten());
+                }
+            }
+            _ => {}
+        }
+    }
+    over
+}
+
+/// Delivers the kept answers, then withdraws the items whose request is answered and those of the sessions that
+/// wait for no request any more, an ended session among them.
 pub(crate) fn withdraw_requests(core: &mut Core, host: &Host, project: &str) {
     deliver_answers(core, host, project);
+    let events = core.events_after(0);
     let waits = |id: &str| {
         let session = id.strip_prefix(REQUEST_ITEM).and_then(|rest| rest.rsplit_once('/'));
-        session.is_none_or(|(number, _)| host.talk(number).is_some_and(|talk| talk.ask.is_some()))
+        session.is_none_or(|(number, _)| {
+            host.talk(number).is_some_and(|talk| talk.ask.is_some())
+                && !answered_items(events, number).iter().any(|over| over == id)
+        })
     };
-    let mut over = waiting_from_events(core.events_after(0));
+    let mut over = waiting_from_events(events);
     over.retain(|item| item.project == project && !waits(&item.id));
     for item in over {
-        if let Err(error) = record_withdrawal(core, project, &item.id, "the session waits for no request") {
+        if let Err(error) = record_withdrawal(core, project, &item.id, "the request waits no more") {
             eprintln!("kapel: the inbox item {} is not withdrawn: {error}", item.id);
         }
     }
@@ -112,6 +159,9 @@ mod tests {
     use kapel_claude::Incoming;
     use kapel_model::Role;
     use kapel_sessions::{Asker, Class, Effect, OwnerReply, PermRule, SessionExtras, session_rule_with};
+    use kapel_wire::session::record_permission_answered;
+    use kapel_wire::word::record_word;
+    use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
@@ -291,6 +341,68 @@ mod tests {
         assert_eq!(events[0].kind, "answer_not_delivered");
         let want = json!({"session": "7", "reason": "the session has no open request"});
         assert_eq!(events[0].data, Some(want));
+        Ok(())
+    }
+
+    #[test]
+    fn an_answered_request_gives_up_its_item_while_another_stays_open() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("sessionnotes", "two")?;
+        let host = Arc::new(Host::new()?);
+        let mut feed = LocalFeed::new(FeedParts {
+            repo: dir.to_path_buf(),
+            units: dir.join("units"),
+            project: kapel_project::localproject::parse_project(PROJECT)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+            host: host.clone(),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        });
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        feed.signals(&mut core);
+        let mut launching = crate::sessiontask::tests::launching("sh")?;
+        launching.args = vec!["-c".into(), BEHIND.into()];
+        launching.tag.record.role = Role::Center;
+        let record = launching.tag.record.clone();
+        let security = PermRule {
+            tool: "Bash".into(),
+            effect: Effect::Ask,
+            class: Some(Class::Security),
+        };
+        let extras = SessionExtras::default();
+        launching.notes = extras.notes.clone();
+        launching.rule = session_rule_with(vec![security], Asker::Center, None, crate::localos::local_os(), extras);
+        host.launch(launching)?;
+        let mut until = |core: &mut Core, count: usize| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while waiting_from_events(core.events_after(0)).len() != count && Instant::now() < deadline {
+                feed.signals(core);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            feed.signals(core);
+            waiting_from_events(core.events_after(0))
+        };
+        let both = until(&mut core, 2);
+        assert_eq!(both.len(), 2);
+        host.answer("7", OwnerReply::Allow)?;
+        // What the pages record for the owner's reply, beside the host's own record.
+        let word = OwnerWord {
+            kind: WordKind::PermissionAnswer,
+            text: "Bash: allow".into(),
+            subject: Subject {
+                project: "demo".into(),
+                target: "session/7".into(),
+            },
+            at_ms: 1,
+            verdict: Some(Verdict::Yes),
+            reason: None,
+            plan_change: None,
+        };
+        record_word(&mut core, &word)?;
+        record_permission_answered(&mut core, &record, "demo")?;
+        assert_eq!(until(&mut core, 1), both[1..]);
+        assert!(host.talk("7").is_some_and(|talk| talk.ask.is_some()));
+        host.close("7");
+        assert!(until(&mut core, 0).is_empty());
         Ok(())
     }
 }
