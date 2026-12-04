@@ -11,6 +11,7 @@ pub mod read;
 pub mod secrets;
 mod stamp;
 pub mod state;
+mod times;
 pub mod write;
 
 #[cfg(test)]

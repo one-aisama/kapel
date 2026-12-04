@@ -101,9 +101,10 @@
 | `crates/kapel-journal/src/lib.rs` | Kapel event journal: the event envelope (R-100). |
 | `crates/kapel-journal/src/read.rs` | Journal reading: all events in order; a truncated last line is skipped. |
 | `crates/kapel-journal/src/secrets.rs` | Secrets never reach the journal (R-102): a value is replaced by a reference "secret:<name>". |
-| `crates/kapel-journal/src/stamp.rs` | Fields the journal fills in itself: the attempt number of a unit and the harness version (R-100). |
+| `crates/kapel-journal/src/stamp.rs` | Fields the journal fills in itself: the attempt of a unit, harness version and run times (R-100). |
 | `crates/kapel-journal/src/state.rs` | Unit state from the journal: status and time of the last move (R-099, R-101). |
 | `crates/kapel-journal/src/testdir.rs` | Test-only temp folder guard that removes the folder when dropped. |
+| `crates/kapel-journal/src/times.rs` | Open runs and the three times set on the entry that finishes a run (R-100). |
 | `crates/kapel-journal/src/write.rs` | Journal writing: JSONL, append only, time set by the journal, flush to disk after every line. |
 | `crates/kapel-link/src/action.rs` | Owner actions of the client link and the replies to notifications (R-124, R-125, R-120, R-134..R-138, R-142). |
 | `crates/kapel-link/src/attempt.rs` | Types of the Attempt and Run pages of a project in the client link: steps, runs and tests (R-104). |

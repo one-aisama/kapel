@@ -1,7 +1,8 @@
-//! Fields the journal fills in itself: the attempt number of a unit and the harness version (R-100).
+//! Fields the journal fills in itself: the attempt of a unit, harness version and run times (R-100).
 
-use crate::event::Event;
+use crate::event::{Event, Times};
 use crate::read::parse_line;
+use crate::times::OpenRuns;
 use kapel_model::EnvValue;
 use std::collections::HashMap;
 
@@ -19,6 +20,8 @@ pub(crate) struct Stamps {
     versions: HashMap<(String, String), String>,
     /// Keys given a version since the last `keep`, each with the version it had before.
     replaced: Vec<((String, String), Option<String>)>,
+    /// Runs not finished yet.
+    runs: OpenRuns,
 }
 
 impl Stamps {
@@ -29,6 +32,7 @@ impl Stamps {
             if let Ok((.., recorded)) = parse_line(line) {
                 stamps.count(recorded.event());
                 stamps.learn(recorded.event());
+                stamps.runs.note(recorded.event(), recorded.at_ms());
             }
         }
         stamps.keep();
@@ -69,8 +73,8 @@ impl Stamps {
     }
 
     /// Takes the event into memory, then sets its harness version and, unless the writer already
-    /// set one, its attempt.
-    pub(crate) fn stamp(&mut self, event: &mut Event) {
+    /// set one, its attempt. Gives the times of the run the event finishes, if it finishes one.
+    pub(crate) fn stamp(&mut self, event: &mut Event, at_ms: u64) -> Option<Times> {
         self.learn(event);
         self.add_version(event);
         self.count(event);
@@ -80,6 +84,7 @@ impl Stamps {
             let key = (event.project.clone(), unit.clone());
             event.attempt = self.counts.get(&key).copied();
         }
+        self.runs.note(event, at_ms)
     }
 
     /// Makes the memory so far permanent.
