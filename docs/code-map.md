@@ -215,6 +215,7 @@
 | `crates/kapel-project/src/localproject.rs` | The types of a project's run settings and the parsing of the text of .kapel/project.toml (R-013, R-106, R-133). |
 | `crates/kapel-project/src/newproject.rs` | The draft of a new project, answered step by step: from the name to the system (R-142). |
 | `crates/kapel-project/src/projectfolders.rs` | The folders of a project on its devices, set by the owner and folded from the journal (R-142, R-099). |
+| `crates/kapel-project/src/projectseed.rs` | The files a new project needs so that the core can serve its folder (R-142, R-023, R-013). |
 | `crates/kapel-project/src/projectsystem.rs` | The system a project is built by, switched by the owner and folded from the journal (R-135, R-136). |
 | `crates/kapel-project/src/registry.rs` | The "project registered" journal event and the project registry folded from the journal (R-108). |
 | `crates/kapel-project/src/retelling.rs` | The retelling to the owner, confirmed only by the owner's word (R-023). |
