@@ -26032,3 +26032,35 @@ files = ["crates/kapel/src/main.rs"]
 size = 55
 check = "cargo test -p kapel"
 what = """R-031: device_connect in crates/kapel/src/main.rs loads the project inside the on_stopped_core closure with the journal's plan when the plan file is missing, but no test covers it. Add one compact test in the tests of main.rs: a project folder without plan.toml and a journal holding the plan record; the call gets past loading the project (it connects, or fails with an error that can only come after loading, without reaching any device over the network); without the record it fails with the plan file error. No product code change."""
+
+# ---------- units added by a sub-center for item P-052: review notes of the second round of C1 follow-up units (R-051)
+
+[[unit]]
+id = "U-2332"
+item = "P-052"
+title = "serve: a stored center answer stays tied to its question"
+deps = ["U-2192"]
+files = ["crates/kapel/src/host.rs", "crates/kapel/src/sessionnotes.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-006. Review note of U-1965: in crates/kapel host.rs and sessionnotes.rs a center answer that is kept until the question becomes the oldest request is bound to that question: when the question is answered or gone some other way, the kept answer is dropped with a journal record and never reaches a later question of the session. Test with a stand-in session."""
+
+[[unit]]
+id = "U-2333"
+item = "P-052"
+title = "wire: the error of two roles of one name names both locations"
+deps = []
+files = ["crates/kapel-wire/src/systemgift.rs"]
+size = 30
+check = "cargo test -p kapel-wire"
+what = """R-002. Review note of U-2196: in kapel-wire systemgift.rs the error for two subagent roles of one name names the two clashing utility locations. Test."""
+
+[[unit]]
+id = "U-2334"
+item = "P-052"
+title = "wire: test of the gift of a start without a stored system"
+deps = []
+files = ["crates/kapel-wire/src/sessionexec.rs"]
+size = 30
+check = "cargo test -p kapel-wire"
+what = """R-005. Review note of U-1969: in the tests of kapel-wire sessionexec.rs, check what gift the start with no stored system hands to the harness. Test only."""
