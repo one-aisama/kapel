@@ -909,8 +909,22 @@ pub(crate) mod tests {
         // A real worktree: removing it would succeed, so only the early return keeps it.
         temp.git(&["worktree", "add", "-q", "--detach", "../merge"])?;
         fs::write(temp.0.join("merge/kept"), "")?;
-        assert!(temp.merge(30)?.result.is_err());
+        let ran = temp.merge(30)?;
+        assert_eq!(ran.ask.prepared.get(), Some(&None));
+        assert!(ran.result.is_err());
         assert!(temp.0.join("merge/kept").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_preparation_that_fails_in_git_prepares_no_commit() -> Outcome {
+        let temp = Temp::forked("no-main", "unit.rs")?;
+        // Without the main branch git fails, past the refusals that come before it.
+        temp.git(&["branch", "-m", "main", "gone"])?;
+        let ran = temp.merge(30)?;
+        assert_eq!(ran.ask.prepared.get(), Some(&None));
+        assert!(ran.result.is_err());
+        assert!(!temp.0.join("merge").exists());
         Ok(())
     }
 }

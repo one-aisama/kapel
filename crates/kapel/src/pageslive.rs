@@ -2,10 +2,12 @@
 
 use crate::devload::MeasuredLoads;
 use crate::host::Host;
+use crate::ownersession::{continue_owner, launch_owner};
 use crate::ownerstops::OwnerStops;
 use crate::pagescreation::{CreationParts, launch_creation, launch_recorded};
 use crate::pagescreationssh::creation_launching_ssh;
 use crate::pagesdevices;
+use crate::pagesdocs;
 use crate::pagesfolders;
 use crate::pagesoutside::OutsideListing;
 use crate::pagessshfolders;
@@ -16,11 +18,12 @@ use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_device::{DeviceCard, Os, SshDevice};
 use kapel_journal::Recorded;
-use kapel_link::{Ask, Folders, Machine, NewProject};
+use kapel_link::{Ask, Document, Folders, Machine, NewProject};
 use kapel_pages::live::{CreationEnd, Job, Live};
+use kapel_pages::sessionactions::Parameters;
 use kapel_plan::PlanFile;
 use kapel_project::projectfolders::project_folders;
-use kapel_sessions::{OwnerReply, Registry};
+use kapel_sessions::{NewSession, OwnerReply, Registry, SessionRecord};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -155,6 +158,28 @@ impl HostLive {
         let (name, folder) = self.served.as_ref()?;
         (name == project).then_some(folder.as_path())
     }
+
+    /// Has `launching` start an owner session of the served `project`; answers the seq of its `session_created` record.
+    fn owner_session(
+        &self,
+        core: &mut Core,
+        project: &str,
+        launching: impl FnOnce(&CreationParts, &mut Core) -> Result<SessionRecord, String>,
+    ) -> Result<u64, Refusal> {
+        let Some(parts) = &self.creation else {
+            return Err(Refusal::Unavailable("no live session host".to_string()));
+        };
+        if self.folder(project).is_none() {
+            return Err(Refusal::Unavailable("this core does not serve the project".to_string()));
+        }
+        let record = launching(parts, core).map_err(Refusal::Refused)?;
+        let mut newest = core.events_after(0).iter().rev().map(|r| r.event());
+        let created =
+            newest.find(|e| e.kind == "session_created" && e.who.session.as_deref() == Some(record.number.as_str()));
+        created
+            .map(|e| e.seq)
+            .ok_or_else(|| Refusal::Refused(format!("session {} is not recorded", record.number)))
+    }
 }
 
 impl Live for HostLive {
@@ -177,6 +202,14 @@ impl Live for HostLive {
             Some(loaded.rules.rules().iter().map(|rule| rule.id.clone()).collect())
         };
         ids().unwrap_or_default()
+    }
+
+    fn documents(&mut self, project: &str) -> Vec<Document> {
+        self.folder(project).map(pagesdocs::documents).unwrap_or_default()
+    }
+
+    fn repository(&mut self, project: &str) -> Option<String> {
+        self.folder(project).and_then(pagesdocs::repository)
     }
 
     fn asks(&mut self, session: &str) -> Vec<Ask> {
@@ -241,6 +274,39 @@ impl Live for HostLive {
         }))
     }
 
+    fn start_session(
+        &mut self,
+        core: &mut Core,
+        project: &str,
+        parameters: Parameters,
+        message: &str,
+    ) -> Result<u64, Refusal> {
+        let new = NewSession {
+            device: parameters.device,
+            folder: parameters.folder,
+            role: parameters.role,
+            model: parameters.model,
+            effort: parameters.effort,
+            permissions: parameters.permissions,
+            started_by: None,
+        };
+        self.owner_session(core, project, |parts, core| {
+            launch_owner(parts, core, project, new, message)
+        })
+    }
+
+    fn continue_session(
+        &mut self,
+        core: &mut Core,
+        project: &str,
+        closed: SessionRecord,
+        message: &str,
+    ) -> Result<u64, Refusal> {
+        self.owner_session(core, project, |parts, core| {
+            continue_owner(parts, core, project, closed, message)
+        })
+    }
+
     fn version_answered(&mut self, core: &mut Core, project: &str, version: &str) -> Result<(), Refusal> {
         let Some(folder) = self.folder(project) else {
             return Err(Refusal::Unavailable("this core does not serve the project".to_string()));
@@ -285,7 +351,11 @@ mod tests {
     use crate::host::Seen;
     use crate::serve::tests::sample;
     use crate::sessiontask::tests::launching;
+    use crate::wire_register::register_event;
     use kapel_claude::Incoming;
+    use kapel_model::Role;
+    use kapel_project::card::ProjectKind;
+    use kapel_sessions::{Effort, Permissions, created_event};
     use std::time::{Duration, Instant};
 
     /// A stand-in that asks a question on a user message and echoes each answer it gets.
@@ -381,6 +451,58 @@ mod tests {
         };
         let started = HostLive::new(Arc::new(Host::new()?)).start_creation_session(&mut core, &new);
         assert_eq!(started, Err(Refusal::Unavailable("no live session host".into())));
+        Ok(())
+    }
+
+    #[test]
+    fn the_owner_hooks_journal_the_session_of_the_served_project() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, folder) = sample("pagesowner")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let who = serde_json::from_value(serde_json::json!({"role": "owner"}))?;
+        let registered = register_event(core.events_after(0), "demo", ProjectKind::New, who)?;
+        core.record(registered.ok_or("already registered")?.1)?;
+        let host = Arc::new(Host::new()?);
+        let parts = CreationParts {
+            host: host.clone(),
+            claude: "true".into(),
+            model: "model-c".into(),
+            effort: Effort::Low,
+            pin: None,
+        };
+        let asked = Parameters {
+            device: "local".into(),
+            folder: folder.display().to_string(),
+            role: Role::Executor,
+            model: "model-o".into(),
+            effort: Effort::High,
+            permissions: Permissions::Plan,
+        };
+        let without = HostLive::new(host.clone())
+            .with_project("demo".into(), folder.clone())
+            .start_session(&mut core, "demo", asked.clone(), "look");
+        assert_eq!(without, Err(Refusal::Unavailable("no live session host".into())));
+        let mut live = HostLive::new(host)
+            .with_project("demo".into(), folder)
+            .with_creation(Arc::new(parts));
+        let unserved = live.start_session(&mut core, "other", asked.clone(), "look");
+        let why = "this core does not serve the project";
+        assert_eq!(unserved, Err(Refusal::Unavailable(why.into())));
+        let started = live.start_session(&mut core, "demo", asked, "look");
+        let created = |core: &Core, seq: u64| -> Option<SessionRecord> {
+            let mut events = core.events_after(0).iter().map(|r| r.event());
+            let event = events.find(|e| e.seq == seq && e.kind == "session_created")?;
+            serde_json::from_value(event.data.clone()?).ok()
+        };
+        let first = created(&core, started.map_err(|e| format!("{e:?}"))?).ok_or("not journaled")?;
+        assert_eq!(first.model, "model-o");
+        let mut init = created_event(&first, "demo");
+        init.kind = "session_init".into();
+        init.data = serde_json::json!({"harness_session": "h-1"});
+        let seq = core.next_seq()?;
+        core.record(init.into_event(seq))?;
+        let continued = live.continue_session(&mut core, "demo", first.clone(), "go on");
+        let next = created(&core, continued.map_err(|e| format!("{e:?}"))?).ok_or("not journaled")?;
+        assert_eq!(next, SessionRecord::resume(&first, next.number.clone()));
         Ok(())
     }
 

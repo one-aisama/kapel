@@ -4,7 +4,7 @@ use crate::live::{Job, Live};
 use crate::{
     answer, card, connect, connectionactions, create, deviceactions, envpage, jobs, journalpage, lifecycle, limits,
     mergepage, metrics, notices, ownerword, projects, sessionactions, stepword, structure, systemactions, systempage,
-    tree, tuisettings, usageaction, withdrawunit,
+    tree, tuisettings, usageaction, versions, withdrawunit,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{ActLater, Later, Pages, Refusal};
@@ -137,7 +137,8 @@ impl<L: Live> Backend<L> {
             | Query::ProjectMetrics { project }
             | Query::ProjectLimits { project }
             | Query::ProjectMerge { project }
-            | Query::ProjectEnvironment { project } => Some(project.as_str()),
+            | Query::ProjectEnvironment { project }
+            | Query::ProjectVersions { project } => Some(project.as_str()),
             Query::Journal { project, .. } => project.as_deref(),
             _ => None,
         };
@@ -175,6 +176,10 @@ impl<L: Live> Backend<L> {
             (Query::ProjectMetrics { .. }, Some(p)) => {
                 let rules = self.live.rules(p);
                 Page::ProjectMetrics(metrics::lines(events, p, now_ms, &rules))
+            }
+            (Query::ProjectVersions { .. }, Some(p)) => {
+                let page = versions::page(events, p).map_err(|e| Refusal::Refused(e.to_string()))?;
+                Page::ProjectVersions(page)
             }
             (Query::ProjectLimits { .. }, Some(p)) => Page::ProjectLimits(limits::rows(events, p)?),
             (Query::ProjectMerge { .. }, Some(p)) => Page::ProjectMerge(mergepage::section(core, p)),
@@ -376,6 +381,7 @@ impl<L: Live> Pages for Backend<L> {
                 let plan = with_cuts(&plan, core.events_after(0), project);
                 let done = withdrawunit::withdraw(core, &plan, project, unit, reason)?;
                 live.left_queue(std::slice::from_ref(unit));
+                withdrawunit::close_open_sessions(live, core.events_after(0), project, unit);
                 Ok(done)
             }
         }

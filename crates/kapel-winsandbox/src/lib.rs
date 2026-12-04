@@ -8,6 +8,10 @@ pub mod desktop;
 #[cfg(windows)]
 pub mod job;
 #[cfg(windows)]
+pub mod logon;
+#[cfg(windows)]
+pub mod secret;
+#[cfg(windows)]
 pub mod sid;
 #[cfg(windows)]
 pub mod spawn;

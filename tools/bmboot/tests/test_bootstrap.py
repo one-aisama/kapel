@@ -192,6 +192,23 @@ class Repo(unittest.TestCase):
         self.assertEqual(journal.unit_status("U-003"), "done")
         self.assertEqual(open("a.txt").read(), "a")
 
+    def test_a_conflicting_unit_takes_no_place_in_the_batch(self):
+        self.approved("U-001", "a.txt", "a")
+        self.approved("U-002", "a.txt", "other")
+        self.approved("U-003", "c.txt", "c")
+        self.approved("U-004", "d.txt", "d")
+        outcome, why = merge.run("U-001", batch_size=2)
+        self.assertEqual(outcome, "green", why)
+        self.assertEqual([journal.unit_status(f"U-00{i}") for i in (1, 2, 3, 4)], ["done", "running", "done", "running"])
+
+    def test_a_unit_left_out_of_a_red_batch_is_not_a_suspect(self):
+        self.approved("U-001", "a.txt", "a")
+        left_out = self.approved("U-002", "a.txt", "other")
+        self.approved("U-003", "c.txt", "c")
+        with mock.patch.object(gate, "run", return_value=("red", [])):
+            merge.run("U-001")
+        self.assertNotIn(left_out, [h for e in journal.read("merge_suspect") for h in e["heads"]])
+
     def test_one_of_several_rides_again_until_a_second_red_batch(self):
         journal.append("merge_suspect", unit="U-001", heads=["a", "b"], points=1)
         self.assertEqual(merge.suspects(), set())
@@ -253,6 +270,14 @@ class Repo(unittest.TestCase):
             outcome, why = merge.run("U-003")
         self.assertEqual((outcome, g.call_count), ("green", 1), why)
         self.assertEqual(journal.unit_status("U-002"), "running")
+
+    def test_a_unit_red_alone_leaves_the_others_of_its_batch_free(self):
+        head = self.approved("U-001", "a.txt", "a")
+        self.approved("U-002", "b.txt", "b")
+        self.approved("U-003", "c.txt", "c")
+        with mock.patch.object(gate, "run", return_value=("red", [])):
+            self.assertEqual(merge.run("U-001")[0], "red")
+        self.assertEqual(merge.suspects(), {head})
 
     def test_gate_red_on_uncommitted_changes(self):
         open("dirty.txt", "w").write("x")

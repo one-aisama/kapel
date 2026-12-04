@@ -1,6 +1,7 @@
 //! The sub-center desk: starts sub-centers from the queue of scopes, sends them their cases and stops the ended ones (R-016, R-039).
 
 use std::collections::{HashMap, HashSet};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use kapel_core::core::Core;
 use kapel_plan::{PlanFile, UsageDecision, UsageReading, decide};
@@ -21,17 +22,19 @@ use crate::host::Host;
 /// The cases in work at the sub-centers: each live sub-center gets one at a time (R-016).
 #[derive(Default)]
 pub struct SubDesk {
-    /// The sub-centers whose latest turn has ended: only they can be sent a message.
-    ready: HashSet<String>,
+    /// The sub-centers whose latest turn has ended: only they can be sent a message. The value is when their wait
+    /// for a case was first seen (R-091).
+    ready: HashMap<String, Option<u64>>,
     open: HashMap<String, Case>,
 }
 
 impl SubDesk {
-    /// Sends every waiting sub-center the task text of the first open case that is its own.
-    pub fn advance(&mut self, core: &Core, desk: &CenterDesk, host: &Host) {
+    /// Sends every waiting sub-center the task text of the first open case that is its own; wakes or ends those
+    /// that have none before their cache expires.
+    pub fn advance(&mut self, core: &mut Core, desk: &CenterDesk, host: &Host) {
         let (project, plan) = desk.scope();
         for number in live_subcenters(core, project) {
-            if !self.ready.contains(&number) {
+            if !self.ready.contains_key(&number) {
                 continue;
             }
             let events = core.events_after(0);
@@ -41,6 +44,11 @@ impl SubDesk {
             host.send(&number, &desk.case_text(events, &case));
             self.ready.remove(&number);
             self.open.insert(number, case);
+        }
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let send = |number: &str, text: &str| host.send(number, text);
+        if let Err(e) = crate::subwake::sweep(core, project, &mut self.ready, now, send) {
+            eprintln!("kapel: the waiting sub-centers are not woken: {e}");
         }
     }
 
@@ -53,7 +61,7 @@ impl SubDesk {
         is_error: bool,
         text: &str,
     ) -> Vec<Signal> {
-        self.ready.insert(number.into());
+        self.ready.insert(number.into(), None);
         let Some(case) = self.open.remove(number) else {
             return Vec::new();
         };
@@ -68,6 +76,10 @@ impl SubDesk {
 /// The start of the next sub-center, if the project has a center and the queue gives a scope now.
 pub fn next_start(core: &Core, project: &LocalProject, plan: &PlanFile, reading: UsageReading) -> Option<Signal> {
     project.roles.center.as_ref()?;
+    // A sub-center ended for a fresh one holds its items until it is closed.
+    if !crate::subwake::cached(core, &project.name).is_empty() {
+        return None;
+    }
     let settings = settings_from_events(core.events_after(0), &project.name).ok()?;
     next_scope(core, &project.name, plan, &settings, reading).map(Signal::StartSubcenter)
 }
@@ -91,8 +103,12 @@ pub fn stop_ended(
             .collect(),
         UsageDecision::Proceed => ended(core, project, plan),
     };
+    let cached = crate::subwake::cached(core, project);
     record_reports(core, project, plan, &ends).map_err(|e| e.to_string())?;
-    for (number, reason) in ends {
+    let ends = ends.into_iter().filter(|(number, _)| !cached.contains(number));
+    let ends = ends.map(|(number, reason)| (number, reason.name()));
+    let fresh = cached.iter().map(|number| (number.clone(), crate::subwake::CACHE));
+    for (number, reason) in fresh.chain(ends) {
         host.close(&number);
         let registry = registry_of(core);
         let Some(entry) = registry.get(&number) else { continue };
@@ -104,7 +120,7 @@ pub fn stop_ended(
             None => "session_start_rejected",
         }
         .into();
-        end.data = json!({"session": number, "is_error": false, "reason": reason.name()});
+        end.data = json!({"session": number, "is_error": false, "reason": reason});
         core.record(end.into_event(0)).map_err(|e| e.to_string())?;
         finished.insert(number);
     }
@@ -260,6 +276,29 @@ while read -r line; do
     printf '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"%s"}\n' "$text"
 done
 "#;
+
+    /// A stand-in claude whose turn reads again more context than the whole turn cost.
+    const COSTLY: &str = r#"#!/bin/sh
+echo '{"type":"system","subtype":"init","session_id":"s","model":"model-c"}'
+read -r line
+echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"ready","usage":{"input_tokens":100,"iterations":[{"input_tokens":400}]},"modelUsage":{"model-c":{"contextWindow":1000}}}'
+exec cat > /dev/null
+"#;
+
+    #[test]
+    fn a_subcenter_dearer_to_wake_than_to_start_is_ended_and_a_fresh_one_started() -> R {
+        let (_dir, mut core, mut driver) = desk("subdesk-cache", COSTLY)?;
+        turn_until(&mut core, &mut driver, |core| count(core, "session_init") >= 3);
+        let first = reports(&core);
+        assert!(
+            matches!(first.first(), Some((_, reason)) if reason == "cache"),
+            "{first:?}"
+        );
+        assert!(count(&core, "session_result") >= 1);
+        assert_eq!(count(&core, "session_start_rejected"), 0);
+        assert!(registry_of(&core).anomalies().is_empty());
+        Ok(())
+    }
 
     #[test]
     fn a_stuck_unit_of_a_subcenters_item_is_reworked_by_the_subcenter() -> R {

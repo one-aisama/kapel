@@ -1,7 +1,7 @@
 //! The terminal run loop: sets the terminal up, feeds its events to the app and restores it (R-129).
 
 use std::io;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -10,6 +10,7 @@ use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode};
 
 use crate::app::App;
+use crate::nocore::CoreAccess;
 use crate::screen;
 use crate::source::Source;
 
@@ -31,8 +32,8 @@ impl Drop for Guard {
     }
 }
 
-/// Runs the interface over the source until the owner closes it.
-pub fn run(source: Box<dyn Source>) -> io::Result<()> {
+/// Runs the interface over the source until the owner closes it; with an access it awaits a core.
+pub fn run(source: Box<dyn Source>, access: Option<Box<dyn CoreAccess>>) -> io::Result<()> {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         // Before the previous hook, so that its message stays on the normal screen.
@@ -44,7 +45,9 @@ pub fn run(source: Box<dyn Source>) -> io::Result<()> {
     execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut app = App::new(source);
+    app.waiting = access;
     while !app.quit {
+        app.retry(Instant::now());
         terminal.draw(|f| screen::draw(f, &mut app))?;
         if event::poll(POLL)? {
             handle_waiting(&mut app, waiting_event)?;
