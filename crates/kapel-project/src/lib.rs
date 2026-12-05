@@ -20,6 +20,7 @@ pub mod rulessource;
 #[cfg(test)]
 mod sample;
 pub mod skeleton;
+pub mod skeletongate;
 pub mod stack;
 pub mod stepcheck;
 pub mod steplog;
