@@ -8,7 +8,7 @@ use kapel_env::change::Actor;
 use kapel_env::class::{Class, Element, ElementKind, Topic};
 use kapel_env::package::{Package, Version};
 use kapel_journal::Who;
-use kapel_model::Role;
+use kapel_model::{Role, RunOutcome};
 use kapel_system::{edit::Edit, record::Author, system::System};
 use kapel_wire::device::device_event;
 use kapel_wire::projectlife::switch_project_system;
@@ -148,6 +148,16 @@ fn a_check_killed_by_a_signal_blocks_the_unit_and_returns_the_package() -> R {
     let kinds: Vec<_> = events.iter().map(|e| (e.kind.as_str(), &e.data)).collect();
     let data = |kind: &str| events.iter().find(|e| e.kind == kind).and_then(|e| e.data.clone());
     assert!(!events.iter().any(|e| e.kind == "merged"), "{kinds:#?}");
+    // The gate result is already in the journal; a crashed check never lets it be green.
+    let ended: Vec<_> = events
+        .iter()
+        .filter(|e| e.kind == "run_finished")
+        .map(|e| e.outcome)
+        .collect();
+    assert!(
+        !ended.is_empty() && !ended.contains(&Some(RunOutcome::Green)),
+        "{kinds:#?}"
+    );
     let crash = data("guard_crashed").ok_or("no guard crash")?;
     assert_eq!(crash["guard"], "crashing", "{kinds:#?}");
     // The restore is a new version (3) that holds the content of the previous one (1).
