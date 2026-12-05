@@ -372,6 +372,11 @@ impl<L: Live> Pages for Backend<L> {
     }
 
     fn act(&mut self, core: &mut Core, action: &Action) -> Result<Done, Refusal> {
+        if matches!(action, Action::ArchiveProject { .. } | Action::WithdrawDevice { .. })
+            && let Some(list) = self.live.runs(core.events_after(0))
+        {
+            self.list = list;
+        }
         let live = &mut self.live;
         match action {
             Action::Answer { notification, reply } => answer::answer(core, live, notification, reply, now_ms()),
@@ -492,6 +497,8 @@ mod tests {
     use kapel_metrics::MetricId;
     use kapel_model::Role;
     use kapel_plan::ItemOutcome;
+    use kapel_runs::list::Run;
+    use kapel_runs::run::{ProjectId, Requirements, RunId, RunKind};
     use kapel_wire::itemoutcome::{OutcomeAsk, record};
     use kapel_wire::planjournal::record_plan_file;
     use kapel_wire::settingslog::settings_from_events;
@@ -842,6 +849,68 @@ mod tests {
             assert!(matches!(refused, Err(Refusal::Unavailable(_))), "{refused:?}");
         }
         assert_eq!(backend.live.0, [all.clone(), all.clone(), all]);
+        Ok(())
+    }
+
+    /// Gives a run list with waiting runs of the project `p`, run 2 pinned to the device `d1`.
+    struct Runs;
+
+    impl Live for Runs {
+        fn runs(&mut self, _events: &[Recorded]) -> Option<RunList> {
+            let mut list = RunList::default();
+            for (id, device) in [(1, None), (2, Some("d1".to_owned()))] {
+                list.enqueue(Run {
+                    id: RunId(id),
+                    project: ProjectId("p".to_owned()),
+                    kind: RunKind::Short,
+                    requirements: Requirements {
+                        device,
+                        ..Requirements::default()
+                    },
+                    enqueued_at: id,
+                });
+            }
+            Some(list)
+        }
+
+        fn device_cards(&mut self, _events: &[Recorded]) -> Vec<kapel_device::DeviceCard> {
+            let card = "[[device]]\nid = \"d1\"\nos = \"linux\"\nos_version = \"1.0\"\nmemory_mib = 1024\n\
+                        env_version = \"0.1\"\nprojects = [\"p\"]\nkind = \"own\"\n\
+                        [device.processor]\ncores = 2\nmodel = \"x\"\n[device.programs]\ngit = \"2.50\"\n";
+            kapel_device::parse_devices(card).unwrap_or_default()
+        }
+    }
+
+    fn kinds(core: &Core) -> Vec<String> {
+        core.events_after(0).iter().map(|r| r.event().kind.clone()).collect()
+    }
+
+    #[test]
+    fn an_archive_cancels_the_waiting_runs_the_live_gives() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-runs-a-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        let mut backend = Backend::new(Runs);
+        let action = Action::ArchiveProject { project: "p".into() };
+        backend.act(&mut core, &action).map_err(|e| format!("{e:?}"))?;
+        let cancelled = kinds(&core).iter().filter(|k| *k == "run_cancelled").count();
+        assert_eq!((cancelled, backend.list.runs().len()), (2, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn a_withdraw_unpins_the_waiting_run_the_live_gives() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-runs-w-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        put(&mut core, "device_added", Some("d1"), json!({}))?;
+        let mut backend = Backend::new(Runs);
+        let action = Action::WithdrawDevice { device: "d1".into() };
+        backend.act(&mut core, &action).map_err(|e| format!("{e:?}"))?;
+        assert!(kinds(&core).contains(&"run_unpinned".to_owned()));
+        assert!(backend.list.pinned_to("d1").is_empty());
         Ok(())
     }
 

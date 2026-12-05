@@ -6,6 +6,7 @@ use kapel_core::pages::Refusal;
 use kapel_journal::Recorded;
 use kapel_link::{Ask, Document, Folders, Machine, NewProject};
 use kapel_plan::PlanFile;
+use kapel_runs::list::RunList;
 use kapel_sessions::SessionRecord;
 
 /// Slow work of a hook: it owns all it needs, so it runs while neither the core nor the hook is held.
@@ -132,6 +133,10 @@ pub trait Live: Send {
     }
     /// The repository of the project.
     fn repository(&mut self, _project: &str) -> Option<String> {
+        None
+    }
+    /// The run list of the running core, which an archive and a device withdraw act on; `None` leaves the list of the backend (R-134, R-137).
+    fn runs(&mut self, _events: &[Recorded]) -> Option<RunList> {
         None
     }
     /// Stops the processes of the sessions an archive closed.
