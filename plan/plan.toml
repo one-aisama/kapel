@@ -26804,3 +26804,55 @@ files = ["crates/kapel/src/harness.rs"]
 size = 90
 check = "cargo test -p kapel --lib harness::tests"
 what = """The test in the harness module of the kapel crate (crates/kapel/src/harness.rs). It fails now and then in gates under load, green alone. Find the real cause (run it many times in a loop under parallel load, read the failure text) and remove the cause; loosen no assertion, shorten no wait that guards a real condition, add no retry that hides a failure. If the cause is in product code, fix it there and name the files in the hand-in."""
+
+# ---------- units added by a sub-center for item P-051: SC-119: mutant gaps S2 a b c e and S3 (R-056)
+
+[[unit]]
+id = "U-2405"
+item = "P-051"
+title = "A unit gate retried on another device runs the mutants too"
+deps = []
+files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/feed.rs"]
+size = 90
+check = "cargo test -p kapel --lib gatejob"
+what = """A gate retried on another device ran no mutants, so such a gate could pass without the mutants step (R-056). Verify first against main (the point was reported by an executor and not checked); if the gap is not there, add only the test that pins the behaviour. Files: crates/kapel/src/gatejob.rs, feed.rs as needed."""
+
+[[unit]]
+id = "U-2406"
+item = "P-051"
+title = "The mutant commands are part of the reuse key of a stored gate"
+deps = ["U-2405"]
+files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/feed.rs"]
+size = 90
+check = "cargo test -p kapel --lib gatejob"
+what = """The [mutants] commands are not part of the key under which a stored gate result is reused, so a gate stored before [mutants] was declared can be reused without the step; a reused result may also show no mutants step (R-056). Put the commands into the key and test it. Verify first against main; if the gap is not there, add only the test."""
+
+[[unit]]
+id = "U-2407"
+item = "P-051"
+title = "A busy limiter during a mutant command is a busy report, not no result"
+deps = ["U-2406"]
+files = ["crates/kapel/src/mutantrun.rs", "crates/kapel/src/gatejob.rs"]
+size = 90
+check = "cargo test -p kapel --lib mutantrun"
+what = """When the limiter is busy while a mutant command should run, the gate gets no result instead of a busy report (R-056). Make it a busy report like the other steps and test it. Verify first against main; if the gap is not there, add only the test."""
+
+[[unit]]
+id = "U-2408"
+item = "P-051"
+title = "Surviving mutant lines are journaled"
+deps = ["U-2407"]
+files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/mutantrun.rs"]
+size = 90
+check = "cargo test -p kapel --lib gatejob"
+what = """Surviving lines are printed only to standard error (gatejob.rs mutants_exit). Journal them (one event with the commit and the lines) so the page and the review can show them, and test it (R-056). Verify first against main."""
+
+[[unit]]
+id = "U-2409"
+item = "P-051"
+title = "Test: the mutants step runs through kapel serve"
+deps = ["U-2408"]
+files = ["crates/kapel/tests/gate_mutants_serve.rs"]
+size = 90
+check = "cargo test -p kapel --test gate_mutants_serve"
+what = """There is no test of the mutants step through the served path (the earlier tests start the gate job directly). Add an integration test in crates/kapel/tests/ that serves a sample project with a [mutants] table and stand-in commands, hands a unit in and sees the mutants step in the journal, red with a surviving mutant (R-056)."""
