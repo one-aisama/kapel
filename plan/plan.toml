@@ -27669,3 +27669,15 @@ files = ["crates/kapel-tui/src/pages/processes.rs"]
 size = 70
 check = "cargo test -p kapel-tui"
 what = """In pages/processes.rs the journal rows of finished jobs become selectable after the live ones; Enter on one opens Page::Run{project, run: job.id}; merge jobs do not open. Live jobs behave as now. Selection, scrolling, filters and the state rightmost stay right. Tests: Enter on a finished row opens the Run page; a merge job does not; live rows unchanged. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+# ---------- units added by a sub-center for item P-071: main red on Windows: login folder check uses the host notion of absolute
+
+[[unit]]
+id = "U-2485"
+item = "P-071"
+title = "wire: a login folder is absolute by its own notation, on any host"
+deps = []
+files = ["crates/kapel-wire/src/connectionlife.rs"]
+size = 40
+check = "cargo test -p kapel-wire"
+what = """main is red on Windows: set_connection_dir in crates/kapel-wire/src/connectionlife.rs refuses '/home/x/one' there because Path::is_absolute needs a drive on Windows (test a_login_folder_is_set_and_replaced_and_refusals_write_nothing fails with BadDir). A login folder may belong to a device of another system, so accept a dir that starts with a slash, or is a drive path such as 'C:/dir' or 'C:\\dir' (same rule as is_windows_drive_path in kapel-sessions start.rs; keep a small private helper here), or is absolute on the host. Relative paths, blank, NUL and newline stay refused. Add a test that a slash-rooted path and a drive path are accepted and 'rel/dir' is refused, on every host."""
