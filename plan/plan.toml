@@ -27407,3 +27407,15 @@ files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/backend.rs"]
 size = 40
 check = "cargo test -p kapel-link -p kapel-pages"
 what = """R-125: add Action::SessionCommand {session, command, args} to kapel-link (action.rs), with the serde round trip in the existing all-actions test and a doc comment (the owner's command to a session: compact, context, usage, model). In kapel-pages backend.rs add the arm `Action::SessionCommand { .. } => Err(Refusal::Unavailable("not served yet".to_string()))` before GiveWord so the match stays exhaustive; the next unit serves it. Draft: the dropped unit's code is on branch unit/U-2436 (`git show unit/U-2436:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-057: main red on Windows: research desk start test spawns sh, which does not exist there
+
+[[unit]]
+id = "U-2461"
+item = "P-057"
+title = "research desk start test builds its stand-in program for each system"
+deps = []
+files = ["crates/kapel/src/researchdesk.rs"]
+size = 20
+check = "cargo test -p kapel --lib researchdesk"
+what = """The test a_started_research_stays_open_under_a_recorded_standing_center in crates/kapel/src/researchdesk.rs writes its stand-in claude program with sh and chmod, so it fails on Windows with program not found. Follow the way other tests of the crate handle it (cfg(unix) on tests that need a shell script stand-in, as in viewdesk.rs), or make the stand-in a small batch file on Windows if it is simple. Do not change production code."""
