@@ -244,6 +244,8 @@ roles.reviewer = { model = "model-b", effort = "high" }
     #[test]
     fn a_center_starts_in_the_unit_folder_with_its_role_or_the_executors() -> Result<(), Box<dyn std::error::Error>> {
         let dir = Dir(std::env::temp_dir().join(format!("kapel-centerlaunch-{}", std::process::id())));
+        // A killed earlier run with the same process id may have left its answer files: they would end the waits at once.
+        drop(std::fs::remove_dir_all(&dir.0));
         let folder = dir.0.join("units").join("U-1");
         std::fs::create_dir_all(&folder)?;
         let claude = dir.0.join("claude");
@@ -310,6 +312,8 @@ cat > /dev/null
     #[test]
     fn a_center_starts_under_the_switched_system_and_its_center_model() -> Result<(), Box<dyn std::error::Error>> {
         let dir = Dir(std::env::temp_dir().join(format!("kapel-centersystem-{}", std::process::id())));
+        // A killed earlier run with the same process id may have left its answer file: it would end the wait at once.
+        drop(std::fs::remove_dir_all(&dir.0));
         std::fs::create_dir_all(&dir.0)?;
         let claude = dir.0.join("claude");
         // After both lines of the start, `initialize` and the first prompt, it asks to write and keeps the answer.
