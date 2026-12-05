@@ -216,6 +216,7 @@ mod tests {
         let mut merge = MergeState {
             red_head: Some("abc123".to_owned()),
             waiting: vec![unit],
+            ..MergeState::default()
         };
         let red = fill("card.main_red_head", &[("head", "abc123")]);
         for main_green in [None, Some(true)] {

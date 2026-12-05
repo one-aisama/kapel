@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use super::Sample;
 use crate::data::Refusal;
 use crate::data::card::{
-    CardInfo, CardSource, Document, DoneWork, Environment, Limit, LimitChange, MergeState, Section, Structure,
-    WaitingUnit, Work, WorkState,
+    CardInfo, CardSource, Document, DoneWork, Environment, Limit, LimitChange, MergeState, MergedWork, Section,
+    Structure, WaitingUnit, Work, WorkState,
 };
 use crate::text;
 
@@ -183,8 +183,18 @@ impl CardSource for Sample {
             unit: unit.to_owned(),
             blocked: blocked.map(str::to_owned),
         };
+        let merged = |unit: &str, commit: &str, at: &str| MergedWork {
+            unit: unit.to_owned(),
+            commit: Some(commit.to_owned()),
+            at: at.to_owned(),
+        };
         (project == "shop-bot").then(|| MergeState {
             red_head: None,
+            merged: vec![
+                merged("U-11", "a1f3c09", "12.11"),
+                merged("U-10", "7be2d41", "10.11"),
+                merged("U-9", "3c8d5e7", "08.11"),
+            ],
             waiting: vec![unit("U-14", None), unit("U-15", Some("conflict with the main branch"))],
         })
     }
@@ -318,6 +328,19 @@ mod tests {
         });
         assert_eq!(shown, Some((None, vec![false, true])));
         assert_eq!(sample.merge_state("crm-sync"), None);
+    }
+
+    #[test]
+    fn the_sample_merged_units_are_the_finished_works_newest_first() {
+        let sample = Sample::default();
+        let merged = sample
+            .merge_state("shop-bot")
+            .map(|state| state.merged)
+            .unwrap_or_default();
+        let units: Vec<_> = merged.iter().map(|m| m.unit.clone()).collect();
+        let done: Vec<_> = sample.structure("shop-bot").done.into_iter().map(|w| w.unit).collect();
+        assert_eq!(units, done);
+        assert!(merged.iter().all(|m| m.commit.is_some()));
     }
 
     #[test]
