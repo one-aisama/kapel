@@ -87,6 +87,7 @@ pub mod projectlife;
 pub mod reconcile;
 mod refusals;
 pub mod release;
+pub mod reportcase;
 pub mod research;
 pub mod reviewfacts;
 pub mod rolemodel;

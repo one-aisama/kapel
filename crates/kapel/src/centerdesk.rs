@@ -17,6 +17,7 @@ use kapel_wire::centerreply::{Reply, handle_answer};
 use kapel_wire::centerturn::{CenterRef, CenterTurn, center_turn};
 use kapel_wire::connlimit::limited_connections;
 use kapel_wire::handovertext::handover_text;
+use kapel_wire::reportcase::{self, Report};
 use kapel_wire::session::{record_created, registry_of};
 use kapel_wire::subcentercase::case_owner;
 use kapel_wire::viewchange::ViewRequest;
@@ -29,6 +30,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 enum Subject {
     Unit(Case),
     Wave(Review),
+    Report(Report),
 }
 
 /// Starts a center session for a waiting unit or an ended wave and takes its answer; never more than one at a time.
@@ -124,10 +126,15 @@ impl CenterDesk {
         let cases = open_cases(&events, &project, &self.parts.plan);
         // A wave is reviewed only when no unit case is open, whoever owns it (R-043).
         let review = cases.is_empty().then(|| wavereview::pending(&events, &project));
+        let report = cases.is_empty().then(|| reportcase::pending(&events, &project));
         // A case of a live sub-center is the sub-center's until it escalates it (R-016).
         let mut cases = cases.into_iter();
         let case = cases.find(|case| case_owner(core, &project, &self.parts.plan, case).is_none());
-        if let Some(subject) = case.map(Subject::Unit).or(review.flatten().map(Subject::Wave)) {
+        if let Some(subject) = case
+            .map(Subject::Unit)
+            .or(review.flatten().map(Subject::Wave))
+            .or(report.flatten().map(Subject::Report))
+        {
             self.call(core, &events, subject, next);
         } else if let Some(request) = viewdesk::oldest(&events, &project) {
             self.retell(core, &events, request, next);
@@ -158,6 +165,10 @@ impl CenterDesk {
                 let unit = format!("wave-{}", review.wave);
                 launch_prompted(&self.parts, events, (review.seq, &unit), true, connection, |_| prompt)
             }
+            Subject::Report(report) => {
+                let prompt = reportcase::prompt(report);
+                launch_prompted(&self.parts, events, (report.seq, ""), true, connection, |_| prompt)
+            }
         };
         let started = launched.and_then(|record| self.record_launched(core, record, next.as_ref()));
         let number = match started {
@@ -176,6 +187,11 @@ impl CenterDesk {
                 let data = json!({"case": "wave", "wave": review.wave, "session": number});
                 (None, review.seq, data)
             }
+            Subject::Report(report) => (
+                None,
+                report.seq,
+                json!({"case": "report", "report": report.seq, "session": number}),
+            ),
         };
         let called = Event {
             kind: "center_called".into(),
@@ -262,6 +278,12 @@ impl CenterDesk {
         let plan = &self.parts.plan;
         let case = match &call.1 {
             Subject::Unit(case) => case,
+            Subject::Report(report) => {
+                reportcase::settle(core, (project, plan), number, report, (is_error, text));
+                self.parts.host.close(number);
+                self.open = None;
+                return Vec::new();
+            }
             Subject::Wave(review) => {
                 let applied = match is_error {
                     true => Err(ApplyError::Failed(format!("the center's turn failed: {text}"))),
@@ -323,6 +345,9 @@ impl CenterDesk {
         let case = match subject {
             Subject::Unit(case) => case,
             Subject::Wave(review) => return record_review_give_up(core, &self.parts.project.name, review, reason),
+            Subject::Report(report) => {
+                return reportcase::record_read(core, &self.parts.project.name, number, report, Some(reason));
+            }
         };
         let seen = core.events_after(0).len();
         if let Err(e) = give_up(core, &self.parts.project.name, number, case, reason) {
@@ -866,6 +891,42 @@ done
         let registry = kapel_wire::session::registry_of(&core);
         let connection = registry.get(&next.number).and_then(|e| e.record.connection.clone());
         assert_eq!(connection.as_deref(), Some("b"));
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn the_oldest_unread_report_wakes_a_fresh_center_whose_gap_is_applied_and_a_failed_turn_marks_it_read()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, mut parts) = stuck_unit("report")?;
+        parts.plan = kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?;
+        let report = |kind, text| event("demo", kind, Role::Program, None, json!({"text": text}));
+        core.record(report("research_report", "first"))?;
+        core.record(report("subcenter_report", "second"))?;
+        let mut desk = CenterDesk::new(parts, 80);
+        desk.advance(&mut core, UsageReading { percent: 90 });
+        assert_eq!(called(&core, "center_called"), 0);
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        let number = desk.open.as_ref().map(|call| call.0.clone()).ok_or("no report call")?;
+        let gap = "GAP: {\"title\":\"no rule\",\"rule\":\"R-014\"}\nnoted";
+        desk.turn_ended(&mut core, &number, false, gap);
+        assert_eq!(
+            (called(&core, "plan_item_added"), called(&core, "center_report_read")),
+            (1, 1)
+        );
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        let second = desk.open.as_ref().map(|call| call.0.clone()).ok_or("no second call")?;
+        assert_ne!(number, second);
+        desk.turn_ended(&mut core, &second, true, "boom");
+        let reads: Vec<_> = core
+            .events_after(0)
+            .iter()
+            .filter(|r| r.event().kind == "center_report_read")
+            .collect();
+        let reason = reads.last().and_then(|r| r.event().data.as_ref()?["reason"].as_str());
+        assert_eq!((reads.len(), reason), (2, Some("the center's turn failed: boom")));
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert!(desk.open.is_none());
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
