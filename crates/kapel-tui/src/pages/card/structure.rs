@@ -1,7 +1,7 @@
 //! The Structure tab of the project card: the tree of parts and works, then the journal of finished works (R-127).
 
 use crate::app::App;
-use crate::data::card::{PartState, Section, WorkState};
+use crate::data::card::{DoneWork, PartState, Section, WorkState};
 use crate::draw::rows::{Cell, Row, Table, blank, c, cs, head, info, item, text};
 use crate::draw::view::View;
 use crate::pages::{Page, PageImpl, Win};
@@ -83,10 +83,10 @@ fn tree_rows(parts: &[Section]) -> Vec<Row> {
 }
 
 /// The journal: the date and the name of every finished work.
-fn journal_rows(done: &[(String, String)]) -> Vec<Row> {
+fn journal_rows(done: &[DoneWork]) -> Vec<Row> {
     let table = Table::new(&[5], &[], STATE);
     let mut rows = vec![blank(), head(t("card.head_done"))];
-    rows.extend(done.iter().map(|(date, name)| {
+    rows.extend(done.iter().map(|DoneWork { date, name, .. }| {
         let state = cs(t("card.work_done"), theme::dim());
         info(vec![c(date), c(name), state]).t(&table)
     }));
@@ -230,6 +230,25 @@ mod tests {
         assert_eq!(finished, ["09.11", name, &t("card.work_done")]);
         assert_eq!(view.selectable(), above.len() - 1);
         assert_eq!(journal_rows(&[])[2].cells[0].text, t("card.no_done"));
+    }
+
+    #[test]
+    fn journal_rows_show_date_name_and_state_for_a_stub() {
+        let work = |date: &str, name: &str| DoneWork {
+            date: date.to_owned(),
+            name: name.to_owned(),
+            unit: "U-1".to_owned(),
+        };
+        let rows = journal_rows(&[work("01.02", "One"), work("03.04", "Two")]);
+        let shown: Vec<Vec<_>> = rows[2..]
+            .iter()
+            .map(|r| r.cells.iter().map(|c| c.text.as_str()).collect())
+            .collect();
+        let done = t("card.work_done");
+        assert_eq!(
+            shown,
+            [["01.02", "One", done.as_str()], ["03.04", "Two", done.as_str()]]
+        );
     }
 
     #[test]

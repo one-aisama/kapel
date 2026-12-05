@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use super::Sample;
 use crate::data::Refusal;
 use crate::data::card::{
-    CardInfo, CardSource, Document, Environment, Limit, LimitChange, MergeState, Section, Structure, WaitingUnit, Work,
-    WorkState,
+    CardInfo, CardSource, Document, DoneWork, Environment, Limit, LimitChange, MergeState, Section, Structure,
+    WaitingUnit, Work, WorkState,
 };
 use crate::text;
 
@@ -43,8 +43,13 @@ fn node(title: &str, sections: Vec<Section>) -> Section {
     }
 }
 
-fn done(rows: &[(&str, &str)]) -> Vec<(String, String)> {
-    rows.iter().map(|&(d, n)| (d.to_owned(), n.to_owned())).collect()
+fn done(rows: &[(&str, &str, &str)]) -> Vec<DoneWork> {
+    let work = |&(date, name, unit): &(&str, &str, &str)| DoneWork {
+        date: date.to_owned(),
+        name: name.to_owned(),
+        unit: unit.to_owned(),
+    };
+    rows.iter().map(work).collect()
 }
 
 impl Default for State {
@@ -67,9 +72,9 @@ impl Default for State {
                 leaf("Notifications", &[]),
             ],
             done: done(&[
-                ("12.11", "Message templates"),
-                ("10.11", "Payment form"),
-                ("08.11", "Stock export"),
+                ("12.11", "Message templates", "U-11"),
+                ("10.11", "Payment form", "U-10"),
+                ("08.11", "Stock export", "U-9"),
             ]),
         };
         let crm = Structure {
@@ -80,7 +85,7 @@ impl Default for State {
                 ),
                 leaf("Reports", &[("Deals report", W)]),
             ],
-            done: done(&[("09.11", "Import from a table")]),
+            done: done(&[("09.11", "Import from a table", "U-8")]),
         };
         let kapel = Structure {
             parts: vec![
@@ -247,6 +252,14 @@ impl CardSource for Sample {
 mod tests {
     use super::*;
     use crate::data::card::PartState;
+
+    #[test]
+    fn finished_works_of_the_sample_carry_unit_ids() {
+        let sample = Sample::default();
+        let units: Vec<_> = sample.structure("shop-bot").done.into_iter().map(|w| w.unit).collect();
+        assert_eq!(units, ["U-11", "U-10", "U-9"]);
+        assert_eq!(sample.structure("crm-sync").done[0].unit, "U-8");
+    }
 
     #[test]
     fn a_remark_lands_in_the_same_section() {
