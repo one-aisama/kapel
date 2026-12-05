@@ -120,6 +120,7 @@ pub mod sessionnumbers;
 pub mod sessiontask;
 mod silent;
 mod skeletonrun;
+mod skeletonwire;
 mod stepattempt;
 pub mod stepkeeper;
 mod stepmail;

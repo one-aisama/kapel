@@ -3,6 +3,7 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use crate::skeletonwire::with_skeleton_gate;
 use kapel_plan::{PlanError, PlanFile, parse_plan};
 use kapel_project::localproject::{LocalProject, parse_project};
 use kapel_reqs::doc::{Heading, parse};
@@ -57,7 +58,7 @@ pub fn load_project_or(
 pub fn read_local(project: &Path) -> Result<(PathBuf, LocalProject), String> {
     let repo = canonical("project folder", project)?;
     let file = parse_project(&read(repo.join(".kapel/project.toml"))?).map_err(|error| error.to_string())?;
-    Ok((repo, file))
+    Ok((repo.clone(), with_skeleton_gate(file, &repo)?))
 }
 
 fn read(path: PathBuf) -> Result<String, String> {
@@ -126,6 +127,47 @@ roles.reviewer = { model = "model-b", effort = "high" }
         let loaded = load_project(&dir.0)?;
         assert!(loaded.units.is_absolute() && loaded.units.is_dir());
         assert_eq!(known_requirements(&loaded.requirements), ["R-001"]);
+        Ok(())
+    }
+
+    fn gate_names(dir: &Dir, skeleton: Option<&str>, owner: &str) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+        std::fs::write(dir.0.join(".kapel/project.toml"), format!("{PROJECT}{owner}"))?;
+        if let Some(text) = skeleton {
+            std::fs::create_dir_all(dir.0.join(".kapel/template"))?;
+            std::fs::write(dir.0.join(".kapel/template/skeleton.toml"), text)?;
+        }
+        Ok(load_project(&dir.0)?
+            .file
+            .gate
+            .into_iter()
+            .map(|step| step.name)
+            .collect())
+    }
+
+    const OWNER: &str = "[[gate]]\nname = \"docs\"\nrun = \"true\"\ntimeout = 60\n";
+
+    #[test]
+    fn a_skeleton_gives_the_derived_steps_before_the_owner_step() -> Outcome {
+        let rust = "build = \"cargo build\"\nlinter = \"cargo clippy\"\ntests = \"cargo test\"\n";
+        let node = "build = \"npm run build\"\nlinter = \"\"\ntests = \"npm test\"\n";
+        let (a, b) = (Dir::new("rust")?, Dir::new("node")?);
+        assert_eq!(gate_names(&a, Some(rust), OWNER)?, ["build", "lint", "test", "docs"]);
+        assert_eq!(gate_names(&b, Some(node), OWNER)?, ["build", "test", "docs"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_skeleton_without_tests_is_refused_and_without_skeleton_the_owner_gate_stays() -> Outcome {
+        let (a, b) = (Dir::new("notests")?, Dir::new("none")?);
+        std::fs::write(a.0.join(".kapel/project.toml"), PROJECT)?;
+        std::fs::create_dir_all(a.0.join(".kapel/template"))?;
+        std::fs::write(a.0.join(".kapel/template/skeleton.toml"), "build = \"make\"\n")?;
+        let error = load_project(&a.0).err();
+        assert!(
+            matches!(&error, Some(text) if text.contains("skeleton.toml")),
+            "{error:?}"
+        );
+        assert_eq!(gate_names(&b, None, OWNER)?, ["docs"]);
         Ok(())
     }
 
