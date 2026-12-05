@@ -26602,3 +26602,25 @@ files = ["crates/kapel-tui/src/pages/sessions.rs", "crates/kapel-tui/src/pages/n
 size = 60
 check = "cargo test -p kapel-tui"
 what = """SC-110 item H. The Sessions search (crates/kapel-tui/src/pages/sessions.rs, grep the search filter) matches the raw project name, not the shown system label for sessions of no project; make it match what the row shows. The device name local is a constant in both crates/kapel-tui/src/pages/newproject.rs and crates/kapel-tui/src/live/other.rs: define it once (a pub(crate) const in one module) and use it in both. Tests: searching the shown label finds the row; behaviour of both pages unchanged."""
+
+# ---------- units added by a sub-center for item P-053: R-065 bisection probes in the common run list (SC-91b open question, center decided)
+
+[[unit]]
+id = "U-2386"
+item = "P-053"
+title = "The check of a bisection is an entry kind of the common run list"
+deps = []
+files = ["crates/kapel/src/gaterun.rs"]
+size = 70
+check = "cargo test -p kapel gaterun"
+what = """In crates/kapel/src/gaterun.rs add a mark of its own (as the revert, merge and rollback ones) and begin_bisect(core, project, device) that records run_queued and run_started of kind HoldsOtherWork under a fresh run number (a bisection belongs to a snapshot, not to a unit: the unit field of the data stays empty text), plus end_left_bisects that ends with no result the open entries of that mark, like end_left_reverts. gaterun::end already ends any mark. Test in the same file: begin, the list shows it running on the device; end ends it; a left entry is ended by the sweep and no entry of another mark is touched. Read the revert functions of the same file first and copy their shape."""
+
+[[unit]]
+id = "U-2387"
+item = "P-053"
+title = "A bisection after a red full run holds one run list entry from its start to its end"
+deps = ["U-2386"]
+files = ["crates/kapel/src/fullrunner.rs"]
+size = 90
+check = "cargo test -p kapel fullrunner"
+what = """In crates/kapel/src/fullrunner.rs, when a bisection of a red snapshot starts (the branch that calls spawn_bisect) record gaterun::begin_bisect with the device name of the place (retryplace::device_name), keep the run id in the Bisecting struct, and end it when the thread is joined: Green when it found a guilty merge, NoResult when it found none, panicked or was inconclusive. The probes run on a thread with no core, so the whole bisection is one entry, not one per probe. Sweep the entries left open by a previous process with gaterun::end_left_bisects once, like the revert sweep (the swept flag), never while a bisection is running. Use the existing noted() helper for failed writes. Test: a red snapshot with several merges; while the bisection runs the run list shows one running entry on the device; after it ends the list is empty and one run_finished exists; a left open entry of a restart is ended and no other."""
