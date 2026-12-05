@@ -27771,3 +27771,115 @@ files = ["crates/kapel/src/retryplace.rs"]
 size = 70
 check = "cargo test -p kapel --lib retryplace"
 what = """Add a test selected by the check below that runs the real path: a project with [mutants] whose unit gate gave no result and is retried on a fleet device ends with a mutants step in its gate, and a project without [mutants] is unchanged (R-056, R-064)."""
+
+# ---------- units added by a sub-center for item P-015: SC-126 audit gap 11: runs and devices
+
+[[unit]]
+id = "U-2494"
+item = "P-015"
+title = "Retry placement checks the fit of the device pool"
+deps = []
+files = ["crates/kapel/src/retryfit.rs", "crates/kapel/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel retryfit"
+what = """New file crates/kapel/src/retryfit.rs (add `pub mod retryfit;` to lib.rs). `place_fit(fleet, local_os, attempt, capacity: Option<&Placer>, needs: &Requirements) -> Option<Arc<RemoteRepo>>`: the device of a further try as retryplace::place gives it, but a device whose view in the placer offer does not fit (kapel_runs::device::fit with the offer's min_free_cpu is not Fits: memory floor, free processor) is skipped to the next try number in the rotation; this device (None) counts as fitting; a device with no view in the offer passes (unknown fact); when no device of the rotation fits, the plain rotation answer is kept, a retry must go somewhere. Add a pub(crate) method on Placer in the same file (impl block) that tells the fit of a named device. Tests with an offer: a busy device is skipped, a free one is taken, no capacity gives the plain rotation. Basis: R-067, R-064."""
+
+[[unit]]
+id = "U-2495"
+item = "P-015"
+title = "The merge stack places its retries by fit and keeps the device pool capacity"
+deps = ["U-2494"]
+files = ["crates/kapel/src/mergestack.rs", "crates/kapel/src/feed.rs"]
+size = 80
+check = "cargo test -p kapel mergestack"
+what = """In crates/kapel/src/mergestack.rs add a field `capacity: Option<Placer>` to the stack and in feed.rs a builder `with_capacity(placer)` of LocalFeed that gives it to the stack (later units give it to the full runner and reviews too). In `fill`, call retryfit::place_fit instead of retryplace::place, with needs of the local system. Test: a stack with a busy fleet device in the offer places the first retry of a merge on this device (stand-in claude, as the existing mergestack tests do). Basis: R-067, R-074."""
+
+[[unit]]
+id = "U-2496"
+item = "P-015"
+title = "The merge window is capped by the free cores of the device pool"
+deps = []
+files = ["crates/kapel/src/poolcores.rs", "crates/kapel/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel poolcores"
+what = """New file crates/kapel/src/poolcores.rs (add `pub mod poolcores;` to lib.rs): `free_cores(capacity: Option<&Placer>, local_cores: u32) -> u32`: this machine's cores plus the free cores of every device in the placer offer (its card cores times free processor percent, rounded down), never below 1; without a placer the machine's cores alone. Tests with an offer. Basis: R-074."""
+
+[[unit]]
+id = "U-2497"
+item = "P-015"
+title = "The merge stack sizes its window by the pool cores"
+deps = ["U-2495", "U-2496"]
+files = ["crates/kapel/src/mergestack.rs"]
+size = 60
+check = "cargo test -p kapel mergestack"
+what = """In crates/kapel/src/mergestack.rs `fill`, replace the free capacity taken from std::thread::available_parallelism by poolcores::free_cores(self.capacity.as_ref(), local cores). Test: a stack with a pool of two idle two-core devices gets a window larger than the local cores allow, a busy pool leaves the local cores. Basis: R-074."""
+
+[[unit]]
+id = "U-2498"
+item = "P-015"
+title = "The full runner places its tries by fit"
+deps = ["U-2495"]
+files = ["crates/kapel/src/fullrunner.rs", "crates/kapel/src/feed.rs"]
+size = 85
+check = "cargo test -p kapel fullrunner"
+what = """In crates/kapel/src/fullrunner.rs add a field `capacity: Option<Placer>` to FullRunner and use retryfit::place_fit in its four retryplace::place calls (full run, next try, bisect, rollback); in feed.rs `with_capacity` also sets `full.capacity`. Test: a busy fleet device in the offer is skipped by the first full-run retry. Basis: R-067, R-064."""
+
+[[unit]]
+id = "U-2499"
+item = "P-015"
+title = "Gate reviews place their retries by fit"
+deps = ["U-2498"]
+files = ["crates/kapel/src/reviews.rs", "crates/kapel/src/feed.rs"]
+size = 80
+check = "cargo test -p kapel reviews"
+what = """In crates/kapel/src/reviews.rs add `set_capacity(Option<Placer>)` to the reviews and use retryfit::place_fit in the two retryplace::place calls (launch, retried); feed.rs `with_capacity` calls it. Test: a gate without a result is retried on this device when the only fleet device is busy in the offer. Basis: R-067, R-064."""
+
+[[unit]]
+id = "U-2500"
+item = "P-015"
+title = "The merge job retry places by fit"
+deps = ["U-2497", "U-2499"]
+files = ["crates/kapel/src/mergejob.rs", "crates/kapel/src/mergestack.rs"]
+size = 70
+check = "cargo test -p kapel mergejob"
+what = """In crates/kapel/src/mergejob.rs `no_result` takes the capacity (Option<&Placer>) and uses retryfit::place_fit for the next try; settle_on and its caller in mergestack.rs pass it. Test: a merge without a result goes on to this device when the fleet device is busy in the offer. Basis: R-067, R-064."""
+
+[[unit]]
+id = "U-2501"
+item = "P-015"
+title = "Estimate the kind of a unit run from the past runs"
+deps = []
+files = ["crates/kapel-wire/src/runestimate.rs", "crates/kapel-wire/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-wire runestimate"
+what = """New file crates/kapel-wire/src/runestimate.rs (add module to lib.rs): `unit_run_kind(events, project, short_run_seconds) -> RunKind`: Short when the last finished unit run of the project (run_started to run_finished, not a full run) took at most the limit, Long when longer, Short without history; mirror kapel/src/fullrunner.rs full_kind and last_full_run_ms. Tests. Basis: R-049."""
+
+[[unit]]
+id = "U-2502"
+item = "P-015"
+title = "A unit run takes its kind from the estimate"
+deps = ["U-2501"]
+files = ["crates/kapel-wire/src/sessionexec.rs"]
+size = 60
+check = "cargo test -p kapel-wire sessionexec"
+what = """In crates/kapel-wire/src/sessionexec.rs `needs`, a unit nobody waits for gets runestimate::unit_run_kind instead of the fixed Short (the unit others wait for stays HoldsOtherWork); pass the journal events and the setting short_run_seconds. Test: after a long finished unit run the next unit run is queued as Long. Basis: R-049."""
+
+[[unit]]
+id = "U-2503"
+item = "P-015"
+title = "Remove the unused needs_of"
+deps = []
+files = ["crates/kapel/src/runneeds.rs"]
+size = 40
+check = "cargo test -p kapel runneeds"
+what = """Delete `needs_of` and its tests from crates/kapel/src/runneeds.rs (nothing outside its tests calls it); keep kind_of and drop imports that become unused. Basis: audit dead twin."""
+
+[[unit]]
+id = "U-2504"
+item = "P-015"
+title = "Remove the unused enqueue_parts"
+deps = []
+files = ["crates/kapel/src/runparts.rs"]
+size = 40
+check = "cargo test -p kapel runparts"
+what = """Delete `enqueue_parts` and its tests from crates/kapel/src/runparts.rs (nothing outside its tests calls it); keep limit_secs and parts_of and drop imports that become unused. Basis: audit dead twin."""
