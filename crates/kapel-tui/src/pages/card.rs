@@ -2,6 +2,7 @@
 
 pub mod info;
 pub mod jobs;
+pub mod linkpick;
 pub mod sessions;
 pub mod settings;
 pub mod state;
@@ -38,6 +39,7 @@ const OWN_HINTS: [Hints; 6] = [
         ("Enter", "card.hint_system"),
         ("m", "card.hint_model"),
         ("e", "card.hint_effort"),
+        ("c", "card.hint_links"),
     ],
 ];
 
