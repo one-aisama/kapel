@@ -27453,7 +27453,7 @@ what = """In the project crate, new file baselinelog.rs (module added to lib.rs)
 id = "U-2464"
 item = "P-076"
 title = "Re-baseline of changed requirements with review"
-deps = ["U-2462", "U-2463"]
+deps = ["U-2462", "U-2487"]
 files = ["crates/kapel/src/wire_rebaseline.rs", "crates/kapel/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel --lib wire_rebaseline"
@@ -27483,7 +27483,7 @@ what = """Add the command `kapel baseline --project <dir> --what <text> --why <t
 id = "U-2467"
 item = "P-076"
 title = "The structure and the steps use the current baseline"
-deps = ["U-2463"]
+deps = ["U-2487"]
 files = ["crates/kapel-project/src/steplog.rs"]
 size = 60
 check = "cargo test -p kapel-project"
@@ -27503,7 +27503,7 @@ what = """In the reqs crate ready.rs: add NotReady::OldBaseline and ready_on(ver
 id = "U-2469"
 item = "P-076"
 title = "The release path records and checks the baseline"
-deps = ["U-2463", "U-2468"]
+deps = ["U-2487", "U-2468"]
 files = ["crates/kapel-wire/src/release.rs"]
 size = 80
 check = "cargo test -p kapel-wire"
@@ -27681,3 +27681,25 @@ files = ["crates/kapel-wire/src/connectionlife.rs"]
 size = 40
 check = "cargo test -p kapel-wire"
 what = """main is red on Windows: set_connection_dir in crates/kapel-wire/src/connectionlife.rs refuses '/home/x/one' there because Path::is_absolute needs a drive on Windows (test a_login_folder_is_set_and_replaced_and_refusals_write_nothing fails with BadDir). A login folder may belong to a device of another system, so accept a dir that starts with a slash, or is a drive path such as 'C:/dir' or 'C:\\dir' (same rule as is_windows_drive_path in kapel-sessions start.rs; keep a small private helper here), or is absolute on the host. Relative paths, blank, NUL and newline stay refused. Add a test that a slash-rooted path and a drive path are accepted and 'rel/dir' is refused, on every host."""
+
+# ---------- cut of U-2463 by the center: unit size 198 lines over the limit. U-2463 dropped; its draft is on unit/U-2463.
+
+[[unit]]
+id = "U-2486"
+item = "P-076"
+title = "Baseline entries read from the journal"
+deps = []
+files = ["crates/kapel-project/src/baselinelog.rs", "crates/kapel-project/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-project"
+what = """In the project crate, new file baselinelog.rs (module added to lib.rs): the journal kind baseline_made with data {number, requirements_sha256, what, why}. Types Entry{number, sha, what, why}; entries(project, events) -> Vec<Entry> (the first entry is read from the counted BaseVersion step event, which keeps baseline and requirements_sha256; its what and why are the words 'first baseline' and 'template'; later entries from baseline_made events of the project) and current(project, events) -> Option<u32>. Tests through real journal events with the first-baseline case. Draft: the dropped unit's code is on branch unit/U-2463 (`git show unit/U-2463:<path>`); take only this part."""
+
+[[unit]]
+id = "U-2487"
+item = "P-076"
+title = "Baseline event with refusals"
+deps = ["U-2486"]
+files = ["crates/kapel-project/src/baselinelog.rs"]
+size = 80
+check = "cargo test -p kapel-project"
+what = """In baselinelog.rs add event(project, who, events, sha, what, why) -> Result<Event, Refusal> building a baseline_made event; refuses: no first baseline, same sha as the latest entry, blank what, blank why; the number is the latest plus one. Test of each refusal and of the made event appended and read back. Draft: the dropped unit's code is on branch unit/U-2463; take only this part."""
