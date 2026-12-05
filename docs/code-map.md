@@ -739,6 +739,7 @@
 | `crates/kapel/src/sessiontask.rs` | The start of one hosted session: what it is started with and what it shows (R-005, R-010). |
 | `crates/kapel/src/silent.rs` | Breaks off the working sessions that went silent past the threshold of their project (R-101). |
 | `crates/kapel/src/skeletonrun.rs` | The runs of the Skeleton step: one command in its own gate, and the skeleton checks of the system (R-145, R-110). |
+| `crates/kapel/src/skeletonwire.rs` | Puts the gate derived from the project's skeleton.toml into a loaded project (R-110). |
 | `crates/kapel/src/stepattempt.rs` | One attempt on a template step, after the program has committed the project folder (R-109, R-110, R-023). |
 | `crates/kapel/src/stepkeeper.rs` | The step keeper: records the template steps of creation sessions and sends the next one (R-109, R-124, R-010). |
 | `crates/kapel/src/stepmail.rs` | The state of one creation session's template steps and the messages it waits for (R-109, R-124). |
