@@ -100,6 +100,7 @@ pub mod remotesandbox;
 pub mod remoteserve;
 pub mod remover;
 mod reportcheck;
+pub mod researchdesk;
 pub mod resume;
 pub mod retryplace;
 mod reviewjournal;
