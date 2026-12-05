@@ -7,7 +7,7 @@ use crate::draw::view::View;
 use crate::pages::device::{memory_text, state_of};
 use crate::pages::device_new::DeviceForm;
 use crate::pages::{Page, PageImpl, Win};
-use crate::text::{fill, t};
+use crate::text::t;
 use crate::theme;
 
 /// System, busy places and memory between the device and its state.
@@ -81,6 +81,7 @@ mod tests {
     use super::*;
     use crate::data::devices::Presence;
     use crate::shot::{press, sample_app, typed};
+    use crate::text::fill;
     use ratatui::crossterm::event::KeyCode;
 
     fn page() -> App {
