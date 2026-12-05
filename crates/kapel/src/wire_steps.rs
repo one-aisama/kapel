@@ -11,6 +11,7 @@ use kapel_journal::{Event, Recorded, Who};
 use kapel_model::outcome::RunOutcome;
 use kapel_project::description::Description;
 use kapel_project::retelling::Retelling;
+use kapel_project::skeletongate::derive_gate;
 use kapel_project::stack::StackRecord;
 use kapel_project::stepcheck::Evidence;
 use kapel_project::steplog;
@@ -156,7 +157,19 @@ pub fn record_step(
                 let (ids, problems) = (failed.join(", "), skeleton.problems());
                 return Err(refused(format!("skeleton checks not green: {ids}; {problems:?}")));
             }
-            record(Evidence::Skeleton(&skeleton)).map_err(|error| format!("{error}: {:?}", skeleton.problems()))
+            let mut event =
+                record(Evidence::Skeleton(&skeleton)).map_err(|error| format!("{error}: {:?}", skeleton.problems()))?;
+            let text = std::fs::read_to_string(files.repo.join(".kapel/template/skeleton.toml"))
+                .map_err(|error| error.to_string())?;
+            let derived = derive_gate(&text).map_err(|error| refused(format!("{error:?}")))?;
+            let gate_steps: Vec<_> = derived
+                .iter()
+                .map(|s| serde_json::json!({"name": s.name, "run": s.run, "heavy": s.heavy, "timeout": s.timeout}))
+                .collect();
+            if let Some(data) = event.data.as_mut().and_then(serde_json::Value::as_object_mut) {
+                data.insert("gate_steps".into(), gate_steps.into());
+            }
+            Ok(event)
         }
         Step::Plan => record(Evidence::Plan {
             items: files.plan.items.len(),
@@ -510,9 +523,19 @@ decision = { owner = { option = 0 } }"#,
             let mut dir = Dir::new(&format!("step-skeleton-{index}"))?;
             walk(&mut dir, Step::Skeleton)?;
             commit_skeleton(&dir.0, ["true", linter, "true"])?;
-            let error = record_step(&dir.0, &dir.events()?, who(), Step::Skeleton, &env("claude")).err();
-            assert_eq!(error.is_none(), expected.is_empty(), "{error:?}");
-            assert!(error.is_none_or(|error| error.contains(expected)));
+            let result = record_step(&dir.0, &dir.events()?, who(), Step::Skeleton, &env("claude"));
+            assert_eq!(result.is_ok(), expected.is_empty(), "{result:?}");
+            match result {
+                Ok(event) => {
+                    let steps = event.data.as_ref().and_then(|data| data.get("gate_steps"));
+                    let steps = steps.and_then(serde_json::Value::as_array).ok_or("no gate_steps")?;
+                    let got: Vec<_> = steps.iter().map(|s| (s["name"].as_str(), s["run"].as_str())).collect();
+                    let want = [("build", "true"), ("lint", linter), ("test", "true")];
+                    assert_eq!(got, want.map(|(name, run)| (Some(name), Some(run))));
+                    assert!(steps.iter().all(|s| s["heavy"] == true && s["timeout"] == 30));
+                }
+                Err(error) => assert!(error.contains(expected)),
+            }
         }
         Ok(())
     }
