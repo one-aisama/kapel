@@ -7,9 +7,10 @@ pub use crate::sessiontask::{HostEvent, Launching, Seen, Tag};
 
 use crate::hostprep::{Prepare, run_prepared};
 use crate::sessiontask::{Asked, Command, Reply, run};
+use crate::transcript::Transcripts;
 use kapel_link::{Ask, Conversation};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -68,13 +69,22 @@ pub struct Host {
 impl Host {
     /// Starts the host thread.
     pub fn new() -> Result<Host, String> {
+        Self::start(Asked::default())
+    }
+
+    /// Starts the host thread with conversations that are also kept in the folder, so a host over the same folder
+    /// later shows them as closed (R-125).
+    pub fn with_transcript_folder(folder: impl Into<PathBuf>) -> Result<Host, String> {
+        Self::start(Asked::keeping(Transcripts::in_folder(folder)))
+    }
+
+    fn start(asked: Asked) -> Result<Host, String> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|e| format!("the session host runtime: {e}"))?;
         let (orders, received) = unbounded_channel();
         let (seen, events) = mpsc::channel();
-        let asked = Asked::default();
         let shared = asked.clone();
         let thread = std::thread::Builder::new()
             .name("session-host".into())
@@ -224,6 +234,11 @@ impl Host {
         let takes = number.starts_with("creation-") || number.starts_with("owner-") && talk.busy;
         talk.open = takes && unitless.contains(number) && self.asked.transcripts.live(number);
         Some(talk)
+    }
+
+    /// Whether this host runs the session now, as against only keeping its file.
+    pub fn runs(&self, number: &str) -> bool {
+        self.asked.transcripts.live(number)
     }
 
     /// Closes a session; its Closed event follows.
@@ -513,6 +528,27 @@ mod tests {
         let talk = host.talk("owner-7").ok_or("no conversation")?;
         assert_eq!((talk.entries.as_slice(), talk.open), (prompt.as_slice(), false));
         assert_eq!(talk.ask, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_second_host_over_the_folder_shows_the_closed_conversation() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("kapel-host-kept-{}", std::process::id()));
+        let host = Host::with_transcript_folder(&dir)?;
+        let mut l = launching("sh")?;
+        l.args = vec!["-c".into(), ASKING.into(), "AskUserQuestion".into()];
+        l.tag.record.number = "owner-7".into();
+        l.tag.unit = String::new();
+        host.launch(l)?;
+        assert_eq!(polled(&host, 1).len(), 1);
+        host.close("owner-7");
+        assert!(matches!(polled(&host, 1).as_slice(), [Seen::Closed(None)]));
+        let before = host.talk("owner-7").ok_or("no conversation")?;
+        let later = Host::with_transcript_folder(&dir)?;
+        let after = later.talk("owner-7").ok_or("nothing kept")?;
+        assert!(!before.entries.is_empty() && !after.open);
+        assert_eq!(after.entries, before.entries);
+        let _ = std::fs::remove_dir_all(dir);
         Ok(())
     }
 }

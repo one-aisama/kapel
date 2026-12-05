@@ -154,6 +154,14 @@ pub(crate) struct Asked {
 }
 
 impl Asked {
+    /// Nothing asked yet, the conversations kept in `transcripts`.
+    pub(crate) fn keeping(transcripts: Transcripts) -> Self {
+        Self {
+            transcripts,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn requests(&self) -> MutexGuard<'_, HashMap<String, VecDeque<String>>> {
         // The map stays usable whatever a panicking holder of the lock did.
         self.requests.lock().unwrap_or_else(PoisonError::into_inner)

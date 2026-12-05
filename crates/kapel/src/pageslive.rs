@@ -375,7 +375,11 @@ impl Live for HostLive {
     }
 
     fn conversation(&mut self, session: &str) -> Option<Conversation> {
-        self.hosts().find_map(|host| host.talk(session))
+        // A host that only keeps the file of a session of another host must not answer first.
+        let holder = self.hosts().find(|host| host.runs(session));
+        holder
+            .and_then(|host| host.talk(session))
+            .or_else(|| self.hosts().find_map(|host| host.talk(session)))
     }
 
     fn say(&mut self, session: &str, text: &str) -> Result<(), Refusal> {
@@ -660,6 +664,28 @@ mod tests {
     }
 
     #[test]
+    fn a_session_of_the_second_host_is_open_though_the_first_keeps_its_file() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let (dir, repo) = sample("pageskeptsecond")?;
+        let kept = dir.0.join("transcripts");
+        let second = Arc::new(Host::with_transcript_folder(&kept)?);
+        let mut l = launching("sh")?;
+        l.args = vec!["-c".into(), ASKING.into()];
+        l.tag.record.number = "creation-7".into();
+        l.tag.unit = String::new();
+        second.launch(l)?;
+        assert_eq!(polled(&second, 1).len(), 1);
+        let served = Some(("other".to_string(), repo));
+        let first = Arc::new(Host::with_transcript_folder(&kept)?);
+        let mut live = HostLive::new(first.clone()).with_further(second.clone(), served, None);
+        assert!(first.talk("creation-7").is_some_and(|talk| !talk.open));
+        assert!(live.conversation("creation-7").is_some_and(|talk| talk.open));
+        live.close_sessions(&["creation-7".into()]);
+        assert!(matches!(polled(&second, 1).as_slice(), [Seen::Closed(None)]));
+        Ok(())
+    }
+
+    #[test]
     fn an_ask_of_a_session_of_the_second_project_is_listed_and_answered() -> Result<(), Box<dyn std::error::Error>> {
         let (_dir, repo) = sample("pagessecond")?;
         let second = Arc::new(Host::new()?);
@@ -852,7 +878,7 @@ mod tests {
         let mut sh = std::process::Command::new("sh");
         sh.args(["-c", write, "sh", "#!/bin/sh\nread -r line; read -r line\n"]);
         assert!(sh.arg(&claude).status()?.success());
-        let fresh = Arc::new(Host::new()?);
+        let fresh = Arc::new(Host::with_transcript_folder(dir.0.join("transcripts"))?);
         let parts = Arc::new(CreationParts {
             host: fresh.clone(),
             claude: claude.to_string_lossy().into_owned(),
@@ -869,7 +895,8 @@ mod tests {
             extra_devices: Vec::new(),
             system: "web".into(),
         };
-        let first = Arc::new(Host::new()?);
+        let kept = dir.0.join("transcripts");
+        let first = Arc::new(Host::with_transcript_folder(&kept)?);
         let refusing: Newcomer = Box::new(|_, _| Err("no driver".into()));
         let mut live = HostLive::new(first.clone()).with_newcomer(refusing);
         let refused = live.start_creation_session(&mut core, &new);
@@ -885,7 +912,7 @@ mod tests {
         let session = events.find(|e| e.kind == "session_created");
         let number = session.and_then(|e| e.who.session.clone()).ok_or("not journaled")?;
         assert!(!polled(&fresh, 1).is_empty());
-        assert!(first.talk(&number).is_none());
+        assert!(first.talk(&number).is_some_and(|talk| !talk.open));
         assert!(live.conversation(&number).is_some());
         assert_eq!(live.plan("demo").map(|plan| plan.units.len()), Some(1));
         // Once served, the hook is not asked again: this live has no parts of a first driver.
