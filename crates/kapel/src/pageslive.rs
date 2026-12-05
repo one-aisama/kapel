@@ -15,6 +15,7 @@ use crate::pagesfolders;
 use crate::pagesoutside::OutsideListing;
 use crate::pagessshfolders;
 use crate::projectfiles::{load_project, load_project_or, read_local};
+use crate::runmirror::RunMirror;
 use crate::systemsession::launch_system_session;
 use crate::wire_rules::load_rules;
 use crate::wire_versions::answer_version;
@@ -27,6 +28,7 @@ use kapel_pages::live::{CreationEnd, Job, Live, SessionEnd};
 use kapel_pages::sessionactions::Parameters;
 use kapel_plan::PlanFile;
 use kapel_project::projectfolders::project_folders;
+use kapel_runs::list::RunList;
 use kapel_sessions::{NewSession, OwnerReply, Registry, SessionRecord};
 use kapel_wire::planrebuild::from_journal;
 use std::path::{Path, PathBuf};
@@ -392,6 +394,10 @@ impl Live for HostLive {
         pagesdevices::machines(events, self.served_name(), &self.loads.snapshot())
     }
 
+    fn runs(&mut self, events: &[Recorded]) -> Option<RunList> {
+        Some(RunMirror::of_all_projects(events).list)
+    }
+
     fn device_cards(&mut self, events: &[Recorded]) -> Vec<DeviceCard> {
         pagesdevices::cards(events, self.served_name())
     }
@@ -609,10 +615,14 @@ mod tests {
     use crate::sessiontask::tests::launching;
     use crate::wire_register::register_event;
     use kapel_claude::Incoming;
+    use kapel_core::pages::Pages;
     use kapel_model::Role;
+    use kapel_pages::backend::Backend;
     use kapel_project::card::ProjectKind;
+    use kapel_runs::run::{Requirements, RunId, RunKind};
     use kapel_sessions::{Effort, Permissions, created_event};
     use kapel_wire::planjournal::record_plan_file;
+    use kapel_wire::runevents::record_run_queued_with;
     use std::time::{Duration, Instant};
 
     /// A stand-in that asks a question on a user message and echoes each answer it gets.
@@ -1210,6 +1220,54 @@ while read -r line; do case "$line" in *'"type":"user"'*)
         let other = Refusal::Unavailable("there is no folder browser for the device far".into());
         assert_eq!(live.folders("far", &path), Err(other.clone()));
         assert_eq!(live.create_folder("far", &made), Err(other));
+        Ok(())
+    }
+
+    /// A journal with the project `demo` and one waiting run of it, pinned to `device` when it is given.
+    fn waiting(
+        name: &str,
+        device: Option<&str>,
+    ) -> Result<(crate::testdir::TestDir, Core), Box<dyn std::error::Error>> {
+        let dir = crate::testdir::TestDir::new("kapel-pageslive", name)?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let who = serde_json::from_value(serde_json::json!({"role": "owner"}))?;
+        let registered = register_event(core.events_after(0), "demo", ProjectKind::New, who)?;
+        core.record(registered.ok_or("already registered")?.1)?;
+        if let Some(id) = device {
+            let data = serde_json::json!({"os": "linux", "os_version": "1", "memory_mib": 1024, "cores": 2, "cpu_model": "x",
+                "programs": {}, "env_version": "1", "projects": ["demo"], "kind": "own"});
+            let added = serde_json::json!({"seq": 0, "kind": "device_added", "project": "demo", "device": id, "data": data, "who": {"role": "program"}});
+            core.record(serde_json::from_value(added)?)?;
+        }
+        let needs = Requirements {
+            device: device.map(str::to_owned),
+            ..Requirements::default()
+        };
+        record_run_queued_with(&mut core, "demo", RunId(1), "U-1", RunKind::Short, &needs)?;
+        Ok((dir, core))
+    }
+
+    fn recorded(core: &Core, kind: &str) -> bool {
+        core.events_after(0).iter().any(|r| r.event().kind == kind)
+    }
+
+    #[test]
+    fn an_archive_cancels_the_waiting_run_of_the_journal() -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, mut core) = waiting("archive-run", None)?;
+        let mut backend = Backend::new(HostLive::new(Arc::new(Host::new()?)));
+        let action = kapel_link::Action::ArchiveProject { project: "demo".into() };
+        backend.act(&mut core, &action).map_err(|e| format!("{e:?}"))?;
+        assert!(recorded(&core, "run_cancelled"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_withdraw_unpins_the_waiting_run_of_the_journal() -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, mut core) = waiting("withdraw-run", Some("d1"))?;
+        let mut backend = Backend::new(HostLive::new(Arc::new(Host::new()?)));
+        let action = kapel_link::Action::WithdrawDevice { device: "d1".into() };
+        backend.act(&mut core, &action).map_err(|e| format!("{e:?}"))?;
+        assert!(recorded(&core, "run_unpinned"));
         Ok(())
     }
 }
