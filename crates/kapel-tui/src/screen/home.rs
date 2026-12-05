@@ -55,8 +55,8 @@ pub fn draw(buf: &mut Buffer, l: &Lay, app: &mut App) {
             "shell.no_core"
         };
         put(buf, tx, r.y + 4, &t(key), theme::accent(), room);
-        // No window is open here, so the home box itself shows why the core did not start.
-        if let Some(error) = &app.toast {
+        // The footer already shows the toast; the box shows it only when a confirm text took the footer.
+        if let (Some(error), Some(_)) = (&app.toast, &app.confirm) {
             put(buf, tx, r.y + 5, error, theme::bright(), room);
         }
     } else if count > 0 {
@@ -102,6 +102,34 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(w, h)).expect("terminal");
         terminal.draw(|f| crate::screen::draw(f, &mut app)).expect("frame");
         (app, terminal.backend().buffer().clone())
+    }
+
+    struct Stub;
+
+    impl crate::nocore::CoreAccess for Stub {
+        fn connect(&mut self) -> Option<Box<dyn crate::source::Source>> {
+            None
+        }
+        fn start(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_toast_while_a_core_is_awaited_shows_once() {
+        let mut app = App::new(Box::new(Offline));
+        app.waiting = Some(Box::new(Stub));
+        app.toast = Some("the core did not start".to_string());
+        let mut terminal = Terminal::new(TestBackend::new(160, 48)).expect("terminal");
+        terminal.draw(|f| crate::screen::draw(f, &mut app)).expect("frame");
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert_eq!(text.matches("the core did not start").count(), 1);
     }
 
     #[test]
