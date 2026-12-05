@@ -656,14 +656,23 @@ done
                 desk.dropped(&mut core, &number, None);
             }
             assert_eq!((called(&core, outcome), desk.open.is_none()), (before + 1, true));
-            let titles: Vec<_> = waiting_from_events(core.events_after(0))
-                .into_iter()
-                .map(|i| i.title)
-                .collect();
+            let items = waiting_from_events(core.events_after(0));
             let gave_up = called(&core, "wave_review_gave_up");
-            assert_eq!(titles.len(), gave_up);
+            assert_eq!(items.len(), gave_up);
             if outcome == "wave_review_gave_up" {
-                assert!(titles.last().is_some_and(|t| t.contains("wave 1") && t.contains(": ")));
+                let event = core
+                    .events_after(0)
+                    .iter()
+                    .map(|e| e.event())
+                    .rfind(|e| e.kind == "wave_review_gave_up")
+                    .ok_or("no give-up event")?;
+                let reason = event.data.as_ref().and_then(|d| d["reason"].as_str());
+                let reason = reason.filter(|r| !r.is_empty()).ok_or("no reason")?;
+                let item = items.last().ok_or("no item")?;
+                let title = format!("The review of wave 1 is given up: {reason}");
+                assert_eq!(item.title, title);
+                let seq = event.cause.ok_or("no cause")?;
+                assert_eq!(item.id, format!("wave-review-gave-up-demo-{seq}"));
             }
             core.record(wave.clone())?;
         }
