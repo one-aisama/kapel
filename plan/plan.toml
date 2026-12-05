@@ -26358,3 +26358,75 @@ files = ["crates/kapel/tests/fleet_package.rs", "crates/kapel/src/placer.rs", "c
 size = 60
 check = "cargo test -p kapel"
 what = """R-055, flaky test a_device_with_a_newer_package_gets_a_line_only_after_its_repair (crates/kapel/tests/fleet_package.rs): red in two gates of a unit that did not touch it, then green on the same commit. In one of them the assert that no run_started event exists before the repair of the device package found one. First confirm the cause by reading the test and the code it drives; fix it where it is (the test, or the product code if a line really can reach a device whose package check has not passed) without weakening what the test proves. Run the test many times."""
+
+# ---------- units added by a sub-center for item P-071: SC-113: what still stops the owner after the first start
+
+[[unit]]
+id = "U-2362"
+item = "P-071"
+title = "serve: the conversation of a session is kept in a file and read back after a restart"
+deps = []
+files = ["crates/kapel/src/transcript.rs", "crates/kapel-link/src/conversation.rs"]
+size = 100
+check = "cargo test -p kapel -p kapel-link"
+what = """R-004, R-125 (SC-111 item a). Today Transcripts in crates/kapel/src/transcript.rs holds conversations in memory only, so after a core restart the page of a closed session (conversationpage.rs asks Live::conversation, which reads Transcripts::get through Host::talk) is empty. Add an optional folder to Transcripts (Transcripts::in_folder(path), the default stays memory only): every pushed entry of a session is appended as one JSON line to a file named by the session number in that folder (create the folder when missing; a write failure is ignored, the memory copy stays), and Transcripts::get (and every reader that asks for a number the memory does not hold) loads the kept entries of that file as a closed log (live false, busy false, no open ask), cut to the last KEPT_ENTRIES with dropped counted. Use serde_json lines; ConversationEntry is in kapel-link and may need Serialize/Deserialize derives if it lacks them (check first). Session numbers are never trusted as paths: refuse a number with a slash, a dot-dot or a leading dot. Tests: entries pushed into a folder-backed Transcripts are read by a fresh Transcripts::in_folder of the same folder; a number with a slash is not read or written."""
+
+[[unit]]
+id = "U-2363"
+item = "P-071"
+title = "serve: the host keeps its transcripts next to the journal"
+deps = ["U-2362"]
+files = ["crates/kapel/src/host.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/sessiontask.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-004, R-125 (SC-111 item a). The session host (crates/kapel/src/host.rs, Host::new and the place where the Asked struct of sessiontask.rs gets its Transcripts) uses Transcripts::in_folder when given a folder: add Host::with_transcript_folder(path) and have serve.rs (where Host::new()?.with_connection_dirs is built for a local driver, and the ssh owner-session host in ownersessionssh.rs if it builds its own) pass a folder named transcripts beside the journal file of the core. After a restart the conversation page of a closed creation session shows its kept entries. The core does not continue a creation session by itself after a restart: do not add that. Tests: a host with a folder records a session conversation through the existing stand-in session path, a second host over the same folder answers Host::talk for that number with the same entries and open false."""
+
+[[unit]]
+id = "U-2364"
+item = "P-071"
+title = "serve: a project registered without a system gets the default system"
+deps = ["U-2363"]
+files = ["crates/kapel/src/wire_register.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-155 (SC-110 item A). Only the window's create path (crates/kapel-pages/src/create.rs, switch_project_system) gives a new project the default system. In crates/kapel/src/wire_register.rs add pub fn record_default_system(core, name, who) that, when the journal has no system for the project name and the default system (kapel_system::shipped::DEFAULT_SYSTEM) exists in the journal (kapel_wire::systemword::systems_from_journal), records the switch with kapel_wire::projectlife::switch_project_system; a project that already has a system is left as it is; a journal without the default system records nothing and returns Ok. Look first how the project's current system is read (grep switch_project_system and the project card/system readers) and reuse it. Tests: a registered project with no system gets the default one; a second call records nothing; a project already on another system keeps it."""
+
+[[unit]]
+id = "U-2365"
+item = "P-071"
+title = "serve: the registration paths record the default system"
+deps = ["U-2364"]
+files = ["crates/kapel/src/wire_projectcli.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/journaled.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-155 (SC-110 item A). Call wire_register::record_default_system right after the registration is recorded on the paths that register without a named system: the command-line register in crates/kapel/src/wire_projectcli.rs (fn register), serve.rs register_existing (the serve --project registration) and the journaled restore in crates/kapel/src/journaled.rs where it registers a project. A failure of the system record is a refusal naming it. Test: register through wire_projectcli::register on a fresh journal after kapel::firststart::prepare: the project card/system reader shows the default system; same for the serve --project path if it is testable without a real claude."""
+
+[[unit]]
+id = "U-2366"
+item = "P-071"
+title = "seed: a half-made project folder gets its missing files one by one and its uncommitted files committed"
+deps = []
+files = ["crates/kapel/src/seedfolder.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-142, R-023 (SC-110 B, C). seed() in crates/kapel/src/seedfolder.rs returns at once when .kapel/project.toml exists, so a folder with a project file but no plan makes the creation session fail, and a repeat after a failed git add or commit never commits. Change it: no early return; write_missing already keeps existing files, so every missing seed file is written; then commit the seed files (the paths of seed_files) that are untracked or changed against HEAD (use git status --porcelain -- <paths>, or an empty repository without a HEAD counts as all untracked); nothing to commit is Ok and commits nothing. Keep the order: project file written last. Tests: a folder with only project.toml (written by seed_files) gets plan/plan.toml and docs/requirements.md and one commit; a folder where all files exist but are uncommitted gets one commit; a folder fully committed gets no new commit."""
+
+[[unit]]
+id = "U-2367"
+item = "P-071"
+title = "seed: a folder that cannot be seeded is refused with a reason before git is used"
+deps = ["U-2366"]
+files = ["crates/kapel/src/seedfolder.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-142, R-023 (SC-110 C). In crates/kapel/src/seedfolder.rs add pub fn fit(folder, name) -> Result<(), String>: refuses (plain English reason naming the problem) a blank or whitespace name, a name starting with a dash, a folder that is inside another git repository (git rev-parse --show-toplevel of an existing folder differs from the folder itself; a folder with its own .git is fine; a folder that does not exist yet is checked through its nearest existing parent), a repository whose HEAD is detached (git symbolic-ref -q HEAD fails while a commit exists), and a current branch whose name starts with a dash. A fresh empty folder or a repository without commits on a branch is fit. seed() calls fit first. Reuse core_git (crate::remoteclone). Tests: one per refusal and one for each fit case, built with real git in a TestDir."""
+
+[[unit]]
+id = "U-2368"
+item = "P-071"
+title = "pages: a folder that cannot be seeded is refused before the project is recorded"
+deps = ["U-2367"]
+files = ["crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/create.rs", "crates/kapel/src/pageslive.rs"]
+size = 90
+check = "cargo test -p kapel-pages -p kapel"
+what = """R-142, R-023 (SC-110 B, C). Add to the Live trait (crates/kapel-pages/src/live.rs) fn folder_fit(&mut self, new: &NewProject) -> Result<(), Refusal> with a default of Ok. The create action (crates/kapel-pages/src/create.rs) calls it before it records anything and returns its refusal unchanged. HostLive in crates/kapel/src/pageslive.rs implements it for a project whose device is local by calling crate::seedfolder::fit(folder, name) (a refusal reads: the folder cannot be used: <reason>); other devices return Ok. Tests: a Live stand-in that refuses leaves the journal without the project; HostLive refuses a folder inside another repository (real git in a TestDir) and records nothing."""
