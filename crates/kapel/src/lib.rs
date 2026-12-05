@@ -64,6 +64,8 @@ pub mod mutantlist;
 pub mod mutantrun;
 pub mod mutantstore;
 mod newcomer;
+#[allow(dead_code, reason = "the serve of an ssh device calls it in the next unit")]
+mod newcomerssh;
 pub mod offturn;
 pub mod othersystems;
 pub mod ownersession;
