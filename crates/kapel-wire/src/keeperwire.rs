@@ -34,6 +34,10 @@ fn of_rule<'a>(
     events.iter().map(Recorded::event).filter(same)
 }
 
+fn join_reasons(refusals: &[Refusal]) -> String {
+    refusals.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")
+}
+
 /// Counts the violations of the rule; from the second one offers it to the rules keeper and records the result.
 pub fn after_violation(core: &mut Core, project: &str, rule_id: &str, check: Option<&str>) -> Result<(), CoreError> {
     let events = core.events_after(0);
@@ -43,7 +47,16 @@ pub fn after_violation(core: &mut Core, project: &str, rule_id: &str, check: Opt
             finding: e.seq.to_string(),
         })
         .collect();
-    if found.len() < 2 || of_rule(events, project, "rules_keeper_accepted", rule_id).any(|_| true) {
+    if found.len() < 2 {
+        let reason = format!("the rule has {} violation(s), 2 are needed", found.len());
+        let data = json!({"rule": rule_id, "reason": reason});
+        let last = of_rule(events, project, "rules_keeper_not_offered", rule_id).last();
+        if last.and_then(|e| e.data.as_ref()) != Some(&data) {
+            core.record(draft_in(project, "rules_keeper_not_offered", Role::Center, None, data))?;
+        }
+        return Ok(());
+    }
+    if of_rule(events, project, "rules_keeper_accepted", rule_id).any(|_| true) {
         return Ok(());
     }
     let id = format!("violations:{rule_id}");
@@ -65,7 +78,12 @@ pub fn after_violation(core: &mut Core, project: &str, rule_id: &str, check: Opt
     let outcome = on_reached(&reached, None, &mut offer);
     let mut drafts = Vec::new();
     if !signaled {
-        drafts.push(("counter_reached", outcome.center.data));
+        let mut data = outcome.center.data;
+        data["result"] = match &outcome.action_result {
+            Ok(()) => json!("done"),
+            Err(refusals) => json!(format!("refused: {}", join_reasons(refusals))),
+        };
+        drafts.push(("counter_reached", data));
     }
     match outcome.action_result {
         Ok(()) => drafts.push(("rules_keeper_accepted", json!({"rule": rule_id, "check": check}))),
@@ -119,11 +137,12 @@ mod tests {
         let dir = TestDir::new("keeperwire", "accepted")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         violate(&mut core, "demo", Some("clippy"))?;
-        assert_eq!(kinds(&core), ["rule_violated"]);
+        assert_eq!(kinds(&core), ["rule_violated", "rules_keeper_not_offered"]);
         violate(&mut core, "demo", Some("clippy"))?;
         violate(&mut core, "demo", Some("clippy"))?;
         let expected = [
             "rule_violated",
+            "rules_keeper_not_offered",
             "rule_violated",
             "counter_reached",
             "rules_keeper_accepted",
@@ -158,6 +177,40 @@ mod tests {
         );
         assert!(kinds(&core).iter().all(|k| !k.contains("inbox")));
         assert!(accepted_checks(core.events_after(0), "demo").is_empty());
+        Ok(())
+    }
+
+    fn data_of(core: &Core, kind: &str) -> Vec<serde_json::Value> {
+        let all = core.events_after(0).iter().map(Recorded::event);
+        all.filter(|e| e.kind == kind).filter_map(|e| e.data.clone()).collect()
+    }
+
+    #[test]
+    fn one_violation_records_not_offered_once() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("keeperwire", "notoffered")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        violate(&mut core, "demo", None)?;
+        after_violation(&mut core, "demo", "no-unwrap", None)?;
+        let reasons = data_of(&core, "rules_keeper_not_offered");
+        assert_eq!(reasons.len(), 1);
+        assert_eq!(reasons[0]["rule"], "no-unwrap");
+        let reason = reasons[0]["reason"].as_str().unwrap_or_default();
+        assert!(reason.contains('1') && reason.contains('2'));
+        Ok(())
+    }
+
+    #[test]
+    fn counter_reached_carries_the_result() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("keeperwire", "result")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        violate(&mut core, "a", None)?;
+        violate(&mut core, "a", None)?;
+        violate(&mut core, "b", Some("clippy"))?;
+        violate(&mut core, "b", Some("clippy"))?;
+        let reached = data_of(&core, "counter_reached");
+        let result = |i: usize| reached[i]["result"].as_str().unwrap_or_default().to_string();
+        assert!(result(0).starts_with("refused") && result(0).contains("no mechanical check"));
+        assert_eq!(result(1), "done");
         Ok(())
     }
 
