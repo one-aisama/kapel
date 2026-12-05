@@ -2,7 +2,7 @@
 
 use crate::centeranswer::About;
 use crate::centerapply::{ApplyError, record_decision};
-use crate::centercase::Case;
+use crate::centercase::{Case, CaseKind};
 use crate::inbox::record_item;
 use crate::status::record_move_in;
 use kapel_core::core::Core;
@@ -31,7 +31,17 @@ pub fn apply_ask(
 ) -> Result<(), ApplyError> {
     let unit = case.unit.as_str();
     let id = format!("center-{}", case.seq);
-    let item = ask_item(&id, project, plan, unit, question, options, recommended, about, change)?;
+    let item = ask_item(
+        &id,
+        project,
+        plan,
+        (unit, case.kind),
+        question,
+        options,
+        recommended,
+        about,
+        change,
+    )?;
     core.batch(|core| {
         let status = State::from_events(core.events_after(0)).status_in(project, unit);
         let data = json!({"outcome": "ask", "question": question, "options": options,
@@ -60,7 +70,7 @@ fn ask_item(
     id: &str,
     project: &str,
     plan: &PlanFile,
-    unit: &str,
+    (unit, case_kind): (&str, CaseKind),
     question: &str,
     options: &[String],
     recommended: usize,
@@ -72,7 +82,10 @@ fn ask_item(
     if let Some(change) = change {
         let found = plan.units.iter().find(|u| u.id == unit);
         let missing = || ApplyError::Refused(format!("unit {unit} is not in the plan"));
-        let plan_item = &found.ok_or_else(missing)?.item;
+        let plan_item = match case_kind {
+            CaseKind::Uncomposed => unit,
+            _ => &found.ok_or_else(missing)?.item,
+        };
         let mut item = InboxItem::plan_item(id, project, question, plan_item, change).map_err(refused)?;
         item.waits_unit = waits;
         return Ok(item);
@@ -220,10 +233,42 @@ mod tests {
             assert_eq!(decision["change"], json!(change), "row {row}");
             assert_eq!(data("inbox_item_added")?["options"], json!(options), "row {row}");
             if change.is_some() {
-                let item = ask_item("i", "web", &plan, "U-1", "Which?", &options, 1, About::View, change);
+                let item = ask_item(
+                    "i",
+                    "web",
+                    &plan,
+                    ("U-1", case.kind),
+                    "Which?",
+                    &options,
+                    1,
+                    About::View,
+                    change,
+                );
                 assert_eq!(item.map(|i| i.plan_change), Ok(change), "row {row}");
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn an_uncomposed_case_asks_with_a_plan_change_on_its_own_item() -> R {
+        let (_dir, mut core, plan, case) = with_case("uncomposed", &[InList, Running])?;
+        let other = Case {
+            unit: "P-2".to_string(),
+            kind: CaseKind::Uncomposed,
+            seq: case.seq + 1,
+        };
+        ask(&mut core, &plan, &other, 0, About::View, Some(PlanChange::Defer)).map_err(|e| format!("{e:?}"))?;
+        let events = core.events_after(0);
+        let got = waiting_from_events(events);
+        let got = got.iter().map(|w| (w.kind.as_str(), w.waits_unit.as_deref()));
+        assert_eq!(got.collect::<Vec<_>>(), [("plan_item_change", Some("P-2"))]);
+        let all = || events.iter().map(Recorded::event);
+        let added = all()
+            .find(|e| e.kind == "inbox_item_added")
+            .and_then(|e| e.data.clone());
+        assert_eq!(added.map(|d| d["subject"].clone()), Some(json!("P-2")));
+        assert!(all().any(|e| e.kind == "center_decision"));
         Ok(())
     }
 
