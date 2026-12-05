@@ -27925,3 +27925,65 @@ files = ["crates/kapel/src/wire_health.rs", "crates/kapel/src/drive.rs"]
 size = 90
 check = "cargo test -p kapel"
 what = """N19, R-103, R-118. crates/kapel/src/wire_health.rs health_tick(core, watch) retries the journal before JournalGate::open (journalgate.rs) sees the fault, so the gate never records merge_refused. Change health_tick to take a flag `driven: bool`: it still remembers the fault message in watch.reported, but only retries the journal itself when no project is driven; when driven, the gate of the turn retries and records merge_refused, and the tick records the failure signal on a later tick once the fault is gone. In crates/kapel/src/drive.rs serve_loop_serving passes drivers non-empty (compute it each tick, the serving drain can add drivers: after the drain, so use the state the tick had at its start for the flag, then drain and turn). Tests: with a driver and a journal that fails and then recovers, one turn of the serving loop path records both merge_refused and the journal write failure signal exactly once each; without a driver the tick retries by itself and records the signal; update the existing health tick tests to the new signature. Do not touch other files than the two named and their tests (crates/kapel/tests/journal_fault.rs may be extended)."""
+
+# ---------- units added by a sub-center for item P-051: audit gap 13: review and counters
+
+[[unit]]
+id = "U-2509"
+item = "P-051"
+title = "Reviewer task says that style is not assessed (R-057)"
+deps = []
+files = ["crates/kapel-gate/src/reviewtask.rs", "crates/kapel-gate/src/review.rs"]
+size = 40
+check = "cargo test -p kapel-gate"
+what = """build_review_task in crates/kapel-gate/src/reviewtask.rs puts the sentence 'Style is not assessed.' (the one review_prompt in review.rs already holds; reuse one shared constant) right after the question, so the task a real reviewer gets carries it. Test: the built task contains the sentence and the question, in that order; the parents still follow."""
+
+[[unit]]
+id = "U-2510"
+item = "P-051"
+title = "Counter of the project review loop: rebuild from the journal (R-048)"
+deps = []
+files = ["crates/kapel-wire/src/reviewcounter.rs", "crates/kapel-wire/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-wire reviewcounter"
+what = """New file crates/kapel-wire/src/reviewcounter.rs (+ module line in lib.rs). Pure function review_counter(events, project, settings) -> (UnitCounter, CounterAction) using kapel_gate::counter::UnitCounter: each wave_review_gave_up event of the project is one red attempt of the review loop (failed step set = the reason text), limits from counter_settings (unitcounter.rs), so the same scheme as the unit counter applies: threshold failures -> CutFiner, cuts_before_stuck cuts or no movement -> Stuck. Cuts are counted from the center's cut decisions on the wave review as the unit counter does, if there is a way; else cuts stay 0 and say so in a comment. Unit tests on journals built with core.record."""
+
+[[unit]]
+id = "U-2511"
+item = "P-051"
+title = "Wave review give-up goes through the review counter (R-048)"
+deps = ["U-2510"]
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 80
+check = "cargo test -p kapel centerdesk"
+what = """In crates/kapel/src/centerdesk.rs record_review_give_up: after recording wave_review_gave_up, call the review counter (reviewcounter.rs) and record a program event review_counter {failures, action} with the project and no unit; when the action is Stuck record 'review_stuck' {reason} once per wave review (cause = the review's seq) and an owner inbox item through the same mechanism the give-up item already uses, so the stuck review is visible. End-to-end test in the existing centerdesk test style with the stand-in claude: repeated failed reviews of an ended wave end with review_counter records and finally review_stuck. No constant instead of a check."""
+
+[[unit]]
+id = "U-2512"
+item = "P-051"
+title = "Failed merge goes through on_merge_failed with the journal's counter limits (R-048)"
+deps = []
+files = ["crates/kapel-wire/src/counter.rs", "crates/kapel-wire/src/buildloop.rs"]
+size = 90
+check = "cargo test -p kapel-wire counter"
+what = """crates/kapel-wire/src/counter.rs on_merge_failed has no caller. Make it the one path of a failed merge: it records the failure and rolls the unit back through apply_merge_failure (mergeapply.rs, which checks that the move is legal), then returns the CounterAction of unit_counter (unitcounter.rs) read with the project's journaled settings; drop its CounterSettings and MoveProof parameters if no longer needed. Call it from merge_failed in crates/kapel-wire/src/buildloop.rs in place of the direct apply_merge_failure call, and use the returned action there instead of re-reading it. Existing counter and buildloop tests stay green; add a test that a failed merge in the build loop yields the action by the journaled stuck_red_attempts setting."""
+
+[[unit]]
+id = "U-2513"
+item = "P-051"
+title = "Setting for the time without movement (R-119, R-106)"
+deps = ["U-2512"]
+files = ["crates/kapel-metrics/src/settings.rs", "crates/kapel-wire/src/idleunits.rs", "crates/kapel-wire/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-wire idleunits"
+what = """Add the setting no_movement_minutes (default 60) to the list in crates/kapel-metrics/src/settings.rs with a comment, and the places where the settings list is enumerated (tests there). New file crates/kapel-wire/src/idleunits.rs (+ lib.rs line): pure function idle_units(events, project, plan statuses, now_ms, minutes) -> units in a working status (running, waits for answer) that have had no journal event of their own for longer than the threshold, using the recorded time of the events. Unit tests with synthetic times."""
+
+[[unit]]
+id = "U-2514"
+item = "P-051"
+title = "A unit with no movement over the time threshold becomes stuck with program facts (R-119)"
+deps = ["U-2513"]
+files = ["crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/centerfacts.rs"]
+size = 90
+check = "cargo test -p kapel-wire buildloop"
+what = """Hook idle_units into the build loop step in crates/kapel-wire/src/buildloop.rs (small edit; the clock comes from the loop context or the core, never a constant): an idle unit moves to Stuck through record_move_in and gets 'unit_stuck' {reason: no_movement_time} like counteract.rs does, plus a program record 'stuck_facts' {failures, failed steps, last events, minutes idle} written BEFORE the center is called, so the analysis has its facts; make sure the center case for a stuck unit (centerfacts.rs KINDS) lists unit_stuck and stuck_facts. Test: a unit idle over the threshold gets Stuck, unit_stuck and stuck_facts; a unit under it does not; the center prompt for the case shows the facts."""
