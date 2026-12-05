@@ -150,13 +150,47 @@ fn continuable(core: &Core, number: &str, message: &str) -> Result<(String, Sess
 /// Hands the owner's message to the session `session`; the journal keeps its length, never its text.
 pub fn say(core: &mut Core, live: &mut impl Live, session: &str, text: &str) -> Result<Done, Refusal> {
     not_blank("text", text)?;
+    deliver(core, live, session, text, json!({"chars": text.chars().count()}))
+}
+
+/// Hands the owner's slash command to the session `session`; the journal keeps its name and length, never its argument.
+pub fn command(
+    core: &mut Core,
+    live: &mut impl Live,
+    session: &str,
+    command: &str,
+    args: &[String],
+) -> Result<Done, Refusal> {
+    let name = command.trim_start_matches('/');
+    let wanted = match name {
+        "compact" | "context" | "usage" => 0,
+        "model" => 1,
+        _ => return Err(refused(format!("unknown command {command}"))),
+    };
+    if args.len() != wanted || args.iter().any(|arg| arg.trim().is_empty()) {
+        return Err(refused(format!("command {name} takes {wanted} argument(s)")));
+    }
+    let text = std::iter::once(format!("/{name}"))
+        .chain(args.iter().cloned())
+        .collect::<Vec<_>>()
+        .join(" ");
+    deliver(
+        core,
+        live,
+        session,
+        &text,
+        json!({"chars": text.chars().count(), "command": name}),
+    )
+}
+
+/// Hands `text` to the session and journals `data` as the owner's message.
+fn deliver(core: &mut Core, live: &mut impl Live, session: &str, text: &str, data: Value) -> Result<Done, Refusal> {
     let registry = Registry::from_events(core.events_after(0));
     let entry = registry.get(session);
     let entry = entry.ok_or_else(|| refused(format!("no session {session}")))?;
     open_project(core.events_after(0), &entry.project)?;
     live.say(session, text)?;
     let who = json!({"role": "owner", "session": session});
-    let data = json!({"chars": text.chars().count()});
     let event = json!({"seq": 0, "kind": "owner_message", "project": entry.project, "who": who, "data": data});
     let event: Event = serde_json::from_value(event).map_err(|e| Refusal::Unavailable(e.to_string()))?;
     let recorded = core.record(event).map_err(|e| Refusal::Unavailable(e.to_string()))?;
@@ -423,6 +457,49 @@ mod tests {
         let unserved = Backend::new(NoLive).act(&mut core, &send("1", "on"));
         assert_eq!(unserved, Err(Refusal::Unavailable("no live session host".into())));
         assert_eq!(core.events_after(0).len(), count);
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_command_reaches_the_hook_and_its_argument_is_not_recorded() -> R {
+        let (dir, mut core) = core_with_project("sessioncommand")?;
+        let record = json!({
+            "number": "1", "device": "d", "folder": "f", "role": "executor", "model": "m",
+            "effort": "low", "permissions": "plan", "variant": "executor",
+            "system": {"name": "web", "package_version": "1"}, "resumes": null,
+        });
+        put(&mut core, "session_created", "p", Some("1"), record)?;
+        let run = |session: &str, command: &str, args: &[&str]| Action::SessionCommand {
+            session: session.into(),
+            command: command.into(),
+            args: args.iter().map(|arg| arg.to_string()).collect(),
+        };
+        let mut backend = Backend::new(Host::default());
+        assert!(backend.act(&mut core, &run("1", "usage", &[])).is_ok());
+        assert!(backend.act(&mut core, &run("1", "/compact", &[])).is_ok());
+        assert!(backend.act(&mut core, &run("1", "model", &["topsecret"])).is_ok());
+        let said = [("1", "/usage"), ("1", "/compact"), ("1", "/model topsecret")];
+        assert_eq!(backend.live.2, said.map(|(s, t)| (s.to_string(), t.to_string())));
+        let last = core.events_after(0).last().ok_or("no event")?.event();
+        let kept = serde_json::to_value(last)?;
+        assert_eq!(kept["kind"], "owner_message");
+        assert_eq!(kept["data"], json!({"chars": 16, "command": "model"}));
+        let count = core.events_after(0).len();
+        let bad = [
+            ("1", "clear", vec![]),
+            ("1", "usage", vec!["x"]),
+            ("1", "model", vec![]),
+            ("1", "model", vec!["a", "b"]),
+            ("9", "usage", vec![]),
+        ];
+        for (session, name, args) in bad {
+            let refusal = backend.act(&mut core, &run(session, name, &args));
+            assert!(matches!(refusal, Err(Refusal::Refused(_))), "{refusal:?}");
+        }
+        assert_eq!(backend.live.2.len(), 3);
+        assert_eq!(core.events_after(0).len(), count);
+        assert!(!std::fs::read_to_string(dir.join("j.jsonl"))?.contains("topsecret"));
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
