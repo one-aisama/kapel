@@ -1,0 +1,12 @@
+name = "iso-iec-29148"
+version = "2018"
+
+[[clauses]]
+id = "5.2.7"
+title = "vague words and words that say how"
+elements = []
+
+[[clauses]]
+id = "6.5.2"
+title = "requirement-to-test table"
+elements = []

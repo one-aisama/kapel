@@ -27453,7 +27453,7 @@ what = """In the project crate, new file baselinelog.rs (module added to lib.rs)
 id = "U-2464"
 item = "P-076"
 title = "Re-baseline of changed requirements with review"
-deps = ["U-2462", "U-2463"]
+deps = ["U-2462", "U-2487"]
 files = ["crates/kapel/src/wire_rebaseline.rs", "crates/kapel/src/lib.rs"]
 size = 100
 check = "cargo test -p kapel --lib wire_rebaseline"
@@ -27483,7 +27483,7 @@ what = """Add the command `kapel baseline --project <dir> --what <text> --why <t
 id = "U-2467"
 item = "P-076"
 title = "The structure and the steps use the current baseline"
-deps = ["U-2463"]
+deps = ["U-2487"]
 files = ["crates/kapel-project/src/steplog.rs"]
 size = 60
 check = "cargo test -p kapel-project"
@@ -27503,8 +27503,215 @@ what = """In the reqs crate ready.rs: add NotReady::OldBaseline and ready_on(ver
 id = "U-2469"
 item = "P-076"
 title = "The release path records and checks the baseline"
-deps = ["U-2463", "U-2468"]
+deps = ["U-2487", "U-2468"]
 files = ["crates/kapel-wire/src/release.rs"]
 size = 80
 check = "cargo test -p kapel-wire"
 what = """In the wire crate release.rs: the version_released event data gets baseline = baselinelog::current(project, events) when there is one; the release path uses ready_on with the current baseline instead of ready, and maps OldBaseline to ReleaseError::NotReady. Test through the journal: release on baseline 1 is ready; after a baseline_made event number 2 the same version is no longer ready and a release made on baseline 1 is not ready now."""
+
+# Item added by a sub-center for the center: six TUI views allowed by the owner
+[[item]]
+id = "P-077"
+title = "Six TUI views beyond the template: journal, versions, metrics, finished works and runs, attempt and run pages"
+parent = ["R-104", "R-107", "R-127"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-077: six TUI views allowed by the owner
+
+[[unit]]
+id = "U-2470"
+item = "P-077"
+title = "Finished work carries its unit id on the link"
+deps = []
+files = ["crates/kapel-link/src/work.rs", "crates/kapel-pages/src/structure.rs", "crates/kapel-tui/src/live/card.rs"]
+size = 60
+check = "cargo test -p kapel-link -p kapel-pages -p kapel-tui"
+what = """The journal of finished works on the Structure page of the link has only name and time. Add `unit: String` (the unit id) to kapel_link FinishedWork (crates/kapel-link/src/work.rs, keep the round trip test), fill it in crates/kapel-pages/src/structure.rs `finished()` from unit.id, and fix every struct literal of FinishedWork (the test in crates/kapel-tui/src/live/card.rs) so the workspace builds. Tests: the page round trip carries the id; the pages test shows the id of a merged unit. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2471"
+item = "P-077"
+title = "Structure data: finished work with unit id"
+deps = ["U-2470"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/sample/card.rs", "crates/kapel-tui/src/pages/card/structure.rs"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """In crates/kapel-tui/src/data/card.rs replace `Structure.done: Vec<(String, String)>` by `Vec<DoneWork>` with fields date, name, unit (String each). Map it in live/card.rs (unit from the link FinishedWork.unit), fill the sample source (sample/card.rs; give sample unit ids that match units of the sample unit journal where possible), and adapt pages/card/structure.rs journal_rows only so it compiles and shows the same rows as now. Tests: live mapping gives the unit; sample has ids. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2472"
+item = "P-077"
+title = "Merge section data: merged units with commits"
+deps = ["U-2471"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card/merge.rs", "crates/kapel-tui/src/sample/card.rs"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """Add `merged: Vec<MergedWork>` (unit, commit: Option<String>, at: date text made as other dates of the card) to MergeState in data/card.rs (R-107 Merge section) and map kapel_link MergeSection.merged newest first in live/card/merge.rs; add sample merged units in sample/card.rs for the units the sample finished works name. Do not draw it yet. Tests: mapping test in live/card/merge.rs, sample test. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2473"
+item = "P-077"
+title = "Structure tab: finished works open the work page"
+deps = ["U-2472"]
+files = ["crates/kapel-tui/src/pages/card/structure.rs"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """On the Structure tab the rows of the finished-works journal become selectable after the tree rows (same selectable row kind as tree works) and Enter on one opens Page::Work{project, work: unit}. Order: tree entries first, then finished rows; selection index and scrolling stay consistent; the state `done` stays rightmost. A section row keeps its message. Tests: Enter on a finished row opens the Work page with the unit id; selection moves through tree rows and journal rows. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2474"
+item = "P-077"
+title = "Work page of a finished work with its merge commit"
+deps = ["U-2473"]
+files = ["crates/kapel-tui/src/pages/work.rs", "crates/kapel-tui/src/pages/work/finished.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """The Work page (pages/work.rs, new file pages/work/finished.rs) shows nothing for a work that is not in the tree. For a unit found in Structure.done show: title (name), state `done` (new locale key, card.*), finish date, the Merge line with the merge commit from CardSource::merge_state(..).merged (a dash when absent), then the attempt and unit journal lines already built (attempt::lines, journal::lines). Hints: only Esc back (remove/postpone/word/remark do nothing there). Tests: a finished sample work shows the commit and the journal; a live work page is unchanged. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2475"
+item = "P-077"
+title = "Project journal data: all events of a project"
+deps = ["U-2474"]
+files = ["crates/kapel-tui/src/data/journal.rs", "crates/kapel-tui/src/data/mod.rs", "crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card/journal.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/sample/card.rs"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """Add to CardSource (data/card.rs) `project_journal(&self, project) -> Option<ProjectJournal>`: define `ProjectEvent{time, kind, unit: Option<String>, role, outcome: Option<String>}` and `ProjectJournal{lines, older}` in new file data/journal.rs (module in data/mod.rs). Live: new file live/card/journal.rs sends Query::Journal{project: Some(p), unit: None, before_seq: None} and maps the lines (see live/devices/journal.rs for the unit journal mapping; reuse its time helpers). Sample: a few events for the sample projects. Tests: mapping test, sample test, a failed link gives None. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2476"
+item = "P-077"
+title = "Journal tab of the project card"
+deps = ["U-2475"]
+files = ["crates/kapel-tui/src/pages/card.rs", "crates/kapel-tui/src/pages/card/journal.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """Add a seventh tab `Journal` as the LAST tab (index 6, the other indices stay) in pages/card.rs (NAMES, OWN_HINTS, tab(), the tests that count tabs) with new file pages/card/journal.rs: all events of the project newest first, columns time, kind, unit; the outcome or else the role rightmost (like pages/work/journal.rs); a word line when older events exist; a text line when none. Locale keys in card.* (tab name, head, empty text, older). Hints: arrows scroll. Tests: tab list, newest first, kind column, rightmost value, empty case, the window does not change on switching to it. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2477"
+item = "P-077"
+title = "Versions data of a project"
+deps = ["U-2476"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card/versions.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/sample/card.rs"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """Add `CardSource::versions(project) -> Option<Versions>` in data/card.rs: `Versions{current_stable: Option<String>, rows: Vec<VersionLine>}`, VersionLine{version, state: VersionState::{Released, Waits, Fast}, commit: Option<String>, restored_of: Option<String>}. Live mapping in new file live/card/versions.rs from Query::ProjectVersions (VersionsPage, newest first): stable=true -> Released (the owner said yes, R-081); the newest version that is not stable and newer than the current stable (or the newest when none is stable) -> Waits (waits for the owner's word); every other not stable one -> Fast. The link carries no 'no' answer: do not invent one. Sample data in sample/card.rs. Tests: each state, failed link gives None, sample. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2478"
+item = "P-077"
+title = "Information tab: Versions section"
+deps = ["U-2477"]
+files = ["crates/kapel-tui/src/pages/card/info.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """In pages/card/info.rs add a section under the environment: head Versions, the current stable line, then one line per version newest first: version, commit (first 7 chars), the state rightmost (Released, Waits for you, Fast: new locale keys in card.*; Waits styled bright). A restored version shows its source. Text line when none. Tests with the sample and a stub for each state. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2479"
+item = "P-077"
+title = "Metrics data of a project"
+deps = ["U-2478"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card/metrics.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/sample/card.rs"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """Add `CardSource::metrics(project) -> Option<Vec<Metric>>` in data/card.rs: Metric{name, definition, entries: Vec<(String, MetricValue)>}, MetricValue::{Number(String, one decimal), Share{part, whole}, NotChecked, NoData}. Live mapping in new file live/card/metrics.rs from Query::ProjectMetrics (MetricFigure::Number is in thousandths). Sample data in sample/card.rs. Tests: each figure kind maps, failed link gives None, sample. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2480"
+item = "P-077"
+title = "Information tab: Metrics section"
+deps = ["U-2479"]
+files = ["crates/kapel-tui/src/pages/card/info.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """In pages/card/info.rs add a section after Versions: head Metrics, per metric its name as a sub-head, one line per entry: key, the value rightmost (number, `part of whole`, `not checked`, `no data`: locale keys in card.*). Text line when none. Tests: each figure kind drawn, value rightmost, empty case. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+# ---------- units added by a sub-center for item P-077: six TUI views allowed by the owner
+
+[[unit]]
+id = "U-2481"
+item = "P-077"
+title = "Run page below a job"
+deps = []
+files = ["crates/kapel-tui/src/pages/mod.rs", "crates/kapel-tui/src/pages/run.rs", "crates/kapel-tui/src/pages/processes/run.rs", "locales/tui/processes.en.toml", "locales/tui/processes.ru.toml"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """New page Page::Run{project, run} (add to the Page enum and its dispatch in pages/mod.rs; new file pages/run.rs): crumb with the run id, rows from source.run_details(project, run): unit and attempt, device, state with outcome rightmost, then one line per test with its state rightmost (TestState::label). A run the source does not know shows a text line. Hints: Esc back. Reuse the line builders of pages/processes/run.rs where they fit. Tests: rows for the sample run, unknown run, window unchanged. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2482"
+item = "P-077"
+title = "Attempt page below a work"
+deps = ["U-2481"]
+files = ["crates/kapel-tui/src/pages/mod.rs", "crates/kapel-tui/src/pages/attempt.rs", "locales/tui/processes.en.toml", "locales/tui/processes.ru.toml"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """New page Page::Attempt{project, unit} (Page enum and dispatch in pages/mod.rs; new file pages/attempt.rs): rows from source.attempt(project, unit): attempt number and status rightmost, steps with state rightmost, then the runs as SELECTABLE rows (id, state, outcome rightmost) where Enter opens Page::Run{project, run}; then the tests. Text line when the source has no attempt. Hints: select, Enter run, Esc back. Tests: rows, Enter opens the Run page, no-attempt case. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2483"
+item = "P-077"
+title = "Jobs tab: a finished run opens its Run page"
+deps = ["U-2482"]
+files = ["crates/kapel-tui/src/pages/card/jobs.rs"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """In pages/card/jobs.rs the rows of the job journal (done and failed jobs) become selectable after the live rows; Enter on one opens Page::Run{project, run: job.id}. Live jobs keep their behaviour. Selection index, scrolling and the state rightmost stay right. Tests: Enter on a finished row opens the Run page; live rows unchanged. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2484"
+item = "P-077"
+title = "Processes page: a finished run opens its Run page"
+deps = ["U-2483"]
+files = ["crates/kapel-tui/src/pages/processes.rs"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """In pages/processes.rs the journal rows of finished jobs become selectable after the live ones; Enter on one opens Page::Run{project, run: job.id}; merge jobs do not open. Live jobs behave as now. Selection, scrolling, filters and the state rightmost stay right. Tests: Enter on a finished row opens the Run page; a merge job does not; live rows unchanged. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+# ---------- units added by a sub-center for item P-071: main red on Windows: login folder check uses the host notion of absolute
+
+[[unit]]
+id = "U-2485"
+item = "P-071"
+title = "wire: a login folder is absolute by its own notation, on any host"
+deps = []
+files = ["crates/kapel-wire/src/connectionlife.rs"]
+size = 40
+check = "cargo test -p kapel-wire"
+what = """main is red on Windows: set_connection_dir in crates/kapel-wire/src/connectionlife.rs refuses '/home/x/one' there because Path::is_absolute needs a drive on Windows (test a_login_folder_is_set_and_replaced_and_refusals_write_nothing fails with BadDir). A login folder may belong to a device of another system, so accept a dir that starts with a slash, or is a drive path such as 'C:/dir' or 'C:\\dir' (same rule as is_windows_drive_path in kapel-sessions start.rs; keep a small private helper here), or is absolute on the host. Relative paths, blank, NUL and newline stay refused. Add a test that a slash-rooted path and a drive path are accepted and 'rel/dir' is refused, on every host."""
+
+# ---------- cut of U-2463 by the center: unit size 198 lines over the limit. U-2463 dropped; its draft is on unit/U-2463.
+
+[[unit]]
+id = "U-2486"
+item = "P-076"
+title = "Baseline entries read from the journal"
+deps = []
+files = ["crates/kapel-project/src/baselinelog.rs", "crates/kapel-project/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-project"
+what = """In the project crate, new file baselinelog.rs (module added to lib.rs): the journal kind baseline_made with data {number, requirements_sha256, what, why}. Types Entry{number, sha, what, why}; entries(project, events) -> Vec<Entry> (the first entry is read from the counted BaseVersion step event, which keeps baseline and requirements_sha256; its what and why are the words 'first baseline' and 'template'; later entries from baseline_made events of the project) and current(project, events) -> Option<u32>. Tests through real journal events with the first-baseline case. Draft: the dropped unit's code is on branch unit/U-2463 (`git show unit/U-2463:<path>`); take only this part."""
+
+[[unit]]
+id = "U-2487"
+item = "P-076"
+title = "Baseline event with refusals"
+deps = ["U-2486"]
+files = ["crates/kapel-project/src/baselinelog.rs"]
+size = 80
+check = "cargo test -p kapel-project"
+what = """In baselinelog.rs add event(project, who, events, sha, what, why) -> Result<Event, Refusal> building a baseline_made event; refuses: no first baseline, same sha as the latest entry, blank what, blank why; the number is the latest plus one. Test of each refusal and of the made event appended and read back. Draft: the dropped unit's code is on branch unit/U-2463; take only this part."""
+
+# ---------- units added by a sub-center for item P-071: Windows check of main red: login-folder tests use POSIX-only absolute paths
+
+[[unit]]
+id = "U-2488"
+item = "P-071"
+title = "Login folder tests use a path that is absolute on every platform"
+deps = []
+files = ["crates/kapel-wire/src/connectionlife.rs", "crates/kapel-pages/src/connectionactions.rs"]
+size = 40
+check = "cargo test -p kapel-wire connectionlife && cargo test -p kapel-pages connectionactions"
+what = """The tests a_login_folder_set_and_replaced_and_refusals_write_nothing (crates/kapel-wire/src/connectionlife.rs) and a_login_folder_is_recorded_and_told_to_the_hook_and_a_refused_one_is_not (crates/kapel-pages/src/connectionactions.rs) pass paths such as /home/x/one and /logins/a; set_connection_dir checks std::path::Path::is_absolute, which is false for them on Windows (no drive), so the action is refused and the Windows check of main is red (rc=101). Fix only the tests, not the production check (the check is right: a path without a drive is not absolute there). In each test module add a small helper or const choosing the root by cfg!(windows): "C:/" on Windows, "/" elsewhere, and build every path expected to be accepted from it (for example root + "home/x/one"); the refused cases (relative path, blank, control characters, unknown connection) stay as they are, with the control-character cases built from the same root. Keep the asserted values in sync with the built paths. Same pattern as the cfg!(windows) root already used in the kapel crate (wingate.rs)."""

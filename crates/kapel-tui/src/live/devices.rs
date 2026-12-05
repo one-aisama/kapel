@@ -303,6 +303,7 @@ mod tests {
         let row = |id: &str, state: &str| DeviceRow {
             id: id.to_owned(),
             state: state.to_owned(),
+            ..DeviceRow::default()
         };
         let page = Page::Devices(vec![row("a", "in_pool"), row("b", WITHDRAWN)]);
         let (mut source, sent) = live(Ok(page), Ok(Done { seq: None }));
@@ -323,6 +324,7 @@ mod tests {
         let rows = states.map(|state| DeviceRow {
             id: state.to_owned(),
             state: state.to_owned(),
+            ..DeviceRow::default()
         });
         let page = Page::Devices(rows.to_vec());
         let devices = live(Ok(page), Ok(Done { seq: None })).0.devices();

@@ -3,14 +3,35 @@
 use kapel_env::class::{Class, Element, ElementKind, Topic};
 
 /// Settings: name, class, declaration text.
-const SETTINGS: &[(&str, Class, &str)] = &[(
-    "req_characteristics",
-    Class::Quality,
-    include_str!("../../../templates/default-system/settings/req_characteristics.toml"),
-)];
+const SETTINGS: &[(&str, Class, &str)] = &[
+    (
+        "req_characteristics",
+        Class::Quality,
+        include_str!("../../../templates/default-system/settings/req_characteristics.toml"),
+    ),
+    (
+        "req_wording_language",
+        Class::Quality,
+        include_str!("../../../templates/default-system/settings/req_wording_language.toml"),
+    ),
+    (
+        "req_traceability",
+        Class::Quality,
+        include_str!("../../../templates/default-system/settings/req_traceability.toml"),
+    ),
+];
 
 /// Norms: name, norm text.
-const NORMS: &[(&str, &str)] = &[];
+const NORMS: &[(&str, &str)] = &[
+    (
+        "iso-iec-25010",
+        include_str!("../../../templates/default-system/norms/iso-iec-25010.toml"),
+    ),
+    (
+        "iso-iec-29148",
+        include_str!("../../../templates/default-system/norms/iso-iec-29148.toml"),
+    ),
+];
 
 /// Rules: id, class, text.
 const RULES: &[(&str, Class, &str)] = &[];
@@ -43,13 +64,55 @@ pub fn elements() -> Vec<Element> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kapel_env::declared::parse_declaration;
+    use kapel_env::declared::{Declaration, Fact, Value, parse_declaration};
 
     #[test]
     fn setting_ids_equal_their_declared_names() -> Result<(), String> {
         for e in elements().iter().filter(|e| e.kind == ElementKind::Setting) {
             let declared = parse_declaration(&e.text).map_err(|x| format!("{}: {x:?}", e.id))?;
             assert_eq!(declared.name, e.id);
+        }
+        Ok(())
+    }
+
+    fn declared(name: &str) -> Result<Declaration, String> {
+        let found = elements().into_iter().find(|e| e.id == name);
+        let element = found.ok_or_else(|| format!("{name} is missing"))?;
+        parse_declaration(&element.text).map_err(|x| format!("{name}: {x:?}"))
+    }
+
+    #[test]
+    fn the_requirements_settings_parse_with_their_norms() -> Result<(), String> {
+        let language = declared("req_wording_language")?;
+        assert_eq!(language.group, "requirements");
+        assert_eq!(language.default, Value::Words(vec!["english".into()]));
+        assert_eq!(language.clause.as_deref(), Some("5.2.7"));
+        let trace = declared("req_traceability")?;
+        assert_eq!(trace.norm.as_deref(), Some("iso-iec-29148"));
+        assert_eq!(trace.clause.as_deref(), Some("6.5.2"));
+        Ok(())
+    }
+
+    #[test]
+    fn traceability_is_a_gate_for_a_new_project_and_a_report_for_an_existing_one() -> Result<(), String> {
+        let trace = declared("req_traceability")?;
+        let text = |v: &str| Value::Text(v.into());
+        assert_eq!(trace.default_for(&[Fact::New]).0, &text("gate"));
+        assert_eq!(trace.default_for(&[Fact::Existing]).0, &text("report"));
+        Ok(())
+    }
+
+    #[test]
+    fn the_package_validates_and_holds_the_requirements_norms() -> Result<(), String> {
+        let package = crate::wire_register::default_package()?;
+        assert_eq!(package.validate(), Ok(()));
+        for name in ["iso-iec-25010", "iso-iec-29148"] {
+            let id = format!("norm-{name}");
+            let found = package.elements.iter().find(|e| e.id == id);
+            let element = found.ok_or_else(|| format!("{id} is missing"))?;
+            assert_eq!((element.kind, element.class), (ElementKind::Norm, Class::Quality));
+            let norm = kapel_env::norms::parse_norm(&element.text).map_err(|x| format!("{id}: {x:?}"))?;
+            assert_eq!(norm.name, name);
         }
         Ok(())
     }

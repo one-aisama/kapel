@@ -110,6 +110,7 @@ fn finished(plan: &PlanFile, events: &[Recorded]) -> Vec<FinishedWork> {
         .filter_map(|unit| {
             let at_ms = *since.get(unit.id.as_str())?;
             Some(FinishedWork {
+                unit: unit.id.clone(),
                 name: unit.title.clone(),
                 at_ms,
             })
@@ -168,7 +169,7 @@ mod tests {
                 let works: Vec<String> = works.map(|w| format!("{} {} {}", w.id, w.title, w.status)).collect();
                 format!("{} {:?}: {}", part.name, part.state, works.join(", "))
             });
-            let journal = page.finished.into_iter().map(|work| (work.name, work.at_ms));
+            let journal = page.finished.into_iter().map(|work| (work.unit, work.name, work.at_ms));
             (parts.collect::<Vec<_>>(), journal.collect::<Vec<_>>())
         };
         let parts = |second: &str, first: &str| vec![format!("Second {second}"), format!("First {first}")];
@@ -181,7 +182,7 @@ mod tests {
         let merged = put(&mut core, "U-1", "merged")?;
         put(&mut core, "U-1", "done")?;
         let second = "Waiting: U-2 T U-2 in_list";
-        let journal = vec![("T U-1".to_string(), merged)];
+        let journal = vec![("U-1".to_string(), "T U-1".to_string(), merged)];
         assert_eq!(view(&core), (parts(second, waiting), journal));
         // A rolled back work returns to the tree; merged again, it is dated anew and listed first.
         put(&mut core, "U-1", "rolled_back")?;
@@ -189,10 +190,13 @@ mod tests {
         put(&mut core, "U-2", "dropped")?;
         let second = "InProgress: U-1 T U-1 rolled_back";
         let idle = "Idle: ";
-        let journal = vec![("T U-3".to_string(), other)];
+        let journal = vec![("U-3".to_string(), "T U-3".to_string(), other)];
         assert_eq!(view(&core), (parts(second, idle), journal));
         let again = put(&mut core, "U-1", "merged")?;
-        let journal = vec![("T U-1".to_string(), again), ("T U-3".to_string(), other)];
+        let journal = vec![
+            ("U-1".to_string(), "T U-1".to_string(), again),
+            ("U-3".to_string(), "T U-3".to_string(), other),
+        ];
         assert_eq!(view(&core), (parts(idle, idle), journal));
         Ok(())
     }

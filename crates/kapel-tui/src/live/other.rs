@@ -97,7 +97,7 @@ impl HarnessSource for Live {
 
     /// Connects the environment if needed and records a connection: without a label the one of its name,
     /// with a label one more login, named by the label when the name of the environment is taken.
-    fn connect_harness(&mut self, kind: &str, account: &str) -> Result<(), Refusal> {
+    fn connect_harness(&mut self, kind: &str, account: &str, dir: &str) -> Result<(), Refusal> {
         let environments = self.environments().ok_or(Refusal::Unavailable)?;
         let connected = environments.iter().any(|row| row.name == kind && row.connected);
         if !connected {
@@ -122,6 +122,14 @@ impl HarnessSource for Live {
             // The login is a label of the account.
             login: if account.is_empty() { kind } else { account }.to_owned(),
             device: device.id.clone(),
+        })?;
+        if dir.trim().is_empty() {
+            return Ok(());
+        }
+        let dir = dir.to_owned();
+        self.act(&Action::SetConnectionDir {
+            connection: name.to_owned(),
+            dir,
         })
     }
 
@@ -284,6 +292,7 @@ mod tests {
         let device = |(id, state): &(&str, &str)| DeviceRow {
             id: (*id).to_owned(),
             state: (*state).to_owned(),
+            ..DeviceRow::default()
         };
         let sent = Rc::default();
         let link = Harnesses {
@@ -374,27 +383,27 @@ mod tests {
     fn a_new_connection_is_recorded_on_a_device_in_use() {
         let devices = [("old", "retired"), ("d", "in_pool"), ("local", "in_pool")];
         let (mut source, sent) = harnesses(&[], &devices);
-        assert_eq!(source.connect_harness("b", ""), Ok(()));
+        assert_eq!(source.connect_harness("b", "", ""), Ok(()));
         assert_eq!(*sent.borrow(), [connect("b"), add("b", "local")]);
         let (mut source, sent) = harnesses(&[], &[("local", "retired"), ("d", "checking")]);
-        assert_eq!(source.connect_harness("a", ""), Ok(()));
+        assert_eq!(source.connect_harness("a", "", ""), Ok(()));
         assert_eq!(*sent.borrow(), [add("a", "d")]);
     }
 
     #[test]
     fn a_listed_connection_is_not_added_again() {
         let (mut source, sent) = harnesses(&["a", "b"], &[("local", "in_pool")]);
-        assert_eq!(source.connect_harness("a", ""), Err(Refusal::Already));
+        assert_eq!(source.connect_harness("a", "", ""), Err(Refusal::Already));
         assert!(sent.borrow().is_empty());
-        assert_eq!(source.connect_harness("b", ""), Ok(()));
+        assert_eq!(source.connect_harness("b", "", ""), Ok(()));
         assert_eq!(*sent.borrow(), [connect("b")]);
     }
 
     #[test]
     fn a_second_account_is_recorded_under_its_label() {
         let (mut source, sent) = harnesses(&["a"], &[("local", "in_pool")]);
-        assert_eq!(source.connect_harness("a", "work"), Ok(()));
-        assert_eq!(source.connect_harness("c", "home"), Ok(()));
+        assert_eq!(source.connect_harness("a", "work", ""), Ok(()));
+        assert_eq!(source.connect_harness("c", "home", ""), Ok(()));
         let labelled = |name: &str, harness: &str, login: &str| Action::AddConnection {
             name: name.to_owned(),
             harness: harness.to_owned(),
@@ -406,17 +415,31 @@ mod tests {
     }
 
     #[test]
+    fn a_login_folder_is_sent_after_the_add() {
+        let (mut source, sent) = harnesses(&[], &[("local", "in_pool")]);
+        assert_eq!(source.connect_harness("b", "", "/logins/b"), Ok(()));
+        let dir = Action::SetConnectionDir {
+            connection: "b".to_owned(),
+            dir: "/logins/b".to_owned(),
+        };
+        assert_eq!(*sent.borrow(), [connect("b"), add("b", "local"), dir]);
+        let (mut source, sent) = harnesses(&[], &[("local", "in_pool")]);
+        assert_eq!(source.connect_harness("b", "", "  "), Ok(()));
+        assert_eq!(*sent.borrow(), [connect("b"), add("b", "local")]);
+    }
+
+    #[test]
     fn a_taken_name_is_refused_unsent() {
         let (mut source, sent) = harnesses(&["a", "work"], &[("local", "in_pool")]);
-        assert_eq!(source.connect_harness("a", "work"), Err(Refusal::Already));
-        assert_eq!(source.connect_harness("a", "a"), Err(Refusal::Already));
+        assert_eq!(source.connect_harness("a", "work", ""), Err(Refusal::Already));
+        assert_eq!(source.connect_harness("a", "a", ""), Err(Refusal::Already));
         assert!(sent.borrow().is_empty());
     }
 
     #[test]
     fn no_device_in_use_refuses_a_new_connection() {
         let (mut source, sent) = harnesses(&[], &[("local", "retired")]);
-        assert_eq!(source.connect_harness("a", ""), Err(Refusal::NotFound));
+        assert_eq!(source.connect_harness("a", "", ""), Err(Refusal::NotFound));
         assert!(sent.borrow().is_empty());
     }
 
@@ -425,7 +448,7 @@ mod tests {
         let reason = "no".to_owned();
         let page = Page::Connections(Vec::new());
         let (mut source, _) = live(Ok(page), Err(LinkError::Refused { reason }));
-        assert_eq!(source.connect_harness("a", ""), Err(Refusal::Invalid));
+        assert_eq!(source.connect_harness("a", "", ""), Err(Refusal::Invalid));
         assert_eq!(source.disconnect("a"), Err(Refusal::Invalid));
     }
 
@@ -436,7 +459,7 @@ mod tests {
         };
         let (mut source, _) = live(Err(error.clone()), Err(error));
         assert!(source.links().is_empty() && source.harness_kinds().is_empty());
-        assert_eq!(source.connect_harness("a", ""), Err(Refusal::Unavailable));
+        assert_eq!(source.connect_harness("a", "", ""), Err(Refusal::Unavailable));
         assert_eq!(source.disconnect("a"), Err(Refusal::Unavailable));
     }
 

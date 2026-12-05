@@ -15,6 +15,10 @@ use std::time::{Duration, Instant};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 
+/// A guard against a hang, not a speed limit: a reply waits for the core lock while a tick spawns processes and syncs
+/// the journal, which takes seconds on a loaded machine.
+const LIMIT: Duration = Duration::from_secs(120);
+
 const PROJECT: &str = r#"
 name = "sample"
 plan = "plan.toml"
@@ -61,7 +65,7 @@ impl Drop for TestDir {
 fn wait_for(what: &str, mut done: impl FnMut() -> bool) -> R {
     let started = Instant::now();
     while !done() {
-        if started.elapsed() > Duration::from_secs(10) {
+        if started.elapsed() > LIMIT {
             return Err(format!("timed out waiting for {what}").into());
         }
         std::thread::sleep(Duration::from_millis(10));
@@ -126,7 +130,7 @@ fn the_owner_follows_a_conversation_and_writes_into_it_through_the_socket() -> R
     let every = Duration::from_millis(20);
     let served = std::thread::spawn(move || serve_loop(core, &path, stopped, every, Some(driver), live));
 
-    let mut link = CoreLink::new(socket, Duration::from_secs(5));
+    let mut link = CoreLink::new(socket, LIMIT);
     // The socket appears only once the serving thread has bound it.
     wait_for("the socket", || link.page(&Query::Notifications).is_ok())?;
     // Asked before any session exists: the journal holds no folder and no model.

@@ -141,7 +141,7 @@ impl HarnessSource for Sample {
     }
 
     /// The new link is one more account of the kind, on the first sample device; an empty label numbers it.
-    fn connect_harness(&mut self, kind: &str, account: &str) -> Result<(), Refusal> {
+    fn connect_harness(&mut self, kind: &str, account: &str, _dir: &str) -> Result<(), Refusal> {
         let found = ROWS.iter().find(|row| row.1 == kind);
         let &(first, harness, _, model, _, version, ..) = found.ok_or(Refusal::NotFound)?;
         let links = &mut self.harness.links;
@@ -205,19 +205,19 @@ mod tests {
     #[test]
     fn a_new_connection_gets_the_next_account() {
         let mut sample = Sample::default();
-        assert_eq!(sample.connect_harness("Codex", ""), Ok(()));
+        assert_eq!(sample.connect_harness("Codex", "", ""), Ok(()));
         let links = sample.links();
         let added = links.last().map(|l| (l.id.as_str(), l.label(), l.state));
         let label = "Codex · account 3".to_owned();
         assert_eq!(added, Some(("codex-3", label, LinkState::Connected)));
-        assert_eq!(sample.connect_harness("unknown", ""), Err(Refusal::NotFound));
+        assert_eq!(sample.connect_harness("unknown", "", ""), Err(Refusal::NotFound));
         assert_eq!(sample.links().len(), 7);
     }
 
     #[test]
     fn a_second_account_is_listed_under_its_label() {
         let mut sample = Sample::default();
-        assert_eq!(sample.connect_harness("Codex", "work"), Ok(()));
+        assert_eq!(sample.connect_harness("Codex", "work", ""), Ok(()));
         let added = sample.links().pop().map(|l| l.label());
         assert_eq!(added.as_deref(), Some("Codex · work"));
     }
