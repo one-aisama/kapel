@@ -12,6 +12,7 @@ pub mod create;
 pub mod declared;
 pub mod deviceactions;
 pub mod envpage;
+pub mod helpaction;
 pub mod jobs;
 pub mod journalpage;
 pub mod lifecycle;

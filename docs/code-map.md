@@ -169,6 +169,7 @@
 | `crates/kapel-pages/src/declared.rs` | The declared settings of a project's Norms page, by group, and the owner's change of one (R-144, R-143, R-088). |
 | `crates/kapel-pages/src/deviceactions.rs` | The owner's withdraw, reconnect and places of a device, connect and disconnect of an environment (R-120, R-137, R-138). |
 | `crates/kapel-pages/src/envpage.rs` | The Environment section of a project: its system, package version, rules and documents (R-107, R-084). |
+| `crates/kapel-pages/src/helpaction.rs` | The owner's "did not help" mark on a check trigger from the client link (R-089, R-097). |
 | `crates/kapel-pages/src/jobs.rs` | Jobs of the Jobs tab and the Processes page: the active runs (R-120, R-127). |
 | `crates/kapel-pages/src/journalpage.rs` | The journal page: the events of a project or unit in journal order, a page at a time (R-098). |
 | `crates/kapel-pages/src/lib.rs` | Crate kapel-pages: the core's answers to the pages and actions of the TUI (R-120, R-125). |
