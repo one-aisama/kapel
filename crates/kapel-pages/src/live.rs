@@ -42,6 +42,10 @@ pub trait Live: Send {
     fn create_folder_job(&mut self, _device: &str, _path: &str) -> Option<Job<Result<(), Refusal>>> {
         None
     }
+    /// Refuses a project whose folder cannot be seeded; asked before anything is recorded.
+    fn folder_fit(&mut self, _new: &NewProject) -> Result<(), Refusal> {
+        Ok(())
+    }
     /// Starts the creation session of the project `new.name`, which is already recorded in `core`.
     fn start_creation_session(&mut self, _core: &mut Core, _new: &NewProject) -> Result<(), Refusal> {
         Err(Refusal::Unavailable("no live session host".to_string()))

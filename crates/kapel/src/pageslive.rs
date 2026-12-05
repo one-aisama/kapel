@@ -314,6 +314,14 @@ impl HostLive {
 }
 
 impl Live for HostLive {
+    fn folder_fit(&mut self, new: &NewProject) -> Result<(), Refusal> {
+        if new.device != "local" {
+            return Ok(());
+        }
+        crate::seedfolder::fit(Path::new(&new.folder), &new.name)
+            .map_err(|reason| Refusal::Refused(format!("the folder cannot be used: {reason}")))
+    }
+
     fn plan(&mut self, project: &str) -> Option<PlanFile> {
         load_project(self.folder(project)?).ok().map(|files| files.plan)
     }
@@ -673,6 +681,40 @@ mod tests {
         assert_eq!(unknown, Err(Refusal::Unavailable("there is no live session 8".into())));
         live.close_sessions(&["7".into()]);
         assert!(matches!(polled(&second, 1).as_slice(), [Seen::Closed(None)]));
+        Ok(())
+    }
+
+    #[test]
+    fn a_folder_inside_another_repository_is_refused_and_nothing_is_recorded() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = crate::testdir::TestDir::new("kapel-pageslive", "fit")?;
+        let git = std::process::Command::new("git")
+            .args(["init", "-q", "-b", "main"])
+            .current_dir(&*dir)
+            .status()?;
+        assert!(git.success());
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let inside = dir.join("sub");
+        let new = NewProject {
+            name: "p".into(),
+            connection: "c".into(),
+            device: "local".into(),
+            folder: inside.to_string_lossy().into_owned(),
+            extra_connections: Vec::new(),
+            extra_devices: Vec::new(),
+            system: "web".into(),
+        };
+        let before = core.events_after(0).len();
+        let mut live = HostLive::new(Arc::new(Host::new()?));
+        let done = kapel_pages::create::create(&mut core, &mut live, &new);
+        assert!(matches!(&done, Err(Refusal::Refused(why))
+            if why.starts_with("the folder cannot be used: the folder is inside another git repository")));
+        assert_eq!(core.events_after(0).len(), before);
+        let far = NewProject {
+            device: "d1".into(),
+            ..new
+        };
+        assert_eq!(live.folder_fit(&far), Ok(()));
         Ok(())
     }
 
