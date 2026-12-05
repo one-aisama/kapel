@@ -26957,3 +26957,15 @@ files = ["crates/kapel-wire/src/centerask.rs"]
 size = 60
 check = "cargo test -p kapel-wire -p kapel"
 what = """R-018, R-017: in kapel-wire centerask.rs, for a case of kind Uncomposed the case's unit field is a plan item id, not a unit. ask_item with a plan change must then take the plan item from the case itself (no lookup in the plan's units, no 'unit is not in the plan' refusal); pass the case kind into ask_item. Keep waits_unit as it is today (the inbox item event keeps the case's id as its unit: crates/kapel/tests/compose.rs expects Some(P-2) and must stay green, do not edit it). Test through apply_ask: an uncomposed case asked with a plan change records the decision and a plan-item-change inbox item for that item; other cases behave as before. Draft: the dropped unit's code is on branch unit/U-2397 (`git show unit/U-2397:<path>`); take only the plan-item lookup part."""
+
+# ---------- units added by a sub-center for item P-026: R-010 and R-125 wiring (scope J of the requirements audit)
+
+[[unit]]
+id = "U-2419"
+item = "P-026"
+title = "kapel start takes --project and hands it to the core it launches"
+deps = []
+files = ["crates/kapel/src/main.rs", "crates/kapel/src/tuicore.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-010: `kapel start` accepts repeated --project <dir> (Command::Start gets projects; main.rs parse and the USAGE text; the test that rejects `start --project` becomes a test that accepts it and still rejects --device and --kind). tuicore::launch gets a `projects: &[PathBuf]` parameter and adds `--project <dir>` per folder to the `serve` arguments; the TUI caller passes an empty list. When a core already answers on the socket, start prints that the given folders were not applied. Test: parse test for start with two --project; a launch test that checks the argument list built for the core."""
