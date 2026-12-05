@@ -19,9 +19,29 @@ thiserror = "2"
 [target.'cfg(windows)'.dependencies]
 getrandom = "0.4"
 uds_windows = "1"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinSock",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
+] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["net"] }
 
-[lints]
-workspace = true
+# Own tables instead of `workspace = true`: every workspace lint is repeated except `unsafe_code`, because the Windows
+# peer lookup calls Win32 (as in kapel-winsandbox).
+[lints.rust]
+unused_must_use = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+unimplemented = "warn"
+dbg_macro = "warn"
+large_futures = "warn"
+allow_attributes_without_reason = "warn"
+undocumented_unsafe_blocks = "deny"

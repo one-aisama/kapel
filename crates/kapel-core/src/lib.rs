@@ -8,5 +8,7 @@ pub mod failures;
 pub mod handler;
 pub mod pages;
 pub mod peer;
+#[cfg(windows)]
+pub mod peer_windows;
 pub mod protocol;
 pub mod server;
