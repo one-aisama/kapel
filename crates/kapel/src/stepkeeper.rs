@@ -162,6 +162,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn a_remote_keeper_pulls_the_device_folder_before_each_attempt() -> Result<(), Box<dyn std::error::Error>> {
         use crate::remoteclone::tests::{Fixture, LOCAL_SH};
         use kapel_sessions::{Effort, NewSession, Permissions, SessionRecord, SystemRef};
@@ -188,12 +189,18 @@ mod tests {
         let event = serde_json::json!({"seq": 0, "kind": "session_created", "project": "demo", "who": {"role": "program"}, "data": record});
         core.record(serde_json::from_value(event)?)?;
         let text = std::fs::read_to_string(dir.0.join(file))?;
-        std::fs::remove_file(dir.0.join(file))?;
         let host = Host::new()?;
         let remote = Arc::new(fixture.remote());
         let mut keeper = StepKeeper::new_remote(dir.0.clone(), "claude".into(), Limiter::default(), remote);
-        // The device folder does not exist yet: the pull fails and the step stays unrecorded.
+        // The device folder does not exist yet: the pull fails and the attempt does not run on the local file.
         assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::Description));
+        assert!(
+            keeper.sessions["creation-1"]
+                .outbox
+                .iter()
+                .any(|text| text.contains("dev-a"))
+        );
+        std::fs::remove_file(dir.0.join(file))?;
         std::fs::create_dir_all(device.join(".kapel/template"))?;
         std::fs::write(device.join(file), text)?;
         assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::ViewConfirmation));
