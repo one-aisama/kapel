@@ -1,0 +1,6 @@
+name = "mutants"
+group = "tests"
+domain = { values = ["none", "sensitive_paths", "all"] }
+default = "sensitive_paths"
+reason = "mutation testing runs where a missed fault costs most, so tests there are shown to catch faults"
+norm = "petrovic-mutants"

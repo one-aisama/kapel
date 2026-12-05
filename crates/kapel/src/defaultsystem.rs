@@ -19,6 +19,31 @@ const SETTINGS: &[(&str, Class, &str)] = &[
         Class::Quality,
         include_str!("../../../templates/default-system/settings/req_traceability.toml"),
     ),
+    (
+        "weakening_check",
+        Class::Quality,
+        include_str!("../../../templates/default-system/settings/weakening_check.toml"),
+    ),
+    (
+        "mutants",
+        Class::Quality,
+        include_str!("../../../templates/default-system/settings/mutants.toml"),
+    ),
+    (
+        "flaky_quarantine",
+        Class::Quality,
+        include_str!("../../../templates/default-system/settings/flaky_quarantine.toml"),
+    ),
+    (
+        "review_tests_question",
+        Class::Quality,
+        include_str!("../../../templates/default-system/settings/review_tests_question.toml"),
+    ),
+    (
+        "ui_accessibility",
+        Class::Quality,
+        include_str!("../../../templates/default-system/settings/ui_accessibility.toml"),
+    ),
 ];
 
 /// Norms: name, norm text.
@@ -99,6 +124,25 @@ mod tests {
         let text = |v: &str| Value::Text(v.into());
         assert_eq!(trace.default_for(&[Fact::New]).0, &text("gate"));
         assert_eq!(trace.default_for(&[Fact::Existing]).0, &text("report"));
+        Ok(())
+    }
+
+    #[test]
+    fn the_tests_settings_parse_and_carry_their_defaults() -> Result<(), String> {
+        let expected = [
+            ("weakening_check", "on", "kapel-gate-integrity"),
+            ("mutants", "sensitive_paths", "petrovic-mutants"),
+            ("flaky_quarantine", "on", "se-at-google"),
+            ("review_tests_question", "on", "iso-iec-29119-4"),
+            ("ui_accessibility", "check", "wcag"),
+        ];
+        for (name, default, norm) in expected {
+            let d = declared(name)?;
+            assert_eq!(d.group, "tests");
+            assert_eq!(d.default, Value::Text(default.into()));
+            assert_eq!(d.norm.as_deref(), Some(norm));
+            assert!(!d.reason.is_empty());
+        }
         Ok(())
     }
 

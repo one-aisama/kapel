@@ -1,0 +1,6 @@
+name = "review_tests_question"
+group = "tests"
+domain = { values = ["off", "on"] }
+default = "on"
+reason = "the review asks whether the tests check the requirement, not only whether they pass"
+norm = "iso-iec-29119-4"
