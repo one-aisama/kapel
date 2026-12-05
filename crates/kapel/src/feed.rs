@@ -38,6 +38,7 @@ use crate::ownerstops::OwnerStops;
 use crate::planguard::refusal;
 use crate::remoteclone::RemoteRepo;
 use crate::remotefeed::{read_unit, source};
+use crate::researchdesk::ResearchDesk;
 use crate::resume::Resume;
 use crate::reviews::{ReviewCtx, Reviews};
 use crate::stepkeeper::StepKeeper;
@@ -88,6 +89,7 @@ pub struct LocalFeed {
     rollbacks: Rollbacks,
     center: Option<CenterDesk>,
     subcenters: SubDesk,
+    research: ResearchDesk,
     reading: Option<UsageReading>,
     /// Each code rule's id and optional check, for the violations a reviewer reports.
     rules: Vec<(String, Option<String>)>,
@@ -116,6 +118,7 @@ impl LocalFeed {
             rollbacks: Rollbacks::default(),
             center: None,
             subcenters: SubDesk::default(),
+            research: ResearchDesk::default(),
             reading: None,
             rules: Vec::new(),
             remote: None,
@@ -154,6 +157,15 @@ impl LocalFeed {
     pub fn with_steps(mut self, keeper: StepKeeper) -> Self {
         self.steps = Some(keeper);
         self
+    }
+
+    /// Records the report of the research `number`, then closes its session.
+    fn research_ended(&mut self, core: &mut Core, number: &str, text: Option<&str>) {
+        if let Err(e) = self.research.ended(core, &self.parts.project.name, number, text) {
+            eprintln!("kapel: the report of the research {number} is not recorded: {e:?}");
+        }
+        self.parts.host.close(number);
+        self.finished.insert(number.to_owned());
     }
 
     /// Lets the center desk answer the units that wait for the center.
@@ -356,7 +368,9 @@ impl Feed for LocalFeed {
                 Seen::Line(line) => {
                     // An owner session is one turn, also one that continues a sub-center (R-004).
                     let owner = tag.unit.is_empty() && tag.record.number.starts_with("owner-");
-                    let subcenter = !owner && tag.record.role == Role::Center && tag.record.started_by.is_some();
+                    let researching = self.research.owns(&tag.record.number);
+                    let subcenter =
+                        !owner && !researching && tag.record.role == Role::Center && tag.record.started_by.is_some();
                     for new in map_incoming(&tag.record, &self.parts.project.name, &line) {
                         let mut event = new.into_event(0);
                         event.unit = unit_of(&tag.unit);
@@ -377,7 +391,9 @@ impl Feed for LocalFeed {
                     {
                         keeper.turn_ended(&tag.record.number);
                     }
-                    if owner && matches!(line, Incoming::Result { .. }) {
+                    if let (Incoming::Result { text, .. }, true) = (&line, researching) {
+                        self.research_ended(core, &tag.record.number, Some(text));
+                    } else if owner && matches!(line, Incoming::Result { .. }) {
                         self.parts.host.close(&tag.record.number);
                         self.finished.insert(tag.record.number.clone());
                     } else if let Incoming::Result { is_error, .. } = &line
@@ -463,6 +479,10 @@ impl Feed for LocalFeed {
                     }
                 }
                 // An archive that stopped a session of no unit has recorded its end (R-134).
+                // A research that ended without a result line is reported as such (R-016).
+                Seen::Closed(_) if self.research.owns(&tag.record.number) => {
+                    self.research_ended(core, &tag.record.number, None);
+                }
                 Seen::Closed(why) if tag.unit.is_empty() => {
                     if !self.stopped.contains(&tag.record.number) && !self.finished.contains(&tag.record.number) {
                         self.dropped(core, &tag, why, &mut signals);
@@ -535,6 +555,11 @@ impl Feed for LocalFeed {
             .step(core, &parts.repo, &parts.units, &parts.project, &steps, &parts.limiter);
         if let (Some(desk), Some(reading)) = (&mut self.center, self.reading) {
             desk.advance(core, reading);
+        }
+        if let (Some(desk), Some(reading)) = (&self.center, self.reading)
+            && let Err(e) = self.research.advance(core, desk.parts(), reading)
+        {
+            eprintln!("kapel: the research desk failed: {e:?}");
         }
         if let Some(reading) = self.reading {
             let (parts, finished) = (&self.parts, &mut self.finished);
