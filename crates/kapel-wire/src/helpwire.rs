@@ -242,7 +242,7 @@ mod tests {
 
     #[test]
     fn a_raised_limit_from_the_settings_leaves_the_check_on() -> Result<(), Box<dyn std::error::Error>> {
-        let (_dir, mut core) = core_with_check("raised", Class::Quality, 9)?;
+        let (_dir, mut core) = core_with_check("raised", Class::Quality, 10)?;
         let mut settings = kapel_metrics::settings::Settings::default();
         let name = "check_not_helped_percent";
         change_setting(&mut core, &mut settings, "kapel", name, 20, "owner", "noisy checks", 1)?;
