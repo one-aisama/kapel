@@ -5,7 +5,7 @@ use kapel_env::codeprompt::prompt_section;
 use kapel_env::coderules::{CodeRule, CodeRules, RuleScope};
 use kapel_env::generalrules::general_code_rules;
 use kapel_env::onehome::{PlacedText, find};
-use kapel_env::rulescore::check_core;
+use kapel_env::rulescore::{PlacedRule, RuleForm, check_core, placement_warnings};
 use kapel_journal::Recorded;
 use kapel_metrics::Settings;
 use kapel_plan::PlanFile;
@@ -23,6 +23,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const LIMIT: &str = "rules_core_limit";
 const CORE: &str = "rules_core_checked";
 const ONE_HOME: &str = "rules_one_home_checked";
+const WARNED: &str = "rules_placement_warned";
 
 /// One rule as written in a project's rules file.
 #[derive(Deserialize)]
@@ -32,6 +33,8 @@ struct FileRule {
     scope: RuleScope,
     text: String,
     check: Option<String>,
+    #[serde(default)]
+    no_exceptions: bool,
 }
 
 /// The rules for the executor, with where each rule comes from and its optional check.
@@ -39,6 +42,8 @@ pub struct LoadedRules {
     pub rules: CodeRules,
     /// Per rule, in the order of `rules`: its place (file path or `built-in`) and its check.
     pub places: Vec<(String, Option<String>)>,
+    /// Per rule, in the order of `rules`: its form (always the core) and whether it is marked without exceptions.
+    pub placed: Vec<PlacedRule>,
 }
 
 /// Reads each file of `file.code_rules` (relative to `repo`); the built-in rules come first.
@@ -46,11 +51,24 @@ pub fn load_rules(repo: &Path, file: &LocalProject) -> Result<LoadedRules, Strin
     let general = general_code_rules().map_err(|e| format!("the general code rules: {e:?}"))?;
     let mut rules = general.rules().to_vec();
     let mut places = vec![("built-in".to_string(), None); rules.len()];
+    let mut placed: Vec<PlacedRule> = rules
+        .iter()
+        .map(|rule| PlacedRule {
+            id: rule.id.clone(),
+            form: RuleForm::Core,
+            no_exceptions: false,
+        })
+        .collect();
     for path in &file.code_rules {
         let text = std::fs::read_to_string(repo.join(path)).map_err(|e| format!("the code rules file {path}: {e}"))?;
         let own: Vec<FileRule> = serde_json::from_str(&text).map_err(|e| format!("the code rules file {path}: {e}"))?;
         for rule in own {
             places.push((path.clone(), rule.check));
+            placed.push(PlacedRule {
+                id: rule.id.clone(),
+                form: RuleForm::Core,
+                no_exceptions: rule.no_exceptions,
+            });
             rules.push(CodeRule {
                 id: rule.id,
                 scope: rule.scope,
@@ -59,7 +77,7 @@ pub fn load_rules(repo: &Path, file: &LocalProject) -> Result<LoadedRules, Strin
         }
     }
     let rules = CodeRules::new(rules).map_err(|e| format!("the code rules: {e:?}"))?;
-    Ok(LoadedRules { rules, places })
+    Ok(LoadedRules { rules, places, placed })
 }
 
 fn journal(core: &mut Core, project: &str, kind: &str, data: Value) -> Result<(), String> {
@@ -116,12 +134,20 @@ pub fn check_rules(
         .iter()
         .map(ToString::to_string)
         .collect();
-    journal(
-        core,
-        project,
-        ONE_HOME,
-        json!({ "red": !findings.is_empty(), "findings": findings }),
-    )
+    let verdict = json!({ "red": !findings.is_empty(), "findings": findings });
+    journal(core, project, ONE_HOME, verdict)?;
+    for found in placement_warnings(&loaded.placed) {
+        let data = json!({ "rule": found.rule, "warning": found.warning });
+        let last = core.events_after(0).iter().rev().map(Recorded::event).find(|e| {
+            e.project == project && e.kind == WARNED && e.data.as_ref().is_some_and(|d| d["rule"] == data["rule"])
+        });
+        eprintln!("kapel: the rule {}: {}", found.rule, found.warning);
+        if last.is_some_and(|e| e.data.as_ref() == Some(&data)) {
+            continue;
+        }
+        journal(core, project, WARNED, data)?;
+    }
+    Ok(())
 }
 
 /// One step that always fails, for each red verdict of the latest rules checks of the project; first in the gate.
