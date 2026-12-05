@@ -94,6 +94,7 @@ pub mod remotehandin;
 pub mod remoteharness;
 pub mod remotelaunch;
 mod remoteprep;
+pub mod remotepull;
 pub mod remoteremove;
 pub mod remoterun;
 pub mod remotesandbox;
