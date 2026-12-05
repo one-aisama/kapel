@@ -10,7 +10,7 @@ pub fn run_step(step: &OwnerStep<'_>, cancel: &AtomicBool) -> Option<i32> {
     #[cfg(windows)]
     return attempt(step, cancel)
         // No error here is made from the password or from the text of the credential file.
-        .inspect_err(|error| eprintln!("windows gate step: {error}"))
+        .inspect_err(|error| kapel_journal::corelog::line(format_args!("windows gate step: {error}")))
         .ok();
     #[cfg(not(windows))]
     {
@@ -99,5 +99,17 @@ mod tests {
             assert!(!entry?.path().is_dir());
         }
         std::fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn windows_files_write_no_plain_eprintln() {
+        let needle = concat!("eprint", "ln!");
+        for (name, source) in [
+            ("winowner.rs", include_str!("winowner.rs")),
+            ("winparts.rs", include_str!("winparts.rs")),
+            ("wingrant.rs", include_str!("wingrant.rs")),
+        ] {
+            assert!(!source.contains(needle), "{name} holds a plain eprintln");
+        }
     }
 }

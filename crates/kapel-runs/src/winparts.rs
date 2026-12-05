@@ -88,7 +88,7 @@ impl Drop for RunFolder {
             }
             std::thread::sleep(Duration::from_millis(100));
         }
-        eprintln!("run folder not removed: {}", self.0.display());
+        kapel_journal::corelog::line(format_args!("run folder not removed: {}", self.0.display()));
     }
 }
 
