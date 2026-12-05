@@ -151,12 +151,22 @@ pub struct WaitingUnit {
     pub blocked: Option<String>,
 }
 
+/// A unit that was merged, with the commit that carried it and the date.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct MergedWork {
+    pub unit: String,
+    pub commit: Option<String>,
+    pub at: String,
+}
+
 /// The merge section of a project (R-107).
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct MergeState {
     /// The head that left the main branch red.
     pub red_head: Option<String>,
     pub waiting: Vec<WaitingUnit>,
+    /// The merged units, newest first.
+    pub merged: Vec<MergedWork>,
 }
 
 /// A connected document of a project.
