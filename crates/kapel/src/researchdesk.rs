@@ -279,6 +279,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_feed_answers_one_research_and_reports_one_that_ended_silent() -> R {
         use crate::centerdesk::CenterDesk;
