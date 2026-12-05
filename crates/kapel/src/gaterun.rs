@@ -18,6 +18,8 @@ const MERGE_MARK: &str = "merge_gate";
 const ROLLBACK_MARK: &str = "rollback_gate";
 /// The mark of the check of the revert of a guilty merge (R-078), apart for the same reason.
 const REVERT_MARK: &str = "revert_gate";
+/// The mark of the check of a bisection (R-078), apart for the same reason.
+const BISECT_MARK: &str = "bisect_gate";
 
 /// A run event of a gate. It has no unit in the envelope: the open run of a unit is its line.
 fn event(project: &str, kind: &str, run: RunId, data: Value) -> Event {
@@ -46,6 +48,11 @@ pub fn begin_rollback(core: &mut Core, project: &str, unit: &str, device: &str) 
 /// [`begin_merge`] for the check of the revert of the guilty merge of `unit` (R-078).
 pub fn begin_revert(core: &mut Core, project: &str, unit: &str, device: &str) -> Result<RunId, CoreError> {
     queue(core, project, (unit, device), (REVERT_MARK, RunKind::HoldsOtherWork))
+}
+
+/// [`begin_merge`] for the check of a bisection: it belongs to a snapshot, so the unit stays empty text.
+pub fn begin_bisect(core: &mut Core, project: &str, device: &str) -> Result<RunId, CoreError> {
+    queue(core, project, ("", device), (BISECT_MARK, RunKind::HoldsOtherWork))
 }
 
 fn queue(
@@ -97,6 +104,11 @@ pub fn end_left_reverts(core: &mut Core, project: &str) -> Result<(), CoreError>
     sweep(core, project, REVERT_MARK)
 }
 
+/// [`end_left`] for the bisection check runs.
+pub fn end_left_bisects(core: &mut Core, project: &str) -> Result<(), CoreError> {
+    sweep(core, project, BISECT_MARK)
+}
+
 fn sweep(core: &mut Core, project: &str, mark: &str) -> Result<(), CoreError> {
     let own = core.events_after(0).iter().map(Recorded::event);
     let own: Vec<&Event> = own.filter(|e| e.project == project).collect();
@@ -110,4 +122,55 @@ fn sweep(core: &mut Core, project: &str, mark: &str) -> Result<(), CoreError> {
         left.into_iter()
             .try_for_each(|run| end(core, project, run, RunOutcome::NoResult))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runmirror::RunMirror;
+
+    type R = Result<(), Box<dyn std::error::Error>>;
+
+    fn running(core: &Core) -> Vec<RunId> {
+        RunMirror::from_events(core.events_after(0), "p").list.running_on("d")
+    }
+
+    fn open_core(name: &str) -> Result<Core, Box<dyn std::error::Error>> {
+        let path = std::env::temp_dir().join(format!("kapel-gaterun-{}-{name}.jsonl", std::process::id()));
+        let _gone = std::fs::remove_file(&path);
+        Ok(Core::open(&path)?)
+    }
+
+    #[test]
+    fn a_bisection_check_is_listed_as_running_and_ends() -> R {
+        let mut core = open_core("bisect-end")?;
+        let run = begin_bisect(&mut core, "p", "d")?;
+        assert_eq!(running(&core), [run]);
+        let queued = core
+            .events_after(0)
+            .iter()
+            .map(Recorded::event)
+            .find(|e| e.kind == kind::RUN_QUEUED);
+        let data = queued.and_then(|e| e.data.as_ref()).ok_or("no data")?;
+        assert_eq!(
+            (data["unit"].as_str(), data["kind"].clone()),
+            (Some(""), json!(RunKind::HoldsOtherWork))
+        );
+        end(&mut core, "p", run, RunOutcome::NoResult)?;
+        assert!(running(&core).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_left_bisection_check_is_swept_and_no_other_mark() -> R {
+        let mut core = open_core("bisect-left")?;
+        begin_bisect(&mut core, "p", "d")?;
+        let revert = begin_revert(&mut core, "p", "U-1", "d")?;
+        let merge = begin_merge(&mut core, "p", "U-2", "d")?;
+        let rollback = begin_rollback(&mut core, "p", "U-3", "d")?;
+        let gate = begin(&mut core, "p", "U-4", "d")?;
+        end_left_bisects(&mut core, "p")?;
+        assert_eq!(running(&core), [revert, merge, rollback, gate]);
+        Ok(())
+    }
 }
