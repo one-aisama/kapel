@@ -1,0 +1,6 @@
+name = "ui_accessibility"
+group = "tests"
+domain = { values = ["off", "text", "check"] }
+default = "check"
+reason = "a user interface is checked for accessibility so that every user can operate it"
+norm = "wcag"

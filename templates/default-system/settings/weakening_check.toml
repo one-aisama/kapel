@@ -1,0 +1,6 @@
+name = "weakening_check"
+group = "tests"
+domain = { values = ["off", "on"] }
+default = "on"
+reason = "a test is never weakened to make a check pass, so a change that loosens an assertion is caught"
+norm = "kapel-gate-integrity"
