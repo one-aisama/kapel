@@ -461,6 +461,7 @@ impl<L: Live> Pages for Backend<L> {
             }
             Action::ContinueSession { number, message } => sessionactions::resume(core, live, number, message),
             Action::SendMessage { session, text } => sessionactions::say(core, live, session, text),
+            Action::SessionCommand { .. } => Err(Refusal::Unavailable("not served yet".to_string())),
             Action::GiveWord {
                 project,
                 kind,

@@ -172,6 +172,12 @@ pub enum Action {
         session: String,
         text: String,
     },
+    /// The owner's command to a session by its number: `command` is one of compact, context, usage, model; `args` are its words (R-125).
+    SessionCommand {
+        session: String,
+        command: String,
+        args: Vec<String>,
+    },
     /// A word of the owner that no page of a step or notification asks for; `kind` is the machine name of the word kind (R-020).
     GiveWord {
         project: String,
@@ -327,6 +333,11 @@ mod tests {
             Action::SendMessage {
                 session: s(),
                 text: s(),
+            },
+            Action::SessionCommand {
+                session: s(),
+                command: s(),
+                args: vec![s()],
             },
             Action::GiveWord {
                 project: s(),
