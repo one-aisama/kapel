@@ -211,7 +211,7 @@ impl<L: Live> Backend<L> {
             }
             (Query::ProjectMetrics { .. }, Some(p)) => {
                 let rules = self.live.rules(p);
-                Page::ProjectMetrics(metrics::lines(events, p, now_ms, &rules))
+                Page::ProjectMetrics(metrics::lines(events, p, now_ms, &rules)?)
             }
             (Query::ProjectVersions { .. }, Some(p)) => {
                 let page = versions::page(events, p).map_err(|e| Refusal::Refused(e.to_string()))?;
@@ -545,7 +545,7 @@ mod tests {
         let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-metrics-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;
         let mut core = Core::open(&dir.0.join("j.jsonl"))?;
-        let empty = metrics::lines(&[], "p", 0, &[]);
+        let empty = metrics::lines(&[], "p", 0, &[]).map_err(|e| format!("{e:?}"))?;
         assert_eq!(empty.len(), MetricId::ALL.len());
         let no_data = |line: &MetricLine| line.entries.iter().all(|e| e.figure == MetricFigure::NoData);
         assert!(empty.iter().all(no_data), "{empty:?}");
@@ -565,6 +565,22 @@ mod tests {
         let appeals = lines.iter().find(|l| l.name == MetricId::OwnerAppeals.name());
         let figures: Option<Vec<_>> = appeals.map(|l| l.entries.iter().map(|e| e.figure.clone()).collect());
         assert_eq!(figures, Some(vec![MetricFigure::Number { milli: 2000 }]));
+        Ok(())
+    }
+
+    #[test]
+    fn a_corrupt_setting_record_makes_the_metrics_query_unavailable() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-metrics-bad-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        let who = json!({"role": "program"});
+        let data = json!({"name": "merge_window"});
+        let event = json!({"seq": 0, "kind": "setting_changed", "project": "p", "who": who, "data": data});
+        core.record(serde_json::from_value(event)?)?;
+        let query = Query::ProjectMetrics { project: "p".into() };
+        let page = Backend::new(NoLive).page_at(&core, &query, 0);
+        assert!(matches!(page, Err(Refusal::Unavailable(_))), "{page:?}");
         Ok(())
     }
 
