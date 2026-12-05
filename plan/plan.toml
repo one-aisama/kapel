@@ -27508,3 +27508,122 @@ files = ["crates/kapel-wire/src/release.rs"]
 size = 80
 check = "cargo test -p kapel-wire"
 what = """In the wire crate release.rs: the version_released event data gets baseline = baselinelog::current(project, events) when there is one; the release path uses ready_on with the current baseline instead of ready, and maps OldBaseline to ReleaseError::NotReady. Test through the journal: release on baseline 1 is ready; after a baseline_made event number 2 the same version is no longer ready and a release made on baseline 1 is not ready now."""
+
+# Item added by a sub-center for the center: six TUI views allowed by the owner
+[[item]]
+id = "P-077"
+title = "Six TUI views beyond the template: journal, versions, metrics, finished works and runs, attempt and run pages"
+parent = ["R-104", "R-107", "R-127"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-077: six TUI views allowed by the owner
+
+[[unit]]
+id = "U-2470"
+item = "P-077"
+title = "Finished work carries its unit id on the link"
+deps = []
+files = ["crates/kapel-link/src/work.rs", "crates/kapel-pages/src/structure.rs", "crates/kapel-tui/src/live/card.rs"]
+size = 60
+check = "cargo test -p kapel-link -p kapel-pages -p kapel-tui"
+what = """The journal of finished works on the Structure page of the link has only name and time. Add `unit: String` (the unit id) to kapel_link FinishedWork (crates/kapel-link/src/work.rs, keep the round trip test), fill it in crates/kapel-pages/src/structure.rs `finished()` from unit.id, and fix every struct literal of FinishedWork (the test in crates/kapel-tui/src/live/card.rs) so the workspace builds. Tests: the page round trip carries the id; the pages test shows the id of a merged unit. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2471"
+item = "P-077"
+title = "Structure data: finished work with unit id"
+deps = ["U-2470"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/sample/card.rs", "crates/kapel-tui/src/pages/card/structure.rs"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """In crates/kapel-tui/src/data/card.rs replace `Structure.done: Vec<(String, String)>` by `Vec<DoneWork>` with fields date, name, unit (String each). Map it in live/card.rs (unit from the link FinishedWork.unit), fill the sample source (sample/card.rs; give sample unit ids that match units of the sample unit journal where possible), and adapt pages/card/structure.rs journal_rows only so it compiles and shows the same rows as now. Tests: live mapping gives the unit; sample has ids. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2472"
+item = "P-077"
+title = "Merge section data: merged units with commits"
+deps = ["U-2471"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card/merge.rs", "crates/kapel-tui/src/sample/card.rs"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """Add `merged: Vec<MergedWork>` (unit, commit: Option<String>, at: date text made as other dates of the card) to MergeState in data/card.rs (R-107 Merge section) and map kapel_link MergeSection.merged newest first in live/card/merge.rs; add sample merged units in sample/card.rs for the units the sample finished works name. Do not draw it yet. Tests: mapping test in live/card/merge.rs, sample test. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2473"
+item = "P-077"
+title = "Structure tab: finished works open the work page"
+deps = ["U-2472"]
+files = ["crates/kapel-tui/src/pages/card/structure.rs"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """On the Structure tab the rows of the finished-works journal become selectable after the tree rows (same selectable row kind as tree works) and Enter on one opens Page::Work{project, work: unit}. Order: tree entries first, then finished rows; selection index and scrolling stay consistent; the state `done` stays rightmost. A section row keeps its message. Tests: Enter on a finished row opens the Work page with the unit id; selection moves through tree rows and journal rows. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2474"
+item = "P-077"
+title = "Work page of a finished work with its merge commit"
+deps = ["U-2473"]
+files = ["crates/kapel-tui/src/pages/work.rs", "crates/kapel-tui/src/pages/work/finished.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """The Work page (pages/work.rs, new file pages/work/finished.rs) shows nothing for a work that is not in the tree. For a unit found in Structure.done show: title (name), state `done` (new locale key, card.*), finish date, the Merge line with the merge commit from CardSource::merge_state(..).merged (a dash when absent), then the attempt and unit journal lines already built (attempt::lines, journal::lines). Hints: only Esc back (remove/postpone/word/remark do nothing there). Tests: a finished sample work shows the commit and the journal; a live work page is unchanged. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2475"
+item = "P-077"
+title = "Project journal data: all events of a project"
+deps = ["U-2474"]
+files = ["crates/kapel-tui/src/data/journal.rs", "crates/kapel-tui/src/data/mod.rs", "crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card/journal.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/sample/card.rs"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """Add to CardSource (data/card.rs) `project_journal(&self, project) -> Option<ProjectJournal>`: define `ProjectEvent{time, kind, unit: Option<String>, role, outcome: Option<String>}` and `ProjectJournal{lines, older}` in new file data/journal.rs (module in data/mod.rs). Live: new file live/card/journal.rs sends Query::Journal{project: Some(p), unit: None, before_seq: None} and maps the lines (see live/devices/journal.rs for the unit journal mapping; reuse its time helpers). Sample: a few events for the sample projects. Tests: mapping test, sample test, a failed link gives None. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2476"
+item = "P-077"
+title = "Journal tab of the project card"
+deps = ["U-2475"]
+files = ["crates/kapel-tui/src/pages/card.rs", "crates/kapel-tui/src/pages/card/journal.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """Add a seventh tab `Journal` as the LAST tab (index 6, the other indices stay) in pages/card.rs (NAMES, OWN_HINTS, tab(), the tests that count tabs) with new file pages/card/journal.rs: all events of the project newest first, columns time, kind, unit; the outcome or else the role rightmost (like pages/work/journal.rs); a word line when older events exist; a text line when none. Locale keys in card.* (tab name, head, empty text, older). Hints: arrows scroll. Tests: tab list, newest first, kind column, rightmost value, empty case, the window does not change on switching to it. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2477"
+item = "P-077"
+title = "Versions data of a project"
+deps = ["U-2476"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card/versions.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/sample/card.rs"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """Add `CardSource::versions(project) -> Option<Versions>` in data/card.rs: `Versions{current_stable: Option<String>, rows: Vec<VersionLine>}`, VersionLine{version, state: VersionState::{Released, Waits, Fast}, commit: Option<String>, restored_of: Option<String>}. Live mapping in new file live/card/versions.rs from Query::ProjectVersions (VersionsPage, newest first): stable=true -> Released (the owner said yes, R-081); the newest version that is not stable and newer than the current stable (or the newest when none is stable) -> Waits (waits for the owner's word); every other not stable one -> Fast. The link carries no 'no' answer: do not invent one. Sample data in sample/card.rs. Tests: each state, failed link gives None, sample. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2478"
+item = "P-077"
+title = "Information tab: Versions section"
+deps = ["U-2477"]
+files = ["crates/kapel-tui/src/pages/card/info.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """In pages/card/info.rs add a section under the environment: head Versions, the current stable line, then one line per version newest first: version, commit (first 7 chars), the state rightmost (Released, Waits for you, Fast: new locale keys in card.*; Waits styled bright). A restored version shows its source. Text line when none. Tests with the sample and a stub for each state. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2479"
+item = "P-077"
+title = "Metrics data of a project"
+deps = ["U-2478"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card/metrics.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/sample/card.rs"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """Add `CardSource::metrics(project) -> Option<Vec<Metric>>` in data/card.rs: Metric{name, definition, entries: Vec<(String, MetricValue)>}, MetricValue::{Number(String, one decimal), Share{part, whole}, NotChecked, NoData}. Live mapping in new file live/card/metrics.rs from Query::ProjectMetrics (MetricFigure::Number is in thousandths). Sample data in sample/card.rs. Tests: each figure kind maps, failed link gives None, sample. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2480"
+item = "P-077"
+title = "Information tab: Metrics section"
+deps = ["U-2479"]
+files = ["crates/kapel-tui/src/pages/card/info.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """In pages/card/info.rs add a section after Versions: head Metrics, per metric its name as a sub-head, one line per entry: key, the value rightmost (number, `part of whole`, `not checked`, `no data`: locale keys in card.*). Text line when none. Tests: each figure kind drawn, value rightmost, empty case. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
