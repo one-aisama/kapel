@@ -95,19 +95,22 @@ impl Drop for Dir {
     }
 }
 
-/// One turn of the driver, which must not wait for ssh.
-fn turn(core: &mut Core, driver: &mut Driver) {
+/// While the stand-in ssh holds the read, a turn must not wait for it: it would wait for the stand-in's give-up.
+const READ_PENDING: Duration = Duration::from_secs(10);
+
+/// One turn of the driver, which must take less than `patience`.
+fn turn(core: &mut Core, driver: &mut Driver, patience: Duration) {
     let started = Instant::now();
     driver.turn(core);
-    assert!(started.elapsed() < Duration::from_secs(10), "a turn waited for ssh");
+    assert!(started.elapsed() < patience, "a turn waited for ssh");
     std::thread::sleep(Duration::from_millis(50));
 }
 
 /// Turns the driver until `reached`, for at most the limit; the journal tells why it was not.
-fn turn_until(core: &mut Core, driver: &mut Driver, reached: impl Fn(&Core) -> bool) {
+fn turn_until(core: &mut Core, driver: &mut Driver, patience: Duration, reached: impl Fn(&Core) -> bool) {
     let deadline = Instant::now() + LIMIT;
     while !reached(core) && Instant::now() < deadline {
-        turn(core, driver);
+        turn(core, driver, patience);
     }
     assert!(reached(core), "journal: {:#?}", core.events_after(0));
 }
@@ -141,9 +144,9 @@ fn turns_return_while_a_remote_hand_in_is_read_and_the_unit_is_done_after() -> R
     let mut driver = with_ssh_desk(&mut core, driver, "sample", &config, "dev-a")?;
 
     let calls = dir.0.join("ssh.calls");
-    turn_until(&mut core, &mut driver, |_| calls.exists());
+    turn_until(&mut core, &mut driver, READ_PENDING, |_| calls.exists());
     for _ in 0..40 {
-        turn(&mut core, &mut driver);
+        turn(&mut core, &mut driver, READ_PENDING);
     }
     // One read waits on the device; nothing is handed in, nudged or given up meanwhile.
     assert_eq!(std::fs::read_to_string(&calls)?, "call\n");
@@ -153,9 +156,10 @@ fn turns_return_while_a_remote_hand_in_is_read_and_the_unit_is_done_after() -> R
     }
 
     std::fs::write(dir.0.join("release"), "")?;
+    // Nothing holds the read now: the turns that merge the unit are slow on a loaded machine, and only the limit bounds them.
     let done =
         |core: &Core| (core.units().iter()).any(|unit| unit.id == "U-1" && unit.status == Some(UnitStatus::Done));
-    turn_until(&mut core, &mut driver, done);
+    turn_until(&mut core, &mut driver, LIMIT, done);
     assert_eq!(events(&core, "result_handed_in").count(), 1);
     let reviewers = events(&core, "session_created").filter(|e| e.who.role == Role::Reviewer);
     assert_eq!(reviewers.count(), 1, "{:#?}", core.events_after(0));
