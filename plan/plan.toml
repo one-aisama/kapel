@@ -27234,3 +27234,105 @@ files = ["crates/kapel/tests/skeleton_gate.rs"]
 size = 90
 check = "cargo test -p kapel --test skeleton_gate"
 what = """R-110. New test file crates/kapel/tests/skeleton_gate.rs: through the stand-in claude of creation_walk.rs, a new project goes through the Skeleton step with a stack's skeleton; then the project loaded by the core has the derived gate steps and an empty unit on it passes the gate steps (build, lint, test run and give an outcome); a project whose skeleton has no tests command is refused at load. Two stacks (Rust and Node sample commands that are plain shell commands such as true, so no toolchain is needed)."""
+
+# ---------- units added by a sub-center for item P-038: SC-121: owner actions in the TUI (audit gap 1, 7)
+
+[[unit]]
+id = "U-2445"
+item = "P-038"
+title = "TUI Live: withdraw a unit and add a remark from the structure work page"
+deps = []
+files = ["crates/kapel-tui/src/live/card/ownerwork.rs", "crates/kapel-tui/src/live/card.rs"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """Wiring rule: the real path (kapel tui / kapel serve / the core) must call the new code; never a constant instead of a check; tests use the link stand-in or the core with the stand-in claude. R-047, R-033, R-045: in crates/kapel-tui/src/live/card/ownerwork.rs (new) implement for Live: set_work_state(project, work, WorkState::Removed) sends Action::WithdrawUnit{project, unit: work, reason: the owner's word text}; Postponed returns Refusal::Unavailable (no core action defers a unit); add_remark(project, work, text) sends Action::Remark{project, version: None, text}. Hook the two methods into the CardSource impl in live/card.rs (small edit). Tests with the link stand-in: the exact action sent, refusal and unavailable mapping."""
+
+[[unit]]
+id = "U-2446"
+item = "P-038"
+title = "TUI data and Live: change a numeric limit of a project"
+deps = ["U-2445"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/sample/card.rs", "crates/kapel-tui/src/live/card/limits.rs", "crates/kapel-tui/src/live/card.rs"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """Wiring rule: the real path (kapel tui / kapel serve / the core) must call the new code; never a constant instead of a check; tests use the link stand-in or the core with the stand-in claude. R-106: add CardSource::set_limit(project, name, value: u64, why) with the default Err(Refusal::Unavailable) in data/card.rs, implement it for the sample source (sample/card.rs, updating the limit and its history) and for Live in live/card/limits.rs sending Action::SetLimit; hook into live/card.rs. Tests: action sent exactly, refusal mapping, sample history grows."""
+
+[[unit]]
+id = "U-2447"
+item = "P-038"
+title = "TUI settings page: Enter on a limit row edits its value"
+deps = ["U-2446"]
+files = ["crates/kapel-tui/src/pages/card/settings.rs", "crates/kapel-tui/src/app.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """Wiring rule: the real path (kapel tui / kapel serve / the core) must call the new code; never a constant instead of a check; tests use the link stand-in or the core with the stand-in claude. R-106: on the project Settings tab (pages/card/settings.rs) the limit rows are selectable; Enter on one opens the text entry (new EditKind::Limit in app.rs, label and hint texts in locales/tui, ru and en) with the current value; committing a whole number calls CardSource::set_limit with the reason 'owner' and says the result in the notice line; a non-number says so and sends nothing. Tests through the sample app: key presses change the limit and its history shows; invalid text sends nothing."""
+
+[[unit]]
+id = "U-2448"
+item = "P-038"
+title = "TUI data and Live: set the connections of a project and the primary one"
+deps = ["U-2447"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/sample/card.rs", "crates/kapel-tui/src/live/card/links.rs", "crates/kapel-tui/src/live/card.rs"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """Wiring rule: the real path (kapel tui / kapel serve / the core) must call the new code; never a constant instead of a check; tests use the link stand-in or the core with the stand-in claude. R-140: add CardSource::connections_to_choose() -> Vec<String> (all connection names, default empty) and set_project_links(project, links: &[String], primary: &str) (default Unavailable) in data/card.rs; sample impl; Live in new live/card/links.rs: the names come from Query::ProjectSettings connections rows, the set sends Action::SetProjectConnections. Hook into live/card.rs. Tests: names listed, exact action, refusal mapping."""
+
+[[unit]]
+id = "U-2449"
+item = "P-038"
+title = "TUI settings page: toggle a connection of the project and choose the primary"
+deps = ["U-2448"]
+files = ["crates/kapel-tui/src/pages/card/settings.rs", "crates/kapel-tui/src/pages/card/linkpick.rs", "crates/kapel-tui/src/pages/mod.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """Wiring rule: the real path (kapel tui / kapel serve / the core) must call the new code; never a constant instead of a check; tests use the link stand-in or the core with the stand-in claude. R-140: on the Settings tab, key 'c' on a connection row opens a picker page listing all connections (connections_to_choose) with a mark on the project's own; Enter toggles one, 'p' makes the selected one primary; each change calls set_project_links with the new list. Texts in locales/tui ru and en. Tests through the sample app."""
+
+[[unit]]
+id = "U-2450"
+item = "P-038"
+title = "Pages Live: the run list of the core for archive and device withdraw"
+deps = []
+files = ["crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs"]
+size = 80
+check = "cargo test -p kapel-pages"
+what = """Wiring rule: the real path (kapel tui / kapel serve / the core) must call the new code; never a constant instead of a check; tests use the link stand-in or the core with the stand-in claude. R-134, R-137 (audit gap 7): add Live::runs(&mut self, events: &[Recorded]) -> Option<RunList> (default None) to the trait in kapel-pages/src/live.rs; in Backend::act for Action::ArchiveProject and Action::WithdrawDevice use the runs the live gives (replacing self.list for that action, and storing it back) and fall back to self.list when None. Tests with a stand-in Live that returns a list with a waiting run of the project: archive cancels it; withdraw unpins it."""
+
+[[unit]]
+id = "U-2451"
+item = "P-038"
+title = "HostLive gives the real run list from the journal"
+deps = ["U-2450"]
+files = ["crates/kapel/src/pageslive.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """Wiring rule: the real path (kapel tui / kapel serve / the core) must call the new code; never a constant instead of a check; tests use the link stand-in or the core with the stand-in claude. R-134, R-137: implement Live::runs in kapel/src/pageslive.rs for HostLive with RunMirror::of_all_projects(events).list (runmirror.rs). End-to-end test in the kapel crate: a journal with a waiting run of a project, Backend over HostLive, Action::ArchiveProject cancels the run (the journal has the cancel record); Action::WithdrawDevice of a device a waiting run is pinned to unpins it."""
+
+[[unit]]
+id = "U-2452"
+item = "P-038"
+title = "Devices page rows carry the device card"
+deps = ["U-2451"]
+files = ["crates/kapel-link/src/other.rs", "crates/kapel-pages/src/connect.rs", "crates/kapel-pages/src/backend.rs"]
+size = 95
+check = "cargo test -p kapel-pages"
+what = """Wiring rule: the real path (kapel tui / kapel serve / the core) must call the new code; never a constant instead of a check; tests use the link stand-in or the core with the stand-in claude. R-061, R-073: extend kapel_link::DeviceRow with os, os_version, memory_mib, programs (names found), projects and own_or_cloud kind as plain strings and numbers (serde defaults so older lines still read; update the link round-trip test); in kapel-pages/src/connect.rs devices() fill them from the cards the Live gives (Live::device_cards) so a device with no card keeps them empty. Tests: a journal with a device card gives the filled row."""
+
+[[unit]]
+id = "U-2453"
+item = "P-038"
+title = "TUI Devices card shows the device card data"
+deps = ["U-2452"]
+files = ["crates/kapel-tui/src/live/devices.rs", "crates/kapel-tui/src/pages/device.rs", "locales/tui/connect.en.toml", "locales/tui/connect.ru.toml"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """Wiring rule: the real path (kapel tui / kapel serve / the core) must call the new code; never a constant instead of a check; tests use the link stand-in or the core with the stand-in claude. R-061, R-073: in live/devices.rs fn device() fill os (with version), memory_total_gb, programs, projects and the kind mark from the new DeviceRow fields; the Devices card page (pages/device.rs) shows the kind mark (own or cloud) and programs. Texts ru and en. Test: a Live over the link stand-in with a filled row gives a filled DeviceInfo and the page rows show it."""
+
+[[unit]]
+id = "U-2454"
+item = "P-038"
+title = "TUI Devices card: change the number of places of a device"
+deps = ["U-2453"]
+files = ["crates/kapel-tui/src/data/devices.rs", "crates/kapel-tui/src/live/devices.rs", "crates/kapel-tui/src/pages/device.rs", "crates/kapel-tui/src/sample/devices.rs"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """Wiring rule: the real path (kapel tui / kapel serve / the core) must call the new code; never a constant instead of a check; tests use the link stand-in or the core with the stand-in claude. R-060: add DeviceSource::set_places(name, places: usize) (default Unavailable) in data/devices.rs, the sample impl, Live sending Action::SetDevicePlaces, and on the device card page key '+' and '-' change the places by one (never below 1) with a notice. Tests: exact action, page keys through the sample app."""
