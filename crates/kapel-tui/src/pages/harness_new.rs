@@ -25,8 +25,8 @@ fn kind_rows(app: &App) -> Vec<Row> {
 }
 
 /// Connects one more account of the harness and returns to the IDE tab; a refusal keeps the page.
-fn connect(app: &mut App, kind: &str, label: &str) {
-    if let Err(refusal) = app.source.connect_harness(kind, label, "") {
+fn connect(app: &mut App, kind: &str, label: &str, dir: &str) {
+    if let Err(refusal) = app.source.connect_harness(kind, label, dir) {
         let key = match refusal {
             Refusal::Already => "connect.account_already",
             _ => "connect.account_refused",
@@ -54,14 +54,18 @@ impl PageImpl for HarnessNew {
 
     fn view(&self, app: &App, win: &Win) -> View {
         let mut rows = kind_rows(app);
-        let typed = format!("{}▏", win.label);
-        rows.extend([blank(), kv(&t("connect.account_label"), &typed)]);
+        let cursor = |text: &str, here: bool| if here { format!("{text}▏") } else { text.to_owned() };
+        let label = cursor(&win.label, !win.dir_field);
+        rows.extend([blank(), kv(&t("connect.account_label"), &label)]);
+        let dir = cursor(&win.dir, win.dir_field);
+        rows.extend([kv(&t("connect.account_dir"), &dir), text(t("connect.account_dir_hint"))]);
         rows.extend([blank(), text(t("connect.account_note"))]);
         View {
             rows,
             hints: hints(&[
                 ("↑↓", &t("connect.hint_select")),
                 (&t("connect.key_text"), &t("connect.hint_input")),
+                ("Tab", &t("connect.hint_field")),
                 ("Enter", &t("connect.hint_connect")),
                 ("Esc", &t("connect.hint_back")),
             ]),
@@ -71,7 +75,7 @@ impl PageImpl for HarnessNew {
 
     fn enter(&self, app: &mut App, win: &Win) {
         if let Some(kind) = app.source.harness_kinds().into_iter().nth(win.sel) {
-            connect(app, &kind, &win.label);
+            connect(app, &kind, &win.label, &win.dir);
         }
     }
 
@@ -80,13 +84,15 @@ impl PageImpl for HarnessNew {
         let Some(win) = app.win_mut() else {
             return false;
         };
+        let field = if win.dir_field { &mut win.dir } else { &mut win.label };
         match key.code {
-            // A Ctrl or Alt combination is not text of the label.
+            // A Ctrl or Alt combination is not text of the field.
             KeyCode::Char(_) if command => {}
-            KeyCode::Char(ch) => win.label.push(ch),
+            KeyCode::Char(ch) => field.push(ch),
             KeyCode::Backspace => {
-                win.label.pop();
+                field.pop();
             }
+            KeyCode::Tab => win.dir_field = !win.dir_field,
             _ => return false,
         }
         true
@@ -96,8 +102,13 @@ impl PageImpl for HarnessNew {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::{card::CardSource, devices::DeviceSource, harness::HarnessSource};
+    use crate::data::{newproject::NewProjectSource, norms::NormsSource, notices::NoticeSource};
+    use crate::data::{processes::ProcessSource, projects::ProjectsSource, sessions::SessionsSource};
+    use crate::data::{settings::SettingsSource, systems::SystemsSource, work::WorkSource};
     use crate::pages::Page;
     use crate::shot::{press, render_text, sample_app, typed};
+    use std::{cell::RefCell, rc::Rc};
 
     /// The new connection page, opened from the IDE tab.
     fn page() -> App {
@@ -149,5 +160,63 @@ mod tests {
         assert_eq!(added.as_deref(), Some("Codex · work"));
         press(&mut app, &[KeyCode::End, KeyCode::Enter]);
         assert_eq!(app.win().map(|w| w.label.as_str()), Some(""));
+    }
+
+    /// A source that records the account and the folder of each connection asked for.
+    #[derive(Default)]
+    struct Spy(Rc<RefCell<Vec<(String, String)>>>);
+
+    impl HarnessSource for Spy {
+        fn harness_kinds(&self) -> Vec<String> {
+            vec!["Codex".to_owned()]
+        }
+
+        fn connect_harness(&mut self, _kind: &str, account: &str, dir: &str) -> Result<(), Refusal> {
+            self.0.borrow_mut().push((account.to_owned(), dir.to_owned()));
+            Err(Refusal::Invalid)
+        }
+    }
+
+    macro_rules! bare {
+        ($($area:path),*) => {$(impl $area for Spy {})*};
+    }
+    bare!(
+        SessionsSource,
+        WorkSource,
+        NoticeSource,
+        ProjectsSource,
+        CardSource,
+        NewProjectSource,
+        ProcessSource,
+        DeviceSource,
+        SystemsSource,
+        NormsSource,
+        SettingsSource
+    );
+
+    /// What the source is asked after the keys are pressed on a fresh page.
+    fn asked(keys: &[KeyCode], first: &str, second: &str) -> Vec<(String, String)> {
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let mut app = App::new(Box::new(Spy(calls.clone())));
+        app.open(Page::HarnessNew);
+        typed(&mut app, first);
+        press(&mut app, &[KeyCode::Tab]);
+        typed(&mut app, second);
+        press(&mut app, keys);
+        calls.take()
+    }
+
+    #[test]
+    fn the_label_and_the_login_folder_both_reach_the_source() {
+        let asked = asked(&[KeyCode::Enter], "work", "/home/me/.claude-work");
+        assert_eq!(asked, [("work".to_owned(), "/home/me/.claude-work".to_owned())]);
+    }
+
+    #[test]
+    fn a_blank_login_folder_passes_blank() {
+        assert_eq!(
+            asked(&[KeyCode::Enter], "work", ""),
+            [("work".to_owned(), String::new())]
+        );
     }
 }

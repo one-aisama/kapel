@@ -79,6 +79,10 @@ pub struct Win {
     pub open: BTreeSet<String>,
     /// The account label typed on the new connection page; it goes away with the window.
     pub label: String,
+    /// The login folder typed on that page.
+    pub dir: String,
+    /// Whether the login folder, not the label, takes the typing.
+    pub dir_field: bool,
 }
 
 impl Win {
@@ -93,6 +97,8 @@ impl Win {
             filter: 0,
             open: BTreeSet::new(),
             label: String::new(),
+            dir: String::new(),
+            dir_field: false,
         }
     }
 }
