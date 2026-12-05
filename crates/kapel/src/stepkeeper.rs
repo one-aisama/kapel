@@ -9,8 +9,10 @@ use kapel_core::core::Core;
 use kapel_journal::Recorded;
 use kapel_project::steplog::progress;
 use kapel_runs::local::Limiter;
+use kapel_sessions::Registry;
 
 use crate::host::Host;
+use crate::remoteclone::RemoteRepo;
 use crate::stepattempt::Attempt;
 use crate::stepmail::{Creation, owner_words};
 use crate::steprun::Running;
@@ -25,6 +27,7 @@ pub struct StepKeeper {
     env: Arc<StepEnv>,
     sessions: HashMap<String, Creation>,
     running: Option<Running>,
+    remote: Option<Arc<RemoteRepo>>,
 }
 
 impl StepKeeper {
@@ -39,6 +42,15 @@ impl StepKeeper {
             }),
             sessions: HashMap::new(),
             running: None,
+            remote: None,
+        }
+    }
+
+    /// A keeper of a project on an ssh device: each attempt first pulls the creation session folder from it.
+    pub fn new_remote(folder: PathBuf, claude: String, limiter: Limiter, remote: Arc<RemoteRepo>) -> StepKeeper {
+        StepKeeper {
+            remote: Some(remote),
+            ..StepKeeper::new(folder, claude, limiter)
         }
     }
 
@@ -74,7 +86,11 @@ impl StepKeeper {
             return;
         };
         let (folder, env, refused) = (self.folder.clone(), Arc::clone(&self.env), session.refused.clone());
-        let run = Running::start(folder, env, events.to_vec(), number, step, words, refused);
+        let mirror = self.remote.as_ref().and_then(|remote| {
+            let entry = Registry::from_events(events).get(&number).cloned()?;
+            (entry.record.device == remote.device.id.as_str()).then(|| (Arc::clone(remote), entry.record.folder))
+        });
+        let run = Running::start(folder, env, events.to_vec(), number, step, words, refused, mirror);
         self.running = Some(run);
     }
 
@@ -142,6 +158,45 @@ mod tests {
         let events = core.events_after(0).iter();
         let items = events.filter(|r| r.event().kind == "inbox_item_added");
         assert_eq!(items.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_remote_keeper_pulls_the_device_folder_before_each_attempt() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+        use kapel_sessions::{Effort, NewSession, Permissions, SessionRecord, SystemRef};
+        let (dir, fixture) = (Dir::new("keeper-remote")?, Fixture::new("keeper-pull", LOCAL_SH));
+        crate::remoteclone::core_git(&dir.0, &["init", "-q", "-b", "main"])?;
+        let mut core = Core::open(&dir.0.join("keeper.jsonl"))?;
+        let mut seeded = kapel_journal::read_all(&dir.0.join("journal.jsonl"))?.events;
+        core.record(seeded.remove(0).event().clone())?;
+        let (device, file) = (fixture.0.join("device"), ".kapel/template/description.toml");
+        let new = NewSession {
+            device: "dev-a".into(),
+            folder: device.display().to_string(),
+            role: kapel_model::Role::Center,
+            model: "model-a".into(),
+            effort: Effort::High,
+            permissions: Permissions::Default,
+            started_by: None,
+        };
+        let system = SystemRef {
+            name: "demo".into(),
+            package_version: "3".into(),
+        };
+        let record = SessionRecord::new(new, system, "creation-1".into())?;
+        let event = serde_json::json!({"seq": 0, "kind": "session_created", "project": "demo", "who": {"role": "program"}, "data": record});
+        core.record(serde_json::from_value(event)?)?;
+        let text = std::fs::read_to_string(dir.0.join(file))?;
+        std::fs::remove_file(dir.0.join(file))?;
+        let host = Host::new()?;
+        let remote = Arc::new(fixture.remote());
+        let mut keeper = StepKeeper::new_remote(dir.0.clone(), "claude".into(), Limiter::default(), remote);
+        // The device folder does not exist yet: the pull fails and the step stays unrecorded.
+        assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::Description));
+        std::fs::create_dir_all(device.join(".kapel/template"))?;
+        std::fs::write(device.join(file), text)?;
+        assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::ViewConfirmation));
         Ok(())
     }
 }
