@@ -17,11 +17,13 @@ use kapel_wire::centerreply::{Reply, handle_answer};
 use kapel_wire::centerturn::{CenterRef, CenterTurn, center_turn};
 use kapel_wire::connlimit::limited_connections;
 use kapel_wire::handovertext::handover_text;
+use kapel_wire::inbox::{record_item, waiting_from_events};
 use kapel_wire::session::{record_created, registry_of};
 use kapel_wire::subcentercase::case_owner;
 use kapel_wire::viewchange::ViewRequest;
 use kapel_wire::waveanswer;
 use kapel_wire::wavereview::{self, Review};
+use kapel_word::{InboxItem, InboxKind};
 use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -347,7 +349,7 @@ impl CenterDesk {
 /// The reason of the end of a center session closed for its connection's limit.
 const LIMIT: &str = "connection limit";
 
-/// Records that the review of an ended wave is given up.
+/// Records that the review of an ended wave is given up and tells the owner once per review.
 fn record_review_give_up(core: &mut Core, project: &str, review: &Review, reason: &str) {
     let event = Event {
         kind: "wave_review_gave_up".into(),
@@ -359,6 +361,30 @@ fn record_review_give_up(core: &mut Core, project: &str, review: &Review, reason
     if let Err(e) = core.record(event) {
         eprintln!(
             "kapel: cannot record the give-up of the review of wave {}: {e}",
+            review.wave
+        );
+    }
+    let id = format!("wave-review-gave-up-{project}-{}", review.seq);
+    if waiting_from_events(core.events_after(0))
+        .iter()
+        .any(|item| item.id == id)
+    {
+        return;
+    }
+    let title = format!("The review of wave {} is given up: {reason}", review.wave);
+    let item = InboxItem::new(
+        &id,
+        project,
+        InboxKind::CenterQuestion,
+        &title,
+        &review.wave.to_string(),
+    );
+    if let Err(e) = item
+        .map_err(|e| format!("{e:?}"))
+        .and_then(|item| record_item(core, &item).map_err(|e| format!("{e:?}")))
+    {
+        eprintln!(
+            "kapel: cannot tell the owner of the give-up of wave {}: {e}",
             review.wave
         );
     }
@@ -630,6 +656,15 @@ done
                 desk.dropped(&mut core, &number, None);
             }
             assert_eq!((called(&core, outcome), desk.open.is_none()), (before + 1, true));
+            let titles: Vec<_> = waiting_from_events(core.events_after(0))
+                .into_iter()
+                .map(|i| i.title)
+                .collect();
+            let gave_up = called(&core, "wave_review_gave_up");
+            assert_eq!(titles.len(), gave_up);
+            if outcome == "wave_review_gave_up" {
+                assert!(titles.last().is_some_and(|t| t.contains("wave 1") && t.contains(": ")));
+            }
             core.record(wave.clone())?;
         }
         // A file in place of the units folder fails the launch.
