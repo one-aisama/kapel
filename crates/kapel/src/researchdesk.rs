@@ -17,6 +17,22 @@ use kapel_wire::settingslog::settings_from_events;
 #[derive(Default)]
 pub struct ResearchDesk {
     pub open: HashMap<String, String>,
+    swept: bool,
+}
+
+/// The researches of the project that are started and have no report: session number and what it relies on.
+pub fn open_researches(events: &[Recorded], project: &str) -> Vec<(String, String)> {
+    let own = || events.iter().map(Recorded::event).filter(|e| e.project == project);
+    let field = |data: &Option<serde_json::Value>, key: &str| Some(data.as_ref()?.get(key)?.as_str()?.to_string());
+    let reported: Vec<_> = own()
+        .filter(|e| e.kind == "research_report")
+        .filter_map(|e| field(&e.data, "session"))
+        .collect();
+    own()
+        .filter(|e| e.kind == "research_started")
+        .filter_map(|e| Some((field(&e.data, "session")?, field(&e.data, "relies_on")?)))
+        .filter(|(session, _)| !reported.contains(session))
+        .collect()
 }
 
 impl ResearchDesk {
@@ -38,6 +54,20 @@ impl ResearchDesk {
     /// Below the usage stop threshold starts the first asked research that is not started; nothing at the threshold.
     pub fn advance(&mut self, core: &mut Core, parts: &CenterParts, reading: UsageReading) -> Result<(), CoreError> {
         let project = &parts.project.name;
+        if !std::mem::replace(&mut self.swept, true) {
+            for (number, relies_on) in open_researches(core.events_after(0), project) {
+                let live = parts.host.runs(&number);
+                self.open.entry(number.clone()).or_insert(relies_on);
+                if !live {
+                    self.ended(
+                        core,
+                        project,
+                        &number,
+                        Some("the research was interrupted by a restart"),
+                    )?;
+                }
+            }
+        }
         let settings = settings_from_events(core.events_after(0), project).ok();
         let stop = settings.and_then(|s| s.get("usage_stop_percent")).unwrap_or(99);
         if decide(reading, u32::try_from(stop).unwrap_or(u32::MAX)) == UsageDecision::Stop {
@@ -177,6 +207,32 @@ mod tests {
             serde_json::json!({"session": "r-2", "relies_on": "R-016", "text": "the session ended without a result"}),
         ];
         assert_eq!(reports(&core), want.iter().map(Some).collect::<Vec<_>>());
+        Ok(())
+    }
+
+    #[test]
+    fn a_research_open_in_the_journal_is_reported_interrupted_once() -> R {
+        let dir = TestDir::new("researchdesk", "restart")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        ask(&mut core)?;
+        kapel_wire::research::record_started(&mut core, "demo", "research-1", 1, "P")?;
+        kapel_wire::research::record_started(&mut core, "demo", "research-2", 1, "P")?;
+        record_report(&mut core, "demo", "research-2", "P", "done")?;
+        assert_eq!(
+            open_researches(core.events_after(0), "demo"),
+            [("research-1".into(), "P".into())]
+        );
+        let (mut desk, parts) = (ResearchDesk::default(), parts(&dir, "claude")?);
+        desk.advance(&mut core, &parts, UsageReading { percent: 99 })?;
+        desk.advance(&mut core, &parts, UsageReading { percent: 99 })?;
+        let mut fresh = ResearchDesk::default();
+        fresh.advance(&mut core, &parts, UsageReading { percent: 99 })?;
+        let texts: Vec<_> = reports(&core)
+            .iter()
+            .filter_map(|d| d.and_then(|d| d["text"].as_str()))
+            .collect();
+        assert_eq!(texts, ["done", "the research was interrupted by a restart"]);
+        assert!(open_researches(core.events_after(0), "demo").is_empty() && !desk.owns("research-1"));
         Ok(())
     }
 
