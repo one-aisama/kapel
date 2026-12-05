@@ -27627,3 +27627,45 @@ files = ["crates/kapel-tui/src/pages/card/info.rs", "locales/tui/card.en.toml", 
 size = 80
 check = "cargo test -p kapel-tui"
 what = """In pages/card/info.rs add a section after Versions: head Metrics, per metric its name as a sub-head, one line per entry: key, the value rightmost (number, `part of whole`, `not checked`, `no data`: locale keys in card.*). Text line when none. Tests: each figure kind drawn, value rightmost, empty case. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+# ---------- units added by a sub-center for item P-077: six TUI views allowed by the owner
+
+[[unit]]
+id = "U-2481"
+item = "P-077"
+title = "Run page below a job"
+deps = []
+files = ["crates/kapel-tui/src/pages/mod.rs", "crates/kapel-tui/src/pages/run.rs", "crates/kapel-tui/src/pages/processes/run.rs", "locales/tui/processes.en.toml", "locales/tui/processes.ru.toml"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """New page Page::Run{project, run} (add to the Page enum and its dispatch in pages/mod.rs; new file pages/run.rs): crumb with the run id, rows from source.run_details(project, run): unit and attempt, device, state with outcome rightmost, then one line per test with its state rightmost (TestState::label). A run the source does not know shows a text line. Hints: Esc back. Reuse the line builders of pages/processes/run.rs where they fit. Tests: rows for the sample run, unknown run, window unchanged. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2482"
+item = "P-077"
+title = "Attempt page below a work"
+deps = ["U-2481"]
+files = ["crates/kapel-tui/src/pages/mod.rs", "crates/kapel-tui/src/pages/attempt.rs", "locales/tui/processes.en.toml", "locales/tui/processes.ru.toml"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """New page Page::Attempt{project, unit} (Page enum and dispatch in pages/mod.rs; new file pages/attempt.rs): rows from source.attempt(project, unit): attempt number and status rightmost, steps with state rightmost, then the runs as SELECTABLE rows (id, state, outcome rightmost) where Enter opens Page::Run{project, run}; then the tests. Text line when the source has no attempt. Hints: select, Enter run, Esc back. Tests: rows, Enter opens the Run page, no-attempt case. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2483"
+item = "P-077"
+title = "Jobs tab: a finished run opens its Run page"
+deps = ["U-2482"]
+files = ["crates/kapel-tui/src/pages/card/jobs.rs"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """In pages/card/jobs.rs the rows of the job journal (done and failed jobs) become selectable after the live rows; Enter on one opens Page::Run{project, run: job.id}. Live jobs keep their behaviour. Selection index, scrolling and the state rightmost stay right. Tests: Enter on a finished row opens the Run page; live rows unchanged. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+[[unit]]
+id = "U-2484"
+item = "P-077"
+title = "Processes page: a finished run opens its Run page"
+deps = ["U-2483"]
+files = ["crates/kapel-tui/src/pages/processes.rs"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """In pages/processes.rs the journal rows of finished jobs become selectable after the live ones; Enter on one opens Page::Run{project, run: job.id}; merge jobs do not open. Live jobs behave as now. Selection, scrolling, filters and the state rightmost stay right. Tests: Enter on a finished row opens the Run page; a merge job does not; live rows unchanged. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
