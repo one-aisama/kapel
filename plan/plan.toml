@@ -27737,3 +27737,15 @@ files = ["crates/kapel-project/src/baselinelog.rs"]
 size = 60
 check = "cargo test -p kapel-project"
 what = """In baselinelog.rs: entries() also reads the journal kind baseline_made of the project, data {number, requirements_sha256, what, why}, after the first entry, in journal order (an event of another project is skipped); current() then gives the latest number. Test through real journal events with two later entries. Draft: branch unit/U-2486 holds the full code; take only this part."""
+
+# ---------- cut of U-2403 by the center: the executor handed in nothing; second try with a stricter method. U-2403 dropped; its draft is on unit/U-2403.
+
+[[unit]]
+id = "U-2491"
+item = "P-026"
+title = "Test a_vanished_device_that_answers_again_is_checked_and_back_in_the_pool stops being flaky (second try)"
+deps = []
+files = ["crates/kapel/tests/device_return.rs"]
+size = 90
+check = "cargo test -p kapel --test device_return"
+what = """The test in tests/device_return.rs failed now and then in gates under load, green alone; the first try handed nothing in. Method: run it 40 times in a loop while another cargo test run loads the machine; read the gate failure texts kept under .bm/gates for this test name to see which assertion or wait fails; read the test for fixed sleeps, deadlines shorter than a loaded machine needs, shared temp names (process id only) and files read before a child has written them. Remove the cause; loosen no assertion, shorten no wait that guards a real condition, add no retry that hides a failure. If after real effort the test cannot be made to fail and the gate texts show a cause already fixed on main, hand in a small test-only change that removes the most likely race you found and say plainly what you saw. If the cause is in product code, fix it there and name the files."""
