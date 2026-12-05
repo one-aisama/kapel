@@ -905,9 +905,9 @@ cat > /dev/null
                 let [one] = registered.as_slice() else {
                     return Err(format!("{case}: {registered:?}").into());
                 };
-                assert_eq!(one.event().package_version.as_deref(), Some("1"));
+                assert_eq!(one.event().package_version.as_deref(), Some("2"));
                 let card = &one.event().data.as_ref().ok_or("no data")?["card"];
-                let expected = serde_json::json!({"number": 1, "name": "demo", "kind": kind, "package": 1});
+                let expected = serde_json::json!({"number": 1, "name": "demo", "kind": kind, "package": 2});
                 assert_eq!(card, &expected, "{case}");
             }
             assert!(repo.join("units").is_dir());

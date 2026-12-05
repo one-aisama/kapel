@@ -1,0 +1,7 @@
+name = "req_characteristics"
+group = "requirements"
+domain = { values = ["off", "on"] }
+default = "on"
+reason = "the nine characteristics are topics of the Requirements step"
+norm = "iso-iec-25010"
+clause = "1"
