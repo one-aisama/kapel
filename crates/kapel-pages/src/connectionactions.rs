@@ -1,6 +1,7 @@
 //! The owner's new connection record and the connections of a project (R-140, R-099, R-125).
 
 use crate::connect;
+use crate::live::Live;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_journal::Who;
@@ -8,7 +9,7 @@ use kapel_link::Done;
 use kapel_model::Role;
 use kapel_system::connection::{ADDED, Connection};
 use kapel_system::feed::Harness;
-use kapel_wire::connectionlife::{ConnectionLifeError, add_connection, set_project_connections};
+use kapel_wire::connectionlife::{ConnectionLifeError, add_connection, set_connection_dir, set_project_connections};
 
 /// Records the connection when its harness can be connected and its device is listed and not retired.
 pub fn add(core: &mut Core, connection: &Connection) -> Result<Done, Refusal> {
@@ -42,6 +43,15 @@ pub fn set(core: &mut Core, project: &str, connections: &[String], primary: &str
     })
 }
 
+/// Records the login folder of a connection as the owner, then tells the live hook.
+pub fn set_dir(core: &mut Core, live: &mut impl Live, connection: &str, dir: &str) -> Result<Done, Refusal> {
+    set_connection_dir(core, connection, dir).map_err(refusal)?;
+    live.connection_dir_set(connection, dir);
+    Ok(Done {
+        seq: core.events_after(0).last().map(|r| r.event().seq),
+    })
+}
+
 fn refusal(error: ConnectionLifeError) -> Refusal {
     match error {
         ConnectionLifeError::Core(e) => Refusal::Unavailable(e.to_string()),
@@ -52,7 +62,7 @@ fn refusal(error: ConnectionLifeError) -> Refusal {
 #[cfg(test)]
 mod tests {
     use crate::backend::Backend;
-    use crate::live::NoLive;
+    use crate::live::{Live, NoLive};
     use kapel_core::core::Core;
     use kapel_core::pages::{Pages, Refusal};
     use kapel_device::DeviceId;
@@ -184,6 +194,53 @@ mod tests {
             .map(|r| (r.name.as_str(), r.connected))
             .collect();
         assert_eq!(rows, [("c", true), ("b", true)]);
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[derive(Default)]
+    struct Hook(std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>);
+
+    impl Live for Hook {
+        fn connection_dir_set(&mut self, connection: &str, dir: &str) {
+            if let Ok(mut calls) = self.0.lock() {
+                calls.push((connection.to_string(), dir.to_string()));
+            }
+        }
+    }
+
+    #[test]
+    fn a_login_folder_is_recorded_and_told_to_the_hook_and_a_refused_one_is_not()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("kapel-pages-dir-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        core.record(added_event(&Connection {
+            name: "a".into(),
+            harness: "claude_code".into(),
+            login: "a".into(),
+            device: "d1".into(),
+        }))?;
+        let hook = Hook::default();
+        let calls = hook.0.clone();
+        let mut backend = Backend::new(hook);
+        let action = |connection: &str, dir: &str| Action::SetConnectionDir {
+            connection: connection.into(),
+            dir: dir.into(),
+        };
+        let done = backend.act(&mut core, &action("a", "/logins/a"));
+        let last = core.events_after(0).last().ok_or("empty journal")?.event();
+        assert_eq!((last.kind.as_str(), last.who.role), ("connection_dir", Role::Owner));
+        assert_eq!(done, Ok(Done { seq: Some(last.seq) }));
+        let told = vec![("a".to_string(), "/logins/a".to_string())];
+        assert_eq!(*calls.lock().map_err(|e| e.to_string())?, told);
+        let before = core.events_after(0).len();
+        for refused in [action("none", "/logins/a"), action("a", "relative"), action("a", " ")] {
+            let got = backend.act(&mut core, &refused);
+            assert!(matches!(got, Err(Refusal::Refused(_))), "{got:?}");
+        }
+        assert_eq!(core.events_after(0).len(), before);
+        assert_eq!(*calls.lock().map_err(|e| e.to_string())?, told);
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }

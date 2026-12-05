@@ -100,6 +100,11 @@ pub enum Action {
         connections: Vec<String>,
         primary: String,
     },
+    /// The owner's login folder of a listed connection: a path, never a secret (R-140).
+    SetConnectionDir {
+        connection: String,
+        dir: String,
+    },
     ArchiveSystem {
         name: String,
     },
@@ -271,6 +276,10 @@ mod tests {
                 project: s(),
                 connections: vec![s()],
                 primary: s(),
+            },
+            Action::SetConnectionDir {
+                connection: s(),
+                dir: s(),
             },
             Action::ArchiveSystem { name: s() },
             Action::CopySystem {
