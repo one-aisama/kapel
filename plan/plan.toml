@@ -19728,7 +19728,7 @@ what = """R-016 check: new kapel module researchdesk, one call per feed turn: fo
 id = "U-1746"
 item = "P-057"
 title = "the center is woken by a report"
-deps = ["U-1745", "U-1829"]
+deps = ["U-2396", "U-1829"]
 files = ["crates/kapel-wire/src/reportcase.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel/src/centerdesk.rs", "crates/kapel/src/centerlaunch.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -26678,3 +26678,45 @@ files = ["crates/kapel/src/centerdesk.rs"]
 size = 60
 check = "cargo test -p kapel centerdesk"
 what = """In crates/kapel/src/centerdesk.rs record_review_give_up records wave_review_gave_up only in the journal. Also raise an inbox item for the owner (a kind that is acknowledged, like CenterQuestion, so it shows in Notifications with Seen; see how kapel-wire versions.rs raises a rollback message with InboxItem::new and kapel_wire::inbox::record_item) titled with the wave number and the reason, with an id that is stable per review so a repeat does not raise a second one. Test through the existing give-up cases: after a give-up, waiting_from_events holds exactly one item naming the wave and the reason; a review that ends well raises none."""
+
+# ---------- cut of U-1745 by the center: over size: about 250 added lines, limit 150. U-1745 dropped; its draft is on unit/U-1745.
+
+[[unit]]
+id = "U-2393"
+item = "P-057"
+title = "center launch can start a research session"
+deps = ["U-1961", "U-1735"]
+files = ["crates/kapel/src/centerlaunch.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-016: in centerlaunch.rs split launch_center into center_request (the center role's model or the executor's), host_center (start and launch on the host) and a new pub launch_research(parts, events, number, main, prompt) that makes the session's own folder under the units folder, sets started_by to main and hosts it with no unit. launch_center behaves as before; existing tests stay green."""
+
+[[unit]]
+id = "U-2394"
+item = "P-057"
+title = "research desk keeps open researches and records reports"
+deps = ["U-2393"]
+files = ["crates/kapel/src/researchdesk.rs", "crates/kapel/src/lib.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-016: new kapel module researchdesk (declared pub in lib.rs, items pub until the wiring part): ResearchDesk (the open researches: session number to what the research relies on) with owns(number), ended(core, project, number, text) that records research_report once for an open research (a missing text records that the session ended without a result), and main_center(events, project): the project's latest unended center session with no starter. Direct tests of owns/ended and main_center."""
+
+[[unit]]
+id = "U-2395"
+item = "P-057"
+title = "research desk starts asked researches"
+deps = ["U-2394"]
+files = ["crates/kapel/src/researchdesk.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-016, R-039: in researchdesk.rs add advance(core, parts, reading) that, below the usage stop threshold, starts the first asked research not started, and start() that launches it with launch_research under main_center (when none, records a standing center main-<project> by the program), records session_created and research_started and keeps it open, or on a launch failure records research_started and a report saying it did not start. No end-to-end test here (next part)."""
+
+[[unit]]
+id = "U-2396"
+item = "P-057"
+title = "serve feed runs the research desk"
+deps = ["U-2395"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/centerdesk.rs", "crates/kapel/src/researchdesk.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-016: LocalFeed holds a ResearchDesk; CenterDesk gets a parts() accessor (add crates/kapel/src/centerdesk.rs); advance is called once per feed turn beside the sub-center desk; a session the research desk owns is not treated as a sub-center; its result line (or its end without one) calls ended and closes the session. End-to-end test in researchdesk.rs with a stand-in claude program: one question answered, one ended silent, both reported, sessions ended, started_by is the main center."""
