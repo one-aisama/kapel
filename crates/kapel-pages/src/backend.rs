@@ -3,8 +3,8 @@
 use crate::live::{Job, Live};
 use crate::{
     answer, attemptpage, card, connect, connectionactions, conversationpage, create, declared, deviceactions, envpage,
-    helpaction, jobs, journalpage, lifecycle, limits, mergepage, metrics, newdefaults, notices, ownerword, projects,
-    remarkaction, runpage, sessionactions, stepword, structure, systemactions, systempage, tree, tuisettings,
+    helpaction, jobs, journalpage, lifecycle, limits, mergepage, metrics, networked, newdefaults, notices, ownerword,
+    projects, remarkaction, runpage, sessionactions, stepword, structure, systemactions, systempage, tree, tuisettings,
     usageaction, versions, viewaction, withdrawunit,
 };
 use kapel_core::core::Core;
@@ -448,6 +448,7 @@ impl<L: Live> Pages for Backend<L> {
                 value,
                 why,
             } => declared::set(core, project, name, value, why, now_ms()),
+            Action::SetNetworked { project, value } => networked::set(core, project, *value),
             Action::NewSession { .. } => {
                 let texts = session_texts(action);
                 let texts = texts.ok_or_else(|| Refusal::Unavailable("not served yet".to_string()))?;
@@ -1072,6 +1073,29 @@ mod tests {
         }
         let arrived = [(None, "make one".to_string()), (Some("web".to_string()), String::new())];
         assert_eq!(backend.live.0, arrived);
+        Ok(())
+    }
+
+    #[test]
+    fn a_networked_fact_reaches_the_journal_through_act() -> R {
+        let dir = std::env::temp_dir().join(format!("kapel-pages-backend-networked-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        register(&mut core)?;
+        let mut backend = Backend::new(NoLive);
+        let set = |project: &str| Action::SetNetworked {
+            project: project.into(),
+            value: true,
+        };
+        let done = backend.act(&mut core, &set("p"));
+        assert!(matches!(done, Ok(Done { seq: Some(_) })), "{done:?}");
+        let facts = kapel_wire::declaredfacts::project_facts(core.events_after(0), "p");
+        assert_eq!(
+            facts,
+            [kapel_env::declared::Fact::New, kapel_env::declared::Fact::Networked]
+        );
+        assert!(backend.act(&mut core, &set("nope")).is_err());
+        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 

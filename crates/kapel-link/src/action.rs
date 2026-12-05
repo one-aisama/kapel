@@ -139,6 +139,11 @@ pub enum Action {
         value: String,
         why: String,
     },
+    /// The owner's record that a project serves a network or stores user data (R-144, R-088).
+    SetNetworked {
+        project: String,
+        value: bool,
+    },
     AnswerStep {
         project: String,
         step: String,
@@ -294,6 +299,10 @@ mod tests {
                 name: s(),
                 value: s(),
                 why: s(),
+            },
+            Action::SetNetworked {
+                project: s(),
+                value: true,
             },
             Action::AnswerStep {
                 project: s(),
