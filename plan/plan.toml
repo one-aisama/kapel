@@ -27336,3 +27336,62 @@ files = ["crates/kapel-tui/src/data/devices.rs", "crates/kapel-tui/src/live/devi
 size = 95
 check = "cargo test -p kapel-tui"
 what = """Wiring rule: the real path (kapel tui / kapel serve / the core) must call the new code; never a constant instead of a check; tests use the link stand-in or the core with the stand-in claude. R-060: add DeviceSource::set_places(name, places: usize) (default Unavailable) in data/devices.rs, the sample impl, Live sending Action::SetDevicePlaces, and on the device card page key '+' and '-' change the places by one (never below 1) with a notice. Tests: exact action, page keys through the sample app."""
+
+# Item added by a sub-center for the center: SC-123: template steps and creation on an ssh device (audit gap 4, R-109, R-142)
+[[item]]
+id = "P-075"
+title = "Template steps and project creation for a project on an ssh device"
+parent = ["R-109", "R-142"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-075: SC-123: template steps and creation on an ssh device (audit gap 4, R-109, R-142)
+
+[[unit]]
+id = "U-2455"
+item = "P-075"
+title = "Pull the project tree of an ssh device into a local folder"
+deps = []
+files = ["crates/kapel/src/remotepull.rs", "crates/kapel/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel remotepull"
+what = """New file crates/kapel/src/remotepull.rs (module added to lib.rs): `pub fn pull_tree(remote: &RemoteRepo, device_folder: &str, local: &Path) -> Result<(), String>`. On a Linux device it runs, through the same ssh runner remotefile.rs uses (kapel_device::run with linux_script and quote_sh), `tar -C <folder> -cf - --exclude=.git --exclude=target --exclude=.kapel/project.toml .` and unpacks the bytes with a local `tar -x --no-same-owner -C <local>` fed on stdin; the local folder must exist; files already there are overwritten, files absent on the device are left. A Windows device is refused with the text 'the template steps need a Linux device' naming the device id (not what ssh printed). A failed command gives an error with the exit code only, as remotefile.rs does. Tests (unix) use the stand-in ssh Fixture/LOCAL_SH of remoteclone tests: the files arrive, .git and .kapel/project.toml are not copied, an existing project.toml of the local folder is kept, a missing device folder is an error, a Windows device is refused."""
+
+[[unit]]
+id = "U-2456"
+item = "P-075"
+title = "The step keeper pulls the creation session folder of an ssh device before each attempt"
+deps = ["U-2455"]
+files = ["crates/kapel/src/stepkeeper.rs", "crates/kapel/src/steprun.rs"]
+size = 100
+check = "cargo test -p kapel stepkeeper"
+what = """Give StepKeeper an optional mirror: `StepKeeper::new_remote(folder, claude, limiter, remote: Arc<RemoteRepo>)` (new() stays unchanged for local drivers). In start(), the attempt thread of Running::start (steprun.rs; give it one more parameter, not a new field of StepEnv) first calls remotepull::pull_tree(remote, <device folder of the creation session>, <local project folder>) and only then commit_folder and the attempt; a pull error becomes the error the keeper already reports for a failed attempt, so the step is retried at the next turn end. The device folder is the `folder` of the creation session record of that session number (session_created event of the keeper's session; find the existing helper that reads session records from events, do not parse the journal by hand); a session whose record has another device than the remote's id is skipped. Tests: a keeper over the stand-in ssh whose device folder holds the Description evidence file records the Description step in the core journal (copy the setup of the existing keeper test); a pull failure leaves the step unrecorded and does not panic."""
+
+[[unit]]
+id = "U-2457"
+item = "P-075"
+title = "The core serves a project created on an ssh device: local folder and pinned driver"
+deps = []
+files = ["crates/kapel/src/newcomerssh.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel newcomerssh"
+what = """New file crates/kapel/src/newcomerssh.rs (module added to lib.rs): `pub(crate) fn core_folder(data_home: &Path, name: &str) -> Result<PathBuf, String>` gives <data_home>/kapel/projects-core/<name> after checking `name` with remoteclone::plain_name (else an error), creating it; and `pub(crate) fn serve_ssh_new(core: &mut Core, serving: &Serving, data_home: &Path, new: &NewProject, build: impl FnOnce(&mut Core, PathBuf, &str) -> Result<Driver, String>) -> Result<Newly, String>`: makes the core folder, seeds it with seedfolder::seed, checks the name read back equals new.name, builds the driver with `build(core, folder, device id)` (the caller passes remoteserve::remote_driver), reads host, served and creation parts from it as newcomer.rs does, runs its first turn, adds it to serving and returns the Newly tuple. It refuses a device that is not an ssh device of the local config (the driver build already says so; test it). Tests (unix, stand-in ssh as in the serve tests): a core with no project and one ssh device config serves the new project after serve_ssh_new; a second call with the same name does not break. Do not edit newcomer.rs or pageslive.rs here."""
+
+[[unit]]
+id = "U-2458"
+item = "P-075"
+title = "Wire the ssh newcomer into the hook and the live pages"
+deps = ["U-2457"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/newcomer.rs", "crates/kapel/src/serve.rs"]
+size = 100
+check = "cargo test -p kapel newcomer"
+what = """In pageslive.rs awaits_newcomer accepts a new project whose device is an ssh device of the local config too (self.ssh_device(&new.device) is Some), as long as no served project has its name. In newcomer.rs the hook takes the device of `new`: 'local' keeps today's path; an ssh device calls newcomerssh::serve_ssh_new with the data home (XDG_DATA_HOME or HOME/.local/share, as main.rs computes it; take it from a small helper, do not duplicate it if one exists) and a build closure calling remoteserve::remote_driver. serve.rs: the `build` given to newcomer() stays for the local path; add the second closure argument or pass the pieces the hook needs through its signature (smallest change). creation_job must return None while awaits_newcomer is true (already so). Tests: the existing newcomer test stays green; a new test through Backend/pages_built: a core with no project, creation of a project on an ssh device with a stand-in claude and stand-in ssh serves the project at once (no restart) and records the creation session on that device."""
+
+[[unit]]
+id = "U-2459"
+item = "P-075"
+title = "kapel serve gives a pinned ssh driver a step keeper; end-to-end template step over ssh"
+deps = ["U-2456", "U-2458"]
+files = ["crates/kapel/src/serve.rs"]
+size = 80
+check = "cargo test -p kapel serve"
+what = """serve.rs build_hosted: replace the `remote.is_none().then(...)` keeper by one that is StepKeeper::new for a local driver and StepKeeper::new_remote(project, claude, limiter, remote.clone()) for a pinned one (remove the comment that says the pinned driver has no keeper). End-to-end test through the real path (serve build_with with the stand-in ssh and the stand-in claude, as the existing a_remote_driver tests in serve.rs): a pinned driver with a creation session on the device whose folder holds the Description evidence file: after the session turn ends and the driver turns, the journal holds the step event for Description; the next step is not recorded without its file. A test that the local driver still gets the local keeper."""
