@@ -79,7 +79,14 @@ impl PageImpl for Notices {
         let option = match key {
             '1'..='9' if by_digit => usize::from(key as u8 - b'1'),
             'y' | 'n' if !by_digit => usize::from(key == 'n'),
-            'y' | 'n' => return app.say(t("notices.need_digit")),
+            'y' | 'n' => {
+                let key = if notice.kind == NoticeKind::Usage {
+                    "notices.need_digit_usage"
+                } else {
+                    "notices.need_digit"
+                };
+                return app.say(t(key));
+            }
             '1'..='9' => return app.say(t("notices.need_yes_no")),
             _ => return,
         };
@@ -116,6 +123,7 @@ fn answers(notice: &Notice) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sample::Sample;
     use crate::shot::{ctrl, press, render_text, sample_app, typed};
     use ratatui::crossterm::event::KeyCode;
 
@@ -145,5 +153,26 @@ mod tests {
         press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
         let card = Page::Project("shop-bot".to_owned());
         assert_eq!(app.win().map(|w| &w.page), Some(&card));
+    }
+
+    #[test]
+    fn y_on_a_digit_item_says_its_own_text() {
+        let mut sample = Sample::default();
+        sample.notices.pending.push(Notice {
+            id: "usage-1".to_owned(),
+            source: "claude".to_owned(),
+            text: "the limit is near".to_owned(),
+            kind: NoticeKind::Usage,
+            options: vec!["wait".to_owned(), "switch".to_owned()],
+            target: Target::Session("shop-bot".to_owned()),
+        });
+        let mut app = App::new(Box::new(sample));
+        ctrl(&mut app, 'w');
+        typed(&mut app, "y");
+        assert_eq!(app.toast, Some(t("notices.need_digit")));
+        press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down]);
+        typed(&mut app, "y");
+        assert_eq!(app.toast, Some(t("notices.need_digit_usage")));
+        assert_ne!(t("notices.need_digit_usage"), t("notices.need_digit"));
     }
 }
