@@ -239,7 +239,7 @@ impl<L: Live> Backend<L> {
             (Query::Processes, _) => {
                 let mut machines = self.live.machines(events);
                 if machines.is_empty() {
-                    let rows = connect::devices(events).into_iter();
+                    let rows = connect::devices(events, &[]).into_iter();
                     machines = rows.map(|row| machine(row, events)).collect();
                 }
                 let all = jobs::jobs(events, None);
@@ -249,7 +249,10 @@ impl<L: Live> Backend<L> {
                     journal: all.journal,
                 })
             }
-            (Query::Devices, _) => Page::Devices(connect::devices(events)),
+            (Query::Devices, _) => {
+                let cards = self.live.device_cards(events);
+                Page::Devices(connect::devices(events, &cards))
+            }
             (Query::Connections, _) => Page::Connections(connect::connections(events)),
             (Query::ConnectionRecords { .. }, Some(p)) => {
                 Page::ConnectionRecords(connect::connection_records(events, p))

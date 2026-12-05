@@ -36,12 +36,26 @@ pub struct ConnectionRecordRow {
     pub open_sessions: u32,
 }
 
-/// A device and its state.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A device and its state, with its card when the journal has one; the card fields stay empty otherwise (R-061, R-073).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeviceRow {
     pub id: String,
     pub state: String,
+    #[serde(default)]
+    pub os: String,
+    #[serde(default)]
+    pub os_version: String,
+    #[serde(default)]
+    pub memory_mib: u64,
+    /// The names of the programs found on the device.
+    #[serde(default)]
+    pub programs: Vec<String>,
+    #[serde(default)]
+    pub projects: Vec<String>,
+    /// `own` or `cloud`.
+    #[serde(default)]
+    pub kind: String,
 }
 
 /// A system projects are built by.
@@ -124,4 +138,34 @@ pub struct NewProjectChoices {
 pub struct Folders {
     pub path: String,
     pub entries: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_device_row_round_trips_and_an_older_line_still_reads() -> Result<(), serde_json::Error> {
+        let row = DeviceRow {
+            id: "d".to_string(),
+            state: "in_pool".to_string(),
+            os: "linux".to_string(),
+            os_version: "6.1".to_string(),
+            memory_mib: 2048,
+            programs: vec!["git".to_string()],
+            projects: vec!["p".to_string()],
+            kind: "cloud".to_string(),
+        };
+        assert_eq!(serde_json::from_str::<DeviceRow>(&serde_json::to_string(&row)?)?, row);
+        let old: DeviceRow = serde_json::from_str(r#"{"id":"d","state":"in_pool"}"#)?;
+        assert_eq!(
+            old,
+            DeviceRow {
+                id: "d".into(),
+                state: "in_pool".into(),
+                ..DeviceRow::default()
+            }
+        );
+        Ok(())
+    }
 }

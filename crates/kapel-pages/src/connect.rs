@@ -1,5 +1,6 @@
 //! The rows of the connect and systems pages, folded from the journal (R-120, R-136, R-137, R-138).
 
+use kapel_device::DeviceCard;
 use kapel_journal::Recorded;
 use kapel_link::{ConnectionRecordRow, ConnectionRow, DeviceRow, SystemRow};
 use kapel_project::{connections::project_connections, systemuse::users_of};
@@ -10,8 +11,8 @@ use kapel_system::feed::Harness;
 use kapel_wire::{envjournal::role_uses, envsessions::open_sessions, systemword::systems_from_journal};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// One row for every device of the journal, withdrawn ones too, sorted by id.
-pub fn devices(events: &[Recorded]) -> Vec<DeviceRow> {
+/// One row for every device of the journal, withdrawn ones too, sorted by id; a device with a card in `cards` carries it.
+pub fn devices(events: &[Recorded], cards: &[DeviceCard]) -> Vec<DeviceRow> {
     let mut states = BTreeMap::new();
     for event in events.iter().map(Recorded::event) {
         let state = match event.kind.as_str() {
@@ -26,9 +27,24 @@ pub fn devices(events: &[Recorded]) -> Vec<DeviceRow> {
             states.insert(id, state);
         }
     }
-    let row = |(id, state): (&String, &str)| DeviceRow {
-        id: id.clone(),
-        state: state.into(),
+    let row = |(id, state): (&String, &str)| {
+        let row = DeviceRow {
+            id: id.clone(),
+            state: state.into(),
+            ..DeviceRow::default()
+        };
+        let Some(card) = cards.iter().find(|card| card.id.as_str() == id) else {
+            return row;
+        };
+        DeviceRow {
+            os: format!("{:?}", card.os).to_lowercase(),
+            os_version: card.os_version.clone(),
+            memory_mib: card.memory_mib,
+            programs: card.programs.keys().cloned().collect(),
+            projects: card.projects.clone(),
+            kind: format!("{:?}", card.kind).to_lowercase(),
+            ..row
+        }
     };
     states.into_iter().map(row).collect()
 }
@@ -168,13 +184,45 @@ mod tests {
         ] {
             let data = json!({"reason": reason});
             put(&mut core, "kapel", kind, "program", Some(device), data)?;
-            let rows = devices(core.events_after(0));
+            let rows = devices(core.events_after(0), &[]);
             let row = rows.iter().find(|row| row.id == device).ok_or("no row")?;
             assert_eq!(row.state, state);
             let rows = connections(core.events_after(0));
             let claude = rows.iter().find(|row| row.name == "claude_code").ok_or("no claude")?;
             assert_eq!(claude.connected, connected, "{kind} {device} {reason}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_device_card_fills_the_row_and_a_device_without_one_stays_empty() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-connect-card-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        for device in ["d1", "d2"] {
+            put(&mut core, "kapel", "device_added", "program", Some(device), json!({}))?;
+        }
+        let text = "[[device]]\nid = \"d1\"\nos = \"linux\"\nos_version = \"1.0\"\nmemory_mib = 1024\n\
+                    env_version = \"0.1\"\nprojects = [\"p\"]\nkind = \"cloud\"\n\
+                    [device.processor]\ncores = 2\nmodel = \"x\"\n[device.programs]\ngit = \"2.50\"\n";
+        let cards = kapel_device::parse_devices(text).map_err(|e| format!("{e:?}"))?;
+        let rows = devices(core.events_after(0), &cards);
+        let first = DeviceRow {
+            id: "d1".into(),
+            state: "checking".into(),
+            os: "linux".into(),
+            os_version: "1.0".into(),
+            memory_mib: 1024,
+            programs: vec!["git".into()],
+            projects: vec!["p".into()],
+            kind: "cloud".into(),
+        };
+        let second = DeviceRow {
+            id: "d2".into(),
+            state: "checking".into(),
+            ..DeviceRow::default()
+        };
+        assert_eq!(rows, [first, second]);
         Ok(())
     }
 
@@ -188,7 +236,7 @@ mod tests {
             let kind = format!("device_{kind}");
             put(&mut core, "kapel", &kind, "program", Some(device), json!({}))?;
         }
-        let rows = devices(core.events_after(0)).into_iter();
+        let rows = devices(core.events_after(0), &[]).into_iter();
         let states: Vec<String> = rows.map(|row| format!("{} {}", row.id, row.state)).collect();
         assert_eq!(
             states,
