@@ -164,10 +164,12 @@ fn a_check_killed_by_a_signal_blocks_the_unit_and_returns_the_package() -> R {
     let back = data("package_restored").ok_or("no package restored")?;
     let want = json!({"system": "web", "from": 2, "to": 3, "check": "crashing"});
     assert_eq!(back, want, "{kinds:#?}");
-    assert_eq!(
-        data("rule_item_added").ok_or("no item")?["item"],
-        "GUARD-1",
-        "{kinds:#?}"
-    );
+    let plan = kapel_wire::planrebuild::from_journal(core.events_after(0), "sample").ok_or("no plan")?;
+    let item = plan
+        .items
+        .iter()
+        .find(|i| i.id == "GUARD-1")
+        .ok_or("no GUARD-1 in the plan")?;
+    assert_eq!(item.parent, ["R-096"], "{kinds:#?}");
     Ok(())
 }
