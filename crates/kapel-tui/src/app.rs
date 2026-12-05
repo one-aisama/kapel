@@ -20,6 +20,7 @@ pub enum EditKind {
     Override,
     Remark,
     NewFolder,
+    Limit,
 }
 
 /// A text entry in progress: what it edits, the key of its label and the text.
