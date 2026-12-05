@@ -27419,3 +27419,92 @@ files = ["crates/kapel/src/researchdesk.rs"]
 size = 20
 check = "cargo test -p kapel --lib researchdesk"
 what = """The test a_started_research_stays_open_under_a_recorded_standing_center in crates/kapel/src/researchdesk.rs writes its stand-in claude program with sh and chmod, so it fails on Windows with program not found. Follow the way other tests of the crate handle it (cfg(unix) on tests that need a shell script stand-in, as in viewdesk.rs), or make the stand-in a small batch file on Windows if it is simple. Do not change production code."""
+
+# Item added by a sub-center for the center: requirements chain after the first baseline: new baseline per changed requirement, owner words per requirement, ready follows the current baseline
+[[item]]
+id = "P-076"
+title = "Requirements chain after the first baseline"
+parent = ["R-028", "R-046", "R-042", "R-026"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-076: requirements chain after the first baseline: new baseline per changed requirement, owner words per requirement, ready follows the current baseline
+
+[[unit]]
+id = "U-2462"
+item = "P-076"
+title = "History rebuilt from kept entries"
+deps = []
+files = ["crates/kapel-reqs/src/baseline.rs"]
+size = 50
+check = "cargo test -p kapel-reqs"
+what = """In the reqs crate, baseline.rs: add History::from_entries(entries: &[(Fingerprint, String, String)]) -> History that rebuilds the records in order with versions 1, 2, ... (what and why kept as given, no checks: the entries were checked when made). Tests: rebuilt history then make() gives the next number; the order and texts are kept; an empty list gives the empty history."""
+
+[[unit]]
+id = "U-2463"
+item = "P-076"
+title = "Baseline entries in the journal"
+deps = []
+files = ["crates/kapel-project/src/baselinelog.rs", "crates/kapel-project/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-project"
+what = """In the project crate, new file baselinelog.rs (module added to lib.rs): the journal kind baseline_made with data {number, requirements_sha256, what, why}. Functions: entries(project, events) -> Vec<Entry{number, sha, what, why}> (the first entry is read from the counted BaseVersion step event, which keeps baseline and requirements_sha256; what and why of it are the words 'first baseline' and 'template'), current(project, events) -> Option<u32> (the latest number), and event(project, who, events, sha, what, why) -> Result<Event, Refusal> that refuses: no first baseline, same sha as the latest entry, blank what, blank why; the number is the latest plus one. Tests through real journal events (appended and read back)."""
+
+[[unit]]
+id = "U-2464"
+item = "P-076"
+title = "Re-baseline of changed requirements with review"
+deps = ["U-2462", "U-2463"]
+files = ["crates/kapel/src/wire_rebaseline.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel --lib wire_rebaseline"
+what = """In the kapel crate, new file wire_rebaseline.rs (module added to lib.rs): record_rebaseline(project_dir, events, who, what, why, env: &StepEnv) -> Result<Event, String>. Loads the project files as record_step does, runs the form check, takes the sha256 of the requirements, refuses when it equals the latest baseline entry, runs review_requirements (a failed review refuses), then builds History::from_entries from baselinelog::entries (fingerprint = Fingerprint::of(sha, "1")) and calls History::make with a Verdict recorded from real facts: reviewer session 'review', executor session of the author, the reviewer started after the last journal event, no history. The event is baselinelog::event. A refusal changes nothing. Tests with the stand-in claude (as in wire_basereview tests): changed requirements + pass gives number 2 with what and why; unchanged, failed review, blank what each refuse."""
+
+[[unit]]
+id = "U-2465"
+item = "P-076"
+title = "Owner words gate the re-baseline"
+deps = ["U-2464"]
+files = ["crates/kapel/src/wire_rebaseline.rs"]
+size = 100
+check = "cargo test -p kapel --lib wire_rebaseline"
+what = """In wire_rebaseline.rs: before the review, kapel_reqs::view::waiting(requirements, project, words) must be empty: a View record whose current text has no yes of the owner refuses the new baseline and names the numbers (R-026, R-028). For each waiting record an inbox question item is raised on its target (same shape as raise_item in wire_projectcli: Yes/No options, no duplicate while one is open). Tests through the journal: a changed View requirement blocks and raises one item; a yes word on its current target lets the baseline pass; a changed Derived requirement needs no word."""
+
+[[unit]]
+id = "U-2466"
+item = "P-076"
+title = "Command to make the next baseline"
+deps = ["U-2465"]
+files = ["crates/kapel/src/main.rs", "crates/kapel/src/wire_projectcli.rs", "crates/kapel/tests/rebaseline.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Add the command `kapel baseline --project <dir> --what <text> --why <text> [--journal] [--socket]` (main.rs parse and dispatch, wire_projectcli.rs function rebaseline() next to step(): on_stopped_core, record_rebaseline, append the event, raise the owner-word items when refused; prints 'baseline <n> made'). Update the USAGE string and the parse tests. End-to-end test in crates/kapel/tests through the binary and the stand-in claude: a project with the first baseline, a changed requirement, `kapel baseline` makes baseline 2 and the journal holds the record with what and why; a second call without a change is refused."""
+
+[[unit]]
+id = "U-2467"
+item = "P-076"
+title = "The structure and the steps use the current baseline"
+deps = ["U-2463"]
+files = ["crates/kapel-project/src/steplog.rs"]
+size = 60
+check = "cargo test -p kapel-project"
+what = """In steplog.rs: baseline() returns baselinelog::current (the latest made baseline, falling back to the number of the counted BaseVersion step event), so the Structure step is tied to the current baseline and refuses a structure tied to an old one. Tests in steplog: after a baseline_made event the current number is 2; a structure tied to 1 is refused with OtherBaseline, tied to 2 passes."""
+
+[[unit]]
+id = "U-2468"
+item = "P-076"
+title = "A version is ready only on the current baseline"
+deps = []
+files = ["crates/kapel-reqs/src/ready.rs"]
+size = 70
+check = "cargo test -p kapel-reqs"
+what = """In the reqs crate ready.rs: add NotReady::OldBaseline and ready_on(version, project, events, current: Option<u32>) -> Result<Ready, NotReady>: calls ready(), then when current is Some(n) the version_released event of the version must carry data baseline equal to n, otherwise OldBaseline (a release without the field is old when a baseline exists). Tests through journal events: same baseline ready; a later baseline makes it OldBaseline; no baseline at all behaves as ready()."""
+
+[[unit]]
+id = "U-2469"
+item = "P-076"
+title = "The release path records and checks the baseline"
+deps = ["U-2463", "U-2468"]
+files = ["crates/kapel-wire/src/release.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """In the wire crate release.rs: the version_released event data gets baseline = baselinelog::current(project, events) when there is one; the release path uses ready_on with the current baseline instead of ready, and maps OldBaseline to ReleaseError::NotReady. Test through the journal: release on baseline 1 is ready; after a baseline_made event number 2 the same version is no longer ready and a release made on baseline 1 is not ready now."""
