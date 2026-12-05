@@ -3,6 +3,7 @@
 mod environment;
 mod limits;
 mod merge;
+mod ownerwork;
 
 use kapel_link::{Action, ConnectionRow, DeviceFolder, ModelTokens, Page, Part, Query};
 
@@ -104,6 +105,14 @@ impl CardSource for Live {
             parts: page.parts.into_iter().map(section).collect(),
             done: finished.map(|work| (date(work.at_ms), work.name)).collect(),
         }
+    }
+
+    fn set_work_state(&mut self, project: &str, work: &str, state: WorkState) -> Result<(), Refusal> {
+        Live::set_work_state(self, project, work, state)
+    }
+
+    fn add_remark(&mut self, project: &str, work: &str, text: &str) -> Result<(), Refusal> {
+        Live::add_remark(self, project, work, text)
     }
 
     fn card_info(&self, project: &str) -> Option<CardInfo> {
