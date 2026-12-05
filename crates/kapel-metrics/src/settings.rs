@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 
 /// Built-in defaults. Every value is a placeholder that metrics may refine later.
 pub const DEFAULTS: &[(&str, u64)] = &[
+    // Share of a check's triggers in percent above which it is fixed (R-089).
+    ("check_not_helped_percent", 10),
     // Maximum lines of code and tests in one unit (placeholder, refinable by metrics).
     ("unit_size_limit", 100),
     // Largest edit that counts as small and obvious (placeholder, refinable by metrics).
