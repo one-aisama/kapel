@@ -21,6 +21,11 @@ pub struct Research {
     pub relies_on: String,
 }
 
+/// Whether the session `number` is a research session: numbered `research-<n>`.
+pub fn is_research(number: &str) -> bool {
+    number.starts_with("research-")
+}
+
 /// Whether `id` has the form R-NNN.
 pub(crate) fn is_requirement_id(id: &str) -> bool {
     let number = id.strip_prefix("R-").unwrap_or("");
