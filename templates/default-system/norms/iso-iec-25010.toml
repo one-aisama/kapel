@@ -1,0 +1,7 @@
+name = "iso-iec-25010"
+version = "2023"
+
+[[clauses]]
+id = "1"
+title = "the nine quality characteristics are topics of the Requirements step"
+elements = []
