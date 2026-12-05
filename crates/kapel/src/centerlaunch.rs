@@ -96,15 +96,42 @@ pub(crate) fn launch_session(
     prompt: String,
     connection: Option<String>,
 ) -> Result<SessionRecord, String> {
-    let project = &parts.project;
-    let setting = project.roles.center.as_ref().unwrap_or(&project.roles.executor);
     let folder = parts.units.join(name);
     std::fs::create_dir_all(&folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
+    let request = center_request(parts, events, number, &folder)?;
+    host_center(parts, events, request, unit, prompt, connection)
+}
+
+/// Starts the session `number` of a research under the center `main` in its own folder under the units, with
+/// no unit (R-016).
+pub fn launch_research(
+    parts: &CenterParts,
+    events: &[Recorded],
+    number: String,
+    main: String,
+    prompt: String,
+) -> Result<SessionRecord, String> {
+    let folder = parts.units.join(&number);
+    std::fs::create_dir_all(&folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
+    let mut request = center_request(parts, events, number, &folder)?;
+    request.session.started_by = Some(main);
+    host_center(parts, events, request, "", prompt, None)
+}
+
+/// What a center session `number` in `folder` asks for: the center role's model of its system, or the executor's.
+fn center_request(
+    parts: &CenterParts,
+    events: &[Recorded],
+    number: String,
+    folder: &Path,
+) -> Result<WorkerRequest, String> {
+    let project = &parts.project;
+    let setting = project.roles.center.as_ref().unwrap_or(&project.roles.executor);
     let system = current_system(&project.name, events).unwrap_or_else(|| project.name.clone());
     let models = system_role_models(events, &system);
     let version = started_version(events, &system)?.unwrap_or_else(|| project.env_version.clone());
     let model = models.get(ModelRole::Center).unwrap_or(&setting.model).to_string();
-    let request = WorkerRequest {
+    Ok(WorkerRequest {
         session: NewSession {
             device: "local".into(),
             folder: folder.to_string_lossy().into_owned(),
@@ -121,7 +148,20 @@ pub(crate) fn launch_session(
         number,
         inputs: vec![WorkerInput::Task],
         items: vec![StartItem::Rules],
-    };
+    })
+}
+
+/// Starts the session of `request` on `unit` and launches it on the host.
+fn host_center(
+    parts: &CenterParts,
+    events: &[Recorded],
+    request: WorkerRequest,
+    unit: &str,
+    prompt: String,
+    connection: Option<String>,
+) -> Result<SessionRecord, String> {
+    let project = &parts.project;
+    let folder = PathBuf::from(&request.session.folder);
     let mut started =
         start_center(request, &project.name, unit, prompt).map_err(|refused| refused.error.to_string())?;
     started.record.connection = connection;
@@ -385,6 +425,29 @@ read -r line; printf '%s' "$line" > "$0.part" && mv "$0.part" "$0.answer"
         let record = launch_center(&parts, core.events_after(0), &case, None, None)?;
         assert_eq!((record.system.name.as_str(), record.model.as_str()), ("web", "model-w"));
         assert_eq!(record.system.package_version, "7");
+        Ok(())
+    }
+
+    #[test]
+    fn a_research_starts_in_its_own_folder_under_its_main_with_no_unit() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-centerresearch-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let claude = dir.0.join("claude");
+        stand_in(&claude, "#!/bin/sh\ncat > /dev/null\n")?;
+        let parts = CenterParts {
+            repo: dir.0.join("repo"),
+            units: dir.0.join("units"),
+            project: kapel_project::localproject::parse_project(PROJECT)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?,
+            requirements: String::new(),
+            claude: claude.to_string_lossy().into_owned(),
+            host: Arc::new(Host::new()?),
+            pin: None,
+        };
+        let record = launch_research(&parts, &[], "research-1".into(), "center-1".into(), "look".into())?;
+        assert_eq!(record.started_by.as_deref(), Some("center-1"));
+        assert_eq!(record.role, Role::Center);
+        assert!(parts.units.join("research-1").is_dir());
         Ok(())
     }
 }
