@@ -110,6 +110,9 @@ impl<L: Live> Backend<L> {
 
     /// Records the project at once; only the start of its creation session may wait for a job of the hook.
     fn create_later(&mut self, core: &mut Core, new: &NewProject) -> ActLater {
+        if let Err(refusal) = self.live.folder_fit(new) {
+            return ready(Err(refusal));
+        }
         let seq = match create::record(core, new) {
             Ok(seq) => seq,
             Err(refusal) => return ready(Err(refusal)),

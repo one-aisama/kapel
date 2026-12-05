@@ -63,8 +63,9 @@ pub fn choices(events: &[Recorded]) -> NewProjectChoices {
     }
 }
 
-/// Records the project, then starts the creation session at once.
+/// Records the project, then starts the creation session at once; a folder that cannot be seeded is refused first.
 pub fn create(core: &mut Core, live: &mut dyn Live, new: &NewProject) -> Result<Done, Refusal> {
+    live.folder_fit(new)?;
     let seq = record(core, new)?;
     let started = live.start_creation_session(core, new);
     finish(core, &new.name, seq, started)
@@ -448,6 +449,42 @@ mod tests {
             self.0.push((new.name.clone(), recorded));
             Ok(())
         }
+    }
+
+    /// Refuses every folder.
+    struct Unfit;
+
+    impl Live for Unfit {
+        fn folder_fit(&mut self, _new: &NewProject) -> Result<(), Refusal> {
+            Err(Refusal::Refused("the folder cannot be used: no".into()))
+        }
+    }
+
+    #[test]
+    fn a_folder_that_does_not_fit_leaves_the_journal_without_the_project() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-unfit-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        web_system(&mut core)?;
+        add(&mut core, "conn-a")?;
+        core.record(link_event(LinkKind::Connected, "claude_code"))?;
+        let new = NewProject {
+            name: "p".into(),
+            connection: "conn-a".into(),
+            device: "d1".into(),
+            folder: "/work/p".into(),
+            extra_connections: Vec::new(),
+            extra_devices: Vec::new(),
+            system: "web".into(),
+        };
+        let before = core.events_after(0).len();
+        let why = "the folder cannot be used: no".to_string();
+        assert_eq!(create(&mut core, &mut Unfit, &new), Err(Refusal::Refused(why.clone())));
+        let mut backend = Backend::new(Unfit);
+        let later = backend.act_later(&mut core, &Action::CreateProject { project: new });
+        assert_eq!(later.ok_or("no answer")?()(&mut core), Err(Refusal::Refused(why)));
+        assert_eq!(core.events_after(0).len(), before);
+        Ok(())
     }
 
     #[test]
