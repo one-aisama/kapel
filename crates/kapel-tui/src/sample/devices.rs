@@ -83,6 +83,7 @@ impl Default for State {
                 cpu_percent: Some(cpu_percent),
                 programs: list(programs),
                 projects: list(projects),
+                cloud: false,
                 withdrawn: false,
                 presence: Default::default(),
             },
@@ -169,6 +170,7 @@ impl DeviceSource for Sample {
             cpu_percent: Some(0),
             programs: found.map(|(program, _)| (*program).to_owned()).collect(),
             projects: Vec::new(),
+            cloud: false,
             withdrawn: false,
             presence: Default::default(),
         });
