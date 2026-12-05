@@ -389,10 +389,12 @@ fn build_hosted(
         host: host.clone(),
         pin: pin.clone(),
     };
-    // The steps are read from the files of this device: a pinned driver's sessions write elsewhere.
-    let keeper = remote
-        .is_none()
-        .then(|| StepKeeper::new(project.clone(), claude.clone(), limiter.clone()));
+    let remote = remote.map(Arc::new);
+    // A pinned driver's keeper first pulls the creation session folder of its device (R-109).
+    let keeper = match &remote {
+        Some(remote) => StepKeeper::new_remote(project.clone(), claude.clone(), limiter.clone(), remote.clone()),
+        None => StepKeeper::new(project.clone(), claude.clone(), limiter.clone()),
+    };
     let desk = CenterDesk::new(desk_parts, u32::try_from(stop).unwrap_or(99));
     // The creation session of a new project is a center.
     let creation = CreationParts {
@@ -423,7 +425,6 @@ fn build_hosted(
         .with_read_limit(read_limit)
         .with_device_cards(&cards);
     let card_versions = harness.card_versions();
-    let remote = remote.map(Arc::new);
     // The package of a pinned device is the desk's to check, off the turn: no install over ssh here (R-010).
     let env_check = match &remote {
         Some(_) => None,
@@ -450,9 +451,7 @@ fn build_hosted(
     if reloaded {
         feed = feed.without_recovery();
     }
-    if let Some(keeper) = keeper {
-        feed = feed.with_steps(keeper);
-    }
+    feed = feed.with_steps(keeper);
     let inputs = GiveOutInputs {
         // The driver takes the tip from the feed at every turn.
         base_tip: None,
@@ -835,6 +834,65 @@ cat > /dev/null
         }
         let next = kapel_project::steplog::progress("demo", core.events_after(0)).next();
         assert_eq!(next, Some(Step::Principles), "{:#?}", core.events_after(0));
+        Ok(())
+    }
+
+    /// Builds a driver of a new project, lets a creation session on device `dev-a` write the description into
+    /// the device `folder` (the project folder without one) and gives the step the journal then waits for.
+    fn creation_on_device(
+        case: &str,
+        remote: Option<RemoteRepo>,
+        folder: Option<&std::path::Path>,
+    ) -> Result<Option<Step>, Box<dyn std::error::Error>> {
+        let (dir, repo) = sample(case)?;
+        let folder = folder.unwrap_or(&repo);
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let who = serde_json::from_value(serde_json::json!({"role": "program"}))?;
+        let made = register_event(core.events_after(0), "demo", ProjectKind::New, who)?;
+        core.record(made.ok_or("already registered")?.1)?;
+        let options = ServeOptions {
+            project: repo.clone(),
+            config_text: String::new(),
+            claude: "false".into(),
+        };
+        let mut driver = build_with(&mut core, options, None, remote)?;
+        let mut launching = crate::sessiontask::tests::launching("sh")?;
+        launching.tag.record.number = "creation-1".into();
+        launching.tag.record.role = Role::Center;
+        launching.tag.record.device = "dev-a".into();
+        launching.tag.record.folder = folder.display().to_string();
+        launching.tag.unit = String::new();
+        launching.args = vec!["-c".into(), CREATION.into(), folder.display().to_string()];
+        core.record(kapel_sessions::created_event(&launching.tag.record, "demo").into_event(0))?;
+        driver.host().ok_or("no host")?.launch(launching)?;
+        let done = |core: &Core| {
+            core.events_after(0)
+                .iter()
+                .any(|r| r.event().kind == "project_step_done")
+        };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !done(&core) && Instant::now() < deadline {
+            driver.turn(&mut core);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(kapel_project::steplog::progress("demo", core.events_after(0)).next())
+    }
+
+    #[test]
+    fn a_pinned_driver_records_the_step_its_device_session_wrote() -> Outcome {
+        let stand = crate::remoteclone::tests::Fixture::new("pinned-step", crate::remoteclone::tests::LOCAL_SH);
+        let device = stand.0.join("device");
+        let next = creation_on_device("pinned-step", Some(stand.remote()), Some(&device))?;
+        // The description is recorded from the device folder; the principles file is not there, so they wait.
+        assert_eq!(next, Some(Step::Principles));
+        Ok(())
+    }
+
+    #[test]
+    fn a_local_driver_keeps_the_local_keeper_that_pulls_nothing() -> Outcome {
+        // The session is on `dev-a` and writes into the project folder: a keeper that pulls would not see it.
+        let next = creation_on_device("local-step", None, None)?;
+        assert_eq!(next, Some(Step::Principles));
         Ok(())
     }
 
