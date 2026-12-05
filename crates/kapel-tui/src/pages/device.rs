@@ -24,15 +24,22 @@ pub(crate) fn state_of(device: &DeviceInfo) -> (&'static str, Style) {
     }
 }
 
+/// The memory of the device: used of total, or the total alone when the used figure is unknown.
+pub(crate) fn memory_text(device: &DeviceInfo) -> String {
+    let total = device.mem_total_gb.map(|total| total.to_string());
+    match (device.mem_used_gb, total) {
+        (Some(used), Some(total)) => fill("connect.memory", &[("used", &used.to_string()), ("total", &total)]),
+        (None, Some(total)) => fill("connect.memory_total", &[("total", &total)]),
+        _ => String::new(),
+    }
+}
+
 /// The state and the properties of the device.
-fn detail_rows(device: &DeviceInfo) -> Vec<Row> {
+pub(crate) fn detail_rows(device: &DeviceInfo) -> Vec<Row> {
     let (state, style) = state_of(device);
     let places = device.busy.zip(device.slots);
     let places = places.map(|(busy, slots)| format!("{busy} / {slots}"));
-    let memory = device.mem_used_gb.zip(device.mem_total_gb).map(|(used, total)| {
-        let (used, total) = (used.to_string(), total.to_string());
-        fill("connect.memory", &[("used", &used), ("total", &total)])
-    });
+    let memory = memory_text(device);
     let processor = device.cpu_percent.map(|percent| format!("{percent}%"));
     let kind = if device.cloud {
         "connect.kind_cloud"
@@ -46,7 +53,7 @@ fn detail_rows(device: &DeviceInfo) -> Vec<Row> {
         ("connect.device_key", device.key_path.clone()),
         ("connect.device_os", device.os.clone()),
         ("connect.device_places", places.unwrap_or_default()),
-        ("connect.device_memory", memory.unwrap_or_default()),
+        ("connect.device_memory", memory),
         ("connect.device_processor", processor.unwrap_or_default()),
         ("connect.device_programs", device.programs.join(", ")),
         ("connect.device_projects", device.projects.join(", ")),
@@ -211,6 +218,7 @@ mod tests {
     fn unknown_figures_stay_empty() {
         let mut device = sample_app().source.devices().remove(0);
         (device.busy, device.mem_used_gb, device.cpu_percent) = (None, None, None);
+        device.mem_total_gb = None;
         let rows = detail_rows(&device);
         assert!(rows[5..8].iter().all(|row| row.cells[1].text.is_empty()));
         let uncounted = t("connect.withdrawn_uncounted");

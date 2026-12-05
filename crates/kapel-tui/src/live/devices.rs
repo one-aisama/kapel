@@ -340,9 +340,14 @@ mod tests {
             ("Linux 6.1", Some(16), true)
         );
         assert_eq!(
-            (device.programs, device.projects),
-            (vec!["git".to_owned()], vec!["p".to_owned()])
+            (&device.programs, &device.projects),
+            (&vec!["git".to_owned()], &vec!["p".to_owned()])
         );
+        let rows = crate::pages::device::detail_rows(&device);
+        let shown: Vec<_> = [4, 6, 8, 9, 10].map(|i| rows[i].cells[1].text.clone()).into();
+        let memory = fill("connect.memory_total", &[("total", "16")]);
+        let kind = crate::text::t("connect.kind_cloud");
+        assert_eq!(shown, ["Linux 6.1", &memory, "git", "p", &kind]);
     }
 
     #[test]

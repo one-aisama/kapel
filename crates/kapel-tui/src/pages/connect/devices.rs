@@ -4,7 +4,7 @@ use crate::app::App;
 use crate::data::devices::DeviceInfo;
 use crate::draw::rows::{Align, Row, Table, c, cols, cs, item, matches, row_text};
 use crate::draw::view::View;
-use crate::pages::device::state_of;
+use crate::pages::device::{memory_text, state_of};
 use crate::pages::device_new::DeviceForm;
 use crate::pages::{Page, PageImpl, Win};
 use crate::text::{fill, t};
@@ -20,15 +20,11 @@ fn row_of(device: &DeviceInfo) -> Row {
     let (state, style) = state_of(device);
     let places = device.busy.zip(device.slots);
     let places = places.map(|(busy, slots)| format!("{busy} / {slots}"));
-    let memory = device.mem_used_gb.zip(device.mem_total_gb).map(|(used, total)| {
-        let (used, total) = (used.to_string(), total.to_string());
-        fill("connect.memory", &[("used", &used), ("total", &total)])
-    });
     item(vec![
         c(&device.name),
         c(&device.os),
         c(places.unwrap_or_default()),
-        c(memory.unwrap_or_default()),
+        c(memory_text(device)),
         cs(t(state), style),
     ])
     .t(&table())
