@@ -1,6 +1,6 @@
 //! Reviewer task with the plan item and parent requirement texts (R-057).
 
-use crate::review::REVIEW_QUESTION;
+use crate::review::{REVIEW_QUESTION, STYLE_NOTE};
 
 /// One parent requirement: its id and full text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,7 +18,7 @@ pub fn build_review_task(unit_title: &str, item_title: &str, parents: &[ParentTe
     if parents.is_empty() {
         return Err(NoParents);
     }
-    let mut task = format!("{REVIEW_QUESTION}\nUnit: {unit_title}\nPlan item: {item_title}\n");
+    let mut task = format!("{REVIEW_QUESTION}\n{STYLE_NOTE}\nUnit: {unit_title}\nPlan item: {item_title}\n");
     for p in parents {
         task.push_str(&format!("Parent {}: {}\n", p.id, p.text));
     }
@@ -66,6 +66,16 @@ mod tests {
         assert!(t.contains("the item"));
         assert!(t.contains("R-1") && t.contains("first text"));
         assert!(t.contains("R-2") && t.contains("second text"));
+    }
+
+    #[test]
+    fn task_says_style_is_not_assessed_after_the_question() {
+        let ps = [parent("R-1", "first text")];
+        let t = build_review_task("u", "i", &ps).unwrap();
+        let q = t.find(REVIEW_QUESTION).unwrap();
+        let s = t.find(STYLE_NOTE).unwrap();
+        assert!(q < s);
+        assert!(s < t.find("Parent R-1").unwrap());
     }
 
     #[test]

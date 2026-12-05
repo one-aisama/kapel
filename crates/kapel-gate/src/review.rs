@@ -5,9 +5,12 @@ use crate::mark::Fingerprint;
 /// The one question put to the reviewer. Style is not assessed.
 pub const REVIEW_QUESTION: &str = "Is it more complex than needed now?";
 
+/// The sentence that tells the reviewer style is out of scope.
+pub const STYLE_NOTE: &str = "Style is not assessed.";
+
 /// Prompt for the reviewer of one unit.
 pub fn review_prompt(unit_title: &str) -> String {
-    format!("Review unit: {unit_title}\n{REVIEW_QUESTION}\nStyle is not assessed.\nYou have no write permission.")
+    format!("Review unit: {unit_title}\n{REVIEW_QUESTION}\n{STYLE_NOTE}\nYou have no write permission.")
 }
 
 /// Why a reviewer is not fresh.
