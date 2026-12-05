@@ -63,12 +63,20 @@ impl Section {
     }
 }
 
+/// One finished work: its date, name and the unit that made it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DoneWork {
+    pub date: String,
+    pub name: String,
+    pub unit: String,
+}
+
 /// The structure of a project and the journal of finished works.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Structure {
     pub parts: Vec<Section>,
-    /// Date and name of each finished work.
-    pub done: Vec<(String, String)>,
+    /// Each finished work.
+    pub done: Vec<DoneWork>,
 }
 
 /// Token use of one model.

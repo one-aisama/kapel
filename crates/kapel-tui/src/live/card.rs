@@ -10,8 +10,8 @@ use kapel_link::{Action, ConnectionRow, DeviceFolder, ModelTokens, Page, Part, Q
 use super::Live;
 use crate::data::Refusal;
 use crate::data::card::{
-    CardInfo, CardSource, Environment, Folder, Limit, Link, LinkState, MergeState, Section, Structure, TokenUse, Work,
-    WorkState,
+    CardInfo, CardSource, DoneWork, Environment, Folder, Limit, Link, LinkState, MergeState, Section, Structure,
+    TokenUse, Work, WorkState,
 };
 
 /// A work of the link; of the statuses of a work in the tree only "in list" is waiting.
@@ -103,7 +103,13 @@ impl CardSource for Live {
         let finished = page.finished.into_iter();
         Structure {
             parts: page.parts.into_iter().map(section).collect(),
-            done: finished.map(|work| (date(work.at_ms), work.name)).collect(),
+            done: finished
+                .map(|work| DoneWork {
+                    date: date(work.at_ms),
+                    name: work.name,
+                    unit: work.unit,
+                })
+                .collect(),
         }
     }
 
@@ -221,7 +227,12 @@ mod tests {
         let states: Vec<_> = sub.works.iter().map(|w| w.state).collect();
         assert_eq!(states, [WorkState::Waiting, WorkState::Active]);
         let done = [("01.01", "a"), ("29.02", "b"), ("03.12", "c")];
-        assert_eq!(shown.done, done.map(|(d, n)| (d.to_owned(), n.to_owned())));
+        let done = done.map(|(date, name)| DoneWork {
+            date: date.to_owned(),
+            name: name.to_owned(),
+            unit: format!("U-{name}"),
+        });
+        assert_eq!(shown.done, done);
         let error = LinkError::Transport {
             reason: "down".to_owned(),
         };
