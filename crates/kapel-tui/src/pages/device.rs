@@ -126,6 +126,35 @@ fn reconnect(app: &mut App, name: &str) {
     }
 }
 
+/// Changes the places of the device by one, never below 1, and says so.
+fn change_places(app: &mut App, name: &str, up: bool) {
+    let slots = app
+        .source
+        .devices()
+        .into_iter()
+        .find(|d| d.name == name)
+        .and_then(|d| d.slots);
+    let known = app
+        .source
+        .machines()
+        .into_iter()
+        .find(|m| m.name == name)
+        .and_then(|m| m.slots);
+    let Some(current) = slots.or(known) else {
+        app.say(t("connect.places_refused"));
+        return;
+    };
+    let places = if up {
+        current + 1
+    } else {
+        current.saturating_sub(1).max(1)
+    };
+    match app.source.set_places(name, places) {
+        Ok(()) => app.say(fill("connect.places_set", &[("places", &places.to_string())])),
+        Err(_) => app.say(t("connect.places_refused")),
+    }
+}
+
 /// The page.
 pub struct Device;
 
@@ -150,7 +179,8 @@ impl PageImpl for Device {
         let withdraw = t("connect.hint_withdraw");
         let reconnect = t("connect.hint_reconnect");
         let back = t("connect.hint_back");
-        let mut keys: Vec<(&str, &str)> = vec![("↑↓", &scroll), ("v", &withdraw)];
+        let places = t("connect.hint_places");
+        let mut keys: Vec<(&str, &str)> = vec![("↑↓", &scroll), ("+/-", &places), ("v", &withdraw)];
         if device.withdrawn {
             keys.push(("r", &reconnect));
         }
@@ -166,6 +196,7 @@ impl PageImpl for Device {
         match &win.page {
             Page::Device(name) if key == 'v' => withdraw(app, name),
             Page::Device(name) if key == 'r' => reconnect(app, name),
+            Page::Device(name) if key == '+' || key == '-' => change_places(app, name, key == '+'),
             _ => {}
         }
     }
@@ -276,6 +307,19 @@ mod tests {
         assert!(!is_withdrawn(&app, "laptop-windows"));
         assert_eq!(app.toast, Some(t("connect.reconnected")));
         assert!(!hinted(&app));
+    }
+
+    #[test]
+    fn plus_and_minus_change_the_places_but_never_below_one() {
+        let mut app = sample_app();
+        app.go(Page::Device("laptop-windows".to_owned()));
+        let slots = |app: &App| app.source.devices().remove(2).slots;
+        press(&mut app, &[KeyCode::Char('+')]);
+        assert_eq!(slots(&app), Some(2));
+        assert_eq!(app.toast, Some(fill("connect.places_set", &[("places", "2")])));
+        press(&mut app, &[KeyCode::Char('-'), KeyCode::Char('-')]);
+        assert_eq!(slots(&app), Some(1));
+        assert_eq!(app.toast, Some(fill("connect.places_set", &[("places", "1")])));
     }
 
     #[test]

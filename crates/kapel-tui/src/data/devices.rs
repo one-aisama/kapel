@@ -78,6 +78,11 @@ pub trait DeviceSource {
         Err(Refusal::Unavailable)
     }
 
+    /// Sets the number of places of the device with this name.
+    fn set_places(&mut self, _name: &str, _places: usize) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
     /// Looks at the device a draft describes without connecting it.
     fn check_device(&self, _draft: &DeviceDraft) -> Result<DeviceCheck, Refusal> {
         Err(Refusal::Unavailable)
@@ -103,6 +108,7 @@ mod tests {
         assert!(source.devices().is_empty());
         assert_eq!(source.withdraw_device("builder"), Err(Refusal::Unavailable));
         assert_eq!(source.reconnect_device("builder"), Err(Refusal::Unavailable));
+        assert_eq!(source.set_places("builder", 2), Err(Refusal::Unavailable));
         assert_eq!(source.check_device(&draft), Err(Refusal::Unavailable));
         assert_eq!(source.connect_device(&draft), Err(Refusal::Unavailable));
     }
