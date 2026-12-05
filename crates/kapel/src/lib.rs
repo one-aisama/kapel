@@ -83,6 +83,7 @@ pub mod pagessshfolderswin;
 pub mod placer;
 pub mod planguard;
 pub mod poolcheck;
+pub mod poolcores;
 pub mod projectfiles;
 pub mod queued;
 pub mod recheck;
