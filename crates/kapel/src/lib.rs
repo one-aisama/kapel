@@ -63,6 +63,7 @@ pub mod mutantlist;
 pub mod mutantrun;
 pub mod mutantstore;
 mod newcomer;
+mod newcomerssh;
 pub mod offturn;
 pub mod othersystems;
 pub mod ownersession;
