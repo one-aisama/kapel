@@ -214,7 +214,7 @@ mod tests {
         let dir = Dir::new("cli-register")?;
         let (journal, socket) = (dir.0.join("sub/j.jsonl"), dir.0.join("s.sock"));
         let card = register(&journal, &socket, &dir.0, ProjectKind::New)?;
-        assert_eq!(card, "project 1 demo: New, package version 1");
+        assert_eq!(card, "project 1 demo: New, package version 2");
         let repeat = register(&journal, &socket, &dir.0, ProjectKind::New);
         assert_eq!(repeat, Err("demo is already registered".into()));
         let done = step(&journal, &socket, &dir.0, "description", &env())?;
