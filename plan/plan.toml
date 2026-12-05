@@ -26752,3 +26752,55 @@ files = ["crates/kapel/src/researchdesk.rs", "crates/kapel/src/feed.rs"]
 size = 90
 check = "cargo test -p kapel"
 what = """R-016, R-060: the research desk keeps its open researches only in memory, so after a restart a started research never gets a report. Derive them from the journal instead: a research_started with no research_report is open (add pub fn open_researches(events, project) -> Vec<(session number, relies_on)> to researchdesk.rs or kapel-wire research.rs as fits the files). ResearchDesk::owns uses the journal-derived set or the in-memory one; on the first advance after a start, an open research whose session is not live on the host (a previous process) records a report saying the session was interrupted by a restart, so the research is asked again by the center or read as lost, never silent. feed.rs treats a session with a research number (is_research of the research-number unit) as research, not as a sub-center. Test: a journal with research_started and no report, a fresh desk, one advance records the interrupted report once."""
+
+# ---------- units added by a sub-center for item P-026: SC-119: flaky tests seen red by several sub-centers
+
+[[unit]]
+id = "U-2400"
+item = "P-026"
+title = "Test a_center_starts_under_the_switched_system_and_its_center_model stops being flaky"
+deps = []
+files = ["crates/kapel/src/centerlaunch.rs"]
+size = 90
+check = "cargo test -p kapel --lib centerlaunch"
+what = """The test in the centerlaunch module of the kapel crate. It fails now and then in gates under load, green alone. Find the real cause (run it many times in a loop under parallel load, read the failure text) and remove the cause; loosen no assertion, shorten no wait that guards a real condition, add no retry that hides a failure. If the cause is in product code, fix it there and name the files in the hand-in."""
+
+[[unit]]
+id = "U-2401"
+item = "P-026"
+title = "Test turns_return_while_a_remote_hand_in_is_read stops being flaky"
+deps = []
+files = ["crates/kapel/tests/handin_slow.rs"]
+size = 90
+check = "cargo test -p kapel --test handin_slow"
+what = """The test turns_return_while_a_remote_hand_in_is_read_and_the_unit_is_done_after in tests/handin_slow.rs. It fails now and then in gates under load, green alone. Find the real cause (run it many times in a loop under parallel load, read the failure text) and remove the cause; loosen no assertion, shorten no wait that guards a real condition, add no retry that hides a failure. If the cause is in product code, fix it there and name the files in the hand-in."""
+
+[[unit]]
+id = "U-2402"
+item = "P-026"
+title = "Test the_owner_follows_a_conversation_and_writes_into_it_through_the_socket stops being flaky"
+deps = []
+files = ["crates/kapel/tests/page_conversation.rs"]
+size = 90
+check = "cargo test -p kapel --test page_conversation"
+what = """The test in tests/page_conversation.rs. One seen failure text: transport error Resource temporarily unavailable (os error 11); on a socket that usually means a read with a timeout or a non-blocking socket; find where it comes from. It fails now and then in gates under load, green alone. Find the real cause (run it many times in a loop under parallel load) and remove it; loosen no assertion, shorten no wait that guards a real condition, add no retry that hides a failure. If the cause is in product code, fix it there and name the files in the hand-in."""
+
+[[unit]]
+id = "U-2403"
+item = "P-026"
+title = "Test a_vanished_device_that_answers_again_is_checked_and_back_in_the_pool stops being flaky"
+deps = []
+files = ["crates/kapel/tests/device_return.rs"]
+size = 90
+check = "cargo test -p kapel --test device_return"
+what = """The test in tests/device_return.rs. It fails now and then in gates under load, green alone. Find the real cause (run it many times in a loop under parallel load, read the failure text) and remove the cause; loosen no assertion, shorten no wait that guards a real condition, add no retry that hides a failure. If the cause is in product code, fix it there and name the files in the hand-in."""
+
+[[unit]]
+id = "U-2404"
+item = "P-026"
+title = "Test an_executor_launch_makes_the_unit_folder_and_a_reviewer_runs_in_it stops being flaky"
+deps = []
+files = ["crates/kapel/src/harness.rs"]
+size = 90
+check = "cargo test -p kapel --lib harness::tests"
+what = """The test in the harness module of the kapel crate (crates/kapel/src/harness.rs). It fails now and then in gates under load, green alone. Find the real cause (run it many times in a loop under parallel load, read the failure text) and remove the cause; loosen no assertion, shorten no wait that guards a real condition, add no retry that hides a failure. If the cause is in product code, fix it there and name the files in the hand-in."""
