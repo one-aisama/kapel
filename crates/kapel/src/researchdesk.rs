@@ -296,7 +296,8 @@ mod tests {
         let both = [ask("colour?"), ask("quiet?")];
         kapel_wire::research::record_asked(&mut core, "demo", "s-1", &plan, &both).map_err(|e| format!("{e:?}"))?;
         let claude = dir.join("claude");
-        let script = "#!/bin/sh\nwhile read -r line; do case \"$line\" in *quiet*) exit 0;; *'\"type\":\"user\"'*) break;; esac; done\n\
+        let script = "#!/bin/sh\necho '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s\",\"model\":\"m\"}'\n\
+            while read -r line; do case \"$line\" in *quiet*) exit 0;; *'\"type\":\"user\"'*) break;; esac; done\n\
             echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"s\",\"result\":\"blue\"}'\n\
             cat > /dev/null\n";
         std::fs::write(&claude, script)?;
@@ -325,6 +326,13 @@ mod tests {
         texts.sort_unstable();
         assert_eq!(texts, ["blue", "the session ended without a result"]);
         assert_eq!(feed.finished.len(), 2);
+        let registry = kapel_sessions::Registry::from_events(core.events_after(0));
+        let ended = registry
+            .list()
+            .iter()
+            .filter(|e| e.state.is_some_and(|s| s.is_terminal()))
+            .count();
+        assert_eq!(ended, 2);
         let events = core.events_after(0).iter().map(Recorded::event);
         let created = events.filter(|e| e.kind == "session_created");
         let starters: Vec<_> = created

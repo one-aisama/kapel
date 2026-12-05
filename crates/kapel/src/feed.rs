@@ -480,8 +480,9 @@ impl Feed for LocalFeed {
                 }
                 // An archive that stopped a session of no unit has recorded its end (R-134).
                 // A research that ended without a result line is reported as such (R-016).
-                Seen::Closed(_) if self.research.owns(&tag.record.number) => {
+                Seen::Closed(why) if self.research.owns(&tag.record.number) => {
                     self.research_ended(core, &tag.record.number, None);
+                    self.dropped(core, &tag, why, &mut signals);
                 }
                 Seen::Closed(why) if tag.unit.is_empty() => {
                     if !self.stopped.contains(&tag.record.number) && !self.finished.contains(&tag.record.number) {
