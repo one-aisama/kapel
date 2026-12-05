@@ -26430,3 +26430,175 @@ files = ["crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/create.rs", "
 size = 90
 check = "cargo test -p kapel-pages -p kapel"
 what = """R-142, R-023 (SC-110 B, C). Add to the Live trait (crates/kapel-pages/src/live.rs) fn folder_fit(&mut self, new: &NewProject) -> Result<(), Refusal> with a default of Ok. The create action (crates/kapel-pages/src/create.rs) calls it before it records anything and returns its refusal unchanged. HostLive in crates/kapel/src/pageslive.rs implements it for a project whose device is local by calling crate::seedfolder::fit(folder, name) (a refusal reads: the folder cannot be used: <reason>); other devices return Ok. Tests: a Live stand-in that refuses leaves the journal without the project; HostLive refuses a folder inside another repository (real git in a TestDir) and records nothing."""
+
+# ---------- units added by a sub-center for item P-071: SC-113: login folder in the form, device recheck, small defects
+
+[[unit]]
+id = "U-2369"
+item = "P-071"
+title = "wire: the owner records the login folder of a connection and the journal folds it"
+deps = []
+files = ["crates/kapel-wire/src/connectionlife.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-140 (SC-110 hand step 2). Add in crates/kapel-wire/src/connectionlife.rs fn set_connection_dir(core, connection, dir) that records an owner event of the new kind connection_dir with data {connection, dir}, and fn connection_dirs(events) -> HashMap<String,String> that folds the latest dir per connection. Refuse (a ConnectionLifeError variant or the existing error type of that file) a connection name that is not listed (kapel_system::connection::Connections::from_events), a blank dir, a dir that is not an absolute path, and a dir containing a NUL or a newline. The folder is a path, never a secret. Tests: set then fold returns the dir; a later set replaces it; an unlisted connection, a relative path and a blank dir are refused and record nothing."""
+
+[[unit]]
+id = "U-2370"
+item = "P-071"
+title = "pages: an action sets the login folder of a connection"
+deps = ["U-2369", "U-2368"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/connectionactions.rs", "crates/kapel-pages/src/live.rs"]
+size = 90
+check = "cargo test -p kapel-link -p kapel-pages"
+what = """R-140 (SC-110 hand step 2). Add Action::SetConnectionDir { connection: String, dir: String } to crates/kapel-link/src/action.rs (with its round-trip test line), dispatch it in crates/kapel-pages/src/backend.rs to a new fn in connectionactions.rs that calls kapel_wire::connectionlife::set_connection_dir as the owner and maps its error to a Refusal, and add to the Live trait (crates/kapel-pages/src/live.rs) fn connection_dir_set(&mut self, connection: &str, dir: &str) with an empty default, called after a successful record so a running host can learn the folder. Tests: the action records the event and calls the hook with the same values; a refused one calls no hook."""
+
+[[unit]]
+id = "U-2371"
+item = "P-071"
+title = "serve: a running host learns the login folders of the journal and of the owner's action"
+deps = ["U-2370", "U-2365"]
+files = ["crates/kapel/src/host.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/pageslive.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """R-140 (SC-110 hand step 2). In crates/kapel/src/host.rs keep connection_dirs behind a shared lock (Arc<Mutex<HashMap>> or similar) so Host::set_connection_dir(name, dir) works on a host that is already serving; connection_dir() reads from it. At serve start (crates/kapel/src/serve.rs where connection_dirs(&config_text) feeds the host) merge the dirs of the journal (kapel_wire::connectionlife::connection_dirs) with the table of the local config; the local config table wins on a clash. HostLive (crates/kapel/src/pageslive.rs) implements Live::connection_dir_set by calling Host::set_connection_dir. Tests: a session started after set_connection_dir runs under that folder (use the existing log_in test pattern in host.rs); the journal dir is used at start; the config table wins."""
+
+[[unit]]
+id = "U-2372"
+item = "P-071"
+title = "tui: connecting an IDE sends the login folder when one is given"
+deps = ["U-2370"]
+files = ["crates/kapel-tui/src/live/other.rs", "crates/kapel-tui/src/sample/harness.rs", "crates/kapel-tui/src/source.rs"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """R-140 (SC-110 hand step 2). In crates/kapel-tui/src/live/other.rs connect_harness (the Source method behind the new connection page) gets a login folder argument next to the account label (change the Source trait method and every implementation, including the sample source in crates/kapel-tui/src/sample/harness.rs): when it is not blank and the connection was recorded, send Action::SetConnectionDir { connection: <name>, dir } after Action::AddConnection; a blank folder sends nothing. The page code passes an empty folder for now. Tests: with a folder, the sent actions are the connect, the add and the set-dir in that order; without one, no set-dir."""
+
+[[unit]]
+id = "U-2373"
+item = "P-071"
+title = "tui: the new connection form has a login folder field"
+deps = ["U-2372"]
+files = ["crates/kapel-tui/src/pages/connect.rs", "locales/tui/connect.en.toml", "locales/tui/connect.ru.toml"]
+size = 80
+check = "cargo test -p kapel-tui"
+what = """R-140 (SC-110 hand step 2). The new connection page (the page behind connecting an IDE with an account label, grep connect_harness in crates/kapel-tui/src/pages) gets a second text field, the login folder of the account (the Claude Code config folder, an absolute path on the device; optional), with a hint line, and passes its text to connect_harness. Add the labels and the hint to locales/tui in English and Russian. Test: typing a label and a folder and confirming calls the source with both; a blank folder passes blank."""
+
+[[unit]]
+id = "U-2374"
+item = "P-071"
+title = "tui: a connection under a label is refused before anything is connected, and duplicate labels are refused by the sample too"
+deps = ["U-2373"]
+files = ["crates/kapel-tui/src/live/other.rs", "crates/kapel-tui/src/sample/harness.rs"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """R-140 (SC-110 item E). In crates/kapel-tui/src/live/other.rs connect_harness: decide the refusal before sending ConnectEnvironment (a label whose name is taken is refused as Already first; an empty label with the environment's own name listed but the environment not connected still connects the environment and records no second connection, and reports success only then); in crates/kapel-tui/src/sample/harness.rs refuse a duplicate connection name the way the core does. Tests: a taken label sends no action at all; the sample refuses a duplicate label."""
+
+[[unit]]
+id = "U-2375"
+item = "P-071"
+title = "pages: connecting an environment asks the live side to check the local device again"
+deps = ["U-2370"]
+files = ["crates/kapel-pages/src/deviceactions.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/live.rs"]
+size = 60
+check = "cargo test -p kapel-pages"
+what = """R-062, R-140 (SC-110 hand step 1). Add to the Live trait (crates/kapel-pages/src/live.rs) fn recheck_local(&mut self, core: &mut Core) with an empty default. The action ConnectEnvironment (crates/kapel-pages/src/deviceactions.rs connect_env, dispatched in backend.rs, which holds the live) calls it first, so programs installed since the start are seen before the environment is connected. Tests: a Live stand-in counts the calls: one call per ConnectEnvironment, also when the connect is refused afterwards."""
+
+[[unit]]
+id = "U-2376"
+item = "P-071"
+title = "serve: the local device is checked again on connect through the first-start check"
+deps = ["U-2375", "U-2371"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/main.rs", "crates/kapel/src/localready.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-062 (SC-110 hand step 1). HostLive (crates/kapel/src/pageslive.rs) implements Live::recheck_local by calling crate::localready::check(core, claude, config_text) (the same check as the first start; it records nothing twice) when the core serves with no pinned device; give HostLive the claude command and the config text through a builder method used by serve_core in crates/kapel/src/main.rs (the same values it passes to localready::check at start). A failure of the check is printed to the error stream and never fails the connect. Test in localready.rs or pageslive.rs: a core whose first check found no claude, then a stand-in claude on the PATH given to HostLive, records device_confirmed after recheck_local and withdraws the notification (copy the setup of the existing localready test)."""
+
+[[unit]]
+id = "U-2377"
+item = "P-071"
+title = "serve: a rejected local device is checked again at a regular interval"
+deps = ["U-2376"]
+files = ["crates/kapel/src/localready.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/main.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-062, R-063 (SC-110 hand step 1). While the latest outcome of the local device in the journal is device_rejected, the serve loop of a core with no project calls localready::check again every 60 seconds (put the cadence in localready.rs as a small struct with an injectable clock so it is testable: fn due(&mut self, now) -> bool, and a fn that reads the latest outcome of the local device from the events; hook it into the loop where serve_loop_serving in crates/kapel/src/drive.rs or the serve loop of main.rs already ticks, with the smallest change). The check runs off the loop's turn if it can take long (the probe of claude has a timeout; follow how recheck.rs jobs run). Tests: due is false before the interval and true after; with a confirmed latest outcome the cadence never asks for a check."""
+
+[[unit]]
+id = "U-2378"
+item = "P-071"
+title = "serve: the missing-programs notification follows the list of missing programs"
+deps = ["U-2377"]
+files = ["crates/kapel/src/localready.rs", "crates/kapel-tui/src/pages/notices.rs", "locales/tui/notices.en.toml", "locales/tui/notices.ru.toml"]
+size = 90
+check = "cargo test -p kapel -p kapel-tui"
+what = """R-017 (SC-110 item F). In crates/kapel/src/localready.rs record(): when the missing set changed while the item waits, withdraw the old item and record a new one with the new title (the title lists the current missing programs); an unchanged set records nothing. Also check the Notifications page: if the inbox kind DeviceNeeded is labelled like a session question there (crates/kapel-tui/src/pages/notices.rs and locales/tui/notices.*.toml), give it its own label. Tests: two checks with different missing lists leave one waiting item with the second title; the same list twice records nothing more."""
+
+[[unit]]
+id = "U-2379"
+item = "P-071"
+title = "tui: y or n on a usage notice answers with its own text"
+deps = []
+files = ["crates/kapel-tui/src/pages/notices.rs", "locales/tui/notices.en.toml", "locales/tui/notices.ru.toml"]
+size = 40
+check = "cargo test -p kapel-tui"
+what = """R-039, R-124 (SC-111 item d). In crates/kapel-tui/src/pages/notices.rs action(): the key y or n on a notice that answers by digit uses the text key notices.need_digit, which begins with the words session question; for the usage kind use a new key notices.need_digit_usage (and say what the usage notice offers, answer by digit) in locales/tui/notices.en.toml and .ru.toml; the question kind keeps need_digit. Test: y on a usage notice says the usage text, y on a question notice says the question text."""
+
+[[unit]]
+id = "U-2380"
+item = "P-071"
+title = "tui: a toast on the home page is shown once"
+deps = []
+files = ["crates/kapel-tui/src/screen/home.rs", "crates/kapel-tui/src/screen/mod.rs"]
+size = 50
+check = "cargo test -p kapel-tui"
+what = """R-125 (SC-111 item e). While a core is awaited a toast on the home page shows twice: in the home box (crates/kapel-tui/src/screen/home.rs) and in the footer line (crates/kapel-tui/src/screen/mod.rs). Show it in one place only (the footer line stays; the home box shows its own message line only when the toast is not already in the footer). Test: render the home page with a toast and count its occurrences in the buffer: one."""
+
+[[unit]]
+id = "U-2381"
+item = "P-071"
+title = "serve: the step modules lose their left-over dead-code allowances"
+deps = []
+files = ["crates/kapel/src/stepmail.rs", "crates/kapel/src/steprun.rs", "crates/kapel/src/stepattempt.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """SC-111 item f. Remove the crate-level allow(dead_code) lines in crates/kapel/src/stepmail.rs, steprun.rs and stepattempt.rs (their reasons say a later unit will use them; the modules are used now). If the compiler then reports an item as really unused, delete that item and its test; never add a new allow. Keep behaviour unchanged."""
+
+[[unit]]
+id = "U-2382"
+item = "P-071"
+title = "serve: the step commit leaves out more secret-looking files and unstages them"
+deps = ["U-2381"]
+files = ["crates/kapel/src/stepattempt.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-102 (SC-111 item h). commit_folder in crates/kapel/src/stepattempt.rs keeps .env, .env.*, *.pem and *.key out of its own git add only. Extend the exclude list with id_rsa*, id_ed25519*, id_ecdsa*, *.p12, *.pfx, *.kdbx, credentials.json, .netrc and .npmrc, and before the commit unstage (git reset -q -- <path>, never delete the file) any staged file that matches the list, so a file the owner staged earlier is not committed by the program. Tests: a staged id_rsa and a staged .env are left uncommitted, the file stays on disk, the other files are committed."""
+
+[[unit]]
+id = "U-2383"
+item = "P-071"
+title = "serve: the Stack step note says clearly what the session writes before the owner speaks"
+deps = []
+files = ["crates/kapel/src/stepnotes.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """SC-111 item i. The Stack step note in crates/kapel/src/stepnotes.rs tells the session to write decision = owner with its recommendation before the owner speaks (the owner's word is read from the journal). Reword it in plain English: the session writes its recommendation and the options, leaves decision = owner, and the program passes the step only after the owner's word is in the journal. Keep every key word the existing tests look for; update the tests only where the wording they pin changed."""
+
+[[unit]]
+id = "U-2384"
+item = "P-071"
+title = "serve: a changed env_version of the project file is read after the driver reload"
+deps = ["U-2377"]
+files = ["crates/kapel/src/drive.rs", "crates/kapel/src/serve.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-083 (SC-111 item g). After the driver reload (crates/kapel/src/drive.rs take_over of a fresh driver) the environment check built from the seeded project file stays, so a changed env_version in .kapel/project.toml is seen only after a restart. Make take_over keep the check closure of the old driver but give it the env_version of the fresh driver's project file (find where with_env_check is built in serve.rs and what the closure captures; pass the version through a shared cell the reload updates, or rebuild the check from the fresh file). Test: a reload with a changed env_version makes the next check use the new version."""
+
+[[unit]]
+id = "U-2385"
+item = "P-071"
+title = "tui: the sessions search matches the shown project label and the device name constant is shared"
+deps = ["U-2374"]
+files = ["crates/kapel-tui/src/pages/sessions.rs", "crates/kapel-tui/src/pages/newproject.rs", "crates/kapel-tui/src/live/other.rs"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """SC-110 item H. The Sessions search (crates/kapel-tui/src/pages/sessions.rs, grep the search filter) matches the raw project name, not the shown system label for sessions of no project; make it match what the row shows. The device name local is a constant in both crates/kapel-tui/src/pages/newproject.rs and crates/kapel-tui/src/live/other.rs: define it once (a pub(crate) const in one module) and use it in both. Tests: searching the shown label finds the row; behaviour of both pages unchanged."""
