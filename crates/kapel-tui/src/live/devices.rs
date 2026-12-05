@@ -197,6 +197,12 @@ impl DeviceSource for Live {
         let device = name.to_owned();
         self.act(&Action::ReconnectDevice { device })
     }
+
+    fn set_places(&mut self, name: &str, places: usize) -> Result<(), Refusal> {
+        let device = name.to_owned();
+        let places = u32::try_from(places).map_err(|_| Refusal::Unavailable)?;
+        self.act(&Action::SetDevicePlaces { device, places })
+    }
 }
 
 #[cfg(test)]
@@ -319,6 +325,9 @@ mod tests {
         assert_eq!(source.withdraw_device("a"), Ok(None));
         let device = "a".to_owned();
         assert_eq!(*sent.borrow(), [Action::WithdrawDevice { device }]);
+        assert_eq!(source.set_places("a", 4), Ok(()));
+        let device = "a".to_owned();
+        assert_eq!(sent.borrow()[1], Action::SetDevicePlaces { device, places: 4 });
     }
 
     #[test]

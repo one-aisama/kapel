@@ -136,6 +136,12 @@ impl DeviceSource for Sample {
         Ok(())
     }
 
+    fn set_places(&mut self, name: &str, places: usize) -> Result<(), Refusal> {
+        let found = self.devices.devices.iter_mut().find(|d| d.name == name);
+        found.ok_or(Refusal::NotFound)?.slots = Some(places);
+        Ok(())
+    }
+
     /// The sample finds the same on every draft, with one program missing.
     fn check_device(&self, _draft: &DeviceDraft) -> Result<DeviceCheck, Refusal> {
         Ok(DeviceCheck {
@@ -210,6 +216,14 @@ mod tests {
         assert_eq!(sample.reconnect_device("laptop-windows"), Ok(()));
         assert!(sample.devices().iter().all(|d| !d.withdrawn));
         assert_eq!(sample.reconnect_device("unknown"), Err(Refusal::NotFound));
+    }
+
+    #[test]
+    fn set_places_changes_the_slots_of_a_device() {
+        let mut sample = Sample::default();
+        assert_eq!(sample.set_places("laptop-windows", 3), Ok(()));
+        assert_eq!(sample.devices()[2].slots, Some(3));
+        assert_eq!(sample.set_places("unknown", 3), Err(Refusal::NotFound));
     }
 
     #[test]
