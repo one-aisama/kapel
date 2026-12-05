@@ -130,6 +130,19 @@ impl WorkSource for Live {
         }
     }
 
+    fn session_command(&mut self, id: &str, command: &str, args: &str) -> Result<(), Refusal> {
+        let open = self.conversation_page(id).is_none_or(|page| page.open);
+        let action = Action::SessionCommand {
+            session: id.to_owned(),
+            command: command.to_owned(),
+            args: args.split_whitespace().map(str::to_owned).collect(),
+        };
+        match self.act(&action) {
+            Err(Refusal::Invalid) if !open => Err(Refusal::Finished),
+            done => done,
+        }
+    }
+
     fn continue_session(&mut self, id: &str, text: &str) -> Result<String, Refusal> {
         self.act(&Action::ContinueSession {
             number: id.to_owned(),
@@ -530,6 +543,28 @@ mod tests {
             let refused = Err(LinkError::Refused { reason });
             let (mut source, _) = live(Ok(Page::Conversation(conversation)), refused);
             assert_eq!(source.send("1", "go"), Err(refusal));
+        }
+    }
+
+    #[test]
+    fn a_session_command_is_sent_and_a_refusal_on_a_finished_session_gives_finished() {
+        let (mut source, sent) = live(Ok(page(0)), Ok(Done { seq: None }));
+        assert_eq!(source.session_command("1", "model", "opus  fast"), Ok(()));
+        let expected = Action::SessionCommand {
+            session: "1".to_owned(),
+            command: "model".to_owned(),
+            args: vec!["opus".to_owned(), "fast".to_owned()],
+        };
+        assert_eq!(*sent.borrow(), [expected]);
+        for (open, refusal) in [(false, Refusal::Finished), (true, Refusal::Invalid)] {
+            let Page::Conversation(mut conversation) = page(0) else {
+                unreachable!()
+            };
+            conversation.open = open;
+            let reason = "no".to_owned();
+            let refused = Err(LinkError::Refused { reason });
+            let (mut source, _) = live(Ok(Page::Conversation(conversation)), refused);
+            assert_eq!(source.session_command("1", "compact", ""), Err(refusal));
         }
     }
 }
