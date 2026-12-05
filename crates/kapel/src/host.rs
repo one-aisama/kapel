@@ -236,6 +236,11 @@ impl Host {
         Some(talk)
     }
 
+    /// Whether this host runs the session now, as against only keeping its file.
+    pub fn runs(&self, number: &str) -> bool {
+        self.asked.transcripts.live(number)
+    }
+
     /// Closes a session; its Closed event follows.
     pub fn close(&self, number: &str) {
         self.order(number, Command::Close);
