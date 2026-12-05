@@ -26,7 +26,7 @@ fn kind_rows(app: &App) -> Vec<Row> {
 
 /// Connects one more account of the harness and returns to the IDE tab; a refusal keeps the page.
 fn connect(app: &mut App, kind: &str, label: &str) {
-    if let Err(refusal) = app.source.connect_harness(kind, label) {
+    if let Err(refusal) = app.source.connect_harness(kind, label, "") {
         let key = match refusal {
             Refusal::Already => "connect.account_already",
             _ => "connect.account_refused",

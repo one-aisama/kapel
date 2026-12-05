@@ -47,8 +47,9 @@ pub trait HarnessSource {
         Vec::new()
     }
 
-    /// Connects one more account of the harness with this name; an empty label leaves the naming to the source.
-    fn connect_harness(&mut self, _kind: &str, _account: &str) -> Result<(), Refusal> {
+    /// Connects one more account of the harness with this name; an empty label leaves the naming to the source;
+    /// a login folder that is not blank is recorded with the connection.
+    fn connect_harness(&mut self, _kind: &str, _account: &str, _dir: &str) -> Result<(), Refusal> {
         Err(Refusal::Unavailable)
     }
 
