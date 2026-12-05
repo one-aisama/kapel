@@ -1,6 +1,8 @@
-//! The kept conversations of hosted sessions, held in memory only (R-125).
+//! The kept conversations of hosted sessions, held in memory and, with a folder, kept in files (R-125).
 
 use std::collections::{HashMap, VecDeque};
+use std::io::Write;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use kapel_claude::{Incoming, Turn};
@@ -19,13 +21,56 @@ struct Log {
     ask: Option<OpenAsk>,
 }
 
-/// The conversations by session number; clones share one map, and nothing is written anywhere.
+/// The conversations by session number; clones share one map; with a folder every entry is also appended to a file there.
 #[derive(Clone, Default)]
 pub struct Transcripts {
     logs: Arc<Mutex<HashMap<String, Log>>>,
+    folder: Option<PathBuf>,
 }
 
 impl Transcripts {
+    /// Conversations that are also kept in the folder, one JSON-lines file per session number.
+    pub fn in_folder(folder: impl Into<PathBuf>) -> Self {
+        Self {
+            folder: Some(folder.into()),
+            ..Self::default()
+        }
+    }
+
+    /// The file of a session; a number that could leave the folder has none.
+    fn file(&self, number: &str) -> Option<PathBuf> {
+        let unsafe_number =
+            number.is_empty() || number.starts_with('.') || number.contains(['/', '\\']) || number.contains("..");
+        let folder = self.folder.as_ref().filter(|_| !unsafe_number)?;
+        Some(folder.join(number))
+    }
+
+    fn append(&self, number: &str, entry: &ConversationEntry) {
+        let (Some(file), Ok(mut line)) = (self.file(number), serde_json::to_string(entry)) else {
+            return;
+        };
+        line.push('\n');
+        let _ = file.parent().map(std::fs::create_dir_all);
+        let opened = std::fs::OpenOptions::new().create(true).append(true).open(file);
+        let _ = opened.and_then(|mut f| f.write_all(line.as_bytes()));
+    }
+
+    /// The kept entries of a session as a closed log.
+    fn load(&self, number: &str) -> Option<Log> {
+        let text = std::fs::read_to_string(self.file(number)?).ok()?;
+        let mut entries: VecDeque<ConversationEntry> = text
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        let dropped = entries.len().saturating_sub(KEPT_ENTRIES);
+        entries.drain(..dropped);
+        Some(Log {
+            entries,
+            dropped: dropped as u64,
+            ..Log::default()
+        })
+    }
+
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Log>> {
         self.logs.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -39,7 +84,10 @@ impl Transcripts {
     /// A new live log; it starts with the kept entries of the session it resumes.
     pub fn begin(&self, number: &str, resumes: Option<&str>) {
         let mut logs = self.lock();
-        let old = resumes.and_then(|old| logs.get(old));
+        let kept = resumes
+            .filter(|old| !logs.contains_key(*old))
+            .and_then(|old| self.load(old));
+        let old = resumes.and_then(|old| logs.get(old)).or(kept.as_ref());
         let log = Log {
             entries: old.map(|log| log.entries.clone()).unwrap_or_default(),
             live: true,
@@ -61,6 +109,7 @@ impl Transcripts {
             text.truncate(end);
             text.push(CUT_MARK);
         }
+        self.append(number, &entry);
         self.change(number, |log| {
             log.entries.push_back(entry);
             if log.entries.len() > KEPT_ENTRIES {
@@ -124,7 +173,14 @@ impl Transcripts {
     /// All kept entries; whether the session takes a message and what continues it is left to the caller.
     pub fn get(&self, number: &str) -> Option<Conversation> {
         let logs = self.lock();
-        let log = logs.get(number)?;
+        let loaded;
+        let log = match logs.get(number) {
+            Some(log) => log,
+            None => {
+                loaded = self.load(number)?;
+                &loaded
+            }
+        };
         Some(Conversation {
             session: number.to_string(),
             entries: log.entries.iter().cloned().collect(),
@@ -208,5 +264,26 @@ mod tests {
         logs.begin("2", Some("1"));
         assert_eq!(entries(&logs, "2"), [note("old")]);
         assert!(logs.live("2") && !logs.live("1"));
+    }
+
+    #[test]
+    fn kept_entries_are_read_by_a_fresh_transcripts_and_a_slash_number_is_refused() {
+        let dir = std::env::temp_dir().join(format!("kapel-transcript-{}", std::process::id()));
+        let logs = Transcripts::in_folder(dir.join("kept"));
+        logs.begin("7", None);
+        logs.push("7", note("one"));
+        logs.push("7", note("two"));
+        logs.begin("../x", None);
+        logs.push("../x", note("bad"));
+        logs.push("a/b", note("bad"));
+        let fresh = Transcripts::in_folder(dir.join("kept"));
+        let page = fresh.get("7");
+        assert_eq!(
+            page.map(|p| (p.entries, p.busy)),
+            Some((vec![note("one"), note("two")], false))
+        );
+        assert!(!fresh.live("7") && fresh.get("../x").is_none() && fresh.get("a/b").is_none());
+        assert!(!dir.join("x").exists() && !dir.join("kept").join("a").exists());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
