@@ -1,5 +1,6 @@
 //! The metrics page of a project: the twenty metrics computed from its journal events (R-105).
 
+use kapel_core::pages::Refusal;
 use kapel_journal::{KAPEL_WIDE, Recorded};
 use kapel_link::{MetricEntry, MetricFigure, MetricLine};
 use kapel_metrics::{MetricValue, Settings, Window};
@@ -20,19 +21,25 @@ fn figure(value: MetricValue) -> MetricFigure {
 }
 
 /// One line per metric, from the events of the project and the Kapel-wide ones over the whole journal.
-pub fn lines(events: &[Recorded], project: &str, now_ms: u64, all_rules: &[String]) -> Vec<MetricLine> {
+pub fn lines(
+    events: &[Recorded],
+    project: &str,
+    now_ms: u64,
+    all_rules: &[String],
+) -> Result<Vec<MetricLine>, Refusal> {
     let own: Vec<Recorded> = events
         .iter()
         .filter(|r| r.event().project == project || r.event().project == KAPEL_WIDE)
         .cloned()
         .collect();
-    let settings = settings_from_events(&own, project).unwrap_or_default();
+    let settings = settings_from_events(&own, project).map_err(|e| Refusal::Unavailable(e.to_string()))?;
     let short = settings.get(SHORT_RUN).or_else(|| Settings::default_of(SHORT_RUN));
     let window = Window {
         from_ms: 0,
         to_ms: u64::MAX,
     };
-    report(&own, project, now_ms, short.unwrap_or_default(), window, all_rules)
+    let rows = report(&own, project, now_ms, short.unwrap_or_default(), window, all_rules);
+    Ok(rows
         .into_iter()
         .map(|row| MetricLine {
             name: row.id.name().to_string(),
@@ -46,5 +53,5 @@ pub fn lines(events: &[Recorded], project: &str, now_ms: u64, all_rules: &[Strin
                 })
                 .collect(),
         })
-        .collect()
+        .collect())
 }
