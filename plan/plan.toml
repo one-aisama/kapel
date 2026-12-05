@@ -27703,3 +27703,15 @@ files = ["crates/kapel-project/src/baselinelog.rs"]
 size = 80
 check = "cargo test -p kapel-project"
 what = """In baselinelog.rs add event(project, who, events, sha, what, why) -> Result<Event, Refusal> building a baseline_made event; refuses: no first baseline, same sha as the latest entry, blank what, blank why; the number is the latest plus one. Test of each refusal and of the made event appended and read back. Draft: the dropped unit's code is on branch unit/U-2463; take only this part."""
+
+# ---------- units added by a sub-center for item P-071: Windows check of main red: login-folder tests use POSIX-only absolute paths
+
+[[unit]]
+id = "U-2488"
+item = "P-071"
+title = "Login folder tests use a path that is absolute on every platform"
+deps = []
+files = ["crates/kapel-wire/src/connectionlife.rs", "crates/kapel-pages/src/connectionactions.rs"]
+size = 40
+check = "cargo test -p kapel-wire connectionlife && cargo test -p kapel-pages connectionactions"
+what = """The tests a_login_folder_set_and_replaced_and_refusals_write_nothing (crates/kapel-wire/src/connectionlife.rs) and a_login_folder_is_recorded_and_told_to_the_hook_and_a_refused_one_is_not (crates/kapel-pages/src/connectionactions.rs) pass paths such as /home/x/one and /logins/a; set_connection_dir checks std::path::Path::is_absolute, which is false for them on Windows (no drive), so the action is refused and the Windows check of main is red (rc=101). Fix only the tests, not the production check (the check is right: a path without a drive is not absolute there). In each test module add a small helper or const choosing the root by cfg!(windows): "C:/" on Windows, "/" elsewhere, and build every path expected to be accepted from it (for example root + "home/x/one"); the refused cases (relative path, blank, control characters, unknown connection) stay as they are, with the control-character cases built from the same root. Keep the asserted values in sync with the built paths. Same pattern as the cfg!(windows) root already used in the kapel crate (wingate.rs)."""
