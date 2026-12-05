@@ -22,7 +22,16 @@ const SETTINGS: &[(&str, Class, &str)] = &[
 ];
 
 /// Norms: name, norm text.
-const NORMS: &[(&str, &str)] = &[];
+const NORMS: &[(&str, &str)] = &[
+    (
+        "iso-iec-25010",
+        include_str!("../../../templates/default-system/norms/iso-iec-25010.toml"),
+    ),
+    (
+        "iso-iec-29148",
+        include_str!("../../../templates/default-system/norms/iso-iec-29148.toml"),
+    ),
+];
 
 /// Rules: id, class, text.
 const RULES: &[(&str, Class, &str)] = &[];
@@ -90,6 +99,21 @@ mod tests {
         let text = |v: &str| Value::Text(v.into());
         assert_eq!(trace.default_for(&[Fact::New]).0, &text("gate"));
         assert_eq!(trace.default_for(&[Fact::Existing]).0, &text("report"));
+        Ok(())
+    }
+
+    #[test]
+    fn the_package_validates_and_holds_the_requirements_norms() -> Result<(), String> {
+        let package = crate::wire_register::default_package()?;
+        assert_eq!(package.validate(), Ok(()));
+        for name in ["iso-iec-25010", "iso-iec-29148"] {
+            let id = format!("norm-{name}");
+            let found = package.elements.iter().find(|e| e.id == id);
+            let element = found.ok_or_else(|| format!("{id} is missing"))?;
+            assert_eq!((element.kind, element.class), (ElementKind::Norm, Class::Quality));
+            let norm = kapel_env::norms::parse_norm(&element.text).map_err(|x| format!("{id}: {x:?}"))?;
+            assert_eq!(norm.name, name);
+        }
         Ok(())
     }
 }
