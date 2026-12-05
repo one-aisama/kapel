@@ -27163,3 +27163,25 @@ files = ["crates/kapel-tui/src/live/work.rs"]
 size = 60
 check = "cargo test -p kapel-tui"
 what = """R-125: implement WorkSource::session_command in the live source of kapel-tui (live/work.rs): it sends Action::SessionCommand for the session through the link and maps refusals as send does (a finished session gives Refusal::Finished). Test with the stand-in link, like the existing send test."""
+
+# ---------- units added by a sub-center for item P-062: SC-114b: owner action that records the networked fact
+
+[[unit]]
+id = "U-2439"
+item = "P-062"
+title = "pages: the owner records that a project is networked"
+deps = []
+files = ["crates/kapel-pages/src/networked.rs", "crates/kapel-pages/src/lib.rs"]
+size = 60
+check = "cargo test -p kapel-pages"
+what = """R-144, R-088. New module crates/kapel-pages/src/networked.rs: set(core, project, value: bool) -> Result<Done, Refusal> records the fact with kapel_wire declaredfacts record_networked under the role Owner, refuses an unregistered project with a refusal naming it. Tests: the fact is recorded by the owner and project_facts then holds Networked; false removes it; an unknown project is refused."""
+
+[[unit]]
+id = "U-2440"
+item = "P-062"
+title = "link: the action SetNetworked and its dispatch"
+deps = ["U-2439"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/backend.rs"]
+size = 50
+check = "cargo test -p kapel-link -p kapel-pages"
+what = """R-144, R-088. New action SetNetworked {project, value: bool} in kapel-link action.rs (the owner's change; add it to the sample list of the serde test) and its dispatch in kapel-pages backend.rs to networked::set. Tests: the action round-trips through serde; the backend records the fact."""
