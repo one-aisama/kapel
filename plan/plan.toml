@@ -26720,3 +26720,35 @@ files = ["crates/kapel/src/feed.rs", "crates/kapel/src/centerdesk.rs", "crates/k
 size = 100
 check = "cargo test -p kapel"
 what = """R-016: LocalFeed holds a ResearchDesk; CenterDesk gets a parts() accessor (add crates/kapel/src/centerdesk.rs); advance is called once per feed turn beside the sub-center desk; a session the research desk owns is not treated as a sub-center; its result line (or its end without one) calls ended and closes the session. End-to-end test in researchdesk.rs with a stand-in claude program: one question answered, one ended silent, both reported, sessions ended, started_by is the main center."""
+
+# ---------- units added by a sub-center for item P-057: SC-96b: three defects checked in the code and found real (an ask with a plan change on an uncomposed case is refused; a research session counts as a sub-center; an open research is lost at a restart)
+
+[[unit]]
+id = "U-2397"
+item = "P-057"
+title = "an ask with a plan change is accepted on an uncomposed case"
+deps = []
+files = ["crates/kapel-wire/src/centerask.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-018, R-017: in kapel-wire centerask.rs, for a case of kind Uncomposed the case's unit field is a plan item id, not a unit. apply_ask/ask_item must then take the plan item from the case itself (no lookup in the plan's units, no 'unit is not in the plan' refusal) and the inbox item must not wait for a unit (waits_unit none; the unit status move is skipped, which the status check already does for a non-running unit). Pass the case kind into ask_item. Test through apply_ask and handle_answer: an uncomposed case answered with an ask that has a plan change records the decision and a plan-item-change inbox item for that item; other cases behave as before."""
+
+[[unit]]
+id = "U-2398"
+item = "P-057"
+title = "research sessions are not counted as sub-centers"
+deps = []
+files = ["crates/kapel-wire/src/research.rs", "crates/kapel-wire/src/substop.rs"]
+size = 50
+check = "cargo test -p kapel-wire"
+what = """R-016, R-039: a research session is a read-only center-role session with a starter, numbered research-<n> (research.rs). Add pub fn is_research(number: &str) -> bool in kapel-wire research.rs (the number starts with research-), and make substop::running skip such sessions so a research session is neither counted against the sub-center limit nor stopped as an idle sub-center. Tests: running and idle leave a research session out and keep a sub-center."""
+
+[[unit]]
+id = "U-2399"
+item = "P-057"
+title = "an open research survives a serve restart"
+deps = ["U-2396", "U-2398"]
+files = ["crates/kapel/src/researchdesk.rs", "crates/kapel/src/feed.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-016, R-060: the research desk keeps its open researches only in memory, so after a restart a started research never gets a report. Derive them from the journal instead: a research_started with no research_report is open (add pub fn open_researches(events, project) -> Vec<(session number, relies_on)> to researchdesk.rs or kapel-wire research.rs as fits the files). ResearchDesk::owns uses the journal-derived set or the in-memory one; on the first advance after a start, an open research whose session is not live on the host (a previous process) records a report saying the session was interrupted by a restart, so the research is asked again by the center or read as lost, never silent. feed.rs treats a session with a research number (is_research of the research-number unit) as research, not as a sub-center. Test: a journal with research_started and no report, a fresh desk, one advance records the interrupted report once."""
