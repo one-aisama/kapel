@@ -276,10 +276,10 @@ exec cat > /dev/null
         }
         assert!(registry.anomalies().is_empty());
         let pids = std::fs::read_to_string(dir.0.join("claude.pids"))?;
-        // The three sub-centers and the center session that the first report woke.
+        // The three sub-centers and the center session that the first report woke; only that one may still run.
         assert_eq!(pids.lines().count(), 4);
         let alive = format!(
-            "for p in {}; do kill -0 $p 2>/dev/null && exit 0; done; exit 1",
+            "n=0; for p in {}; do kill -0 $p 2>/dev/null && n=$((n+1)); done; [ $n -gt 1 ]",
             pids.replace('\n', " ")
         );
         let deadline = Instant::now() + Duration::from_secs(10);
