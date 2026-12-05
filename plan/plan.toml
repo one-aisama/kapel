@@ -26856,3 +26856,92 @@ files = ["crates/kapel/tests/gate_mutants_serve.rs"]
 size = 90
 check = "cargo test -p kapel --test gate_mutants_serve"
 what = """There is no test of the mutants step through the served path (the earlier tests start the gate job directly). Add an integration test in crates/kapel/tests/ that serves a sample project with a [mutants] table and stand-in commands, hands a unit in and sees the mutants step in the journal, red with a surviving mutant (R-056)."""
+
+# Item added by a sub-center for the center: F2 rule governance wiring (R-085, R-087, R-089, R-090, R-094, R-096, R-097) on the real path
+[[item]]
+id = "P-073"
+title = "Rule governance wired into the running program (placement warnings, plan items, limits, counter signals, guard crash items)"
+parent = ["R-085", "R-087", "R-088", "R-089", "R-090", "R-094", "R-096", "R-097"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-073: F2 rule governance wiring (R-085, R-087, R-089, R-090, R-094, R-096, R-097) on the real path
+
+[[unit]]
+id = "U-2410"
+item = "P-073"
+title = "A violated rule's conversion item enters the plan as a plan change"
+deps = []
+files = ["crates/kapel-wire/src/planjournal.rs", "crates/kapel-wire/src/rulereport.rs", "crates/kapel/tests/rules_run.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-087. Today rulereport::apply only records a rule_item_added event, which no plan view reads. In crates/kapel-wire/src/planjournal.rs add `pub fn record_item_added(core: &mut Core, project: &str, plan: &PlanFile, item: &Item) -> Result<(), CoreError>`: it records one plan_change event of the same shape record_plan_file gives an added item (change added, entry_kind item, entry = the item as JSON, source plan_file, digest = sha256 of the entry's JSON text exactly as record_plan_file computes it, why, affects), so planrebuild::from_journal(events, project) returns the item. In record_plan_file the entries also include the items of rulereport::rule_items(events, project) that are not in plan.items, so a later call neither removes them nor records them twice. In rulereport::apply call record_item_added right after the rule_item_added event (the plan argument is the one apply already has). Tests (kapel-wire): after record_plan_file of a plan and apply of a violation, from_journal holds the conversion item with the rule id as its parent; a second record_plan_file records no removed change and no second added change for it. Extend the test a_reported_violation_is_journaled_and_planned in crates/kapel/tests/rules_run.rs: the served journal also holds a plan_change event whose item is the conversion item and whose parent is the rule."""
+
+[[unit]]
+id = "U-2411"
+item = "P-073"
+title = "A rule marked as without exceptions that is text gets the warning convert to a guard"
+deps = ["U-2410"]
+files = ["crates/kapel/src/wire_rules.rs", "crates/kapel/tests/rules_run.rs"]
+size = 85
+check = "cargo test -p kapel --test rules_run"
+what = """R-085. kapel_env::rulescore::placement_warnings has no caller. In crates/kapel/src/wire_rules.rs: FileRule gets `#[serde(default)] no_exceptions: bool` (the rules file format keeps deny_unknown_fields); LoadedRules gets `placed: Vec<kapel_env::rulescore::PlacedRule>` in the order of `rules`, form Core for every loaded rule, no_exceptions from the file (false for the built-in ones). check_rules, after the two existing verdicts, calls placement_warnings(&loaded.placed) and journals one program event `rules_placement_warned` with data {rule, warning} per warning, skipping a rule whose last such event of the project already says the same; each warning is also printed with eprintln. Tests in crates/kapel/tests/rules_run.rs through the real serve path (copy the pattern of the existing tests there): a rules file with a rule marked no_exceptions true gives the event with warning `convert to a guard` and the rule id; a rule without the mark gives none; a second start of the same project does not journal it again."""
+
+[[unit]]
+id = "U-2412"
+item = "P-073"
+title = "A crashed guard whose package went back opens a fix item in the plan"
+deps = ["U-2410"]
+files = ["crates/kapel-wire/src/guardcrash.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-096: the fix goes as a separate package unit. In crates/kapel-wire/src/guardcrash.rs, in check_crashed, after the package_restored event is recorded: rebuild the plan with planrebuild::from_journal(core.events_after(0), project) (nothing more is done when there is no plan), take a free id GUARD-<n> (not among its items and not among rulereport::rule_items), and add the item {title: fix the package of system <system>: check <id> crashed, parent: [R-096], wave: the plan's wave} with the helper planjournal::record_item_added (from the first unit of this plan item) and a rule_item_added event with the same data, so rule_items keeps the id taken. A report for a version that is no longer current, and a failed restore, add no item. Tests: a crash with a restore adds one item under R-096 that from_journal returns; a stale report adds none; two crashes in two restores add GUARD-1 and GUARD-2."""
+
+[[unit]]
+id = "U-2413"
+item = "P-073"
+title = "A broken check blocks the unit and returns the package, through the real serve path"
+deps = ["U-2412"]
+files = ["crates/kapel/tests/guard_crash.rs", "crates/kapel/src/wire_guard.rs"]
+size = 100
+check = "cargo test -p kapel --test guard_crash"
+what = """R-096 check, end to end. New test file crates/kapel/tests/guard_crash.rs (starts with a //! line): copy the harness of crates/kapel/tests/serve_systems.rs. A project whose unit's system holds a check whose script is killed by a signal (for example `kill -9 $$`; the gate classes exit codes 129 to 192 as crashed); start the served project, let the unit run. Assert on the journal: no status merged for the unit; a guard crash event for the check (record_guard_crash); a package_restored event whose to version is the previous one; the plan holds the GUARD item of the unit before. If the test shows a real gap in the wiring (record_crashes in reviews.rs, mergejob.rs, fullrunner.rs), fix it in the smallest way inside the files listed and say so; if the fix is larger than the unit allows, stop and report it."""
+
+[[unit]]
+id = "U-2414"
+item = "P-073"
+title = "The did-not-help limit comes from the settings"
+deps = []
+files = ["crates/kapel-metrics/src/settings.rs", "crates/kapel-wire/src/helpwire.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-089. In crates/kapel-metrics/src/settings.rs add to DEFAULTS `("check_not_helped_percent", 10)` with a comment (Share of a check's triggers in percent above which it is fixed, R-089). In crates/kapel-wire/src/helpwire.rs change judge to `judge(core, project, check)`: the limit is the project's setting check_not_helped_percent read with settingslog::settings_from_events(core.events_after(0), project), falling back to kapel_env::helpcount::DEFAULT_LIMIT_PERCENT when the settings cannot be rebuilt; mark_not_helped calls it; the existing tests that passed DEFAULT_LIMIT_PERCENT use the new signature. Tests: with the default, 11 marks in 100 triggers switch a quality check off with a record (the existing behaviour); after settingslog::change_setting sets check_not_helped_percent to 20 the same counts leave the check on; a security check stays on and gets the needs-fix record as before."""
+
+[[unit]]
+id = "U-2415"
+item = "P-073"
+title = "The owner marks a check trigger as did not help from the client link"
+deps = ["U-2414"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/helpaction.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/src/backend.rs"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-089, R-097. In crates/kapel-link/src/action.rs add the variant `Action::MarkNotHelped { project: String, check: String, reason: String }` (follow the pattern of SetUsageAction everywhere it is matched or described). New module crates/kapel-pages/src/helpaction.rs with `pub fn mark(core: &mut Core, project: &str, check: &str, reason: &str) -> Result<Done, Refusal>` calling kapel_wire::helpwire::mark_not_helped(core, project, check, reason, Role::Owner, None); HelpError::Journal maps to Refusal::Unavailable, the other errors to Refusal::Refused with the error text; Done carries the seq of the last event. Add the arm in the act match of crates/kapel-pages/src/backend.rs and the module in lib.rs. Tests (in helpaction.rs): after record_trigger a mark with a reason is journaled as check_marked with the reason and the owner as author, the notifications page has no new item, and the metrics did_not_help_share count for the check grows; a blank reason and a check without any trigger are refused and record nothing."""
+
+[[unit]]
+id = "U-2416"
+item = "P-073"
+title = "The rules keeper records why it did not take a rule and what its counter signal achieved"
+deps = []
+files = ["crates/kapel-wire/src/keeperwire.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-094, R-090. In crates/kapel-wire/src/keeperwire.rs, after_violation: (1) when the rule has fewer than 2 violations, record one event `rules_keeper_not_offered` with data {rule, reason: a text naming the count and the 2 needed}, unless the project's last such event for the rule has the same data; (2) the counter_reached event data gets an extra field `result`: the text done when the keeper accepted the rule, else refused with the joined refusal reasons. Nothing else changes (the accepted and refused events stay as they are). Tests: one violation records not_offered once and a repeated call records nothing more; two violations without a check give counter_reached whose result starts with refused and names the missing check; two with a check give result done."""
+
+[[unit]]
+id = "U-2417"
+item = "P-073"
+title = "A center session receives the counter signals it has not seen"
+deps = ["U-2416"]
+files = ["crates/kapel-wire/src/centerfacts.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-090: the center receives the signals. In crates/kapel-wire/src/centerfacts.rs add a part to case_prompt: the counter_reached events of the project with a seq above the seq of the project's last center_called event (all of them when there was none) are listed as lines `counter <id>: <count> of <threshold>, action <action>, result <result>` (result only when the event has it), under the heading Counter signals since your last call; no events, no heading. No new case kind and no new session: the signals ride on the next call. Tests: a journal with one counter_reached gives a prompt with the line; after a later center_called the prompt has none; a counter_reached of another project is not listed."""
