@@ -354,5 +354,23 @@ mod tests {
         let keep = [names[1].clone(), names[0].clone()];
         assert_eq!(sample.set_project_links("shop-bot", &keep, &keep[0]), Ok(()));
         assert_eq!(sample.set_project_links("shop-bot", &keep, "x"), Err(Refusal::Invalid));
+        let ids = |s: &Sample| {
+            s.card_info("shop-bot")
+                .map(|i| i.links.into_iter().map(|l| l.id).collect::<Vec<_>>())
+        };
+        assert_eq!(ids(&sample), Some(keep.to_vec()));
+        let more = ["claude-3".to_owned(), "codex-1".to_owned(), "codex-1".to_owned()];
+        assert_eq!(
+            sample.set_project_links("shop-bot", &more, "claude-3"),
+            Err(Refusal::Invalid)
+        );
+        let more = [more[1].clone(), more[0].clone()];
+        assert_eq!(sample.set_project_links("kapel", &more, "claude-3"), Ok(()));
+        assert_eq!(
+            sample
+                .card_info("kapel")
+                .map(|i| i.links.into_iter().map(|l| l.id).collect::<Vec<_>>()),
+            Some(vec!["claude-3".to_owned(), "codex-1".to_owned()])
+        );
     }
 }

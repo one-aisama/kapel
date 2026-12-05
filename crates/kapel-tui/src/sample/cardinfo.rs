@@ -97,17 +97,23 @@ impl State {
         all.collect::<BTreeSet<_>>().into_iter().collect()
     }
 
-    /// Keeps the listed links of the project; the primary one must be among them.
+    /// Sets the links of the project in the given order with the primary first; a new one is copied from the project that has it.
     pub fn set_links(&mut self, project: &str, links: &[String], primary: &str) -> Result<(), Refusal> {
         if !links.iter().any(|name| name == primary) {
             return Err(Refusal::Invalid);
         }
-        if links.iter().any(|name| !self.link_names().contains(name)) {
-            return Err(Refusal::NotFound);
+        if links.iter().enumerate().any(|(i, name)| links[..i].contains(name)) {
+            return Err(Refusal::Invalid);
         }
-        let info = self.infos.get_mut(project).ok_or(Refusal::NotFound)?;
-        info.links.retain(|l| links.contains(&l.id));
-        info.links.sort_by_key(|l| l.id != primary);
+        let all: Vec<Link> = self.infos.values().flat_map(|info| info.links.clone()).collect();
+        let mut chosen = Vec::new();
+        for name in links {
+            let own = self.infos.get(project).ok_or(Refusal::NotFound)?.links.iter();
+            let found = own.chain(all.iter()).find(|l| l.id == *name);
+            chosen.push(found.ok_or(Refusal::NotFound)?.clone());
+        }
+        chosen.sort_by_key(|l| l.id != primary);
+        self.infos.get_mut(project).ok_or(Refusal::NotFound)?.links = chosen;
         Ok(())
     }
 

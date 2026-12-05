@@ -1,16 +1,15 @@
 //! The choice of the connections of a project and its primary one on the link (R-140).
 
-use kapel_link::{Action, Page, Query};
+use kapel_link::Action;
 
 use super::Live;
 use crate::data::Refusal;
 
-/// The names of all connections the core knows.
+/// The names of the added connections, the only ones a project can list.
 pub(super) fn names(live: &Live) -> Vec<String> {
-    match live.page(&Query::Connections) {
-        Some(Page::Connections(rows)) => rows.into_iter().map(|row| row.name).collect(),
-        _ => Vec::new(),
-    }
+    live.choices()
+        .map(|choices| choices.connections.into_iter().map(|row| row.name).collect())
+        .unwrap_or_default()
 }
 
 /// Sends the list and the primary connection; the core's refusal is `Invalid`.
@@ -24,7 +23,7 @@ pub(super) fn set(live: &mut Live, project: &str, links: &[String], primary: &st
 
 #[cfg(test)]
 mod tests {
-    use kapel_link::{ConnectionRow, Done, LinkError};
+    use kapel_link::{ConnectionRow, Done, LinkError, NewProjectChoices, Page};
 
     use super::*;
     use crate::data::card::CardSource;
@@ -41,7 +40,11 @@ mod tests {
             device: "d".to_owned(),
             login: "l".to_owned(),
         };
-        let page = Page::Connections(vec![row("a"), row("b")]);
+        let page = Page::NewProjectChoices(NewProjectChoices {
+            connections: vec![row("a"), row("b")],
+            devices: Vec::new(),
+            systems: Vec::new(),
+        });
         let (mut source, sent) = live(Ok(page), Ok(Done { seq: None }));
         assert_eq!(source.connections_to_choose(), ["a", "b"]);
         let links = ["a".to_owned(), "b".to_owned()];

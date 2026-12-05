@@ -53,7 +53,7 @@ impl Live {
     }
 
     /// The added connections and the devices a new project can use; `None` when the query fails.
-    fn choices(&self) -> Option<NewProjectChoices> {
+    pub(super) fn choices(&self) -> Option<NewProjectChoices> {
         match self.page(&Query::NewProjectChoices) {
             Some(Page::NewProjectChoices(choices)) => Some(choices),
             _ => None,
