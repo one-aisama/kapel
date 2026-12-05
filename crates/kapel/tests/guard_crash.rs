@@ -150,14 +150,10 @@ fn a_check_killed_by_a_signal_blocks_the_unit_and_returns_the_package() -> R {
     assert!(!events.iter().any(|e| e.kind == "merged"), "{kinds:#?}");
     let crash = data("guard_crashed").ok_or("no guard crash")?;
     assert_eq!(crash["guard"], "crashing", "{kinds:#?}");
-    let back = data("package_restored").ok_or("no package restored")?;
-    assert_eq!(
-        (&back["from"], &back["check"]),
-        (&json!(2), &json!("crashing")),
-        "{kinds:#?}"
-    );
     // The restore is a new version (3) that holds the content of the previous one (1).
-    assert_eq!(back["to"], json!(3), "{kinds:#?}");
+    let back = data("package_restored").ok_or("no package restored")?;
+    let want = json!({"system": "web", "from": 2, "to": 3, "check": "crashing"});
+    assert_eq!(back, want, "{kinds:#?}");
     assert_eq!(
         data("rule_item_added").ok_or("no item")?["item"],
         "GUARD-1",
