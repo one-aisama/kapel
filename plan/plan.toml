@@ -27131,3 +27131,35 @@ files = ["crates/kapel/src/defaultcheck.rs", "crates/kapel/src/lib.rs"]
 size = 80
 check = "cargo test -p kapel"
 what = """R-155 check. New test-only module crates/kapel/src/defaultcheck.rs: open a core on a scratch journal, run firststart prepare, register a project with register_event, read the default system from the journal, mark its norms with kapel_env normmark mark_norms using the default values of its settings, and assert: every norm of the package has every clause marked (held, off, text only or gap); the setting groups present are exactly requirements, tests, security, release, observability; the settings of class security are the security group ones; the project card package equals the system package elements."""
+
+# ---------- units added by a sub-center for item P-037: R-010 and R-125 wiring (scope J of the requirements audit)
+
+[[unit]]
+id = "U-2436"
+item = "P-037"
+title = "Link action SessionCommand"
+deps = []
+files = ["crates/kapel-link/src/action.rs"]
+size = 30
+check = "cargo test -p kapel-link"
+what = """R-125: add Action::SessionCommand {session, command, args} to kapel-link (action.rs), with the serde round trip in the existing all-actions test. Doc comment: the owner's command to a session (compact, context, usage, model)."""
+
+[[unit]]
+id = "U-2437"
+item = "P-037"
+title = "Core handles SessionCommand"
+deps = ["U-2436"]
+files = ["crates/kapel-pages/src/sessionactions.rs", "crates/kapel-pages/src/backend.rs"]
+size = 100
+check = "cargo test -p kapel-pages"
+what = """R-125: sessionactions::command(core, live, session, command, args) and one arm in backend.rs for Action::SessionCommand. Allowed commands: /compact, /context, /usage (no argument) and /model (one argument); anything else is a refusal Invalid. The text handed to live.say is the slash command with its argument; the journal event owner_message records chars and the command name, never the argument. Tests: allowed and refused commands with a stand-in Live; the journal holds no argument text."""
+
+[[unit]]
+id = "U-2438"
+item = "P-037"
+title = "TUI sends session commands as link actions"
+deps = ["U-2436"]
+files = ["crates/kapel-tui/src/live/work.rs"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """R-125: implement WorkSource::session_command in the live source of kapel-tui (live/work.rs): it sends Action::SessionCommand for the session through the link and maps refusals as send does (a finished session gives Refusal::Finished). Test with the stand-in link, like the existing send test."""
