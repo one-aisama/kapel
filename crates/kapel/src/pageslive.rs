@@ -280,7 +280,8 @@ impl HostLive {
 
     /// Whether the hook is to serve the project of `new` before its creation session starts.
     fn awaits_newcomer(&self, new: &NewProject) -> bool {
-        self.newcomer.is_some() && new.device == "local" && self.folder(&new.name).is_none()
+        let known = new.device == "local" || self.ssh_device(&new.device).is_some();
+        self.newcomer.is_some() && known && self.folder(&new.name).is_none()
     }
 
     fn served_name(&self) -> Option<&str> {
@@ -435,7 +436,9 @@ impl Live for HostLive {
                 served: Some(served),
                 creation: Some(parts.clone()),
             });
-            return launch_creation(&parts, core, new).map(drop).map_err(Refusal::Refused);
+            if new.device == "local" {
+                return launch_creation(&parts, core, new).map(drop).map_err(Refusal::Refused);
+            }
         }
         if let Some(job) = self.creation_job(core.events_after(0), new) {
             return job()(core);
@@ -453,7 +456,7 @@ impl Live for HostLive {
         if self.awaits_newcomer(new) {
             return None;
         }
-        let parts = self.creation.clone()?;
+        let parts = self.creation_of(&new.name).cloned()?;
         let Far { device, os } = self.far(events, &new.device)?;
         let (events, new) = (events.to_vec(), new.clone());
         Some(Box::new(move || {

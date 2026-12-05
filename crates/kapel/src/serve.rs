@@ -22,7 +22,7 @@ use crate::pageslive::HostLive;
 use crate::projectfiles::{ProjectFiles, known_requirements, load_project_or, read_local};
 use crate::recheck::Rechecker;
 use crate::remoteclone::RemoteRepo;
-use crate::remoteserve::{Places, desk_alive, wire};
+use crate::remoteserve::{Places, desk_alive, remote_driver, wire};
 use crate::remover::Remover;
 use crate::serving::Serving;
 use crate::stepkeeper::StepKeeper;
@@ -79,9 +79,9 @@ pub fn serving_pages<'a>(
     serving: &Serving,
     config_text: &str,
 ) -> Result<Box<dyn Pages>, String> {
-    pages_built(drivers, serving, config_text, |core, folder| {
-        local_driver(core, folder, None)
-    })
+    let data_home = kapel_runs::sandbox::Sandbox::default().host.data_home;
+    let local = |core: &mut Core, folder| local_driver(core, folder, None);
+    pages_built(drivers, serving, config_text, (local, data_home, remote_driver))
 }
 
 /// [`serving_pages`] with `build` making the driver of a new project's folder.
@@ -89,11 +89,15 @@ pub(crate) fn pages_built<'a>(
     drivers: impl IntoIterator<Item = &'a Driver>,
     serving: &Serving,
     config_text: &str,
-    build: impl FnMut(&mut Core, PathBuf) -> Result<Driver, String> + Send + 'static,
+    builds: (
+        impl FnMut(&mut Core, PathBuf) -> Result<Driver, String> + Send + 'static,
+        PathBuf,
+        impl Fn(&mut Core, PathBuf, &str) -> Result<Driver, String> + Send + 'static,
+    ),
 ) -> Result<Box<dyn Pages>, String> {
     let live = live(drivers, config_text)?.with_stops(serving.stops());
     Ok(Box::new(Backend::new(
-        live.with_newcomer(newcomer(serving.clone(), build)),
+        live.with_newcomer(newcomer(serving.clone(), builds)),
     )))
 }
 
