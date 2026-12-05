@@ -126,7 +126,7 @@ fn served(
     files: &[(&str, &str)],
     kind: &str,
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
-    Ok(served_events(name, extra, files, kind, "")?
+    Ok(served_events(name, extra, files, kind, "", 1)?
         .iter()
         .rev()
         .find(|e| e.kind == kind)
@@ -141,6 +141,7 @@ fn served_events(
     files: &[(&str, &str)],
     stop: &str,
     accepted: &str,
+    starts: usize,
 ) -> Result<Vec<kapel_journal::Event>, Box<dyn std::error::Error>> {
     let dir = Dir(std::env::temp_dir().join(format!("kapel-rules-{name}-{}", std::process::id())));
     let repo = dir.0.join("repo");
@@ -175,12 +176,15 @@ fn served_events(
         record_violation(&mut core, "sample", &found)?;
         after_violation(&mut core, "sample", "seeded", Some(accepted))?;
     }
-    let options = ServeOptions {
-        project: repo,
+    let options = || ServeOptions {
+        project: repo.clone(),
         config_text: "usage_assumed_percent = 10".into(),
         claude: claude.to_string_lossy().into_owned(),
     };
-    let mut driver = build_driver(&mut core, options)?;
+    for _ in 1..starts {
+        drop(build_driver(&mut core, options())?);
+    }
+    let mut driver = build_driver(&mut core, options())?;
     let end = Instant::now() + LIMIT;
     while Instant::now() < end && !core.events_after(0).iter().any(|r| r.event().kind == stop) {
         drop(driver.turn(&mut core));
@@ -222,7 +226,7 @@ fn a_rule_in_two_files_keeps_the_unit_from_done() -> R {
         |id: &str| format!(r#"[{{"id": "{id}", "scope": "project_only", "text": "Never frobnicate the widgets."}}]"#);
     let (one, two) = (text("r-1"), text("r-2"));
     let files = [("rules.json", one.as_str()), ("more.json", two.as_str())];
-    let events = served_events("nodone", "", &files, "gate_result", "")?;
+    let events = served_events("nodone", "", &files, "gate_result", "", 1)?;
     let gate = events
         .iter()
         .find(|e| e.kind == "gate_result" && e.unit.as_deref() == Some("U-2"));
@@ -239,7 +243,7 @@ fn a_rule_in_two_files_keeps_the_unit_from_done() -> R {
 
 #[test]
 fn a_reported_violation_is_journaled_and_planned() -> R {
-    let events = served_events("violated", "", &[("rules.json", RULES)], "rule_item_added", "")?;
+    let events = served_events("violated", "", &[("rules.json", RULES)], "rule_item_added", "", 1)?;
     let kind = |kind: &str| events.iter().find(|e| e.kind == kind).and_then(|e| e.data.clone());
     assert!(
         kind("rule_violated").is_some_and(|d| d["rule"] == "own-1"),
@@ -258,7 +262,7 @@ fn a_reported_violation_is_journaled_and_planned() -> R {
 
 #[test]
 fn an_accepted_failing_check_keeps_the_unit_from_done() -> R {
-    let events = served_events("keeper", "", &[("rules.json", RULES)], "gate_result", "false")?;
+    let events = served_events("keeper", "", &[("rules.json", RULES)], "gate_result", "false", 1)?;
     let gate = events
         .iter()
         .find(|e| e.kind == "gate_result" && e.unit.as_deref() == Some("U-2"));
@@ -271,5 +275,34 @@ fn an_accepted_failing_check_keeps_the_unit_from_done() -> R {
     let merged =
         |e: &&kapel_journal::Event| e.kind == "status" && e.data.as_ref().is_some_and(|d| d["status"] == "merged");
     assert!(events.iter().find(merged).is_none());
+    Ok(())
+}
+
+const MARKED: &str =
+    r#"[{"id": "own-1", "scope": "project_only", "text": "Never frobnicate the widgets.", "no_exceptions": true}]"#;
+
+/// The `rules_placement_warned` data journaled when the project is started `starts` times.
+fn warned(name: &str, rules: &str, starts: usize) -> Result<Vec<serde_json::Value>, Box<dyn std::error::Error>> {
+    let events = served_events(name, "", &[("rules.json", rules)], "rules_one_home_checked", "", starts)?;
+    let kind = events.iter().filter(|e| e.kind == "rules_placement_warned");
+    Ok(kind.filter_map(|e| e.data.clone()).collect())
+}
+
+#[test]
+fn a_text_rule_without_exceptions_is_warned() -> R {
+    let data = warned("marked", MARKED, 1)?;
+    assert_eq!(data, [json!({ "rule": "own-1", "warning": "convert to a guard" })]);
+    Ok(())
+}
+
+#[test]
+fn a_rule_without_the_mark_is_not_warned() -> R {
+    assert!(warned("unmarked", RULES, 1)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_second_start_does_not_warn_again() -> R {
+    assert_eq!(warned("twice", MARKED, 2)?.len(), 1);
     Ok(())
 }
