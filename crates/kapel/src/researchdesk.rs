@@ -2,11 +2,16 @@
 
 use std::collections::HashMap;
 
+use crate::centerlaunch::{CenterParts, launch_research};
+use crate::sessionnumbers::next_name;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::Recorded;
 use kapel_model::Role;
-use kapel_sessions::Registry;
-use kapel_wire::research::record_report;
+use kapel_plan::{UsageDecision, UsageReading, decide};
+use kapel_sessions::{Registry, SessionRecord, created_event};
+use kapel_wire::research::{Research, pending, record_report, record_started};
+use kapel_wire::session::record_created;
+use kapel_wire::settingslog::settings_from_events;
 
 /// The open researches: the session number of each and the plan item or requirement it relies on.
 #[derive(Default)]
@@ -28,6 +33,76 @@ impl ResearchDesk {
         };
         let text = text.unwrap_or("the session ended without a result");
         record_report(core, project, number, &relies_on, text)
+    }
+
+    /// Below the usage stop threshold starts the first asked research that is not started; nothing at the threshold.
+    pub fn advance(&mut self, core: &mut Core, parts: &CenterParts, reading: UsageReading) -> Result<(), CoreError> {
+        let project = &parts.project.name;
+        let settings = settings_from_events(core.events_after(0), project).ok();
+        let stop = settings.and_then(|s| s.get("usage_stop_percent")).unwrap_or(99);
+        if decide(reading, u32::try_from(stop).unwrap_or(u32::MAX)) == UsageDecision::Stop {
+            return Ok(());
+        }
+        match pending(core.events_after(0), project).into_iter().next() {
+            Some((asked, research)) => self.start(core, parts, asked, &research),
+            None => Ok(()),
+        }
+    }
+
+    /// Launches the research asked at seq `asked` under the main center (a standing `main-<project>` is recorded when
+    /// there is none), records its creation and start and keeps it open; a failed launch records the start and a
+    /// report that it did not start.
+    fn start(
+        &mut self,
+        core: &mut Core,
+        parts: &CenterParts,
+        asked: u64,
+        research: &Research,
+    ) -> Result<(), CoreError> {
+        let project = &parts.project.name;
+        let events = core.events_after(0);
+        let standing = format!("main-{project}");
+        let free = Registry::from_events(events).get(&standing).is_none();
+        let main = main_center(events, project).unwrap_or_else(|| {
+            if free {
+                standing.clone()
+            } else {
+                next_name(&standing, events)
+            }
+        });
+        let number = next_name(&format!("research-{asked}"), events);
+        let launched = launch_research(parts, events, number.clone(), main.clone(), research.question.clone());
+        let relies_on = &research.relies_on;
+        match launched {
+            Ok(record) => {
+                if main_center(core.events_after(0), project).is_none() {
+                    let standing = SessionRecord {
+                        number: main,
+                        started_by: None,
+                        resumes: None,
+                        ..record.clone()
+                    };
+                    let mut event = created_event(&standing, project);
+                    event.who.role = Role::Program;
+                    let event = event.into_event(core.next_seq()?);
+                    core.append(event)?;
+                }
+                record_created(core, &record, project)?;
+                record_started(core, project, &number, asked, relies_on)?;
+                self.open.insert(number, relies_on.clone());
+            }
+            Err(error) => {
+                record_started(core, project, &number, asked, relies_on)?;
+                record_report(
+                    core,
+                    project,
+                    &number,
+                    relies_on,
+                    &format!("the research did not start: {error}"),
+                )?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -122,6 +197,85 @@ mod tests {
         mark(&mut core, &session("c-2", Role::Center, None), "session_init")?;
         mark(&mut core, &session("c-2", Role::Center, None), "session_dropped")?;
         assert_eq!(main_center(core.events_after(0), "p"), None);
+        Ok(())
+    }
+
+    const PROJECT: &str = "name = 'demo'\nplan = 'p'\nrequirements = 'r'\nmain_branch = 'main'\nunits_folder = 'u'\nrequired_systems = ['linux']\nenv_version = '3'\nroles.executor = { model = 'a', effort = 'medium' }\nroles.reviewer = { model = 'b', effort = 'high' }\n";
+
+    fn parts(dir: &std::path::Path, claude: &str) -> Result<CenterParts, Box<dyn std::error::Error>> {
+        Ok(CenterParts {
+            repo: dir.join("repo"),
+            units: dir.join("units"),
+            project: kapel_project::localproject::parse_project(PROJECT)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?,
+            requirements: String::new(),
+            claude: claude.into(),
+            host: std::sync::Arc::new(crate::host::Host::new()?),
+            pin: None,
+        })
+    }
+
+    fn ask(core: &mut Core) -> R {
+        let plan =
+            kapel_plan::parse_plan("wave=1\nitem=[{id='P',title='t',wave=1}]\n").map_err(|e| format!("{e:?}"))?;
+        let research = Research {
+            question: "q".into(),
+            relies_on: "P".into(),
+        };
+        kapel_wire::research::record_asked(core, "demo", "s-1", &plan, &[research]).map_err(|e| format!("{e:?}"))?;
+        Ok(())
+    }
+
+    fn kinds(core: &Core) -> Vec<&str> {
+        core.events_after(0)
+            .iter()
+            .skip(1)
+            .map(|r| r.event().kind.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn nothing_starts_at_the_usage_stop_and_a_failed_launch_is_reported() -> R {
+        let dir = TestDir::new("researchdesk", "fail")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        ask(&mut core)?;
+        std::fs::write(dir.join("units"), "not a folder")?;
+        let (mut desk, parts) = (ResearchDesk::default(), parts(&dir, "claude")?);
+        desk.advance(&mut core, &parts, UsageReading { percent: 99 })?;
+        assert_eq!(kinds(&core), ["research_asked"]);
+        desk.advance(&mut core, &parts, UsageReading { percent: 10 })?;
+        assert_eq!(kinds(&core), ["research_asked", "research_started", "research_report"]);
+        assert!(desk.open.is_empty());
+        assert!(reports(&core)[0].is_some_and(|d| d["text"].as_str().is_some_and(|t| t.contains("did not start"))));
+        Ok(())
+    }
+
+    #[test]
+    fn a_started_research_stays_open_under_a_recorded_standing_center() -> R {
+        let dir = TestDir::new("researchdesk", "start")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        ask(&mut core)?;
+        let claude = dir.join("claude");
+        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
+        let mut sh = std::process::Command::new("sh");
+        sh.args(["-c", write, "sh", "#!/bin/sh\ncat > /dev/null\n"])
+            .arg(&claude);
+        assert!(sh.status()?.success());
+        let mut desk = ResearchDesk::default();
+        desk.advance(
+            &mut core,
+            &parts(&dir, &claude.to_string_lossy())?,
+            UsageReading { percent: 10 },
+        )?;
+        let want = [
+            "research_asked",
+            "session_created",
+            "session_created",
+            "research_started",
+        ];
+        assert_eq!(kinds(&core), want);
+        assert_eq!(desk.open.len(), 1);
+        assert_eq!(main_center(core.events_after(0), "demo").as_deref(), Some("main-demo"));
         Ok(())
     }
 }
