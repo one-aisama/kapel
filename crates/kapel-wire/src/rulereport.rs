@@ -1,6 +1,7 @@
 //! A reviewer's violation lines become violation records and conversion items (R-087).
 
 use crate::base::draft_in;
+use crate::planjournal::record_item_added;
 use crate::violation::record_violation;
 use kapel_core::core::{Core, CoreError};
 use kapel_env::rulefollowup::{Checkability, FollowUp, FollowUpError, follow_up};
@@ -88,6 +89,7 @@ pub fn apply(
         if let FollowUp::AddItem(item) = step.map_err(RuleReportError::FollowUp)? {
             let data = json!({"item": item.id, "title": item.title, "parent": item.parent, "wave": item.wave});
             core.record(draft_in(project, "rule_item_added", Role::Program, None, data))?;
+            record_item_added(core, project, plan, &item)?;
         }
     }
     Ok(())
@@ -127,7 +129,7 @@ mod tests {
     #[test]
     fn one_violation_gives_a_record_and_one_item_with_the_rule_as_parent() -> Result<(), Box<dyn std::error::Error>> {
         let (kinds, items) = run("one", &["VIOLATED: no-unwrap | src/a.rs"])?;
-        assert_eq!(kinds, ["rule_violated", "rule_item_added"]);
+        assert_eq!(kinds, ["rule_violated", "rule_item_added", "plan_change"]);
         assert_eq!(
             (items[0].id.as_str(), items[0].parent.clone()),
             ("RULE-1", vec!["no-unwrap".to_string()])
@@ -160,7 +162,10 @@ mod tests {
     #[test]
     fn a_second_violation_of_the_same_rule_adds_no_second_item() -> Result<(), Box<dyn std::error::Error>> {
         let (kinds, items) = run("twice", &["VIOLATED: no-unwrap | a.rs", "VIOLATED: no-unwrap | b.rs"])?;
-        assert_eq!(kinds, ["rule_violated", "rule_item_added", "rule_violated"]);
+        assert_eq!(
+            kinds,
+            ["rule_violated", "rule_item_added", "plan_change", "rule_violated"]
+        );
         assert_eq!(items.len(), 1);
         Ok(())
     }

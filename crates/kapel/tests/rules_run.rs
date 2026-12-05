@@ -246,6 +246,13 @@ fn a_reported_violation_is_journaled_and_planned() -> R {
         "{events:?}"
     );
     assert!(kind("rule_item_added").is_some_and(|d| d["parent"] == json!(["own-1"])));
+    let changed = events
+        .iter()
+        .filter(|e| e.kind == "plan_change")
+        .filter_map(|e| e.data.as_ref());
+    let item = kind("rule_item_added").map(|d| d["item"].clone());
+    let added = changed.filter(|d| Some(&d["item"]) == item.as_ref());
+    assert!(added.into_iter().any(|d| d["parent"] == json!(["own-1"])), "{events:?}");
     Ok(())
 }
 
