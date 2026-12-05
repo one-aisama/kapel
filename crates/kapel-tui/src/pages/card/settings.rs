@@ -1,8 +1,8 @@
 //! The Settings tab of the project card: the project system and the connections with their settings (R-127).
 
-use crate::app::App;
+use crate::app::{App, Edit, EditKind};
 use crate::data::card::{CardInfo, Limit, Link};
-use crate::draw::rows::{Align, Row, Table, blank, c, cols, cs, head, item, kv, text};
+use crate::draw::rows::{Align, Row, Table, blank, c, cols, cs, head, item, text};
 use crate::draw::view::View;
 use crate::pages::{Page, PageImpl, Win};
 use crate::text::{fill, t};
@@ -31,14 +31,14 @@ fn settings_rows(card: &CardInfo) -> Vec<Row> {
     rows
 }
 
-/// The read-only block of limits: each setting with its value, then one line per change of it.
+/// The block of limits: each setting as a selectable row with its value, then one line per change of it.
 fn limit_rows(limits: &[Limit]) -> Vec<Row> {
     if limits.is_empty() {
         return Vec::new();
     }
     let mut rows = vec![blank(), head(t("card.head_limits"))];
     for limit in limits {
-        rows.push(kv(&limit.name, limit.value.to_string()));
+        rows.push(item(vec![c(&limit.name), cs(limit.value.to_string(), theme::bright())]));
         rows.extend(limit.history.iter().map(|change| {
             let (was, became) = (change.was.to_string(), change.became.to_string());
             let values = [
@@ -57,6 +57,12 @@ fn limit_rows(limits: &[Limit]) -> Vec<Row> {
 fn selected_link(app: &App, project: &str, sel: usize) -> Option<Link> {
     let links = app.source.card_info(project)?.links;
     links.into_iter().nth(sel.checked_sub(2)?)
+}
+
+/// The limit of the selected row; the system, the norms and the connections come before the limits.
+fn selected_limit(app: &App, project: &str, sel: usize) -> Option<Limit> {
+    let links = app.source.card_info(project)?.links.len();
+    app.source.limits(project).into_iter().nth(sel.checked_sub(2 + links)?)
 }
 
 /// Moves the model of the selected connection for 'm', its effort for 'e', and says the new value.
@@ -101,7 +107,33 @@ impl PageImpl for Settings {
         match &win.page {
             Page::Project(name) if win.sel == 0 => app.open(Page::SystemPicker(name.clone())),
             Page::Project(name) if win.sel == 1 => app.open(Page::Norms(name.clone())),
+            Page::Project(name) => {
+                if let Some(limit) = selected_limit(app, name, win.sel) {
+                    app.edit = Some(Edit {
+                        kind: EditKind::Limit,
+                        label: "card.limit_entry".to_owned(),
+                        text: limit.value.to_string(),
+                    });
+                }
+            }
             _ => {}
+        }
+    }
+
+    fn commit_edit(&self, app: &mut App, win: &Win, kind: EditKind, text: &str) {
+        let (Page::Project(project), EditKind::Limit) = (&win.page, kind) else {
+            return;
+        };
+        let Some(limit) = selected_limit(app, project, win.sel) else {
+            return;
+        };
+        let Ok(value) = text.trim().parse::<u64>() else {
+            app.say(t("card.limit_not_number"));
+            return;
+        };
+        match app.source.set_limit(project, &limit.name, value, "owner") {
+            Ok(()) => app.say(fill("card.limit_set", &[("name", &limit.name), ("value", text.trim())])),
+            Err(_) => app.say(t("card.limit_refused")),
         }
     }
 
@@ -134,7 +166,7 @@ mod tests {
             "Claude Code · account 2",
         ];
         assert_eq!(labels[..2], [system, t("card.norms_row")]);
-        assert_eq!(labels[2..], links);
+        assert_eq!(labels[2..5], links);
         let lines: Vec<_> = view.rows.iter().map(row_text).collect();
         assert_eq!(lines.len(), 6 + links.len() + 1 + 5, "{lines:?}");
     }
@@ -177,7 +209,16 @@ mod tests {
     fn m_changes_the_model_of_the_third_connection() {
         let mut app = sample_app();
         app.project_page("shop-bot", 5);
-        press(&mut app, &[KeyCode::End, KeyCode::Char('m')]);
+        press(
+            &mut app,
+            &[
+                KeyCode::Down,
+                KeyCode::Down,
+                KeyCode::Down,
+                KeyCode::Down,
+                KeyCode::Char('m'),
+            ],
+        );
         let card = app.source.card_info("shop-bot");
         let models = card.map(|i| i.links.into_iter().map(|l| l.model).collect::<Vec<_>>());
         let expected = ["opus", "opus", "sonnet"].map(str::to_owned);
@@ -191,5 +232,42 @@ mod tests {
         press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
         let page = app.win().map(|w| w.page.clone());
         assert_eq!(page, Some(Page::Norms("shop-bot".to_owned())));
+    }
+
+    fn limit_of(app: &App, name: &str) -> Option<Limit> {
+        app.source.limits("shop-bot").into_iter().find(|l| l.name == name)
+    }
+
+    #[test]
+    fn enter_on_a_limit_row_sets_the_whole_number_and_shows_it_in_the_history() {
+        let mut app = sample_app();
+        app.project_page("shop-bot", 5);
+        press(&mut app, &[KeyCode::End, KeyCode::Up, KeyCode::Enter]);
+        assert_eq!(app.edit.as_ref().map(|e| e.text.clone()), Some("6".to_owned()));
+        press(&mut app, &[KeyCode::Backspace, KeyCode::Char('9'), KeyCode::Enter]);
+        let limit = limit_of(&app, "merge_window");
+        assert_eq!(limit.as_ref().map(|l| l.value), Some(9));
+        assert_eq!(
+            limit.and_then(|l| l.history.last().map(|h| h.who.clone())),
+            Some("owner".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_text_that_is_not_a_number_sends_nothing() {
+        let mut app = sample_app();
+        app.project_page("shop-bot", 5);
+        press(
+            &mut app,
+            &[
+                KeyCode::End,
+                KeyCode::Up,
+                KeyCode::Enter,
+                KeyCode::Char('x'),
+                KeyCode::Enter,
+            ],
+        );
+        let before = sample_app().source.limits("shop-bot");
+        assert_eq!(app.source.limits("shop-bot"), before);
     }
 }

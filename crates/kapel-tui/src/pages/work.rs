@@ -113,7 +113,7 @@ impl PageImpl for Work {
                 }
                 Err(_) => app.say(t("card.detail_remark_refused")),
             },
-            EditKind::NewFolder => {}
+            EditKind::NewFolder | EditKind::Limit => {}
         }
     }
 }
