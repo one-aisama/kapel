@@ -65,6 +65,20 @@ impl History {
         &self.records
     }
 
+    /// Rebuilds the history from kept entries (fingerprint, what, why), versions 1, 2, ... in order; no checks, they were made when the entries were.
+    pub fn from_entries(entries: &[(Fingerprint, String, String)]) -> History {
+        let records = (1..)
+            .zip(entries)
+            .map(|(number, (fingerprint, what, why))| Record {
+                version: BaselineVersion(number),
+                fingerprint: fingerprint.clone(),
+                what: what.clone(),
+                why: why.clone(),
+            })
+            .collect();
+        History { records }
+    }
+
     /// Appends the next version; a refusal changes nothing. `commit` is the fingerprint of the reviewed commit.
     pub fn make(
         &mut self,
@@ -140,6 +154,36 @@ mod tests {
         };
         assert_eq!(history.records()[1..], [added]);
         Ok(())
+    }
+
+    #[test]
+    fn a_rebuilt_history_keeps_order_and_texts_and_makes_the_next_number() -> Result<(), NotFresh> {
+        let (a, b, c) = (
+            Fingerprint::of("a", "1"),
+            Fingerprint::of("b", "1"),
+            Fingerprint::of("c", "1"),
+        );
+        let entries = [
+            (a.clone(), "one".to_string(), "x".to_string()),
+            (b.clone(), "two".to_string(), "y".to_string()),
+        ];
+        let mut history = History::from_entries(&entries);
+        let numbers: Vec<u32> = history.records().iter().map(|r| r.version.number()).collect();
+        assert_eq!(numbers, [1, 2]);
+        let kept: Vec<_> = history
+            .records()
+            .iter()
+            .map(|r| (r.fingerprint.clone(), r.what.clone(), r.why.clone()))
+            .collect();
+        assert_eq!(kept, entries);
+        let made = history.make(CLEAN, &verdict(&c, true)?, &c, "three", "z");
+        assert_eq!(made.map(BaselineVersion::number), Ok(3));
+        Ok(())
+    }
+
+    #[test]
+    fn no_entries_give_the_empty_history() {
+        assert_eq!(History::from_entries(&[]), History::default());
     }
 
     #[test]
