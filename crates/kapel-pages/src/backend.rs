@@ -3,9 +3,9 @@
 use crate::live::{Job, Live};
 use crate::{
     answer, attemptpage, card, connect, connectionactions, conversationpage, create, declared, deviceactions, envpage,
-    jobs, journalpage, lifecycle, limits, mergepage, metrics, newdefaults, notices, ownerword, projects, remarkaction,
-    runpage, sessionactions, stepword, structure, systemactions, systempage, tree, tuisettings, usageaction, versions,
-    viewaction, withdrawunit,
+    helpaction, jobs, journalpage, lifecycle, limits, mergepage, metrics, newdefaults, notices, ownerword, projects,
+    remarkaction, runpage, sessionactions, stepword, structure, systemactions, systempage, tree, tuisettings,
+    usageaction, versions, viewaction, withdrawunit,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{ActLater, Later, Pages, Refusal};
@@ -382,6 +382,7 @@ impl<L: Live> Pages for Backend<L> {
             Action::ReturnProject { project } => lifecycle::return_back(core, project),
             Action::SwitchSystem { project, system } => lifecycle::switch(core, project, system),
             Action::SetUsageAction { system, action } => usageaction::set(core, system, action),
+            Action::MarkNotHelped { project, check, reason } => helpaction::mark(core, project, check, reason),
             Action::SetRoleModel {
                 system,
                 role,

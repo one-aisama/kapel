@@ -57,6 +57,12 @@ pub enum Action {
         #[serde(rename = "at_threshold")]
         action: String,
     },
+    /// The owner marks a trigger of a check as "did not help" with a reason (R-089, R-097).
+    MarkNotHelped {
+        project: String,
+        check: String,
+        reason: String,
+    },
     /// The model of a role of a system (R-013, R-106); `role` is `center`, `sub_center`, `executor`, `reviewer` or
     /// `runner`.
     SetRoleModel {
@@ -227,6 +233,11 @@ mod tests {
             Action::SetUsageAction {
                 system: s(),
                 action: s(),
+            },
+            Action::MarkNotHelped {
+                project: s(),
+                check: s(),
+                reason: s(),
             },
             Action::SetRoleModel {
                 system: s(),
