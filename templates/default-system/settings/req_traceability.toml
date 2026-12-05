@@ -1,0 +1,12 @@
+name = "req_traceability"
+group = "requirements"
+domain = { values = ["off", "report", "gate"] }
+default = "gate"
+reason = "a new project traces every requirement to its checks from the start, and a gap stops the work"
+norm = "iso-iec-29148"
+clause = "6.5.2"
+
+[[fact_defaults]]
+fact = "existing"
+default = "report"
+reason = "an existing project has gaps already, so they are reported and do not stop the work"
