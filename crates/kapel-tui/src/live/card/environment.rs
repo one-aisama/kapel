@@ -15,6 +15,7 @@ fn document(document: kapel_link::Document) -> Document {
 pub(super) fn environment(section: EnvironmentSection) -> Environment {
     Environment {
         package_version: section.package_version,
+        package_unreadable: section.systems_unreadable,
         rules: section.rules,
         documents: section.documents.into_iter().map(document).collect(),
     }
@@ -33,6 +34,7 @@ mod tests {
         let page = Page::ProjectEnvironment(EnvironmentSection {
             system: Some("s".to_owned()),
             package_version: Some("1".to_owned()),
+            systems_unreadable: Some("broken".to_owned()),
             rules: vec!["english".to_owned()],
             documents: vec![kapel_link::Document {
                 name: "guide".to_owned(),
@@ -42,6 +44,7 @@ mod tests {
         let shown = live(Ok(page), Ok(Done { seq: None })).0.environment("p");
         let expected = Environment {
             package_version: Some("1".to_owned()),
+            package_unreadable: Some("broken".to_owned()),
             rules: vec!["english".to_owned()],
             documents: vec![Document {
                 name: "guide".to_owned(),

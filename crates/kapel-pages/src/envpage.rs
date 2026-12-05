@@ -7,15 +7,17 @@ use kapel_project::projectsystem::current_system;
 use kapel_wire::systemword::systems_from_journal;
 
 /// The system and its package version come from the journal, the rules and documents from the hook.
-/// Systems that cannot be read from the journal leave only the package version unknown.
+/// Systems that cannot be read from the journal leave only the package version unknown and give the reason.
 pub fn section(events: &[Recorded], project: &str, live: &mut impl Live) -> EnvironmentSection {
     let system = current_system(project, events);
-    let store = systems_from_journal(events).ok();
-    let entry = store.as_ref().zip(system.as_deref());
+    let store = systems_from_journal(events);
+    let systems_unreadable = store.as_ref().err().map(|error| format!("{error:?}"));
+    let entry = store.as_ref().ok().zip(system.as_deref());
     let entry = entry.and_then(|(store, name)| store.get(name));
     EnvironmentSection {
         package_version: entry.map(|entry| entry.system().version().0.to_string()),
         system,
+        systems_unreadable,
         rules: live.rules(project),
         documents: live.documents(project),
     }
@@ -94,6 +96,7 @@ mod tests {
         let empty = EnvironmentSection {
             system: None,
             package_version: None,
+            systems_unreadable: None,
             rules: Vec::new(),
             documents: Vec::new(),
         };
@@ -126,6 +129,7 @@ mod tests {
         let full = EnvironmentSection {
             system: Some("web".into()),
             package_version: Some("2".into()),
+            systems_unreadable: None,
             rules: vec!["english".into()],
             documents: vec![guide()],
         };
@@ -148,10 +152,14 @@ mod tests {
         let switched = json!({"system": "web", "from": null});
         put(&mut core, "project_system_switched", "owner", switched)?;
         put(&mut core, "system_created", "center", json!({"system": "web"}))?;
-        assert!(systems_from_journal(core.events_after(0)).is_err());
+        let reason = systems_from_journal(core.events_after(0))
+            .err()
+            .map(|error| format!("{error:?}"));
+        assert!(reason.is_some());
         let rest = EnvironmentSection {
             system: Some("web".into()),
             package_version: None,
+            systems_unreadable: reason,
             rules: vec!["english".into()],
             documents: vec![guide()],
         };

@@ -43,6 +43,8 @@ pub struct Document {
 pub struct EnvironmentSection {
     pub system: Option<String>,
     pub package_version: Option<String>,
+    /// Why the systems cannot be read from the journal, when they cannot.
+    pub systems_unreadable: Option<String>,
     pub rules: Vec<String>,
     pub documents: Vec<Document>,
 }
@@ -70,6 +72,7 @@ mod tests {
         let environment = EnvironmentSection {
             system: Some("s".to_string()),
             package_version: Some("1".to_string()),
+            systems_unreadable: Some("broken".to_string()),
             rules: vec!["a\nb".to_string()],
             documents: vec![Document {
                 name: "n".to_string(),

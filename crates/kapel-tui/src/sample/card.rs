@@ -191,6 +191,7 @@ impl CardSource for Sample {
         };
         (project == "shop-bot").then(|| Environment {
             package_version: Some("3".to_owned()),
+            package_unreadable: None,
             rules: vec!["English only".to_owned(), "Tests before merge".to_owned()],
             documents: vec![
                 document("Requirements", "docs/requirements.md"),
