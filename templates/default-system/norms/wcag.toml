@@ -1,0 +1,7 @@
+name = "wcag"
+version = "2.2"
+
+[[clauses]]
+id = "accessibility"
+title = "user interface accessibility"
+elements = []

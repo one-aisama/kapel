@@ -1,0 +1,7 @@
+name = "kapel-gate-integrity"
+version = "own"
+
+[[clauses]]
+id = "gate-integrity"
+title = "a gate is not turned green by weakening a test or a type"
+elements = []

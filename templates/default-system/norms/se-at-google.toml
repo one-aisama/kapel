@@ -1,0 +1,7 @@
+name = "se-at-google"
+version = "chapter 23"
+
+[[clauses]]
+id = "flaky"
+title = "flaky tests are quarantined with a plan item"
+elements = []

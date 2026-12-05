@@ -56,6 +56,26 @@ const NORMS: &[(&str, &str)] = &[
         "iso-iec-29148",
         include_str!("../../../templates/default-system/norms/iso-iec-29148.toml"),
     ),
+    (
+        "kapel-gate-integrity",
+        include_str!("../../../templates/default-system/norms/kapel-gate-integrity.toml"),
+    ),
+    (
+        "petrovic-mutants",
+        include_str!("../../../templates/default-system/norms/petrovic-mutants.toml"),
+    ),
+    (
+        "se-at-google",
+        include_str!("../../../templates/default-system/norms/se-at-google.toml"),
+    ),
+    (
+        "iso-iec-29119-4",
+        include_str!("../../../templates/default-system/norms/iso-iec-29119-4.toml"),
+    ),
+    (
+        "wcag",
+        include_str!("../../../templates/default-system/norms/wcag.toml"),
+    ),
 ];
 
 /// Rules: id, class, text.
@@ -147,10 +167,18 @@ mod tests {
     }
 
     #[test]
-    fn the_package_validates_and_holds_the_requirements_norms() -> Result<(), String> {
+    fn the_package_validates_and_holds_the_norms() -> Result<(), String> {
         let package = crate::wire_register::default_package()?;
         assert_eq!(package.validate(), Ok(()));
-        for name in ["iso-iec-25010", "iso-iec-29148"] {
+        for name in [
+            "iso-iec-25010",
+            "iso-iec-29148",
+            "kapel-gate-integrity",
+            "petrovic-mutants",
+            "se-at-google",
+            "iso-iec-29119-4",
+            "wcag",
+        ] {
             let id = format!("norm-{name}");
             let found = package.elements.iter().find(|e| e.id == id);
             let element = found.ok_or_else(|| format!("{id} is missing"))?;
