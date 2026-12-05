@@ -1,5 +1,6 @@
 //! The page and window types of the interface (R-120, R-129).
 
+pub mod attempt;
 pub mod card;
 pub mod connect;
 pub mod device;
@@ -55,6 +56,7 @@ pub enum Page {
     Folders(FolderTarget),
     Processes,
     Run { project: String, run: String },
+    Attempt { project: String, unit: String },
     Connect,
     Device(String),
     DeviceNew,
@@ -147,6 +149,7 @@ pub fn implementation(page: &Page) -> &'static dyn PageImpl {
         Page::PickDevices => &pick::PickDevices,
         Page::Processes => &processes::Processes,
         Page::Run { .. } => &run::Run,
+        Page::Attempt { .. } => &attempt::Attempt,
         Page::Device(_) => &device::Device,
         Page::Harness(_) => &harness::Harness,
         Page::HarnessNew => &harness_new::HarnessNew,
@@ -195,6 +198,10 @@ mod tests {
             Page::Run {
                 project: name(),
                 run: name(),
+            },
+            Page::Attempt {
+                project: name(),
+                unit: name(),
             },
             Page::Connect,
             Page::Device(name()),

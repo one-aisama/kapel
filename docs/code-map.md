@@ -392,6 +392,7 @@
 | `crates/kapel-tui/src/live/work.rs` | The live work area: the conversation with a session and the message sent to it (R-125). |
 | `crates/kapel-tui/src/mouse.rs` | The mouse: a click on a drawn place and the wheel (R-121, R-123). |
 | `crates/kapel-tui/src/nocore.rs` | The interface without a running core: it retries the connection and offers to start the core (R-125, R-129). |
+| `crates/kapel-tui/src/pages/attempt.rs` | The page of the attempt of a unit below a work: steps, selectable runs and tests (R-104). |
 | `crates/kapel-tui/src/pages/card.rs` | Project card: the page dispatches by tab to one module per tab (R-127). |
 | `crates/kapel-tui/src/pages/card/info.rs` | The Information tab of the project card: folders, repository, connections, use, totals and environment (R-127). |
 | `crates/kapel-tui/src/pages/card/jobs.rs` | The Jobs tab of the project card: active and queued jobs, then the journal of done and failed ones (R-127). |
