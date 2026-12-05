@@ -276,7 +276,8 @@ exec cat > /dev/null
         }
         assert!(registry.anomalies().is_empty());
         let pids = std::fs::read_to_string(dir.0.join("claude.pids"))?;
-        assert_eq!(pids.lines().count(), 3);
+        // The three sub-centers and the center session that the first report woke.
+        assert_eq!(pids.lines().count(), 4);
         let alive = format!(
             "for p in {}; do kill -0 $p 2>/dev/null && exit 0; done; exit 1",
             pids.replace('\n', " ")
