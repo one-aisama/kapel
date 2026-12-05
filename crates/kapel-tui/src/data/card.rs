@@ -163,6 +163,8 @@ pub struct Document {
 pub struct Environment {
     /// Version of the system's package; absent when the source does not know it.
     pub package_version: Option<String>,
+    /// Why the systems cannot be read, when they cannot.
+    pub package_unreadable: Option<String>,
     pub rules: Vec<String>,
     pub documents: Vec<Document>,
 }
