@@ -28021,3 +28021,45 @@ files = ["crates/kapel-wire/src/centerreports.rs", "crates/kapel-wire/src/lib.rs
 size = 95
 check = "cargo test -p kapel centerdesk"
 what = """unread_reports (subcenterreport.rs) and led_by (subcenter.rs) have no caller. New file crates/kapel-wire/src/centerreports.rs (+ lib.rs line): reports_text(core, project, center_number) -> Option<String> listing unread reports (session, items, reason) and what each sub-center leads, and mark_read(core, project, seqs) recording 'center_report_read' {report: seq} as the center. Hook (small edit) in crates/kapel/src/centerdesk.rs call(): the text is added to the extra text of the launched center session, and the reports are marked read once the launch is recorded. Test: a report is in the prompt of the next center session, is marked read, and does not appear in the one after."""
+
+# ---------- units added by a sub-center for item P-052: SC-119: R-006 waiting state and one helper for the oldest open request
+
+[[unit]]
+id = "U-2518"
+item = "P-052"
+title = "A session stays waiting until no request is open"
+deps = []
+files = ["crates/kapel-sessions/src/registry.rs"]
+size = 90
+check = "cargo test -p kapel-sessions registry"
+what = """The session registry moves a session to Working on the first permission_answered while a later request of the same session is still open, so a waiting session may not show as waiting (crates/kapel-sessions/src/registry.rs). Keep it waiting until no request is open; test with two open requests, one answered, then the second (R-006). Check first against main that the gap is there."""
+
+[[unit]]
+id = "U-2519"
+item = "P-052"
+title = "One shared helper for the oldest open request of a session"
+deps = []
+files = ["crates/kapel-sessions/src/oldestopen.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-sessions oldestopen"
+what = """oldest_open in crates/kapel-pages/src/answer.rs and answered_items in crates/kapel/src/sessionnotes.rs count the duplicate permission_answered record (pages write one after the owner's word, the host a second) in opposite ways. Add one helper in a crate both use (kapel-sessions is the likely home, next to openrequest.rs) with the tests of both; no caller change yet (R-006)."""
+
+[[unit]]
+id = "U-2520"
+item = "P-052"
+title = "The owner's word uses the shared oldest-open helper"
+deps = ["U-2519"]
+files = ["crates/kapel-pages/src/answer.rs"]
+size = 60
+check = "cargo test -p kapel-pages answer"
+what = """answer.rs in kapel-pages takes the oldest open request from the shared helper and drops its own copy; its tests stay and pass (R-006)."""
+
+[[unit]]
+id = "U-2521"
+item = "P-052"
+title = "The session notes use the shared oldest-open helper"
+deps = ["U-2519"]
+files = ["crates/kapel/src/sessionnotes.rs"]
+size = 60
+check = "cargo test -p kapel --lib sessionnotes"
+what = """sessionnotes.rs in the kapel crate takes answered_items from the shared helper and drops its own copy; its tests stay and pass (R-006)."""
