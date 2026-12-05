@@ -52,6 +52,8 @@ struct Going {
 /// The bisection of the open red that is going.
 struct Bisecting {
     thread: JoinHandle<Result<Guilty, BisectError>>,
+    /// The run list entry of the whole bisection: the probes have no core.
+    run: Option<RunId>,
     /// Set by a probe when the limiter is busy; gone once the wait is journaled.
     waited: Option<Arc<AtomicBool>>,
 }
@@ -80,9 +82,11 @@ impl FullRunner {
     /// Ends a finished full run, or else takes a snapshot and starts its run; the signals come only
     /// after their events are written.
     pub fn advance(&mut self, core: &mut Core, parts: &FeedParts) -> Vec<Signal> {
-        // Never while a revert is checked: its own entry is open then.
-        if !self.swept && self.rolling.is_none() {
-            self.swept = noted(gaterun::end_left_reverts(core, &parts.project.name)).is_some();
+        // Never while a revert is checked or a bisection runs: their own entries are open then.
+        if !self.swept && self.rolling.is_none() && self.bisecting.is_none() {
+            let reverts = noted(gaterun::end_left_reverts(core, &parts.project.name));
+            let bisects = noted(gaterun::end_left_bisects(core, &parts.project.name));
+            self.swept = reverts.is_some() && bisects.is_some();
         }
         if core.journal_fault().is_none()
             && let Some(commit) = unversioned_green(core.events_after(0), &parts.project.name)
@@ -181,6 +185,14 @@ impl FullRunner {
                 .thread
                 .join()
                 .map_err(|_| "the bisect thread panicked".to_owned());
+            if let Some(run) = bisecting.run {
+                let outcome = if matches!(found, Ok(Ok(_))) {
+                    RunOutcome::Green
+                } else {
+                    RunOutcome::NoResult
+                };
+                noted(gaterun::end(core, &parts.project.name, run, outcome));
+            }
             let head = data.and_then(|data| data["head"].as_str()).unwrap_or_default();
             let inconclusive = matches!(found, Ok(Err(BisectError::Inconclusive)));
             if matches!(found, Ok(Err(BisectError::NotReproducible))) && !runs.unreproduced.iter().any(|h| h == head) {
@@ -209,6 +221,9 @@ impl FullRunner {
             let folder = parts.units.join(format!("bisect-{number}-{}", std::process::id()));
             let waited = Arc::new(AtomicBool::new(false));
             let tries = bisect_tries(core, &parts.project.name, number);
+            let place = retryplace::place(&self.fleet, local_os(), tries);
+            let device = device_name(place.as_deref());
+            let run = noted(gaterun::begin_bisect(core, &parts.project.name, device));
             let thread = spawn_bisect(
                 parts.repo.clone(),
                 folder,
@@ -218,10 +233,11 @@ impl FullRunner {
                 core.events_after(0),
                 &parts.limiter,
                 Arc::clone(&waited),
-                retryplace::place(&self.fleet, local_os(), tries),
+                place,
             );
             self.bisecting = Some(Bisecting {
                 thread,
+                run,
                 waited: Some(waited),
             });
         }
@@ -1043,7 +1059,11 @@ mod tests {
         );
         assert!(of_kind(&core, "rollback_failed").is_empty());
         assert_ne!(temp.git(&["rev-parse", "main"])?, head);
-        let ends = [("local", RunOutcome::NoResult), ("dev-a", RunOutcome::Green)];
+        let ends = [
+            ("local", RunOutcome::Green),
+            ("local", RunOutcome::NoResult),
+            ("dev-a", RunOutcome::Green),
+        ];
         assert_eq!(finished_runs(&core), ends.map(|(device, end)| (device.to_owned(), end)));
         Ok(())
     }
@@ -1072,14 +1092,14 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(10));
             }
             let mirror = RunMirror::from_events(core.events_after(0), "demo");
-            assert_eq!(mirror.list.running_on("local"), [RunId(1)]);
+            assert_eq!(mirror.list.running_on("local"), [RunId(2)]);
             while runner.rolling.is_some() && Instant::now() < deadline {
                 assert!(runner.advance(&mut core, &parts).is_empty());
                 std::thread::sleep(Duration::from_millis(10));
             }
             let mirror = RunMirror::from_events(core.events_after(0), "demo");
             assert!(mirror.list.runs().is_empty() && mirror.list.running_on("local").is_empty());
-            assert_eq!(finished_runs(&core), [("local".to_owned(), end)]);
+            assert_eq!(finished_runs(&core)[1..], [("local".to_owned(), end)]);
         }
         Ok(())
     }
@@ -1098,6 +1118,41 @@ mod tests {
         assert!(FullRunner::default().advance(&mut core, &parts).is_empty());
         let mirror = RunMirror::from_events(core.events_after(0), "demo");
         assert_eq!(mirror.list.running_on("local"), [rollback, merge, unit_gate]);
+        assert_eq!(finished_runs(&core), [("local".to_owned(), RunOutcome::NoResult)]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_bisection_holds_one_run_list_entry_from_its_start_to_its_end() -> Outcome {
+        let (_temp, parts, mut core, mut runner) = red("fullred-listed", "test ! -f unit.rs", true, "run_started")?;
+        let mirror = RunMirror::from_events(core.events_after(0), "demo");
+        assert!(runner.bisecting.is_some() && mirror.list.running_on("local") == [RunId(1)]);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while of_kind(&core, "fix_unit_needed").is_empty() && Instant::now() < deadline {
+            runner.advance(&mut core, &parts);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mirror = RunMirror::from_events(core.events_after(0), "demo");
+        assert!(mirror.list.runs().is_empty() && mirror.list.running_on("local").is_empty());
+        let events = core.events_after(0).iter().map(|r| r.event());
+        let ends = events.filter(|e| e.kind == "run_finished" && e.run.as_deref() == Some("1"));
+        assert_eq!(ends.map(|e| e.outcome).collect::<Vec<_>>(), [Some(RunOutcome::Green)]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_bisection_run_left_open_by_a_restart_is_ended_and_no_other() -> Outcome {
+        let (temp, parts, mut core) = merged("fullrun-bisect-left", PROJECT, "exit 1")?;
+        let done = json!({"status": kapel_model::UnitStatus::Done});
+        record(&mut core, program_event(&parts, STATUS_KIND, "U-1", done));
+        let head = temp.git(&["rev-parse", "main"])?;
+        snapshot_green(&mut core, "demo", 1, &head, &["U-1".to_owned()], false)?;
+        gaterun::begin_bisect(&mut core, "demo", "local")?;
+        let merge = gaterun::begin_merge(&mut core, "demo", "U-2", "local")?;
+        let unit_gate = gaterun::begin(&mut core, "demo", "U-3", "local")?;
+        assert!(FullRunner::default().advance(&mut core, &parts).is_empty());
+        let mirror = RunMirror::from_events(core.events_after(0), "demo");
+        assert_eq!(mirror.list.running_on("local"), [merge, unit_gate]);
         assert_eq!(finished_runs(&core), [("local".to_owned(), RunOutcome::NoResult)]);
         Ok(())
     }
