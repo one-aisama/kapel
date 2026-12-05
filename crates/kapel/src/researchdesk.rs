@@ -250,6 +250,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_started_research_stays_open_under_a_recorded_standing_center() -> R {
         let dir = TestDir::new("researchdesk", "start")?;
