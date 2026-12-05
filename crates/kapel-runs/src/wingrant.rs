@@ -122,7 +122,10 @@ impl Drop for Grants {
     fn drop(&mut self) {
         for entry in self.added.iter().rev() {
             if let Err(error) = change(entry, false) {
-                eprintln!("rights not removed from {}: {error}", entry.folder.display());
+                kapel_journal::corelog::line(format_args!(
+                    "rights not removed from {}: {error}",
+                    entry.folder.display()
+                ));
             }
         }
     }

@@ -761,6 +761,7 @@ name = "kapel-runs"
 version = "0.1.0"
 dependencies = [
  "kapel-gate",
+ "kapel-journal",
  "kapel-model",
  "kapel-winsandbox",
  "serde",
