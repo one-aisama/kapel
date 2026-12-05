@@ -1,7 +1,7 @@
 //! Build loop: one step answers give-out and line start, gate and review result, rework, merge outcome, full run (R-091).
 
 use crate::batchstart::review_waiting;
-use crate::counter::record_counter;
+use crate::counter::{on_merge_failed, record_counter};
 use crate::counteract::counteract;
 use crate::gated::{end_run, gated, no_hand_in, unclear};
 use crate::gatepath::{GateInput, GatePathError};
@@ -9,7 +9,7 @@ use crate::gateresult::settle_at_gate;
 use crate::giveout::GiveOutError;
 use crate::handin::accept_hand_in;
 use crate::linestart::{Executor, LineStart, StartLineError, open_run, start_line};
-use crate::mergeapply::{apply_merge, apply_merge_failure, finish_and_give_out};
+use crate::mergeapply::{apply_merge, finish_and_give_out};
 use crate::pick::{LoopContext, enlist, give_out_ready, record_system};
 use crate::projectlife::{ProjectLifeError, leave_merge_queue};
 use crate::runevents::{record_codemap_built, record_merge_finished};
@@ -407,8 +407,8 @@ fn merge_failed(core: &mut Core, ctx: &LoopContext, failed: &Failed) -> Result<S
     if !is_queued(core.events_after(0), project, &unit) {
         return Err(LoopError::NotQueued(unit));
     }
-    apply_merge_failure(core, project, failed, &starters(core.events_after(0), project))?;
-    record_counter(core, project, &unit, ctx.settings)?;
+    let action = on_merge_failed(core, project, failed, &starters(core.events_after(0), project))?;
+    record_counter(core, project, &unit, &action)?;
     if is_queued(core.events_after(0), project, &unit) {
         let proof = MoveProof {
             merged: false,
@@ -986,10 +986,11 @@ pub(crate) mod tests {
         let events = core.events_after(0);
         let counted = events.iter().map(Recorded::event).filter(|e| e.kind == "unit_counter");
         let counted: Vec<_> = counted.map(|e| (e.unit.as_deref(), e.data.clone())).collect();
-        let [first, second] = [1, 2].map(|n| json!({"failures": n, "action": "continue"}));
+        // The journaled threshold of 1 makes every failed merge a due cut, not the default of 3.
+        let cut = json!({"failures": 0, "action": "cut_finer"});
         assert_eq!(
             counted,
-            [(Some("U-1"), Some(first)), (Some("U-1"), Some(second.clone()))]
+            [(Some("U-1"), Some(cut.clone())), (Some("U-1"), Some(cut.clone()))]
         );
         let case = Case {
             unit: "U-1".into(),
@@ -997,7 +998,7 @@ pub(crate) mod tests {
             seq: 1,
         };
         let facts = case_prompt(events, "demo", &plan, &case, &[], "/code");
-        assert!(facts.contains(&format!("unit_counter {second}\n")));
+        assert!(facts.contains(&format!("unit_counter {cut}\n")));
         Ok(())
     }
 
