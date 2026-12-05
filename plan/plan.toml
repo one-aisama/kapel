@@ -27148,7 +27148,7 @@ what = """R-125: add Action::SessionCommand {session, command, args} to kapel-li
 id = "U-2437"
 item = "P-037"
 title = "Core handles SessionCommand"
-deps = ["U-2436"]
+deps = ["U-2460"]
 files = ["crates/kapel-pages/src/sessionactions.rs", "crates/kapel-pages/src/backend.rs"]
 size = 100
 check = "cargo test -p kapel-pages"
@@ -27158,7 +27158,7 @@ what = """R-125: sessionactions::command(core, live, session, command, args) and
 id = "U-2438"
 item = "P-037"
 title = "TUI sends session commands as link actions"
-deps = ["U-2436"]
+deps = ["U-2460"]
 files = ["crates/kapel-tui/src/live/work.rs"]
 size = 60
 check = "cargo test -p kapel-tui"
@@ -27395,3 +27395,15 @@ files = ["crates/kapel/src/serve.rs"]
 size = 80
 check = "cargo test -p kapel serve"
 what = """serve.rs build_hosted: replace the `remote.is_none().then(...)` keeper by one that is StepKeeper::new for a local driver and StepKeeper::new_remote(project, claude, limiter, remote.clone()) for a pinned one (remove the comment that says the pinned driver has no keeper). End-to-end test through the real path (serve build_with with the stand-in ssh and the stand-in claude, as the existing a_remote_driver tests in serve.rs): a pinned driver with a creation session on the device whose folder holds the Description evidence file: after the session turn ends and the driver turns, the journal holds the step event for Description; the next step is not recorded without its file. A test that the local driver still gets the local keeper."""
+
+# ---------- cut of U-2436 by the center: the new Action variant makes the match in kapel-pages backend.rs non-exhaustive, so the unit needs one placeholder arm there. U-2436 dropped; its draft is on unit/U-2436.
+
+[[unit]]
+id = "U-2460"
+item = "P-037"
+title = "Link action SessionCommand with a placeholder arm in the core"
+deps = []
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/backend.rs"]
+size = 40
+check = "cargo test -p kapel-link -p kapel-pages"
+what = """R-125: add Action::SessionCommand {session, command, args} to kapel-link (action.rs), with the serde round trip in the existing all-actions test and a doc comment (the owner's command to a session: compact, context, usage, model). In kapel-pages backend.rs add the arm `Action::SessionCommand { .. } => Err(Refusal::Unavailable("not served yet".to_string()))` before GiveWord so the match stays exhaustive; the next unit serves it. Draft: the dropped unit's code is on branch unit/U-2436 (`git show unit/U-2436:<path>`); take only this part."""
