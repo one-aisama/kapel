@@ -369,8 +369,11 @@ impl Feed for LocalFeed {
                     // An owner session is one turn, also one that continues a sub-center (R-004).
                     let owner = tag.unit.is_empty() && tag.record.number.starts_with("owner-");
                     let researching = self.research.owns(&tag.record.number);
-                    let subcenter =
-                        !owner && !researching && tag.record.role == Role::Center && tag.record.started_by.is_some();
+                    let subcenter = !owner
+                        && !researching
+                        && !kapel_wire::research::is_research(&tag.record.number)
+                        && tag.record.role == Role::Center
+                        && tag.record.started_by.is_some();
                     for new in map_incoming(&tag.record, &self.parts.project.name, &line) {
                         let mut event = new.into_event(0);
                         event.unit = unit_of(&tag.unit);
