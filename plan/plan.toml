@@ -26666,3 +26666,15 @@ files = ["crates/kapel-tui/src/pages/card/info.rs", "locales/tui/card.en.toml", 
 size = 40
 check = "cargo test -p kapel-tui"
 what = """In crates/kapel-tui/src/pages/card/info.rs environment_rows: when Environment.package_unreadable is set, the package version row shows a text from a new locale key (card.package_unreadable in locales/tui/card.en.toml and card.ru.toml, e.g. 'unavailable: <reason>') instead of the dash. Test: a section with the field set shows the row with the reason; one without it still shows the dash."""
+
+# ---------- units added by a sub-center for item P-055: R-043 owner notified when the review of an ended wave is given up (SC-94b open point, center decided)
+
+[[unit]]
+id = "U-2392"
+item = "P-055"
+title = "The owner is notified when the review of an ended wave is given up"
+deps = []
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 60
+check = "cargo test -p kapel centerdesk"
+what = """In crates/kapel/src/centerdesk.rs record_review_give_up records wave_review_gave_up only in the journal. Also raise an inbox item for the owner (a kind that is acknowledged, like CenterQuestion, so it shows in Notifications with Seen; see how kapel-wire versions.rs raises a rollback message with InboxItem::new and kapel_wire::inbox::record_item) titled with the wave number and the reason, with an id that is stable per review so a repeat does not raise a second one. Test through the existing give-up cases: after a give-up, waiting_from_events holds exactly one item naming the wave and the reason; a review that ends well raises none."""
