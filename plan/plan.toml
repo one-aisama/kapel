@@ -27883,3 +27883,45 @@ files = ["crates/kapel/src/runparts.rs"]
 size = 40
 check = "cargo test -p kapel runparts"
 what = """Delete `enqueue_parts` and its tests from crates/kapel/src/runparts.rs (nothing outside its tests calls it); keep limit_secs and parts_of and drop imports that become unused. Basis: audit dead twin."""
+
+# ---------- units added by a sub-center for item P-015: R-021 and R-100: agent clients of the core socket are refused only on Linux; N19 health tick order
+
+[[unit]]
+id = "U-2505"
+item = "P-015"
+title = "Windows: peer process of a socket client and parent of a process"
+deps = []
+files = ["crates/kapel-core/src/peer_windows.rs", "crates/kapel-core/src/lib.rs", "crates/kapel-core/Cargo.toml"]
+size = 100
+check = "cargo test -p kapel-core"
+what = """R-021, R-133. New file crates/kapel-core/src/peer_windows.rs, compiled only on Windows (add the module to lib.rs behind cfg(windows), and windows-sys with the features it needs to the windows-only dependencies of crates/kapel-core/Cargo.toml; windows-sys is already in the lock). pub fn peer_pid(stream: &UnixStream) -> Option<u32>: the process id of the client at the other end of an accepted socket, from the system call WSAIoctl with SIO_AF_UNIX_GETPEERPID on the raw socket of the stream (uds_windows UnixStream gives AsRawSocket); None when the call fails (an older system). pub fn parent_of(pid: u32) -> Option<u32>: the parent process id from a process snapshot (CreateToolhelp32Snapshot and Process32First/Next), 0 when the process has no parent entry that is alive, None when the snapshot cannot be read. Close handles. Tests (run on Windows through the Windows check tool): peer_pid of an accepted socket whose client is in this same process gives this process id; parent_of a spawned child gives this process id; parent_of an unknown id is not Some of this process. Keep unsafe blocks small and each with a comment saying why it is sound."""
+
+[[unit]]
+id = "U-2506"
+item = "P-015"
+title = "macOS: peer process of a socket client and parent of a process"
+deps = ["U-2505"]
+files = ["crates/kapel-core/src/peer_macos.rs", "crates/kapel-core/src/lib.rs", "crates/kapel-core/Cargo.toml"]
+size = 80
+check = "cargo test -p kapel-core"
+what = """R-021. New file crates/kapel-core/src/peer_macos.rs, compiled only on macOS (module line in lib.rs behind cfg(target_os = "macos"), libc added to the macos-only dependencies of crates/kapel-core/Cargo.toml; libc is already in the lock). pub fn peer_pid(stream: &UnixStream) -> Option<u32>: getsockopt on the stream with level SOL_LOCAL (0) and option LOCAL_PEERPID (2), None on error or a non-positive id. pub fn parent_of(pid: u32) -> Option<u32>: proc_pidinfo with PROC_PIDTBSDINFO giving proc_bsdinfo.pbi_ppid; None when the call fails or returns fewer bytes than the struct. The code cannot be built on the build machines (no macOS device): keep it short, use only items the libc crate has for macOS, comment each unsafe block, and add tests under cfg(target_os = "macos") (peer_pid of an accepted socket pair is this process id; parent_of a spawned child is this process id) that will run when a macOS device exists. State in the code comment of the module that it is unchecked on a real macOS device."""
+
+[[unit]]
+id = "U-2507"
+item = "P-015"
+title = "Core socket: agent clients refused on Windows and macOS too"
+deps = ["U-2505", "U-2506"]
+files = ["crates/kapel-core/src/peer.rs"]
+size = 90
+check = "cargo test -p kapel-core"
+what = """R-021, R-100, D6. In crates/kapel-core/src/peer.rs: CHECKS_CLIENTS is true on Linux, Windows and macOS (cfg!(any(...)), not a constant). On Windows and macOS is_agent_client takes the client process id from that system's peer_pid (None counts as an agent, as unreadable does on Linux) and answers is_agent(pid, own, parent_of, environ) where environ returns Some(empty) because the environment of another process is not read there: so on these systems a client is an agent when it is a proper descendant of the core process (the marker of detached sessions cannot be seen; say so in the module comment). Other systems keep false and CHECKS_CLIENTS false. Update the module doc and the test only_linux_checks_clients (rename it to match). Add a test that runs on every system with a check: a child process of the test that connects to a listener of this process is refused as an agent, while a client in this process is not (use the real socket path of the existing server tests where one exists, so the refusal is seen through serve_client or the handler, not only through is_agent_client). Check the Windows build through the Windows check tool."""
+
+[[unit]]
+id = "U-2508"
+item = "P-015"
+title = "Health tick leaves the journal retry to the turn gate when a project is driven"
+deps = []
+files = ["crates/kapel/src/wire_health.rs", "crates/kapel/src/drive.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """N19, R-103, R-118. crates/kapel/src/wire_health.rs health_tick(core, watch) retries the journal before JournalGate::open (journalgate.rs) sees the fault, so the gate never records merge_refused. Change health_tick to take a flag `driven: bool`: it still remembers the fault message in watch.reported, but only retries the journal itself when no project is driven; when driven, the gate of the turn retries and records merge_refused, and the tick records the failure signal on a later tick once the fault is gone. In crates/kapel/src/drive.rs serve_loop_serving passes drivers non-empty (compute it each tick, the serving drain can add drivers: after the drain, so use the state the tick had at its start for the flag, then drain and turn). Tests: with a driver and a journal that fails and then recovers, one turn of the serving loop path records both merge_refused and the journal write failure signal exactly once each; without a driver the tick retries by itself and records the signal; update the existing health tick tests to the new signature. Do not touch other files than the two named and their tests (crates/kapel/tests/journal_fault.rs may be extended)."""
