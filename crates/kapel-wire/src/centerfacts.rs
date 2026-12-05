@@ -129,6 +129,32 @@ fn edit_part(events: &[Recorded], project: &str, plan: &PlanFile, case: &Case) -
     )
 }
 
+/// The counter signals of the project since its last call of a center, one line each (R-090).
+fn counter_part(events: &[Recorded], project: &str) -> String {
+    let mine = || events.iter().map(Recorded::event).filter(|e| e.project == project);
+    let last_call = mine().filter(|e| e.kind == "center_called").map(|e| e.seq).max();
+    let unseen = mine().filter(|e| e.kind == "counter_reached" && Some(e.seq) > last_call);
+    let lines: String = unseen
+        .map(|e| {
+            let data = e.data.as_ref().unwrap_or(&Value::Null);
+            let field = |key: &str| data[key].as_str().map_or_else(|| data[key].to_string(), str::to_string);
+            let result = data.get("result").map(|r| format!(", result {}", field("result")));
+            format!(
+                "counter {}: {} of {}, action {}{}\n",
+                field("counter"),
+                field("count"),
+                field("threshold"),
+                field("action"),
+                result.unwrap_or_default()
+            )
+        })
+        .collect();
+    if lines.is_empty() {
+        return lines;
+    }
+    format!("Counter signals since your last call:\n{lines}")
+}
+
 /// The whole task of a fresh center session about one case.
 pub fn case_prompt(
     events: &[Recorded],
@@ -169,6 +195,7 @@ pub fn case_prompt(
     text += &question_part(events, case);
     text += &no_rule_part(events, case);
     text += &edit_part(events, project, plan, case);
+    text += &counter_part(events, project);
     if let Some(said) = escalation(events, project, case) {
         text += &format!("A sub-center could not decide this case and escalated it:\n{said}\n");
     }
@@ -363,6 +390,46 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
         let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
         let section = format!("Code: /code\n\n## What the journal says\n{got}\n## Answer\n");
         assert!(text.contains(&section));
+        Ok(())
+    }
+
+    #[test]
+    fn counter_signals_ride_on_the_next_call_of_the_project() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "counters")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let note = |core: &mut Core, project: &str, kind: &str, data: Value| {
+            core.record(draft_in(project, kind, Role::Program, None, data))
+                .map(drop)
+        };
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::Stuck,
+            seq: 1,
+        };
+        let reached = json!({"counter": "c1", "count": 3, "threshold": 2, "action": "cut", "result": "done"});
+        note(&mut core, "mine", "counter_reached", reached)?;
+        note(
+            &mut core,
+            "other",
+            "counter_reached",
+            json!({"counter": "c2", "count": 5, "threshold": 5, "action": "x"}),
+        )?;
+        let heading = "Counter signals since your last call:\n";
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        assert!(text.contains(&format!("{heading}counter c1: 3 of 2, action cut, result done\n")));
+        assert!(!text.contains("c2"));
+        note(&mut core, "mine", "center_called", json!({"case": "stuck"}))?;
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        assert!(!text.contains("Counter signals") && !text.contains("counter c1"));
+        note(
+            &mut core,
+            "mine",
+            "counter_reached",
+            json!({"counter": "c3", "count": 1, "threshold": 1, "action": "a"}),
+        )?;
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        assert!(text.contains(&format!("{heading}counter c3: 1 of 1, action a\n")));
         Ok(())
     }
 }
