@@ -397,6 +397,7 @@
 | `crates/kapel-tui/src/pages/card.rs` | Project card: the page dispatches by tab to one module per tab (R-127). |
 | `crates/kapel-tui/src/pages/card/info.rs` | The Information tab of the project card: folders, repository, connections, use, totals and environment (R-127). |
 | `crates/kapel-tui/src/pages/card/jobs.rs` | The Jobs tab of the project card: active and queued jobs, then the journal of done and failed ones (R-127). |
+| `crates/kapel-tui/src/pages/card/linkpick.rs` | The connection picker of a project: all connections with a mark on the project's own, toggle and primary (R-140). |
 | `crates/kapel-tui/src/pages/card/sessions.rs` | The Sessions tab of the project card: the live tree of the project's sessions and the journal (R-126, R-127). |
 | `crates/kapel-tui/src/pages/card/settings.rs` | The Settings tab of the project card: the project system and the connections with their settings (R-127). |
 | `crates/kapel-tui/src/pages/card/state.rs` | The State tab of the project card: sessions by state, token use by model and the project block (R-127). |

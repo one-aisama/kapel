@@ -140,6 +140,9 @@ impl PageImpl for Settings {
     fn action(&self, app: &mut App, win: &Win, key: char) {
         match &win.page {
             Page::Project(name) if matches!(key, 'm' | 'e') => cycle(app, name, win.sel, key),
+            Page::Project(name) if key == 'c' && selected_link(app, name, win.sel).is_some() => {
+                app.open(Page::LinkPick(name.clone()));
+            }
             _ => {}
         }
     }
