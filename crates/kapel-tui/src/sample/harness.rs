@@ -145,6 +145,9 @@ impl HarnessSource for Sample {
         let found = ROWS.iter().find(|row| row.1 == kind);
         let &(first, harness, _, model, _, version, ..) = found.ok_or(Refusal::NotFound)?;
         let links = &mut self.harness.links;
+        if !account.is_empty() && links.iter().any(|l| l.harness == kind && l.account == account) {
+            return Err(Refusal::Already);
+        }
         let number = links.iter().filter(|l| l.harness == kind).count() + 1;
         let prefix = first.trim_end_matches("-1");
         let account = match account {
@@ -220,6 +223,14 @@ mod tests {
         assert_eq!(sample.connect_harness("Codex", "work", ""), Ok(()));
         let added = sample.links().pop().map(|l| l.label());
         assert_eq!(added.as_deref(), Some("Codex · work"));
+    }
+
+    #[test]
+    fn a_duplicate_label_is_refused() {
+        let mut sample = Sample::default();
+        assert_eq!(sample.connect_harness("Codex", "work", ""), Ok(()));
+        assert_eq!(sample.connect_harness("Codex", "work", ""), Err(Refusal::Already));
+        assert_eq!(sample.links().len(), 7);
     }
 
     #[test]
