@@ -226,6 +226,14 @@ impl CardSource for Sample {
         self.card.info.set_system(project, system)
     }
 
+    fn connections_to_choose(&self) -> Vec<String> {
+        self.card.info.link_names()
+    }
+
+    fn set_project_links(&mut self, project: &str, links: &[String], primary: &str) -> Result<(), Refusal> {
+        self.card.info.set_links(project, links, primary)
+    }
+
     fn cycle_link_model(&mut self, project: &str, link: &str) -> Result<(), Refusal> {
         self.card.info.cycle(project, link, true)
     }
@@ -337,10 +345,14 @@ mod tests {
 
     #[test]
     fn a_sample_project_holds_links_and_an_unknown_one_none() {
-        let sample = Sample::default();
+        let mut sample = Sample::default();
         let info = sample.card_info("shop-bot");
         assert_eq!(info.map(|i| i.links.len()), Some(3));
         assert_eq!(sample.card_info("nope"), None);
         assert_eq!(sample.systems_to_choose().len(), 2);
+        let names = sample.connections_to_choose();
+        let keep = [names[1].clone(), names[0].clone()];
+        assert_eq!(sample.set_project_links("shop-bot", &keep, &keep[0]), Ok(()));
+        assert_eq!(sample.set_project_links("shop-bot", &keep, "x"), Err(Refusal::Invalid));
     }
 }

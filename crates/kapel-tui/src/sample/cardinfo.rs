@@ -1,6 +1,6 @@
 //! Sample information of the project card: folders, tokens, links and systems.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::data::Refusal;
 use crate::data::card::{CardInfo, Folder, Link, LinkState, TokenUse};
@@ -85,6 +85,29 @@ impl State {
             return Err(Refusal::NotFound);
         }
         self.infos.get_mut(project).ok_or(Refusal::NotFound)?.system = system.to_owned();
+        Ok(())
+    }
+
+    /// The names of the connections of all projects, each once.
+    pub fn link_names(&self) -> Vec<String> {
+        let all = self
+            .infos
+            .values()
+            .flat_map(|info| info.links.iter().map(|l| l.id.clone()));
+        all.collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
+    /// Keeps the listed links of the project; the primary one must be among them.
+    pub fn set_links(&mut self, project: &str, links: &[String], primary: &str) -> Result<(), Refusal> {
+        if !links.iter().any(|name| name == primary) {
+            return Err(Refusal::Invalid);
+        }
+        if links.iter().any(|name| !self.link_names().contains(name)) {
+            return Err(Refusal::NotFound);
+        }
+        let info = self.infos.get_mut(project).ok_or(Refusal::NotFound)?;
+        info.links.retain(|l| links.contains(&l.id));
+        info.links.sort_by_key(|l| l.id != primary);
         Ok(())
     }
 
