@@ -22,34 +22,33 @@ pub(crate) const AS_KAPEL: [&str; 8] = [
     "core.hooksPath=/dev/null",
 ];
 
-/// Writes the files of a new project into the existing `folder` and commits only them; a folder that
-/// has .kapel/project.toml is left as it is.
+/// Writes the missing files of a new project into the existing `folder` and commits those of them
+/// that are untracked or changed; existing files are kept and a committed folder gets no commit.
 pub fn seed(folder: &Path, name: &str) -> Result<(), String> {
-    if folder.join(".kapel/project.toml").symlink_metadata().is_ok() {
-        return Ok(());
-    }
     if !folder.join(".git").exists() {
         core_git(folder, &["init", "-q", "-b", "main"])?;
     }
     let head = core_git(folder, &["symbolic-ref", "--short", "HEAD"])?;
     let branch = String::from_utf8(head).map_err(|error| format!("branch name: {error}"))?;
-    let mut written = Vec::new();
+    let files = seed_files(name, branch.trim(), system_name(local_os()));
     // The project file is the first of the list and is written last: a failed call can be repeated.
-    for (path, text) in seed_files(name, branch.trim(), system_name(local_os()))
-        .into_iter()
-        .rev()
-    {
-        if write_missing(&folder.join(path), path, &text).map_err(|error| format!("{path}: {error}"))? {
-            written.push(path);
-        }
+    for (path, text) in files.iter().rev() {
+        write_missing(&folder.join(path), path, text).map_err(|error| format!("{path}: {error}"))?;
     }
-    // Forced: an ignore rule of the repository must not keep a project file out of it.
-    let add = [&["add", "-f", "--"][..], &written].concat();
-    core_git(folder, &add)?;
+    let paths: Vec<&str> = files.iter().map(|(path, _)| *path).collect();
+    // Ignored files are listed too: an ignore rule of the repository must not keep a project file out.
+    let status = [&["status", "--porcelain", "--ignored", "-uall", "--"][..], &paths].concat();
+    let listed = core_git(folder, &status)?;
+    let listed = String::from_utf8(listed).map_err(|error| format!("status: {error}"))?;
+    let changed: Vec<&str> = listed.lines().filter_map(|line| line.get(3..)).collect();
+    if changed.is_empty() {
+        return Ok(());
+    }
+    core_git(folder, &[&["add", "-f", "--"][..], &changed].concat())?;
     let commit = [
         &AS_KAPEL[..],
         &["commit", "-q", "-m", "Kapel project files", "--"],
-        &written,
+        &changed,
     ]
     .concat();
     core_git(folder, &commit).map(drop)
@@ -128,9 +127,45 @@ mod tests {
         let ignored = std::fs::read_to_string(dir.join(".gitignore"))?;
         assert_eq!(ignored, "target/\n.kapel/units/\n");
         let committed = git(&dir, &["ls-tree", "-r", "--name-only", "trunk"])?;
-        assert_eq!(committed, ".gitignore\n.kapel/project.toml\nplan/plan.toml");
+        let expected = ".gitignore\n.kapel/project.toml\ndocs/requirements.md\nplan/plan.toml";
+        assert_eq!(committed, expected);
         let left = git(&dir, &["status", "--porcelain"])?;
-        assert_eq!(left, "A  staged.txt\n?? docs/");
+        assert_eq!(left, "A  staged.txt");
+        Ok(())
+    }
+
+    fn count(dir: &Path) -> Result<String, String> {
+        git(dir, &["rev-list", "--count", "HEAD"])
+    }
+
+    #[test]
+    fn a_folder_with_only_the_project_file_gets_the_rest_in_one_commit() -> Outcome {
+        let dir = TestDir::new("kapel-seedfolder", "half")?;
+        let files = seed_files("demo", "main", system_name(local_os()));
+        let (path, text) = &files[0];
+        std::fs::create_dir_all(dir.join(path).parent().ok_or("no parent")?)?;
+        std::fs::write(dir.join(path), text)?;
+        seed(&dir, "demo")?;
+        assert!(dir.join("plan/plan.toml").is_file());
+        assert!(dir.join("docs/requirements.md").is_file());
+        assert_eq!(count(&dir)?, "1");
+        assert_eq!(git(&dir, &["status", "--porcelain"])?, "");
+        Ok(())
+    }
+
+    #[test]
+    fn existing_uncommitted_files_get_one_commit_and_a_committed_folder_none() -> Outcome {
+        let dir = TestDir::new("kapel-seedfolder", "plain")?;
+        git(&dir, &["init", "-q", "-b", "main"])?;
+        for (path, text) in seed_files("demo", "main", system_name(local_os())) {
+            std::fs::create_dir_all(dir.join(path).parent().ok_or("no parent")?)?;
+            std::fs::write(dir.join(path), text)?;
+        }
+        seed(&dir, "demo")?;
+        assert_eq!(count(&dir)?, "1");
+        assert_eq!(git(&dir, &["status", "--porcelain"])?, "");
+        seed(&dir, "demo")?;
+        assert_eq!(count(&dir)?, "1");
         Ok(())
     }
 }
