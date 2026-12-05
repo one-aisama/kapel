@@ -47,12 +47,18 @@ pub fn set_project_connections(
     Ok(())
 }
 
+/// A folder is absolute by its own notation: slash-rooted, a Windows drive path, or absolute on this host.
+fn is_absolute_anywhere(dir: &str) -> bool {
+    let drive = matches!(dir.as_bytes(), [d, b':', b'/' | b'\\', ..] if d.is_ascii_alphabetic());
+    dir.starts_with('/') || drive || Path::new(dir).is_absolute()
+}
+
 /// The owner's login folder of a listed connection (R-140), a path and never a secret; a refusal records nothing.
 pub fn set_connection_dir(core: &mut Core, connection: &str, dir: &str) -> Result<(), ConnectionLifeError> {
     if Connections::from_events(core.events_after(0)).get(connection).is_none() {
         return Err(ConnectionLifeError::NotListed(connection.to_string()));
     }
-    if dir.trim().is_empty() || !Path::new(dir).is_absolute() || dir.contains(['\0', '\n', '\r']) {
+    if dir.trim().is_empty() || !is_absolute_anywhere(dir) || dir.contains(['\0', '\n', '\r']) {
         return Err(ConnectionLifeError::BadDir);
     }
     core.record(Event {
@@ -212,6 +218,20 @@ mod tests {
             );
         }
         assert_eq!(std::fs::read(&path)?, before);
+        Ok(())
+    }
+
+    #[test]
+    fn a_login_folder_is_absolute_by_its_own_notation_on_any_host() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("connectionlife", "notation")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        add_connection(&mut core, &connection(["a", "claude_code", "work"]))?;
+        for folder in ["/home/x/one", "C:/dir", "C:\\dir"] {
+            set_connection_dir(&mut core, "a", folder)?;
+            assert_eq!(connection_dirs(core.events_after(0))["a"], folder);
+        }
+        let got = set_connection_dir(&mut core, "a", "rel/dir");
+        assert!(matches!(got, Err(ConnectionLifeError::BadDir)), "{got:?}");
         Ok(())
     }
 }
