@@ -569,7 +569,7 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
         let claude = dir.0.join("claude");
         let script = r#"#!/bin/sh
 { pwd; printf '%s\n' "$@"; } > "$0.part" && mv "$0.part" "$0.seen"
-cat > "$0.stdin"
+cat > prompt.stdin
 "#;
         // A child writes the script: no handle of this process can keep it busy when it is run.
         let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
@@ -649,11 +649,15 @@ cat > "$0.stdin"
         let seen = wait_seen()?;
         let lines: Vec<&str> = seen.lines().collect();
         let own = dir.0.join("units").join(format!("sub-{}", started.record.number));
-        assert_eq!(lines.first().map(PathBuf::from), Some(own));
+        assert_eq!(lines.first().map(PathBuf::from).as_ref(), Some(&own));
         assert!(lines.windows(2).any(|pair| pair == ["--model", "model-c"]), "{seen}");
-        let stdin = dir.0.join("claude.stdin");
+        // Each session writes its prompt in its own folder: a slow earlier session cannot truncate this one.
+        let stdin = own.join("prompt.stdin");
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !std::fs::read_to_string(&stdin)?.contains("lead the item") {
+        while !std::fs::read_to_string(&stdin)
+            .unwrap_or_default()
+            .contains("lead the item")
+        {
             assert!(Instant::now() < deadline, "no prompt");
             std::thread::sleep(Duration::from_millis(10));
         }
