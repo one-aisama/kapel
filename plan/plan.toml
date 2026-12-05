@@ -26945,3 +26945,15 @@ files = ["crates/kapel-wire/src/centerfacts.rs"]
 size = 80
 check = "cargo test -p kapel-wire"
 what = """R-090: the center receives the signals. In crates/kapel-wire/src/centerfacts.rs add a part to case_prompt: the counter_reached events of the project with a seq above the seq of the project's last center_called event (all of them when there was none) are listed as lines `counter <id>: <count> of <threshold>, action <action>, result <result>` (result only when the event has it), under the heading Counter signals since your last call; no events, no heading. No new case kind and no new session: the signals ride on the next call. Tests: a journal with one counter_reached gives a prompt with the line; after a later center_called the prompt has none; a counter_reached of another project is not listed."""
+
+# ---------- cut of U-2397 by the center: redo: the first draft changed what an existing end-to-end test expects (the inbox item event keeps the plan item id as its unit). U-2397 dropped; its draft is on unit/U-2397.
+
+[[unit]]
+id = "U-2418"
+item = "P-057"
+title = "an ask with a plan change is accepted on an uncomposed case"
+deps = []
+files = ["crates/kapel-wire/src/centerask.rs"]
+size = 60
+check = "cargo test -p kapel-wire -p kapel"
+what = """R-018, R-017: in kapel-wire centerask.rs, for a case of kind Uncomposed the case's unit field is a plan item id, not a unit. ask_item with a plan change must then take the plan item from the case itself (no lookup in the plan's units, no 'unit is not in the plan' refusal); pass the case kind into ask_item. Keep waits_unit as it is today (the inbox item event keeps the case's id as its unit: crates/kapel/tests/compose.rs expects Some(P-2) and must stay green, do not edit it). Test through apply_ask: an uncomposed case asked with a plan change records the decision and a plan-item-change inbox item for that item; other cases behave as before. Draft: the dropped unit's code is on branch unit/U-2397 (`git show unit/U-2397:<path>`); take only the plan-item lookup part."""
