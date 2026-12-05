@@ -1,7 +1,7 @@
 //! Registration of a project in the common journal, with the default environment package (R-108).
 
-use kapel_core::core::Core;
 use crate::defaultsystem::elements;
+use kapel_core::core::Core;
 use kapel_env::class::{Class, Element, ElementKind, Topic};
 use kapel_env::package::{Package, Version};
 use kapel_journal::{Event, Recorded, Who};
