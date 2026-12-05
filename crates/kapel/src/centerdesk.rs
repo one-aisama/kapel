@@ -56,6 +56,11 @@ impl CenterDesk {
         self.parts.plan = plan.clone();
     }
 
+    /// What the desk launches center sessions with.
+    pub(crate) fn parts(&self) -> &CenterParts {
+        &self.parts
+    }
+
     /// The project and the plan the desk reads its cases from.
     pub(crate) fn scope(&self) -> (&str, &PlanFile) {
         (&self.parts.project.name, &self.parts.plan)

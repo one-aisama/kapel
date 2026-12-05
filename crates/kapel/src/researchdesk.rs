@@ -278,4 +278,67 @@ mod tests {
         assert_eq!(main_center(core.events_after(0), "demo").as_deref(), Some("main-demo"));
         Ok(())
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_feed_answers_one_research_and_reports_one_that_ended_silent() -> R {
+        use crate::centerdesk::CenterDesk;
+        use crate::drive::Feed;
+        use crate::feed::{FeedParts, LocalFeed};
+        let dir = TestDir::new("researchdesk", "feed")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = "wave=1\nitem=[{id='P',title='t',wave=1}]\n";
+        let plan = kapel_plan::parse_plan(plan).map_err(|e| format!("{e:?}"))?;
+        let ask = |q: &str| Research {
+            question: q.into(),
+            relies_on: "P".into(),
+        };
+        let both = [ask("colour?"), ask("quiet?")];
+        kapel_wire::research::record_asked(&mut core, "demo", "s-1", &plan, &both).map_err(|e| format!("{e:?}"))?;
+        let claude = dir.join("claude");
+        let script = "#!/bin/sh\necho '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s\",\"model\":\"m\"}'\n\
+            while read -r line; do case \"$line\" in *quiet*) exit 0;; *'\"type\":\"user\"'*) break;; esac; done\n\
+            echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"s\",\"result\":\"blue\"}'\n\
+            cat > /dev/null\n";
+        std::fs::write(&claude, script)?;
+        std::fs::set_permissions(&claude, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        let center = parts(&dir, &claude.to_string_lossy())?;
+        let feed_parts = FeedParts {
+            repo: center.repo.clone(),
+            units: center.units.clone(),
+            project: center.project.clone(),
+            plan: center.plan.clone(),
+            host: center.host.clone(),
+            limiter: toml::from_str("")?,
+            assumed: Some(10),
+        };
+        let mut feed = LocalFeed::new(feed_parts).with_center(CenterDesk::new(center, 80));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while reports(&core).len() < 2 && std::time::Instant::now() < deadline {
+            feed.reading(&mut core);
+            feed.signals(&mut core);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let mut texts: Vec<_> = reports(&core)
+            .iter()
+            .filter_map(|d| d.and_then(|d| d["text"].as_str()))
+            .collect();
+        texts.sort_unstable();
+        assert_eq!(texts, ["blue", "the session ended without a result"]);
+        assert_eq!(feed.finished.len(), 2);
+        let registry = kapel_sessions::Registry::from_events(core.events_after(0));
+        let ended = registry
+            .list()
+            .iter()
+            .filter(|e| e.state.is_some_and(|s| s.is_terminal()))
+            .count();
+        assert_eq!(ended, 2);
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let created = events.filter(|e| e.kind == "session_created");
+        let starters: Vec<_> = created
+            .filter_map(|e| e.data.as_ref()?["started_by"].as_str())
+            .collect();
+        assert_eq!(starters, ["main-demo", "main-demo"]);
+        Ok(())
+    }
 }
