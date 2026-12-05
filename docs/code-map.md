@@ -226,6 +226,7 @@
 | `crates/kapel-project/src/rulessource.rs` | Which set of code rules a rules core was built from, as the journal keeps it (R-095). |
 | `crates/kapel-project/src/sample.rs` | A sound sample project "p" that passes every template step, for tests (R-109). |
 | `crates/kapel-project/src/skeleton.rs` | The skeleton check before the first unit: build, linter and tests run green (R-110). |
+| `crates/kapel-project/src/skeletongate.rs` | Gate steps derived from the text of skeleton.toml, merged with the owner's steps (R-110). |
 | `crates/kapel-project/src/stack.rs` | The stack choice record, its problems and the chosen stack (R-029). |
 | `crates/kapel-project/src/stepcheck.rs` | Each template step is passed only by its check (R-109). |
 | `crates/kapel-project/src/steplog.rs` | Template steps kept in the journal: the step event, progress and recording (R-109). |
