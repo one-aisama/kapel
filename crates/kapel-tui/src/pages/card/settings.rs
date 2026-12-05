@@ -148,6 +148,7 @@ impl PageImpl for Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::card::LimitChange;
     use crate::draw::rows::row_text;
     use crate::shot::{press, sample_app};
     use ratatui::crossterm::event::KeyCode;
@@ -247,10 +248,19 @@ mod tests {
         press(&mut app, &[KeyCode::Backspace, KeyCode::Char('9'), KeyCode::Enter]);
         let limit = limit_of(&app, "merge_window");
         assert_eq!(limit.as_ref().map(|l| l.value), Some(9));
-        assert_eq!(
-            limit.and_then(|l| l.history.last().map(|h| h.who.clone())),
-            Some("owner".to_owned())
-        );
+        let history = limit.map(|l| l.history).unwrap_or_default();
+        let change = LimitChange {
+            was: 6,
+            became: 9,
+            who: "owner".to_owned(),
+            why: "owner".to_owned(),
+        };
+        assert_eq!(history.len(), 2);
+        assert_eq!(history.last(), Some(&change));
+        let values = [("was", "6"), ("became", "9"), ("who", "owner"), ("why", "owner")];
+        let view = app.win().map(|w| Settings.view(&app, w)).unwrap_or_default();
+        let lines: Vec<_> = view.rows.iter().map(row_text).collect();
+        assert!(lines.contains(&fill("card.limit_change", &values)), "{lines:?}");
     }
 
     #[test]
