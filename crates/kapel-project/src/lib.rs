@@ -2,6 +2,7 @@
 
 pub mod archive;
 pub mod archiveeffects;
+pub mod baselinelog;
 pub mod card;
 pub mod connections;
 pub mod corecheck;

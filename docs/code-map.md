@@ -210,6 +210,7 @@
 | `crates/kapel-plan/src/withdraw.rs` | Plan for withdrawing a unit: what to cancel, leave and close (R-047, R-044). |
 | `crates/kapel-project/src/archive.rs` | Archive and return of a project, journaled by the owner; nothing is erased (R-134, R-044, R-099). |
 | `crates/kapel-project/src/archiveeffects.rs` | What an archive stops: give-out, open sessions and queued runs (R-134). |
+| `crates/kapel-project/src/baselinelog.rs` | Baseline entries of the requirements in the journal: the first from the base version step. |
 | `crates/kapel-project/src/card.rs` | Project card and default environment package, created at registration (R-108). |
 | `crates/kapel-project/src/connections.rs` | The connections of a project and its primary one: the checks of a list, the event that sets it and its fold (R-140, R-099). |
 | `crates/kapel-project/src/corecheck.rs` | The stored rules core checked again against the current rules and limit (R-085). |
