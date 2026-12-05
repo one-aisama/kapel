@@ -26624,3 +26624,45 @@ files = ["crates/kapel/src/fullrunner.rs"]
 size = 90
 check = "cargo test -p kapel fullrunner"
 what = """In crates/kapel/src/fullrunner.rs, when a bisection of a red snapshot starts (the branch that calls spawn_bisect) record gaterun::begin_bisect with the device name of the place (retryplace::device_name), keep the run id in the Bisecting struct, and end it when the thread is joined: Green when it found a guilty merge, NoResult when it found none, panicked or was inconclusive. The probes run on a thread with no core, so the whole bisection is one entry, not one per probe. Sweep the entries left open by a previous process with gaterun::end_left_bisects once, like the revert sweep (the swept flag), never while a bisection is running. Use the existing noted() helper for failed writes. Test: a red snapshot with several merges; while the bisection runs the run list shows one running entry on the device; after it ends the list is empty and one run_finished exists; a left open entry of a restart is ended and no other."""
+
+# ---------- units added by a sub-center for item P-054: R-102 windows files, metrics and environment page without the journal's settings or systems (SC-93b open points)
+
+[[unit]]
+id = "U-2388"
+item = "P-054"
+title = "The stderr messages of the Windows files of the runs crate are scrubbed"
+deps = []
+files = ["crates/kapel-runs/Cargo.toml", "crates/kapel-runs/src/winowner.rs", "crates/kapel-runs/src/winparts.rs", "crates/kapel-runs/src/wingrant.rs"]
+size = 40
+check = "cargo test -p kapel-runs"
+what = """The three messages run in the kapel program itself (the owner side of a Windows gate step: winowner.rs, winparts.rs, wingrant.rs are called from winstep and winprepare inside the gate; the runner process uses winrunner.rs, not these). In crates/kapel-runs add the path dependency kapel-journal (it depends only on kapel-model, so no cycle) and write the three eprintln messages through kapel_journal::corelog::line(format_args!(...)) instead (winowner.rs 'windows gate step', winparts.rs 'run folder not removed', wingrant.rs 'rights not removed from'). Add a test in the runs crate that reads the three source files with include_str! and asserts they hold no plain eprintln! call, so a later one is caught also on Linux."""
+
+[[unit]]
+id = "U-2389"
+item = "P-054"
+title = "The metrics page answers Unavailable when the settings cannot be rebuilt"
+deps = []
+files = ["crates/kapel-pages/src/metrics.rs", "crates/kapel-pages/src/backend.rs"]
+size = 40
+check = "cargo test -p kapel-pages"
+what = """In crates/kapel-pages/src/metrics.rs lines() falls back to default settings with unwrap_or_default when settings_from_events fails. Make it return Result<Vec<MetricLine>, Refusal> and answer Refusal::Unavailable(error text) for that error, like limits.rs does; update the caller in backend.rs (use ?) and the existing test there. Add a test: a corrupt setting record (as in the limits test of the same kind) makes the metrics query answer Unavailable."""
+
+[[unit]]
+id = "U-2390"
+item = "P-054"
+title = "The Environment section tells when the systems cannot be read from the journal"
+deps = []
+files = ["crates/kapel-link/src/sections.rs", "crates/kapel-pages/src/envpage.rs", "crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card/environment.rs", "crates/kapel-tui/src/sample/card.rs"]
+size = 60
+check = "cargo test -p kapel-link -p kapel-pages -p kapel-tui"
+what = """Add to kapel_link::EnvironmentSection a field systems_unreadable: Option<String> (the reason; keep deny_unknown_fields and update the round trip test). In crates/kapel-pages/src/envpage.rs set it to the error text when systems_from_journal fails (package_version stays None, the rest stays shown); adapt its tests. In the TUI add the field package_unreadable: Option<String> to the Environment struct of crates/kapel-tui/src/data/card.rs, map it in crates/kapel-tui/src/live/card/environment.rs, and fix the other constructors the compiler names. Display comes in the next unit."""
+
+[[unit]]
+id = "U-2391"
+item = "P-054"
+title = "The card shows that the package version cannot be read"
+deps = ["U-2390"]
+files = ["crates/kapel-tui/src/pages/card/info.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 40
+check = "cargo test -p kapel-tui"
+what = """In crates/kapel-tui/src/pages/card/info.rs environment_rows: when Environment.package_unreadable is set, the package version row shows a text from a new locale key (card.package_unreadable in locales/tui/card.en.toml and card.ru.toml, e.g. 'unavailable: <reason>') instead of the dash. Test: a section with the field set shows the row with the reason; one without it still shows the dash."""
