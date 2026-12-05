@@ -138,7 +138,7 @@ fn counter_part(events: &[Recorded], project: &str) -> String {
         .map(|e| {
             let data = e.data.as_ref().unwrap_or(&Value::Null);
             let field = |key: &str| data[key].as_str().map_or_else(|| data[key].to_string(), str::to_string);
-            let result = data.get("result").map(|r| format!(", result {}", field("result")));
+            let result = data.get("result").map(|_| format!(", result {}", field("result")));
             format!(
                 "counter {}: {} of {}, action {}{}\n",
                 field("counter"),
