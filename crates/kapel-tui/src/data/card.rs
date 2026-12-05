@@ -241,6 +241,16 @@ pub trait CardSource {
         Err(Refusal::Unavailable)
     }
 
+    /// Names of all connections a project can list.
+    fn connections_to_choose(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Lists these connections for the project and makes `primary` its primary one (R-140).
+    fn set_project_links(&mut self, _project: &str, _links: &[String], _primary: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
     /// Moves the connection to its next model.
     fn cycle_link_model(&mut self, _project: &str, _link: &str) -> Result<(), Refusal> {
         Err(Refusal::Unavailable)
@@ -290,6 +300,8 @@ mod tests {
         assert_eq!(Bare.environment("p"), None);
         assert_eq!(Bare.limits("p"), Vec::new());
         assert_eq!(Bare.set_limit("p", "n", 1, "y"), Err(Refusal::Unavailable));
+        assert!(Bare.connections_to_choose().is_empty());
+        assert_eq!(Bare.set_project_links("p", &[], "c"), Err(Refusal::Unavailable));
     }
 
     #[test]

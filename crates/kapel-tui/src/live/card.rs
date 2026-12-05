@@ -2,6 +2,7 @@
 
 mod environment;
 mod limits;
+mod links;
 mod merge;
 mod ownerwork;
 
@@ -164,6 +165,14 @@ impl CardSource for Live {
 
     fn set_limit(&mut self, project: &str, name: &str, value: u64, why: &str) -> Result<(), Refusal> {
         limits::set(self, project, name, value, why)
+    }
+
+    fn connections_to_choose(&self) -> Vec<String> {
+        links::names(self)
+    }
+
+    fn set_project_links(&mut self, project: &str, links: &[String], primary: &str) -> Result<(), Refusal> {
+        links::set(self, project, links, primary)
     }
 
     fn systems_to_choose(&self) -> Vec<(String, String)> {

@@ -1,6 +1,6 @@
 //! Sample information of the project card: folders, tokens, links and systems.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::data::Refusal;
 use crate::data::card::{CardInfo, Folder, Link, LinkState, TokenUse};
@@ -85,6 +85,35 @@ impl State {
             return Err(Refusal::NotFound);
         }
         self.infos.get_mut(project).ok_or(Refusal::NotFound)?.system = system.to_owned();
+        Ok(())
+    }
+
+    /// The names of the connections of all projects, each once.
+    pub fn link_names(&self) -> Vec<String> {
+        let all = self
+            .infos
+            .values()
+            .flat_map(|info| info.links.iter().map(|l| l.id.clone()));
+        all.collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
+    /// Sets the links of the project in the given order with the primary first; a new one is copied from the project that has it.
+    pub fn set_links(&mut self, project: &str, links: &[String], primary: &str) -> Result<(), Refusal> {
+        if !links.iter().any(|name| name == primary) {
+            return Err(Refusal::Invalid);
+        }
+        if links.iter().enumerate().any(|(i, name)| links[..i].contains(name)) {
+            return Err(Refusal::Invalid);
+        }
+        let all: Vec<Link> = self.infos.values().flat_map(|info| info.links.clone()).collect();
+        let mut chosen = Vec::new();
+        for name in links {
+            let own = self.infos.get(project).ok_or(Refusal::NotFound)?.links.iter();
+            let found = own.chain(all.iter()).find(|l| l.id == *name);
+            chosen.push(found.ok_or(Refusal::NotFound)?.clone());
+        }
+        chosen.sort_by_key(|l| l.id != primary);
+        self.infos.get_mut(project).ok_or(Refusal::NotFound)?.links = chosen;
         Ok(())
     }
 
