@@ -78,8 +78,16 @@ fn info_rows(card: &CardInfo) -> Vec<Row> {
 /// The package version of the environment, then one line per connected document and per rule.
 fn environment_rows(env: &Environment) -> Vec<Row> {
     let mut rows = vec![blank(), head(t("card.head_environment"))];
-    let version = env.package_version.as_deref().unwrap_or(ABSENT);
-    rows.push(kv(&t("card.package_version"), version));
+    let unreadable = env
+        .package_unreadable
+        .as_deref()
+        .map(|reason| fill("card.package_unreadable", &[("reason", reason)]));
+    let version = match (&env.package_version, unreadable) {
+        (Some(version), _) => version.clone(),
+        (None, Some(text)) => text,
+        (None, None) => ABSENT.to_owned(),
+    };
+    rows.push(kv(&t("card.package_version"), &version));
     rows.extend([blank(), head(t("card.head_documents"))]);
     rows.extend(env.documents.iter().map(|doc| kv(&doc.name, &doc.path)));
     rows.extend([blank(), head(t("card.head_rules"))]);
@@ -197,6 +205,19 @@ mod tests {
         let lines: Vec<_> = rows.iter().map(row_text).collect();
         let expected = format!("{} —", t("card.package_version"));
         assert!(lines.contains(&expected), "{lines:?}");
+    }
+
+    #[test]
+    fn an_unreadable_package_shows_the_reason() {
+        let env = Environment {
+            package_unreadable: Some("broken".to_owned()),
+            ..Environment::default()
+        };
+        let lines: Vec<_> = environment_rows(&env).iter().map(row_text).collect();
+        let reason = fill("card.package_unreadable", &[("reason", "broken")]);
+        let expected = format!("{} {reason}", t("card.package_version"));
+        assert!(lines.contains(&expected), "{lines:?}");
+        assert!(reason.contains("broken"), "{reason}");
     }
 
     #[test]
