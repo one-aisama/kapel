@@ -46,23 +46,26 @@ fn machine(row: kapel_link::Machine) -> Machine {
     }
 }
 
-/// A device of the link; it carries only the id and the state, the rest stays empty.
+/// A device of the link; the figures and the address it does not carry stay empty.
 fn device(row: DeviceRow) -> DeviceInfo {
+    // Rounded up; a device that reports no memory has none shown.
+    let memory = u32::try_from(row.memory_mib.div_ceil(1024)).ok().filter(|gb| *gb > 0);
     DeviceInfo {
+        cloud: row.kind == "cloud",
         withdrawn: row.state == WITHDRAWN,
         presence: presence(&row.state),
         name: row.id,
-        os: String::new(),
+        os: format!("{} {}", row.os, row.os_version).trim().to_owned(),
         address: String::new(),
         user: String::new(),
         key_path: String::new(),
         busy: None,
         slots: None,
         mem_used_gb: None,
-        mem_total_gb: None,
+        mem_total_gb: memory,
         cpu_percent: None,
-        programs: Vec::new(),
-        projects: Vec::new(),
+        programs: row.programs,
+        projects: row.projects,
     }
 }
 
@@ -316,6 +319,30 @@ mod tests {
         assert_eq!(source.withdraw_device("a"), Ok(None));
         let device = "a".to_owned();
         assert_eq!(*sent.borrow(), [Action::WithdrawDevice { device }]);
+    }
+
+    #[test]
+    fn a_filled_row_gives_a_filled_device() {
+        let row = DeviceRow {
+            id: "a".to_owned(),
+            state: "in_pool".to_owned(),
+            os: "Linux".to_owned(),
+            os_version: "6.1".to_owned(),
+            memory_mib: 16_000,
+            programs: vec!["git".to_owned()],
+            projects: vec!["p".to_owned()],
+            kind: "cloud".to_owned(),
+        };
+        let page = Page::Devices(vec![row]);
+        let device = live(Ok(page), Ok(Done { seq: None })).0.devices().remove(0);
+        assert_eq!(
+            (device.os.as_str(), device.mem_total_gb, device.cloud),
+            ("Linux 6.1", Some(16), true)
+        );
+        assert_eq!(
+            (device.programs, device.projects),
+            (vec!["git".to_owned()], vec!["p".to_owned()])
+        );
     }
 
     #[test]

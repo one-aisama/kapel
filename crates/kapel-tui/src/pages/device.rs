@@ -34,6 +34,11 @@ fn detail_rows(device: &DeviceInfo) -> Vec<Row> {
         fill("connect.memory", &[("used", &used), ("total", &total)])
     });
     let processor = device.cpu_percent.map(|percent| format!("{percent}%"));
+    let kind = if device.cloud {
+        "connect.kind_cloud"
+    } else {
+        "connect.kind_own"
+    };
     let mut rows = vec![kv_styled(&t("connect.device_state"), t(state), style)];
     let values = [
         ("connect.device_address", device.address.clone()),
@@ -45,6 +50,7 @@ fn detail_rows(device: &DeviceInfo) -> Vec<Row> {
         ("connect.device_processor", processor.unwrap_or_default()),
         ("connect.device_programs", device.programs.join(", ")),
         ("connect.device_projects", device.projects.join(", ")),
+        ("connect.device_kind", t(kind)),
     ];
     rows.extend(values.map(|(key, value)| kv(&t(key), value)));
     rows
@@ -178,8 +184,9 @@ mod tests {
         assert_eq!(rows[0], [t("connect.device_state"), t("connect.state_online")]);
         assert_eq!(rows[1], [t("connect.device_address"), "desk-linux.local".to_owned()]);
         assert_eq!(rows[5], [t("connect.device_places"), "2 / 16".to_owned()]);
-        assert_eq!(rows[11], [t("connect.head_device_jobs")]);
-        let jobs: Vec<_> = rows[12..].iter().map(|cells| cells[0].as_str()).collect();
+        assert_eq!(rows[10], [t("connect.device_kind"), t("connect.kind_own")]);
+        assert_eq!(rows[12], [t("connect.head_device_jobs")]);
+        let jobs: Vec<_> = rows[13..].iter().map(|cells| cells[0].as_str()).collect();
         let expected = [
             "cart tests",
             "merge fix-cart into main",
@@ -188,7 +195,16 @@ mod tests {
         ];
         assert_eq!(jobs, expected);
         let active = JobState::Active.label();
-        assert_eq!(rows[12], ["cart tests", "shop-bot", "4 min", &active]);
+        assert_eq!(rows[13], ["cart tests", "shop-bot", "4 min", &active]);
+    }
+
+    #[test]
+    fn a_cloud_device_shows_its_kind_and_programs() {
+        let mut device = sample_app().source.devices().remove(0);
+        device.cloud = true;
+        let rows = detail_rows(&device);
+        assert_eq!(rows[10].cells[1].text, t("connect.kind_cloud"));
+        assert_eq!(rows[8].cells[1].text, device.programs.join(", "));
     }
 
     #[test]

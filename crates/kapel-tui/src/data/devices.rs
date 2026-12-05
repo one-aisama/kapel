@@ -33,6 +33,8 @@ pub struct DeviceInfo {
     pub programs: Vec<String>,
     /// The names of the projects that use the device.
     pub projects: Vec<String>,
+    /// A cloud device; otherwise the device is the user's own.
+    pub cloud: bool,
     pub withdrawn: bool,
     /// Counts only while the device is not withdrawn.
     pub presence: Presence,
