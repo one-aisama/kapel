@@ -41,7 +41,8 @@ const BASE_VERSION_EVIDENCE: &str = "
 It has no file: a reviewer session reads the requirements. If it refuses them, fix the requirements.";
 
 const STACK_EVIDENCE: &str = r#"
-Write its evidence to the file .kapel/template/stack.toml with the fields context, options (2 or 3, each with name and comparison), recommended (a position in options, from 0), consequences and decision: `{ owner = { option = 0 } }` with the option the owner chooses (your recommended one until the owner speaks), or `{ pick_it_yourself = { option = 0 } }` when the owner told you to pick. An example of the format, not of the content:
+Write its evidence to the file .kapel/template/stack.toml with the fields context, options (2 or 3, each with name and comparison), recommended (a position in options, from 0), consequences and decision.
+Before the owner speaks, write your recommendation and the options, and leave decision as `{ owner = { option = 0 } }` (option is your recommended one). Do not choose for the owner. The program passes the step only after the owner's word is in the journal. Use `{ pick_it_yourself = { option = 0 } }` only when the owner told you to pick. An example of the format, not of the content:
 ```toml
 context = "a command line tool"
 options = [{ name = "Rust", comparison = "fast" }, { name = "Go", comparison = "simple" }]
@@ -134,5 +135,18 @@ mod tests {
         let plan = kapel_plan::parse_plan(example(Step::Plan)?).map_err(|error| format!("{error:?}"))?;
         assert_eq!((plan.items.len(), plan.units.len()), (1, 1));
         Ok(())
+    }
+
+    #[test]
+    fn the_stack_note_says_what_the_session_writes_before_the_owner_speaks() {
+        let note = evidence(Step::Stack);
+        for word in [
+            "recommendation",
+            "options",
+            "owner = { option",
+            "only after the owner's word is in the journal",
+        ] {
+            assert!(note.contains(word), "{word}");
+        }
     }
 }
