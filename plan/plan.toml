@@ -26821,7 +26821,7 @@ what = """A gate retried on another device ran no mutants, so such a gate could 
 id = "U-2406"
 item = "P-051"
 title = "The mutant commands are part of the reuse key of a stored gate"
-deps = ["U-2405"]
+deps = ["U-2493"]
 files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/feed.rs"]
 size = 90
 check = "cargo test -p kapel --lib gatejob"
@@ -27749,3 +27749,25 @@ files = ["crates/kapel/tests/device_return.rs"]
 size = 90
 check = "cargo test -p kapel --test device_return"
 what = """The test in tests/device_return.rs failed now and then in gates under load, green alone; the first try handed nothing in. Method: run it 40 times in a loop while another cargo test run loads the machine; read the gate failure texts kept under .bm/gates for this test name to see which assertion or wait fails; read the test for fixed sleeps, deadlines shorter than a loaded machine needs, shared temp names (process id only) and files read before a child has written them. Remove the cause; loosen no assertion, shorten no wait that guards a real condition, add no retry that hides a failure. If after real effort the test cannot be made to fail and the gate texts show a cause already fixed on main, hand in a small test-only change that removes the most likely race you found and say plainly what you saw. If the cause is in product code, fix it there and name the files."""
+
+# ---------- cut of U-2405 by the center: first draft kept retries on this device, which breaks R-064; reviewer asked for the mutants on the retried gate instead. U-2405 dropped; its draft is on unit/U-2405.
+
+[[unit]]
+id = "U-2492"
+item = "P-051"
+title = "A gate retried on another device gets the mutants step run here after it is green"
+deps = []
+files = ["crates/kapel/src/retryplace.rs", "crates/kapel/src/gatejob.rs"]
+size = 90
+check = "cargo test -p kapel --lib gatejob"
+what = """Keep the retry on another device as R-064 says (do not clear the fleet when the project has [mutants]; revert that part of the draft). When a retried gate on another device is green and the project declares [mutants], run the mutants step through gatejob/mutantrun (run_in_clone with the unit's base and store) before the result is accepted and append it to the gate; a survivor makes the gate red (R-056). Reachable from the retryplace spawn path. Draft: the dropped unit's code is on branch unit/U-2405 (git show unit/U-2405:<path>); take only the mutants addition."""
+
+[[unit]]
+id = "U-2493"
+item = "P-051"
+title = "Test: a gate retried on another device ends with the mutants step"
+deps = ["U-2492"]
+files = ["crates/kapel/src/retryplace.rs"]
+size = 70
+check = "cargo test -p kapel --lib retryplace"
+what = """Add a test selected by the check below that runs the real path: a project with [mutants] whose unit gate gave no result and is retried on a fleet device ends with a mutants step in its gate, and a project without [mutants] is unchanged (R-056, R-064)."""
