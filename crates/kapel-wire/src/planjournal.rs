@@ -2,11 +2,12 @@
 
 use crate::base::draft_in;
 use crate::plan::plan_change_event;
+use crate::rulereport::rule_items;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::Event;
 use kapel_metrics::kind::PLAN_CHANGE;
 use kapel_model::Role;
-use kapel_plan::{PlanFile, affects};
+use kapel_plan::{Item, PlanFile, affects};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -54,11 +55,27 @@ fn header(core: &Core, project: &str, plan: &PlanFile) -> Option<Event> {
     Some(draft_in(project, HEADER, Role::Program, None, data))
 }
 
+/// Records one added plan_change event for the item, shaped as `record_plan_file` records an added item.
+pub fn record_item_added(core: &mut Core, project: &str, plan: &PlanFile, item: &Item) -> Result<(), CoreError> {
+    let entry = json!(item);
+    let digest = format!("{:x}", Sha256::digest(entry.to_string()));
+    let mut event = plan_change_event(project, "added", &item.id, &item.parent, Role::Program);
+    tag(&mut event, &digest, plan, &item.id);
+    if let Some(data) = event.data.as_mut() {
+        data["entry"] = entry;
+        data["entry_kind"] = json!("item");
+    }
+    core.record(event)?;
+    Ok(())
+}
+
 /// Records one plan_change event per difference between the plan file and the journal and returns their
 /// number; a new wave or settings add one plan_header event, which is not counted.
 pub fn record_plan_file(core: &mut Core, project: &str, plan: &PlanFile) -> Result<usize, CoreError> {
     let mut entries: Vec<(&str, Vec<String>, &str, Value)> = Vec::new();
-    for i in &plan.items {
+    let from_rules = rule_items(core.events_after(0), project);
+    let extra = from_rules.iter().filter(|r| plan.items.iter().all(|i| i.id != r.id));
+    for i in plan.items.iter().chain(extra) {
         entries.push((&i.id, i.parent.clone(), "item", json!(i)));
     }
     for u in &plan.units {
@@ -159,6 +176,23 @@ unit = [
             Some((json!("removed"), json!("U-2")))
         );
         assert_eq!(record_plan_file(&mut core, "p", &plan(&dropped))?, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_rule_item_enters_the_plan_once_and_survives_the_next_record() -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, mut core) = open("rule")?;
+        let written = plan(PLAN);
+        record_plan_file(&mut core, "p", &written)?;
+        let known = vec!["R-9".to_string()];
+        crate::rulereport::apply(&mut core, "p", &written, 1, &known, "VIOLATED: R-9 | a.rs", "rev")?;
+        let events = core.events_after(0);
+        let rebuilt = crate::planrebuild::from_journal(events, "p").ok_or("no plan")?;
+        let found = rebuilt.items.iter().find(|i| i.id == "RULE-1");
+        assert_eq!(found.map(|i| i.parent.clone()), Some(vec!["R-9".to_string()]));
+        let before = data_of(&core, PLAN_CHANGE).len();
+        assert_eq!(record_plan_file(&mut core, "p", &written)?, 0);
+        assert_eq!(data_of(&core, PLAN_CHANGE).len(), before);
         Ok(())
     }
 
