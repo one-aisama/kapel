@@ -32,7 +32,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] [--project <dir>]... [--device <id> (with exactly one --project)] | start [--journal <path>] [--socket <path>] | status [--socket <path>] | stop [--socket <path>] | register --project <dir> --kind new|existing [--journal <path>] [--socket <path>] | step <step> --project <dir> [--journal <path>] [--socket <path>] | device list | device connect <id> --project <folder> [--journal <path>] | tui [--sample] [--lang ru|en] [--shot <id> [WxH]]";
+const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] [--project <dir>]... [--device <id> (with exactly one --project)] | start [--journal <path>] [--socket <path>] [--project <dir>]... | status [--socket <path>] | stop [--socket <path>] | register --project <dir> --kind new|existing [--journal <path>] [--socket <path>] | step <step> --project <dir> [--journal <path>] [--socket <path>] | device list | device connect <id> --project <folder> [--journal <path>] | tui [--sample] [--lang ru|en] [--shot <id> [WxH]]";
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
@@ -49,6 +49,8 @@ enum Command {
     Start {
         journal: Option<PathBuf>,
         socket: Option<PathBuf>,
+        /// The folders handed to the core when `start` launches it.
+        projects: Vec<PathBuf>,
     },
     Status {
         socket: Option<PathBuf>,
@@ -110,7 +112,7 @@ fn parse(args: &[String]) -> Result<Command, &'static str> {
         match flag {
             "--journal" if !matches!(name, Some("status" | "stop")) => journal = Some(value),
             "--socket" => socket = Some(value),
-            "--project" if matches!(name, Some("serve" | "register" | "step")) => projects.push(value),
+            "--project" if matches!(name, Some("serve" | "start" | "register" | "step")) => projects.push(value),
             "--device" if name == Some("serve") => device = Some(value.to_str().ok_or(USAGE)?.to_string()),
             "--kind" if name == Some("register") => {
                 kind = Some(match value.to_str() {
@@ -133,7 +135,11 @@ fn parse(args: &[String]) -> Result<Command, &'static str> {
             projects,
             device,
         }),
-        Some("start") => Ok(Command::Start { journal, socket }),
+        Some("start") => Ok(Command::Start {
+            journal,
+            socket,
+            projects,
+        }),
         Some("status") => Ok(Command::Status { socket }),
         Some("stop") => Ok(Command::Stop { socket }),
         Some("register") => Ok(Command::Register {
@@ -294,13 +300,16 @@ fn mark_core() -> std::io::Result<()> {
 }
 
 /// Makes sure a core answers on `socket`, starting a detached one if none does; exit code 1 when it cannot.
-fn start(journal: &Path, socket: &Path) -> i32 {
+fn start(journal: &Path, socket: &Path, projects: &[PathBuf]) -> i32 {
     if UnixStream::connect(socket).is_ok() {
         println!("kapel core is already running");
+        if !projects.is_empty() {
+            println!("the given project folders were not applied: the running core keeps its own");
+        }
         return 0;
     }
     let log = journal.with_file_name("core.log");
-    match std::env::current_exe().and_then(|exe| launch(&exe, journal, socket, &log)) {
+    match std::env::current_exe().and_then(|exe| launch(&exe, journal, socket, projects, &log)) {
         Ok(pid) => {
             println!("kapel core started, pid {pid}");
             0
@@ -401,8 +410,12 @@ fn main() {
                 2
             }
         },
-        Command::Start { journal, socket } => match (journal.or(default_journal), socket.or(default_socket)) {
-            (Some(journal), Some(socket)) => start(&journal, &socket),
+        Command::Start {
+            journal,
+            socket,
+            projects,
+        } => match (journal.or(default_journal), socket.or(default_socket)) {
+            (Some(journal), Some(socket)) => start(&journal, &socket, &projects),
             _ => {
                 eprintln!("kapel start: no home directory; pass --journal and --socket");
                 2
@@ -530,6 +543,8 @@ mod tests {
         assert!(matches!(device, Ok(Command::Serve { device: Some(_), .. })));
         let two = parse(&args(&["kapel", "serve", "--project", "d", "--project", "e"]));
         assert!(matches!(two, Ok(Command::Serve { projects, .. }) if projects == ["d", "e"].map(PathBuf::from)));
+        let start = parse(&args(&["kapel", "start", "--project", "d", "--project", "e"]));
+        assert!(matches!(start, Ok(Command::Start { projects, .. }) if projects == ["d", "e"].map(PathBuf::from)));
         let status = parse(&args(&["kapel", "status", "--socket", "s"]));
         assert_eq!(
             status,
@@ -587,7 +602,8 @@ mod tests {
             &["kapel", "stop", "--journal", "j"],
             &["kapel", "serve", "--socket"],
             &["kapel", "status", "--project", "d"],
-            &["kapel", "start", "--project", "d"],
+            &["kapel", "start", "--device", "x"],
+            &["kapel", "start", "--kind", "new"],
             &["kapel", "serve", "--device", "x"],
             &["kapel", "serve", "--project", "d", "--project", "e", "--device", "x"],
             &["kapel", "register", "--project", "d", "--kind", "new", "--device", "x"],

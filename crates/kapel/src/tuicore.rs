@@ -9,6 +9,7 @@ use kapel_tui::linkcache::LinkCache;
 use kapel_tui::live::Live;
 use kapel_tui::nocore::CoreAccess;
 use kapel_tui::source::Source;
+use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::Shutdown;
 use std::path::{Path, PathBuf};
@@ -52,7 +53,7 @@ impl CoreAccess for TuiCore {
         }
         let log = self.journal.with_file_name("core.log");
         (self.program)()
-            .and_then(|program| launch(&program, &self.journal, &self.socket, &log))
+            .and_then(|program| launch(&program, &self.journal, &self.socket, &[], &log))
             .map(drop)
             .map_err(|e| format!("{e}; see {}", log.display()))
     }
@@ -77,18 +78,28 @@ fn health_reply(mut stream: UnixStream) -> Option<String> {
     }
 }
 
-/// Starts `serve` of `program` and waits for its socket; a core that does not get there is killed. Prints nothing.
-pub fn launch(program: &Path, journal: &Path, socket: &Path, log: &Path) -> io::Result<u32> {
-    for dir in [journal.parent(), socket.parent()].into_iter().flatten() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let args = [
+/// The arguments of `serve`: the journal, the socket and a `--project` per folder of `projects`.
+fn serve_args(journal: &Path, socket: &Path, projects: &[PathBuf]) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec![
         "serve".into(),
         "--journal".into(),
         journal.into(),
         "--socket".into(),
         socket.into(),
     ];
+    for project in projects {
+        args.extend(["--project".into(), project.into()]);
+    }
+    args
+}
+
+/// Starts `serve` of `program` for the `projects` and waits for its socket; a core that does not get there is killed.
+/// Prints nothing.
+pub fn launch(program: &Path, journal: &Path, socket: &Path, projects: &[PathBuf], log: &Path) -> io::Result<u32> {
+    for dir in [journal.parent(), socket.parent()].into_iter().flatten() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let args = serve_args(journal, socket, projects);
     // Windows gets longer: the start goes through PowerShell, which is slow to start.
     let deadline = Instant::now() + Duration::from_secs(if cfg!(windows) { 20 } else { 5 });
     let mut core = start_core(program, &args, log, deadline)?;
@@ -141,6 +152,15 @@ mod tests {
         stream.read_to_string(&mut String::new())?;
         stream.write_all(reply.as_bytes())?;
         stream.shutdown(Shutdown::Write)
+    }
+
+    #[test]
+    fn the_core_gets_a_project_argument_per_folder() {
+        let (journal, socket) = (Path::new("j"), Path::new("s"));
+        let none = serve_args(journal, socket, &[]);
+        assert_eq!(none, ["serve", "--journal", "j", "--socket", "s"].map(OsString::from));
+        let two = serve_args(journal, socket, &["a".into(), "b".into()]);
+        assert_eq!(two[5..], ["--project", "a", "--project", "b"].map(OsString::from));
     }
 
     #[test]
