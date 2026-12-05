@@ -27185,3 +27185,52 @@ files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/backend.rs"]
 size = 50
 check = "cargo test -p kapel-link -p kapel-pages"
 what = """R-144, R-088. New action SetNetworked {project, value: bool} in kapel-link action.rs (the owner's change; add it to the sample list of the serde test) and its dispatch in kapel-pages backend.rs to networked::set. Tests: the action round-trips through serde; the backend records the fact."""
+
+# Item added by a sub-center for the center: SC-122: the unit gate of a new project is derived from its verified skeleton (R-110)
+[[item]]
+id = "P-074"
+title = "The unit gate of a new project comes from its skeleton"
+parent = ["R-110"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-074: SC-122: the unit gate of a new project is derived from its verified skeleton (R-110)
+
+[[unit]]
+id = "U-2441"
+item = "P-074"
+title = "kapel-project: gate steps derived from skeleton.toml"
+deps = []
+files = ["crates/kapel-project/src/skeletongate.rs", "crates/kapel-project/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-project"
+what = """R-110. New file crates/kapel-project/src/skeletongate.rs (module line in lib.rs). `derive_gate(text: &str) -> Result<Vec<GateStep>, DeriveError>` reads the text of skeleton.toml (keys build, linter, tests, timeout in seconds, default 600) and returns the gate steps the stack decides: one heavy step each named build, lint, test with the command of the key; blank keys give no step. Refuses (error) a skeleton with no tests command, a non-string command and a bad timeout. `merge_owner(derived: Vec<GateStep>, owner: Vec<GateStep>) -> Vec<GateStep>` keeps every owner-added step; an owner step with the name of a derived one replaces it; derived steps come first. Tests with sample skeletons of two stacks (a Rust one with cargo commands and a Node one with npm commands): the steps follow each stack's commands; no tests key is refused; owner steps are kept and a same-name owner step wins."""
+
+[[unit]]
+id = "U-2442"
+item = "P-074"
+title = "kapel: the loaded project carries the derived gate"
+deps = ["U-2441"]
+files = ["crates/kapel/src/skeletonwire.rs", "crates/kapel/src/projectfiles.rs", "crates/kapel/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-110. In crates/kapel/src/projectfiles.rs read_local: after parsing .kapel/project.toml, when .kapel/template/skeleton.toml exists in the project folder, replace `gate` with merge_owner(derive_gate(text)?, owner gate) (new helper `with_skeleton_gate(file, repo)` in a new file crates/kapel/src/skeletonwire.rs); no skeleton.toml leaves the project as written; a skeleton with no tests command makes the load fail with a message naming the file. Every consumer of the project gate (gate_steps in feed.rs, full run, remote gate) gets the steps through this load. Tests: a project folder with a Rust-stack skeleton and one owner [[gate]] step loads with derived build, lint, test steps plus the owner step; the same with a Node-stack skeleton; no tests key is refused; no skeleton keeps the owner gate unchanged."""
+
+[[unit]]
+id = "U-2443"
+item = "P-074"
+title = "kapel: the Skeleton step journals the derived gate steps"
+deps = ["U-2441"]
+files = ["crates/kapel/src/wire_steps.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """R-110. In crates/kapel/src/wire_steps.rs, Step::Skeleton: after the skeleton is green and recorded, add to the recorded event data the key `gate_steps`: the list (name, run, heavy, timeout) that derive_gate gives for the skeleton.toml of the project (the same text the step ran). A skeleton with no tests command is already refused by the step; keep that. Test: the existing skeleton step test (green case) also reads the journaled event and finds gate steps named build, lint, test with the commands of skeleton.toml."""
+
+[[unit]]
+id = "U-2444"
+item = "P-074"
+title = "kapel: end-to-end test of the gate from the skeleton"
+deps = ["U-2442", "U-2443"]
+files = ["crates/kapel/tests/skeleton_gate.rs"]
+size = 90
+check = "cargo test -p kapel --test skeleton_gate"
+what = """R-110. New test file crates/kapel/tests/skeleton_gate.rs: through the stand-in claude of creation_walk.rs, a new project goes through the Skeleton step with a stack's skeleton; then the project loaded by the core has the derived gate steps and an empty unit on it passes the gate steps (build, lint, test run and give an outcome); a project whose skeleton has no tests command is refused at load. Two stacks (Rust and Node sample commands that are plain shell commands such as true, so no toolchain is needed)."""
