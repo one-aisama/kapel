@@ -9,12 +9,16 @@ use std::thread::JoinHandle;
 use kapel_journal::Recorded;
 use kapel_project::template::Step;
 
-use crate::remoteclone::core_git;
+use crate::remoteclone::{RemoteRepo, core_git};
+use crate::remotepull::pull_tree;
 use crate::stepattempt::{Attempt, attempt, commit_folder};
 use crate::wire_steps::StepEnv;
 
 /// What the thread gives: the main tip and, unless nothing changed since a refusal, the outcome.
 type Given = (Vec<u8>, Option<Attempt>);
+
+/// The device mirror of a remote project: the device and the folder of the creation session on it.
+pub(crate) type Mirror = Option<(Arc<RemoteRepo>, String)>;
 
 /// An attempt of the session `number` that runs on its thread.
 pub(crate) struct Running {
@@ -27,6 +31,8 @@ pub(crate) struct Running {
 
 impl Running {
     /// Starts an attempt on `step`; `refused` is the step, main tip and owner words of the last refused one.
+    /// A `mirror` is pulled into `folder` first; a failed pull is a refused attempt.
+    #[allow(clippy::too_many_arguments, reason = "each is one input of the attempt thread")]
     pub(crate) fn start(
         folder: PathBuf,
         env: Arc<StepEnv>,
@@ -35,8 +41,14 @@ impl Running {
         step: Step,
         words: usize,
         refused: Option<(Step, Vec<u8>, usize)>,
+        mirror: Mirror,
     ) -> Running {
         let thread = std::thread::spawn(move || {
+            if let Some((remote, from)) = mirror
+                && let Err(error) = pull_tree(&remote, &from, &folder)
+            {
+                return (Vec::new(), Some(Attempt::Refused(error)));
+            }
             // This commit shows whether the files changed since a refusal; the attempt reports its failure.
             drop(commit_folder(&folder));
             // Without a tip the attempt still runs and says what is wrong with the repository.
@@ -87,7 +99,7 @@ mod tests {
         let step = Step::Description;
         let run = |refused| {
             let (folder, env) = (dir.0.clone(), Arc::clone(&env));
-            Running::start(folder, env, Vec::new(), "creation-1".into(), step, 0, refused).join()
+            Running::start(folder, env, Vec::new(), "creation-1".into(), step, 0, refused, None).join()
         };
         let (tip, outcome) = run(None)?;
         assert!(matches!(outcome, Some(Attempt::NotWritten)), "{outcome:?}");
