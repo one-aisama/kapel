@@ -162,6 +162,10 @@ impl CardSource for Live {
         }
     }
 
+    fn set_limit(&mut self, project: &str, name: &str, value: u64, why: &str) -> Result<(), Refusal> {
+        limits::set(self, project, name, value, why)
+    }
+
     fn systems_to_choose(&self) -> Vec<(String, String)> {
         let Some(Page::Systems(rows)) = self.page(&Query::Systems) else {
             return Vec::new();

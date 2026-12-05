@@ -139,6 +139,11 @@ pub enum Action {
         value: String,
         why: String,
     },
+    /// The owner's record that a project serves a network or stores user data (R-144, R-088).
+    SetNetworked {
+        project: String,
+        value: bool,
+    },
     AnswerStep {
         project: String,
         step: String,
@@ -166,6 +171,12 @@ pub enum Action {
     SendMessage {
         session: String,
         text: String,
+    },
+    /// The owner's command to a session by its number: `command` is one of compact, context, usage, model; `args` are its words (R-125).
+    SessionCommand {
+        session: String,
+        command: String,
+        args: Vec<String>,
     },
     /// A word of the owner that no page of a step or notification asks for; `kind` is the machine name of the word kind (R-020).
     GiveWord {
@@ -295,6 +306,10 @@ mod tests {
                 value: s(),
                 why: s(),
             },
+            Action::SetNetworked {
+                project: s(),
+                value: true,
+            },
             Action::AnswerStep {
                 project: s(),
                 step: s(),
@@ -318,6 +333,11 @@ mod tests {
             Action::SendMessage {
                 session: s(),
                 text: s(),
+            },
+            Action::SessionCommand {
+                session: s(),
+                command: s(),
+                args: vec![s()],
             },
             Action::GiveWord {
                 project: s(),

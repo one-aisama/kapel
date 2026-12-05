@@ -225,6 +225,11 @@ pub trait CardSource {
         Vec::new()
     }
 
+    /// Changes a numeric setting of the project and keeps the reason in its history (R-106).
+    fn set_limit(&mut self, _project: &str, _name: &str, _value: u64, _why: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
     /// Names and descriptions of the systems a project can use.
     fn systems_to_choose(&self) -> Vec<(String, String)> {
         Vec::new()
@@ -282,6 +287,7 @@ mod tests {
         assert_eq!(Bare.merge_state("p"), None);
         assert_eq!(Bare.environment("p"), None);
         assert_eq!(Bare.limits("p"), Vec::new());
+        assert_eq!(Bare.set_limit("p", "n", 1, "y"), Err(Refusal::Unavailable));
     }
 
     #[test]

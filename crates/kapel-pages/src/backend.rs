@@ -3,8 +3,8 @@
 use crate::live::{Job, Live};
 use crate::{
     answer, attemptpage, card, connect, connectionactions, conversationpage, create, declared, deviceactions, envpage,
-    helpaction, jobs, journalpage, lifecycle, limits, mergepage, metrics, newdefaults, notices, ownerword, projects,
-    remarkaction, runpage, sessionactions, stepword, structure, systemactions, systempage, tree, tuisettings,
+    helpaction, jobs, journalpage, lifecycle, limits, mergepage, metrics, networked, newdefaults, notices, ownerword,
+    projects, remarkaction, runpage, sessionactions, stepword, structure, systemactions, systempage, tree, tuisettings,
     usageaction, versions, viewaction, withdrawunit,
 };
 use kapel_core::core::Core;
@@ -211,7 +211,7 @@ impl<L: Live> Backend<L> {
             }
             (Query::ProjectMetrics { .. }, Some(p)) => {
                 let rules = self.live.rules(p);
-                Page::ProjectMetrics(metrics::lines(events, p, now_ms, &rules))
+                Page::ProjectMetrics(metrics::lines(events, p, now_ms, &rules)?)
             }
             (Query::ProjectVersions { .. }, Some(p)) => {
                 let page = versions::page(events, p).map_err(|e| Refusal::Refused(e.to_string()))?;
@@ -375,6 +375,11 @@ impl<L: Live> Pages for Backend<L> {
     }
 
     fn act(&mut self, core: &mut Core, action: &Action) -> Result<Done, Refusal> {
+        if matches!(action, Action::ArchiveProject { .. } | Action::WithdrawDevice { .. })
+            && let Some(list) = self.live.runs(core.events_after(0))
+        {
+            self.list = list;
+        }
         let live = &mut self.live;
         match action {
             Action::Answer { notification, reply } => answer::answer(core, live, notification, reply, now_ms()),
@@ -448,6 +453,7 @@ impl<L: Live> Pages for Backend<L> {
                 value,
                 why,
             } => declared::set(core, project, name, value, why, now_ms()),
+            Action::SetNetworked { project, value } => networked::set(core, project, *value),
             Action::NewSession { .. } => {
                 let texts = session_texts(action);
                 let texts = texts.ok_or_else(|| Refusal::Unavailable("not served yet".to_string()))?;
@@ -455,6 +461,7 @@ impl<L: Live> Pages for Backend<L> {
             }
             Action::ContinueSession { number, message } => sessionactions::resume(core, live, number, message),
             Action::SendMessage { session, text } => sessionactions::say(core, live, session, text),
+            Action::SessionCommand { .. } => Err(Refusal::Unavailable("not served yet".to_string())),
             Action::GiveWord {
                 project,
                 kind,
@@ -496,6 +503,8 @@ mod tests {
     use kapel_metrics::MetricId;
     use kapel_model::Role;
     use kapel_plan::ItemOutcome;
+    use kapel_runs::list::Run;
+    use kapel_runs::run::{ProjectId, Requirements, RunId, RunKind};
     use kapel_wire::itemoutcome::{OutcomeAsk, record};
     use kapel_wire::planjournal::record_plan_file;
     use kapel_wire::settingslog::settings_from_events;
@@ -536,7 +545,7 @@ mod tests {
         let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-metrics-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;
         let mut core = Core::open(&dir.0.join("j.jsonl"))?;
-        let empty = metrics::lines(&[], "p", 0, &[]);
+        let empty = metrics::lines(&[], "p", 0, &[]).map_err(|e| format!("{e:?}"))?;
         assert_eq!(empty.len(), MetricId::ALL.len());
         let no_data = |line: &MetricLine| line.entries.iter().all(|e| e.figure == MetricFigure::NoData);
         assert!(empty.iter().all(no_data), "{empty:?}");
@@ -556,6 +565,22 @@ mod tests {
         let appeals = lines.iter().find(|l| l.name == MetricId::OwnerAppeals.name());
         let figures: Option<Vec<_>> = appeals.map(|l| l.entries.iter().map(|e| e.figure.clone()).collect());
         assert_eq!(figures, Some(vec![MetricFigure::Number { milli: 2000 }]));
+        Ok(())
+    }
+
+    #[test]
+    fn a_corrupt_setting_record_makes_the_metrics_query_unavailable() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-metrics-bad-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        let who = json!({"role": "program"});
+        let data = json!({"name": "merge_window"});
+        let event = json!({"seq": 0, "kind": "setting_changed", "project": "p", "who": who, "data": data});
+        core.record(serde_json::from_value(event)?)?;
+        let query = Query::ProjectMetrics { project: "p".into() };
+        let page = Backend::new(NoLive).page_at(&core, &query, 0);
+        assert!(matches!(page, Err(Refusal::Unavailable(_))), "{page:?}");
         Ok(())
     }
 
@@ -849,6 +874,68 @@ mod tests {
         Ok(())
     }
 
+    /// Gives a run list with waiting runs of the project `p`, run 2 pinned to the device `d1`.
+    struct Runs;
+
+    impl Live for Runs {
+        fn runs(&mut self, _events: &[Recorded]) -> Option<RunList> {
+            let mut list = RunList::default();
+            for (id, device) in [(1, None), (2, Some("d1".to_owned()))] {
+                list.enqueue(Run {
+                    id: RunId(id),
+                    project: ProjectId("p".to_owned()),
+                    kind: RunKind::Short,
+                    requirements: Requirements {
+                        device,
+                        ..Requirements::default()
+                    },
+                    enqueued_at: id,
+                });
+            }
+            Some(list)
+        }
+
+        fn device_cards(&mut self, _events: &[Recorded]) -> Vec<kapel_device::DeviceCard> {
+            let card = "[[device]]\nid = \"d1\"\nos = \"linux\"\nos_version = \"1.0\"\nmemory_mib = 1024\n\
+                        env_version = \"0.1\"\nprojects = [\"p\"]\nkind = \"own\"\n\
+                        [device.processor]\ncores = 2\nmodel = \"x\"\n[device.programs]\ngit = \"2.50\"\n";
+            kapel_device::parse_devices(card).unwrap_or_default()
+        }
+    }
+
+    fn kinds(core: &Core) -> Vec<String> {
+        core.events_after(0).iter().map(|r| r.event().kind.clone()).collect()
+    }
+
+    #[test]
+    fn an_archive_cancels_the_waiting_runs_the_live_gives() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-runs-a-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        let mut backend = Backend::new(Runs);
+        let action = Action::ArchiveProject { project: "p".into() };
+        backend.act(&mut core, &action).map_err(|e| format!("{e:?}"))?;
+        let cancelled = kinds(&core).iter().filter(|k| *k == "run_cancelled").count();
+        assert_eq!((cancelled, backend.list.runs().len()), (2, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn a_withdraw_unpins_the_waiting_run_the_live_gives() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-runs-w-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        put(&mut core, "device_added", Some("d1"), json!({}))?;
+        let mut backend = Backend::new(Runs);
+        let action = Action::WithdrawDevice { device: "d1".into() };
+        backend.act(&mut core, &action).map_err(|e| format!("{e:?}"))?;
+        assert!(kinds(&core).contains(&"run_unpinned".to_owned()));
+        assert!(backend.list.pinned_to("d1").is_empty());
+        Ok(())
+    }
+
     /// Names each outside session after the project and the number of events it was handed.
     struct Outsiders;
 
@@ -1072,6 +1159,29 @@ mod tests {
         }
         let arrived = [(None, "make one".to_string()), (Some("web".to_string()), String::new())];
         assert_eq!(backend.live.0, arrived);
+        Ok(())
+    }
+
+    #[test]
+    fn a_networked_fact_reaches_the_journal_through_act() -> R {
+        let dir = std::env::temp_dir().join(format!("kapel-pages-backend-networked-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        register(&mut core)?;
+        let mut backend = Backend::new(NoLive);
+        let set = |project: &str| Action::SetNetworked {
+            project: project.into(),
+            value: true,
+        };
+        let done = backend.act(&mut core, &set("p"));
+        assert!(matches!(done, Ok(Done { seq: Some(_) })), "{done:?}");
+        let facts = kapel_wire::declaredfacts::project_facts(core.events_after(0), "p");
+        assert_eq!(
+            facts,
+            [kapel_env::declared::Fact::New, kapel_env::declared::Fact::Networked]
+        );
+        assert!(backend.act(&mut core, &set("nope")).is_err());
+        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 

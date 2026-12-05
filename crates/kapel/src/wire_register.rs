@@ -1,6 +1,7 @@
 //! Registration of a project in the common journal, with the default environment package (R-108).
 
 use kapel_core::core::Core;
+use crate::defaultsystem::elements;
 use kapel_env::class::{Class, Element, ElementKind, Topic};
 use kapel_env::package::{Package, Version};
 use kapel_journal::{Event, Recorded, Who};
@@ -11,10 +12,10 @@ use kapel_system::shipped::DEFAULT_SYSTEM;
 use kapel_wire::projectlife::switch_project_system;
 use kapel_wire::systemword::systems_from_journal;
 
-/// The environment package of a project that has chosen no system: a rule per general code rule, no docs.
+/// The environment package of a project that has chosen no system: the general code rules, then the default system content, no docs.
 pub fn default_package() -> Result<Package, String> {
     let rules = kapel_env::generalrules::general_code_rules().map_err(|e| format!("the general code rules: {e:?}"))?;
-    let elements = rules.rules().iter().map(|rule| Element {
+    let general = rules.rules().iter().map(|rule| Element {
         id: rule.id.clone(),
         kind: ElementKind::Rule,
         class: Class::Quality,
@@ -23,8 +24,8 @@ pub fn default_package() -> Result<Package, String> {
         text: rule.text.clone(),
     });
     Ok(Package {
-        version: Version(1),
-        elements: elements.collect(),
+        version: Version(2),
+        elements: general.chain(elements()).collect(),
         docs: Vec::new(),
     })
 }
@@ -73,15 +74,36 @@ mod tests {
     fn the_default_package_is_valid() -> Result<(), String> {
         let package = default_package()?;
         assert_eq!(package.validate(), Ok(()));
-        assert_eq!((package.version, package.docs.len()), (Version(1), 0));
+        assert_eq!((package.version, package.docs.len()), (Version(2), 0));
         Ok(())
     }
 
     #[test]
-    fn every_element_of_the_default_package_is_a_rule() -> Result<(), String> {
+    fn the_rules_are_the_general_rules_and_the_others_settings_and_norms() -> Result<(), String> {
+        let general = kapel_env::generalrules::general_code_rules().map_err(|e| format!("{e:?}"))?;
         let elements = default_package()?.elements;
-        assert!(!elements.is_empty());
-        assert!(elements.iter().all(|e| e.kind == ElementKind::Rule));
+        let rules = elements.iter().filter(|e| e.kind == ElementKind::Rule);
+        assert_eq!(rules.count(), general.rules().len());
+        let mut others = elements.iter().filter(|e| e.kind != ElementKind::Rule);
+        assert!(others.clone().count() > 0);
+        assert!(others.all(|e| matches!(e.kind, ElementKind::Setting | ElementKind::Norm)));
+        Ok(())
+    }
+
+    #[test]
+    fn the_registered_project_card_holds_the_settings() -> Result<(), String> {
+        let who: Who = serde_json::from_value(serde_json::json!({"role": "owner"})).map_err(|e| e.to_string())?;
+        let registration = register_event(&[], "demo", ProjectKind::New, who)?
+            .ok_or("registered twice")?
+            .0;
+        assert_eq!(registration.card.package, Version(2));
+        assert!(
+            registration
+                .package
+                .elements
+                .iter()
+                .any(|e| e.id == "req_characteristics")
+        );
         Ok(())
     }
 
