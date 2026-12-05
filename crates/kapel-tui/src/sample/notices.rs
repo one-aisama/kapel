@@ -9,7 +9,7 @@ use crate::data::work::WorkSource;
 /// Sample state of the Notifications window.
 pub struct State {
     /// The open yes or no items; questions are read from the sessions.
-    pending: Vec<Notice>,
+    pub(crate) pending: Vec<Notice>,
 }
 
 impl Default for State {
