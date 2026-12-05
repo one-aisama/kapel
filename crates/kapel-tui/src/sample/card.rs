@@ -14,6 +14,8 @@ use crate::text;
 pub struct State {
     pub projects: BTreeMap<String, Structure>,
     pub info: super::cardinfo::State,
+    /// The numeric settings by project; only the first sample project has any.
+    pub limits: BTreeMap<String, Vec<Limit>>,
 }
 
 type Works<'a> = &'a [(&'a str, WorkState)];
@@ -88,9 +90,25 @@ impl Default for State {
             done: Vec::new(),
         };
         let named = [("shop-bot", shop), ("crm-sync", crm), ("kapel", kapel)];
+        let limit = |name: &str, value, history| Limit {
+            name: name.to_owned(),
+            value,
+            history,
+        };
+        let raised = LimitChange {
+            was: 4,
+            became: 6,
+            who: "owner".to_owned(),
+            why: "more units finish at once".to_owned(),
+        };
+        let shop_limits = vec![
+            limit("merge_window", 6, vec![raised]),
+            limit("rules_core_limit", 200, Vec::new()),
+        ];
         Self {
             projects: named.map(|(n, s)| (n.to_owned(), s)).into(),
             info: Default::default(),
+            limits: BTreeMap::from([("shop-bot".to_owned(), shop_limits)]),
         }
     }
 }
@@ -182,24 +200,21 @@ impl CardSource for Sample {
     }
 
     fn limits(&self, project: &str) -> Vec<Limit> {
-        if project != "shop-bot" {
-            return Vec::new();
-        }
-        let limit = |name: &str, value, history| Limit {
-            name: name.to_owned(),
-            value,
-            history,
-        };
-        let raised = LimitChange {
-            was: 4,
-            became: 6,
-            who: "owner".to_owned(),
-            why: "more units finish at once".to_owned(),
-        };
-        vec![
-            limit("merge_window", 6, vec![raised]),
-            limit("rules_core_limit", 200, Vec::new()),
-        ]
+        self.card.limits.get(project).cloned().unwrap_or_default()
+    }
+
+    fn set_limit(&mut self, project: &str, name: &str, value: u64, why: &str) -> Result<(), Refusal> {
+        let rows = self.card.limits.get_mut(project).ok_or(Refusal::NotFound)?;
+        let row = rows.iter_mut().find(|l| l.name == name).ok_or(Refusal::NotFound)?;
+        let (who, why) = ("owner".to_owned(), why.to_owned());
+        row.history.push(LimitChange {
+            was: row.value,
+            became: value,
+            who,
+            why,
+        });
+        row.value = value;
+        Ok(())
     }
 
     fn systems_to_choose(&self) -> Vec<(String, String)> {
@@ -302,6 +317,21 @@ mod tests {
         assert_eq!(shown, [(6, 1), (200, 0)]);
         assert_eq!(limits[0].history[0].became, limits[0].value);
         assert!(sample.limits("crm-sync").is_empty());
+    }
+
+    #[test]
+    fn setting_a_sample_limit_grows_its_history() {
+        let mut sample = Sample::default();
+        assert_eq!(sample.set_limit("shop-bot", "rules_core_limit", 250, "bigger"), Ok(()));
+        let row = &sample.limits("shop-bot")[1];
+        assert_eq!((row.value, row.history.len()), (250, 1));
+        let last = &row.history[0];
+        assert_eq!((last.was, last.became, last.why.as_str()), (200, 250, "bigger"));
+        assert_eq!(sample.set_limit("shop-bot", "nope", 1, "x"), Err(Refusal::NotFound));
+        assert_eq!(
+            sample.set_limit("crm-sync", "merge_window", 1, "x"),
+            Err(Refusal::NotFound)
+        );
     }
 
     #[test]
