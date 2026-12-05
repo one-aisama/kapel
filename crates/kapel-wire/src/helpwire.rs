@@ -1,6 +1,7 @@
 //! Check triggers and "did not help" marks in the journal; no inbox item is made (R-089, R-097).
 
 use crate::base::draft_in;
+use crate::settingslog::settings_from_events;
 use crate::systemword::systems_from_journal;
 use kapel_core::core::{Core, CoreError};
 use kapel_env::change::Actor;
@@ -48,7 +49,7 @@ pub fn mark_not_helped(
     );
     marked.cause = cause;
     core.record(marked).map_err(HelpError::Journal)?;
-    judge(core, project, check, DEFAULT_LIMIT_PERCENT)
+    judge(core, project, check)
 }
 
 /// The triggers and marks of one check in the journal of one project.
@@ -70,7 +71,12 @@ fn stats_of(core: &Core, project: &str, check: &str) -> CheckStats {
 
 /// After a mark: a quality check above the limit is switched off with a record; a security check stays on and
 /// only gets the needs-fix record (R-089).
-pub fn judge(core: &mut Core, project: &str, check: &str, limit_percent: u32) -> Result<(), HelpError> {
+pub fn judge(core: &mut Core, project: &str, check: &str) -> Result<(), HelpError> {
+    let limit_percent = settings_from_events(core.events_after(0), project)
+        .ok()
+        .and_then(|s| s.get("check_not_helped_percent"))
+        .and_then(|v| u32::try_from(v).ok())
+        .unwrap_or(DEFAULT_LIMIT_PERCENT);
     let stats = stats_of(core, project, check);
     let mut store = systems_from_journal(core.events_after(0)).map_err(|e| HelpError::Switch(format!("{e:?}")))?;
     let found = store.names().into_iter().find_map(|name| {
@@ -109,6 +115,7 @@ pub fn judge(core: &mut Core, project: &str, check: &str, limit_percent: u32) ->
 mod tests {
     use super::*;
     use crate::projectlife::switch_project_system;
+    use crate::settingslog::change_setting;
     use crate::systemchecks::system_checks;
     use crate::systemword::{Asked, create_system};
     use crate::testdir::TestDir;
@@ -228,8 +235,20 @@ mod tests {
         mark_not_helped(&mut core, "kapel", "style", "noise", Role::Center, None).map_err(|e| format!("{e:?}"))?;
         assert_eq!(count(&core, "check_switched_off"), 1);
         assert!(system_checks("kapel", "U-1", core.events_after(0))?.is_empty());
-        judge(&mut core, "kapel", "style", DEFAULT_LIMIT_PERCENT).map_err(|e| format!("{e:?}"))?;
+        judge(&mut core, "kapel", "style").map_err(|e| format!("{e:?}"))?;
         assert_eq!(count(&core, "check_switched_off"), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_raised_limit_from_the_settings_leaves_the_check_on() -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, mut core) = core_with_check("raised", Class::Quality, 9)?;
+        let mut settings = kapel_metrics::settings::Settings::default();
+        let name = "check_not_helped_percent";
+        change_setting(&mut core, &mut settings, "kapel", name, 20, "owner", "noisy checks", 1)?;
+        mark_not_helped(&mut core, "kapel", "style", "noise", Role::Center, None).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(count(&core, "check_switched_off"), 0);
+        assert_eq!(system_checks("kapel", "U-1", core.events_after(0))?.len(), 1);
         Ok(())
     }
 
