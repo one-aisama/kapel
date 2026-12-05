@@ -27987,3 +27987,25 @@ files = ["crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/centerfact
 size = 90
 check = "cargo test -p kapel-wire buildloop"
 what = """Hook idle_units into the build loop step in crates/kapel-wire/src/buildloop.rs (small edit; the clock comes from the loop context or the core, never a constant): an idle unit moves to Stuck through record_move_in and gets 'unit_stuck' {reason: no_movement_time} like counteract.rs does, plus a program record 'stuck_facts' {failures, failed steps, last events, minutes idle} written BEFORE the center is called, so the analysis has its facts; make sure the center case for a stuck unit (centerfacts.rs KINDS) lists unit_stuck and stuck_facts. Test: a unit idle over the threshold gets Stuck, unit_stuck and stuck_facts; a unit under it does not; the center prompt for the case shows the facts."""
+
+# ---------- units added by a sub-center for item P-051: SC-119: the Attempt page shows the fast checks (R-050)
+
+[[unit]]
+id = "U-2515"
+item = "P-051"
+title = "The Attempt page folds the fast check events"
+deps = []
+files = ["crates/kapel-pages/src/attemptfold.rs"]
+size = 90
+check = "cargo test -p kapel-pages attemptfold"
+what = """In crates/kapel-pages/src/attemptfold.rs fold the journal events after_edit_check {step, exit} and fast_checks {commit, outcome, steps [{step, exit}]} (written by crates/kapel/src/fastverdict.rs): while after_edit_check events run and after a red fast_checks the step Fast checks is current; after a green fast_checks it is done; without these events nothing changes (a project without a [fast] table). Check first how the events are written and whether the start of the fast job has its own event (R-050)."""
+
+[[unit]]
+id = "U-2516"
+item = "P-051"
+title = "The Attempt page shows the result of the fast checks"
+deps = ["U-2515"]
+files = ["crates/kapel-link/src/attempt.rs", "crates/kapel-pages/src/attemptfold.rs"]
+size = 90
+check = "cargo test -p kapel-link attempt"
+what = """The page inspection asks for the result of each step; rows carry only done, current, pending. Add an optional result text to AttemptStepRow in crates/kapel-link/src/attempt.rs (serde default, old messages still read) and fill it for the Fast checks step from the folded events (for example the failed step name and exit). Fix every struct literal of the row in other crates. Test the round trip and the fold (R-050)."""
