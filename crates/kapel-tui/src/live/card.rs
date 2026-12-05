@@ -207,6 +207,7 @@ mod tests {
         let sub = part("sub", vec![work("in_list"), work("running")], Vec::new());
         let finished = [("a", 0), ("b", 1_709_251_199_999), ("c", 1_796_256_000_000)];
         let finished = finished.map(|(name, at_ms)| FinishedWork {
+            unit: format!("U-{name}"),
             name: name.to_owned(),
             at_ms,
         });

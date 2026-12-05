@@ -37,6 +37,8 @@ pub struct Part {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FinishedWork {
+    /// The unit id of the finished work.
+    pub unit: String,
     pub name: String,
     pub at_ms: u64,
 }
@@ -158,6 +160,7 @@ mod tests {
                 parts: vec![sub_part],
             }],
             finished: vec![FinishedWork {
+                unit: "U-9".to_string(),
                 name: "f".to_string(),
                 at_ms: 1,
             }],
@@ -165,6 +168,7 @@ mod tests {
         let line = serde_json::to_string(&structure)?;
         assert!(!line.contains('\n'), "{line}");
         assert_eq!(serde_json::from_str::<Structure>(&line)?, structure);
+        assert!(line.contains(r#""unit":"U-9""#), "{line}");
 
         let jobs = Jobs {
             active: vec![Job {
