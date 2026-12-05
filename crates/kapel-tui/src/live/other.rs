@@ -100,18 +100,20 @@ impl HarnessSource for Live {
     fn connect_harness(&mut self, kind: &str, account: &str, dir: &str) -> Result<(), Refusal> {
         let environments = self.environments().ok_or(Refusal::Unavailable)?;
         let connected = environments.iter().any(|row| row.name == kind && row.connected);
+        let choices = self.choices().ok_or(Refusal::Unavailable)?;
+        let taken = |name: &str| choices.connections.iter().any(|row| row.name == name);
+        let name = if taken(kind) { account } else { kind };
+        // The refusal is decided before anything is connected.
+        if name.is_empty() || taken(name) {
+            if !name.is_empty() || connected {
+                return Err(Refusal::Already);
+            }
+            let name = kind.to_owned();
+            return self.act(&Action::ConnectEnvironment { name });
+        }
         if !connected {
             let name = kind.to_owned();
             self.act(&Action::ConnectEnvironment { name })?;
-        }
-        let choices = self.choices().ok_or(Refusal::Unavailable)?;
-        let taken = |name: &str| choices.connections.iter().any(|row| row.name == name);
-        if account.is_empty() && taken(kind) {
-            return if connected { Err(Refusal::Already) } else { Ok(()) };
-        }
-        let name = if taken(kind) { account } else { kind };
-        if taken(name) {
-            return Err(Refusal::Already);
         }
         let used = || choices.devices.iter().filter(|device| device.state != "retired");
         let local = used().find(|device| device.id == LOCAL_DEVICE);
@@ -437,6 +439,13 @@ mod tests {
     }
 
     #[test]
+    fn a_taken_label_of_an_unconnected_environment_sends_nothing() {
+        let (mut source, sent) = harnesses(&["b", "work"], &[("local", "in_pool")]);
+        assert_eq!(source.connect_harness("b", "work", ""), Err(Refusal::Already));
+        assert!(sent.borrow().is_empty());
+    }
+
+    #[test]
     fn no_device_in_use_refuses_a_new_connection() {
         let (mut source, sent) = harnesses(&[], &[("local", "retired")]);
         assert_eq!(source.connect_harness("a", "", ""), Err(Refusal::NotFound));
@@ -448,7 +457,8 @@ mod tests {
         let reason = "no".to_owned();
         let page = Page::Connections(Vec::new());
         let (mut source, _) = live(Ok(page), Err(LinkError::Refused { reason }));
-        assert_eq!(source.connect_harness("a", "", ""), Err(Refusal::Invalid));
+        // The choices are read first, so a connection is refused as unavailable before any action.
+        assert_eq!(source.connect_harness("a", "", ""), Err(Refusal::Unavailable));
         assert_eq!(source.disconnect("a"), Err(Refusal::Invalid));
     }
 
