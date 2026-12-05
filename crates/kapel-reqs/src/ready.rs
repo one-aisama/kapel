@@ -13,6 +13,7 @@ pub enum NotReady {
     NoWord,
     VerdictNo,
     NoVerdict,
+    OldBaseline,
 }
 
 /// A ready version with the owner's word that stood before its release.
@@ -31,6 +32,22 @@ pub fn ready(version: Version, project: &str, events: &[Recorded]) -> Result<Rea
     // A later word wins over the one the release stood on.
     yes_of(latest_version_word(events, project, version))?;
     Ok(Ready { version, word })
+}
+
+/// Like [`ready`], and when a baseline `current` exists the release must carry exactly that baseline.
+/// A release without the field is old when a baseline exists.
+pub fn ready_on(version: Version, project: &str, events: &[Recorded], current: Option<u32>) -> Result<Ready, NotReady> {
+    let found = ready(version, project, events)?;
+    let Some(current) = current else { return Ok(found) };
+    let released = release_position(events, project, version).ok_or(NotReady::NotStable)?;
+    let baseline = events
+        .get(released)
+        .and_then(|e| e.event().data.as_ref()?.get("baseline")?.as_u64());
+    if baseline == Some(u64::from(current)) {
+        Ok(found)
+    } else {
+        Err(NotReady::OldBaseline)
+    }
 }
 
 /// The word, if there is one and it says yes.
@@ -122,6 +139,29 @@ mod tests {
         assert_eq!(ask("early-silent", &early), Err(NotReady::NoVerdict));
         let late = [yes(), released(), silent()];
         assert_eq!(ask("late-silent", &late), Err(NotReady::NoVerdict));
+    }
+
+    #[test]
+    fn a_release_is_ready_only_on_the_current_baseline() {
+        let on = |baseline: Option<u32>, current: Option<u32>| {
+            let mut event = released();
+            if let Some(n) = baseline {
+                event["data"]["baseline"] = json!(n);
+            }
+            let events = journaled(&format!("on-{baseline:?}-{current:?}"), &[yes(), event]);
+            ready_on(VERSION, "p", &events, current).map(|r| r.version)
+        };
+        assert_eq!(on(Some(2), Some(2)), Ok(VERSION));
+        assert_eq!(on(Some(1), Some(2)), Err(NotReady::OldBaseline));
+        assert_eq!(on(None, Some(2)), Err(NotReady::OldBaseline));
+        assert_eq!(on(None, None), Ok(VERSION));
+        assert_eq!(on(Some(1), None), Ok(VERSION));
+    }
+
+    #[test]
+    fn a_baseline_does_not_hide_why_a_version_is_not_ready() {
+        let events = journaled("not-stable", &[yes()]);
+        assert_eq!(ready_on(VERSION, "p", &events, Some(1)), Err(NotReady::NotStable));
     }
 
     #[test]
