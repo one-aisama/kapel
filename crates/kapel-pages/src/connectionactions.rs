@@ -17,7 +17,7 @@ pub fn add(core: &mut Core, connection: &Connection) -> Result<Done, Refusal> {
         return Err(Refusal::Refused(format!("the harness {harness} cannot be connected")));
     }
     let device = &connection.device;
-    let mut listed = connect::devices(core.events_after(0)).into_iter();
+    let mut listed = connect::devices(core.events_after(0), &[]).into_iter();
     if !listed.any(|row| row.id == *device && row.state != "retired") {
         return Err(Refusal::Refused(format!("no device {device} in use")));
     }

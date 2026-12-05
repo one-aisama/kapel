@@ -53,7 +53,10 @@ pub fn machines(events: &[Recorded], served: Option<&str>, loads: &BTreeMap<Stri
             state: row.state,
         }
     };
-    kapel_pages::connect::devices(events).into_iter().map(machine).collect()
+    kapel_pages::connect::devices(events, &[])
+        .into_iter()
+        .map(machine)
+        .collect()
 }
 
 #[cfg(test)]

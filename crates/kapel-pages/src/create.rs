@@ -58,7 +58,10 @@ pub fn choices(events: &[Recorded]) -> NewProjectChoices {
     systems.sort_by_key(|s| s.name != DEFAULT_SYSTEM);
     NewProjectChoices {
         connections: connected_records(events),
-        devices: devices(events).into_iter().filter(|d| d.state != "retired").collect(),
+        devices: devices(events, &[])
+            .into_iter()
+            .filter(|d| d.state != "retired")
+            .collect(),
         systems: systems.into_iter().filter(|s| !s.archived).map(|s| s.name).collect(),
     }
 }

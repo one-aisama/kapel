@@ -284,6 +284,7 @@ mod tests {
         let device = |(id, state): &(&str, &str)| DeviceRow {
             id: (*id).to_owned(),
             state: (*state).to_owned(),
+            ..DeviceRow::default()
         };
         let sent = Rc::default();
         let link = Harnesses {
