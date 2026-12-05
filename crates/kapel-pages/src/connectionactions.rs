@@ -224,18 +224,19 @@ mod tests {
         let hook = Hook::default();
         let calls = hook.0.clone();
         let mut backend = Backend::new(hook);
+        let login = format!("{}logins/a", if cfg!(windows) { "C:/" } else { "/" });
         let action = |connection: &str, dir: &str| Action::SetConnectionDir {
             connection: connection.into(),
             dir: dir.into(),
         };
-        let done = backend.act(&mut core, &action("a", "/logins/a"));
+        let done = backend.act(&mut core, &action("a", &login));
         let last = core.events_after(0).last().ok_or("empty journal")?.event();
         assert_eq!((last.kind.as_str(), last.who.role), ("connection_dir", Role::Owner));
         assert_eq!(done, Ok(Done { seq: Some(last.seq) }));
-        let told = vec![("a".to_string(), "/logins/a".to_string())];
+        let told = vec![("a".to_string(), login.clone())];
         assert_eq!(*calls.lock().map_err(|e| e.to_string())?, told);
         let before = core.events_after(0).len();
-        for refused in [action("none", "/logins/a"), action("a", "relative"), action("a", " ")] {
+        for refused in [action("none", &login), action("a", "relative"), action("a", " ")] {
             let got = backend.act(&mut core, &refused);
             assert!(matches!(got, Err(Refusal::Refused(_))), "{got:?}");
         }

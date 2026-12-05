@@ -190,23 +190,26 @@ mod tests {
 
     #[test]
     fn a_login_folder_is_set_and_replaced_and_refusals_write_nothing() -> Result<(), Box<dyn std::error::Error>> {
+        let root = if cfg!(windows) { "C:/" } else { "/" };
+        let one = format!("{root}home/x/one");
+        let two = format!("{root}home/x/two");
         let dir = TestDir::new("connectionlife", "dirs")?;
         let path = dir.join("j.jsonl");
         let mut core = Core::open(&path)?;
         add_connection(&mut core, &connection(["a", "claude_code", "work"]))?;
-        set_connection_dir(&mut core, "a", "/home/x/one")?;
-        let expected = HashMap::from([("a".to_string(), "/home/x/one".to_string())]);
+        set_connection_dir(&mut core, "a", &one)?;
+        let expected = HashMap::from([("a".to_string(), one.clone())]);
         assert_eq!(connection_dirs(core.events_after(0)), expected);
-        set_connection_dir(&mut core, "a", "/home/x/two")?;
-        assert_eq!(connection_dirs(core.events_after(0))["a"], "/home/x/two");
+        set_connection_dir(&mut core, "a", &two)?;
+        assert_eq!(connection_dirs(core.events_after(0))["a"], two);
 
         let before = std::fs::read(&path)?;
         for (name, folder) in [
-            ("zz", "/home/x"),
+            ("zz", format!("{root}home/x").as_str()),
             ("a", "rel/dir"),
             ("a", "  "),
-            ("a", "/x\ny"),
-            ("a", "/x\0y"),
+            ("a", format!("{root}x\ny").as_str()),
+            ("a", format!("{root}x\0y").as_str()),
         ] {
             let got = set_connection_dir(&mut core, name, folder);
             assert!(
