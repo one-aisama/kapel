@@ -28009,3 +28009,15 @@ files = ["crates/kapel-link/src/attempt.rs", "crates/kapel-pages/src/attemptfold
 size = 90
 check = "cargo test -p kapel-link attempt"
 what = """The page inspection asks for the result of each step; rows carry only done, current, pending. Add an optional result text to AttemptStepRow in crates/kapel-link/src/attempt.rs (serde default, old messages still read) and fill it for the Fast checks step from the folded events (for example the failed step name and exit). Fix every struct literal of the row in other crates. Test the round trip and the fold (R-050)."""
+
+# ---------- units added by a sub-center for item P-057: audit gap 13: unread sub-center reports
+
+[[unit]]
+id = "U-2517"
+item = "P-057"
+title = "Unread sub-center reports and what each sub-center leads reach the center (R-016)"
+deps = ["U-2511"]
+files = ["crates/kapel-wire/src/centerreports.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel/src/centerdesk.rs"]
+size = 95
+check = "cargo test -p kapel centerdesk"
+what = """unread_reports (subcenterreport.rs) and led_by (subcenter.rs) have no caller. New file crates/kapel-wire/src/centerreports.rs (+ lib.rs line): reports_text(core, project, center_number) -> Option<String> listing unread reports (session, items, reason) and what each sub-center leads, and mark_read(core, project, seqs) recording 'center_report_read' {report: seq} as the center. Hook (small edit) in crates/kapel/src/centerdesk.rs call(): the text is added to the extra text of the launched center session, and the reports are marked read once the launch is recorded. Test: a report is in the prompt of the next center session, is marked read, and does not appear in the one after."""
