@@ -422,6 +422,7 @@ impl<L: Live> Pages for Backend<L> {
                 connections,
                 primary,
             } => connectionactions::set(core, project, connections, primary),
+            Action::SetConnectionDir { connection, dir } => connectionactions::set_dir(core, live, connection, dir),
             Action::ArchiveSystem { name } => systemactions::archive(core, name),
             Action::CopySystem {
                 source,

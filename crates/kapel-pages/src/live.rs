@@ -43,6 +43,8 @@ pub trait Live: Send {
     fn create_folder_job(&mut self, _device: &str, _path: &str) -> Option<Job<Result<(), Refusal>>> {
         None
     }
+    /// Told after the login folder of a connection is recorded, so a running host can learn it.
+    fn connection_dir_set(&mut self, _connection: &str, _dir: &str) {}
     /// Refuses a project whose folder cannot be seeded; asked before anything is recorded.
     fn folder_fit(&mut self, _new: &NewProject) -> Result<(), Refusal> {
         Ok(())
