@@ -15,6 +15,7 @@ pub mod pick;
 pub mod processes;
 pub mod projects;
 pub mod quit;
+pub mod run;
 pub mod sessions;
 pub mod settings;
 pub mod switch;
@@ -53,6 +54,7 @@ pub enum Page {
     PickDevices,
     Folders(FolderTarget),
     Processes,
+    Run { project: String, run: String },
     Connect,
     Device(String),
     DeviceNew,
@@ -138,6 +140,7 @@ pub fn implementation(page: &Page) -> &'static dyn PageImpl {
         Page::PickLinks => &pick::PickLinks,
         Page::PickDevices => &pick::PickDevices,
         Page::Processes => &processes::Processes,
+        Page::Run { .. } => &run::Run,
         Page::Device(_) => &device::Device,
         Page::Harness(_) => &harness::Harness,
         Page::HarnessNew => &harness_new::HarnessNew,
@@ -183,6 +186,10 @@ mod tests {
             Page::Folders(FolderTarget::Main),
             Page::Folders(FolderTarget::Extra(name())),
             Page::Processes,
+            Page::Run {
+                project: name(),
+                run: name(),
+            },
             Page::Connect,
             Page::Device(name()),
             Page::DeviceNew,

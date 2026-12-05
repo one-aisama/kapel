@@ -32,7 +32,7 @@ pub(crate) fn under(app: &App, win: &Win, job: &Job) -> Vec<Row> {
 }
 
 /// Unit and attempt, device, state and outcome, then one line per test; none is selectable.
-fn lines(run: &RunDetails) -> Vec<Row> {
+pub(crate) fn lines(run: &RunDetails) -> Vec<Row> {
     let unit = run.unit.as_ref().map(|u| fill("processes.run_unit", &[("unit", u)]));
     let attempt = run
         .attempt
