@@ -25,6 +25,7 @@ pub(crate) const AS_KAPEL: [&str; 8] = [
 /// Writes the missing files of a new project into the existing `folder` and commits those of them
 /// that are untracked or changed; existing files are kept and a committed folder gets no commit.
 pub fn seed(folder: &Path, name: &str) -> Result<(), String> {
+    fit(folder, name)?;
     if !folder.join(".git").exists() {
         core_git(folder, &["init", "-q", "-b", "main"])?;
     }
@@ -52,6 +53,42 @@ pub fn seed(folder: &Path, name: &str) -> Result<(), String> {
     ]
     .concat();
     core_git(folder, &commit).map(drop)
+}
+
+/// Refuses with a reason what cannot be seeded, before git changes anything: a blank name or one
+/// starting with a dash, a folder inside another repository, a detached HEAD, a branch starting with a dash.
+pub fn fit(folder: &Path, name: &str) -> Result<(), String> {
+    if name.trim().is_empty() {
+        return Err("the project name is blank".to_owned());
+    }
+    if name.starts_with('-') {
+        return Err(format!("the project name \"{name}\" starts with a dash"));
+    }
+    let exists = folder.is_dir();
+    let near = folder.ancestors().find(|path| path.is_dir()).unwrap_or(folder);
+    let Ok(top) = core_git(near, &["rev-parse", "--show-toplevel"]) else {
+        return Ok(());
+    };
+    let top = String::from_utf8_lossy(&top);
+    let own = near
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", near.display()))?;
+    if !exists || Path::new(top.trim()).canonicalize().ok() != Some(own) {
+        return Err(format!("the folder is inside another git repository ({})", top.trim()));
+    }
+    let branch = core_git(folder, &["symbolic-ref", "-q", "--short", "HEAD"]);
+    let Ok(branch) = branch else {
+        let committed = core_git(folder, &["rev-parse", "--verify", "-q", "HEAD"]).is_ok();
+        return if committed {
+            Err("the repository has a detached HEAD, switch to a branch".to_owned())
+        } else {
+            Ok(())
+        };
+    };
+    if branch.starts_with(b"-") {
+        return Err("the current branch name starts with a dash".to_owned());
+    }
+    Ok(())
 }
 
 /// Creates the file with `text`; an existing one is kept, only .gitignore gets the line it lacks.
@@ -166,6 +203,60 @@ mod tests {
         assert_eq!(git(&dir, &["status", "--porcelain"])?, "");
         seed(&dir, "demo")?;
         assert_eq!(count(&dir)?, "1");
+        Ok(())
+    }
+
+    fn refused(dir: &Path, name: &str, reason: &str) -> Outcome {
+        let error = fit(dir, name).err().ok_or("not refused")?;
+        assert!(error.contains(reason), "{error}");
+        Ok(())
+    }
+
+    fn committed(dir: &Path, branch: &str) -> Result<(), String> {
+        git(dir, &["init", "-q", "-b", branch])?;
+        git(
+            dir,
+            &[&AS_KAPEL[..], &["commit", "-q", "--allow-empty", "-m", "x"]].concat(),
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_blank_name_and_a_name_with_a_dash_are_refused() -> Outcome {
+        let dir = TestDir::new("kapel-seedfolder", "names")?;
+        refused(&dir, " \t", "blank")?;
+        refused(&dir, "-x", "dash")
+    }
+
+    #[test]
+    fn a_folder_inside_another_repository_is_refused_also_when_it_does_not_exist() -> Outcome {
+        let dir = TestDir::new("kapel-seedfolder", "inside")?;
+        git(&dir, &["init", "-q", "-b", "main"])?;
+        std::fs::create_dir(dir.join("sub"))?;
+        refused(&dir.join("sub"), "demo", "another git repository")?;
+        refused(&dir.join("new/deeper"), "demo", "another git repository")
+    }
+
+    #[test]
+    fn a_detached_head_and_a_branch_with_a_dash_are_refused() -> Outcome {
+        let dir = TestDir::new("kapel-seedfolder", "detached")?;
+        committed(&dir, "main")?;
+        git(&dir, &["checkout", "-q", "--detach"])?;
+        refused(&dir, "demo", "detached")?;
+        let dashed = TestDir::new("kapel-seedfolder", "dashed")?;
+        committed(&dashed, "-odd")?;
+        refused(&dashed, "demo", "dash")
+    }
+
+    #[test]
+    fn empty_folders_and_repositories_are_fit() -> Outcome {
+        let dir = TestDir::new("kapel-seedfolder", "fit")?;
+        fit(&dir, "demo")?;
+        fit(&dir.join("not/yet"), "demo")?;
+        git(&dir, &["init", "-q", "-b", "main"])?;
+        fit(&dir, "demo")?;
+        committed(&dir, "main")?;
+        fit(&dir, "demo")?;
         Ok(())
     }
 }
