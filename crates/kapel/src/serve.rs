@@ -368,7 +368,10 @@ fn build_hosted(
     let next = next.parse::<u64>().map_err(named("the next session number"))?;
     let host = match host {
         Some(host) => host,
-        None => Arc::new(Host::new()?.with_connection_dirs(connection_dirs(&config_text)?)),
+        None => {
+            let kept = core.path().with_file_name("transcripts");
+            Arc::new(Host::with_transcript_folder(kept)?.with_connection_dirs(connection_dirs(&config_text)?))
+        }
     };
     let known_requirements = known_requirements(&requirements);
     let stop = settings.get("usage_stop_percent").unwrap_or(99);
