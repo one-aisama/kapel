@@ -18,7 +18,11 @@ pub fn default_package() -> Result<Package, String> {
     let general = rules.rules().iter().map(|rule| Element {
         id: rule.id.clone(),
         kind: ElementKind::Rule,
-        class: Class::Quality,
+        class: if rule.id.starts_with("sec-") {
+            Class::Security
+        } else {
+            Class::Quality
+        },
         topic: Topic::Other,
         enabled: true,
         text: rule.text.clone(),
@@ -75,6 +79,24 @@ mod tests {
         let package = default_package()?;
         assert_eq!(package.validate(), Ok(()));
         assert_eq!((package.version, package.docs.len()), (Version(2), 0));
+        Ok(())
+    }
+
+    #[test]
+    fn the_sec_rules_are_security_and_the_other_general_rules_quality() -> Result<(), String> {
+        let general = kapel_env::generalrules::general_code_rules().map_err(|e| format!("{e:?}"))?;
+        let elements = default_package()?.elements;
+        let class_of = |id: &str| elements.iter().find(|e| e.id == id).map(|e| e.class);
+        assert_eq!(class_of("sec-secrets"), Some(Class::Security));
+        for rule in general.rules() {
+            let want = if rule.id.starts_with("sec-") {
+                Class::Security
+            } else {
+                Class::Quality
+            };
+            assert_eq!(class_of(&rule.id), Some(want), "{}", rule.id);
+        }
+        assert_eq!(default_package()?.validate(), Ok(()));
         Ok(())
     }
 
