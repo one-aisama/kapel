@@ -55,7 +55,7 @@ pub fn settle_unit_gate(
     let change = read_unit_change(input.repo, input.base, input.commit)?;
     let raw = read_unit_raw_diff(input.repo, input.base, input.commit)?;
     let signs = codegate::project_signs(input.repo, input.base)?;
-    let findings = codegate::find_weakenings(&change, &signs);
+    let findings = codegate::find_weakenings(&change, &signs, &[kapel_code::signsdata::builtin_rust()]);
     let reviewed = codegate::weakening_reviewed(core.events_after(0), input.project, input.unit, &tip);
     let mut steps = codegate::code_steps(&findings, reviewed);
     steps.extend(sizegate::size_steps(core, input, &raw, limits)?);

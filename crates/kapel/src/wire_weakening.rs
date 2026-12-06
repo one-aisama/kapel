@@ -16,7 +16,7 @@ pub fn weakening_lines(repo: &Path, base: &str, commit: &str) -> Vec<String> {
     let Ok(change) = read_unit_change(repo, base, commit) else {
         return Vec::new();
     };
-    find_weakenings(&change, &[])
+    find_weakenings(&change, &[], &[kapel_code::signsdata::builtin_rust()])
         .tests
         .iter()
         .map(|weakening| format!("{weakening:?}"))
