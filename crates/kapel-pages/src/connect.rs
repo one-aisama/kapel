@@ -65,6 +65,12 @@ pub(crate) fn missing_here(events: &[Recorded], harness: &str, device: &str) -> 
     reason.is_some_and(|reasons| reasons.split(',').any(|reason| reason == "claude_missing"))
 }
 
+/// The model and the effort the owner chose for a connection; empty while none is chosen.
+pub(crate) fn chosen(events: &[Recorded], name: &str) -> (String, String) {
+    let (model, effort) = connection_choices(events).remove(name).unwrap_or_default();
+    (model.unwrap_or_default(), effort.unwrap_or_default())
+}
+
 /// One row for every environment that can be connected.
 pub fn connections(events: &[Recorded]) -> Vec<ConnectionRow> {
     let links = Environments::from_events(events);

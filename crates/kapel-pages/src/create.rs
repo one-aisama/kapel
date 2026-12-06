@@ -1,6 +1,6 @@
 //! The owner's creation of a project step by step, and what it can be created with (R-142).
 
-use crate::connect::{devices, missing_here, systems};
+use crate::connect::{chosen, devices, missing_here, systems};
 use crate::live::Live;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
@@ -34,6 +34,7 @@ fn connected_records(events: &[Recorded]) -> Vec<ConnectionRow> {
         let open = sessions.list().into_iter().filter(|entry| {
             entry.state.is_none_or(|state| !state.is_terminal()) && entry.record.connection.as_ref() == Some(&c.name)
         });
+        let (model, effort) = chosen(events, &c.name);
         ConnectionRow {
             name: c.name.clone(),
             connected: true,
@@ -47,8 +48,8 @@ fn connected_records(events: &[Recorded]) -> Vec<ConnectionRow> {
             harness: c.harness.clone(),
             device: c.device.clone(),
             login: c.login.clone(),
-            model: String::new(),
-            effort: String::new(),
+            model,
+            effort,
         }
     });
     row.collect()

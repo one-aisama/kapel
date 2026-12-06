@@ -58,6 +58,7 @@ fn settings_connections(events: &[Recorded], project: &str) -> Vec<ConnectionRow
         // The choices leave out a connection only while its harness is not connected.
         found.unwrap_or_else(|| {
             let record = added.list().iter().find(|c| c.name == name);
+            let (model, effort) = connect::chosen(events, name);
             let of = |field: fn(&Connection) -> &String| record.map(field).cloned().unwrap_or_default();
             ConnectionRow {
                 name: name.to_string(),
@@ -67,8 +68,8 @@ fn settings_connections(events: &[Recorded], project: &str) -> Vec<ConnectionRow
                 harness: of(|c| &c.harness),
                 device: of(|c| &c.device),
                 login: of(|c| &c.login),
-                model: String::new(),
-                effort: String::new(),
+                model,
+                effort,
             }
         })
     };

@@ -290,4 +290,72 @@ mod tests {
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
+
+    #[test]
+    fn a_choice_for_an_added_connection_shows_on_the_choices_and_the_settings() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = std::env::temp_dir().join(format!("kapel-pages-added-choice-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let added = Connection {
+            name: "a".into(),
+            harness: "claude_code".into(),
+            login: "a".into(),
+            device: "d1".into(),
+        };
+        core.record(added_event(&added))?;
+        let card = ProjectCard {
+            number: 1,
+            name: "p".into(),
+            kind: ProjectKind::New,
+            package: Version(1),
+        };
+        let package = Package {
+            version: Version(1),
+            elements: vec![],
+            docs: vec![],
+        };
+        let who = Who {
+            role: Role::Owner,
+            session: None,
+            env: None,
+            model: None,
+        };
+        core.record(registration_event(&Registration { card, package }, who)?)?;
+        let mut backend = Backend::new(NoLive);
+        let list = Action::SetProjectConnections {
+            project: "p".into(),
+            connections: vec!["a".into()],
+            primary: "a".into(),
+        };
+        backend.act(&mut core, &list).map_err(|e| format!("{e:?}"))?;
+        super::choose(&mut core, "a", Some("opus"), Some("high")).map_err(|e| format!("{e:?}"))?;
+        let settings = |core: &Core, backend: &mut Backend<NoLive>| {
+            let page = backend.page_at(core, &Query::ProjectSettings { project: "p".into() }, 0);
+            match page {
+                Ok(Page::ProjectSettings(s)) => Ok(s.connections),
+                other => Err(format!("{other:?}")),
+            }
+        };
+        let want = ("opus".to_string(), "high".to_string());
+        let unconnected = settings(&core, &mut backend)?;
+        assert_eq!(
+            (
+                unconnected[0].connected,
+                (unconnected[0].model.clone(), unconnected[0].effort.clone())
+            ),
+            (false, want.clone())
+        );
+        connect_environment(&mut core, "claude_code")?;
+        let offered = crate::create::choices(core.events_after(0)).connections;
+        let row = offered.iter().find(|r| r.name == "a").ok_or("no row")?;
+        assert_eq!((row.model.clone(), row.effort.clone()), want);
+        let shown = settings(&core, &mut backend)?;
+        assert_eq!(
+            (shown[0].connected, (shown[0].model.clone(), shown[0].effort.clone())),
+            (true, want)
+        );
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
 }
