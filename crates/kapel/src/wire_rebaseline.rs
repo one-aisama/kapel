@@ -188,7 +188,6 @@ pub(crate) mod tests {
     use kapel_project::template::Step;
     use kapel_wire::word::word_event;
     use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
-    use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
 
     struct NoLive;
@@ -216,8 +215,7 @@ pub(crate) mod tests {
         let body = format!(
             "#!/bin/sh\nwhile read -r line; do\ncase \"$line\" in *'\"type\":\"user\"'*) ;; *) continue ;; esac\nprintf '%s\\n' '{init}'\nprintf '%s\\n' '{result}'\ndone\n"
         );
-        std::fs::write(&path, body)?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        crate::testdir::write_exec(&path, &body)?;
         Ok(StepEnv {
             claude: path.to_string_lossy().into_owned(),
             limiter: Default::default(),
