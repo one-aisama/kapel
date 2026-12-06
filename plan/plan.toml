@@ -31066,3 +31066,131 @@ files = ["crates/kapel/src/wire_projectcli.rs"]
 size = 20
 check = "cargo test -p kapel -- wire_projectcli"
 what = """R-142. The test a_running_core_is_asked_to_register_and_a_step_is_refused in crates/kapel/src/wire_projectcli.rs fails on Windows: its stand-in core binds a bare listener, so channel::connect (used by ask_core) finds no access key file, ask_core says no core answers and register is refused as on a stopped core. Test-only fix, following the stand-in of crates/kapel/src/stop.rs: after bind call kapel_core::channel::owner_only on the socket, and call kapel_core::channel::admit on every accepted stream. The probe connection must be admitted too before it is dropped (so the client's key write cannot hit a closed peer); its admit result may be ignored. The second connection requires admit to succeed before the lines are read. Both calls are no-ops or a mode change on Linux; no cfg switch, no change of product code, no assertion weakened."""
+
+# Item added by a sub-center for the center: SC-140: Text file busy race of the lib tests of the kapel crate, requirement gaps, untested requirements page data
+[[item]]
+id = "P-085"
+title = "Lib tests without the Text file busy race; requirement gaps and the untested requirements in the window data"
+parent = ["R-148", "R-149", "R-044"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-085: SC-140: Text file busy race of the lib tests of the kapel crate, requirement gaps, untested requirements page data
+
+[[unit]]
+id = "U-2803"
+item = "P-085"
+title = "Tests: write_exec writes a test program through a child process, three sites use it"
+deps = []
+files = ["crates/kapel/src/testdir.rs", "crates/kapel/src/stepkeeper.rs", "crates/kapel/src/stepattempt.rs", "crates/kapel/src/tuicore.rs"]
+size = 90
+check = "cargo test -p kapel --lib -- testdir stepkeeper stepattempt tuicore"
+what = """Defect: a test that writes a stand-in program with std::fs::write and set_permissions keeps a write handle open in the test process; another test thread that forks at that moment gives the handle to its child until the child execs, and starting the new program then fails with os error 26 (Text file busy). Add to crates/kapel/src/testdir.rs (test-only module, unix only) pub(crate) fn write_exec(path: &Path, text: &str) -> std::io::Result<()> that starts `sh -c 'cat > "$1" && chmod 755 "$1"' sh <path>` with the text on its stdin and waits, so no write handle of the file ever exists in the test process. Use it instead of std::fs::write plus set_permissions in the tests of stepkeeper.rs (a_failed_reviewer_run_is_tried_again_after_the_pause), stepattempt.rs (a_reviewer_without_a_verdict_is_retried_and_a_failed_review_is_refused) and tuicore.rs (a_core_that_has_stopped_is_not_left_defunct). Test first: a stress test in testdir.rs where one thread spawns `true` in a loop while the test thread writes 200 different small scripts with write_exec and runs each at once; all runs succeed. Before the fix lands, show once (and say in the commit message) that the same loop with std::fs::write and set_permissions gives Text file busy at least once in 20 runs of the test, so the test is a real witness. """
+
+[[unit]]
+id = "U-2804"
+item = "P-085"
+title = "Tests: the other writers of a test program use write_exec, and the stand-in copy fallback writes through a child process"
+deps = ["U-2803"]
+files = ["crates/kapel/src/wire_rebaseline.rs", "crates/kapel/src/wire_basereview.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/defaultsystem.rs", "crates/kapel/src/standin.rs", "crates/kapel/src/testdir.rs"]
+size = 80
+check = "cargo test -p kapel --lib -- wire_rebaseline wire_basereview wire_steps defaultsystem standin testdir"
+what = """Defect: a test that writes a stand-in program with std::fs::write and set_permissions keeps a write handle open in the test process; another test thread that forks at that moment gives the handle to its child until the child execs, and starting the new program then fails with os error 26 (Text file busy). Replace std::fs::write plus set_permissions with testdir::write_exec in the test helpers of wire_rebaseline.rs (stand_in), wire_basereview.rs (review), wire_steps.rs (the static check test around CHECKS[6], the tool file) and defaultsystem.rs (the tool file of the test near set_permissions 0o755). In crates/kapel/src/standin.rs, install: when hard_link fails, copy the program with a child process `cp` instead of std::fs::copy, which opens the target for writing in this process. Afterwards no test of the crate calls set_permissions with an executable mode in the test process (grep shows none; coreremove.rs 0o500 and 0o700 are not programs and stay). Test: the stress test of testdir.rs is extended with one case that installs 50 stand-in programs with standin::install while another thread forks, and runs each. """
+
+[[unit]]
+id = "U-2805"
+item = "P-085"
+title = "Requirements: a gap line marks a topic nothing is known about"
+deps = ["U-2804"]
+files = ["crates/kapel-reqs/src/topics.rs"]
+size = 70
+check = "cargo test -p kapel-reqs topics"
+what = """R-148, R-111. In crates/kapel-reqs/src/topics.rs add Coverage::Gap(String) (the note, may be empty) and read a line outside the requirement blocks `Gap: <topic>` or `Gap: <topic>: <note>` (topic compared ignoring case) as that coverage when the topic has no requirement naming it and no not-relevant line (a requirement and a not-relevant line win over it). `missing` keeps its meaning: a Gap topic is NOT missing there only through the new fn pub fn missing_without_gaps(document, topics) -> Vec<String> (Missing only) and pub fn gaps(document, topics) -> Vec<(String, String)> (topic, note). Existing `missing` stays exactly as it is (a gap topic still counts as missing), so a new project is still refused. Tests first: a document with a Gap line: missing lists the topic, missing_without_gaps does not, gaps gives it with its note; a Gap line for a topic that a requirement names gives Named. """
+
+[[unit]]
+id = "U-2806"
+item = "P-085"
+title = "Requirements step: for an existing project a gap line covers a topic"
+deps = ["U-2805"]
+files = ["crates/kapel-wire/src/reqtopics.rs"]
+size = 90
+check = "cargo test -p kapel-wire reqtopics"
+what = """R-148, R-111. In crates/kapel-wire/src/reqtopics.rs make uncovered_topics use topics::missing_without_gaps when the project card kind is existing (ProjectKind::Existing; find the card of the project in the journal the way other wire code does) and topics::missing otherwise, and add pub fn gap_topics(events, project, requirements) -> Result<Vec<(String, String)>, ReqTopicsError> with the gaps of the same topic list (empty while req_characteristics is off or no system, same rules as uncovered_topics; the topic list reading is shared in one private fn). Tests first: an existing project with a Gap line for its only topic: uncovered_topics is empty and gap_topics gives the topic; a new project with the same text: uncovered_topics names the topic. """
+
+[[unit]]
+id = "U-2807"
+item = "P-085"
+title = "Client link: the coverage query and page (gaps, requirements no test names)"
+deps = ["U-2806"]
+files = ["crates/kapel-link/src/coverage.rs", "crates/kapel-link/src/lib.rs", "crates/kapel-link/src/query.rs", "crates/kapel-link/src/page.rs", "crates/kapel-pages/src/backend.rs"]
+size = 90
+check = "cargo test -p kapel-link"
+what = """R-148, R-149, R-120. Add the query Query::ProjectCoverage { project } and the page Page::ProjectCoverage(CoveragePage) to crates/kapel-link (new file coverage.rs, exported from lib.rs, wired in query.rs and page.rs the way ProjectVersions is, including the lists of all queries and pages in their tests): CoveragePage { gaps: Vec<CoverageGap { topic, note }>, untested: Vec<u32>, total: u32, share_percent: u32, traced: bool } with serde deny_unknown_fields; traced is false when no table exists (setting off or no test mark). Test first: a round trip of the page and of the query as a line, and an unknown field is refused. Make the backend of kapel-pages answer the new query with Refusal::Unavailable for now only if the build needs it (an exhaustive match). """
+
+[[unit]]
+id = "U-2808"
+item = "P-085"
+title = "Pages: the live fact of the main branch files, and the coverage answer of the backend"
+deps = ["U-2807"]
+files = ["crates/kapel-pages/src/live.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/untested.rs"]
+size = 95
+check = "cargo test -p kapel-pages"
+what = """R-148, R-149. In crates/kapel-pages/src/live.rs add to the trait Live the method fn main_texts(&mut self, _project: &str) -> Option<(String, Vec<(String, String)>)> (the requirements text and the (path, text) files of the main branch; default None). In crates/kapel-pages/src/backend.rs answer Query::ProjectCoverage: requirements and files from live.main_texts (None gives Refusal::Unavailable), gaps from kapel_wire::reqtopics::gap_topics, the table from kapel_wire::reqtrace::table_of and the numbers from untested::page (traced false with empty untested when table_of gives none). Test first, with a Live stand-in that gives a requirements text with 3 requirements, one test file naming two of them and a Gap line: the page shows untested [3], total 3, share_percent 33, traced true and the gap. """
+
+[[unit]]
+id = "U-2809"
+item = "P-085"
+title = "Real core: the main branch texts of a project for the coverage page"
+deps = ["U-2808"]
+files = ["crates/kapel/src/pageslive.rs"]
+size = 80
+check = "cargo test -p kapel --lib -- pageslive"
+what = """R-148, R-149. In crates/kapel/src/pageslive.rs implement Live::main_texts for the real adapter: the requirements text is the project's requirements file read from the project's main checkout (use the local project file the adapter already reads, see local_project and read_local; take the path of the requirements the way wire_steps.rs files.requirements does), and the files are the tracked files of that checkout (git ls-files, run in the checkout) that are UTF-8 text under 200 KB, as (relative path, text). Failure of any read gives None. Test first with a temporary git repository holding a requirements file and a test file with a mark, through the adapter: main_texts gives both. """
+
+# Item added by a sub-center for the center: SC-140: what a released version keeps, shown in the Information section of the project window (R-152)
+[[item]]
+id = "P-086"
+title = "Released version files, hashes, build record and the release files off line in the window"
+parent = ["R-152"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-086: SC-140: what a released version keeps, shown in the Information section of the project window (R-152)
+
+[[unit]]
+id = "U-2810"
+item = "P-086"
+title = "Link: a version row carries what the release kept, the versions page carries the off flag"
+deps = []
+files = ["crates/kapel-link/src/versions.rs", "crates/kapel-link/src/lib.rs", "crates/kapel-pages/src/versions.rs", "crates/kapel-tui/src/live/card/versions.rs"]
+size = 70
+check = "cargo test -p kapel-link"
+what = """R-152, R-120. In crates/kapel-link/src/versions.rs add to VersionRow the field kept: Option<KeptRow> (serde default, skipped when none) with KeptRow { files: Vec<KeptFile { path, sha256 }>, commit: String, package_version: u32, commands: Vec<String> }, and to VersionsPage the field release_files_off: bool (serde default). Export the new types from lib.rs. Give the places that build a VersionRow or a VersionsPage in crates/kapel-pages/src/versions.rs and crates/kapel-tui/src/live/card/versions.rs (tests included) the new fields (None and false). Test first: a round trip of a row with kept and of an old line without the two fields (they default). """
+
+[[unit]]
+id = "U-2811"
+item = "P-086"
+title = "Pages: the versions page fills what the release kept and the off flag"
+deps = ["U-2810"]
+files = ["crates/kapel-pages/src/versions.rs", "crates/kapel-pages/src/releasefiles.rs"]
+size = 70
+check = "cargo test -p kapel-pages versions"
+what = """R-152. In crates/kapel-pages/src/versions.rs page() fills each row's kept from releasefiles::kept_of (path and sha256 of each file, the build record commit, env_version as package_version, commands) and the page's release_files_off from releasefiles::card_line (some means true). Test first: a project with release_files_kept for version 1.0.0 and not for 1.0.1: the row of 1.0.0 has the file with its hash and the build commit, the row of 1.0.1 has none; with the setting off the flag is true and no row has kept (reuse the journal set-up of the test in releasefiles.rs). """
+
+[[unit]]
+id = "U-2812"
+item = "P-086"
+title = "Window data: a version line holds its kept files and build record, the versions hold the off flag"
+deps = ["U-2811"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card/versions.rs", "crates/kapel-tui/src/sample/mod.rs"]
+size = 80
+check = "cargo test -p kapel-tui live::card::versions"
+what = """R-152. In crates/kapel-tui/src/data/card.rs VersionLine gets kept: Vec<(String, String)> (path, sha256) and build: Option<String> (the build record as one text: first seven characters of the commit, package version, then the commands joined with a semicolon), Versions gets release_files_off: bool; crates/kapel-tui/src/live/card/versions.rs maps them from the link page; the sample data (crates/kapel-tui/src/sample) gives the newest sample version one kept file with a hash and a build record. Message the session named sc135 kapel owner path in one line before editing, if SendMessage can reach it. Test first: the live mapping of a page with one kept row and the off flag. """
+
+[[unit]]
+id = "U-2813"
+item = "P-086"
+title = "Information section: the kept files, hashes and build record under a version, and the release files off line"
+deps = ["U-2812"]
+files = ["crates/kapel-tui/src/pages/card/info.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 80
+check = "cargo test -p kapel-tui pages::card::info"
+what = """R-152. In crates/kapel-tui/src/pages/card/info.rs version_rows: under the line of a version with kept files add one line per file (path at the left, the first 12 characters of the hash at the right edge, like the state of a version) and one line for the build record; when Versions.release_files_off is true add one text row t("card.release_files_off") right below the Versions head. Add the keys card.release_files_off and card.kept_build (text with {record}) to locales/tui/card.en.toml and card.ru.toml (Russian text in the .ru file only). Fixed window size is kept: long paths are cut by the existing row drawing, not by new code. Test first: version_rows of a version with two kept files has the two lines and the build line; the off flag gives the line and no kept lines. """
