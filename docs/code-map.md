@@ -131,7 +131,9 @@
 | `crates/kapel-link/src/versions.rs` | Types of the versions page of the client link: the fast and stable channels of a project (R-080, R-081, R-082). |
 | `crates/kapel-link/src/work.rs` | Types of the structure, jobs and processes pages of the client link (R-120, R-127, R-122). |
 | `crates/kapel-merge/src/bisect.rs` | Bisection of a red snapshot to the guilty merge, and the rollback plan. |
+| `crates/kapel-merge/src/changelog.rs` | List of changes per version, grouped as in Keep a Changelog. |
 | `crates/kapel-merge/src/directwrite.rs` | Detection of a direct write that reached the main branch despite protection (R-077). |
+| `crates/kapel-merge/src/growth.rs` | Version growth by the kind of change of the units in a snapshot. |
 | `crates/kapel-merge/src/lib.rs` | Kapel merge queue, snapshots and versions. |
 | `crates/kapel-merge/src/mapcheck.rs` | Stale code map verdict: compares the committed map with its rebuild and names the modules (R-076). |
 | `crates/kapel-merge/src/mapqueue.rs` | The queue rebuilds the code map on the fresh main branch and refuses a stale one (R-076). |
@@ -581,6 +583,7 @@
 | `crates/kapel-wire/src/release.rs` | A version moving to stable is recorded in the journal (R-042). |
 | `crates/kapel-wire/src/reportcase.rs` | The oldest report the center has not read, the task made of it and the record that it was read (R-016, R-091). |
 | `crates/kapel-wire/src/reqtopics.rs` | The topics of the project's system that the requirements text does not cover yet (R-148). |
+| `crates/kapel-wire/src/reqtrace.rs` | The table of requirements to the tests of a project's main branch, by the marks of its system (R-149). |
 | `crates/kapel-wire/src/reqwording.rs` | The wording lists of the project's system chosen by the requirements language and the stack (R-146). |
 | `crates/kapel-wire/src/research.rs` | Researches the center asks for: asked, started and reported (R-016). |
 | `crates/kapel-wire/src/reviewcounter.rs` | The counter of the project's wave review loop, rebuilt from the journal (R-048). |
@@ -746,6 +749,7 @@
 | `crates/kapel/src/poolcheck.rs` | Devices that stay in the pool are checked again on a cadence (R-062). |
 | `crates/kapel/src/poolcores.rs` | The free cores of the device pool, which cap the merge window (R-074). |
 | `crates/kapel/src/projectfiles.rs` | The files of a project folder as `kapel serve` reads them (R-013, R-106, R-133). |
+| `crates/kapel/src/projectkeys.rs` | Project keys named in the local config: which core variable holds each key, never the value. |
 | `crates/kapel/src/queued.rs` | The queued unit one project merges next: the first in plan order (R-041, R-091). |
 | `crates/kapel/src/recheck.rs` | The check a returned device has to pass on itself before it is back in the pool (R-062, R-063). |
 | `crates/kapel/src/recover.rs` | Restart recovery: drops the old sessions and finds the running units to give out again (R-010, R-099). |

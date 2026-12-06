@@ -241,6 +241,18 @@ const CHECKS: &[(&str, Class, &str, &str)] = &[
         "gate",
         include_str!("../../../templates/default-system/checks/secret_search.sh"),
     ),
+    (
+        "dependency-audit-skeleton",
+        Class::Security,
+        "skeleton",
+        include_str!("../../../templates/default-system/checks/dependency_audit.sh"),
+    ),
+    (
+        "dependency-audit-gate",
+        Class::Security,
+        "gate",
+        include_str!("../../../templates/default-system/checks/dependency_audit.sh"),
+    ),
 ];
 
 /// Signs of a language: name, text.
@@ -394,7 +406,12 @@ mod tests {
                 Step::Gate
             };
             assert_eq!(scope.step, want, "{}", e.id);
-            assert_eq!(scope.setting.as_deref(), Some("secret_search"));
+            let setting = if e.id.starts_with("secret") {
+                "secret_search"
+            } else {
+                "dependency_audit"
+            };
+            assert_eq!(scope.setting.as_deref(), Some(setting));
             assert_eq!(e.class, Class::Security);
         }
         Ok(())
@@ -441,6 +458,79 @@ mod tests {
         assert_eq!((code, out.as_str()), (0, ""));
         let (code, _) = search("allowed", &format!("key = {value} # kapel-allow-secret\n"))?;
         assert_eq!(code, 0);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    fn audit(name: &str, file: &str, content: &str, list: Option<&str>, level: &str) -> Result<(i32, String), String> {
+        use std::process::Command;
+        let dir = std::env::temp_dir().join(format!("kapel-audit-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        let script = dir.join("check.sh");
+        std::fs::write(&script, CHECKS[2].3).map_err(|x| x.to_string())?;
+        std::fs::write(dir.join(file), content).map_err(|x| x.to_string())?;
+        let advisories = dir.join(if list == Some("<missing>") {
+            "absent.txt"
+        } else {
+            "advisories.txt"
+        });
+        if list != Some("<missing>") {
+            std::fs::write(&advisories, list.unwrap_or("")).map_err(|x| x.to_string())?;
+        }
+        let mut command = Command::new("bash");
+        command
+            .arg(&script)
+            .current_dir(&dir)
+            .env("KAPEL_SETTING_DEPENDENCY_AUDIT", level);
+        match list {
+            Some(_) => command.env("KAPEL_ADVISORY_LIST", &advisories),
+            None => command.env_remove("KAPEL_ADVISORY_LIST"),
+        };
+        let out = command.output().map_err(|x| x.to_string())?;
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok((
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+        ))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_dependency_audit_refuses_by_level_and_never_runs_blind() -> Result<(), String> {
+        let lock =
+            "[[package]]\nname = \"serde\"\nversion = \"1.0.1\"\n\n[[package]]\nname = \"tiny\"\nversion = \"0.2.0\"\n";
+        let high = Some("tiny|0.2.0|high|TEST-1\n");
+        let (code, out) = audit("high", "Cargo.lock", lock, high, "high")?;
+        assert_eq!(code, 1);
+        assert!(
+            out.contains("finding: ./Cargo.lock:6 | tiny 0.2.0 is in advisory TEST-1"),
+            "{out}"
+        );
+        let low = Some("tiny|*|low|TEST-2\ntiny|9.9.9|critical|TEST-3\n");
+        assert_eq!(audit("low-high", "Cargo.lock", lock, low, "high")?.0, 0);
+        assert_eq!(audit("low-any", "Cargo.lock", lock, low, "any")?.0, 1);
+        let (code, out) = audit("unset", "Cargo.lock", lock, None, "high")?;
+        let note = "note: dependency audit not run: no advisory list prepared";
+        assert_eq!((code, out.trim()), (0, note));
+        let (code, out) = audit("unreadable", "Cargo.lock", lock, Some("<missing>"), "high")?;
+        assert_eq!((code, out.trim()), (1, "finding: - | advisory list unreadable"));
+        let (code, out) = audit(
+            "pip",
+            "requirements-dev.txt",
+            "# x\nflask==2.0.1\n",
+            Some("flask|2.0.1|critical|TEST-4\n"),
+            "high",
+        )?;
+        assert_eq!(code, 1);
+        assert!(
+            out.contains("requirements-dev.txt:2 | flask 2.0.1 is in advisory TEST-4"),
+            "{out}"
+        );
+        let bare = Some("tiny|0.2.0|high|TEST-1");
+        assert_eq!(audit("no-newline", "Cargo.lock", lock, bare, "high")?.0, 1);
+        let crlf = "flask==2.0.1\r\n";
+        let list = Some("flask|2.0.1|critical|TEST-4\n");
+        assert_eq!(audit("crlf", "requirements.txt", crlf, list, "high")?.0, 1);
         Ok(())
     }
 

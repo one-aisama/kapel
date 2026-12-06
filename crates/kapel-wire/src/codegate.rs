@@ -1,15 +1,22 @@
 //! The weakened-test and weakened-type checks of a unit as gate steps and journal records (R-052, R-054).
 
 use crate::base::draft_in;
+use crate::declaredvalue::{DeclaredValueError, effective_settings};
+use crate::systemword::systems_from_journal;
 use crate::unitdiff::{UnitChange, UnitDiffError};
+use kapel_code::signsdata::{LanguageSigns, parse_signs};
 use kapel_code::types::{TypeSign, TypeWeakening, default_signs, type_check_exit, weakened_types};
 use kapel_core::core::{Core, CoreError};
+use kapel_env::class::ElementKind;
+use kapel_env::declared::Value as Declared;
 use kapel_gate::mark::{Fingerprint, GateMark};
 use kapel_gate::review::Verdict;
 use kapel_gate::steps::{Gate, StepResult};
 use kapel_gate::weaken::{Weakening, weaken_gate};
+use kapel_journal::Recorded;
 use kapel_model::{Role, RunOutcome};
 use kapel_project::localproject::DeclaredSign;
+use kapel_project::systemuse::system_of_unit;
 use serde::Deserialize;
 use serde::de::Error as _;
 use serde_json::json;
@@ -29,6 +36,25 @@ pub enum SignsError {
     Git(#[from] UnitDiffError),
     #[error("type_signs of .kapel/project.toml at the base: {0}")]
     Malformed(#[from] toml::de::Error),
+    #[error("the system of the unit cannot be read: {0}")]
+    System(String),
+    #[error("the signs element {0} does not parse: {1}")]
+    Element(String, kapel_code::signsdata::SignsError),
+}
+
+/// The signs of the enabled Signs elements of the system the unit was given out under, in package
+/// order; empty when the unit has no system or the system has none.
+pub fn system_languages(project: &str, unit: &str, events: &[Recorded]) -> Result<Vec<LanguageSigns>, SignsError> {
+    let Some(name) = system_of_unit(project, unit, events) else {
+        return Ok(Vec::new());
+    };
+    let store = systems_from_journal(events).map_err(|e| SignsError::System(format!("{e:?}")))?;
+    let entry = store.get(&name).ok_or_else(|| SignsError::System(name.clone()))?;
+    let signs = entry.system().package.elements.iter();
+    let signs = signs.filter(|e| e.kind == ElementKind::Signs && e.enabled);
+    signs
+        .map(|e| parse_signs(&e.text).map_err(|error| SignsError::Element(e.id.clone(), error)))
+        .collect()
 }
 
 /// The one key of the project file this check reads.
@@ -38,9 +64,10 @@ struct ProjectSigns {
     type_signs: Vec<DeclaredSign>,
 }
 
-/// The default signs, then those the project file declares as committed at `base`, so a unit cannot
-/// drop the signs it is judged by; no such file there gives the defaults alone.
-pub fn project_signs(repo: &Path, base: &str) -> Result<Vec<TypeSign>, SignsError> {
+/// The type signs of the languages (the defaults when there are none), then those the project file
+/// declares as committed at `base`, so a unit cannot drop the signs it is judged by; no such file
+/// there gives the first part alone.
+pub fn project_signs(repo: &Path, base: &str, languages: &[LanguageSigns]) -> Result<Vec<TypeSign>, SignsError> {
     if base.starts_with('-') {
         return Err(UnitDiffError::BadRevision(base.to_string()).into());
     }
@@ -55,6 +82,19 @@ pub fn project_signs(repo: &Path, base: &str) -> Result<Vec<TypeSign>, SignsErro
         Ok(output.stdout)
     };
     let mut signs = default_signs();
+    if !languages.is_empty() {
+        signs.clear();
+        for (e, p) in languages.iter().flat_map(|l| {
+            l.extensions
+                .iter()
+                .flat_map(|e| l.type_widening.iter().map(move |p| (e, p)))
+        }) {
+            signs.push(TypeSign {
+                extension: e.clone(),
+                pattern: p.clone(),
+            });
+        }
+    }
     if git(&["ls-tree", base, "--", PROJECT_FILE])?.is_empty() {
         return Ok(signs);
     }
@@ -102,6 +142,13 @@ pub fn code_steps(findings: &CodeFindings, tests_review_marked: bool) -> Vec<Ste
         .into()
 }
 
+/// True unless the effective setting weakening_check of the project is off.
+pub fn weakening_check_on(events: &[Recorded], project: &str) -> Result<bool, DeclaredValueError> {
+    let all = effective_settings(events, project)?;
+    let own = all.iter().find(|e| e.setting.declaration.name == "weakening_check");
+    Ok(own.is_none_or(|e| e.setting.current != Declared::Text("off".into())))
+}
+
 /// Appends one code_check event per step, with what its check found in the commit.
 pub fn record_code_checks(
     core: &mut Core,
@@ -122,6 +169,17 @@ pub fn record_code_checks(
             _ => Vec::new(),
         };
         let data = json!({"step": step.name, "exit": step.exit, "findings": found});
+        let mut event = draft_in(project, "code_check", Role::Program, Some(unit), data);
+        event.commit = Some(commit.to_string());
+        core.record(event)?;
+    }
+    Ok(())
+}
+
+/// Appends the code_check events of both steps that the setting weakening_check switched off.
+pub fn record_switched_off(core: &mut Core, project: &str, unit: &str, commit: &str) -> Result<(), CoreError> {
+    for step in [TESTS_STEP, TYPES_STEP] {
+        let data = json!({"step": step, "exit": null, "findings": ["switched off by setting weakening_check"]});
         let mut event = draft_in(project, "code_check", Role::Program, Some(unit), data);
         event.commit = Some(commit.to_string());
         core.record(event)?;

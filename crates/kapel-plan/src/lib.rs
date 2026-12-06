@@ -14,7 +14,7 @@ pub use cutcheck::{CutRefusal, check_cut};
 pub use giveout::{Condition, GiveOutFacts, Refusal, RefusalKind, give_out_check, give_out_check_with_usage};
 pub use moves::{DoneMissing, MoveError, MoveProof, check_move};
 pub use tasks::{TaskEntry, TaskState, ready_units, task_list};
-pub use types::{CutKind, Item, PlanError, PlanFile, Settings, Unit, parse_plan};
+pub use types::{ChangeGroup, ChangeKind, CutKind, Item, PlanError, PlanFile, Settings, Unit, parse_plan};
 pub use usage::{StopPlan, UsageDecision, UsageReading, decide, stop_plan};
 pub use validate::{PlanIssue, topological_order, validate_plan};
 pub use wave::{

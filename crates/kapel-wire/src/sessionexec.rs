@@ -11,7 +11,7 @@ use crate::subcenterhandoff::{center_number, handover};
 use crate::subcenterlines::{line_owner, review_owner};
 use crate::systemgift::{started_version, system_gift};
 use crate::unitdiff::UnitDiffError;
-use kapel_env::codeprompt::prompt_section;
+use kapel_env::codeprompt::prompt_section_for;
 use kapel_env::coderules::CodeRules;
 use kapel_gate::reviewtask::ParentText;
 use kapel_journal::{Recorded, State};
@@ -224,7 +224,8 @@ impl<H: Harness> SessionExecutor<H> {
         let (base, commit) = self.review_range(unit, events)?;
         self.hand_gift(&mut request, Some(unit), events)?;
         let started = start_reviewer(request, &self.project, unit, &self.plan, &parents, &base, &commit);
-        self.launch_review(started.map_err(rejected)?, Some(unit), events, extra)
+        let lines = self.unit_lines(unit);
+        self.launch_review(started.map_err(rejected)?, Some(unit), events, extra, lines)
     }
 
     /// One reviewer for the units, asked for as the first one's, over the latest handed-in commit of each (R-057).
@@ -253,7 +254,17 @@ impl<H: Harness> SessionExecutor<H> {
             })
             .collect();
         let started = start_batch_reviewer(request, &self.project, &self.plan, &reviews);
-        self.launch_review(started.map_err(rejected)?, None, events, "")
+        let lines = units.iter().map(|unit| self.unit_lines(unit)).max().unwrap_or(u32::MAX);
+        self.launch_review(started.map_err(rejected)?, None, events, "", lines)
+    }
+
+    /// The size the plan gives a unit; an unknown unit counts as the largest, so that no rule is dropped for it.
+    fn unit_lines(&self, unit: &str) -> u32 {
+        self.plan
+            .units
+            .iter()
+            .find(|u| u.id == unit)
+            .map_or(u32::MAX, |u| u.size)
     }
 
     /// The base and the latest handed-in commit of the unit; without either the refusal has no event.
@@ -280,10 +291,13 @@ impl<H: Harness> SessionExecutor<H> {
         unit: Option<&str>,
         events: &[Recorded],
         extra: &str,
+        lines: u32,
     ) -> Result<SessionRecord, Rejected> {
         on_connection(&mut started.record, &self.project, events);
         started.prompt.push_str(extra);
-        if let Some(section) = prompt_section(&self.rules) {
+        let ids: Vec<&str> = self.rules.picked(lines).iter().map(|r| r.id.as_str()).collect();
+        started.prompt.push_str(&kapel_gate::reviewtask::rules_line(&ids));
+        if let Some(section) = prompt_section_for(&self.rules, lines) {
             let ask = "For each rule above that the change violates, add a line `VIOLATED: <rule id> | <place>` after the verdict line.";
             started.prompt.push_str(&format!("\n{section}\n\n{ask}\n"));
         }
@@ -477,6 +491,7 @@ pub(crate) mod tests {
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
+    use kapel_env::coderules::{CodeRule, RuleScope};
     use kapel_env::package::{Package, Version};
     use kapel_gate::reviewtask::{answer_section, build_review_task};
     use kapel_journal::Who;
@@ -949,6 +964,56 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         let prompt = executor.harness.launched.first().ok_or("not launched")?;
         for part in ["## UNIT U-001\n", "`b0..c1`", "## UNIT U-002\n", "`b0..c2`"] {
             assert!(prompt.contains(part), "{prompt}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reviewers_are_told_only_the_rules_picked_for_the_unit_sizes() -> R {
+        let dir = TestDir::new("sessionexec", "picked-rules")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for (unit, commit) in [("U-001", "c1"), ("U-002", "c2")] {
+            let data = serde_json::json!({"unit": unit, "commit": commit});
+            let mut event = crate::base::draft_in("p", "result_handed_in", Role::Executor, Some(unit), data);
+            event.seq = core.next_seq()?;
+            core.append(event)?;
+        }
+        let rule = |id: &str, kinds: &[&str], min_unit_lines| CodeRule {
+            id: id.into(),
+            scope: RuleScope::General,
+            text: format!("text of {id}"),
+            kinds: kinds.iter().map(ToString::to_string).collect(),
+            min_unit_lines,
+        };
+        let rules = vec![rule("plain", &[], 0), rule("ui-text", &["ui"], 0), rule("big", &[], 50)];
+        let rules = CodeRules::new(rules).map_err(|e| format!("{e:?}"))?;
+        let second = r#"  { id = "U-002", item = "P-001", title = "Two", files = [], size = 40, what = "two" },
+]"#;
+        let text = PLAN.replace("size = 10", "size = 40");
+        let text = text.replace(r#"what = "one" }]"#, &format!("what = \"one\" }},\n{second}"));
+        let plan = parse_plan(&text).map_err(|e| format!("{e:?}"))?;
+        let harness = StandIn {
+            folder: dir.to_string_lossy().into_owned(),
+            number: "S-1".into(),
+            launched: Vec::new(),
+            write_roots: 0,
+            gifts: Vec::new(),
+        };
+        let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
+        let units = ["U-001".to_string(), "U-002".to_string()];
+        executor
+            .review("U-001", core.events_after(0))
+            .ok_or("no review")?
+            .map_err(|r| r.reason)?;
+        executor
+            .batch_review(&units, core.events_after(0))
+            .ok_or("no batch")?
+            .map_err(|r| r.reason)?;
+        let line = "Rules that apply to this unit: plain; any other rule is not to be demanded.";
+        assert_eq!(executor.harness.launched.len(), 2);
+        for prompt in &executor.harness.launched {
+            assert!(prompt.contains(line), "{prompt}");
+            assert!(!prompt.contains("ui-text") && !prompt.contains("big"), "{prompt}");
         }
         Ok(())
     }

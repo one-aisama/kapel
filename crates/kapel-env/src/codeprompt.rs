@@ -1,6 +1,6 @@
 //! The code rules section of the executor's starting prompt (R-095).
 
-use crate::coderules::CodeRules;
+use crate::coderules::{CodeRule, CodeRules};
 
 /// The first line of the section.
 pub const HEADING: &str = "## Code rules of the project";
@@ -8,11 +8,20 @@ pub const HEADING: &str = "## Code rules of the project";
 /// Every rule of the set, of either scope, in the set's order, with its text verbatim.
 /// An empty set gives `None`, so that no bare heading reaches the prompt.
 pub fn prompt_section(rules: &CodeRules) -> Option<String> {
-    if rules.rules().is_empty() {
+    section(&rules.rules().iter().collect::<Vec<_>>())
+}
+
+/// The same section over the rules picked for a unit of `unit_lines` lines; none picked gives `None`.
+pub fn prompt_section_for(rules: &CodeRules, unit_lines: u32) -> Option<String> {
+    section(&rules.picked(unit_lines))
+}
+
+fn section(picked: &[&CodeRule]) -> Option<String> {
+    if picked.is_empty() {
         return None;
     }
     let mut parts = vec![HEADING.to_string()];
-    for rule in rules.rules() {
+    for rule in picked {
         parts.push(format!("### {}\n{}", rule.id, rule.text));
     }
     Some(parts.join("\n\n"))
@@ -66,6 +75,25 @@ mod tests {
         let section = CodeRules::new(two).map(|s| prompt_section(&s));
         let expected = "## Code rules of the project\n\n### b\none\ntwo\n\n### a\nthree";
         assert_eq!(section, Ok(Some(expected.to_string())));
+    }
+
+    #[test]
+    fn a_small_unit_of_a_project_without_kinds_gets_no_ui_rule() {
+        let mut ui = rule("ui-text", General, "ui text");
+        ui.kinds = vec!["ui".into()];
+        let set = CodeRules::new(vec![rule("plain", General, "plain text"), ui]);
+        let section = set.map(|s| prompt_section_for(&s, 40)).ok().flatten();
+        assert_eq!(
+            section.as_deref(),
+            Some("## Code rules of the project\n\n### plain\nplain text")
+        );
+    }
+
+    #[test]
+    fn nothing_picked_gives_no_section() {
+        let mut big = rule("big", General, "t");
+        big.min_unit_lines = 100;
+        assert_eq!(CodeRules::new(vec![big]).map(|s| prompt_section_for(&s, 40)), Ok(None));
     }
 
     #[test]

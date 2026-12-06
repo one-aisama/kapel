@@ -9,10 +9,11 @@ use kapel_gate::systemstore::OsResultStore;
 use kapel_metrics::settings::Settings;
 
 use crate::codegate;
+use crate::declaredvalue::DeclaredValueError;
 use crate::sizegate;
 use crate::status::MoveRecordError;
 use crate::systemgate::{CommitSettled, RequiredSettingError, required_systems, settle_commit};
-use crate::unitdiff::{UnitDiffError, read_unit_change, read_unit_raw_diff};
+use crate::unitdiff::{UnitDiffError, read_unit_change_of, read_unit_raw_diff};
 
 /// The commit of a unit at the gate and where its change is read from.
 pub struct GateInput<'a> {
@@ -34,6 +35,8 @@ pub enum GatePathError {
     #[error("{0}")]
     Signs(#[from] codegate::SignsError),
     #[error("{0}")]
+    Setting(#[from] DeclaredValueError),
+    #[error("{0}")]
     Core(#[from] CoreError),
     #[error("cannot record the settle: {0:?}")]
     Move(MoveRecordError),
@@ -52,14 +55,30 @@ pub fn settle_unit_gate(
 ) -> Result<CommitSettled, GatePathError> {
     let tip = Fingerprint::of(input.commit, input.env_version);
     let required = required_systems(settings)?;
-    let change = read_unit_change(input.repo, input.base, input.commit)?;
+    let mut languages = codegate::system_languages(input.project, input.unit, core.events_after(0))?;
+    let extensions: Vec<String> = match languages.is_empty() {
+        true => vec!["rs".to_string()],
+        false => languages.iter().flat_map(|l| l.extensions.clone()).collect(),
+    };
+    let change = read_unit_change_of(input.repo, input.base, input.commit, &extensions)?;
     let raw = read_unit_raw_diff(input.repo, input.base, input.commit)?;
-    let signs = codegate::project_signs(input.repo, input.base)?;
-    let findings = codegate::find_weakenings(&change, &signs, &[kapel_code::signsdata::builtin_rust()]);
+    let signs = codegate::project_signs(input.repo, input.base, &languages)?;
+    if languages.is_empty() {
+        languages.push(kapel_code::signsdata::builtin_rust());
+    }
+    let findings = codegate::find_weakenings(&change, &signs, &languages);
     let reviewed = codegate::weakening_reviewed(core.events_after(0), input.project, input.unit, &tip);
-    let mut steps = codegate::code_steps(&findings, reviewed);
+    let on = codegate::weakening_check_on(core.events_after(0), input.project)?;
+    let mut steps = if on {
+        codegate::code_steps(&findings, reviewed)
+    } else {
+        Vec::new()
+    };
     steps.extend(sizegate::size_steps(core, input, &raw, limits)?);
     codegate::record_code_checks(core, input.project, input.unit, input.commit, &findings, &steps)?;
+    if !on {
+        codegate::record_switched_off(core, input.project, input.unit, input.commit)?;
+    }
     let mark = codegate::with_code_steps(&store.gate_mark(&tip, &required), &steps);
     settle_commit(core, input.project, input.unit, &mark, verdict, &tip).map_err(GatePathError::Move)
 }
@@ -67,19 +86,33 @@ pub fn settle_unit_gate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::declaredlog::override_setting;
+    use crate::declaredvalue::effective_settings;
+    use crate::projectlife::switch_project_system;
     use crate::sizegate::{FORMAT_STEP, SIZE_STEP};
     use crate::status::record_move_in;
+    use crate::systemword::{Asked, create_system};
     use crate::testdir::TestDir;
     use crate::unitdiff::tests::{commit, repository};
     use Os::{Linux, Windows};
     use kapel_device::card::Os;
+    use kapel_env::change::Actor;
+    use kapel_env::class::{Class, Element, ElementKind, Topic};
+    use kapel_env::declared::Value as Declared;
+    use kapel_env::package::{Package, Version};
     use kapel_gate::mark::GateMark;
     use kapel_gate::required::system_name;
     use kapel_gate::review::ReviewerFacts;
     use kapel_gate::steps::{Gate, StepResult};
     use kapel_journal::State;
+    use kapel_journal::Who;
     use kapel_model::{Role, UnitStatus};
     use kapel_plan::MoveProof;
+    use kapel_project::card::{ProjectKind, register};
+    use kapel_project::registry::registration_event;
+    use kapel_project::systemuse::given_out_event;
+    use kapel_system::record::Author;
+    use kapel_system::system::System;
     use serde_json::{Value, json};
     use std::error::Error;
 
@@ -341,6 +374,141 @@ mod tests {
             let expected = json!({"step": "weakened types", "exit": exit, "findings": found});
             assert_eq!((types, failed), (Some(&expected), red), "{name}");
         }
+        Ok(())
+    }
+
+    /// Gives U-1 out under a system holding these Signs elements, then commits a python test at the
+    /// base and `edited` at the tip; gives the red steps of the gate, or its error text.
+    fn with_signs(name: &str, signs: &[(&str, &str)], edited: &str) -> Result<Result<Value, String>, Box<dyn Error>> {
+        Ok(signed_unit(name, signs, edited, None)?
+            .gate(0)
+            .map(|g| g.2)
+            .map_err(|e| e.to_string()))
+    }
+
+    /// The unit of `with_signs`, under a system that declares weakening_check, overridden to `check` when given.
+    fn signed_unit(
+        name: &str,
+        signs: &[(&str, &str)],
+        edited: &str,
+        check: Option<&str>,
+    ) -> Result<Unit, Box<dyn Error>> {
+        let mut unit = Unit::new(name)?;
+        let who = |role| Who {
+            role,
+            session: Some("s7".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "demo",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let element = |id: &str, kind, text: &str| Element {
+            id: id.into(),
+            kind,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled: true,
+            text: text.into(),
+        };
+        let guard = element("guard", ElementKind::Guard, "g");
+        let declared = "name = 'weakening_check'\ngroup = 'tests'\ndomain = { values = ['off', 'on'] }\n\
+            default = 'on'\nreason = 'tests stay strong'";
+        let mut elements = vec![guard, element("weakening_check", ElementKind::Setting, declared)];
+        elements.extend(signs.iter().map(|(id, text)| element(id, ElementKind::Signs, text)));
+        let package = Package {
+            version: Version(1),
+            elements,
+            docs: vec![],
+        };
+        let made = System {
+            name: "py".into(),
+            logic: "build".into(),
+            steps: vec![],
+            rules: vec![],
+            utilities: vec![],
+            hooks: vec![],
+            watchers: vec![],
+            counters: vec![],
+            plan_template: "template".into(),
+            package: package.clone(),
+        };
+        create_system(&mut unit.core, asked, made).map_err(|e| format!("{e:?}"))?;
+        let reg = register(1, "demo", ProjectKind::New, &package).map_err(|e| format!("{e:?}"))?;
+        unit.core.record(registration_event(&reg, who(Role::Owner))?)?;
+        switch_project_system(&mut unit.core, "demo", who(Role::Owner), "py")?;
+        let record = given_out_event("demo", "U-1", unit.core.events_after(0)).ok_or("no record")?;
+        unit.core.record(record)?;
+        std::fs::write(unit.repo.join("t.py"), "def test_a():\n    assert 1\n")?;
+        unit.base = commit(&unit.repo)?;
+        std::fs::write(unit.repo.join("t.py"), edited)?;
+        unit.tip = commit(&unit.repo)?;
+        if let Some(check) = check {
+            let all = effective_settings(unit.core.events_after(0), "demo")?;
+            let settings: Vec<_> = all.into_iter().map(|e| e.setting).collect();
+            let value = Declared::Text(check.into());
+            override_setting(
+                &mut unit.core,
+                "demo",
+                &settings,
+                "weakening_check",
+                value,
+                &Actor::Center,
+                "test",
+            )?;
+        }
+        Ok(unit)
+    }
+
+    #[test]
+    fn the_signs_of_the_system_judge_the_tests_of_its_language() -> Outcome {
+        let python = "language = \"python\"\nextensions = [\"py\"]\ntest_start = [\"def test_\"]\n\
+            skip = [\"@pytest.mark.skip\"]\nchecks = [\"assert \"]\n";
+        let skipped = "@pytest.mark.skip\ndef test_a():\n    assert 1\n";
+        assert_eq!(
+            with_signs("py-skip", &[("py", python)], skipped)?,
+            Ok(json!(["weakened tests"]))
+        );
+        // A system without signs keeps the builtin Rust signs, which know nothing of python.
+        assert_eq!(with_signs("py-none", &[], skipped)?, Ok(json!([])));
+        Ok(())
+    }
+
+    #[test]
+    fn weakening_check_off_runs_no_weakening_step_and_the_journal_says_why() -> Outcome {
+        let skipped = "@pytest.mark.skip\ndef test_a():\n    assert 1\n";
+        let python = "language = \"python\"\nextensions = [\"py\"]\ntest_start = [\"def test_\"]\n\
+            skip = [\"@pytest.mark.skip\"]\nchecks = [\"assert \"]\n";
+        let signs = [("py", python)];
+        let steps = |unit: &Unit| -> Vec<Value> {
+            let events = unit.core.events_after(0).iter().map(|r| r.event());
+            events
+                .filter(|e| e.kind == "code_check")
+                .filter_map(|e| e.data.clone())
+                .collect()
+        };
+        for (check, red) in [(Some("off"), json!([])), (None, json!(["weakened tests"]))] {
+            let mut unit = signed_unit(&format!("check-{check:?}"), &signs, skipped, check)?;
+            assert_eq!(unit.gate(0)?.2, red);
+            let off = steps(&unit).iter().filter(|d| d["exit"].is_null()).count();
+            assert_eq!(off, if check == Some("off") { 2 } else { 0 });
+            let why = json!(["switched off by setting weakening_check"]);
+            assert!(
+                steps(&unit)
+                    .iter()
+                    .all(|d| (d["findings"] == why) == d["exit"].is_null())
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_signs_element_that_does_not_parse_names_its_id() -> Outcome {
+        let error = with_signs("py-broken", &[("bad-signs", "language = [")], "")?;
+        assert!(error.is_err_and(|e| e.contains("bad-signs")));
         Ok(())
     }
 

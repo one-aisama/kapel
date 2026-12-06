@@ -35,8 +35,18 @@ pub struct MutantAsk {
 pub struct MutantRun {
     /// The mutants this start created.
     pub created: usize,
-    /// The lines of the selected mutants that survived, now or at an earlier start.
-    pub survivors: Vec<LineRef>,
+    /// The lines and mutation texts of the selected mutants that survived, now or at an earlier start.
+    pub survivors: Vec<(LineRef, String)>,
+}
+
+/// The text of the finding of a surviving mutant: the first line of its mutation.
+pub fn survived_text(change: &str) -> String {
+    format!("mutant survived: {}", change.lines().next().unwrap_or_default().trim())
+}
+
+/// The output line of a surviving mutant in the form of a check's finding, which the gate parses.
+pub fn finding_line(at: &LineRef, change: &str) -> String {
+    format!("finding: {}:{} | {}", at.path, at.line, survived_text(change))
 }
 
 /// The exit of a gate step: a survivor is red, and a run that failed has none (no result).
@@ -76,7 +86,9 @@ pub fn run_in_clone(ask: &MutantAsk, cancel: &AtomicBool) -> Result<MutantRun, S
     let survivors = found.iter().filter(survived);
     Ok(MutantRun {
         created: created.len(),
-        survivors: survivors.map(|(mutant, _)| mutant.at.clone()).collect(),
+        survivors: survivors
+            .map(|(mutant, _)| (mutant.at.clone(), mutant.change.clone()))
+            .collect(),
     })
 }
 
@@ -142,9 +154,12 @@ mod tests {
     }
 
     fn answer(created: usize, lines: &[u32]) -> Result<MutantRun, String> {
-        let at = |&line| LineRef {
-            path: "x".to_owned(),
-            line,
+        let at = |&line| {
+            let at = LineRef {
+                path: "x".to_owned(),
+                line,
+            };
+            (at, "c".to_owned())
         };
         let survivors = lines.iter().map(at).collect();
         Ok(MutantRun { created, survivors })
@@ -195,6 +210,18 @@ mod tests {
         assert_eq!(busy, Err(crate::mutantlist::BUSY.to_owned()));
         assert_eq!(gate_exit(&busy), None);
         Ok(())
+    }
+
+    #[test]
+    fn a_survivor_is_a_finding_line_with_file_line_and_mutation() {
+        let at = LineRef {
+            path: "src/a.rs".to_owned(),
+            line: 7,
+        };
+        assert_eq!(
+            finding_line(&at, "a + b -> a - b\nmore"),
+            "finding: src/a.rs:7 | mutant survived: a + b -> a - b"
+        );
     }
 
     #[test]

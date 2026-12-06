@@ -93,6 +93,7 @@ pub mod planguard;
 pub mod poolcheck;
 pub mod poolcores;
 pub mod projectfiles;
+pub mod projectkeys;
 pub mod queued;
 pub mod recheck;
 pub mod recover;
