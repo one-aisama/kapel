@@ -15,6 +15,7 @@
 | `crates/kapel-code/src/diff.rs` | Added and removed lines of a unified diff as printed by `git diff` (R-052, R-056). |
 | `crates/kapel-code/src/judgments.rs` | Mutant judgments stored by fingerprint, so a mutant is not repeated on a tip (R-056). |
 | `crates/kapel-code/src/lib.rs` | Crate kapel-code: Kapel's code tools as pure logic. |
+| `crates/kapel-code/src/linesigns.rs` | Recorded signs of the tests of a language without attribute syntax, found by line patterns (R-146). |
 | `crates/kapel-code/src/mapfs.rs` | Stale code map check and rebuild on disk (R-092). |
 | `crates/kapel-code/src/mask.rs` | Blanks comments and literals of Rust source, so later scans see only code (R-054). |
 | `crates/kapel-code/src/mutants.rs` | Selects mutants only on changed lines covered by tests, at most one per line (R-056). |
