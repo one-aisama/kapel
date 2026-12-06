@@ -27,6 +27,7 @@ use kapel_link::{Ask, Conversation, Document, Folders, Machine, NewProject, Sess
 use kapel_pages::live::{CreationEnd, Job, Live, SessionEnd};
 use kapel_pages::sessionactions::Parameters;
 use kapel_plan::PlanFile;
+use kapel_project::archive::archived;
 use kapel_project::projectfolders::project_folders;
 use kapel_runs::list::RunList;
 use kapel_sessions::{NewSession, OwnerReply, Registry, SessionRecord};
@@ -70,6 +71,10 @@ fn created_seq(core: &Core, record: &SessionRecord) -> Result<u64, Refusal> {
 /// The end of a deferred owner session of `project`: it launches and records what the job has prepared.
 fn owner_end(parts: Arc<CreationParts>, project: String, launching: Result<Launching, Refusal>) -> SessionEnd {
     Box::new(move |core: &mut Core| {
+        // The project may have been archived while the job waited for the device.
+        if archived(&project, core.events_after(0)) {
+            return Err(Refusal::Unavailable("this core does not serve the project".to_string()));
+        }
         let record = launch_recorded(&parts, core, &project, launching?).map_err(Refusal::Refused)?;
         created_seq(core, &record)
     })
@@ -643,8 +648,10 @@ mod tests {
     use crate::wire_register::register_event;
     use kapel_claude::Incoming;
     use kapel_core::pages::Pages;
+    use kapel_journal::{Event, Who};
     use kapel_model::Role;
     use kapel_pages::backend::Backend;
+    use kapel_project::archive::archive_project;
     use kapel_project::card::ProjectKind;
     use kapel_runs::run::{Requirements, RunId, RunKind};
     use kapel_sessions::{Effort, Permissions, created_event};
@@ -1178,7 +1185,7 @@ while read -r line; do case "$line" in *'"type":"user"'*)
         };
         let closed = SessionRecord {
             device: "other".into(),
-            ..first
+            ..first.clone()
         };
         let before = core.events_after(0).to_vec();
         let refused = Err(Refusal::Refused("a session starts only on local, not on other".into()));
@@ -1186,6 +1193,18 @@ while read -r line; do case "$line" in *'"type":"user"'*)
         // It keeps the number of the ssh session, whose harness id is journaled.
         assert_eq!(live.continue_session(&mut core, "demo", closed, "go on"), refused);
         assert_eq!(core.events_after(0), before);
+
+        // An archived project is no longer served: the end of a job refuses and records nothing.
+        let owner: Who = serde_json::from_value(serde_json::json!({"role": "owner"}))?;
+        let archive = archive_project("demo", &before, owner).map_err(|e| format!("{e:?}"))?;
+        let seq = core.next_seq()?;
+        core.record(Event { seq, ..archive })?;
+        let after = core.events_after(0).to_vec();
+        let job = live.continuation_job(&after, "demo", &first, "go on").ok_or("no job")?;
+        assert!(matches!(job()(&mut core), Err(Refusal::Unavailable(_))));
+        let job = live.session_job(&after, "demo", &later, "look").ok_or("no job")?;
+        assert!(matches!(job()(&mut core), Err(Refusal::Unavailable(_))));
+        assert_eq!(core.events_after(0), after);
         Ok(())
     }
 
