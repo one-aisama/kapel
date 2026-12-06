@@ -46,6 +46,9 @@ pub struct LocalProject {
     pub fast: Option<FastChecks>,
     /// The `[mutants]` table; no mutant runs when absent (R-056).
     pub mutants: Option<Mutants>,
+    /// The paths of authentication, cryptography and permissions; none when absent (R-154).
+    #[serde(default)]
+    pub sensitive_paths: Vec<String>,
     pub roles: Roles,
     /// What the owner's no on a stable version does; there is no default (R-106).
     pub on_stable_no: Option<String>,
@@ -196,6 +199,12 @@ fn check_values(project: &LocalProject) -> Result<(), ProjectFileError> {
         }
     }
     check_code_rules(project)?;
+    if crate::sensitive::check_paths(&project.sensitive_paths).is_err() {
+        return refuse(
+            "sensitive_paths",
+            "holds a blank path or one that is not relative inside the project",
+        );
+    }
     let blank = |sign: &DeclaredSign| sign.extension.trim().is_empty() || sign.pattern.trim().is_empty();
     if project.type_signs.iter().any(blank) {
         return refuse("type_signs", "is blank");
@@ -363,6 +372,7 @@ effort = "high"
             ],
             fast: None,
             mutants: None,
+            sensitive_paths: Vec::new(),
             roles: Roles {
                 executor: role("model-a", Effort::Medium),
                 reviewer: role("model-b", Effort::High),
@@ -382,6 +392,32 @@ effort = "high"
         let project = parse_project(&format!("{top}{roles}"))?;
         assert_eq!(project.gate, Vec::new());
         assert_eq!(project.code_map, None);
+        Ok(())
+    }
+
+    #[test]
+    fn sensitive_paths_are_read_default_to_none_and_bad_ones_are_refused() -> Result<(), ProjectFileError> {
+        let with = |value: &str| {
+            FULL.replacen(
+                "env_version = \"3\"",
+                &format!("env_version = \"3\"\nsensitive_paths = {value}"),
+                1,
+            )
+        };
+        assert_eq!(
+            parse_project(&with("[\"src/auth/\", \"src/key.rs\"]"))?.sensitive_paths,
+            ["src/auth/", "src/key.rs"]
+        );
+        assert!(parse_project(FULL)?.sensitive_paths.is_empty());
+        for bad in ["[\"\"]", "[\"/etc\"]", "[\"a/../b\"]"] {
+            assert!(matches!(
+                parse_project(&with(bad)),
+                Err(ProjectFileError::Value {
+                    field: "sensitive_paths",
+                    ..
+                })
+            ));
+        }
         Ok(())
     }
 
