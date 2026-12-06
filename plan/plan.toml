@@ -29176,3 +29176,62 @@ files = ["crates/kapel/src/rulesortstart.rs", "crates/kapel/src/lib.rs", "crates
 size = 90
 check = "cargo test -p kapel"
 what = """Part of R-114. When an existing project is registered (the same path the known red of the project is started from: crates/kapel/src/knownredstart.rs or wire_projectcli.rs), read its text rules from a file .kapel/old-rules.toml of the project repository written by the analysis session (array of tables 'rule' with the fields of OldRule; a missing file sorts nothing and notes that), sort them with sort_all using the limit of the rules core from the settings (R-085, crates/kapel-metrics/src/settings.rs), record the sorting with record_sorting, and for each rule placed in Check or Guard draft a plan item 'Make a <check|guard> of the rule <id>' with parent R-114 by the same path as the known red items (follow it). Core and Skill placements are only recorded. Tests: a file of 10 rules of which 3 are checkable: 10 rule_sorted events, 3 item drafts with parent R-114, the rest placed in core or skill; a missing file records nothing and says so."""
+
+# Item added by a sub-center for the center: SC-115: existing project by analysis (R-111)
+[[item]]
+id = "P-081"
+title = "Existing projects: analysis by script, safety-net tests, recovered requirements, the owner's confirmation"
+parent = ["R-111"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-081: SC-115: existing project by analysis (R-111)
+
+[[unit]]
+id = "U-2627"
+item = "P-081"
+title = "kapel-code: hot spots from the history of a repository"
+deps = []
+files = ["crates/kapel-code/src/hotspots.rs", "crates/kapel-code/src/lib.rs"]
+size = 85
+check = "cargo test -p kapel-code"
+what = """Part of R-111. New pure module crates/kapel-code/src/hotspots.rs (add to lib.rs): pub struct HotSpot { path: String, changes: u32 }; pub fn from_log(log: &str, top: usize) -> Vec<HotSpot>: the text is the output of 'git log --name-only --pretty=format:' (one file path per line, blank lines between commits); count the changes per path, rank by count descending then path, keep the first top, paths with a leading or trailing blank are ignored. pub fn read_log(repo: &Path) -> Result<String, String> that runs git log with those arguments in the repository (std::process::Command, refuse a repo path starting with '-'). No code is changed by this. Tests: from_log counts and ranks; ties by path; top cuts; empty log gives none; read_log on a temp repository with two commits touching one file twice."""
+
+[[unit]]
+id = "U-2628"
+item = "P-081"
+title = "The hot spots of an existing project are recorded and shown on its card"
+deps = ["U-2627", "U-2612"]
+files = ["crates/kapel-journal/src/event.rs", "crates/kapel/src/hotspotsstart.rs", "crates/kapel/src/lib.rs", "crates/kapel-pages/src/card.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 95
+check = "cargo test -p kapel-journal -p kapel -p kapel-pages"
+what = """Part of R-111. Add the journal event kind hot_spots_found {spots: [{path, changes}], commit} (follow a small kind in crates/kapel-journal/src/event.rs). In the registration path of an existing project (the one that records known red: crates/kapel/src/knownredstart.rs; if it does not exist yet when you work, add the call in crates/kapel/src/wire_projectcli.rs where the registered event of kind Existing is made) read the log with kapel_code::hotspots::read_log and from_log (top 20) and record the event. On the project card (crates/kapel-pages/src/card.rs, the Information tab; locale texts under locales/tui/card.en.toml and card.ru.toml, the Russian line translated) show 'Hot spots' with the paths and counts. Tests: a temp repository with history gives an event with the ranked list; the card lists them; a new project has none."""
+
+[[unit]]
+id = "U-2629"
+item = "P-081"
+title = "kapel-reqs: a recovered requirement carries one of three marks and a link to the code"
+deps = []
+files = ["crates/kapel-reqs/src/recovered.rs", "crates/kapel-reqs/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-reqs"
+what = """Part of R-111. New pure module crates/kapel-reqs/src/recovered.rs (add to lib.rs): pub enum Mark { Confirmed, Assumed, Gap }; pub struct Recovered { id: String, text: String, mark: Mark, code: Vec<String> } (code links like 'path:line' or 'path'); pub fn check(items: &[Recovered]) -> Vec<String> naming each problem: blank text; a Confirmed or Assumed item with no code link; a code link that is blank or absolute or has '..'; a repeated id. pub fn parse(text: &str) -> Result<Vec<Recovered>, String> from TOML (array of tables 'req' with id, text, mark as confirmed, assumed or gap, code list); an unknown mark is an error naming the id. pub fn counts(items: &[Recovered]) -> (usize, usize, usize). Tests: a valid file; each problem; an unknown mark."""
+
+[[unit]]
+id = "U-2630"
+item = "P-081"
+title = "A code change of an existing project waits for a safety-net test at its hot spot"
+deps = ["U-2628"]
+files = ["crates/kapel-wire/src/safetynet.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/giveout.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """Part of R-111. Pure module crates/kapel-wire/src/safetynet.rs (add to lib.rs): pub fn spots_without_net(unit_files: &[String], spots: &[String], covered: &[String]) -> Vec<String>: the hot spots (paths or folder prefixes ending in '/') that the unit's files touch and that are not in covered. A unit that is itself a safety-net test unit (its title starts with 'Safety net:') is never held. Wire it in the loop's give-out where U-552 holds the units of a new project before a ready skeleton (crates/kapel-wire or crates/kapel give-out code; find it by the text of that unit): for a project of kind Existing a unit that touches an uncovered hot spot of the latest hot_spots_found event is not given out; the reason is recorded like the skeleton hold, naming the spot. A spot is covered when a unit titled 'Safety net: <path>' with that path is done. Tests: pure cases; a unit on a hot spot is held until its safety net unit is done; a unit elsewhere is given out."""
+
+[[unit]]
+id = "U-2631"
+item = "P-081"
+title = "The base version of an existing project needs the owner's word on the recovered view"
+deps = ["U-2629"]
+files = ["crates/kapel/src/wire_basereview.rs", "crates/kapel/src/wire_rebaseline.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """Part of R-111. Where the base version of the requirements is made (the baseline step: crates/kapel/src/wire_basereview.rs and crates/kapel/src/wire_rebaseline.rs; find the first baseline_made event), for a project of kind Existing refuse it unless the journal holds an owner word on the recovered view of this project (reuse the WordKind that the view retelling confirmation records; subject target the project's recovered requirements) whose verdict is not No, and refuse it while kapel_reqs::recovered::check of the project's recovered requirements file (.kapel/recovered.toml, parsed by recovered::parse) lists problems. The refusal text names the missing word or the problem. New projects are unchanged. Tests: an existing project without the word is refused; with the word and a valid file it passes; a requirement with the mark assumed and no code link is refused naming its id."""
