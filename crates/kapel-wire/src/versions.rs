@@ -295,7 +295,11 @@ mod tests {
                 env: None,
                 model: None,
             };
-            let author = Author::new(who.clone()).map_err(|e| format!("{e:?}"))?;
+            let center = Who {
+                role: Role::Center,
+                ..who.clone()
+            };
+            let author = Author::new(center).map_err(|e| format!("{e:?}"))?;
             let asked = Asked {
                 project: "p",
                 actor: &Actor::Center,
