@@ -149,9 +149,6 @@ pub fn local_driver(core: &mut Core, project: PathBuf, device: Option<String>) -
         check_core_machine(core, &name, &file.env_version, "claude", &config)?;
         return with_ssh_desk(core, driver, &name, &config, &device);
     }
-    if cfg!(windows) {
-        return Err("serve --project is refused on Windows: the local run needs Linux or macOS".to_string());
-    }
     let claude = "claude";
     let file = read_project(core, &project)?.0.file;
     let name = file.name;
@@ -545,6 +542,24 @@ fn login_dirs(events: &[kapel_journal::Recorded], config_text: &str) -> Result<H
     let mut dirs = journal_dirs(events);
     dirs.extend(connection_dirs(config_text)?);
     Ok(dirs)
+}
+
+#[cfg(test)]
+mod any_system_tests {
+    use super::*;
+
+    #[test]
+    fn a_local_driver_of_a_missing_project_is_not_refused() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("kapel-serve-missing-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let built = local_driver(&mut core, dir.join("no-project"), None);
+        drop(core);
+        std::fs::remove_dir_all(&dir)?;
+        let error = built.err().ok_or("the build succeeded")?;
+        assert!(!error.contains("refused"), "{error}");
+        Ok(())
+    }
 }
 
 #[cfg(all(test, unix))]
