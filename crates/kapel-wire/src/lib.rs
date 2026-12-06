@@ -63,6 +63,7 @@ pub mod inbox;
 pub mod itemoutcome;
 pub mod itemstatus;
 pub mod keeperwire;
+pub mod knownredlog;
 #[cfg(test)]
 mod lifecycle_system_tests;
 #[cfg(test)]
