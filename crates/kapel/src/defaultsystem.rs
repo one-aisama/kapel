@@ -571,7 +571,7 @@ mod tests {
         std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
         let script = dir.join("check.sh");
         std::fs::write(&script, CHECKS[4].3).map_err(|x| x.to_string())?;
-        let lock = "[[package]]\nname = \"old\"\nversion = \"1.0.0\"\n\n[[package]]\nname = \"fresh\"\nversion = \"2.0.0\"\n\n[[package]]\nname = \"gone\"\nversion = \"3.0.0\"\n";
+        let lock = "[[package]]\nname = \"old\"\nversion = \"1.0.0\"\nsource = \"registry+x\"\n\n[[package]]\nname = \"fresh\"\nversion = \"2.0.0\"\nsource = \"registry+x\"\n\n[[package]]\nname = \"gone\"\nversion = \"3.0.0\"\nsource = \"registry+x\"\n\n[[package]]\nname = \"mine\"\nversion = \"0.1.0\"\n";
         std::fs::write(dir.join("Cargo.lock"), lock).map_err(|x| x.to_string())?;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -603,13 +603,13 @@ mod tests {
     fn the_dependency_age_refuses_missing_and_too_new_packages() -> Result<(), String> {
         let (code, out) = age("default", Some("x"), None)?;
         assert_eq!(code, 1);
-        assert!(!out.contains("old 1.0.0"), "{out}");
+        assert!(!out.contains("old 1.0.0") && !out.contains("mine"), "{out}");
         assert!(
-            out.contains("finding: ./Cargo.lock:6 | fresh 2.0.0 is newer than 7 days"),
+            out.contains("finding: ./Cargo.lock:7 | fresh 2.0.0 is newer than 7 days"),
             "{out}"
         );
         assert!(
-            out.contains("finding: ./Cargo.lock:10 | gone 3.0.0 is not in the registry list"),
+            out.contains("finding: ./Cargo.lock:12 | gone 3.0.0 is not in the registry list"),
             "{out}"
         );
         let (code, out) = age("short", Some("x"), Some("2"))?;
@@ -618,6 +618,9 @@ mod tests {
         let (code, out) = age("long", Some("x"), Some("100"))?;
         assert_eq!(code, 1);
         assert!(out.contains("old 1.0.0 is newer than 100 days"), "{out}");
+        let (code, out) = age("fraction", Some("x"), Some("1.5"))?;
+        assert_eq!(code, 1);
+        assert!(out.contains("finding: - | the age limit 1.5 is not"), "{out}");
         let (code, out) = age("nolist", None, None)?;
         assert_eq!((code, out.trim()), (1, "finding: - | no registry list"));
         Ok(())

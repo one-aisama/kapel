@@ -9,7 +9,7 @@ found=0
 dependencies() {
   case "$1" in
     *Cargo.lock)
-      awk '{sub(/\r$/, "")} /^name = /{gsub(/"/, "", $3); n=$3; l=NR} /^version = /&&n!=""{gsub(/"/, "", $3); print n, $3, l; n=""}' "$1" ;;
+      awk '{sub(/\r$/, "")} /^\[\[package\]\]/{n=""; v=""} /^name = /{gsub(/"/, "", $3); n=$3; l=NR} /^version = /{gsub(/"/, "", $3); v=$3} /^source = "registry\+/&&n!=""&&v!=""{print n, v, l}' "$1" ;;
     *)
       awk -F'==' '{sub(/\r$/, "")} /^[A-Za-z0-9_.-]+==/{v=$2; sub(/[ ;#].*/, "", v); print $1, v, NR}' "$1" ;;
   esac
@@ -21,6 +21,10 @@ while IFS= read -r -d '' file; do
       echo 'finding: - | no registry list'
       exit 1
     fi
+    if [ -z "$days" ] || [ -n "${days//[0-9]/}" ]; then
+      echo "finding: - | the age limit $days is not a whole number of days"
+      exit 1
+    fi
     published=''
     while IFS='|' read -r pkg ver time || [ -n "$pkg" ]; do
       if [ "$pkg" = "$name" ] && [ "$ver" = "$version" ]; then
@@ -30,6 +34,9 @@ while IFS= read -r -d '' file; do
     done < <(tr -d '\r' < "$list")
     if [ -z "$published" ]; then
       echo "finding: $file:$line | $name $version is not in the registry list"
+      found=1
+    elif [ -n "${published//[0-9]/}" ]; then
+      echo "finding: $file:$line | $name $version has a publication time that is not a number"
       found=1
     elif [ $(( now - published )) -lt $(( days * 86400 )) ]; then
       echo "finding: $file:$line | $name $version is newer than $days days"
