@@ -28161,3 +28161,25 @@ files = ["crates/kapel/src/researchdesk.rs"]
 size = 50
 check = "cargo test -p kapel researchdesk"
 what = """R-133. In crates/kapel/src/researchdesk.rs remove #[cfg(unix)] from the two tests a_started_research_stays_open_under_a_recorded_standing_center and a_feed_answers_one_research_and_reports_one_that_ended_silent and make their stand-in claude with kapel::standin::install (folder of the test dir, name claude; pass the returned path where the tests passed the claude path): the first one's script is just `drain`; the second one's script prints the init json line (`{"type":"system","subtype":"init","session_id":"s","model":"m"}`), then `until` with pat `"type":"user"` and exitpat `quiet`, then prints the result json line (`{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"blue"}`), then `drain`. The asserts stay exactly as they are (never weaken a test). If a test is still Unix-only for another reason than the stand-in, keep its cfg and say why in a comment. Before finishing, from the worktree run the Windows check script (wincheck.sh, in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000) with `test -p kapel`; it must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through that script."""
+
+# ---------- units added by a sub-center for item P-015: SC-126 center order: record no-device wait of a line
+
+[[unit]]
+id = "U-2531"
+item = "P-015"
+title = "A wait of a line with no device is journaled once per change"
+deps = []
+files = ["crates/kapel/src/linewait.rs", "crates/kapel/src/lib.rs"]
+size = 75
+check = "cargo test -p kapel linewait"
+what = """New file crates/kapel/src/linewait.rs (add `pub mod linewait;` to lib.rs): struct LineWait { noted: Option<WaitReason> } with `note(&mut self, core, project, reason: Option<WaitReason>) -> Result<(), CoreError>`: for Some(reason) different from the one noted, journals one `run_waits` program event of the project (no run, no unit) with data {"reason": label}; the same reason again journals nothing; None forgets the wait so a later one is recorded again. Tests with a real journal core: one event for repeated calls, a changed reason gives a second, a cleared wait gives a new one. Basis: R-068, R-072."""
+
+[[unit]]
+id = "U-2532"
+item = "P-015"
+title = "The desk journals why a new line waits when no device fits"
+deps = ["U-2531"]
+files = ["crates/kapel/src/devdesk.rs"]
+size = 60
+check = "cargo test -p kapel devdesk"
+what = """In crates/kapel/src/devdesk.rs add a LineWait field to DeviceDesk; in `tick`, the reason from `unplaceable()` (and the NoDevice of an unfit session device) is passed to LineWait::note, and None when the verdict is Free. Test: a desk whose placer offers no admitting device journals one run_waits event with reason no device on the first tick, none on the second, and a new one after a device appears and vanishes again. Basis: R-068, R-072."""
