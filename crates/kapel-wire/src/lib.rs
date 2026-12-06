@@ -92,6 +92,7 @@ mod refusals;
 pub mod release;
 pub mod reportcase;
 pub mod reqtopics;
+pub mod reqtrace;
 pub mod reqwording;
 pub mod research;
 pub mod reviewcounter;
