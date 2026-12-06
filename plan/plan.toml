@@ -29651,3 +29651,45 @@ files = ["crates/kapel/src/stepmail.rs"]
 size = 50
 check = "cargo test -p kapel --lib stepmail"
 what = """R-133. In crates/kapel/src/stepmail.rs: change the test module gate #[cfg(all(test, unix))] to #[cfg(test)] and make its tests run on Windows. (The module's own gate is #[cfg(unix)] on the single test an_unknown_or_busy_session_keeps_its_outbox; remove it, no module gate change is needed.) Its shell GATED script (answers each user message with the result `done` once the gate file exists) becomes launching_script with serve, rule on `"type":"user"` with wait-file gate and print of the result json line; set the tag fields as the test does today. Keep every assert as it is. Before finishing, from the worktree run the Windows check script (wincheck.sh, in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000) with `test -p kapel --lib` and this module's name as the test filter; every test of the module must pass on Windows; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through that script. If a test of the module is Unix-only for a reason other than the stand-in, put #[cfg(unix)] on that single test with a comment saying why; never weaken an assert."""
+
+# ---------- units added by a sub-center for item P-051: SC-134: unit gate output kept, busy limiter is a wait, red cause visible
+
+[[unit]]
+id = "U-2672"
+item = "P-051"
+title = "Journal the end of the output of a unit gate step that ended red or with no result"
+deps = []
+files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/findingsjournal.rs", "crates/kapel/src/reviews.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """In a real project the unit gate went red with exit 1 and nothing said why: only the exit code reached the journal. Make the unit gate (crates/kapel/src/gatejob.rs) send the output of every step of the unit gate, project steps and the unit check alike, to a file inside the clone but outside its work tree, the way system checks already do with keeping_output in findingsjournal.rs (generalize it, one file per step, each step keeps its own exit code). After the gate thread returns, the pending review (crates/kapel/src/reviews.rs, next to the unit_gate_ran record) journals one gate_step_output event per step that ended red or with no result: step name, exit code or null, and the last 4 KiB of the output (read like stepoutput.rs reads, only a regular file). A green step journals nothing. Tests: a red step with output and a no-result step each give an event with the output tail; a green gate gives none. The test must fail before the change."""
+
+[[unit]]
+id = "U-2673"
+item = "P-051"
+title = "Keep the gate folder of a red unit gate run"
+deps = ["U-2672"]
+files = ["crates/kapel/src/gatejob.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """The gate folder (clone) of a unit gate is removed at the end of the gate thread in crates/kapel/src/gatejob.rs, so a red cause is lost. Keep the folder when the gate outcome is red (not green, not busy); a green or busy gate still removes it. Keep it under its own name next to the unit folders. The kept folder must not be reused by the next gate (folder names already differ by a counter). Test: a red gate leaves its folder, a green one leaves none (the existing test a_green_gate_leaves_no_gate_folder stays)."""
+
+[[unit]]
+id = "U-2674"
+item = "P-051"
+title = "Remove kept red gate folders after a day by the program"
+deps = ["U-2673"]
+files = ["crates/kapel/src/gatekeep.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/serve.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """Gate folders kept for red runs (unit folders named gate-*) are cleaned by the program: a function in a new module crates/kapel/src/gatekeep.rs removes every folder gate-* under the units folder whose last change is older than 24 hours and never touches other names, links or folders of running gates (the age of the folder is the guard). Call it once from the place where the serve loop starts a project (the smallest hook-in, last). Tests with folders whose times are set: old removed, young kept, a link and other names untouched. Add the module to crates/kapel/src/lib.rs."""
+
+[[unit]]
+id = "U-2675"
+item = "P-051"
+title = "A busy limiter: growing pause and one waiting line, not a new run each time"
+deps = ["U-2672"]
+files = ["crates/kapel/src/reviews.rs", "crates/kapel/src/limiterwait.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """In the live check 97 of 106 unit gate runs ended with no result because the limiter was busy; each was re-queued every few seconds with a new run_queued and run_finished (106 lines in 55 minutes). In crates/kapel/src/reviews.rs a busy gate must stay one open run: while the wait lasts do not call gaterun::begin again and do not end the run as no result; the run ends with the outcome of the first attempt that is not busy. The pause before the next attempt grows (5 s, doubling, at most 60 s; SlotDesk threshold in limiterwait.rs, replace the fixed RETRY_SECS) and a run_waits line is journaled once per reason (it already is once per hand-in; keep that and a new line only if the reason text changes). Tests: five busy attempts in a row give one run_queued, one run_waits and growing pauses, then a green attempt ends that same run; the test fails before the change."""
