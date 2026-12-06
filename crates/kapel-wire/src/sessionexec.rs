@@ -24,20 +24,14 @@ use kapel_project::projectsystem::current_system;
 use kapel_project::systemuse::system_of_unit;
 use kapel_runs::run::{RequirementError, Requirements, RunKind};
 use kapel_sessions::rolemodel::ModelRole;
-use kapel_sessions::startreview::{BatchReview, start_batch_reviewer};
+pub use kapel_sessions::startreview::Additions;
+use kapel_sessions::startreview::{BatchReview, start_batch_reviewer, start_reviewer_with};
 use kapel_sessions::{
     NewEvent, Refused, RunCap, Scope, SessionGift, SessionRecord, Started, WorkerRequest, created_event,
-    start_executor, start_reviewer, start_subcenter,
+    start_executor, start_subcenter,
 };
 use serde_json::json;
 use std::collections::HashMap;
-
-/// What the project's system adds to the reviewer's task: questions and security rules (R-147).
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Additions {
-    pub questions: Vec<AddedQuestion>,
-    pub security_rules: Vec<(String, String)>,
-}
 
 /// The added questions of the enabled `elements` whose setting `review_<name>_question` is on, and their
 /// security rules with ids.
@@ -201,6 +195,12 @@ impl<H: Harness> SessionExecutor<H> {
         Err(self.refusal(request, Some(unit), reason, events))
     }
 
+    /// The additions of the project's system for a reviewer; a start whose system cannot be read is refused.
+    #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
+    fn additions(&self, request: &WorkerRequest, unit: &str, events: &[Recorded]) -> Result<Additions, Rejected> {
+        review_additions(&self.project, events).map_err(|reason| self.refusal(request, Some(unit), reason, events))
+    }
+
     /// A refusal of the asked-for start, with its event if the request makes a session record.
     fn refusal(&self, request: &WorkerRequest, unit: Option<&str>, reason: String, events: &[Recorded]) -> Rejected {
         let record = SessionRecord::new(request.session.clone(), request.system.clone(), request.number.clone());
@@ -266,7 +266,9 @@ impl<H: Harness> SessionExecutor<H> {
         self.under_unit_system(&request, unit, events)?;
         let (base, commit) = self.review_range(unit, events)?;
         self.hand_gift(&mut request, Some(unit), events)?;
-        let started = start_reviewer(request, &self.project, unit, &self.plan, &parents, &base, &commit);
+        let added = self.additions(&request, unit, events)?;
+        let range = (base.as_str(), commit.as_str());
+        let started = start_reviewer_with(request, &self.project, unit, &self.plan, &parents, range, &added);
         let lines = self.unit_lines(unit);
         self.launch_review(started.map_err(rejected)?, Some(unit), events, extra, lines)
     }
@@ -296,7 +298,8 @@ impl<H: Harness> SessionExecutor<H> {
                 commit,
             })
             .collect();
-        let started = start_batch_reviewer(request, &self.project, &self.plan, &reviews);
+        let added = self.additions(&request, first, events)?;
+        let started = start_batch_reviewer(request, &self.project, &self.plan, &reviews, &added);
         let lines = units.iter().map(|unit| self.unit_lines(unit)).max().unwrap_or(u32::MAX);
         self.launch_review(started.map_err(rejected)?, None, events, "", lines)
     }
@@ -1665,5 +1668,73 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         );
         let off = additions_of(&elements, |_| false);
         assert_eq!((off.questions, off.security_rules), (Vec::new(), security));
+    }
+
+    #[test]
+    fn a_started_reviewer_holds_the_question_only_while_its_setting_is_on() -> R {
+        let dir = TestDir::new("sessionexec", "question")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let who = |role| Who {
+            role,
+            session: Some("s1".into()),
+            env: None,
+            model: None,
+        };
+        let element = |id: &str, kind, text: &str| Element {
+            id: id.into(),
+            kind,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled: true,
+            text: text.into(),
+        };
+        let declared = "name = 'review_tests_question'\ngroup = 'review'\ndomain = { values = ['off', 'on'] }\n\
+                        default = 'on'\nreason = 'asked'";
+        let mut system = crate::newprojectrecord::fixtures::system();
+        system.name = "sys".into();
+        system.package.elements = vec![
+            element("question-tests", ElementKind::Rule, "Are the edges covered?"),
+            element("review_tests_question", ElementKind::Setting, declared),
+        ];
+        let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
+        let asked = crate::systemword::Asked {
+            project: "p",
+            actor: &kapel_env::change::Actor::Center,
+            author: &author,
+        };
+        crate::systemword::create_system(&mut core, asked, system).map_err(|e| format!("{e:?}"))?;
+        let card = register(1, "p", ProjectKind::New, &crate::newprojectrecord::fixtures::package())
+            .map_err(|e| format!("{e:?}"))?;
+        core.record(registration_event(&card, who(Role::Owner))?)?;
+        crate::projectlife::switch_project_system(&mut core, "p", who(Role::Owner), "sys")?;
+        let data = json!({"commit": "c1"});
+        let handed = crate::base::draft_in("p", "result_handed_in", Role::Executor, Some("U-001"), data);
+        core.record(handed)?;
+        let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let harness = StandIn {
+            folder: dir.to_string_lossy().into_owned(),
+            number: "S-1".into(),
+            launched: Vec::new(),
+            write_roots: 0,
+            gifts: Vec::new(),
+        };
+        let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
+        let units = ["U-001".to_string()];
+        let started = |executor: &mut SessionExecutor<StandIn>, core: &Core| -> Result<Vec<bool>, String> {
+            let events = core.events_after(0);
+            executor.start_review("U-001", events, "").map_err(|r| r.reason)?;
+            executor.start_batch(&units, events).map_err(|r| r.reason)?;
+            let prompts = executor.harness.launched.split_off(0);
+            Ok(prompts.iter().map(|p| p.contains("Are the edges covered?")).collect())
+        };
+        assert_eq!(started(&mut executor, &core)?, [true, true]);
+        let all = crate::declaredvalue::effective_settings(core.events_after(0), "p")?;
+        let settings: Vec<_> = all.into_iter().map(|e| e.setting).collect();
+        let off = kapel_env::declared::Value::Text("off".into());
+        let center = kapel_env::change::Actor::Center;
+        crate::declaredlog::override_setting(&mut core, "p", &settings, "review_tests_question", off, &center, "w")?;
+        assert_eq!(started(&mut executor, &core)?, [false, false]);
+        Ok(())
     }
 }
