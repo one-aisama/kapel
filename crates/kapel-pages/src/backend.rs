@@ -446,6 +446,15 @@ impl<L: Live> Pages for Backend<L> {
                 owner_word,
             } => systemactions::copy(core, source, name, owner_word.as_deref()),
             Action::CreateProject { project } => create::create(core, live, project),
+            Action::AddProject {
+                folder,
+                device,
+                connection,
+                system,
+            } => {
+                let seq = live.add_project(core, folder, device, connection, system)?;
+                Ok(Done { seq: Some(seq) })
+            }
             Action::StartSystemSession { system, instruction } => {
                 start_system(core, live, system.as_deref(), instruction)
             }
@@ -1193,6 +1202,44 @@ mod tests {
             let done = backend.act(&mut core, &Action::ConnectEnvironment { name: name.into() });
             assert_eq!(backend.live.0, calls, "{done:?}");
         }
+        Ok(())
+    }
+
+    /// Keeps the words of each project it was asked to add, and refuses it.
+    #[derive(Default)]
+    struct Added(Vec<[String; 4]>);
+
+    impl Live for Added {
+        fn add_project(
+            &mut self,
+            _core: &mut Core,
+            folder: &str,
+            device: &str,
+            connection: &str,
+            system: &str,
+        ) -> Result<u64, Refusal> {
+            self.0.push([folder, device, connection, system].map(str::to_string));
+            Err(Refusal::Refused("no repository".to_string()))
+        }
+    }
+
+    #[test]
+    fn an_added_project_reaches_the_hook_and_its_refusal_comes_back() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-add-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut backend = Backend::new(Added::default());
+        let add = Action::AddProject {
+            folder: "f".into(),
+            device: "d".into(),
+            connection: "c".into(),
+            system: "s".into(),
+        };
+        let refused = Err(Refusal::Refused("no repository".to_string()));
+        assert_eq!(backend.act(&mut core, &add), refused);
+        assert_eq!(backend.live.0, [["f", "d", "c", "s"].map(str::to_string)]);
+        let unserved = Backend::new(NoLive).act(&mut core, &add);
+        assert!(matches!(unserved, Err(Refusal::Unavailable(_))), "{unserved:?}");
         Ok(())
     }
 

@@ -60,6 +60,17 @@ pub trait Live: Send {
     fn creation_job(&mut self, _events: &[Recorded], _new: &NewProject) -> Option<Job<CreationEnd>> {
         None
     }
+    /// Registers the project `folder` of `device` already holds, as `kapel register` does, and has it served.
+    fn add_project(
+        &mut self,
+        _core: &mut Core,
+        _folder: &str,
+        _device: &str,
+        _connection: &str,
+        _system: &str,
+    ) -> Result<u64, Refusal> {
+        Err(Refusal::Unavailable("no live session host".to_string()))
+    }
     /// Starts a session that creates a system (`None`) or changes the named one; answers the seq of the request event.
     fn start_system_session(
         &mut self,

@@ -116,6 +116,13 @@ pub enum Action {
     CreateProject {
         project: NewProject,
     },
+    /// Registers the project that `folder` of `device` already holds (R-142).
+    AddProject {
+        folder: String,
+        device: String,
+        connection: String,
+        system: String,
+    },
     /// Starts a session that changes the named system, or creates a new one when `system` is `None` (R-011, R-136).
     StartSystemSession {
         system: Option<String>,
@@ -308,6 +315,12 @@ mod tests {
                 owner_word: None,
             },
             Action::CreateProject { project },
+            Action::AddProject {
+                folder: s(),
+                device: s(),
+                connection: s(),
+                system: s(),
+            },
             Action::StartSystemSession {
                 system: Some(s()),
                 instruction: s(),
