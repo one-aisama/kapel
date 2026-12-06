@@ -811,6 +811,7 @@
 | `crates/kapel/src/reviewjournal.rs` | What the journal says about a handed-in commit under review (R-057, R-058). |
 | `crates/kapel/src/reviews.rs` | Pending reviews: the gate and the review of a handed-in commit join into the Gated signal (R-050, R-057, R-058). |
 | `crates/kapel/src/rollbackjob.rs` | The revert of a guilty merge, made and checked in a fresh clone (R-079, R-041). |
+| `crates/kapel/src/rulesortstart.rs` | Sorting of the old text rules of a registered existing project and the plan items for checks and guards (R-114). |
 | `crates/kapel/src/runmirror.rs` | The run list mirrored from the run events of the journal (R-065, R-064, R-137). |
 | `crates/kapel/src/runneeds.rs` | The kind of a run, read strictly from the closed list (R-065, R-069). |
 | `crates/kapel/src/runorder.rs` | Orders the waiting runs with a rule read from the settings at every call (R-066, R-072). |

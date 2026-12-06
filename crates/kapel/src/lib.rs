@@ -127,6 +127,7 @@ pub mod reviewevents;
 mod reviewjournal;
 pub mod reviews;
 pub mod rollbackjob;
+mod rulesortstart;
 pub mod runmirror;
 pub mod runneeds;
 pub mod runorder;
