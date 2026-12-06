@@ -24,6 +24,7 @@ const DATA: &[(&str, &str)] = &[
         "data-wording-en-python",
         include_str!("../../../templates/default-system/data/wording-en-python.toml"),
     ),
+    ("data-wording-ru", include_str!("../../../locales/wording/ru.toml")),
 ];
 
 /// The Data elements of the requirements group.
@@ -97,6 +98,23 @@ mod tests {
         let spec = parse_wording(&e.text).map_err(|x| format!("{x:?}"))?;
         assert_eq!(spec.vague, kapel_reqs::wording::VAGUE);
         assert_eq!(spec.how, kapel_reqs::wording::HOW_DEFAULT);
+        Ok(())
+    }
+
+    #[test]
+    fn the_russian_lists_parse_and_english_stays_the_default_language() -> Result<(), String> {
+        let all = elements();
+        let e = all.iter().find(|e| e.id == "data-wording-ru").ok_or("no element")?;
+        let spec = parse_wording(&e.text).map_err(|x| format!("{x:?}"))?;
+        assert_eq!(spec.language, "russian");
+        assert!(spec.vague.len() >= 20 && spec.how.len() >= 5);
+        let setting = crate::defaultsystem::elements();
+        let s = setting
+            .iter()
+            .find(|e| e.id == "req_wording_language")
+            .ok_or("no setting")?;
+        let d = parse_declaration(&s.text).map_err(|x| format!("{x:?}"))?;
+        assert_eq!(d.default, Value::Words(vec!["english".into()]));
         Ok(())
     }
 }
