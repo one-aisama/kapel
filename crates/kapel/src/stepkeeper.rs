@@ -197,6 +197,28 @@ mod tests {
     }
 
     #[test]
+    fn an_owner_message_makes_the_keeper_try_a_refused_step_again() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir::new("keeper-message")?;
+        crate::remoteclone::core_git(&dir.0, &["init", "-q", "-b", "main"])?;
+        let mut core = Core::open(&dir.0.join("keeper.jsonl"))?;
+        let mut seeded = kapel_journal::read_all(&dir.0.join("journal.jsonl"))?.events;
+        core.record(seeded.remove(0).event().clone())?;
+        std::fs::write(dir.0.join(".kapel/template/description.toml"), "not = [valid")?;
+        let host = Host::new()?;
+        let mut keeper = StepKeeper::new(dir.0.clone(), "claude".into(), Limiter::default());
+        assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::Description));
+        assert!(keeper.sessions["creation-1"].refused.is_some());
+        keeper.advance(&mut core, "demo", &host)?;
+        assert!(keeper.running.is_none());
+        let who = serde_json::json!({"role": "owner", "session": "creation-1"});
+        let event = serde_json::json!({"seq": 0, "kind": "owner_message", "project": "demo", "who": who});
+        core.record(serde_json::from_value(event)?)?;
+        keeper.advance(&mut core, "demo", &host)?;
+        assert!(keeper.running.is_some());
+        Ok(())
+    }
+
+    #[test]
     #[cfg(unix)]
     fn a_remote_keeper_pulls_the_device_folder_before_each_attempt() -> Result<(), Box<dyn std::error::Error>> {
         use crate::remoteclone::tests::{Fixture, LOCAL_SH};
