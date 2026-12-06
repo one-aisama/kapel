@@ -20,6 +20,7 @@ use kapel_project::template::Step;
 use kapel_reqs::form;
 use kapel_runs::local::Limiter;
 use kapel_wire::planrebuild::from_journal;
+use kapel_wire::reqtopics::uncovered_topics;
 use kapel_wire::settingslog::settings_from_events;
 use kapel_wire::skeletonchecks::skeleton_checks;
 use kapel_wire::word::words_from_events;
@@ -87,9 +88,11 @@ pub fn record_step(
             } else {
                 RunOutcome::Red
             };
+            let uncovered = uncovered_topics(events, project, &files.requirements)
+                .map_err(|error| format!("step {} refused: {error}", step.label()))?;
             record(Evidence::Requirements {
                 form_check,
-                uncovered_topics: &[],
+                uncovered_topics: &uncovered,
             })
             .map_err(|error| format!("{error} ({} requirements)\n{report}", report.requirements))
         }
@@ -635,6 +638,78 @@ decision = { owner = { option = 0 } }"#,
             assert_eq!(error.is_none(), expected.is_empty(), "{error:?}");
             assert!(error.is_none_or(|error| error.contains(expected)));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_topic_of_the_system_must_be_named_or_marked_not_relevant_in_the_requirements() -> Outcome {
+        use kapel_core::core::Core;
+        use kapel_env::change::Actor;
+        use kapel_env::class::{Class, Element, ElementKind, Topic};
+        use kapel_env::package::{Package, Version};
+        use kapel_system::record::Author;
+        use kapel_system::system::System;
+        use kapel_wire::projectlife::switch_project_system;
+        use kapel_wire::systemword::{Asked, create_system};
+        let mut dir = Dir::new("topics")?;
+        walk(&mut dir, Step::Requirements)?;
+        let mut core = Core::open(&dir.0.join("core.jsonl"))?;
+        for recorded in dir.events()? {
+            core.record(recorded.event().clone())?;
+        }
+        let center = Who {
+            role: kapel_model::Role::Center,
+            session: Some("s1".into()),
+            ..who()
+        };
+        let author = Author::new(center).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "demo",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let setting = "name = 'req_characteristics'\ngroup = 'requirements'\ndomain = { values = ['off', 'on'] }\n\
+                       default = 'on'\nreason = 'test'";
+        let topics = "kind = 'topics'\n[[topic]]\nname = 'zebra'\naliases = []";
+        let element = |id: &str, kind, text: &str| Element {
+            id: id.into(),
+            kind,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled: true,
+            text: text.into(),
+        };
+        let system = System {
+            name: "web".into(),
+            logic: "build in steps".into(),
+            steps: vec![],
+            rules: vec![],
+            utilities: vec![],
+            hooks: vec![],
+            watchers: vec![],
+            counters: vec![],
+            plan_template: "template".into(),
+            package: Package {
+                version: Version(1),
+                elements: vec![
+                    element("req_characteristics", ElementKind::Setting, setting),
+                    element("topics", ElementKind::Data, topics),
+                ],
+                docs: vec![],
+            },
+        };
+        create_system(&mut core, asked, system).map_err(|e| format!("{e:?}"))?;
+        let owner = Who {
+            role: kapel_model::Role::Owner,
+            ..who()
+        };
+        switch_project_system(&mut core, "demo", owner, "web")?;
+        let error = record_step(&dir.0, core.events_after(0), who(), Step::Requirements, &env("claude")).err();
+        assert!(error.is_some_and(|error| error.contains("zebra")));
+        let path = dir.0.join(FILES[2].0);
+        let text = std::fs::read_to_string(&path)?;
+        std::fs::write(&path, format!("Not relevant: zebra: no animals\n\n{text}"))?;
+        record_step(&dir.0, core.events_after(0), who(), Step::Requirements, &env("claude"))?;
         Ok(())
     }
 

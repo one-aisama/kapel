@@ -18,6 +18,7 @@ use kapel_reqs::{form, view};
 use kapel_sessions::NewEvent;
 use kapel_wire::inbox::{record_item, waiting_from_events};
 use kapel_wire::planrebuild::from_journal;
+use kapel_wire::reqtopics::uncovered_topics;
 use kapel_wire::word::words_from_events;
 use kapel_word::InboxItem;
 use sha2::{Digest, Sha256};
@@ -82,6 +83,13 @@ pub fn make_rebaseline(
     let report = form::check(&files.requirements);
     if report.exit_code() != 0 {
         return Err(refused(format!("the form check is red\n{report}")));
+    }
+    let uncovered =
+        uncovered_topics(events, project, &files.requirements).map_err(|error| refused(error.to_string()))?;
+    if let Some(topic) = uncovered.first() {
+        return Err(refused(format!(
+            "no requirement names the topic {topic} and no line says it is not relevant"
+        )));
     }
     let sha = format!("{:x}", Sha256::digest(&files.requirements));
     let entries = baselinelog::entries(project, events);
