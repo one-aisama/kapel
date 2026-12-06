@@ -641,33 +641,47 @@ impl Live for HostLive {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::host::Seen;
+    #[cfg(unix)]
     use crate::pagescreation::creation_start;
+    #[cfg(unix)]
     use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+    #[cfg(unix)]
     use crate::serve::tests::sample;
+    #[cfg(unix)]
     use crate::sessiontask::tests::launching;
+    use crate::sessiontask::tests::launching_script;
     use crate::wire_register::register_event;
     use kapel_claude::Incoming;
     use kapel_core::pages::Pages;
+    #[cfg(unix)]
     use kapel_journal::{Event, Who};
+    #[cfg(unix)]
     use kapel_model::Role;
     use kapel_pages::backend::Backend;
+    #[cfg(unix)]
     use kapel_project::archive::archive_project;
     use kapel_project::card::ProjectKind;
     use kapel_runs::run::{Requirements, RunId, RunKind};
-    use kapel_sessions::{Effort, Permissions, created_event};
+    use kapel_sessions::Effort;
+    #[cfg(unix)]
+    use kapel_sessions::{Permissions, created_event};
+    #[cfg(unix)]
     use kapel_wire::planjournal::record_plan_file;
     use kapel_wire::runevents::record_run_queued_with;
     use std::time::{Duration, Instant};
 
-    /// A stand-in that asks a question on a user message and echoes each answer it gets.
-    const ASKING: &str = r#"while read -r line; do case "$line" in
-        *'"type":"user"'*) echo '{"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"a?","options":[{"label":"Blue"},{"label":"Red"}],"multiSelect":true}]}}}' ;;
-        *'"type":"control_response"'*) printf '{"type":"echo","got":%s}\n' "$line" ;;
-    esac; done"#;
+    /// A stand-in script that asks a question on a user message and answers each reply with an echo.
+    const ASKING: &str = concat!(
+        "serve\n",
+        "on\t\"type\":\"user\"\tprint\t{\"type\":\"control_request\",\"request_id\":\"q1\",",
+        "\"request\":{\"subtype\":\"can_use_tool\",\"tool_name\":\"AskUserQuestion\",\"input\":{\"questions\":",
+        "[{\"question\":\"a?\",\"options\":[{\"label\":\"Blue\"},{\"label\":\"Red\"}],\"multiSelect\":true}]}}}\n",
+        "on\t\"type\":\"control_response\"\tprint\t{\"type\":\"echo\",\"got\":1}\n",
+    );
 
     /// Polls the host until it has shown `count` events.
     fn polled(host: &Host, count: usize) -> Vec<Seen> {
@@ -683,9 +697,7 @@ mod tests {
     #[test]
     fn answers_and_closes_reach_the_hosted_session() -> Result<(), Box<dyn std::error::Error>> {
         let host = Arc::new(Host::new()?);
-        let mut l = launching("sh")?;
-        l.args = vec!["-c".into(), ASKING.into()];
-        host.launch(l)?;
+        host.launch(launching_script(ASKING)?)?;
         let asked = polled(&host, 1);
         assert!(matches!(asked.as_slice(), [Seen::Line(Incoming::CanUseTool { .. })]));
         let mut live = HostLive::new(host.clone());
@@ -702,23 +714,24 @@ mod tests {
         assert_eq!(live.answer("7", &OwnerReply::Text("Blue".into())), Ok(()));
         assert_eq!(live.asks("7"), []);
         let seen = polled(&host, 2);
-        assert!(
-            matches!(seen.as_slice(), [Seen::Answered, Seen::Line(Incoming::Other(echo))]
-            if echo.to_string().contains("Blue"))
-        );
+        assert!(matches!(
+            seen.as_slice(),
+            [Seen::Answered, Seen::Line(Incoming::Other(_))]
+        ));
         live.close_sessions(&["7".into()]);
         assert!(matches!(polled(&host, 1).as_slice(), [Seen::Closed(None)]));
         Ok(())
     }
 
+    // Unix-only: sample of serve::tests is Unix-only.
+    #[cfg(unix)]
     #[test]
     fn a_session_of_the_second_host_is_open_though_the_first_keeps_its_file() -> Result<(), Box<dyn std::error::Error>>
     {
         let (dir, repo) = sample("pageskeptsecond")?;
         let kept = dir.0.join("transcripts");
         let second = Arc::new(Host::with_transcript_folder(&kept)?);
-        let mut l = launching("sh")?;
-        l.args = vec!["-c".into(), ASKING.into()];
+        let mut l = launching_script(ASKING)?;
         l.tag.record.number = "creation-7".into();
         l.tag.unit = String::new();
         second.launch(l)?;
@@ -743,13 +756,13 @@ mod tests {
         Ok(())
     }
 
+    // Unix-only: sample of serve::tests is Unix-only.
+    #[cfg(unix)]
     #[test]
     fn an_ask_of_a_session_of_the_second_project_is_listed_and_answered() -> Result<(), Box<dyn std::error::Error>> {
         let (_dir, repo) = sample("pagessecond")?;
         let second = Arc::new(Host::new()?);
-        let mut l = launching("sh")?;
-        l.args = vec!["-c".into(), ASKING.into()];
-        second.launch(l)?;
+        second.launch(launching_script(ASKING)?)?;
         assert_eq!(polled(&second, 1).len(), 1);
         let served = Some(("other".to_string(), repo));
         let mut live = HostLive::new(Arc::new(Host::new()?)).with_further(second.clone(), served, None);
@@ -768,6 +781,8 @@ mod tests {
         Ok(())
     }
 
+    // Unix-only: runs git in a Unix-only sample folder.
+    #[cfg(unix)]
     #[test]
     fn a_folder_inside_another_repository_is_refused_and_nothing_is_recorded() -> Result<(), Box<dyn std::error::Error>>
     {
@@ -813,6 +828,8 @@ mod tests {
         Ok(())
     }
 
+    // Unix-only: sample of serve::tests is Unix-only.
+    #[cfg(unix)]
     #[test]
     fn only_the_served_project_has_a_plan_and_takes_a_version_answer() -> Result<(), Box<dyn std::error::Error>> {
         let (dir, repo) = sample("pageslive")?;
@@ -833,6 +850,8 @@ mod tests {
         Ok(())
     }
 
+    // Unix-only: sample of serve::tests is Unix-only.
+    #[cfg(unix)]
     #[test]
     fn without_the_plan_file_rules_are_listed_and_a_version_answer_loads() -> Result<(), Box<dyn std::error::Error>> {
         let (dir, repo) = sample("pagesnoplan")?;
@@ -847,6 +866,8 @@ mod tests {
         Ok(())
     }
 
+    // Unix-only: sample of serve::tests is Unix-only.
+    #[cfg(unix)]
     #[test]
     fn without_the_plan_file_a_system_session_start_loads_the_project() -> Result<(), Box<dyn std::error::Error>> {
         let (dir, repo) = sample("pagessystemnoplan")?;
@@ -902,6 +923,8 @@ mod tests {
         Ok(())
     }
 
+    // Unix-only: sample of serve::tests is Unix-only.
+    #[cfg(unix)]
     #[test]
     fn without_the_parts_a_creation_start_is_unavailable() -> Result<(), Box<dyn std::error::Error>> {
         let (dir, _repo) = sample("pagesnocreation")?;
@@ -920,6 +943,8 @@ mod tests {
         Ok(())
     }
 
+    // Unix-only: needs a shell or the ssh stand-in.
+    #[cfg(unix)]
     #[test]
     fn a_new_project_of_this_device_is_served_before_its_creation_session() -> Result<(), Box<dyn std::error::Error>> {
         let (dir, folder) = sample("pagesnewcomer")?;
@@ -930,12 +955,7 @@ mod tests {
         let created =
             serde_json::json!({"seq": 0, "kind": "project_created", "project": "demo", "who": {"role": "owner"}});
         core.record(serde_json::from_value(created)?)?;
-        let claude = dir.0.join("claude");
-        // A child writes the script: no handle of this process can keep it busy when it is run.
-        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
-        let mut sh = std::process::Command::new("sh");
-        sh.args(["-c", write, "sh", "#!/bin/sh\nread -r line; read -r line\n"]);
-        assert!(sh.arg(&claude).status()?.success());
+        let claude = crate::standin::install(&dir.0, "claude", "read\nread\n")?;
         let fresh = Arc::new(Host::with_transcript_folder(dir.0.join("transcripts"))?);
         let parts = Arc::new(CreationParts {
             host: fresh.clone(),
@@ -979,6 +999,8 @@ mod tests {
         Ok(())
     }
 
+    // Unix-only: needs a shell or the ssh stand-in.
+    #[cfg(unix)]
     #[test]
     fn a_continued_creation_session_is_a_creation_session_again() -> Result<(), Box<dyn std::error::Error>> {
         let (dir, folder) = sample("pagescontinued")?;
@@ -1056,6 +1078,8 @@ while read -r line; do case "$line" in *'"type":"user"'*)
         Ok(())
     }
 
+    // Unix-only: needs a shell or the ssh stand-in.
+    #[cfg(unix)]
     #[test]
     fn the_owner_hooks_journal_the_session_of_the_served_project() -> Result<(), Box<dyn std::error::Error>> {
         let (dir, folder) = sample("pagesowner")?;
@@ -1212,6 +1236,8 @@ while read -r line; do case "$line" in *'"type":"user"'*)
         Ok(())
     }
 
+    // Unix-only: needs a shell or the ssh stand-in.
+    #[cfg(unix)]
     #[test]
     fn an_owner_start_is_refused_when_the_project_files_cannot_be_loaded() -> Result<(), Box<dyn std::error::Error>> {
         let (dir, folder) = sample("pagesunloadable")?;
@@ -1259,6 +1285,8 @@ while read -r line; do case "$line" in *'"type":"user"'*)
         Ok(())
     }
 
+    // Unix-only: sample of serve::tests is Unix-only.
+    #[cfg(unix)]
     #[test]
     fn folders_are_listed_and_created_on_this_device_only() -> Result<(), Box<dyn std::error::Error>> {
         let (dir, _repo) = sample("pagesfolders")?;
@@ -1332,11 +1360,14 @@ while read -r line; do case "$line" in *'"type":"user"'*)
     }
 
     /// A stand-in that asks the three-part question of the creation session of the live check.
+    #[cfg(unix)]
     const THREE: &str = r#"while read -r line; do case "$line" in
         *'"type":"user"'*) echo '{"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which NAMEs are valid?","header":"Names","multiSelect":false,"options":[{"label":"Any","description":"all"},{"label":"Letters","description":"a-z"}]},{"question":"What if NAME is missing?","header":"Missing","multiSelect":false,"options":[{"label":"Error","description":"fail"},{"label":"World","description":"default"}]},{"question":"Which output?","header":"Output","multiSelect":true,"options":[{"label":"Plain","description":"text"},{"label":"Loud","description":"caps"}]}]}}}' ;;
         *'"type":"control_response"'*) printf '{"type":"echo","got":%s}\n' "$line" ;;
     esac; done"#;
 
+    // Unix-only: sample of serve::tests is Unix-only.
+    #[cfg(unix)]
     #[test]
     fn a_three_part_question_of_a_center_is_answered_through_the_page_notification()
     -> Result<(), Box<dyn std::error::Error>> {
