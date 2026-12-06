@@ -21,7 +21,7 @@ pub fn rerun(project_dir: &Path, events: &[Recorded], who: Who) -> Result<Option
         return Ok(None);
     };
     let structure = evidence_file(&files.repo, "structure.toml", toml::from_str::<Structure>)?;
-    if !structure.tied_to(stale.baseline) {
+    if !structure.missing().is_empty() || !structure.tied_to(stale.baseline) {
         return Ok(None);
     }
     let data = serde_json::json!({ "baseline": stale.baseline, "requirements": stale.requirements });
@@ -65,9 +65,13 @@ mod tests {
     }
 
     fn write(dir: &Path, structure_baseline: u32) -> R {
+        write_text(dir, structure_baseline, "d")
+    }
+
+    fn write_text(dir: &Path, structure_baseline: u32, text: &str) -> R {
         std::fs::create_dir_all(dir.join(".kapel/template"))?;
         let project = "name = \"p\"\nplan = \"plan.toml\"\nrequirements = \"r.md\"\nmain_branch = \"main\"\nunits_folder = \"u\"\nrequired_systems = [\"linux\"]\nenv_version = \"1\"\nroles.executor = { model = \"a\", effort = \"medium\" }\nroles.reviewer = { model = \"b\", effort = \"high\" }";
-        let diagram = format!("text = \"d\"\nbaseline = {structure_baseline}");
+        let diagram = format!("text = \"{text}\"\nbaseline = {structure_baseline}");
         let structure = format!("[system_in_environment]\n{diagram}\n[major_parts]\n{diagram}");
         for (name, text) in [
             (".kapel/project.toml", project),
@@ -93,6 +97,8 @@ mod tests {
             event.data,
             Some(serde_json::json!({"baseline": 2, "requirements": [1, 3]}))
         );
+        write_text(&dir, 2, "")?;
+        assert_eq!(rerun(&dir, core.events_after(0), who())?, None);
         core.record(event)?;
         assert_eq!(rerun(&dir, core.events_after(0), who())?, None);
         assert_eq!(stale("p", core.events_after(0)), None);
