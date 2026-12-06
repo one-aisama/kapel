@@ -31466,3 +31466,125 @@ files = ["crates/kapel-wire/src/centercompose.rs", "crates/kapel-wire/src/center
 size = 4
 check = "cargo test -p kapel-wire"
 what = """R-058, R-051. The composed unit check is verified with crate::checkcmd::startable; on Windows `true` is a shell builtin and not a program on the PATH, so two tests fail there: units_get_free_ids_and_refusals_record_nothing in crates/kapel-wire/src/centercompose.rs and an_uncomposed_case_refuses_a_rework_and_takes_a_compose in crates/kapel-wire/src/centerreply.rs. Change the test data check `true` to `cargo test` in both, as the other tests of the crate do (centercutapply.rs, centeranswer.rs). Test data only: no product code changes, no cfg switches. Change nothing else."""
+
+# ---------- units added by a sub-center for item P-017: R-133: tests with a child process get a time limit and the shell-stand-in tests run on Windows
+
+[[unit]]
+id = "U-2839"
+item = "P-017"
+title = "The stand-in claude ends itself after a time limit"
+deps = []
+files = ["crates/kapel/src/bin/standin_claude.rs", "crates/kapel/tests/standin_limit.rs"]
+size = 60
+check = "cargo test -p kapel --test standin_limit"
+what = """R-133. A hung child must fail its test, never hang the whole check. In crates/kapel/src/bin/standin_claude.rs, before the script runs, start a detached thread that sleeps for the limit, writes one line to stderr naming the limit and exits the process with code 124. Limit: 120 s; the environment variable KAPEL_STANDIN_LIMIT_MS (a number) replaces it. Test in a new file crates/kapel/tests/standin_limit.rs (every system): install the stand-in with script `drain` into a temp folder (kapel::standin::install), start it with piped stdin that stays open and KAPEL_STANDIN_LIMIT_MS=200, and check within a 30 s deadline (try_wait loop; kill on expiry) that it exits with code 124. If install cannot find the program from an integration test, use env!("CARGO_BIN_EXE_standin_claude") and copy the script beside a copy of it."""
+
+[[unit]]
+id = "U-2840"
+item = "P-017"
+title = "The kapel-claude stand-in ends itself after a time limit"
+deps = []
+files = ["crates/kapel-claude/examples/fake_claude.rs"]
+size = 20
+check = "cargo test -p kapel-claude"
+what = """R-133. A hung child must fail its test, never hang the whole check. In crates/kapel-claude/examples/fake_claude.rs, at the start of main start a detached thread that sleeps 120 s, writes one line to stderr and exits the process with code 124, so that no mode that reads its input can live forever (stay_alive keeps its 60 s). Update the header comment. No new test: the existing tests must stay green."""
+
+[[unit]]
+id = "U-2841"
+item = "P-017"
+title = "Time limits for the two kapel-binary tests that have none"
+deps = []
+files = ["crates/kapel/tests/tui_core_start.rs", "crates/kapel/tests/log_secrets.rs"]
+size = 90
+check = "cargo test -p kapel -- tui_core log_secrets"
+what = """R-133. A hung child must fail its test, never hang the whole check. In crates/kapel/tests/tui_core_start.rs and crates/kapel/tests/log_secrets.rs every wait for a child process (status, output, wait, reading its pipes) gets a 30 s deadline: on expiry the child started by the test is killed and the test fails with a message (spawn, then poll try_wait; drain pipes on a thread where output is read). Behaviour checked stays the same."""
+
+[[unit]]
+id = "U-2842"
+item = "P-017"
+title = "The stand-in can act on its last argument"
+deps = []
+files = ["crates/kapel/src/standin.rs"]
+size = 90
+check = "cargo test -p kapel standin"
+what = """R-133. An ssh stand-in must choose its answer by the remote command, which is the last argument of the call. In crates/kapel/src/standin.rs add the op `case-arg<TAB>pattern<TAB>action`: when the last argument of the call contains the pattern, the action (any one-line action that act() knows: print, eprint, sleep, wait-file, exit, note-line, save-line, skip) runs; otherwise the line does nothing; an action that exits ends the run. Add the op `save-input<TAB>file`: copies all remaining input to the file, then continues. Also allow save-input as the action of case-arg. Tests: a matching and a non-matching case-arg (with print and with exit 3), save-input copies the input, a case-arg without an action is an error."""
+
+[[unit]]
+id = "U-2843"
+item = "P-017"
+title = "ssh stand-in tests of newcomer and ownersessionssh on Windows"
+deps = ["U-2842"]
+files = ["crates/kapel/src/newcomer.rs", "crates/kapel/src/ownersessionssh.rs"]
+size = 100
+check = "cargo test -p kapel -- newcomer ownersessionssh"
+what = """R-133. Tests in crates/kapel/src/newcomer.rs and crates/kapel/src/ownersessionssh.rs that are Unix-only because their ssh stand-in is a shell script which only chooses by the last argument and prints, exits or stores bytes are moved to the cross-platform stand-in (crate::standin::install(folder, "ssh", script), ops case-arg and save-input of crates/kapel/src/standin.rs). Stand-ins that run the remote command through a real shell (exec sh -c) stay #[cfg(unix)] with a one-line comment giving that reason. Do as many tests as fit in the size limit, the simplest first; say in the summary which stay and why. Verify on Windows with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; run in the unit worktree; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel -- newcomer ownersessionssh`; never connect to the Windows machine yourself."""
+
+[[unit]]
+id = "U-2844"
+item = "P-017"
+title = "researchdesk and viewdesk tests run on Windows"
+deps = []
+files = ["crates/kapel/src/researchdesk.rs", "crates/kapel/src/viewdesk.rs"]
+size = 100
+check = "cargo test -p kapel -- researchdesk viewdesk"
+what = """R-133. Remove the #[cfg(unix)] of the tests in these two modules; replace the shell stand-in of viewdesk. Use the cross-platform stand-in: crate::standin::install(folder, "claude", script) -> program path (ops and syntax in crates/kapel/src/standin.rs: print, read, until, drain, note-args (writes <program>.seen: working folder, then each argument), note-pid (<program>.pids), read-note, serve with on/then rules, save-line (appends the input line to a file; give an absolute path; an `on` rule with an empty pattern matches every line)) or sessiontask::tests::launching_script(script). Ready-made examples are in the tests of crates/kapel/src/pageslive.rs and researchdesk.rs. A test that is Unix-only by nature (process signals such as kill -0, a busy program file, a stand-in that must itself run git or a shell) keeps #[cfg(unix)] with a one-line comment giving the reason; remove stale 'Unix only' comments (the launch no longer goes through a shell). Every wait keeps a deadline so a hung child fails the test. Verify on Windows with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; run in the unit worktree; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel -- researchdesk viewdesk`; never connect to the Windows machine yourself."""
+
+[[unit]]
+id = "U-2845"
+item = "P-017"
+title = "systemsession and ownersession tests run on Windows"
+deps = []
+files = ["crates/kapel/src/systemsession.rs", "crates/kapel/src/ownersession.rs"]
+size = 100
+check = "cargo test -p kapel -- systemsession ownersession"
+what = """R-133. Both test modules are cfg(all(test, unix)) because of shell stand-ins: gate them cfg(test) and move the tests onto the cross-platform stand-in (a shell stand-in that stored arguments and the first user line becomes note-args plus read-note; adjust the test to read both files). Use the cross-platform stand-in: crate::standin::install(folder, "claude", script) -> program path (ops and syntax in crates/kapel/src/standin.rs: print, read, until, drain, note-args (writes <program>.seen: working folder, then each argument), note-pid (<program>.pids), read-note, serve with on/then rules, save-line (appends the input line to a file; give an absolute path; an `on` rule with an empty pattern matches every line)) or sessiontask::tests::launching_script(script). Ready-made examples are in the tests of crates/kapel/src/pageslive.rs and researchdesk.rs. A test that is Unix-only by nature (process signals such as kill -0, a busy program file, a stand-in that must itself run git or a shell) keeps #[cfg(unix)] with a one-line comment giving the reason; remove stale 'Unix only' comments (the launch no longer goes through a shell). Every wait keeps a deadline so a hung child fails the test. Verify on Windows with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; run in the unit worktree; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel -- systemsession ownersession`; never connect to the Windows machine yourself."""
+
+[[unit]]
+id = "U-2846"
+item = "P-017"
+title = "centerlaunch tests run on Windows"
+deps = []
+files = ["crates/kapel/src/centerlaunch.rs"]
+size = 100
+check = "cargo test -p kapel centerlaunch"
+what = """R-133. The test module is cfg(all(test, unix)) because of shell stand-ins: gate it cfg(test) and move the tests onto the cross-platform stand-in. Use the cross-platform stand-in: crate::standin::install(folder, "claude", script) -> program path (ops and syntax in crates/kapel/src/standin.rs: print, read, until, drain, note-args (writes <program>.seen: working folder, then each argument), note-pid (<program>.pids), read-note, serve with on/then rules, save-line (appends the input line to a file; give an absolute path; an `on` rule with an empty pattern matches every line)) or sessiontask::tests::launching_script(script). Ready-made examples are in the tests of crates/kapel/src/pageslive.rs and researchdesk.rs. A test that is Unix-only by nature (process signals such as kill -0, a busy program file, a stand-in that must itself run git or a shell) keeps #[cfg(unix)] with a one-line comment giving the reason; remove stale 'Unix only' comments (the launch no longer goes through a shell). Every wait keeps a deadline so a hung child fails the test. Verify on Windows with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; run in the unit worktree; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel centerlaunch`; never connect to the Windows machine yourself."""
+
+[[unit]]
+id = "U-2847"
+item = "P-017"
+title = "subdesk tests run on Windows"
+deps = []
+files = ["crates/kapel/src/subdesk.rs"]
+size = 100
+check = "cargo test -p kapel subdesk"
+what = """R-133. The test module is cfg(all(test, unix)) because of shell stand-ins (STARTED, ANSWERING, COSTLY): gate it cfg(test) and move the tests onto the cross-platform stand-in; the test that checks process ids with kill -0 may stay Unix-only. If a helper it imports from serve::tests is Unix-gated, make only that helper available (and say so). Use the cross-platform stand-in: crate::standin::install(folder, "claude", script) -> program path (ops and syntax in crates/kapel/src/standin.rs: print, read, until, drain, note-args (writes <program>.seen: working folder, then each argument), note-pid (<program>.pids), read-note, serve with on/then rules, save-line (appends the input line to a file; give an absolute path; an `on` rule with an empty pattern matches every line)) or sessiontask::tests::launching_script(script). Ready-made examples are in the tests of crates/kapel/src/pageslive.rs and researchdesk.rs. A test that is Unix-only by nature (process signals such as kill -0, a busy program file, a stand-in that must itself run git or a shell) keeps #[cfg(unix)] with a one-line comment giving the reason; remove stale 'Unix only' comments (the launch no longer goes through a shell). Every wait keeps a deadline so a hung child fails the test. Verify on Windows with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; run in the unit worktree; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel subdesk`; never connect to the Windows machine yourself."""
+
+[[unit]]
+id = "U-2848"
+item = "P-017"
+title = "centerdesk tests run on Windows"
+deps = []
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 100
+check = "cargo test -p kapel centerdesk"
+what = """R-133. The test module is cfg(all(test, unix)) because of shell stand-ins (stuck_unit, ANSWERING, ASKING, the writes in asked and in single tests): gate it cfg(test) and move the tests onto the cross-platform stand-in. Use the cross-platform stand-in: crate::standin::install(folder, "claude", script) -> program path (ops and syntax in crates/kapel/src/standin.rs: print, read, until, drain, note-args (writes <program>.seen: working folder, then each argument), note-pid (<program>.pids), read-note, serve with on/then rules, save-line (appends the input line to a file; give an absolute path; an `on` rule with an empty pattern matches every line)) or sessiontask::tests::launching_script(script). Ready-made examples are in the tests of crates/kapel/src/pageslive.rs and researchdesk.rs. A test that is Unix-only by nature (process signals such as kill -0, a busy program file, a stand-in that must itself run git or a shell) keeps #[cfg(unix)] with a one-line comment giving the reason; remove stale 'Unix only' comments (the launch no longer goes through a shell). Every wait keeps a deadline so a hung child fails the test. Verify on Windows with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; run in the unit worktree; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel centerdesk`; never connect to the Windows machine yourself."""
+
+[[unit]]
+id = "U-2849"
+item = "P-017"
+title = "harness tests run on Windows"
+deps = []
+files = ["crates/kapel/src/harness.rs"]
+size = 100
+check = "cargo test -p kapel harness"
+what = """R-133. Move the Unix-only tests of this module onto the cross-platform stand-in or remove their gate where no shell is needed (the diff test uses only git). Tests that probe programs with sh or read Linux memory facts stay gated with a reason. Use the cross-platform stand-in: crate::standin::install(folder, "claude", script) -> program path (ops and syntax in crates/kapel/src/standin.rs: print, read, until, drain, note-args (writes <program>.seen: working folder, then each argument), note-pid (<program>.pids), read-note, serve with on/then rules, save-line (appends the input line to a file; give an absolute path; an `on` rule with an empty pattern matches every line)) or sessiontask::tests::launching_script(script). Ready-made examples are in the tests of crates/kapel/src/pageslive.rs and researchdesk.rs. A test that is Unix-only by nature (process signals such as kill -0, a busy program file, a stand-in that must itself run git or a shell) keeps #[cfg(unix)] with a one-line comment giving the reason; remove stale 'Unix only' comments (the launch no longer goes through a shell). Every wait keeps a deadline so a hung child fails the test. Verify on Windows with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; run in the unit worktree; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel harness`; never connect to the Windows machine yourself."""
+
+[[unit]]
+id = "U-2850"
+item = "P-017"
+title = "handin_end tests without ssh run on Windows"
+deps = []
+files = ["crates/kapel/src/handin_end.rs"]
+size = 60
+check = "cargo test -p kapel handin_end"
+what = """R-133. The test module is cfg(all(test, unix)). Gate it cfg(test); the tests that need the ssh stand-in running real shell commands (remoteclone Fixture and LOCAL_SH) and their helpers and imports stay #[cfg(unix)] with that reason; the others (the ones on HandInEnds alone) run on every system. Use the cross-platform stand-in: crate::standin::install(folder, "claude", script) -> program path (ops and syntax in crates/kapel/src/standin.rs: print, read, until, drain, note-args (writes <program>.seen: working folder, then each argument), note-pid (<program>.pids), read-note, serve with on/then rules, save-line (appends the input line to a file; give an absolute path; an `on` rule with an empty pattern matches every line)) or sessiontask::tests::launching_script(script). Ready-made examples are in the tests of crates/kapel/src/pageslive.rs and researchdesk.rs. A test that is Unix-only by nature (process signals such as kill -0, a busy program file, a stand-in that must itself run git or a shell) keeps #[cfg(unix)] with a one-line comment giving the reason; remove stale 'Unix only' comments (the launch no longer goes through a shell). Every wait keeps a deadline so a hung child fails the test. Verify on Windows with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; run in the unit worktree; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel handin_end`; never connect to the Windows machine yourself."""
