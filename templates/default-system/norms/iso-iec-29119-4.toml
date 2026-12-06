@@ -1,0 +1,12 @@
+name = "iso-iec-29119-4"
+version = "2021"
+
+[[clauses]]
+id = "5.2.1"
+title = "boundary values"
+elements = []
+
+[[clauses]]
+id = "5.2.3"
+title = "invalid inputs"
+elements = []
