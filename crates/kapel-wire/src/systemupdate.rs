@@ -132,4 +132,43 @@ mod tests {
         assert_eq!(core.events_after(0), before);
         Ok(())
     }
+
+    fn with_security(version: u32, text: &str, enabled: bool, other: &str) -> Value {
+        let mut value = file(version, &[("q", other), ("s", text)]);
+        value["package"]["elements"][1]["class"] = json!("security");
+        value["package"]["elements"][1]["enabled"] = json!(enabled);
+        value
+    }
+
+    #[test]
+    fn a_changed_security_text_needs_the_word_and_records_nothing() -> R {
+        let dir = TestDir::new("systemupdate", "sectext")?;
+        let path = dir.join("j.jsonl");
+        let mut core = Core::open(&path)?;
+        let old = with_security(1, "old", true, "same").to_string();
+        apply_authored(&mut core, "system-1", None, &old)?;
+        let shipped: System = serde_json::from_value(with_security(2, "new", true, "changed too"))?;
+        let before = core.events_after(0).to_vec();
+        let bytes = std::fs::read(&path)?;
+        assert_eq!(update_to_shipped(&mut core, &shipped)?, Update::NeedsWord);
+        assert_eq!(core.events_after(0), before);
+        assert_eq!(std::fs::read(&path)?, bytes);
+        Ok(())
+    }
+
+    #[test]
+    fn a_security_flag_that_differs_needs_the_word_and_records_nothing() -> R {
+        let dir = TestDir::new("systemupdate", "secflag")?;
+        let path = dir.join("j.jsonl");
+        let mut core = Core::open(&path)?;
+        let old = with_security(1, "same", true, "old").to_string();
+        apply_authored(&mut core, "system-1", None, &old)?;
+        let shipped: System = serde_json::from_value(with_security(2, "same", false, "new"))?;
+        let before = core.events_after(0).to_vec();
+        let bytes = std::fs::read(&path)?;
+        assert_eq!(update_to_shipped(&mut core, &shipped)?, Update::NeedsWord);
+        assert_eq!(core.events_after(0), before);
+        assert_eq!(std::fs::read(&path)?, bytes);
+        Ok(())
+    }
 }
