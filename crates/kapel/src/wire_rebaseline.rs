@@ -245,4 +245,39 @@ mod tests {
         assert!(record_rebaseline(&dir.0, &mut core, who(), "more", "needed", &pass).is_ok());
         Ok(())
     }
+
+    #[test]
+    fn a_review_session_already_in_the_journal_does_not_stop_two_reviews() -> Outcome {
+        use kapel_sessions::{Effort, NewSession, Permissions, SessionRecord, SystemRef, created_event};
+        let dir = Dir::new("rebaseline-names")?;
+        based(&dir, "old")?;
+        let mut core = core_of(&dir)?;
+        let new = NewSession {
+            device: "local".into(),
+            folder: "f".into(),
+            role: kapel_model::Role::Reviewer,
+            model: "m".into(),
+            effort: Effort::Low,
+            permissions: Permissions::Default,
+            started_by: None,
+        };
+        let system = SystemRef {
+            name: "local".into(),
+            package_version: "1".into(),
+        };
+        let created = created_event(&SessionRecord::new(new, system, "review".into())?, "demo");
+        core.append(created.into_event(core.next_seq()?))?;
+        let mut by_review = who();
+        by_review.session = Some("review".into());
+        let pass = stand_in(&dir.0, "pass")?;
+        let first = record_rebaseline(&dir.0, &mut core, by_review.clone(), "more", "needed", &pass)?;
+        core.append(Event {
+            seq: core.next_seq()?,
+            ..first
+        })?;
+        let path = dir.0.join("requirements.md");
+        std::fs::write(&path, format!("{}\n", std::fs::read_to_string(&path)?))?;
+        record_rebaseline(&dir.0, &mut core, by_review, "again", "needed", &pass)?;
+        Ok(())
+    }
 }

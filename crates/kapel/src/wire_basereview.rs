@@ -167,35 +167,4 @@ done
         assert!(silent.is_err_and(|e| e.contains("timed out")));
         Ok(())
     }
-
-    #[test]
-    fn two_reviews_on_a_journal_with_a_review_session_get_their_own_names() -> Result<(), Box<dyn std::error::Error>> {
-        use crate::sessionnumbers::next_name;
-        use kapel_core::core::Core;
-        use kapel_sessions::{SessionRecord, created_event};
-        let dir = crate::testdir::TestDir::new("kapel-basereview", "names")?;
-        let mut core = Core::open(&dir.join("journal.jsonl"))?;
-        let new = NewSession {
-            device: "local".into(),
-            folder: "f".into(),
-            role: Role::Reviewer,
-            model: "m".into(),
-            effort: Effort::Low,
-            permissions: Permissions::Default,
-            started_by: None,
-        };
-        let system = SystemRef {
-            name: "local".into(),
-            package_version: "1".into(),
-        };
-        let record = SessionRecord::new(new, system, "review".into())?;
-        let created = created_event(&record, "p").into_event(core.next_seq()?);
-        core.append(created)?;
-        let first = next_name("review", core.events_after(0));
-        let second = next_name("review", core.events_after(0));
-        assert!(first.starts_with("review-"), "{first}");
-        assert!(second.starts_with("review-"), "{second}");
-        assert_ne!(first, second);
-        Ok(())
-    }
 }
