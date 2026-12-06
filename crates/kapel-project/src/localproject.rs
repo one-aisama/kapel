@@ -33,6 +33,9 @@ pub struct LocalProject {
     /// The files of the project's code rules; none when the key is absent.
     #[serde(default)]
     pub code_rules: Vec<String>,
+    /// The kinds of the project, which pick the code rules that apply; none when the key is absent.
+    #[serde(default)]
+    pub kinds: Vec<String>,
     /// The longest rules core, in lines; the settings default applies when absent.
     #[serde(default)]
     pub rules_core_limit: Option<u64>,
@@ -364,6 +367,7 @@ effort = "high"
             required_systems: vec!["linux".into(), "windows".into()],
             env_version: "3".into(),
             code_rules: Vec::new(),
+            kinds: Vec::new(),
             rules_core_limit: None,
             type_signs: Vec::new(),
             gate: vec![
@@ -625,6 +629,18 @@ effort = "high"
         let project = parse_project(&set)?;
         assert_eq!(project.code_rules, ["rules/a.md", "rules/b.md"]);
         assert_eq!(project.rules_core_limit, Some(150));
+        Ok(())
+    }
+
+    #[test]
+    fn kinds_are_read_and_default_to_empty() -> Result<(), ProjectFileError> {
+        assert!(parse_project(FULL)?.kinds.is_empty());
+        let set = FULL.replacen(
+            "env_version = \"3\"",
+            "env_version = \"3\"\nkinds = [\"ui\", \"cli\"]",
+            1,
+        );
+        assert_eq!(parse_project(&set)?.kinds, ["ui", "cli"]);
         Ok(())
     }
 
