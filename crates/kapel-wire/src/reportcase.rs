@@ -43,7 +43,8 @@ pub fn prompt(report: &Report) -> String {
     format!(
         "A report of kind {} came in. Read it; if it shows a gap in the rules or needs research, begin your final \
          text with lines `GAP: {{\"title\":\"..\",\"rule\":\"R-NNN\"}}` or `RESEARCH: {{\"question\":\"..\",\
-         \"relies_on\":\"P-NNN or R-NNN\"}}`; the rest of the text is not used.\n{}",
+         \"relies_on\":\"P-NNN or R-NNN\"}}`; in a GAP line the rule is `R-` and three digits taken from the \
+         requirements (for example R-014), never a name or a word; the rest of the text is not used.\n{}",
         report.kind, report.text
     )
 }
@@ -81,4 +82,22 @@ pub fn settle(
         })
     };
     record_read(core, project, session, report, applied.err().as_deref());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_prompt_says_how_a_gap_rule_is_written() {
+        let report = Report {
+            seq: 1,
+            kind: "subcenter_report".to_string(),
+            text: "the text".to_string(),
+        };
+        let text = prompt(&report);
+        assert!(text.contains("`R-` and three digits"), "{text}");
+        assert!(text.contains("never a name or a word"), "{text}");
+        assert!(text.ends_with("the text"), "{text}");
+    }
 }

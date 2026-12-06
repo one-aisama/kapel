@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 /// Tells the center how to write the final text that [`parse_decision`] reads.
 pub const ANSWER_FORMAT: &str = r#"Your final text is your decision: the first line is `DECISION: <variant>` (only GAP, RESEARCH and END_WAVE lines may come before it), then one JSON object and nothing after it.
 
+The check of a unit, of a cut part and of an edit is one command that the program starts as it is (for example `cargo test -p parser`), never a sentence; prose belongs in what. A cut part may leave its check out to inherit the check of the cut unit.
+
 Do the unit again; the note is not blank:
 DECISION: rework
 {"note":"keep the old function and fix its bounds check"}
@@ -44,6 +46,7 @@ DECISION: edit
 {"small":true,"title":"bounds check","what":"check the index","files":["src/parse.rs"],"size":9,"check":"cargo test"}
 
 You do not make process rules. A gap in the rules found during this work is written before the DECISION line, one line each, with a title and the rule it is a gap in; it becomes a plan item, and while the item is open the existing rule holds. A gap that changes how the product is built is also asked of the owner with DECISION: ask:
+In a GAP line the rule is `R-` and three digits taken from the requirements (for example R-014), never a name or a word; a gap in no numbered rule is not written as a GAP.
 GAP: {"title":"no rule for a check that fails at random","rule":"R-014"}
 
 A research sub-session is asked for before the DECISION line, one line each, with a question that is not blank and relies_on, the id of the plan item or requirement it relies on:
@@ -413,6 +416,20 @@ mod tests {
         assert_eq!(check_cut(&parts, 101), Ok(()));
         let got = check_cut(&parts, 100);
         assert!(matches!(&got, Err(e) if e.contains("part 1")), "{got:?}");
+    }
+
+    #[test]
+    fn the_answer_format_says_what_a_check_and_a_gap_rule_are() {
+        let keys = [
+            "is one command that the program starts as it is",
+            "never a sentence; prose belongs in what",
+            "may leave its check out to inherit the check of the cut unit",
+            "the rule is `R-` and three digits",
+            "a gap in no numbered rule is not written as a GAP",
+        ];
+        for key in keys {
+            assert!(ANSWER_FORMAT.contains(key), "{key}");
+        }
     }
 
     #[test]
