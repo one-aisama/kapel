@@ -9,6 +9,7 @@ use kapel_core::core::Core;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
 use kapel_project::steplog::progress;
+use kapel_project::template::Step;
 use kapel_runs::local::Limiter;
 use kapel_sessions::Registry;
 use sha2::{Digest, Sha256};
@@ -22,7 +23,7 @@ use crate::structurerun::{notice, rerun};
 use crate::structurestale::stale;
 use crate::viewrebase::ViewRebase;
 use crate::wire_projectcli::raise_item;
-use crate::wire_steps::StepEnv;
+use crate::wire_steps::{StepEnv, waits_for_word};
 
 /// How long a failed reviewer run waits before the keeper tries it again.
 const RETRY_PAUSE: Duration = Duration::from_secs(60);
@@ -84,6 +85,10 @@ impl StepKeeper {
             let ready = |s: &Creation| s.due || words > s.words || s.retry_at.is_some_and(|at| at <= now);
             let due = self.sessions.iter().find(|(_, s)| ready(s));
             if let Some(number) = due.map(|(number, _)| number.clone()) {
+                // Changed requirements at the limit get their own item, as the reviewed text's item no longer counts.
+                if progress(project, core.events_after(0)).next() == Some(Step::BaseVersion) {
+                    raise_item(core, &self.folder, Step::BaseVersion)?;
+                }
                 self.start(core.events_after(0), project, number);
             }
         }
@@ -128,6 +133,10 @@ impl StepKeeper {
         let Some(step) = progress(project, events).next() else {
             return;
         };
+        // At the round limit no new reviewer run starts: the owner's word on the inbox item decides.
+        if step == Step::BaseVersion && waits_for_word(&self.folder, events, step).is_some() {
+            return;
+        }
         let (folder, env, refused) = (self.folder.clone(), Arc::clone(&self.env), session.refused.clone());
         let mirror = self.remote.as_ref().and_then(|remote| {
             let entry = Registry::from_events(events).get(&number).cloned()?;
@@ -195,6 +204,7 @@ impl StepKeeper {
             Some(Attempt::Retry(text)) => session.retry(text, project, core.events_after(0), self.pause),
             Some(Attempt::ReviewFailed(text)) => {
                 Self::record_failed_review(&self.folder, core, project, &text)?;
+                raise_item(core, &self.folder, step)?;
                 session.refused(step, tip, words, text, project, core.events_after(0));
             }
             Some(Attempt::Refused(text)) => {
@@ -209,7 +219,6 @@ impl StepKeeper {
 mod tests {
     use super::*;
     use crate::wire_steps::tests::Dir;
-    use kapel_project::template::Step;
 
     /// Ends a turn of the session, advances until no attempt runs and gives the next step.
     fn turn(keeper: &mut StepKeeper, core: &mut Core, host: &Host) -> Result<Option<Step>, String> {
@@ -417,6 +426,75 @@ mod tests {
             .iter()
             .filter(|e| e.event().kind == "base_review_failed");
         assert_eq!(kinds.count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn at_the_round_limit_one_item_waits_and_no_third_review_runs() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::basereviewrounds::failed_rounds;
+        use crate::wire_rebaseline::tests::{based, stand_in};
+        use kapel_metrics::settings::Settings;
+        use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
+        let dir = Dir::new("keeper-limit")?;
+        crate::remoteclone::core_git(&dir.0, &["init", "-q", "-b", "main"])?;
+        let mut events = based(&dir, "old")?;
+        events.pop();
+        let mut core = Core::open(&dir.0.join("keeper.jsonl"))?;
+        for recorded in events {
+            core.record(recorded.event().clone())?;
+        }
+        let mut settings = Settings::default();
+        kapel_wire::settingslog::change_setting(
+            &mut core,
+            &mut settings,
+            "demo",
+            "base_review_rounds",
+            2,
+            "owner",
+            "t",
+            1,
+        )?;
+        let claude = stand_in(&dir.0, "fail")?.claude;
+        let host = Host::new()?;
+        let mut keeper = StepKeeper::new(dir.0.clone(), claude, Limiter::default());
+        let items = |core: &Core| {
+            core.events_after(0)
+                .iter()
+                .filter(|r| r.event().kind == "inbox_item_added")
+                .count()
+        };
+        for round in 1..=3 {
+            assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::BaseVersion));
+            assert_eq!(
+                (failed_rounds(core.events_after(0), "demo"), items(&core)),
+                (round.min(2), usize::from(round > 1))
+            );
+        }
+        let (target, _) = waits_for_word(&dir.0, core.events_after(0), Step::BaseVersion).ok_or("no item waits")?;
+        let subject = Subject {
+            project: "demo".into(),
+            target,
+        };
+        let no = OwnerWord::new(
+            WordKind::View,
+            "no".into(),
+            subject,
+            2,
+            Some(Verdict::No),
+            Some("no".into()),
+            None,
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        kapel_wire::word::record_word(&mut core, &no)?;
+        assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::BaseVersion));
+        assert_eq!(failed_rounds(core.events_after(0), "demo"), 2);
+        let before = waits_for_word(&dir.0, core.events_after(0), Step::BaseVersion).map(|w| w.0);
+        std::fs::write(dir.0.join("requirements.md"), "changed after the limit")?;
+        assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::BaseVersion));
+        let after = waits_for_word(&dir.0, core.events_after(0), Step::BaseVersion).map(|w| w.0);
+        assert_ne!(before, after);
+        assert_eq!((failed_rounds(core.events_after(0), "demo"), items(&core)), (2, 2));
         Ok(())
     }
 
