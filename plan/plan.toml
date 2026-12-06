@@ -29693,3 +29693,55 @@ files = ["crates/kapel/src/reviews.rs", "crates/kapel/src/limiterwait.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """In the live check 97 of 106 unit gate runs ended with no result because the limiter was busy; each was re-queued every few seconds with a new run_queued and run_finished (106 lines in 55 minutes). In crates/kapel/src/reviews.rs a busy gate must stay one open run: while the wait lasts do not call gaterun::begin again and do not end the run as no result; the run ends with the outcome of the first attempt that is not busy. The pause before the next attempt grows (5 s, doubling, at most 60 s; SlotDesk threshold in limiterwait.rs, replace the fixed RETRY_SECS) and a run_waits line is journaled once per reason (it already is once per hand-in; keep that and a new line only if the reason text changes). Tests: five busy attempts in a row give one run_queued, one run_waits and growing pauses, then a green attempt ends that same run; the test fails before the change."""
+
+# ---------- units added by a sub-center for item P-025: SC-134: rules carry where they apply, the reviewer is told which rules apply to a unit; python unittest in the gate sandbox
+
+[[unit]]
+id = "U-2676"
+item = "P-025"
+title = "A code rule may name the project kinds and the smallest unit size it applies to"
+deps = []
+files = ["crates/kapel-env/src/coderules.rs"]
+size = 90
+check = "cargo test -p kapel-env"
+what = """A rule such as ui-text was demanded of a 40-line command line tool. In crates/kapel-env/src/coderules.rs give CodeRule two optional fields, kinds (list of project kind words such as ui, database, api, web; empty means every project) and min_unit_lines (number, default 0), both serde-default so the existing rule files still load and unknown values are still refused. Add a pure function that picks from a CodeRules the rules that apply to a unit of a given size in a project of given kinds: a rule with kinds applies only if one of them is in the project kinds; a rule applies only if the unit size is at least min_unit_lines. Tests: each field alone and both, empty kinds, old json without the fields."""
+
+[[unit]]
+id = "U-2677"
+item = "P-025"
+title = "The general rules of the default template carry their kinds"
+deps = ["U-2676"]
+files = ["templates/code-rules.json", "crates/kapel-env/src/generalrules.rs"]
+size = 50
+check = "cargo test -p kapel-env"
+what = """In templates/code-rules.json mark the rules that only fit some projects with kinds: ui-states, ui-forms, ui-text, ui-access, ui-components get kinds [ui]; db-migrations, db-integrity, db-types get [database]; api-input, api-contract, api-auth, api-logging get [api]; sec-web gets [web]. Keep the ids and texts. Test in kapel-env: the general rules load, the marked rules carry the kinds, and for a project with no kinds the picked set holds none of them while err-*, one-home, names, sec-secrets stay in it."""
+
+[[unit]]
+id = "U-2678"
+item = "P-025"
+title = "Project rule files and the project kinds reach the loaded rules"
+deps = ["U-2676"]
+files = ["crates/kapel/src/wire_rules.rs", "crates/kapel-project/src/localproject.rs"]
+size = 90
+check = "cargo test -p kapel -p kapel-project"
+what = """In crates/kapel/src/wire_rules.rs a rule of the project's own file (FileRule, deny_unknown_fields) accepts the new optional kinds and min_unit_lines and carries them into the loaded rules. Read the project kinds from the project file (a list setting kinds, default empty; find where LocalProject keeps its settings and add the key there with a test) and hand them back with the loaded rules. Tests: a file rule with kinds loads and keeps them; a file without them loads as before; the kinds list is read."""
+
+[[unit]]
+id = "U-2679"
+item = "P-025"
+title = "The executor and the reviewer get only the rules that apply to the unit, and are told which"
+deps = ["U-2676", "U-2678"]
+files = ["crates/kapel-env/src/codeprompt.rs", "crates/kapel-gate/src/reviewtask.rs", "crates/kapel/src/wire_rules.rs"]
+size = 100
+check = "cargo test -p kapel-env -p kapel-gate -p kapel"
+what = """Find where the code rules reach the executor's prompt (kapel-env codeprompt prompt_section) and the reviewer of a unit (the reviewer session and the review task in crates/kapel-gate/src/reviewtask.rs; the live reviewer reported VIOLATED ui-text for a 40-line tool). Give both only the rules picked for the unit by the function of the first unit of this spec (unit size from the plan, project kinds from the project file), and add one line to the reviewer's task: Rules that apply to this unit: <ids>; any other rule is not to be demanded. A unit with no applicable rule gets no rules section. Tests: a small unit of a project with no kinds gets no ui rule in either text and its reviewer line lists only the picked ids."""
+
+[[unit]]
+id = "U-2680"
+item = "P-025"
+title = "Python unittest runs green in the gate sandbox like a unit gate clone"
+deps = []
+files = ["crates/kapel-runs/src/local.rs"]
+size = 90
+check = "cargo test -p kapel-runs"
+what = """In the live check python3 -m unittest -q, green by hand and in a sandbox with the gate's flags, ended with exit 1 after 3 s in the real unit gate. Prove or exclude the sandbox as the cause: in crates/kapel-runs/src/local.rs tests (linux only, skip when the sandbox cannot be used) make a clone-like folder with tiny.py and test_tiny.py in the style of a small command line tool (main(argv, out, err) with default streams, tests that call main in process, redirect stdout, and run python3 tiny.py in a subprocess by a relative path), run python3 -m unittest -q through run_gate_in with the default Sandbox in a folder named like a gate clone under a units folder, and assert exit 0. If a test is red, find the cause in the sandbox or the gate (environment, HOME, working folder, PYTHONPATH, binds, prepare step), fix it in the product and keep the test; if all are green, the test stays as proof and the unit what-text result says so."""
