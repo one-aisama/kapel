@@ -137,7 +137,7 @@ fn refused_part(events: &[Recorded], case: &Case) -> String {
     let signal = events.iter().map(Recorded::event).find(|e| e.seq == case.seq);
     let result = signal.and_then(|e| e.data.as_ref()?.get("result")?.as_str());
     format!(
-        "Counter {} reached its threshold and its action was refused: {}\n",
+        "Counter {} reached its threshold and its action was refused: {}\nThis case accepts only DECISION: answer.\n",
         case.unit,
         result.unwrap_or_default()
     )

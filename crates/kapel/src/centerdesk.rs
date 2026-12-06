@@ -697,6 +697,38 @@ done
     }
 
     #[test]
+    fn a_refused_counter_gets_one_center_session_whose_answer_closes_the_case() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let (dir, mut core, mut parts) = stuck_unit("counter")?;
+        parts.plan = kapel_plan::parse_plan("wave=1\n").map_err(|e| format!("{e:?}"))?;
+        let data = json!({"counter": "c1", "result": "refused: no rule"});
+        let (kind, project) = ("counter_reached".into(), "demo".into());
+        core.record(Event {
+            kind,
+            project,
+            data: Some(data),
+            ..core_started(false)
+        })?;
+        let mut desk = CenterDesk::new(parts, 80);
+        for _ in 0..2 {
+            desk.advance(&mut core, UsageReading { percent: 10 });
+        }
+        assert_eq!(called(&core, "center_called"), 1);
+        let number = desk.open.as_ref().map(|call| call.0.clone()).ok_or("no call")?;
+        desk.turn_ended(
+            &mut core,
+            &number,
+            false,
+            "DECISION: answer\n{\"text\":\"keep the limit\"}",
+        );
+        assert_eq!((called(&core, "center_decision"), desk.open.is_none()), (1, true));
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!((called(&core, "center_called"), desk.open.is_none()), (1, true));
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
     fn a_feed_with_a_desk_calls_the_center_for_a_stuck_unit_on_its_second_look()
     -> Result<(), Box<dyn std::error::Error>> {
         let (dir, mut core, parts) = stuck_unit("feed")?;

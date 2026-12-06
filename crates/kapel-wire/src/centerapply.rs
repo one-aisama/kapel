@@ -111,6 +111,17 @@ pub(crate) fn apply_answer(
     })
 }
 
+/// Records the center's answer to a refused counter signal as the decision that closes `case` (R-090).
+pub(crate) fn apply_counter_answer(
+    core: &mut Core,
+    project: &str,
+    session: &str,
+    case: &Case,
+    text: &str,
+) -> Result<(), ApplyError> {
+    record_decision(core, project, session, case, json!({"outcome": "answer", "text": text}))
+}
+
 /// Records the answer for the session that asked the question of `case`.
 fn record_answered(core: &mut Core, project: &str, case: &Case, answer: &str) -> Result<(), CoreError> {
     let mut events = core.events_after(0).iter().map(Recorded::event);
@@ -170,6 +181,7 @@ pub fn give_up(core: &mut Core, project: &str, session: &str, case: &Case, reaso
 mod tests {
     use super::*;
     use crate::centercase::open_cases;
+    use crate::centerreply::{Reply, handle_answer};
     use crate::settingslog::change_setting;
     use crate::status;
     use crate::testdir::TestDir;
@@ -391,6 +403,33 @@ mod tests {
         let numbers = "2 failures (threshold 2), 0 cuts in a row (limit 2)";
         assert!(matches!(refused, Err(ApplyError::Refused(reason)) if reason.contains(numbers)));
         assert_eq!(core.events_after(0).len(), before);
+        Ok(())
+    }
+
+    #[test]
+    fn the_answer_to_a_refused_counter_closes_its_case_and_other_decisions_are_refused() -> R {
+        let dir = TestDir::new("centerapply", "counter")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let data = json!({"counter": "c1", "result": "refused: no rule"});
+        core.record(draft_in("web", "counter_reached", Role::Program, None, data))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = open_cases(core.events_after(0), "web", &plan).pop().ok_or("no case")?;
+        assert_eq!(case.kind, CaseKind::CounterRefused);
+        let rework = "DECISION: rework\n{\"note\": \"again\"}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, rework);
+        assert!(matches!(&got, Reply::Retry(m) if m.contains("accepts only answer")));
+        let answer = "DECISION: answer\n{\"text\": \"keep it\"}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, answer);
+        assert_eq!(got, Reply::Done(Vec::new()));
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let decision = events
+            .rev()
+            .find(|e| e.kind == "center_decision")
+            .ok_or("no decision")?;
+        let want = json!({"outcome": "answer", "text": "keep it", "case": "counter_refused"});
+        assert_eq!((decision.unit.as_deref(), decision.cause), (Some("c1"), Some(case.seq)));
+        assert_eq!(decision.data, Some(want));
+        assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
         Ok(())
     }
 }
