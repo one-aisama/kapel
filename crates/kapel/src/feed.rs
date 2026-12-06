@@ -27,7 +27,7 @@ use crate::drive::Feed;
 use crate::fastdesk::FastDesk;
 use crate::findingsjournal::FindingsJournal;
 use crate::fullrunner::FullRunner;
-use crate::gatejob::{gate_steps, spawn_gate_telling, with_system_checks};
+use crate::gatejob::{gate_steps, quarantined, spawn_gate_telling, with_system_checks};
 use crate::handin_end::{EndedTurn, HandInEnds, Read};
 use crate::host::{Host, HostEvent, Seen, Tag};
 use crate::linebatch::LineBatch;
@@ -583,6 +583,7 @@ impl Feed for LocalFeed {
                 let (started, suites) = (Some(started), Suites::of(&parts.project, events));
                 let findings = Some(self.findings.sender());
                 let mutants = parts.project.mutants.clone();
+                let quarantined = quarantined(events, &parts.project.name);
                 spawn_gate_telling(
                     repo,
                     units,
@@ -597,6 +598,7 @@ impl Feed for LocalFeed {
                     findings,
                     mutants,
                     pick.clone(),
+                    quarantined,
                 )
             },
         ));
