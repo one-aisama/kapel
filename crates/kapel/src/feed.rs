@@ -159,7 +159,7 @@ impl LocalFeed {
     }
 
     /// Whether the merge stack, the full runner and the reviews all hold a device pool capacity.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn holds_capacity(&self) -> bool {
         self.stack.capacity.is_some() && self.full.capacity.is_some() && self.reviews.has_capacity()
     }

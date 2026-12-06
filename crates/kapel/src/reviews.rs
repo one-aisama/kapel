@@ -137,7 +137,7 @@ impl Reviews {
     }
 
     /// Whether a capacity is set.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn has_capacity(&self) -> bool {
         self.capacity.is_some()
     }
