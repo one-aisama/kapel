@@ -7,7 +7,9 @@ use crate::ownersessionssh::{
     Far, continuation_launching_ssh, continue_owner_ssh, launch_owner_ssh, owner_launching_ssh,
 };
 use crate::ownerstops::OwnerStops;
-use crate::pagescreation::{CreationParts, continue_creation, continues_creation, launch_creation, launch_recorded};
+use crate::pagescreation::{
+    CreationParts, continue_creation, continues_creation, launch_creation, launch_recorded, register_existing,
+};
 use crate::pagescreationssh::creation_launching_ssh;
 use crate::pagesdevices;
 use crate::pagesdocs;
@@ -456,6 +458,42 @@ impl Live for HostLive {
         let far = self.ssh_device(device)?.clone();
         let path = path.to_string();
         Some(Box::new(move || pagessshfolders::create(&far, &path)))
+    }
+
+    fn add_project(
+        &mut self,
+        core: &mut Core,
+        folder: &str,
+        device: &str,
+        connection: &str,
+        system: &str,
+    ) -> Result<u64, Refusal> {
+        let far = self.ssh_device(device);
+        if device != "local" && far.is_none() {
+            return Err(Refusal::Refused(format!("the device {device} is unknown")));
+        }
+        let mut new = NewProject {
+            name: String::new(),
+            connection: connection.to_string(),
+            device: device.to_string(),
+            folder: folder.to_string(),
+            extra_connections: Vec::new(),
+            extra_devices: Vec::new(),
+            system: system.to_string(),
+        };
+        let seq = register_existing(core, far, &mut new)?;
+        if self.awaits_newcomer(&new)
+            && let Some(hook) = &mut self.newcomer
+        {
+            let (host, served, parts) = hook(core, &new)
+                .map_err(|why| Refusal::Refused(format!("the project is added, but not served: {why}")))?;
+            self.further.push(Further {
+                host,
+                served: Some(served),
+                creation: Some(parts),
+            });
+        }
+        Ok(seq)
     }
 
     fn start_creation_session(&mut self, core: &mut Core, new: &NewProject) -> Result<(), Refusal> {
