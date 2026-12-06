@@ -373,6 +373,9 @@ fn stick_idle(core: &mut Core, project: &str) -> Result<(), LoopError> {
     known.sort_by(|a, b| a.0.cmp(&b.0));
     let mut found = Vec::new();
     for id in idle_units(events, project, &known, now, minutes) {
+        if !is_running(events, project, &id) {
+            continue;
+        }
         let counter = unit_counter(events, project, &id)?.counter;
         let steps: Vec<_> = counter.since_cut.concat();
         let own = events.iter().map(Recorded::event);
@@ -664,8 +667,8 @@ pub(crate) mod tests {
 
     #[test]
     fn a_unit_idle_over_the_threshold_is_stuck_with_facts_for_the_center() -> Result<(), Box<dyn std::error::Error>> {
-        for (minutes, idle) in [(61, false), (0, true)] {
-            let dir = TestDir::new("buildloop", &format!("idle{minutes}"))?;
+        for (minutes, idle, waits) in [(61, false, false), (0, true, false), (0, false, true)] {
+            let dir = TestDir::new("buildloop", &format!("idle{minutes}{waits}"))?;
             let mut core = Core::open(&dir.join("j.jsonl"))?;
             let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
             let inputs = GiveOutInputs {
@@ -682,6 +685,14 @@ pub(crate) mod tests {
             };
             let reading = UsageReading { percent: 10 };
             step(&mut core, &ctx, &mut StandIn(None), reading, Signal::Next).map_err(|e| format!("{e:?}"))?;
+            if waits {
+                let proof = MoveProof {
+                    merged: false,
+                    full_run_green: false,
+                };
+                record_move_in(&mut core, "demo", "U-1", UnitStatus::WaitsAnswer, Role::Program, &proof)
+                    .map_err(|e| format!("{e:?}"))?;
+            }
             std::thread::sleep(std::time::Duration::from_millis(5));
             let mut settings = Settings::default();
             change_setting(
