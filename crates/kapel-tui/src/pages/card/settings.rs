@@ -1,6 +1,7 @@
 //! The Settings tab of the project card: the project system and the connections with their settings (R-127).
 
 use crate::app::{App, Edit, EditKind};
+use crate::data::Refusal;
 use crate::data::card::{CardInfo, Limit, Link};
 use crate::draw::rows::{Align, Row, Table, blank, c, cols, cs, head, item, text};
 use crate::draw::view::View;
@@ -146,11 +147,11 @@ impl PageImpl for Settings {
                 );
                 if links.is_some_and(|links| win.sel == 2 + links + limits) {
                     toggle_networked(app, name);
-                } else if let Some(limit) = selected_limit(app, name, win.sel) {
+                } else if selected_limit(app, name, win.sel).is_some() {
                     app.edit = Some(Edit {
                         kind: EditKind::Limit,
                         label: "card.limit_entry".to_owned(),
-                        text: limit.value.to_string(),
+                        text: String::new(),
                     });
                 }
             }
@@ -171,6 +172,7 @@ impl PageImpl for Settings {
         };
         match app.source.set_limit(project, &limit.name, value, "owner") {
             Ok(()) => app.say(fill("card.limit_set", &[("name", &limit.name), ("value", text.trim())])),
+            Err(Refusal::Said(reason)) => app.say(format!("{}: {reason}", t("card.limit_refused"))),
             Err(_) => app.say(t("card.limit_refused")),
         }
     }
@@ -285,8 +287,8 @@ mod tests {
         let mut app = sample_app();
         app.project_page("shop-bot", 5);
         press(&mut app, &[KeyCode::End, KeyCode::Up, KeyCode::Up, KeyCode::Enter]);
-        assert_eq!(app.edit.as_ref().map(|e| e.text.clone()), Some("6".to_owned()));
-        press(&mut app, &[KeyCode::Backspace, KeyCode::Char('9'), KeyCode::Enter]);
+        assert_eq!(app.edit.as_ref().map(|e| e.text.clone()), Some(String::new()));
+        press(&mut app, &[KeyCode::Char('9'), KeyCode::Enter]);
         let limit = limit_of(&app, "merge_window");
         assert_eq!(limit.as_ref().map(|l| l.value), Some(9));
         let history = limit.map(|l| l.history).unwrap_or_default();
@@ -302,6 +304,25 @@ mod tests {
         let view = app.win().map(|w| Settings.view(&app, w)).unwrap_or_default();
         let lines: Vec<_> = view.rows.iter().map(row_text).collect();
         assert!(lines.contains(&fill("card.limit_change", &values)), "{lines:?}");
+    }
+
+    #[test]
+    fn a_refused_limit_shows_the_reason_of_the_core_after_the_fixed_text() {
+        let mut app = sample_app();
+        app.project_page("shop-bot", 5);
+        press(
+            &mut app,
+            &[
+                KeyCode::End,
+                KeyCode::Up,
+                KeyCode::Up,
+                KeyCode::Enter,
+                KeyCode::Char('0'),
+                KeyCode::Enter,
+            ],
+        );
+        let shown = format!("{}: a limit cannot be zero", t("card.limit_refused"));
+        assert_eq!(app.toast, Some(shown));
     }
 
     #[test]

@@ -117,6 +117,7 @@ impl Rollbacks {
             base: None,
             prepared: Default::default(),
             suites: Suites::of(project, core.events_after(0)),
+            trailers: None,
         };
         let device = device_name(None);
         let run = noted(gaterun::begin_rollback(core, &project.name, &ask.unit, device));

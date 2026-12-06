@@ -281,6 +281,9 @@ impl CardSource for Sample {
     }
 
     fn set_limit(&mut self, project: &str, name: &str, value: u64, why: &str) -> Result<(), Refusal> {
+        if value == 0 {
+            return Err(Refusal::Said("a limit cannot be zero".to_owned()));
+        }
         let rows = self.card.limits.get_mut(project).ok_or(Refusal::NotFound)?;
         let row = rows.iter_mut().find(|l| l.name == name).ok_or(Refusal::NotFound)?;
         let (who, why) = ("owner".to_owned(), why.to_owned());

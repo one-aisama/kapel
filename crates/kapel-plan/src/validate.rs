@@ -14,6 +14,8 @@ pub enum PlanIssue {
     UnitWithoutItem(String),
     UnknownDependency { unit: String, dep: String },
     DependencyCycle(String),
+    BlankChange(String),
+    ChangeGroupWithoutChange(String),
 }
 
 impl fmt::Display for PlanIssue {
@@ -25,6 +27,10 @@ impl fmt::Display for PlanIssue {
             Self::UnitWithoutItem(id) => write!(f, "{id}: unit item does not exist"),
             Self::UnknownDependency { unit, dep } => write!(f, "{unit}: dependency {dep} is unknown"),
             Self::DependencyCycle(id) => write!(f, "{id}: dependency cycle"),
+            Self::BlankChange(id) => write!(f, "{id}: the line for the list of changes is blank"),
+            Self::ChangeGroupWithoutChange(id) => {
+                write!(f, "{id}: change group without a line for the list of changes")
+            }
         }
     }
 }
@@ -122,6 +128,13 @@ pub fn validate_plan(plan: &PlanFile, known_parents: &[String]) -> Vec<PlanIssue
             }
         }
     }
+    for u in &plan.units {
+        match (&u.change, u.change_group) {
+            (Some(c), _) if c.trim().is_empty() => out.push(PlanIssue::BlankChange(u.id.clone())),
+            (None, Some(_)) => out.push(PlanIssue::ChangeGroupWithoutChange(u.id.clone())),
+            _ => {}
+        }
+    }
     cycles(plan, &mut out);
     out
 }
@@ -153,7 +166,7 @@ pub fn topological_order(plan: &PlanFile) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CutKind, Item, Settings, Unit};
+    use crate::{ChangeGroup, CutKind, Item, Settings, Unit};
 
     fn item(id: &str, parent: &[&str]) -> Item {
         let parent = parent.iter().map(|s| s.to_string()).collect();
@@ -182,6 +195,9 @@ mod tests {
             contract: None,
             size_limit: None,
             needs: None,
+            kind: None,
+            change: None,
+            change_group: None,
         }
     }
 
@@ -196,6 +212,26 @@ mod tests {
 
     fn check(units: Vec<Unit>) -> Vec<PlanIssue> {
         validate_plan(&plan(vec![item("P-1", &["R-001"])], units), &["R-001".to_string()])
+    }
+
+    #[test]
+    fn blank_change_and_group_without_change_are_refused() {
+        let mut blank = unit("U-1", "P-1", &[]);
+        blank.change = Some("  ".into());
+        let mut grouped = unit("U-2", "P-1", &[]);
+        grouped.change_group = Some(ChangeGroup::Added);
+        let mut fine = unit("U-3", "P-1", &[]);
+        fine.change = Some("Added x".into());
+        fine.change_group = Some(ChangeGroup::Added);
+        let got = check(vec![blank, grouped, fine]);
+        assert_eq!(
+            got,
+            [
+                PlanIssue::BlankChange("U-1".into()),
+                PlanIssue::ChangeGroupWithoutChange("U-2".into())
+            ]
+        );
+        assert!(got[0].to_string().contains("blank") && got[1].to_string().contains("without"));
     }
 
     #[test]

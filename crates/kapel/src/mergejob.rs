@@ -48,6 +48,8 @@ pub struct MergeAsk {
     pub(crate) suites: Suites,
     /// Set by the merge thread to the new merge commit before the gate runs; `None` without one.
     pub prepared: Arc<OnceLock<Option<String>>>,
+    /// The trailer lines for the end of the merge commit message, after a blank line (R-151).
+    pub trailers: Option<String>,
 }
 
 /// What the thread found; `old` is the commit the merge started from.
@@ -133,7 +135,8 @@ fn check_flagged(
 ) -> Result<Checked, MergeRunError> {
     let map = ask.code_map.as_deref();
     let (main, base) = (&ask.main_branch, ask.base.as_deref());
-    let prepared = prepare_merge(&ask.repo, &ask.folder, main, &ask.unit, map, base);
+    let prepared = prepare_merge(&ask.repo, &ask.folder, main, &ask.unit, map, base)
+        .and_then(|prepared| with_trailers(ask, prepared));
     let commit = match &prepared {
         Ok(Prepared::Merged { new, .. }) => Some(new.clone()),
         Ok(Prepared::Conflict { .. }) | Err(_) => None,
@@ -186,6 +189,36 @@ fn check_flagged(
     // A failed removal must not hide how the merge ended.
     remove_merge_folder(&ask.repo, &ask.folder).ok();
     checked
+}
+
+/// The merge commit of `prepared` with the trailer lines of `ask` after a blank line; without
+/// trailers it stays as it is.
+fn with_trailers(ask: &MergeAsk, prepared: Prepared) -> Result<Prepared, MergeRunError> {
+    let (Some(trailers), Prepared::Merged { old, .. }) = (&ask.trailers, &prepared) else {
+        return Ok(prepared);
+    };
+    let message = format!("Merge {}\n\n{trailers}", ask.unit);
+    let git = |args: &[&str]| -> Result<String, MergeRunError> {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&ask.folder)
+            .args(["-c", "user.name=Kapel", "-c", "user.email=kapel@localhost"])
+            .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
+            .args(args)
+            .output()
+            .map_err(MergeRunError::Io)?;
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_owned();
+        if out.status.success() {
+            return Ok(text(&out.stdout));
+        }
+        Err(MergeRunError::Git {
+            args: args.join(" "),
+            stderr: text(&out.stderr),
+        })
+    };
+    git(&["commit", "-q", "--amend", "-m", &message])?;
+    let new = git(&["rev-parse", "HEAD"])?;
+    Ok(Prepared::Merged { old: old.clone(), new })
 }
 
 /// `base` as the sandbox of the merge gate of `project` in `folder`. Unit gate steps can write
@@ -406,8 +439,8 @@ pub(crate) mod tests {
     use kapel_runs::device::DeviceView;
     use std::error::Error;
     use std::fs;
-    use std::sync::atomic::Ordering;
-    use std::time::Duration;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     type Outcome = Result<(), Box<dyn Error>>;
 
@@ -417,8 +450,13 @@ pub(crate) mod tests {
 
     impl Temp {
         pub(crate) fn forked(label: &str, unit_file: &str) -> Result<Self, Box<dyn Error>> {
-            let name = format!("kapel-mergejob-{}-{label}", std::process::id());
+            static COUNTER: AtomicUsize = AtomicUsize::new(0);
+            let nanos = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+            let count = COUNTER.fetch_add(1, Ordering::SeqCst);
+            let name = format!("kapel-mergejob-{}-{count}-{nanos}-{label}", std::process::id());
             let temp = Self(std::env::temp_dir().join(name));
+            // A folder of that name left by an earlier run must not leak its repository.
+            drop(fs::remove_dir_all(&temp.0));
             fs::create_dir_all(temp.0.join("repo"))?;
             temp.git(&["init", "-q"])?;
             temp.git(&["symbolic-ref", "HEAD", "refs/heads/main"])?;
@@ -474,6 +512,7 @@ pub(crate) mod tests {
                 base: None,
                 prepared: Arc::default(),
                 suites: Suites::default(),
+                trailers: None,
             };
             let step = Step {
                 name: "both".to_owned(),
@@ -545,6 +584,22 @@ pub(crate) mod tests {
         assert_eq!(found, rows);
         let commit = temp.git(&["show", "-s", "--format=%an|%P|%s", "main"])?;
         assert_eq!(commit, format!("Kapel|{parents}|Merge U-1"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_folder_of_the_old_name_with_a_committed_start_file_does_not_break_forked() -> Outcome {
+        let old = std::env::temp_dir().join(format!("kapel-mergejob-{}-stale-old", std::process::id()));
+        drop(fs::remove_dir_all(&old));
+        fs::create_dir_all(old.join("repo"))?;
+        let stale = Temp(old);
+        stale.git(&["init", "-q"])?;
+        stale.git(&["symbolic-ref", "HEAD", "refs/heads/main"])?;
+        fs::write(stale.0.join("repo").join("start"), "refs/heads/main")?;
+        stale.git(&["add", "start"])?;
+        stale.git(&["commit", "-q", "-m", "start"])?;
+        let fresh = Temp::forked("stale-old", "unit.rs")?;
+        assert_ne!(fresh.0, stale.0);
         Ok(())
     }
 
@@ -635,6 +690,7 @@ pub(crate) mod tests {
                 base: None,
                 prepared: Arc::default(),
                 suites: Suites::of(&project, &[]),
+                trailers: None,
             };
             let mut limiter = Limiter::default();
             if busy {
@@ -657,6 +713,44 @@ pub(crate) mod tests {
             assert_eq!(steps, [run]);
             let times = fs::read_to_string(temp.0.join("suite.times"))?;
             assert!(!times.contains("a 100"), "{times}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn trailers_follow_the_merge_subject_after_a_blank_line() -> Outcome {
+        let temp = Temp::forked("trailers", "unit.rs")?;
+        let step = Step {
+            name: "both".to_owned(),
+            run: "test -f unit.rs".to_owned(),
+            heavy: false,
+            timeout_secs: 30,
+        };
+        let trailers = "Unit: U-1\nKind: fix";
+        for (number, given) in [None, Some(trailers.to_owned())].into_iter().enumerate() {
+            let ask = MergeAsk {
+                project: "demo".to_owned(),
+                repo: temp.0.join("repo"),
+                folder: temp.0.join(format!("merge-{number}")),
+                main_branch: "main".to_owned(),
+                env_version: "1".to_owned(),
+                unit: "U-1".to_owned(),
+                change: temp.git(&["rev-parse", "unit/U-1"])?,
+                code_map: None,
+                base: None,
+                prepared: Arc::default(),
+                suites: Suites::default(),
+                trailers: given.clone(),
+            };
+            let Checked::Merged { new, .. } = check(&ask, std::slice::from_ref(&step), &Limiter::default(), None)?
+            else {
+                return Err("expected a merge".into());
+            };
+            let message = temp.git(&["show", "-s", "--format=%B", &new])?;
+            match given {
+                Some(lines) => assert_eq!(message, format!("Merge U-1\n\n{lines}")),
+                None => assert_eq!(message, "Merge U-1"),
+            }
         }
         Ok(())
     }
@@ -697,6 +791,7 @@ pub(crate) mod tests {
             base: first.ask.prepared.get().cloned().flatten(),
             prepared: Arc::default(),
             suites: Suites::default(),
+            trailers: None,
         };
         let step = Step {
             name: "both".to_owned(),

@@ -1,12 +1,14 @@
 //! The weakened-test and weakened-type checks of a unit as gate steps and journal records (R-052, R-054).
 
 use crate::base::draft_in;
+use crate::declaredvalue::{DeclaredValueError, effective_settings};
 use crate::systemword::systems_from_journal;
 use crate::unitdiff::{UnitChange, UnitDiffError};
 use kapel_code::signsdata::{LanguageSigns, parse_signs};
 use kapel_code::types::{TypeSign, TypeWeakening, default_signs, type_check_exit, weakened_types};
 use kapel_core::core::{Core, CoreError};
 use kapel_env::class::ElementKind;
+use kapel_env::declared::Value as Declared;
 use kapel_gate::mark::{Fingerprint, GateMark};
 use kapel_gate::review::Verdict;
 use kapel_gate::steps::{Gate, StepResult};
@@ -140,6 +142,13 @@ pub fn code_steps(findings: &CodeFindings, tests_review_marked: bool) -> Vec<Ste
         .into()
 }
 
+/// True unless the effective setting weakening_check of the project is off.
+pub fn weakening_check_on(events: &[Recorded], project: &str) -> Result<bool, DeclaredValueError> {
+    let all = effective_settings(events, project)?;
+    let own = all.iter().find(|e| e.setting.declaration.name == "weakening_check");
+    Ok(own.is_none_or(|e| e.setting.current != Declared::Text("off".into())))
+}
+
 /// Appends one code_check event per step, with what its check found in the commit.
 pub fn record_code_checks(
     core: &mut Core,
@@ -160,6 +169,17 @@ pub fn record_code_checks(
             _ => Vec::new(),
         };
         let data = json!({"step": step.name, "exit": step.exit, "findings": found});
+        let mut event = draft_in(project, "code_check", Role::Program, Some(unit), data);
+        event.commit = Some(commit.to_string());
+        core.record(event)?;
+    }
+    Ok(())
+}
+
+/// Appends the code_check events of both steps that the setting weakening_check switched off.
+pub fn record_switched_off(core: &mut Core, project: &str, unit: &str, commit: &str) -> Result<(), CoreError> {
+    for step in [TESTS_STEP, TYPES_STEP] {
+        let data = json!({"step": step, "exit": null, "findings": ["switched off by setting weakening_check"]});
         let mut event = draft_in(project, "code_check", Role::Program, Some(unit), data);
         event.commit = Some(commit.to_string());
         core.record(event)?;

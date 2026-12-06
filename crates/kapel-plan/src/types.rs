@@ -17,6 +17,27 @@ pub enum CutKind {
     Chained,
 }
 
+/// The kind of a change a unit makes (R-151).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeKind {
+    Fix,
+    Feature,
+    Breaking,
+}
+
+/// The group of a line in the list of changes (R-151).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeGroup {
+    Added,
+    Changed,
+    Deprecated,
+    Removed,
+    Fixed,
+    Security,
+}
+
 /// Numeric build settings (R-106).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -76,6 +97,15 @@ pub struct Unit {
     /// What a run of the unit needs, as a JSON object text; not validated here (R-065).
     #[serde(default)]
     pub needs: Option<String>,
+    /// The kind of change; a unit without one counts as `fix` (R-151).
+    #[serde(default)]
+    pub kind: Option<ChangeKind>,
+    /// The line for the list of changes, when users see the change (R-151).
+    #[serde(default)]
+    pub change: Option<String>,
+    /// The group of the line in the list of changes; needs `change` (R-151).
+    #[serde(default)]
+    pub change_group: Option<ChangeGroup>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,5 +233,28 @@ unit = [
             .unwrap_or_else(|e| panic!("{e:?}"));
         assert_eq!(p.units[0].size_limit, Some(120));
         assert_eq!(p.units[1].size_limit, None);
+    }
+
+    #[test]
+    fn change_fields_read_and_are_optional() {
+        let text = r#"
+wave = 1
+unit = [
+  { id = "U-1", item = "P-1", title = "T", files = [], size = 1, what = "w", kind = "breaking", change = "Dropped x", change_group = "removed" },
+  { id = "U-2", item = "P-1", title = "T", files = [], size = 1, what = "w" },
+]
+"#;
+        let p = parse_plan(text).unwrap_or_else(|e| panic!("{e:?}"));
+        let u = &p.units[0];
+        assert_eq!(
+            (u.kind, u.change.as_deref(), u.change_group),
+            (
+                Some(ChangeKind::Breaking),
+                Some("Dropped x"),
+                Some(ChangeGroup::Removed)
+            )
+        );
+        let u = &p.units[1];
+        assert_eq!((u.kind, u.change.as_deref(), u.change_group), (None, None, None));
     }
 }

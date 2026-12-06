@@ -30275,3 +30275,51 @@ files = ["crates/kapel/src/stepmail.rs", "crates/kapel/src/stepkeeper.rs"]
 size = 60
 check = "cargo test -p kapel -- stepmail stepkeeper"
 what = """R-109, R-010. Defect S1: owner_words (crates/kapel/src/stepmail.rs) must count, besides the owner words of the project, the events of kind owner_message of that project, so the keeper starts an attempt on a refused step when the count grew (stepkeeper.rs advance compares it to session.words). Tests: a keeper test where a refused step is retried after an owner_message, and an owner_words unit test (one word, two messages of this project, one message of another project). Draft: the dropped unit's code is on branch unit/U-2681 (`git show unit/U-2681:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-063: main red on Windows: test directory name holds quote characters
+
+[[unit]]
+id = "U-2730"
+item = "P-063"
+title = "weakening_check gate test: unit name without quote characters"
+deps = []
+files = ["crates/kapel-wire/src/gatepath.rs"]
+size = 10
+check = "cargo test -p kapel-wire"
+what = """In crates/kapel-wire/src/gatepath.rs the test weakening_check_off_runs_no_weakening_step_and_the_journal_says_why names its unit with format!("check-{check:?}"), which gives check-Some("off"); the name becomes a directory and Windows refuses quote characters in a file name (InvalidFilename). Build the name from plain words instead: check-off when the check is Some("off"), check-default when it is None. Change nothing else."""
+
+# ---------- units added by a sub-center for item P-025: Windows check of main red: wire_rules tests share one temp folder
+
+[[unit]]
+id = "U-2731"
+item = "P-025"
+title = "Each wire_rules test loads its rules from a folder of its own"
+deps = []
+files = ["crates/kapel/src/wire_rules.rs"]
+size = 20
+check = "cargo test -p kapel wire_rules"
+what = """In the tests of crates/kapel/src/wire_rules.rs the helper load builds its temp folder name from the process id and the length of the extra text only, so a_file_rule_without_kinds_loads_as_before and the_loaded_set_picks_by_the_project_kinds (both with an empty extra) write and read the same own.json at the same time; the Windows check of main failed on it (left (false, 0), right (true, 0)). Make the folder unique per call (a static atomic counter in the name next to the process id) and remove the folder at the end of load. No behaviour change outside tests. The test must stay as it is; verify by running the module's tests several times."""
+
+# ---------- units added by a sub-center for item P-081: SC-115: kinds of an existing project from its analysis (center request, R-111)
+
+[[unit]]
+id = "U-2732"
+item = "P-081"
+title = "The analysis of an existing project sets its kinds, each marked confirmed or assumed"
+deps = ["U-2629"]
+files = ["crates/kapel-reqs/src/kindsfound.rs", "crates/kapel-reqs/src/lib.rs"]
+size = 85
+check = "cargo test -p kapel-reqs"
+what = """Part of R-111, asked by the center: code rules apply by project kinds (key kinds in the project file: ui, database, api, web; empty means none of those rules). New pure module crates/kapel-reqs/src/kindsfound.rs (add to lib.rs): pub struct KindFinding { kind: String, mark: kapel_reqs::recovered::Mark, evidence: Vec<String> } ; pub fn check(findings: &[KindFinding]) -> Vec<String> naming problems: a kind outside ui, database, api, web; a repeated kind; a Confirmed or Assumed finding with no evidence path (relative, no '..'); a Gap mark (a kind is either found or not listed). pub fn parse(text: &str) -> Result<Vec<KindFinding>, String> from TOML (array of tables 'kind' with name, mark, evidence) read from .kapel/kinds-found.toml written by the analysis session; pub fn kinds_to_set(findings: &[KindFinding]) -> Vec<String> (sorted names of Confirmed ones only; Assumed ones are listed on the card for the owner's confirmation, not set). Tests: valid file; each problem; Assumed not set; empty file gives no kinds."""
+
+# ---------- units added by a sub-center for item P-082: SC-135: the description step sets the project kinds
+
+[[unit]]
+id = "U-2733"
+item = "P-082"
+title = "Steps: the description step sets the kinds of the project that pick its code rules"
+deps = ["U-2710"]
+files = ["crates/kapel-project/src/description.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/stepnotes.rs"]
+size = 100
+check = "cargo test -p kapel-project -- description"
+what = """R-023, R-109. Code rules apply by project kinds (key kinds in the project file, crates/kapel-project/src/localproject.rs: ui, database, api, web; empty means none). The new-project steps must set them: add to the Description struct (crates/kapel-project/src/description.rs) the field kinds: Vec<String> with #[serde(default)] (an old description file still parses), checked against the known kind names (an unknown name is a Problem the step reports); when the Description step passes (crates/kapel/src/wire_steps.rs, and the principles step if the rules core is built from kinds there: read how rulescore.rs and the Principles step use the project kinds) the project file keeps those kinds so the rules core built for the project holds the ui rules for a ui project and none for a small tool; the step note told to the creation agent (crates/kapel/src/stepnotes.rs) says to name the kinds in description.toml and that the owner sees them (also show them in the retelling or the step event data so the owner can see them in the journal). Tests, failing before: a description with kinds = ['ui'] passes the step and the project's kinds are ['ui'], the rules core of such a project holds the ui rules; a description with no kinds leaves none; an unknown kind is refused with its name; the step note mentions kinds."""
