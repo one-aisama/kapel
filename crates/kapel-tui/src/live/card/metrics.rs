@@ -38,10 +38,8 @@ mod tests {
     use crate::live::tests::live;
 
     fn entry(key: &str, figure: MetricFigure) -> MetricEntry {
-        MetricEntry {
-            key: key.to_owned(),
-            figure,
-        }
+        let key = key.to_owned();
+        MetricEntry { key, figure }
     }
 
     #[test]

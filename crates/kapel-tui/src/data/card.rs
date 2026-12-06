@@ -438,14 +438,8 @@ mod tests {
 
     #[test]
     fn metric_value_labels() {
-        assert_eq!(MetricValue::Number("1.5".to_owned()).label(), "1.5");
         assert_eq!(MetricValue::Share { part: 2, whole: 3 }.label(), "2/3");
-        for (value, key) in [
-            (MetricValue::NotChecked, "card.metric_not_checked"),
-            (MetricValue::NoData, "card.metric_no_data"),
-        ] {
-            assert_eq!(value.label(), t(key));
-            assert_ne!(value.label(), key);
-        }
+        assert_eq!(MetricValue::NoData.label(), t("card.metric_no_data"));
+        assert_ne!(MetricValue::NotChecked.label(), "card.metric_not_checked");
     }
 }

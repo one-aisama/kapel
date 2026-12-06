@@ -271,7 +271,6 @@ impl CardSource for Sample {
                     "Passed first time",
                     vec![entry("1.4", MetricValue::Share { part: 7, whole: 9 })],
                 ),
-                metric("Checked", vec![entry("1.4", MetricValue::NotChecked)]),
             ]
         })
     }
@@ -432,7 +431,7 @@ mod tests {
             .flatten()
             .map(|m| m.name.clone())
             .collect();
-        assert_eq!(names, ["Rework", "Passed first time", "Checked"]);
+        assert_eq!(names, ["Rework", "Passed first time"]);
         assert_eq!(sample.metrics("crm-sync"), None);
     }
 
