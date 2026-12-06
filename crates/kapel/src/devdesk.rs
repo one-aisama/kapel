@@ -7,6 +7,7 @@ use crate::devloss::sweep;
 use crate::devpool::DevicePool;
 use crate::devreturn::{Recheck, Returns};
 use crate::fleetpackages::FleetPackages;
+use crate::linewait::LineWait;
 use crate::placer::{Offer, Placer, avoided};
 use crate::poolcheck::PoolChecks;
 use crate::runmirror::RunMirror;
@@ -45,6 +46,7 @@ pub struct DeviceDesk {
     pub inbox: Inbox,
     beater: Beater,
     waits: Waits,
+    line: LineWait,
     meter: Option<(Box<dyn Meter + Send>, LoadBeat)>,
     measured: MeasuredLoads,
     alive: Box<dyn Alive + Send>,
@@ -75,6 +77,7 @@ impl DeviceDesk {
             inbox,
             beater: Beater::default(),
             waits: Waits::default(),
+            line: LineWait::default(),
             meter: None,
             measured: MeasuredLoads::default(),
             alive,
@@ -168,13 +171,17 @@ impl DeviceDesk {
         let blocked = self.packages.as_ref().map(FleetPackages::blocked).unwrap_or_default();
         let unfit = |device: &String| absent(device) || blocked.contains(device);
         if self.sessions.as_ref().is_some_and(unfit) {
+            self.line.note(core, &self.project, Some(WaitReason::NoDevice))?;
             return Ok(Verdict::Waits(WaitReason::NoDevice));
         }
         let verdict = self.decide(core, settings, now)?;
-        Ok(match verdict {
-            Verdict::Free => self.unplaceable().map_or(verdict, Verdict::Waits),
-            Verdict::Waits(_) => verdict,
-        })
+        let stuck = if verdict == Verdict::Free {
+            self.unplaceable()
+        } else {
+            None
+        };
+        self.line.note(core, &self.project, stuck)?;
+        Ok(stuck.map_or(verdict, Verdict::Waits))
     }
 
     /// The devices of the pool and their cards; a measured device below the memory floor is shown as busy.
@@ -498,7 +505,7 @@ mod tests {
         let before = core.events_after(0).len();
         let held = desk.tick(&mut core, &settings, 5)?;
         assert_eq!(held, Verdict::Waits(WaitReason::NoDevice));
-        assert_eq!(core.events_after(0).len(), before);
+        assert_eq!(core.events_after(0).len(), before + 1);
         core.record(device_event("device_confirmed", &id, json!({})))?;
         assert_eq!(desk.tick(&mut core, &settings, 15)?, Verdict::Free);
         Ok(())
@@ -835,7 +842,7 @@ mod tests {
         let before = core.events_after(0).len();
         let held = desk.tick(&mut core, &settings, LATE)?;
         assert_eq!(held, Verdict::Waits(WaitReason::Busy));
-        assert_eq!(core.events_after(0).len(), before);
+        assert_eq!(core.events_after(0).len(), before + 1);
         assert_eq!(desk.tick(&mut core, &settings, LATE + 30)?, Verdict::Free);
         Ok(())
     }
@@ -853,7 +860,33 @@ mod tests {
         let mut placing = plain.with_placer(Placer::default());
         let held = placing.tick(&mut core, &settings, LATE + 10)?;
         assert_eq!(held, Verdict::Waits(WaitReason::NoDevice));
-        assert_eq!(core.events_after(0).len(), before);
+        assert_eq!(core.events_after(0).len(), before + 1);
+        Ok(())
+    }
+
+    fn run_waits(core: &Core) -> usize {
+        let events = core.events_after(0).iter();
+        events.filter(|r| r.event().kind == "run_waits").count()
+    }
+
+    #[test]
+    fn a_line_with_no_admitting_device_journals_its_wait_once_per_stretch() -> R {
+        let path = std::env::temp_dir().join(format!("kapel-devdesk-wait-{}.jsonl", std::process::id()));
+        let _gone = std::fs::remove_file(&path);
+        let mut core = Core::open(&path)?;
+        let settings = Settings::default();
+        let desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
+        let mut desk = desk.with_placer(Placer::default());
+        desk.tick(&mut core, &settings, LATE)?;
+        assert_eq!(run_waits(&core), 1);
+        desk.tick(&mut core, &settings, LATE + 1)?;
+        assert_eq!(run_waits(&core), 1);
+        join(&mut core, "b", "p")?;
+        assert_eq!(desk.tick(&mut core, &settings, LATE + 2)?, Verdict::Free);
+        let b = DeviceId::new("b").map_err(|e| e.to_string())?;
+        core.record(device_event("device_vanished", &b, json!({})))?;
+        desk.tick(&mut core, &settings, LATE + 3)?;
+        assert_eq!(run_waits(&core), 2);
         Ok(())
     }
 
