@@ -58,9 +58,13 @@ mod tests {
     use crate::live::NoLive;
     use crate::releasefiles::tests::project;
     use kapel_core::core::Core;
+    use kapel_env::change::Actor;
+    use kapel_env::declared::Value;
     use kapel_link::{KeptFile, KeptRow, Page, Query, VersionRow};
     use kapel_merge::releasekeep::{BuildRecord, keep};
     use kapel_merge::version::Version;
+    use kapel_wire::declaredlog::override_setting;
+    use kapel_wire::declaredvalue::effective_settings;
     use kapel_wire::release::release_version;
     use kapel_wire::releasekeepwire::record;
     use kapel_wire::versions::{channels_from_journal, publish_version, restore_version};
@@ -255,6 +259,39 @@ mod tests {
         assert!(found.release_files_off);
         let kept: Vec<_> = found.versions.into_iter().map(|row| row.kept).collect();
         assert_eq!(kept, [None, None]);
+        Ok(())
+    }
+
+    #[test]
+    fn files_kept_before_keeping_was_switched_off_stay_on_the_page() -> Result<(), Box<dyn std::error::Error>> {
+        let mut core = project("switched", "stable")?;
+        let data = json!({"version": "1.0.0", "snapshot": 1, "commit": "aaa"});
+        let who = json!({"role": "program"});
+        let event = json!({"seq": 0, "kind": "version_published", "project": "p", "who": who, "data": data});
+        core.record(serde_json::from_value(event)?)?;
+        let build = BuildRecord {
+            commit: "abc".into(),
+            env_version: 3,
+            commands: vec!["make".into()],
+        };
+        record(
+            &mut core,
+            "p",
+            "1.0.0",
+            &keep(&[("a.txt".into(), b"abc".to_vec())], build),
+        )?;
+        let before = page(core.events_after(0), "p")?;
+        assert!(!before.release_files_off);
+        assert!(before.versions.iter().all(|row| row.kept.is_some()));
+        let settings: Vec<_> = effective_settings(core.events_after(0), "p")?
+            .into_iter()
+            .map(|found| found.setting)
+            .collect();
+        let off = Value::Text("off".into());
+        override_setting(&mut core, "p", &settings, "release_files", off, &Actor::Center, "space")?;
+        let after = page(core.events_after(0), "p")?;
+        assert!(after.release_files_off);
+        assert_eq!(after.versions, before.versions);
         Ok(())
     }
 }
