@@ -11,6 +11,7 @@ pub mod ready;
 pub mod redirect;
 pub mod releaselog;
 pub mod remark;
+pub mod topics;
 pub mod view;
 pub mod wording;
 
