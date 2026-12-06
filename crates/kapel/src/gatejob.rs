@@ -176,6 +176,7 @@ pub(crate) fn spawn_gate_telling(
         if let Some(to) = &findings {
             let of = (unit.as_str(), commit.as_str());
             findingsjournal::tell_ends(to, of, &folder, (&run.gate, &run.unstarted));
+            findingsjournal::tell_outcomes(to, of, &folder, &run.gate);
             findingsjournal::tell(to, of, &folder, &run.gate, &limiter, &sandbox);
         }
         let green = run.gate.outcome() == RunOutcome::Green;
@@ -600,7 +601,7 @@ mod tests {
             .try_iter()
             .filter_map(|told| match told {
                 Told::Findings(found) => found.findings.into_iter().next().map(|one| one.text),
-                Told::Ended(_) => None,
+                _ => None,
             })
             .collect();
         assert_eq!(notes[0], "mutants: no sensitive path touched");
@@ -653,7 +654,7 @@ mod tests {
             .try_iter()
             .filter_map(|told| match told {
                 Told::Findings(found) => Some(found),
-                Told::Ended(_) => None,
+                _ => None,
             })
             .collect();
         assert!(!told.is_empty());

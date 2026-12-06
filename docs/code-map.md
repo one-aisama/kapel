@@ -105,6 +105,7 @@
 | `crates/kapel-gate/src/steps.rs` | Gate steps: exit codes of steps and aggregation into one run outcome (R-053, R-058). |
 | `crates/kapel-gate/src/systems.rs` | One gate outcome of a commit from the results of its runs on each system (R-133). |
 | `crates/kapel-gate/src/systemstore.rs` | Results per system: a result of one system is never reused for another (R-133). |
+| `crates/kapel-gate/src/testoutcome.rs` | Test outcomes read from the output of a gate step: the lines `test-outcome: <name> | pass` or `| fail` (R-150). |
 | `crates/kapel-gate/src/weaken.rs` | Detect weakening of tests against recorded signs: deleted, skipped, fewer checks, lower threshold (R-054). |
 | `crates/kapel-journal/src/chain.rs` | Fingerprint chain: each line stores the SHA-256 of the previous line (R-099). |
 | `crates/kapel-journal/src/corelog.rs` | The log of the core on stderr: every line is scrubbed of secret values (R-102). |
