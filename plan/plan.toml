@@ -30275,3 +30275,15 @@ files = ["crates/kapel/src/stepmail.rs", "crates/kapel/src/stepkeeper.rs"]
 size = 60
 check = "cargo test -p kapel -- stepmail stepkeeper"
 what = """R-109, R-010. Defect S1: owner_words (crates/kapel/src/stepmail.rs) must count, besides the owner words of the project, the events of kind owner_message of that project, so the keeper starts an attempt on a refused step when the count grew (stepkeeper.rs advance compares it to session.words). Tests: a keeper test where a refused step is retried after an owner_message, and an owner_words unit test (one word, two messages of this project, one message of another project). Draft: the dropped unit's code is on branch unit/U-2681 (`git show unit/U-2681:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-063: main red on Windows: test directory name holds quote characters
+
+[[unit]]
+id = "U-2730"
+item = "P-063"
+title = "weakening_check gate test: unit name without quote characters"
+deps = []
+files = ["crates/kapel-wire/src/gatepath.rs"]
+size = 10
+check = "cargo test -p kapel-wire"
+what = """In crates/kapel-wire/src/gatepath.rs the test weakening_check_off_runs_no_weakening_step_and_the_journal_says_why names its unit with format!("check-{check:?}"), which gives check-Some("off"); the name becomes a directory and Windows refuses quote characters in a file name (InvalidFilename). Build the name from plain words instead: check-off when the check is Some("off"), check-default when it is None. Change nothing else."""
