@@ -269,7 +269,12 @@ pub fn elements() -> Vec<Element> {
         let text = format!("#!/bin/bash\n#kapel step: {step}\n{body}");
         element(id.to_string(), ElementKind::Check, *class, &text)
     });
-    settings.chain(checks).chain(norms).chain(rules).collect()
+    settings
+        .chain(checks)
+        .chain(norms)
+        .chain(rules)
+        .chain(crate::defaultreq::elements())
+        .collect()
 }
 
 #[cfg(test)]

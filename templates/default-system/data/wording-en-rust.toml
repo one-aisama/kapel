@@ -1,0 +1,15 @@
+kind = 'wording'
+language = 'english'
+stack = 'rust'
+how = [
+    'trait',
+    'enum',
+    'mod',
+    'async',
+    'anyhow',
+    'clap',
+    'reqwest',
+    'rayon',
+    'axum',
+    'thiserror',
+]

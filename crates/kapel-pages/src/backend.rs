@@ -10,6 +10,7 @@ use crate::{
 use kapel_core::core::Core;
 use kapel_core::pages::{ActLater, Later, Pages, Refusal};
 use kapel_device::DeviceId;
+use kapel_env::declared::Fact;
 use kapel_journal::Recorded;
 use kapel_link::{
     Action, ConnectionRow, DeviceRow, Done, Health, Machine, NewProject, NotificationKind, Page, Processes,
@@ -20,6 +21,7 @@ use kapel_project::{archive, connections::project_connections, projectsystem, re
 use kapel_runs::list::RunList;
 use kapel_system::connection::{Connection, Connections};
 use kapel_wire::centerplan::with_cuts;
+use kapel_wire::declaredfacts::project_facts;
 use kapel_wire::deviceplaces::places_set;
 use kapel_wire::outcomeview::with_outcomes;
 use kapel_wire::planrebuild::from_journal;
@@ -207,6 +209,7 @@ impl<L: Live> Backend<L> {
                 let systems = connect::systems(events).map_err(Refusal::Refused)?;
                 Page::ProjectSettings(ProjectSettings {
                     archived: archive::archived(p, events),
+                    networked: project_facts(events, p).contains(&Fact::Networked),
                     system: projectsystem::current_system(p, events),
                     systems: systems.into_iter().filter(|s| !s.archived).map(|s| s.name).collect(),
                     connections: settings_connections(events, p),
@@ -1282,6 +1285,33 @@ mod tests {
         );
         assert!(backend.act(&mut core, &set("nope")).is_err());
         std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_settings_page_shows_the_networked_fact_as_it_is_declared() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-netpage-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        let mut backend = Backend::new(NoLive);
+        let shown = |core: &Core, backend: &mut Backend<NoLive>| -> Result<bool, String> {
+            let page = backend.page_at(core, &Query::ProjectSettings { project: "p".into() }, 0);
+            let Ok(Page::ProjectSettings(settings)) = page else {
+                return Err(format!("{page:?}"));
+            };
+            Ok(settings.networked)
+        };
+        assert!(!shown(&core, &mut backend)?);
+        for value in [true, false] {
+            let action = Action::SetNetworked {
+                project: "p".into(),
+                value,
+            };
+            let done = backend.act(&mut core, &action);
+            assert!(matches!(done, Ok(Done { seq: Some(_) })), "{done:?}");
+            assert_eq!(shown(&core, &mut backend)?, value);
+        }
         Ok(())
     }
 

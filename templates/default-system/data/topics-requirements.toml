@@ -1,0 +1,37 @@
+kind = 'topics'
+
+[[topic]]
+name = 'functional suitability'
+aliases = ['functionality', 'features']
+
+[[topic]]
+name = 'performance efficiency'
+aliases = ['performance', 'speed']
+
+[[topic]]
+name = 'compatibility'
+aliases = ['interoperability']
+
+[[topic]]
+name = 'interaction capability'
+aliases = ['usability']
+
+[[topic]]
+name = 'reliability'
+aliases = ['availability']
+
+[[topic]]
+name = 'security'
+aliases = []
+
+[[topic]]
+name = 'maintainability'
+aliases = ['modifiability']
+
+[[topic]]
+name = 'flexibility'
+aliases = ['portability']
+
+[[topic]]
+name = 'safety'
+aliases = []

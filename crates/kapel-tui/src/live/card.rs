@@ -148,6 +148,7 @@ impl CardSource for Live {
             tokens: token_use(info.tokens),
             links: own.map(connection).collect(),
             system: settings.system.unwrap_or_default(),
+            networked: settings.networked,
             // The link does not carry the totals of all time.
             sessions_total: None,
             jobs_total: None,
@@ -224,6 +225,10 @@ impl CardSource for Live {
 
     fn cycle_link_effort(&mut self, project: &str, link: &str) -> Result<(), Refusal> {
         links::cycle(self, project, link, false)
+    }
+
+    fn set_networked(&mut self, project: &str, value: bool) -> Result<(), Refusal> {
+        links::networked(self, project, value)
     }
 
     fn systems_to_choose(&self) -> Vec<(String, String)> {
@@ -329,6 +334,7 @@ mod tests {
                 })),
                 Query::ProjectSettings { project } if project == "p" => Ok(Page::ProjectSettings(ProjectSettings {
                     archived: false,
+                    networked: false,
                     system: Some("s".to_owned()),
                     systems: Vec::new(),
                     connections: vec![row("own", "p"), row("other", "q")],

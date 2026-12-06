@@ -1,0 +1,37 @@
+kind = 'wording'
+language = 'english'
+vague = [
+    'clarify later',
+    'tbd',
+    'todo',
+    'etc.',
+    'etc',
+    'and so on',
+    'and so forth',
+    'where possible',
+    'if needed',
+    'as needed',
+    'if necessary',
+    'as necessary',
+    'somewhere',
+    'within reason',
+    'depending on the situation',
+    'appropriate',
+    'quickly',
+    'conveniently',
+    'easily',
+    'sufficient',
+    'optimal',
+    'as much as possible',
+    'some of',
+]
+how = [
+    'fn',
+    'struct',
+    'impl',
+    'crate',
+    'tokio',
+    'serde',
+    'cargo',
+    'ratatui',
+]

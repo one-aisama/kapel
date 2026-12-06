@@ -140,6 +140,8 @@ pub struct CardInfo {
     pub tokens: Vec<TokenUse>,
     pub links: Vec<Link>,
     pub system: String,
+    /// The owner's record that the project serves a network or stores user data (R-144).
+    pub networked: bool,
     /// Sessions of all time, when the source knows it.
     pub sessions_total: Option<u32>,
     /// Jobs of all time, when the source knows it.
@@ -368,6 +370,11 @@ pub trait CardSource {
 
     /// Moves the connection to its next effort.
     fn cycle_link_effort(&mut self, _project: &str, _link: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
+    /// Records whether the project serves a network or stores user data (R-144).
+    fn set_networked(&mut self, _project: &str, _value: bool) -> Result<(), Refusal> {
         Err(Refusal::Unavailable)
     }
 }

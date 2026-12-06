@@ -744,6 +744,45 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn python_unittest_is_green_in_a_gate_clone() -> std::io::Result<()> {
+        let units = Folder::new("units")?;
+        let clone = units.0.join("U-9999");
+        std::fs::create_dir(&clone)?;
+        let tiny = "import sys\n\ndef main(argv=None, out=None, err=None):\n    \
+            out = out or sys.stdout\n    err = err or sys.stderr\n    \
+            if argv:\n        print('hi', argv[0], file=out)\n        return 0\n    \
+            print('usage', file=err)\n    return 2\n\n\
+            if __name__ == '__main__':\n    sys.exit(main(sys.argv[1:]))\n";
+        let tests = "import contextlib, io, subprocess, sys, unittest\nimport tiny\n\n\
+            class Tiny(unittest.TestCase):\n    def test_in_process(self):\n        \
+            out, err = io.StringIO(), io.StringIO()\n        \
+            self.assertEqual(tiny.main(['x'], out, err), 0)\n        \
+            self.assertEqual(out.getvalue(), 'hi x\\n')\n        \
+            self.assertEqual(tiny.main([], out, err), 2)\n\n    \
+            def test_redirected(self):\n        buffer = io.StringIO()\n        \
+            with contextlib.redirect_stdout(buffer):\n            tiny.main(['y'])\n        \
+            self.assertEqual(buffer.getvalue(), 'hi y\\n')\n\n    \
+            def test_subprocess(self):\n        \
+            run = subprocess.run([sys.executable, 'tiny.py', 'z'], capture_output=True, text=True)\n        \
+            self.assertEqual((run.returncode, run.stdout), (0, 'hi z\\n'))\n";
+        std::fs::write(clone.join("tiny.py"), tiny)?;
+        std::fs::write(clone.join("test_tiny.py"), tests)?;
+        let sandbox = Sandbox::default();
+        if usable_wrap(&clone, &sandbox).is_none() {
+            return Ok(());
+        }
+        let gate = run_gate_in(
+            &clone,
+            &[step("python3 -m unittest -q", false)],
+            &Limiter::default(),
+            &sandbox,
+        );
+        assert_eq!(gate.steps.iter().map(|s| s.exit).collect::<Vec<_>>(), [Some(0)]);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn a_step_has_no_network() -> std::io::Result<()> {
         let folder = Folder::new("network")?;
         let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;

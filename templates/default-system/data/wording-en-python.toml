@@ -1,0 +1,15 @@
+kind = 'wording'
+language = 'english'
+stack = 'python'
+how = [
+    'def',
+    'lambda',
+    'pip',
+    'django',
+    'flask',
+    'numpy',
+    'pandas',
+    'pytest',
+    'asyncio',
+    'pydantic',
+]
