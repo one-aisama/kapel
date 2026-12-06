@@ -1,4 +1,4 @@
-//! The metrics page of a project: the twenty metrics computed from its journal events (R-105).
+//! The metrics page of a project: the twenty-one metrics computed from its journal events (R-105).
 
 use kapel_core::pages::Refusal;
 use kapel_journal::{KAPEL_WIDE, Recorded};
@@ -54,4 +54,21 @@ pub fn lines(
                 .collect(),
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kapel_metrics::MetricId;
+
+    #[test]
+    fn tests_out_of_gate_shows_its_definition_and_no_data_for_an_empty_journal() -> Result<(), String> {
+        let lines = lines(&[], "p", 0, &[]).map_err(|e| format!("{e:?}"))?;
+        let id = MetricId::TestsOutOfGate;
+        let line = lines.iter().find(|l| l.name == id.name()).ok_or("no line")?;
+        assert_eq!(line.definition, id.definition());
+        let figures: Vec<_> = line.entries.iter().map(|e| &e.figure).collect();
+        assert_eq!(figures, [&MetricFigure::NoData]);
+        Ok(())
+    }
 }
