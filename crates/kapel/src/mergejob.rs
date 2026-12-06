@@ -1031,6 +1031,7 @@ pub(crate) mod tests {
                 crashed: Vec::new(),
                 limiter_busy: runs < 3,
                 unstarted: Vec::new(),
+                missing_tools: Vec::new(),
             }
         };
         let report = wait_while_busy(run, |pause| pauses.push(pause), &AtomicBool::new(false));
@@ -1050,6 +1051,7 @@ pub(crate) mod tests {
                 crashed: Vec::new(),
                 limiter_busy: false,
                 unstarted: Vec::new(),
+                missing_tools: Vec::new(),
             }
         };
         let mut pauses = Vec::new();
@@ -1067,6 +1069,7 @@ pub(crate) mod tests {
             crashed: Vec::new(),
             limiter_busy: true,
             unstarted: Vec::new(),
+            missing_tools: Vec::new(),
         };
         let mut pauses = Vec::new();
         let report = wait_while_busy(run, |pause| pauses.push(pause), &AtomicBool::new(false));

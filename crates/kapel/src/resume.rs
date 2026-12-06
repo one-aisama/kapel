@@ -173,6 +173,7 @@ mod tests {
                 crashed: Vec::new(),
                 limiter_busy: false,
                 unstarted: Vec::new(),
+                missing_tools: Vec::new(),
             })
         });
         assert_eq!(spawned, ["U-1 c1"]);
