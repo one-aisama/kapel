@@ -4,18 +4,25 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::Duration;
+#[cfg(not(test))]
+use std::time::Instant;
 
 use kapel_gate::steps::Gate;
 use serde::Deserialize;
 
 use crate::failures;
 use crate::host::Host;
+#[cfg(test)]
+use crate::listfetch::Request;
+#[cfg(not(test))]
+use crate::listfetch::curl_fetch;
+use crate::listfetch::{Lists, fetch_lists};
 use crate::prepare::Prepare;
 use crate::sandbox::{BuildDir, Sandbox};
 use crate::store::ProjectStore;
@@ -115,6 +122,10 @@ pub fn run_gate(folder: &Path, steps: &[Step], limiter: &Limiter) -> Gate {
 /// build folder of the store that the gate uses is marked as used at the start and after the
 /// last step. A caller that names both the cargo home and the build folder gets no store, so
 /// no lock.
+///
+/// With [`Prepare::Lists`], the advisory and registry lists of the folder's dependencies are
+/// then fetched outside the sandbox, and `KAPEL_ADVISORY_LIST` and `KAPEL_REGISTRY_LIST` name
+/// those that could be made. A list that could not be made changes no result by itself.
 pub fn run_gate_in(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox: &Sandbox) -> Gate {
     run_gate_report(folder, steps, limiter, sandbox).gate
 }
@@ -211,18 +222,102 @@ pub fn run_gate_telling(
         run.prepare_output = failed.output;
         return run;
     }
+    let (listed, lists) = with_lists(folder, sandbox, store, cancel);
     for (step, result) in steps.iter().zip(&mut run.gate.steps) {
         let (crashed, busy, unstarted) = (&mut run.crashed, &mut run.limiter_busy, &mut run.unstarted);
         if let Some(started) = started.filter(|_| step.timeout_secs != 0 && !is_set(cancel)) {
             drop(started.send(step.name.clone()));
         }
-        result.exit = exit_of(folder, step, limiter, sandbox, cancel, (crashed, busy, unstarted));
+        result.exit = exit_of(folder, step, limiter, &listed, cancel, (crashed, busy, unstarted));
         if result.exit != Some(0) {
             break;
         }
     }
+    if let Some(lists) = lists {
+        remove_lists(&lists);
+    }
     mark_build(sandbox, store);
     run
+}
+
+/// `sandbox` with the variables of the lists fetched for `folder`, and the folder made for them.
+fn with_lists(
+    folder: &Path,
+    sandbox: &Sandbox,
+    store: Option<&ProjectStore>,
+    cancel: Option<&AtomicBool>,
+) -> (Sandbox, Option<PathBuf>) {
+    let mut listed = sandbox.clone();
+    let build = sandbox.build.as_ref().map(|build| build.path.clone());
+    let root = build.or_else(|| store.map(|store| store.root().to_path_buf()));
+    let wanted = sandbox.prepare.contains(&Prepare::Lists) && !is_set(cancel);
+    let Some(dest) = root.filter(|_| wanted).and_then(|root| lists_folder(&root)) else {
+        return (listed, None);
+    };
+    let lists = lists_of(folder, &dest, &sandbox.host, cancel);
+    // No list, no folder: the build folder stays as it was.
+    if lists.advisory.is_none() && lists.registry.is_none() {
+        remove_lists(&dest);
+    }
+    let named = [
+        ("KAPEL_ADVISORY_LIST", lists.advisory),
+        ("KAPEL_REGISTRY_LIST", lists.registry),
+    ];
+    for (name, path) in named {
+        if let Some(path) = path.as_ref().and_then(|path| path.to_str()) {
+            listed.vars.insert(name.to_owned(), path.to_owned());
+        }
+    }
+    (listed, Some(dest))
+}
+
+/// Removes the folder of this gate and `kapel-lists`, if no other gate has one in it.
+fn remove_lists(dest: &Path) {
+    // Lists that are left over do no harm: no later gate reads them.
+    drop(fs::remove_dir_all(dest));
+    if let Some(parent) = dest.parent() {
+        drop(fs::remove_dir(parent));
+    }
+}
+
+/// A folder of this gate's own under `kapel-lists` in `root`. Earlier steps could write to
+/// `root`, so a link or a file there is removed and never followed.
+fn lists_folder(root: &Path) -> Option<PathBuf> {
+    // One name per call: gates of one project can run at the same time.
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    let mut path = root.to_path_buf();
+    for name in ["kapel-lists".to_owned(), format!("{}.{call}", std::process::id())] {
+        path.push(name);
+        // Fails for a folder, which is kept.
+        drop(fs::remove_file(&path));
+        drop(fs::create_dir(&path));
+        if !fs::symlink_metadata(&path).ok()?.is_dir() {
+            return None;
+        }
+    }
+    Some(path)
+}
+
+/// [`fetch_lists`] over the network, until the time limit of a prepare or a cancel.
+#[cfg(not(test))]
+fn lists_of(folder: &Path, dest: &Path, host: &Host, cancel: Option<&AtomicBool>) -> Lists {
+    let deadline = Instant::now() + Duration::from_secs(PREPARE_TIMEOUT_SECS);
+    let fetch = curl_fetch(host, deadline);
+    fetch_lists(folder, dest, &|request| {
+        (!is_set(cancel)).then(|| fetch(request)).flatten()
+    })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The pages of the list fetch in a test: no test reaches the network.
+    static PAGES: std::cell::Cell<fn(Request) -> Option<String>> = const { std::cell::Cell::new(|_| None) };
+}
+
+#[cfg(test)]
+fn lists_of(folder: &Path, dest: &Path, _: &Host, _: Option<&AtomicBool>) -> Lists {
+    fetch_lists(folder, dest, &PAGES.get())
 }
 
 /// Marks the build folder of the sandbox as used now, if it is one of the store's.
@@ -397,7 +492,8 @@ fn prepared(folder: &Path, sandbox: &Sandbox, store: Option<&ProjectStore>) -> R
         let file = store.root().join(format!("prepare.failures.{fingerprint}"));
         counter = Some((file, fingerprint));
     }
-    for prepare in &sandbox.prepare {
+    // The lists are fetched after this, and a failed fetch of them is no failed prepare.
+    for prepare in sandbox.prepare.iter().filter(|prepare| **prepare != Prepare::Lists) {
         let (code, output) = prepare_once(*prepare, folder, &host, store);
         match code {
             Some(0) => {}
@@ -1438,6 +1534,39 @@ mod tests {
             assert_eq!(gate.steps[0].exit, None);
         }
         assert!(!folder.0.join("ran").exists());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_step_reads_the_fetched_lists_only_with_their_prepare() -> std::io::Result<()> {
+        let (folder, out) = (Folder::new("lists")?, Folder::new("lists-out")?);
+        let lock = "[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\n\
+            source = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+        std::fs::write(folder.0.join("Cargo.lock"), lock)?;
+        // The advisory query fails; the registry page answers.
+        PAGES.set(|request| match request {
+            Request::Get(_) => Some(r#"{"versions":[{"num":"1.0.0","created_at":"1970-01-01T00:01:00Z"}]}"#.to_owned()),
+            Request::Post(..) => None,
+        });
+        let mut sandbox = Sandbox {
+            build: Some(BuildDir {
+                var: "SAMPLE_BUILD".to_owned(),
+                path: out.0.clone(),
+            }),
+            prepare: vec![Prepare::Lists],
+            ..Sandbox::default()
+        };
+        let exit = |sandbox: &Sandbox, run: &str| {
+            let gate = run_gate_in(&folder.0, &[step(run, false)], &Limiter::default(), sandbox);
+            gate.steps[0].exit
+        };
+        let listed =
+            r#"test "$(cat "$KAPEL_REGISTRY_LIST")" = 'serde|1.0.0|60' && test -z "${KAPEL_ADVISORY_LIST+set}""#;
+        assert_eq!(exit(&sandbox, listed), Some(0));
+        sandbox.prepare.clear();
+        let none = r#"test -z "${KAPEL_REGISTRY_LIST+set}${KAPEL_ADVISORY_LIST+set}""#;
+        assert_eq!(exit(&sandbox, none), Some(0));
         Ok(())
     }
 
