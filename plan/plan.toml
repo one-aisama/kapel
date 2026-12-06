@@ -31420,3 +31420,15 @@ files = ["crates/kapel/src/wire_register.rs", "crates/kapel/src/knownredstart.rs
 size = 100
 check = "cargo test -p kapel"
 what = """Part of R-112. In crates/kapel/src/wire_register.rs apply_requests, an existing project registered on a running core gets its known red recorded too, but the test run must not happen inside the serve tick (the core lock is held for the whole tick): start the run without joining it and record the known red and the fix items on a later tick once it ended (keep the handle in the Newcomers state or follow how the feed collects ended gate runs). Use the record functions of knownredstart.rs. Test: the tick returns while the stand-in test command still runs, and a later tick records the known red."""
+
+# ---------- units added by a sub-center for item P-086: SC-140: review note of U-2811
+
+[[unit]]
+id = "U-2835"
+item = "P-086"
+title = "Pages: files kept before the release files setting was turned off stay on the versions page"
+deps = []
+files = ["crates/kapel-pages/src/versions.rs"]
+size = 40
+check = "cargo test -p kapel-pages versions"
+what = """R-152. Review note of U-2811: add a test in crates/kapel-pages/src/versions.rs that pins that a version whose files were kept still shows them after the setting release_files is switched to off, while release_files_off is true. Change code only if the test shows otherwise. """
