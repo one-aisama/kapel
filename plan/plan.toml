@@ -28107,3 +28107,15 @@ files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centera
 size = 90
 check = "cargo test -p kapel-wire centerapply"
 what = """Give the CounterRefused case (previous unit) its answer: the center's DECISION closes it with a center_decision event whose cause is the case seq, through the existing answer path (centeranswer.rs / centerapply.rs), so the case does not reopen. Hook into centerdesk.rs only as far as the existing case flow needs. End-to-end test with the stand-in claude: a refused counter signal launches a center session, its answer is recorded, and no second session is launched for it."""
+
+# ---------- units added by a sub-center for item P-076: center request: review prompt of the baseline step lacks the R-027 conditions (defect N15)
+
+[[unit]]
+id = "U-2526"
+item = "P-076"
+title = "The baseline review prompt carries the review conditions"
+deps = []
+files = ["crates/kapel-reqs/src/assignment.rs", "crates/kapel/src/wire_basereview.rs"]
+size = 70
+check = "cargo test -p kapel --lib wire_basereview"
+what = """In the reqs crate assignment.rs: add pub fn review_conditions() -> String holding the lines REVIEW_QUESTION, 'Do not touch style.' and 'You have no write permission.', and use it inside assignment() (its output text stays the same, its tests stay green). In the kapel crate wire_basereview.rs: the ASK text of review_requirements gets these conditions from kapel_reqs::assignment::review_conditions() (keep the first-line VERDICT instruction). Test with the stand-in claude: the stand-in writes the user message it received into a file; the test asserts it contains the question 'Is it more complex than needed now?' and 'Do not touch style.'."""
