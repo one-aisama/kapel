@@ -31027,7 +31027,7 @@ what = """Part of R-150 and R-153. From the draft take the kapel-metrics part: t
 id = "U-2799"
 item = "P-063"
 title = "The metrics report and page show tests out of the gate with its definition"
-deps = ["U-2798"]
+deps = ["U-2817"]
 files = ["crates/kapel-wire/src/metricsreport.rs", "crates/kapel-pages/src/metrics.rs"]
 size = 80
 check = "cargo test -p kapel-wire -p kapel-pages"
@@ -31226,3 +31226,15 @@ files = ["crates/kapel-runs/src/local.rs"]
 size = 50
 check = "cargo test -p kapel-runs"
 what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. A follow-up from a review note. crates/kapel-runs/src/local.rs run_gate_telling: when prepared() fails without a red exit code (the sandbox cannot be used, or a prepare did not end with a code) no step starts and nothing is recorded in `unstarted`, so no gate_step_output is journaled. Push one Unstarted for the first step, with the prepare's output when there is one and else the sentence `the sandbox or a prepare of the gate could not run`. The gate stays without a result. Test: a gate with a sandbox that cannot be used for the folder gives exit None and one Unstarted for the first step; it fails before the change."""
+
+# ---------- cut of U-2798 by the center: a new metric needs its report row in the same unit or other crates' tests are red. U-2798 dropped; its draft is on unit/U-2798.
+
+[[unit]]
+id = "U-2817"
+item = "P-063"
+title = "Metric tests_out_of_gate with its loader and report row"
+deps = ["U-2603"]
+files = ["crates/kapel-metrics/src/catalogue.rs", "crates/kapel-metrics/src/load.rs", "crates/kapel-metrics/src/lib.rs", "crates/kapel-wire/src/metricsreport.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel/tests/page_metrics.rs"]
+size = 100
+check = "cargo test -p kapel-metrics -p kapel-wire -p kapel-pages -p kapel"
+what = """Part of R-150 and R-153. Take the whole draft (the catalogue entry tests_out_of_gate, kind TEST_QUARANTINED, the count 21, computation and test in load.rs) and add what it lacked: in crates/kapel-wire/src/metricsreport.rs report() gives one row per MetricId::ALL entry, so add the TestsOutOfGate row (NoData for an empty journal), and fix the tests in kapel-wire metricsreport, kapel-pages backend and crates/kapel/tests/page_metrics.rs that count or list rows."""
