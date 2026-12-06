@@ -59,7 +59,7 @@ while read -r line; do
                         edit0) answer="$edit"'the file d exists\"}' ;;
                         edit1) answer="$edit"'test -f d.txt\"}' ;;
                         cut0) answer='DECISION: cut\n{\"reason\":\"r\",\"parts\":['"$part"',\"check\":\"the file exists\"},'"$part"',\"check\":\"it is there\"}]}' ;;
-                        cut1) answer='DECISION: cut\n{\"reason\":\"r\",\"parts\":['"$part"'},'"$part"',\"check\":\"test -f b.txt\"}]}' ;;
+                        cut1) answer='DECISION: cut\n{\"reason\":\"r\",\"parts\":['"$part"'},'"$part"',\"check\":\"test -f a.txt\"}]}' ;;
                     esac ;;
             esac ;;
         *)
@@ -158,7 +158,9 @@ fn a_prose_check_is_refused_and_units_hold_commands() -> R {
         units.iter().all(|unit| unit.check.starts_with("test -f ")),
         "{units:#?}"
     );
-    // Two plan units and what the two answers with commands made: no more.
-    assert!(units.len() <= 5, "{units:#?}");
+    // The cut replaces U-1 by its two parts; with U-2 and the edit that makes four: no more.
+    let mut ids: Vec<_> = units.iter().map(|unit| unit.id.as_str()).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ["U-1-1", "U-1-2", "U-2", "U-2-F1"], "{units:#?}");
     Ok(())
 }
