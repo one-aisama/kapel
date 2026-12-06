@@ -1,0 +1,7 @@
+name = "semver"
+version = "2.0.0"
+
+[[clauses]]
+id = "6-8"
+title = "version number by kind of change"
+elements = []
