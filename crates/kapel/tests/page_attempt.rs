@@ -162,6 +162,7 @@ fn the_attempt_and_run_pages_show_the_running_test_of_a_unit_and_then_the_outcom
         ("system check secret-search-gate", TestState::Pending),
         ("system check dependency-audit-gate", TestState::Pending),
         ("system check dependency-age-gate", TestState::Pending),
+        ("system check locked-build-gate", TestState::Pending),
         ("unit check", TestState::Pending),
     ];
     assert_eq!(states(&attempt.tests), shown, "{attempt:#?}");
@@ -169,7 +170,7 @@ fn the_attempt_and_run_pages_show_the_running_test_of_a_unit_and_then_the_outcom
     assert_eq!((run.unit.as_deref(), run.state.as_str()), (Some("U-1"), "running"));
     // The same names and the same running one as the journal has.
     let entries = read_all(&journal)?.events;
-    let planned = json!({"tests": ["wait", "system check secret-search-gate", "system check dependency-audit-gate", "system check dependency-age-gate", "unit check"]});
+    let planned = json!({"tests": ["wait", "system check secret-search-gate", "system check dependency-audit-gate", "system check dependency-age-gate", "system check locked-build-gate", "unit check"]});
     assert_eq!(data(&entries, "gate_tests_planned"), [planned]);
     assert_eq!(data(&entries, "gate_test_started"), [json!({"test": "wait"})]);
 
