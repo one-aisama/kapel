@@ -92,6 +92,7 @@ impl Sample {
                 }],
                 constraints: vec!["works offline".into()],
                 unclear: Vec::new(),
+                kinds: Vec::new(),
             },
             principles: vec!["tests first".into()],
             code_rules: CodeRules::new(vec![
