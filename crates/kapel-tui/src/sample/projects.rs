@@ -47,6 +47,10 @@ impl State {
 }
 
 impl ProjectsSource for Sample {
+    fn add_existing(&mut self, _folder: &str, _device: &str, _connection: &str, _system: &str) -> Result<(), Refusal> {
+        Ok(())
+    }
+
     fn projects(&self) -> Vec<ProjectRow> {
         let mut rows = self.projects.projects.clone();
         for row in &mut rows {
