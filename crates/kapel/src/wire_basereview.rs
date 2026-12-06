@@ -177,7 +177,6 @@ pub fn review_requirements(
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     /// A stand-in claude: answers each user message with `$ANSWER` and tells whether it saw `--tools ""`.
     fn script(answer: &str) -> String {
@@ -198,8 +197,7 @@ done
 
     fn review(dir: &Path, name: &str, body: &str, text: &str, timeout: Duration) -> Result<(bool, String), String> {
         let path = dir.join(name);
-        std::fs::write(&path, body).map_err(|e| e.to_string())?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+        crate::testdir::write_exec(&path, body).map_err(|e| e.to_string())?;
         review_requirements(&path.to_string_lossy(), dir, "review", "m", Effort::Low, text, timeout)
     }
 

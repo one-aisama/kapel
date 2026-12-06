@@ -948,7 +948,6 @@ decision = { owner = { option = 0 } }"#,
     /// A stand-in claude that marks its start in the project folder and answers `verdict` and the model and effort it got.
     #[cfg(target_os = "linux")]
     fn stand_in(dir: &Dir, verdict: &str) -> Result<StepEnv, Box<dyn std::error::Error>> {
-        use std::os::unix::fs::PermissionsExt;
         let script = format!(
             r#"#!/bin/sh
 touch started
@@ -962,8 +961,7 @@ done
 "#
         );
         let path = dir.0.join("claude.sh");
-        std::fs::write(&path, script)?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        crate::testdir::write_exec(&path, &script)?;
         Ok(env(&path.to_string_lossy()))
     }
 

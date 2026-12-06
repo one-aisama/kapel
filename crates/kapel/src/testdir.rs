@@ -83,10 +83,16 @@ mod tests {
                 write_exec(&program, &format!("#!/bin/sh\nexit 0 # {n}\n"))?;
                 let status = Command::new(&program).status()?;
                 assert!(status.success(), "run {n}: {status}");
+                Ok::<_, std::io::Error>(())
+            });
+            let installs = (0..50).try_for_each(|n| {
+                let program = crate::standin::install(&dir, &format!("s{n}"), "exit\t0\n")?;
+                let status = Command::new(&program).status()?;
+                assert!(status.success(), "stand-in {n}: {status}");
                 Ok(())
             });
             stop.store(true, Ordering::Relaxed);
-            runs
+            runs.and(installs)
         })
     }
 }
