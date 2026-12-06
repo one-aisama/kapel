@@ -69,6 +69,7 @@ mod tests {
         };
         let settings = ProjectSettings {
             archived: false,
+            networked: false,
             system: Some("s".to_string()),
             systems: vec!["s".to_string()],
             connections: vec![ConnectionRow {

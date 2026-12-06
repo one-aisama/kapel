@@ -123,6 +123,7 @@ mod tests {
                 }),
                 _ => Page::ProjectSettings(ProjectSettings {
                     archived: false,
+                    networked: false,
                     system: None,
                     systems: Vec::new(),
                     connections: vec![ConnectionRow {
