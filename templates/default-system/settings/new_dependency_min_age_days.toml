@@ -1,0 +1,5 @@
+name = "new_dependency_min_age_days"
+group = "security"
+domain = "number"
+default = 7
+reason = "a very new release may be a hijacked or mistaken one, so it waits some days before a project depends on it"
