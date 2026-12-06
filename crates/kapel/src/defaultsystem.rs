@@ -235,6 +235,16 @@ const RULES: &[(&str, Class, &str)] = &[
         Class::Quality,
         include_str!("../../../templates/default-system/rules/question-tests.txt"),
     ),
+    (
+        "question-security-rule",
+        Class::Quality,
+        include_str!("../../../templates/default-system/rules/question-security-rule.txt"),
+    ),
+    (
+        "question-security-behaviour",
+        Class::Quality,
+        include_str!("../../../templates/default-system/rules/question-security-behaviour.txt"),
+    ),
 ];
 
 /// Checks: id, class, step, body. A check that runs at two steps has two entries sharing one file.
@@ -903,6 +913,23 @@ mod tests {
         let new = file("@pytest.mark.skip\ndef test_a():\n    assert 1\n");
         let found = kapel_code::testchange::weakened_tests(&old, &new, &parsed);
         assert_eq!(found, [kapel_gate::weaken::Weakening::Skipped("t.py::a".into())]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_security_questions_are_quality_rules_with_their_texts() -> Result<(), String> {
+        let all = elements();
+        for (id, start) in [
+            (
+                "question-security-rule",
+                "Does the change break one of the security rules",
+            ),
+            ("question-security-behaviour", "Does the change hold behaviour"),
+        ] {
+            let rule = all.iter().find(|e| e.id == id).ok_or("question is missing")?;
+            assert_eq!((rule.kind, rule.class), (ElementKind::Rule, Class::Quality));
+            assert!(rule.text.starts_with(start));
+        }
         Ok(())
     }
 
