@@ -3,6 +3,7 @@
 pub mod codemap;
 pub mod diff;
 pub mod judgments;
+pub mod linesigns;
 pub mod mapfs;
 pub mod mask;
 pub mod mutants;
