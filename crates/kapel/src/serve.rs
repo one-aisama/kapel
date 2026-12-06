@@ -1205,8 +1205,7 @@ case "$last" in
 *program:*) name=${last#*program:}; echo "program:${name%%=*}=1.0";;
 esac
 "#;
-        std::fs::write(&ssh, script)?;
-        std::fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        crate::testdir::write_exec(&ssh, script)?;
         let config = format!(
             "[[ssh_device]]\nid = 'dev-a'\nuser = 'user'\naddress = 'host'\nkey = '/k'\nssh = '{}'\n\
              root = '/work'\nprojects = ['demo']\nenv_version = '0.1'\nkind = 'cloud'\n",

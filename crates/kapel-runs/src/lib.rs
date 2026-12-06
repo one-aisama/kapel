@@ -8,6 +8,7 @@ pub mod host;
 pub mod list;
 pub mod listcollect;
 pub mod listdeps;
+pub mod listfetch;
 pub mod listosv;
 pub mod listreg;
 pub mod local;
