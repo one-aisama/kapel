@@ -371,9 +371,13 @@ fn stick_idle(core: &mut Core, project: &str) -> Result<(), LoopError> {
         .unwrap_or(60);
     let mut known: Vec<_> = statuses(core, project).into_iter().collect();
     known.sort_by(|a, b| a.0.cmp(&b.0));
+    let batch = crate::batchstart::waits(events, project);
     let mut found = Vec::new();
     for id in idle_units(events, project, &known, now, minutes) {
-        if !is_running(events, project, &id) || !crate::linestart::queued_runs(events, project, &id).is_empty() {
+        if batch.contains(&id)
+            || !is_running(events, project, &id)
+            || !crate::linestart::queued_runs(events, project, &id).is_empty()
+        {
             continue;
         }
         let counter = unit_counter(events, project, &id)?.counter;
@@ -691,12 +695,8 @@ pub(crate) mod tests {
             let reading = UsageReading { percent: 10 };
             step(&mut core, &ctx, &mut StandIn(None), reading, Signal::Next).map_err(|e| format!("{e:?}"))?;
             if waits {
-                let proof = MoveProof {
-                    merged: false,
-                    full_run_green: false,
-                };
-                record_move_in(&mut core, "demo", "U-1", UnitStatus::WaitsAnswer, Role::Program, &proof)
-                    .map_err(|e| format!("{e:?}"))?;
+                let waiting = draft_in("demo", "review_waits_batch", Role::Program, Some("U-1"), json!({}));
+                core.record(waiting)?;
             }
             if queued {
                 crate::runevents::record_run_queued(&mut core, "demo", RunId(99), "U-1")?;
