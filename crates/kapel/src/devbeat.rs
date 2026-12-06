@@ -71,9 +71,16 @@ pub struct Beater {
     pending: Pending<bool>,
     /// The devices whose first probe of this process is still running.
     unanswered: BTreeSet<String>,
+    /// The devices whose last ended probe failed.
+    silent: BTreeSet<String>,
 }
 
 impl Beater {
+    /// Whether the last ended probe of `id` got no answer.
+    pub fn silent(&self, id: &str) -> bool {
+        self.silent.contains(id)
+    }
+
     /// Records the sign of life of every ended probe that succeeded, then probes every pool device
     /// whose probe is due, whatever its state; a silent one is left alone. A device that is not
     /// vanished counts as alive until its first probe ends, so that a restart loses no device.
@@ -81,7 +88,10 @@ impl Beater {
         for (id, answer) in self.pending.finished() {
             self.unanswered.remove(&id);
             if answer == Some(true) {
+                self.silent.remove(&id);
                 record(pool, &id, now);
+            } else {
+                self.silent.insert(id);
             }
         }
         let ids: Vec<String> = pool.all_ids().into_iter().map(String::from).collect();
@@ -100,7 +110,10 @@ impl Beater {
                         self.unanswered.insert(id.clone());
                     }
                 } else if alive.alive(&id) {
+                    self.silent.remove(&id);
                     record(pool, &id, now);
+                } else {
+                    self.silent.insert(id.clone());
                 }
             }
             if self.unanswered.contains(&id) && pool.state(&device) != Some(PoolState::Vanished) {
