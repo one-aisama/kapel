@@ -16,6 +16,7 @@ use crate::remoteclone::RemoteRepo;
 use crate::stepattempt::Attempt;
 use crate::stepmail::{Creation, owner_words};
 use crate::steprun::Running;
+use crate::viewrebase::ViewRebase;
 use crate::wire_projectcli::raise_item;
 use crate::wire_steps::StepEnv;
 
@@ -28,6 +29,7 @@ pub struct StepKeeper {
     sessions: HashMap<String, Creation>,
     running: Option<Running>,
     remote: Option<Arc<RemoteRepo>>,
+    rebase: ViewRebase,
 }
 
 impl StepKeeper {
@@ -43,6 +45,7 @@ impl StepKeeper {
             sessions: HashMap::new(),
             running: None,
             remote: None,
+            rebase: ViewRebase::default(),
         }
     }
 
@@ -73,6 +76,9 @@ impl StepKeeper {
         }
         for (number, session) in &mut self.sessions {
             session.deliver(number, host);
+        }
+        if self.remote.is_none() {
+            self.rebase.advance(core, project, &self.folder, &self.env);
         }
         Ok(())
     }
@@ -125,8 +131,13 @@ impl StepKeeper {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wire_rebaseline::tests::{based, core_of, stand_in, who};
     use crate::wire_steps::tests::Dir;
+    use kapel_journal::Event;
+    use kapel_project::baselinelog::entries;
+    use kapel_project::steplog::step_event;
     use kapel_project::template::Step;
+    use kapel_wire::viewchange::{record_request, record_retelling};
 
     /// Ends a turn of the session, advances until no attempt runs and gives the next step.
     fn turn(keeper: &mut StepKeeper, core: &mut Core, host: &Host) -> Result<Option<Step>, String> {
@@ -204,6 +215,34 @@ mod tests {
         std::fs::create_dir_all(device.join(".kapel/template"))?;
         std::fs::write(device.join(file), text)?;
         assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::ViewConfirmation));
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn advance_makes_baseline_two_after_a_view_impact_with_changed_requirements()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir::new("keeper-rebase")?;
+        based(&dir, "old")?;
+        let mut core = core_of(&dir)?;
+        let claude = stand_in(&dir.0, "pass")?.claude;
+        let mut keeper = StepKeeper::new(dir.0.clone(), claude, Limiter::default());
+        let id = record_request(&mut core, "demo", "text").map_err(|e| format!("{e:?}"))?;
+        record_retelling(&mut core, "demo", &id, "told", &[1]).map_err(|e| format!("{e:?}"))?;
+        let data = Some(serde_json::json!({ "id": id }));
+        core.record(Event {
+            kind: "view_impact".into(),
+            data,
+            ..step_event("demo", Step::BaseVersion, who())
+        })?;
+        let host = Host::new()?;
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while entries("demo", core.events_after(0)).len() < 2 && std::time::Instant::now() < end {
+            keeper.advance(&mut core, "demo", &host)?;
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let last = entries("demo", core.events_after(0)).pop().map(|e| e.number);
+        assert_eq!(last, Some(2));
         Ok(())
     }
 }
