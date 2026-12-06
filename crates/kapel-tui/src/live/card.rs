@@ -113,6 +113,7 @@ impl CardSource for Live {
                     date: date(work.at_ms),
                     name: work.name,
                     unit: work.unit,
+                    outcome: work.outcome,
                 })
                 .collect(),
         }
@@ -285,6 +286,7 @@ mod tests {
             date: date.to_owned(),
             name: name.to_owned(),
             unit: format!("U-{name}"),
+            outcome: "merged".to_owned(),
         });
         assert_eq!(shown.done, done);
         let error = LinkError::Transport {

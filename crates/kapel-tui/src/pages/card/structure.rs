@@ -82,14 +82,27 @@ fn tree_rows(parts: &[Section]) -> Vec<Row> {
     rows
 }
 
+/// The label of the outcome of a finished work: merged and done read "done".
+pub fn outcome_label(outcome: &str) -> String {
+    match outcome {
+        "removed" => t("card.work_removed"),
+        "postponed" => t("card.work_postponed"),
+        _ => t("card.work_done"),
+    }
+}
+
 /// The journal: the date and the name of every finished work.
 fn journal_rows(done: &[DoneWork]) -> Vec<Row> {
     let table = Table::new(&[5], &[], STATE);
     let mut rows = vec![blank(), head(t("card.head_done"))];
-    rows.extend(done.iter().map(|DoneWork { date, name, .. }| {
-        let state = cs(t("card.work_done"), theme::dim());
-        item(vec![c(date), c(name), state]).t(&table)
-    }));
+    rows.extend(done.iter().map(
+        |DoneWork {
+             date, name, outcome, ..
+         }| {
+            let state = cs(outcome_label(outcome), theme::dim());
+            item(vec![c(date), c(name), state]).t(&table)
+        },
+    ));
     if done.is_empty() {
         rows.push(text(t("card.no_done")));
     }
@@ -243,6 +256,7 @@ mod tests {
             date: date.to_owned(),
             name: name.to_owned(),
             unit: "U-1".to_owned(),
+            outcome: "merged".to_owned(),
         };
         let rows = journal_rows(&[work("01.02", "One"), work("03.04", "Two")]);
         let shown: Vec<Vec<_>> = rows[2..]
@@ -254,6 +268,21 @@ mod tests {
             shown,
             [["01.02", "One", done.as_str()], ["03.04", "Two", done.as_str()]]
         );
+    }
+
+    #[test]
+    fn journal_rows_show_the_label_of_each_outcome() {
+        let work = |outcome: &str| DoneWork {
+            date: "01.02".to_owned(),
+            name: outcome.to_owned(),
+            unit: "U-1".to_owned(),
+            outcome: outcome.to_owned(),
+        };
+        let done = ["merged", "done", "removed", "postponed"].map(work);
+        let rows = journal_rows(&done);
+        let states: Vec<_> = rows[2..].iter().map(|r| r.cells[2].text.clone()).collect();
+        let (done, removed, postponed) = (t("card.work_done"), t("card.work_removed"), t("card.work_postponed"));
+        assert_eq!(states, [done.clone(), done, removed, postponed]);
     }
 
     #[test]

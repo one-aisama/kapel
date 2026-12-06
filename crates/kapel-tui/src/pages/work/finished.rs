@@ -5,6 +5,7 @@ use crate::app::App;
 use crate::data::card::DoneWork;
 use crate::draw::rows::kv;
 use crate::draw::view::{View, hints};
+use crate::pages::card::structure::outcome_label;
 use crate::text::t;
 
 /// The finished work with this unit in the journal of the project.
@@ -22,7 +23,7 @@ pub(super) fn view(app: &App, project: &str, done: &DoneWork) -> View {
         .unwrap_or_else(|| t("card.detail_no_commit"));
     let mut rows = vec![
         kv(&t("card.detail_title"), &done.name),
-        kv(&t("card.detail_state"), t("card.work_done")),
+        kv(&t("card.detail_state"), outcome_label(&done.outcome)),
         kv(&t("card.detail_finished"), &done.date),
         kv(&t("card.detail_merge"), commit),
     ];
@@ -56,6 +57,7 @@ mod tests {
                 date: "01.12".into(),
                 name: "Stub work".into(),
                 unit: "U-1".into(),
+                outcome: "merged".into(),
             };
             Structure {
                 done: vec![done],
@@ -117,6 +119,16 @@ mod tests {
         let shown = view(&app, "crm-sync", &done);
         assert_eq!(values(&shown)[3], t("card.detail_no_commit"));
         assert_eq!(shown.hints.len(), 2);
+    }
+
+    #[test]
+    fn a_postponed_work_shows_its_outcome_and_no_commit() {
+        let app = sample_app();
+        let mut done = find(&app, "crm-sync", "U-8").expect("the sample has this work");
+        done.outcome = "postponed".into();
+        let shown = values(&view(&app, "crm-sync", &done));
+        assert_eq!(shown[1], t("card.work_postponed"));
+        assert_eq!(shown[3], t("card.detail_no_commit"));
     }
 
     macro_rules! stub_areas {
