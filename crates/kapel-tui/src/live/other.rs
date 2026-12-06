@@ -239,6 +239,14 @@ impl SystemsSource for Live {
         self.act(&Action::StartSystemSession { system, instruction })?;
         Ok(String::new())
     }
+
+    fn set_role_model(&mut self, system: &str, role: &str, model: &str, why: &str) -> Result<(), Refusal> {
+        self.send_role_model(system, role, model, why)
+    }
+
+    fn set_usage_action(&mut self, system: &str, action: &str) -> Result<(), Refusal> {
+        self.send_usage_action(system, action)
+    }
 }
 
 #[cfg(test)]

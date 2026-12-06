@@ -8,6 +8,7 @@ mod notices;
 mod other;
 mod sessions;
 mod settings;
+mod systemset;
 mod work;
 
 use std::cell::RefCell;

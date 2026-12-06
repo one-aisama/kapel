@@ -156,6 +156,29 @@ impl SystemsSource for Sample {
         system.sessions.push(id.clone());
         Ok(id)
     }
+
+    fn set_role_model(&mut self, system: &str, role: &str, model: &str, why: &str) -> Result<(), Refusal> {
+        let found = self.systems.systems.iter_mut().find(|s| s.name == system);
+        let line = format!("the model of {role} set to {model}: {why}");
+        found
+            .ok_or(Refusal::NotFound)?
+            .history
+            .insert(0, ("now".to_owned(), line));
+        Ok(())
+    }
+
+    fn set_usage_action(&mut self, system: &str, action: &str) -> Result<(), Refusal> {
+        if !matches!(action, "stop" | "hand_over") {
+            return Err(Refusal::Invalid);
+        }
+        let found = self.systems.systems.iter_mut().find(|s| s.name == system);
+        let line = format!("at the usage threshold: {action}");
+        found
+            .ok_or(Refusal::NotFound)?
+            .history
+            .insert(0, ("now".to_owned(), line));
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -228,5 +251,18 @@ mod tests {
         }
         assert_eq!(sample.start_system_session(Some("nope")), Err(Refusal::NotFound));
         assert_eq!(sample.sessions().len(), before + 2);
+    }
+
+    #[test]
+    fn a_setting_is_recorded_in_the_history() {
+        let mut sample = Sample::default();
+        assert_eq!(sample.set_role_model("Quick fixes", "runner", "m", "cheaper"), Ok(()));
+        assert_eq!(sample.set_usage_action("Quick fixes", "hand_over"), Ok(()));
+        let history = &sample.systems()[1].history;
+        assert_eq!(history[0].1, "at the usage threshold: hand_over");
+        assert_eq!(history[1].1, "the model of runner set to m: cheaper");
+        assert_eq!(sample.set_usage_action("Quick fixes", "x"), Err(Refusal::Invalid));
+        assert_eq!(sample.set_usage_action("nope", "stop"), Err(Refusal::NotFound));
+        assert_eq!(sample.set_role_model("nope", "r", "m", "w"), Err(Refusal::NotFound));
     }
 }

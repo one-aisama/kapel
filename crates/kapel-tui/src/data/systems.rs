@@ -43,6 +43,16 @@ pub trait SystemsSource {
     fn start_system_session(&mut self, _name: Option<&str>) -> Result<String, Refusal> {
         Err(Refusal::Unavailable)
     }
+
+    /// Sets the model of a role of the system; `why` is the owner's reason.
+    fn set_role_model(&mut self, _system: &str, _role: &str, _model: &str, _why: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
+    /// Sets what the system does at the usage threshold: `stop` or `hand_over`.
+    fn set_usage_action(&mut self, _system: &str, _action: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
 }
 
 #[cfg(test)]
@@ -63,5 +73,10 @@ mod tests {
             Err(Refusal::Unavailable)
         );
         assert_eq!(source.start_system_session(None), Err(Refusal::Unavailable));
+        assert_eq!(
+            source.set_role_model("s", "runner", "m", "why"),
+            Err(Refusal::Unavailable)
+        );
+        assert_eq!(source.set_usage_action("s", "stop"), Err(Refusal::Unavailable));
     }
 }

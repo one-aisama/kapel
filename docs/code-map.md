@@ -390,6 +390,7 @@
 | `crates/kapel-tui/src/live/other.rs` | The live connections and systems: the harness links and the systems of the client link (R-136, R-137). |
 | `crates/kapel-tui/src/live/sessions.rs` | The live Sessions page: the sessions of the link as session rows (R-126). |
 | `crates/kapel-tui/src/live/settings.rs` | The live interface settings: the rows of the link and the owner's change of one (R-125). |
+| `crates/kapel-tui/src/live/systemset.rs` | The live settings of a system: the model of a role and the usage action (R-013, R-039, R-106). |
 | `crates/kapel-tui/src/live/work.rs` | The live work area: the conversation with a session and the message sent to it (R-125). |
 | `crates/kapel-tui/src/mouse.rs` | The mouse: a click on a drawn place and the wheel (R-121, R-123). |
 | `crates/kapel-tui/src/nocore.rs` | The interface without a running core: it retries the connection and offers to start the core (R-125, R-129). |
