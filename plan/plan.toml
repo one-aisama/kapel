@@ -31238,3 +31238,25 @@ files = ["crates/kapel-metrics/src/catalogue.rs", "crates/kapel-metrics/src/load
 size = 100
 check = "cargo test -p kapel-metrics -p kapel-wire -p kapel-pages -p kapel"
 what = """Part of R-150 and R-153. Take the whole draft (the catalogue entry tests_out_of_gate, kind TEST_QUARANTINED, the count 21, computation and test in load.rs) and add what it lacked: in crates/kapel-wire/src/metricsreport.rs report() gives one row per MetricId::ALL entry, so add the TestsOutOfGate row (NoData for an empty journal), and fix the tests in kapel-wire metricsreport, kapel-pages backend and crates/kapel/tests/page_metrics.rs that count or list rows."""
+
+# ---------- cut of U-2733 by the center: over size (193 lines): the description field and note, then the project file. U-2733 dropped; its draft is on unit/U-2733.
+
+[[unit]]
+id = "U-2818"
+item = "P-082"
+title = "Description names the kinds of the project and the step note asks for them"
+deps = ["U-2710"]
+files = ["crates/kapel-project/src/description.rs", "crates/kapel/src/stepnotes.rs"]
+size = 80
+check = "cargo test -p kapel-project -- description"
+what = """R-023, R-109. Description (crates/kapel-project/src/description.rs) gets kinds: Vec<String> with serde default, a KINDS list (ui, database, api, web) and a Problem for an unknown name; the step note for the description step (crates/kapel/src/stepnotes.rs) tells the creation agent to name the kinds and that the owner sees them. Tests: an old description parses with no kinds, an unknown kind is a problem with its name, the note mentions kinds. Draft: the dropped unit's code is on branch unit/U-2733 (`git show unit/U-2733:<path>`); take only this part."""
+
+[[unit]]
+id = "U-2819"
+item = "P-082"
+title = "The description step keeps the kinds in the project file without rewriting it"
+deps = ["U-2818"]
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/Cargo.toml", "Cargo.lock"]
+size = 100
+check = "cargo test -p kapel -- wire_steps"
+what = """R-023, R-109. When the Description step passes (crates/kapel/src/wire_steps.rs) keep_kinds writes the kinds into .kapel/project.toml with toml_edit::DocumentMut (add toml_edit to crates/kapel/Cargo.toml): only the kinds key changes, comments and key order stay, and the file is not written when the kinds are unchanged; the rules core of a ui project then holds the ui rules. Tests: kinds are kept, a comment and the key order survive with and without kinds. Draft: the dropped unit's code is on branch unit/U-2733 (`git show unit/U-2733:<path>`); take only this part."""
