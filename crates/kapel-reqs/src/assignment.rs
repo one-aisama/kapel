@@ -34,6 +34,11 @@ impl fmt::Display for EmptyDocument {
 
 impl std::error::Error for EmptyDocument {}
 
+/// The review conditions: the question, the style ban and the write ban, one per line.
+pub fn review_conditions() -> String {
+    format!("{REVIEW_QUESTION}\nDo not touch style.\nYou have no write permission.")
+}
+
 /// Builds the assignment; a blank document is refused.
 pub fn assignment(requirements: &str, structure: &str, tools: &[String]) -> Result<Assignment, EmptyDocument> {
     if requirements.trim().is_empty() {
@@ -44,11 +49,10 @@ pub fn assignment(requirements: &str, structure: &str, tools: &[String]) -> Resu
     }
     let text = format!(
         "Review the requirements and the structure of the project before the baseline version.\n\
-         {REVIEW_QUESTION}\n\
-         Do not touch style.\n\
-         You have no write permission.\n\n\
+         {}\n\n\
          Requirements:\n{requirements}\n\n\
-         Structure:\n{structure}\n"
+         Structure:\n{structure}\n",
+        review_conditions()
     );
     Ok(Assignment {
         text,
