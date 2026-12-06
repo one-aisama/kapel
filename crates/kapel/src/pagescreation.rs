@@ -6,20 +6,30 @@ use crate::connectionstart::apply_choice;
 use crate::host::{Host, Launching, Tag};
 use crate::localos::local_os;
 use crate::ownersession::continuation;
+use crate::pagessshfolders::on_device;
+use crate::projectfiles::load_project;
 use crate::sessionnumbers::next_name;
 use crate::sessiontask::Pin;
 use crate::stepnotes::step_note;
+use crate::wire_register::register_at;
 use kapel_core::core::Core;
-use kapel_journal::Recorded;
+use kapel_core::pages::Refusal;
+use kapel_device::{SshDevice, linux_script, quote_sh};
+use kapel_journal::{Recorded, Who};
 use kapel_link::NewProject;
 use kapel_model::Role;
+use kapel_project::card::ProjectKind;
 use kapel_project::folders::ensure_folder;
+use kapel_project::localproject::parse_project;
+use kapel_project::projectsystem::current_system;
 use kapel_project::registry::registry;
 use kapel_sessions::rolemodel::ModelRole;
 use kapel_sessions::start::Started;
 use kapel_sessions::workerinput::WorkerInput;
 use kapel_sessions::{Effort, NewSession, Permissions, SessionRecord, StartItem, SystemRef, WorkerRequest};
 use kapel_sessions::{author_rules, start_center};
+use kapel_wire::connectionlife::set_project_connections;
+use kapel_wire::projectlife::switch_project_system;
 use kapel_wire::rolemodel::system_role_models;
 use kapel_wire::session::record_created;
 use kapel_wire::systemgift::started_version;
@@ -33,6 +43,50 @@ pub struct CreationParts {
     pub model: String,
     pub effort: Effort,
     pub pin: Option<Pin>,
+}
+
+/// Registers the project the folder of `new` holds, on this device or on `far`, with its connection and system,
+/// and names `new` after it; answers the seq of the registration. A refusal records nothing.
+pub(crate) fn register_existing(
+    core: &mut Core,
+    far: Option<&SshDevice>,
+    new: &mut NewProject,
+) -> Result<u64, Refusal> {
+    let no_project = |why: String| Refusal::Refused(format!("the folder {} is not a project: {why}", new.folder));
+    let (folder, name) = match far {
+        None => {
+            let files = load_project(Path::new(&new.folder)).map_err(no_project)?;
+            (files.repo.display().to_string(), files.file.name)
+        }
+        Some(far) => {
+            let file = quote_sh(&format!("{}/.kapel/project.toml", new.folder));
+            let script = linux_script(&format!("[ -f {file} ] || exit 3; cat {file}"));
+            let text = String::from_utf8(on_device(far, &script)?).map_err(|e| no_project(e.to_string()))?;
+            let file = parse_project(&text).map_err(|e| no_project(e.to_string()))?;
+            (new.folder.clone(), file.name)
+        }
+    };
+    (new.name, new.folder) = (name, folder);
+    let who = Who {
+        role: Role::Owner,
+        session: None,
+        env: None,
+        model: None,
+    };
+    let seq = core.batch(|core| -> Result<u64, Box<dyn std::error::Error>> {
+        register_at(core, &new.name, ProjectKind::Existing, &new.device, new.folder.clone())?;
+        let listed = std::slice::from_ref(&new.connection);
+        set_project_connections(core, &new.name, who.clone(), listed, &new.connection)
+            .map_err(|e| format!("the connection {}: {e:?}", new.connection))?;
+        if current_system(&new.name, core.events_after(0)).as_ref() != Some(&new.system) {
+            switch_project_system(core, &new.name, who, &new.system)
+                .map_err(|e| format!("the system {}: {e:?}", new.system))?;
+        }
+        let mut events = core.events_after(0).iter().rev().map(|r| r.event());
+        let registered = events.find(|e| e.kind == "project_registered");
+        Ok(registered.ok_or("the registration is not recorded")?.seq)
+    });
+    seq.map_err(|e| Refusal::Refused(e.to_string()))
 }
 
 /// Builds, without launching it, the start of the creation session of `new` on this device.
@@ -195,18 +249,22 @@ fn listed(items: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pageslive::HostLive;
     use crate::serve::tests::sample;
     use crate::wire_register::register_event;
     use kapel_claude::Incoming;
     use kapel_claude::session::Answer;
+    use kapel_core::pages::Pages;
     use kapel_env::change::Actor;
     use kapel_env::package::{Package, Version};
-    use kapel_journal::Who;
-    use kapel_link::DeviceFolder;
-    use kapel_project::card::ProjectKind;
+    use kapel_link::{Action, DeviceFolder};
+    use kapel_pages::backend::Backend;
+    use kapel_project::connections::project_connections;
     use kapel_project::description::Description;
     use kapel_project::steplog::step_event;
     use kapel_project::template::Step;
+    use kapel_system::connection::{Connection, added_event};
+    use kapel_system::shipped::DEFAULT_SYSTEM;
     use kapel_system::{record::Author, system::System};
     use kapel_wire::connectionchoice::set_connection_choice;
     use kapel_wire::rolemodel::set_system_role_model;
@@ -435,6 +493,43 @@ mod tests {
         set_connection_choice(&mut core, "claude_code", Some("model-x"), Some("max"))?;
         let chosen = creation_start(&parts, core.events_after(0), &new)?.record;
         assert_eq!((chosen.model.as_str(), chosen.effort), ("model-x", Effort::Max));
+        Ok(())
+    }
+
+    #[test]
+    fn adding_a_project_records_its_system_and_connection_and_refuses_another_folder()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, folder) = sample("addproject")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        crate::firststart::prepare(&mut core)?;
+        core.record(added_event(&Connection {
+            name: "conn-a".into(),
+            harness: "claude_code".into(),
+            login: "work".into(),
+            device: "local".into(),
+        }))?;
+        let mut pages = Backend::new(HostLive::new(Arc::new(Host::new()?)));
+        let mut add = |core: &mut Core, folder: &Path| {
+            let action = Action::AddProject {
+                folder: folder.display().to_string(),
+                device: "local".into(),
+                connection: "conn-a".into(),
+                system: DEFAULT_SYSTEM.into(),
+            };
+            pages.act(core, &action)
+        };
+        let refused = add(&mut core, &dir.0);
+        assert!(
+            matches!(&refused, Err(Refusal::Refused(why)) if why.contains("is not a project")),
+            "{refused:?}"
+        );
+        add(&mut core, &folder).map_err(|e| format!("{e:?}"))?;
+        let events = core.events_after(0);
+        let mut registered = events.iter().filter(|r| r.event().kind == "project_registered");
+        let name = &registered.next_back().ok_or("not registered")?.event().project;
+        assert_eq!(current_system(name, events).as_deref(), Some(DEFAULT_SYSTEM));
+        let listed = project_connections(name, events).ok_or("no connections")?;
+        assert_eq!(listed.order(), ["conn-a"]);
         Ok(())
     }
 

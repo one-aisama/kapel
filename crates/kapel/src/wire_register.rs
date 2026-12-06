@@ -81,28 +81,37 @@ pub fn record_default_system(core: &mut Core, name: &str, who: Who) -> Result<()
 /// is an error.
 pub fn register_in(core: &mut Core, folder: &Path, kind: ProjectKind) -> Result<String, String> {
     let name = load_project(folder)?.file.name;
+    let folder = std::fs::canonicalize(folder).map_err(|e| e.to_string())?;
+    register_at(core, &name, kind, "local", folder.display().to_string())
+}
+
+/// [`register_in`] of the project `name`, whose folder on `device` is `folder`.
+pub(crate) fn register_at(
+    core: &mut Core,
+    name: &str,
+    kind: ProjectKind,
+    device: &str,
+    folder: String,
+) -> Result<String, String> {
     let who = || Who {
         role: Role::Owner,
         session: None,
         env: None,
         model: None,
     };
-    let (registration, event) = register_event(core.events_after(0), &name, kind, who())?
+    let (registration, event) = register_event(core.events_after(0), name, kind, who())?
         .ok_or_else(|| format!("{name} is already registered"))?;
     core.record(event).map_err(|e| format!("{e:?}"))?;
-    record_default_system(core, &name, who())?;
+    record_default_system(core, name, who())?;
     let primary = DeviceFolder {
-        device: "local".into(),
-        folder: std::fs::canonicalize(folder)
-            .map_err(|e| e.to_string())?
-            .display()
-            .to_string(),
+        device: device.into(),
+        folder,
     };
     let folders = ProjectFolders {
         primary,
         others: Vec::new(),
     };
-    core.record(folders_event(&name, who(), &folders).map_err(|e| format!("{e:?}"))?)
+    core.record(folders_event(name, who(), &folders).map_err(|e| format!("{e:?}"))?)
         .map_err(|e| format!("{e:?}"))?;
     let card = registration.card;
     Ok(format!(
