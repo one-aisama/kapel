@@ -317,6 +317,10 @@ impl CardSource for Sample {
     fn cycle_link_effort(&mut self, project: &str, link: &str) -> Result<(), Refusal> {
         self.card.info.cycle(project, link, false)
     }
+
+    fn set_networked(&mut self, project: &str, value: bool) -> Result<(), Refusal> {
+        self.card.info.set_networked(project, value)
+    }
 }
 
 #[cfg(test)]
