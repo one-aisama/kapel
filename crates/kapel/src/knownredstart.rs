@@ -1,9 +1,10 @@
 //! The first test run of a registered existing project: its known red and the plan items to fix it (R-112).
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::thread::JoinHandle;
 
-use crate::projectfiles::load_project;
+use crate::projectfiles::{ProjectFiles, load_project};
 use crate::skeletonrun::run_logged;
 use crate::unitdirs::main_tip;
 use kapel_core::core::Core;
@@ -21,12 +22,43 @@ pub(crate) fn tell_start(core: &mut Core, folder: &Path, limiter: Result<Limiter
     red.unwrap_or_else(|e| format!("no known red: {e}"))
 }
 
-/// Runs the gate step `test` of the project of `folder` once on the tip of its main branch, records the
-/// failing tests as known red and drafts one plan item with parent R-112 for each; a run with no result,
-/// or a red one that names no test, records no known red.
+/// [`first_run`] and [`record_run`] in one go, for a core that nothing else waits for.
 fn record_start(core: &mut Core, folder: &Path, limiter: &Limiter) -> Result<String, String> {
+    record_run(core, first_run(folder, limiter)?)
+}
+
+/// The ended first test run of a project, not yet recorded.
+struct FirstRun {
+    files: ProjectFiles,
+    tip: String,
+    outcome: RunOutcome,
+    log: String,
+}
+
+/// A first test run on its own thread.
+pub(crate) struct Started(JoinHandle<Result<FirstRun, String>>);
+
+/// Starts the first test run of the project of `folder` and does not wait for it.
+pub(crate) fn start(folder: PathBuf, limiter: Limiter) -> Started {
+    Started(std::thread::spawn(move || first_run(&folder, &limiter)))
+}
+
+/// Records each run of `running` that has ended and takes it off the list; a failure is printed.
+pub(crate) fn record_ended(core: &mut Core, running: &mut Vec<Started>) {
+    let all = std::mem::take(running).into_iter();
+    let (ended, still): (Vec<_>, Vec<_>) = all.partition(|run| run.0.is_finished());
+    *running = still;
+    for Started(thread) in ended {
+        let run = thread.join().map_err(|_| "the test run panicked".to_owned());
+        if let Err(error) = run.and_then(|run| record_run(core, run?)) {
+            eprintln!("kapel serve: no known red: {error}");
+        }
+    }
+}
+
+/// Runs the gate step `test` of the project of `folder` once on the tip of its main branch.
+fn first_run(folder: &Path, limiter: &Limiter) -> Result<FirstRun, String> {
     let files = load_project(folder)?;
-    let name = &files.file.name;
     let test = files.file.gate.iter().find(|s| s.name == "test" && s.list.is_none());
     let test = test.ok_or("the gate has no step `test` with one command")?;
     let step = Step {
@@ -38,6 +70,24 @@ fn record_start(core: &mut Core, folder: &Path, limiter: &Limiter) -> Result<Str
     let branch = &files.file.main_branch;
     let tip = main_tip(&files.repo, branch).ok_or_else(|| format!("no tip of branch {branch}"))?;
     let (outcome, log) = run_logged(&files, limiter, &tip, "known-red", step)?;
+    Ok(FirstRun {
+        files,
+        tip,
+        outcome,
+        log,
+    })
+}
+
+/// Records the failing tests of `run` as known red and drafts one plan item with parent R-112 for each; a run
+/// with no result, or a red one that names no test, records no known red.
+fn record_run(core: &mut Core, run: FirstRun) -> Result<String, String> {
+    let FirstRun {
+        files,
+        tip,
+        outcome,
+        log,
+    } = run;
+    let name = &files.file.name;
     let failed = parse_outcomes(&log).into_iter().filter(|(_, pass)| !pass);
     let names: BTreeSet<String> = failed.map(|(failing, _)| failing).collect();
     if outcome == RunOutcome::NoResult || (outcome == RunOutcome::Red && names.is_empty()) {
