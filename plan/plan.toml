@@ -28869,7 +28869,7 @@ what = """Part of R-154 and R-157. Where the program gives the mutants of a unit
 id = "U-2598"
 item = "P-063"
 title = "A surviving mutant is a gate finding with its line"
-deps = ["U-2597"]
+deps = ["U-2708"]
 files = ["crates/kapel/src/mutantrun.rs", "crates/kapel/src/gatejob.rs", "crates/kapel/src/findingsjournal.rs"]
 size = 70
 check = "cargo test -p kapel"
@@ -30033,3 +30033,25 @@ files = ["crates/kapel/src/systemturn.rs", "crates/kapel/src/standin.rs"]
 size = 50
 check = "cargo test -p kapel --lib systemturn"
 what = """R-133. On Windows the test a_missing_file_is_sent_back_to_the_session_and_the_second_turn_end_closes_it in crates/kapel/src/systemturn.rs fails at its second `shown(&host, false)` (the result of the second turn, after the nudge, never shows; the first turn works; Linux passes). Find the cause with the Windows check script (add temporary debugging output if needed and remove it) and fix it: it may be in the stand-in (crates/kapel/src/standin.rs: the save-line action, the serve loop, line ends), in the test helper, or in how the host sends the nudge on Windows; fix the real cause and say which it was in a comment of the commit. If the cause is product code outside these files, still fix it with the smallest change. Never weaken the test. From the worktree run the Windows check script (wincheck.sh, in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000) with `test -p kapel --lib <module name>`; every test of the module must pass on Windows; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through that script. If a test is Unix-only for a reason other than the stand-in, put #[cfg(unix)] on that single test with a comment saying why; never weaken an assert."""
+
+# ---------- cut of U-2597 by the center: 188 added lines, over the size limit. U-2597 dropped; its draft is on unit/U-2597.
+
+[[unit]]
+id = "U-2707"
+item = "P-063"
+title = "kapel: the mutants setting as a pure decision and its reader"
+deps = ["U-2596"]
+files = ["crates/kapel/src/mutantpick.rs", "crates/kapel/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel mutantpick"
+what = """Part of R-154 and R-157. Take from the draft only crates/kapel/src/mutantpick.rs (and its line in lib.rs): mutants_wanted(value, changed, sensitive) -> Result<bool, String> for the values none, sensitive_paths, all (unknown value is an error), MutantPick::read from the effective setting mutants (fallback all when the system declares none) and MutantPick::skipped giving the journal reason text. Tests of the pure fn for the three values and an unknown value."""
+
+[[unit]]
+id = "U-2708"
+item = "P-063"
+title = "The gate runs the mutants step only when the setting says so"
+deps = ["U-2707"]
+files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/mutantrun.rs", "crates/kapel/src/retryplace.rs", "crates/kapel/src/reviews.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Part of R-154. Take from the draft the wiring: crates/kapel/src/gatejob.rs decides per unit after a green gate (changed paths from base to commit, MutantPick), journals the skip reason as a check_findings note for the check mutants and skips the step; keyed takes the setting value so a stored gate is not reused across values; crates/kapel/src/feed.rs reads the setting; the small edits of mutantrun.rs, retryplace.rs and reviews.rs the draft needed. Test: with sensitive_paths an untouched unit runs no mutants."""
