@@ -182,7 +182,7 @@ pub fn run(
 mod tests {
     use super::*;
     use crate::wire_steps::tests::Dir;
-    use kapel_core::channel::UnixListener;
+    use kapel_core::channel::{UnixListener, admit, owner_only};
     use kapel_journal::read_all;
     use kapel_plan::parse_plan;
     use kapel_project::retelling::Retelling;
@@ -311,10 +311,16 @@ mod tests {
         let dir = Dir::new("cli-running")?;
         let (journal, socket) = (dir.0.join("j.jsonl"), dir.0.join("s.sock"));
         let listener = UnixListener::bind(&socket)?;
+        owner_only(&socket)?;
+        let path = socket.clone();
         // The first connection is the probe of ask_core; the second carries the hello line and the command.
         let core = std::thread::spawn(move || -> std::io::Result<(String, UnixListener)> {
-            drop(listener.accept()?);
+            let mut probe = listener.accept()?.0;
+            // The probe sends nothing more, so only its key is taken before it is dropped.
+            let _ = admit(&mut probe, &path);
+            drop(probe);
             let mut stream = listener.accept()?.0;
+            admit(&mut stream, &path)?;
             let mut lines = std::io::BufReader::new(stream.try_clone()?).lines();
             lines.next().transpose()?;
             let command = lines.next().transpose()?.unwrap_or_default();
