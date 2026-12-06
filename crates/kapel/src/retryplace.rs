@@ -89,6 +89,7 @@ pub fn spawn_retry_gate(
             prepare_output: None,
             crashed: Vec::new(),
             limiter_busy: false,
+            unstarted: Vec::new(),
         }
     })
 }
@@ -335,6 +336,7 @@ mod tests {
                     prepare_output: None,
                     crashed: Vec::new(),
                     limiter_busy: false,
+                    unstarted: Vec::new(),
                 };
                 std::thread::spawn(move || gate)
             };

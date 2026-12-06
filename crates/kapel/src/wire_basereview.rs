@@ -9,9 +9,10 @@ use kapel_model::Role;
 use kapel_project::card::ProjectKind;
 use kapel_project::registry::registry;
 use kapel_reqs::recovered::{check, parse};
-use kapel_sessions::{Effort, NewSession, Permissions, SessionRecord, SystemRef};
+use kapel_sessions::{Effort, NewEvent, NewSession, Permissions, SessionRecord, SystemRef, created_event};
 use kapel_wire::word::words_from_events;
 use kapel_word::{Verdict, WordKind};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::Arc;
@@ -82,6 +83,37 @@ pub fn review_record(folder: &Path, session: &str, model: &str, effort: Effort) 
         package_version: "1".into(),
     };
     SessionRecord::new(new, system, session.into()).map_err(|e| e.to_string())
+}
+
+/// Like `review_requirements`, and pushes the journal events of the review session onto `journal`:
+/// its creation first, its end after the result, also when the run failed or timed out.
+#[allow(clippy::too_many_arguments, reason = "each is one input of the review")]
+pub fn review_journaled(
+    claude: &str,
+    folder: &Path,
+    session: &str,
+    project: &str,
+    (model, effort): (&str, Effort),
+    requirements: &str,
+    timeout: Duration,
+    journal: &mut Vec<NewEvent>,
+) -> Result<(bool, String), String> {
+    let record = review_record(folder, session, model, effort)?;
+    let created = created_event(&record, project);
+    let later = |kind: &str, data| NewEvent {
+        kind: kind.into(),
+        data,
+        ..created.clone()
+    };
+    let ended = |data| later("session_result", data);
+    journal.push(created.clone());
+    let done = review_requirements(claude, folder, session, model, effort, requirements, timeout);
+    journal.push(later("session_init", json!({"session": session, "is_error": false})));
+    journal.push(match &done {
+        Ok((passed, text)) => ended(json!({"session": session, "is_error": false, "passed": passed, "result": text})),
+        Err(error) => ended(json!({"session": session, "is_error": true, "result": error})),
+    });
+    done
 }
 
 /// Asks a fresh reviewer with no tool to judge `requirements`; gives (passed, reasons).

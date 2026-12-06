@@ -4,12 +4,65 @@ use kapel_core::core::Core;
 use kapel_journal::Recorded;
 use kapel_merge::changelog::{Entry, Group};
 use kapel_merge::growth::Kind;
+use kapel_merge::releasekeep::Kept;
 use kapel_merge::version::Version;
 use kapel_plan::PlanFile;
 use kapel_plan::{ChangeGroup, ChangeKind};
 use kapel_project::localproject::LocalProject;
+use kapel_reqs::releaselog::latest_version_word;
+use kapel_runs::local::{Limiter, Step};
+use kapel_runs::sandbox::Sandbox;
+use kapel_wire::releasekeepwire::{record, wanted};
+use kapel_wire::releaserun::run_release;
+use kapel_wire::systemchecks::SystemCheck;
+use kapel_wire::unitclone::create_unit_folder;
 use kapel_wire::versionanswer::{Answered, answer_version as apply_answer};
 use kapel_wire::versions::{VersionsError, publish_version_noted};
+use kapel_word::Verdict;
+use std::path::Path;
+
+use crate::stepoutput::run_step;
+
+/// What the release of `version` keeps: the release checks run in a clone of the repository at the commit of the
+/// version, and the files they name are read from it. The clone is removed again.
+fn kept_release(events: &[Recorded], project: &str, repo: &Path, version: Version) -> Result<Option<Kept>, String> {
+    let named = |e: &&kapel_journal::Event| {
+        let versioned = matches!(e.kind.as_str(), "version_published" | "version_restored");
+        versioned && e.data.as_ref().and_then(|d| d["version"].as_str()) == Some(version.to_string().as_str())
+    };
+    let own = events.iter().map(Recorded::event).filter(|e| e.project == project);
+    let commit = own.filter(named).find_map(|e| e.data.as_ref()?["commit"].as_str());
+    let commit = commit.filter(|_| wanted(events, project, "stable"));
+    let Some(commit) = commit else { return Ok(None) };
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |t| t.as_nanos());
+    let folder = std::env::temp_dir().join(format!("kapel-release-{}-{nanos}", std::process::id()));
+    create_unit_folder(repo, &folder, "release", commit).map_err(|e| e.to_string())?;
+    let (limiter, sandbox) = (Limiter::default(), Sandbox::default());
+    let mut run = |check: &SystemCheck| {
+        let step = Step {
+            name: format!("release check {}", check.id),
+            run: check.script.clone(),
+            heavy: true,
+            timeout_secs: 600,
+        };
+        let ended = run_step(&folder, step, &limiter, &sandbox);
+        let output = ended.output.unwrap_or_default();
+        if ended.exit == Some(0) { Ok(output) } else { Err(output) }
+    };
+    let read = |path: &str| {
+        let file = folder.join(path);
+        // A link could lead out of the clone.
+        file.symlink_metadata()
+            .ok()?
+            .is_file()
+            .then(|| std::fs::read(file).ok())?
+    };
+    let kept = run_release(events, project, version, &mut run, &read);
+    drop(std::fs::remove_dir_all(&folder));
+    kept
+}
 
 /// The kinds and the lines of the list of changes of the `plan` units merged into the green snapshot headed at
 /// `commit`; a unit without a kind is a fix. A line without a group is Fixed for a fix and Added for other kinds.
@@ -73,13 +126,25 @@ pub fn unversioned_green(events: &[Recorded], project: &str) -> Option<String> {
 pub fn answer_version(
     core: &mut Core,
     project: &LocalProject,
+    repo: &Path,
     plan: &PlanFile,
     version: &str,
 ) -> Result<String, String> {
     let version: Version = version
         .parse()
         .map_err(|e| format!("{version:?} is not a version number: {e}"))?;
+    let said_yes = latest_version_word(core.events_after(0), &project.name, version)
+        .is_some_and(|w| w.verdict == Some(Verdict::Yes));
+    let kept = if said_yes {
+        kept_release(core.events_after(0), &project.name, repo, version)?
+    } else {
+        None
+    };
     let answered = apply_answer(core, plan, &project.name, version, project.no_on_stable());
+    if let (Ok(Answered::Released(released)), Some(kept)) = (&answered, &kept) {
+        record(core, &project.name, &released.to_string(), kept)
+            .map_err(|e| format!("The kept files were not recorded: {e:?}"))?;
+    }
     Ok(
         match answered.map_err(|e| format!("Version {version} was not answered: {e:?}"))? {
             Answered::Released(v) => format!("Version {v} is released to the stable channel."),
