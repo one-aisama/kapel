@@ -28,8 +28,8 @@ fn kind(item: &Notification, given: Option<&Answers>) -> NoticeKind {
     }
 }
 
-/// The text of an item: its title, and for a question with parts every part numbered, with the
-/// word chosen for it so far.
+/// The text of an item: its title, and for a question with parts a line for every part, numbered,
+/// with the word chosen for it so far.
 fn parts(item: &Notification, given: Option<&Answers>) -> String {
     let numbered = item.questions.iter().enumerate().map(|(k, ask)| {
         let chosen = given.and_then(|given| given.get(&ask.question));
@@ -40,7 +40,7 @@ fn parts(item: &Notification, given: Option<&Answers>) -> String {
     if all.len() < 2 {
         return item.title.clone();
     }
-    all.join("  ")
+    format!("{}\n{}", item.title, all.join("\n"))
 }
 
 /// An item of the link as an item of the window.
@@ -264,6 +264,27 @@ mod tests {
             },
         };
         assert_eq!(*sent.borrow(), [expected]);
+    }
+
+    #[test]
+    fn long_parts_of_a_question_are_all_visible_at_a_normal_width() {
+        let mut asked = item("session/7", NotificationKind::Question, Some("7"), &[]);
+        let long = |question: &str| Ask {
+            question: format!("{question} and then the rest of a long question about the greeting program"),
+            options: vec!["x".to_owned()],
+            multi: false,
+        };
+        asked.questions = vec![long("Which names"), long("What if missing"), long("Which output")];
+        let (source, _) = live(Ok(Page::Notifications(vec![asked])), Ok(Done { seq: None }));
+        let mut app = App::new(Box::new(source));
+        ctrl(&mut app, 'w');
+        let shown = render_text(&mut app, 120, 48);
+        for part in ["1. Which names", "2. What if missing", "3. Which output"] {
+            assert!(
+                shown.contains(&format!("{part} and then the rest of a long question")),
+                "{shown}"
+            );
+        }
     }
 
     #[test]
