@@ -2,6 +2,7 @@
 
 pub mod bisect;
 pub mod directwrite;
+pub mod growth;
 pub mod mapcheck;
 pub mod mapqueue;
 pub mod ownerno;
