@@ -330,6 +330,10 @@ mod tests {
             "1.4 7/9".to_owned(),
         ];
         assert!(lines_of(&app).ends_with(&expected), "{:?}", lines_of(&app));
+        let metrics = app.source.metrics("shop-bot").unwrap_or_default();
+        let shown = crate::pages::processes::tests::drawn(&metric_rows(&metrics));
+        assert!(shown[0].ends_with("0.4"), "{shown:?}");
+        assert!(shown[1].ends_with(&t("card.metric_no_data")), "{shown:?}");
         app.project_page("crm-sync", 4);
         assert!(!lines_of(&app).contains(&t("card.head_metrics")));
     }
@@ -348,14 +352,16 @@ mod tests {
             ],
         };
         let rows = metric_rows(&[metric]);
-        let lines: Vec<_> = rows.iter().map(row_text).collect();
-        for expected in [
-            "a 1.5".to_owned(),
-            "b 1/2".to_owned(),
-            format!("c {}", t("card.metric_not_checked")),
-            format!("d {}", t("card.metric_no_data")),
-        ] {
-            assert!(lines.contains(&expected), "{expected}: {lines:?}");
+        let shown = crate::pages::processes::tests::drawn(&rows);
+        let ends = [
+            "1.5".to_owned(),
+            "1/2".to_owned(),
+            t("card.metric_not_checked"),
+            t("card.metric_no_data"),
+        ];
+        assert_eq!(shown.len(), ends.len(), "{shown:?}");
+        for (line, end) in shown.iter().zip(&ends) {
+            assert!(line.ends_with(end.as_str()), "{end}: {shown:?}");
         }
         let none: Vec<_> = metric_rows(&[]).iter().map(row_text).collect();
         assert!(none.contains(&t("card.no_metrics")), "{none:?}");
