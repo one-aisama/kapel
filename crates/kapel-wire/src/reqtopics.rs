@@ -6,8 +6,10 @@ use kapel_env::class::ElementKind;
 use kapel_env::datadecl::{DataError, parse_topics};
 use kapel_env::declared::Value;
 use kapel_journal::Recorded;
+use kapel_project::card::ProjectKind;
 use kapel_project::projectsystem::current_system;
-use kapel_reqs::topics::{Topic, missing};
+use kapel_project::registry::registry;
+use kapel_reqs::topics::{Topic, gaps, missing, missing_without_gaps};
 
 /// Why the topics cannot be told.
 #[derive(Debug, thiserror::Error)]
@@ -20,7 +22,30 @@ pub enum ReqTopicsError {
 
 /// The topics of the enabled topics elements of the project's system that the requirements neither
 /// name nor mark not relevant; none while the setting req_characteristics is off or without a system.
+/// For an existing project a gap line covers its topic too (R-111).
 pub fn uncovered_topics(events: &[Recorded], project: &str, requirements: &str) -> Result<Vec<String>, ReqTopicsError> {
+    let topics = system_topics(events, project)?;
+    let existing = registry(events)
+        .iter()
+        .any(|found| found.card.name == project && found.card.kind == ProjectKind::Existing);
+    Ok(if existing {
+        missing_without_gaps(requirements, &topics)
+    } else {
+        missing(requirements, &topics)
+    })
+}
+
+/// The same topics that the requirements mark as a gap, each with its note.
+pub fn gap_topics(
+    events: &[Recorded],
+    project: &str,
+    requirements: &str,
+) -> Result<Vec<(String, String)>, ReqTopicsError> {
+    Ok(gaps(requirements, &system_topics(events, project)?))
+}
+
+/// The topics of the project's system; none while req_characteristics is off or without a system.
+fn system_topics(events: &[Recorded], project: &str) -> Result<Vec<Topic>, ReqTopicsError> {
     let settings = effective_settings(events, project)?;
     let found = settings
         .iter()
@@ -47,7 +72,7 @@ pub fn uncovered_topics(events: &[Recorded], project: &str, requirements: &str) 
             }
         }
     }
-    Ok(missing(requirements, &topics))
+    Ok(topics)
 }
 
 #[cfg(test)]
@@ -76,7 +101,12 @@ mod tests {
         }
     }
 
-    fn journal(name: &str, default: &str, with_system: bool) -> Result<Core, Box<dyn std::error::Error>> {
+    fn journal(
+        name: &str,
+        default: &str,
+        with_system: bool,
+        kind: ProjectKind,
+    ) -> Result<Core, Box<dyn std::error::Error>> {
         let dir = TestDir::new("reqtopics", name)?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let who = Who {
@@ -106,7 +136,7 @@ mod tests {
             .push(element("req_characteristics", ElementKind::Setting, setting));
         web.package.elements.push(element("topics", ElementKind::Data, topics));
         create_system(&mut core, asked, web).map_err(|e| format!("{e:?}"))?;
-        let card = register(1, "p", ProjectKind::New, &package()).map_err(|e| format!("{e:?}"))?;
+        let card = register(1, "p", kind, &package()).map_err(|e| format!("{e:?}"))?;
         core.record(registration_event(&card, who.clone())?)?;
         if with_system {
             switch_project_system(&mut core, "p", who, "web")?;
@@ -117,18 +147,30 @@ mod tests {
     #[test]
     fn a_missing_topic_is_given_only_while_the_setting_is_on() -> Result<(), Box<dyn std::error::Error>> {
         let covered = "### R-001 Fast\n- What: the speed of a page stays low.\n";
-        let on = journal("on", "on", true)?;
+        let on = journal("on", "on", true, ProjectKind::New)?;
         assert_eq!(uncovered_topics(on.events_after(0), "p", "")?, ["performance"]);
         assert!(uncovered_topics(on.events_after(0), "p", covered)?.is_empty());
-        let off = journal("off", "off", true)?;
+        let off = journal("off", "off", true, ProjectKind::New)?;
         assert!(uncovered_topics(off.events_after(0), "p", "")?.is_empty());
         Ok(())
     }
 
     #[test]
     fn a_project_without_a_system_has_no_topics() -> Result<(), Box<dyn std::error::Error>> {
-        let core = journal("none", "on", false)?;
+        let core = journal("none", "on", false, ProjectKind::New)?;
         assert!(uncovered_topics(core.events_after(0), "p", "")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_gap_line_covers_a_topic_only_for_an_existing_project() -> Result<(), Box<dyn std::error::Error>> {
+        let text = "Gap: performance: ask the owner\n";
+        let existing = journal("existing", "on", true, ProjectKind::Existing)?;
+        assert!(uncovered_topics(existing.events_after(0), "p", text)?.is_empty());
+        let found = gap_topics(existing.events_after(0), "p", text)?;
+        assert_eq!(found, [("performance".to_string(), "ask the owner".to_string())]);
+        let new = journal("new", "on", true, ProjectKind::New)?;
+        assert_eq!(uncovered_topics(new.events_after(0), "p", text)?, ["performance"]);
         Ok(())
     }
 }
