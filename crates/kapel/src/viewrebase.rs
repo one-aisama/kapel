@@ -113,13 +113,6 @@ mod tests {
         }
     }
 
-    fn baselines(core: &Core) -> Vec<(u32, String)> {
-        entries("demo", core.events_after(0))
-            .into_iter()
-            .map(|e| (e.number, e.why))
-            .collect()
-    }
-
     fn impact(core: &mut Core) -> Outcome {
         let id = record_request(core, "demo", "text").map_err(|e| format!("{e:?}"))?;
         record_retelling(core, "demo", &id, "told", &[1]).map_err(|e| format!("{e:?}"))?;
@@ -141,7 +134,8 @@ mod tests {
         let mut desk = ViewRebase::default();
         impact(&mut core)?;
         settle(&mut desk, &mut core, &dir, &env);
-        assert_eq!(baselines(&core).last(), Some(&(2, "view change view-1".to_string())));
+        let last = entries("demo", core.events_after(0)).pop().map(|e| (e.number, e.why));
+        assert_eq!(last, Some((2, "view change view-1".to_string())));
         Ok(())
     }
 
@@ -157,7 +151,7 @@ mod tests {
         let env = Arc::new(stand_in(&dir.0, "pass")?);
         impact(&mut core)?;
         settle(&mut ViewRebase::default(), &mut core, &dir, &env);
-        assert_eq!(baselines(&core).len(), 1);
+        assert_eq!(entries("demo", core.events_after(0)).len(), 1);
         Ok(())
     }
 }
