@@ -600,7 +600,7 @@ mod any_system_tests {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use kapel_model::UnitStatus;
@@ -663,17 +663,42 @@ what = "w"
         Ok((dir, repo))
     }
 
+    /// A remote device whose stand-in ssh notes each call beside itself (`.lines`) and fails; also gives that file.
+    fn remote_stand_in(dir: &Dir) -> Outcome<(RemoteRepo, PathBuf)> {
+        let ssh = crate::standin::install(&dir.0, "ssh", "note-line\tcalled\nexit\t1\n")?;
+        let target = kapel_device::SshTarget::new("builder", "host.example", dir.0.join("test-key"), None)
+            .map_err(|error| format!("{error:?}"))?;
+        let device = kapel_device::sshconfig::SshDevice {
+            id: kapel_device::DeviceId::new("dev-a").map_err(|error| format!("{error:?}"))?,
+            target: target.with_program(&ssh.to_string_lossy()),
+            root: dir.0.join("root").to_string_lossy().into_owned(),
+            projects: vec!["proj-a".into()],
+            env_version: "0.1".into(),
+            kind: kapel_device::Kind::Own,
+            limiter: Vec::new(),
+            busy_code: 78,
+        };
+        let mut calls = ssh.into_os_string();
+        calls.push(".lines");
+        let remote = RemoteRepo {
+            device,
+            os: kapel_device::Os::Linux,
+            project: "proj-a".into(),
+        };
+        Ok((remote, calls.into()))
+    }
+
     #[test]
     fn a_remote_driver_journals_the_required_systems_as_the_local_one() -> Outcome {
         let (dir, repo) = sample("remote")?;
         let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
-        let stand = crate::remoteclone::tests::Fixture::new("serve", crate::remoteclone::tests::LOCAL_SH);
+        let (remote, _) = remote_stand_in(&dir)?;
         let options = ServeOptions {
             project: repo,
             config_text: String::new(),
             claude: "claude".into(),
         };
-        build_with(&mut core, options, None, Some(stand.remote()))?;
+        build_with(&mut core, options, None, Some(remote))?;
         let events = core.events_after(0).iter();
         assert_eq!(events.filter(|r| r.event().kind == "list_setting_changed").count(), 1);
         Ok(())
@@ -697,22 +722,22 @@ what = "w"
     fn a_pinned_driver_installs_nothing_and_gives_out_no_unit_without_a_desk() -> Outcome {
         let (dir, repo) = sample("pinned-nogate")?;
         let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
-        let stand = crate::remoteclone::tests::Fixture::new("pinned-nogate", crate::remoteclone::tests::LOCAL_SH);
+        let (remote, calls) = remote_stand_in(&dir)?;
         let options = ServeOptions {
             project: repo,
             config_text: "usage_assumed_percent = 10".into(),
             claude: "claude".into(),
         };
-        let mut driver = build_with(&mut core, options, None, Some(stand.remote()))?;
-        // An install would have made the package repository, and its folders, under the device root.
-        assert!(!stand.0.join("root").exists());
+        let mut driver = build_with(&mut core, options, None, Some(remote))?;
+        // An install would have called the device.
+        assert!(!calls.exists());
         let turn = format!("{:?}", driver.turn(&mut core));
         assert!(
             turn.contains("Environment package version for unit U-1 is not checked."),
             "{turn}"
         );
         assert!(!turn.contains("Started { unit"), "{turn}");
-        assert!(!stand.0.join("root").exists());
+        assert!(!calls.exists());
         Ok(())
     }
 
@@ -720,7 +745,7 @@ what = "w"
     fn a_turn_of_the_built_driver_follows_a_rechecked_card() -> Outcome {
         let (dir, repo) = sample("rechecked")?;
         let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
-        let stand = crate::remoteclone::tests::Fixture::new("rechecked", crate::remoteclone::tests::LOCAL_SH);
+        let (remote, _) = remote_stand_in(&dir)?;
         let id = kapel_device::DeviceId::new("dev-a").map_err(|error| format!("{error:?}"))?;
         let added = |version: &str| {
             let card = serde_json::json!({"os": "linux", "os_version": "6", "memory_mib": 4096, "cores": 8,
@@ -734,7 +759,7 @@ what = "w"
             config_text: "usage_assumed_percent = 10".into(),
             claude: "claude".into(),
         };
-        let mut driver = build_with(&mut core, options, None, Some(stand.remote()))?;
+        let mut driver = build_with(&mut core, options, None, Some(remote))?;
         let versions = driver
             .card_versions
             .clone()
@@ -750,8 +775,12 @@ what = "w"
     fn a_connected_ssh_device_of_the_config_makes_a_fleet_driver() -> Outcome {
         let (dir, repo) = sample("fleet")?;
         let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
-        let config = "[[ssh_device]]\nid = 'dev-a'\nuser = 'builder'\naddress = 'host.example'\n\
-                      key = '/k/test-key'\nroot = '/work'\nprojects = ['demo']\nenv_version = '3'\n";
+        let key = std::env::temp_dir().join("test-key");
+        let config = &format!(
+            "[[ssh_device]]\nid = 'dev-a'\nuser = 'builder'\naddress = 'host.example'\n\
+                      key = '{}'\nroot = '/work'\nprojects = ['demo']\nenv_version = '3'\n",
+            key.display()
+        );
         let options = || ServeOptions {
             project: repo.clone(),
             config_text: config.into(),
@@ -768,22 +797,18 @@ what = "w"
     }
 
     /// A stand-in claude: every message is answered with a rework decision.
-    const CENTER: &str = r#"#!/bin/sh
-while read -r line; do
-    case "$line" in *'"type":"user"'*) ;; *) continue ;; esac
-    echo '{"type":"system","subtype":"init","session_id":"s","model":"model-a","capabilities":[]}'
-    printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"DECISION: rework\n{\"note\": \"again\"}"}'
-done
-"#;
+    const CENTER: &str = concat!(
+        "serve\non\t\"type\":\"user\"\tprint\t",
+        r#"{"type":"system","subtype":"init","session_id":"s","model":"model-a","capabilities":[]}"#,
+        "\nthen\tprint\t",
+        r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"DECISION: rework\n{\"note\": \"again\"}"}"#,
+        "\n"
+    );
 
     #[test]
     fn a_stuck_unit_of_a_project_without_a_center_role_is_answered_by_the_center() -> Outcome {
         let (dir, repo) = sample("nocenter")?;
-        let claude = dir.0.join("claude");
-        // A child writes the script: no handle of this process can keep it busy when it is run.
-        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
-        let mut sh = std::process::Command::new("sh");
-        assert!(sh.args(["-c", write, "sh", CENTER]).arg(&claude).status()?.success());
+        let claude = crate::standin::install(&dir.0, "claude", CENTER)?;
         let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
         let options = ServeOptions {
             project: repo,
@@ -834,8 +859,12 @@ done
         // The session device is connected but not in the pool, so no line starts; its ssh answers nothing.
         let session = kapel_device::DeviceId::new("dev-a").map_err(|error| format!("{error:?}"))?;
         core.record(kapel_wire::device::device_event("device_added", &session, card))?;
-        let config = "[[ssh_device]]\nid = 'dev-a'\nuser = 'builder'\naddress = 'host.example'\nssh = 'false'\n\
-                      key = '/k/test-key'\nroot = '/work'\nprojects = ['demo']\nenv_version = '3'\n";
+        let key = std::env::temp_dir().join("test-key");
+        let config = &format!(
+            "[[ssh_device]]\nid = 'dev-a'\nuser = 'builder'\naddress = 'host.example'\nssh = 'false'\n\
+                      key = '{}'\nroot = '/work'\nprojects = ['demo']\nenv_version = '3'\n",
+            key.display()
+        );
         let options = ServeOptions {
             project: repo,
             config_text: String::new(),
@@ -855,11 +884,7 @@ done
     #[test]
     fn the_check_of_the_cores_machine_ends_its_checking_state() -> Outcome {
         let (dir, _) = sample("coremachine")?;
-        let claude = dir.0.join("claude");
-        // A child writes the script, as above.
-        let write = r#"printf '#!/bin/sh\necho "2.1.0 (Claude Code)"\n' > "$1" && chmod +x "$1""#;
-        let mut sh = std::process::Command::new("sh");
-        assert!(sh.args(["-c", write, "sh"]).arg(&claude).status()?.success());
+        let claude = crate::standin::install(&dir.0, "claude", "print\t2.1.0 (Claude Code)\n")?;
         let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
         // What the build of the driver leaves: the short card.
         local_device_added(&mut core)?;
@@ -886,10 +911,8 @@ done
         Ok(())
     }
 
-    /// A stand-in creation session: writes the description into the project `$0` and ends its turn.
-    const CREATION: &str = r#"read -r line
-mkdir -p "$0/.kapel/template"
-cat > "$0/.kapel/template/description.toml" <<'END'
+    /// What a creation session writes into its folder.
+    const DESCRIPTION: &str = r#"
 task = "a list"
 goal = "track"
 in_scope = ["add"]
@@ -897,10 +920,20 @@ out_of_scope = ["share"]
 scenarios = [{ text = "add", check = "listed" }]
 constraints = ["offline"]
 unclear = []
-END
-echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}'
-cat > /dev/null
 "#;
+
+    /// Writes the description into `folder` and gives a creation session of a stand-in that only ends its turn.
+    fn creation_session(folder: &Path) -> Outcome<crate::sessiontask::Launching> {
+        let template = folder.join(".kapel/template");
+        std::fs::create_dir_all(&template)?;
+        std::fs::write(template.join("description.toml"), DESCRIPTION)?;
+        let done = r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}"#;
+        let mut launching = crate::sessiontask::tests::launching_script(&format!("read\nprint\t{done}\ndrain\n"))?;
+        launching.tag.record.number = "creation-1".into();
+        launching.tag.record.role = Role::Center;
+        launching.tag.unit = String::new();
+        Ok(launching)
+    }
 
     #[test]
     fn a_served_core_records_the_step_a_creation_session_wrote() -> Outcome {
@@ -915,11 +948,7 @@ cat > /dev/null
             claude: "false".into(),
         };
         let mut driver = build_driver(&mut core, options)?;
-        let mut launching = crate::sessiontask::tests::launching("sh")?;
-        launching.tag.record.number = "creation-1".into();
-        launching.tag.record.role = Role::Center;
-        launching.tag.unit = String::new();
-        launching.args = vec!["-c".into(), CREATION.into(), repo.display().to_string()];
+        let launching = creation_session(&repo)?;
         driver.host().ok_or("no host")?.launch(launching)?;
         let done = |core: &Core| {
             let mut events = core.events_after(0).iter().map(|r| r.event());
@@ -954,13 +983,9 @@ cat > /dev/null
             claude: "false".into(),
         };
         let mut driver = build_with(&mut core, options, None, remote)?;
-        let mut launching = crate::sessiontask::tests::launching("sh")?;
-        launching.tag.record.number = "creation-1".into();
-        launching.tag.record.role = Role::Center;
+        let mut launching = creation_session(folder)?;
         launching.tag.record.device = "dev-a".into();
         launching.tag.record.folder = folder.display().to_string();
-        launching.tag.unit = String::new();
-        launching.args = vec!["-c".into(), CREATION.into(), folder.display().to_string()];
         core.record(kapel_sessions::created_event(&launching.tag.record, "demo").into_event(0))?;
         driver.host().ok_or("no host")?.launch(launching)?;
         let done = |core: &Core| {
@@ -976,6 +1001,8 @@ cat > /dev/null
         Ok(kapel_project::steplog::progress("demo", core.events_after(0)).next())
     }
 
+    // Unix-only by nature: the keeper pulls with POSIX shell commands of a Linux device, which only a real shell runs.
+    #[cfg(unix)]
     #[test]
     fn a_pinned_driver_records_the_step_its_device_session_wrote() -> Outcome {
         let stand = crate::remoteclone::tests::Fixture::new("pinned-step", crate::remoteclone::tests::LOCAL_SH);
@@ -994,6 +1021,8 @@ cat > /dev/null
         Ok(())
     }
 
+    // Not by nature: on Windows the project folder is read as a verbatim path, which git cannot clone (projectfiles).
+    #[cfg_attr(windows, ignore = "git cannot clone the verbatim project path")]
     #[test]
     fn a_new_project_is_read_anew_after_its_last_step_and_its_unit_is_given_out() -> Outcome {
         let dir = Dir(std::env::temp_dir().join(format!("kapel-serve-reload-{}", std::process::id())));
@@ -1007,7 +1036,9 @@ cat > /dev/null
         let options = ServeOptions {
             project: repo.clone(),
             config_text: "usage_assumed_percent = 10".into(),
-            claude: "false".into(),
+            claude: crate::standin::install(&dir.0, "claude", "drain\n")?
+                .to_string_lossy()
+                .into_owned(),
         };
         let mut driver = build_driver(&mut core, options)?;
         driver.turn(&mut core);
