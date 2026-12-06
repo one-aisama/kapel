@@ -28313,3 +28313,105 @@ files = ["crates/kapel-tui/src/sample/card.rs"]
 size = 50
 check = "cargo test -p kapel-tui"
 what = """Add sample versions for the sample projects in sample/card.rs (one Released, one Waits, one Fast row for shop-bot; none for another project) through CardSource::versions of the sample source. Test: the sample gives the three states in newest-first order. Texts in locales/tui (ru and en, same keys). English only."""
+
+# ---------- units added by a sub-center for item P-076: SC-131: automatic re-baseline after a view change, journaled review session, structure step re-run
+
+[[unit]]
+id = "U-2545"
+item = "P-076"
+title = "Review session gets its own name"
+deps = []
+files = ["crates/kapel/src/wire_basereview.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_rebaseline.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """review_requirements (wire_basereview.rs) takes the session number as a parameter instead of the fixed name "review"; its callers in wire_steps.rs and wire_rebaseline.rs pass kapel_sessions-style unique names built with crate::sessionnumbers::next_name("review", events). In record_rebaseline the same name is the reviewer_session of the ReviewerFacts. Tests: two reviews on a journal that already holds a session named review get review and review-2; existing tests stay green."""
+
+[[unit]]
+id = "U-2546"
+item = "P-076"
+title = "Events of a review session"
+deps = []
+files = ["crates/kapel/src/reviewevents.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/wire_basereview.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """New file crates/kapel/src/reviewevents.rs (module line in lib.rs): pub fn review_events(project, record: &SessionRecord, passed: bool, text: &str) -> Vec<NewEvent> giving session_created (kapel_sessions::created_event), then session_result (is_error false, the text) and session_dropped, in the shapes the registry reads. Test: Registry::from_events over the events lists the session under its number, closed, with the reviewer role. review_requirements keeps its signature in this unit; its record is exposed by a small pub fn that builds the SessionRecord from the same arguments (so both use one builder)."""
+
+[[unit]]
+id = "U-2547"
+item = "P-076"
+title = "Re-baseline check without the core"
+deps = ["U-2545", "U-2546"]
+files = ["crates/kapel/src/wire_rebaseline.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """In wire_rebaseline.rs split record_rebaseline: a new pub fn make_rebaseline(project_dir, events: &[Recorded], who, what, why, env) -> Result<Made, Stop> that does every check, the review and builds the baseline_made event without touching the core; Made holds the event and the review session events (review_events of the reviewer session, named by next_name); Stop is Waiting(Vec<u16>) (View records without the owner's yes) or Refused(String). record_rebaseline becomes a wrapper: on Waiting it raises the items (raise_waiting) and returns the same refusal text as today, on Ok it records the review session events through the core and returns the event. Add to the existing test: the journal holds the review session (created, closed) after a made baseline."""
+
+[[unit]]
+id = "U-2548"
+item = "P-076"
+title = "Which view change waits for a baseline"
+deps = []
+files = ["crates/kapel/src/viewpending.rs", "crates/kapel/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """New file crates/kapel/src/viewpending.rs (module line in lib.rs): pub fn view_why(id) -> String giving the why text "view change <id>" and pub fn pending(events, project) -> Option<PendingView{id, retelling}>: the latest view_impact event of the project (kapel_wire::viewimpact) whose id has no baselinelog entry with that why; the retelling comes from kapel_wire::viewchange::view_record. Pure function over the journal; tests: no impact -> none; impact -> some; after a baseline entry with the why -> none; an older view with its baseline and a newer one without -> the newer."""
+
+[[unit]]
+id = "U-2549"
+item = "P-076"
+title = "View rebase desk"
+deps = ["U-2547", "U-2548"]
+files = ["crates/kapel/src/viewrebase.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/wire_rebaseline.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """New file crates/kapel/src/viewrebase.rs (module line in lib.rs): struct ViewRebase with advance(&mut self, core, project, folder: &Path, env: &Arc<StepEnv>). While no run is open and viewpending::pending gives a view and the requirements file of the folder differs from the latest baseline sha and the key (view id, requirements sha, owner word count) was not tried yet, it starts one std thread that calls make_rebaseline with what = the retelling and why = viewpending::view_why(id) on a clone of the events (the review may take minutes; never block the tick). A finished thread is joined on a later advance: Ok records the review session events and the baseline event through the core; Waiting raises the owner items (make raise_waiting pub(crate)); Refused is printed once to stderr and the key is kept so it is not retried until it changes. Test with a stand-in claude as in wire_rebaseline tests: a recorded view impact plus changed requirements gives baseline 2 with why "view change <id>" after advance calls; an unchanged requirements file gives nothing."""
+
+[[unit]]
+id = "U-2550"
+item = "P-076"
+title = "Step keeper starts the view rebase"
+deps = ["U-2549"]
+files = ["crates/kapel/src/stepkeeper.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """StepKeeper (stepkeeper.rs) owns a ViewRebase and calls its advance in its own advance with the project, its folder and its env, so the serve tick makes the re-baseline of an applied view by itself (R-046). A remote keeper does nothing for it. Test: a keeper over a project folder with a recorded view impact and changed requirements makes baseline 2 after advance calls (stand-in claude)."""
+
+[[unit]]
+id = "U-2551"
+item = "P-076"
+title = "Which requirements a new baseline changed"
+deps = ["U-2548"]
+files = ["crates/kapel/src/structurestale.rs", "crates/kapel/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """New file crates/kapel/src/structurestale.rs (module line in lib.rs): pub struct Stale{baseline: u32, requirements: Vec<u16>} and pub fn stale(project, events) -> Option<Stale>: the structure of the project is stale when the template progress is complete, the current baseline (kapel_project::baselinelog::current) is above the baseline of the latest structure_updated event of the project (else above the first baseline, steplog::first_baseline); requirements are the sorted union of ViewRecord::requirements() (kapel_wire::viewchange::view_record) of the views named by the why of every baseline entry after that baseline (the viewpending::view_why shape); a baseline made by hand with another why gives an empty list. Tests over journals built with step_event and baseline events. This gives ViewRecord::requirements its caller."""
+
+[[unit]]
+id = "U-2552"
+item = "P-076"
+title = "Structure step runs again"
+deps = ["U-2551"]
+files = ["crates/kapel/src/structurerun.rs", "crates/kapel/src/structurestale.rs", "crates/kapel/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """New file crates/kapel/src/structurerun.rs (module line in lib.rs): pub fn rerun(project_dir, events, who) -> Result<Option<Event>, String>: when structurestale::stale gives a stale baseline, read .kapel/template/structure.toml like record_step does; if both diagrams are present and tied_to the current baseline give the event structure_updated {baseline, requirements}; a file still tied to an older baseline or a missing diagram gives Ok(None); a file that does not parse is an error. Also pub const KIND and pub fn notice(stale) -> String, the text that tells the creation session which requirements changed and that the diagrams must be tied to the new baseline. structurestale::stale reads the KIND. Tests: stale + file tied to old baseline -> none; tied to new -> the event, and then stale gives none."""
+
+[[unit]]
+id = "U-2553"
+item = "P-076"
+title = "Step keeper keeps the structure fresh"
+deps = ["U-2550", "U-2552"]
+files = ["crates/kapel/src/stepkeeper.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """In stepkeeper.rs advance: when structurestale::stale gives a stale baseline not yet announced (remember the baseline number in the keeper), push structurerun::notice into the outbox of every creation session; every advance with a stale structure tries structurerun::rerun on the keeper folder and records the event it gives. Test: after baseline 2 with a view change on R-001 the creation session's outbox holds the notice naming R-001 once; writing structure.toml tied to baseline 2 makes structure_updated appear and no further notice."""
+
+[[unit]]
+id = "U-2554"
+item = "P-076"
+title = "View change to new structure through the journal"
+deps = ["U-2553"]
+files = ["crates/kapel/tests/view_rebaseline.rs"]
+size = 100
+check = "cargo test -p kapel --test view_rebaseline"
+what = """New integration test file crates/kapel/tests/view_rebaseline.rs (Linux only, stand-in claude as in tests/rebaseline.rs): a journal with a registered project and template steps up to the base version; a view request, retelling naming R-001 and the owner's yes recorded, kapel_wire::viewimpact::apply_view applied; the requirements file changed; the StepKeeper advanced until the baseline_made event appears with why "view change view-1" and the review session is in the journal; then the creation session gets the notice naming R-001; structure.toml tied to baseline 2 gives structure_updated and structurestale::stale gives none. Also a case with no owner yes: no baseline and one inbox item."""
