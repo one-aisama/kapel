@@ -1,7 +1,7 @@
 //! The Information tab of the project card: folders, repository, connections, use, totals and environment (R-127).
 
 use crate::app::App;
-use crate::data::card::{CardInfo, Environment, Folder, Link, TokenUse, VersionState, Versions};
+use crate::data::card::{CardInfo, Environment, Folder, Link, Metric, TokenUse, VersionState, Versions};
 use crate::draw::rows::{Align, Row, Table, blank, c, cols, cs, head, info, kv, text};
 use crate::draw::view::{View, bar};
 use crate::pages::{Page, PageImpl, Win};
@@ -119,6 +119,24 @@ fn version_rows(versions: &Versions) -> Vec<Row> {
     rows
 }
 
+/// The head, then per metric its name and one line per entry with the value at the right edge.
+fn metric_rows(metrics: &[Metric]) -> Vec<Row> {
+    let mut rows = vec![blank(), head(t("card.head_metrics"))];
+    if metrics.is_empty() {
+        rows.push(text(t("card.no_metrics")));
+    }
+    for metric in metrics {
+        rows.push(text(&metric.name));
+        rows.extend(
+            metric
+                .entries
+                .iter()
+                .map(|(key, value)| info(vec![c(key), cs(value.label(), theme::bright())])),
+        );
+    }
+    rows
+}
+
 /// The tab.
 pub struct Info;
 
@@ -135,6 +153,9 @@ impl PageImpl for Info {
         if let Some(versions) = app.source.versions(name) {
             rows.extend(version_rows(&versions));
         }
+        if let Some(metrics) = app.source.metrics(name) {
+            rows.extend(metric_rows(&metrics));
+        }
         View {
             rows,
             ..View::default()
@@ -145,7 +166,7 @@ impl PageImpl for Info {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::card::VersionLine;
+    use crate::data::card::{MetricValue, VersionLine};
     use crate::draw::rows::row_text;
     use crate::shot::sample_app;
 
@@ -260,7 +281,7 @@ mod tests {
             format!("1.2 a1f3c09 {}", t("card.version_released")),
         ];
         let lines = lines_of(&app);
-        assert!(lines.ends_with(&expected), "{lines:?}");
+        assert!(lines.windows(5).any(|five| five == expected), "{lines:?}");
         app.project_page("crm-sync", 4);
         assert!(!lines_of(&app).contains(&t("card.head_versions")));
     }
@@ -294,6 +315,56 @@ mod tests {
         }
         let none = version_rows(&Versions::default());
         assert!(none.iter().map(row_text).any(|l| l == t("card.no_versions")));
+    }
+
+    #[test]
+    fn the_sample_metrics_follow_the_versions_with_values_at_the_right() {
+        let mut app = sample_app();
+        app.project_page("shop-bot", 4);
+        let expected = [
+            t("card.head_metrics"),
+            "Rework".to_owned(),
+            "1.4 0.4".to_owned(),
+            format!("1.3 {}", t("card.metric_no_data")),
+            "Passed first time".to_owned(),
+            "1.4 7/9".to_owned(),
+        ];
+        assert!(lines_of(&app).ends_with(&expected), "{:?}", lines_of(&app));
+        let metrics = app.source.metrics("shop-bot").unwrap_or_default();
+        let shown = crate::pages::processes::tests::drawn(&metric_rows(&metrics));
+        assert!(shown[0].ends_with("0.4"), "{shown:?}");
+        assert!(shown[1].ends_with(&t("card.metric_no_data")), "{shown:?}");
+        app.project_page("crm-sync", 4);
+        assert!(!lines_of(&app).contains(&t("card.head_metrics")));
+    }
+
+    #[test]
+    fn a_stub_metric_shows_each_figure_kind_and_the_empty_case() {
+        let entry = |key: &str, value| (key.to_owned(), value);
+        let metric = Metric {
+            name: "Stub".to_owned(),
+            definition: String::new(),
+            entries: vec![
+                entry("a", MetricValue::Number("1.5".to_owned())),
+                entry("b", MetricValue::Share { part: 1, whole: 2 }),
+                entry("c", MetricValue::NotChecked),
+                entry("d", MetricValue::NoData),
+            ],
+        };
+        let rows = metric_rows(&[metric]);
+        let shown = crate::pages::processes::tests::drawn(&rows);
+        let ends = [
+            "1.5".to_owned(),
+            "1/2".to_owned(),
+            t("card.metric_not_checked"),
+            t("card.metric_no_data"),
+        ];
+        assert_eq!(shown.len(), ends.len(), "{shown:?}");
+        for (line, end) in shown.iter().zip(&ends) {
+            assert!(line.ends_with(end.as_str()), "{end}: {shown:?}");
+        }
+        let none: Vec<_> = metric_rows(&[]).iter().map(row_text).collect();
+        assert!(none.contains(&t("card.no_metrics")), "{none:?}");
     }
 
     #[test]
