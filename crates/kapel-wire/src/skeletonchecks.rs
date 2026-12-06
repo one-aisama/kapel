@@ -25,6 +25,11 @@ pub enum SkeletonChecksError {
 /// The enabled checks of the skeleton step that no setting switches off, in package order, of the current content of the system
 /// the owner chose for the project. Empty when the project has no system.
 pub fn skeleton_checks(project: &str, events: &[Recorded]) -> Result<Vec<SystemCheck>, SkeletonChecksError> {
+    step_checks(project, events, Step::Skeleton)
+}
+
+/// [`skeleton_checks`] for the checks of any step.
+pub fn step_checks(project: &str, events: &[Recorded], step: Step) -> Result<Vec<SystemCheck>, SkeletonChecksError> {
     let Some(name) = current_system(project, events) else {
         return Ok(Vec::new());
     };
@@ -44,7 +49,7 @@ pub fn skeleton_checks(project: &str, events: &[Recorded]) -> Result<Vec<SystemC
             check: element.id.clone(),
             error,
         })?;
-        if scope.step == Step::Skeleton && !scope.setting.is_some_and(|name| off.contains(&name)) {
+        if scope.step == step && !scope.setting.is_some_and(|name| off.contains(&name)) {
             checks.push(SystemCheck {
                 id: element.id.clone(),
                 script: with_exports(&element.text, &block),
