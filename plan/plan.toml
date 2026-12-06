@@ -29235,3 +29235,205 @@ files = ["crates/kapel/src/wire_basereview.rs", "crates/kapel/src/wire_rebaselin
 size = 90
 check = "cargo test -p kapel"
 what = """Part of R-111. Where the base version of the requirements is made (the baseline step: crates/kapel/src/wire_basereview.rs and crates/kapel/src/wire_rebaseline.rs; find the first baseline_made event), for a project of kind Existing refuse it unless the journal holds an owner word on the recovered view of this project (reuse the WordKind that the view retelling confirmation records; subject target the project's recovered requirements) whose verdict is not No, and refuse it while kapel_reqs::recovered::check of the project's recovered requirements file (.kapel/recovered.toml, parsed by recovered::parse) lists problems. The refusal text names the missing word or the problem. New projects are unchanged. Tests: an existing project without the word is refused; with the word and a valid file it passes; a requirement with the mark assumed and no code link is refused naming its id."""
+
+# ---------- units added by a sub-center for item P-065: SC-117: requirements norms (R-148, R-146, R-149, R-156)
+
+[[unit]]
+id = "U-2632"
+item = "P-065"
+title = "kapel-env: element kind Data, a data element the engine reads and agents never get"
+deps = ["U-2587"]
+files = ["crates/kapel-env/src/class.rs"]
+size = 40
+check = "cargo test -p kapel-env -p kapel-wire -p kapel-pages -p kapel-system"
+what = """Part of R-148, R-146, R-149: lists of topics, wording and test marks are data of the system. Add ElementKind::Data in crates/kapel-env/src/class.rs (doc: a TOML data element of the system that the engine reads, never run, never given to agents); make ElementKind::is_declaration() true for it too, so every place that treats Setting, Norm and Signs as not runnable and not a rule treats Data the same way. Tests: serde round trip of the kind; is_declaration is true for Data; a package with a Data element validates."""
+
+[[unit]]
+id = "U-2633"
+item = "P-065"
+title = "kapel-env: read the data kind and the list of topics of a Data element"
+deps = ["U-2632"]
+files = ["crates/kapel-env/src/datadecl.rs", "crates/kapel-env/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-env"
+what = """New module crates/kapel-env/src/datadecl.rs (register in lib.rs). A Data element text is TOML with a key kind: topics, wording or test_mark. Add pub fn data_kind(text) -> Result<String, DataError> and pub fn parse_topics(text) -> Result<Vec<TopicSpec>, DataError>, TopicSpec {name: String, aliases: Vec<String>}, from tables [[topic]] with name and optional aliases. Refuse: no kind, a kind that is not the asked one, a blank or duplicate topic name (compare lower case). Own error enum DataError with readable messages. Tests for each refusal and one good text."""
+
+[[unit]]
+id = "U-2634"
+item = "P-065"
+title = "kapel-env: wording lists and test marks read from Data elements"
+deps = ["U-2633"]
+files = ["crates/kapel-env/src/datadecl.rs"]
+size = 80
+check = "cargo test -p kapel-env"
+what = """In crates/kapel-env/src/datadecl.rs add pub fn parse_wording(text) -> Result<WordingSpec, DataError>, WordingSpec {language: String, stack: Option<String>, vague: Vec<String>, how: Vec<String>}, kind wording; and pub fn parse_test_mark(text) -> Result<TestMarkSpec, DataError>, TestMarkSpec {language: String, extensions: Vec<String>, marker: String}, kind test_mark (extensions written without a dot; marker non blank; at least one extension). Lower-case the language and stack names. Tests for good texts and the refusals (blank marker, no extension, wrong kind)."""
+
+[[unit]]
+id = "U-2635"
+item = "P-065"
+title = "kapel-reqs: topics the requirements cover, found in a requirements file"
+deps = []
+files = ["crates/kapel-reqs/src/topics.rs", "crates/kapel-reqs/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-reqs"
+what = """R-148 engine part. New module crates/kapel-reqs/src/topics.rs (register in lib.rs). pub struct Topic {name: String, aliases: Vec<String>}; pub enum Coverage {Named(Vec<u32>) /* numbers of requirements that name the topic */, NotRelevant(String) /* reason */, Missing}; pub fn coverage(document: &str, topics: &[Topic]) -> Vec<(String, Coverage)>. A requirement names a topic when its heading or its What text holds the topic name or an alias as a whole word, ignoring case (reuse the block parser crates/kapel-reqs/src/doc.rs). A line outside the requirement blocks, in the form 'Not relevant: <topic name>: <reason>' with a non blank reason, marks the topic not relevant; a blank reason does not count. Also pub fn missing(document, topics) -> Vec<String> giving the topics with Missing. Tests: the three cases of the Check text of R-148 (neither requirement nor line is Missing; with the line it is NotRelevant; with a requirement naming it it is Named), alias, blank reason."""
+
+[[unit]]
+id = "U-2636"
+item = "P-065"
+title = "kapel-project: the Requirements step passes only when every topic is covered"
+deps = []
+files = ["crates/kapel-project/src/stepcheck.rs", "crates/kapel-project/src/sample.rs", "crates/kapel/src/wire_steps.rs"]
+size = 60
+check = "cargo test -p kapel-project -p kapel"
+what = """R-148. In crates/kapel-project/src/stepcheck.rs add to Evidence::Requirements a field uncovered_topics: &'a [String]; the evidence passes only when form_check is green and uncovered_topics is empty; the refusal text names the first uncovered topic. Update every caller and test that builds Evidence::Requirements (crates/kapel-project/src/sample.rs, crates/kapel/src/wire_steps.rs) passing an empty slice for now. Tests: a requirements evidence with one uncovered topic does not pass and its refusal names the topic; with none it passes as before."""
+
+[[unit]]
+id = "U-2637"
+item = "P-065"
+title = "kapel-wire: the topics of the project's system and the setting req_characteristics"
+deps = ["U-2633", "U-2635"]
+files = ["crates/kapel-wire/src/reqtopics.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-148. New module crates/kapel-wire/src/reqtopics.rs (register in lib.rs). pub fn uncovered_topics(events: &[Recorded], project: &str, requirements: &str) -> Result<Vec<String>, ReqTopicsError>: when the effective value of the setting req_characteristics (crates/kapel-wire/src/declaredvalue.rs effective_settings) is off or the project has no system, give nothing; otherwise take the Data elements of kind topics of the project's current system (use the enabled elements as declaredvalue.rs does, parse with kapel_env::datadecl::parse_topics), and give kapel_reqs::topics::missing over the requirements text. Error: the declaration cannot be read. Tests with a journal built as the tests of declaredvalue.rs do: setting on and a topic missing gives it; setting off gives nothing; no system gives nothing."""
+
+[[unit]]
+id = "U-2638"
+item = "P-065"
+title = "kapel: the Requirements step is checked against the topics of the project's system"
+deps = ["U-2636", "U-2637"]
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_rebaseline.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-148. In crates/kapel/src/wire_steps.rs, where Evidence::Requirements is built (and where the same requirements check runs again, wire_rebaseline.rs), pass kapel_wire::reqtopics::uncovered_topics for the project instead of the empty slice; a failure to read it counts as a refusal with its text. Test: a project whose system holds a topics element and whose requirements file names no topic does not pass the Requirements step and the refusal names the topic; adding a 'Not relevant: <topic>: <reason>' line makes it pass."""
+
+[[unit]]
+id = "U-2639"
+item = "P-065"
+title = "kapel: default system content of the requirements group: the nine characteristics as topics"
+deps = ["U-2633"]
+files = ["templates/default-system/data/topics-requirements.toml", "crates/kapel/src/defaultreq.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/defaultsystem.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-156, R-148. New file templates/default-system/data/topics-requirements.toml: kind = 'topics' and a [[topic]] for each of the nine characteristics of ISO/IEC 25010:2023 (functional suitability, performance efficiency, compatibility, interaction capability, reliability, security, maintainability, flexibility, safety), with a short alias list where the plain word helps (for example 'speed' for performance efficiency). New module crates/kapel/src/defaultreq.rs (register in lib.rs) with pub fn elements() -> Vec<Element> giving Data elements (id 'data-topics-requirements', kind Data, class quality, enabled) from the files under templates/default-system/data via include_str. Chain it into defaultsystem::elements() with one line. Tests: the element parses with kapel_env::datadecl::parse_topics to nine topics; the setting req_characteristics is on by default."""
+
+[[unit]]
+id = "U-2640"
+item = "P-065"
+title = "kapel-reqs: the form check takes the list of words that say how"
+deps = []
+files = ["crates/kapel-reqs/src/wording.rs", "crates/kapel-reqs/src/form.rs"]
+size = 60
+check = "cargo test -p kapel-reqs"
+what = """R-146 engine part. In crates/kapel-reqs/src/wording.rs the words that say how are a fixed array HOW. Add pub fn check_with_lists(document: &str, vague: &[&str], how: &[&str]) -> Report in form.rs (check_with keeps working by passing the built-in HOW list, exported as pub const HOW_DEFAULT) and thread the list through wording::check. Tests: a custom how word quoted in What is a finding; a word of the default list is not a finding when the list given omits it; the existing tests stay green."""
+
+[[unit]]
+id = "U-2641"
+item = "P-065"
+title = "kapel-wire: the wording lists of the project's system chosen by language and stack"
+deps = ["U-2634", "U-2640"]
+files = ["crates/kapel-wire/src/reqwording.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-146. New module crates/kapel-wire/src/reqwording.rs (register in lib.rs). pub struct Lists {vague: Vec<String>, how: Vec<String>}; pub fn lists(events: &[Recorded], project: &str, stacks: &[String]) -> Result<Option<Lists>, ReqWordingError>: from the Data elements of kind wording of the project's current system (parse_wording), take those whose language equals the effective value of the setting req_wording_language (a words value; the first word) and whose stack is none or one of stacks (compare lower case); give the union of their lists. None when the project has no system or no list matches (the caller then keeps the built-in lists). Tests: a language list alone; a stack list added for a project of that stack and left out for another; a second language not mixed in; no system gives None."""
+
+[[unit]]
+id = "U-2642"
+item = "P-065"
+title = "kapel: the requirements form check uses the lists of the project's system"
+deps = ["U-2641", "U-2638"]
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_rebaseline.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-146. In crates/kapel/src/wire_steps.rs and wire_rebaseline.rs, where kapel_reqs::form::check runs on the project's requirements, use kapel_wire::reqwording::lists (stacks from the project's recorded stack record) with form::check_with_lists when it gives a list, else the built-in check. Test: a project whose system declares the vague word 'snappy' has a requirements file with it refused with the finding naming the word; a project without such a list is unchanged."""
+
+[[unit]]
+id = "U-2643"
+item = "P-065"
+title = "kapel: default system content: English lists of vague words and of words that say how, by stack"
+deps = ["U-2639", "U-2634", "U-2640"]
+files = ["templates/default-system/data/wording-en.toml", "templates/default-system/data/wording-en-rust.toml", "templates/default-system/data/wording-en-typescript.toml", "templates/default-system/data/wording-en-python.toml", "crates/kapel/src/defaultreq.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-156, R-146. Files under templates/default-system/data: wording-en.toml (kind wording, language english, no stack; vague = the list kapel_reqs::wording::VAGUE, how = the list HOW_DEFAULT), and wording-en-rust.toml, wording-en-typescript.toml, wording-en-python.toml (stack set; how words naming the common crates, packages and keywords of that stack that must not stand in a What line; at least eight each). Register them in crates/kapel/src/defaultreq.rs as Data elements (ids data-wording-en and data-wording-en-<stack>). Tests: every element parses with parse_wording; the English list equals the built-in vague list; each stack file has its stack name."""
+
+[[unit]]
+id = "U-2644"
+item = "P-065"
+title = "kapel: default system content: Russian lists of vague words and of words that say how"
+deps = ["U-2643"]
+files = ["locales/wording/ru.toml", "crates/kapel/src/defaultreq.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-156, R-146. The Russian word lists live under locales/ only. New file locales/wording/ru.toml: kind wording, language russian, vague = the Russian counterparts of the English vague list (at least twenty phrases), how = Russian terms that name code (at least five). Register it in crates/kapel/src/defaultreq.rs as the Data element data-wording-ru (include_str of the locales file). Tests: it parses with parse_wording; language is russian; the setting req_wording_language still defaults to english."""
+
+[[unit]]
+id = "U-2645"
+item = "P-065"
+title = "kapel-reqs: requirement marks found in test source text"
+deps = []
+files = ["crates/kapel-reqs/src/testmarks.rs", "crates/kapel-reqs/src/lib.rs"]
+size = 60
+check = "cargo test -p kapel-reqs"
+what = """R-149 engine part. New module crates/kapel-reqs/src/testmarks.rs (register in lib.rs). pub fn marked(source: &str, marker: &str) -> Vec<(u32, u32)>: every pair (line number from 1, requirement number) where a line holds the marker followed by one or more requirement numbers written R-<digits>, separated by commas or spaces (for example '// covers: R-012, R-013'); only numbers that follow the marker on the same line count. Tests: two numbers on one line; two lines; a number before the marker is ignored; no marker gives nothing."""
+
+[[unit]]
+id = "U-2646"
+item = "P-065"
+title = "kapel-reqs: the requirement to test table and the share of requirements no test names"
+deps = ["U-2645"]
+files = ["crates/kapel-reqs/src/trace.rs", "crates/kapel-reqs/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-reqs"
+what = """R-149. New module crates/kapel-reqs/src/trace.rs (register in lib.rs). pub struct Table {rows: Vec<(u32, Vec<String>)> /* requirement number to test file paths that name it */, untested: Vec<u32>}; pub fn build(document: &str, sources: &[(String, String)], marker: &str) -> Table, using doc::parse for the requirement numbers and testmarks::marked on each (path, text); a requirement whose Check field is not a test is left out of the table. pub fn share(&self) -> (usize, usize) giving (untested, total). Test: the Check text of R-149: 3 requirements and tests naming two of them gives two rows with their tests, the third untested, share (1, 3)."""
+
+[[unit]]
+id = "U-2647"
+item = "P-065"
+title = "kapel-reqs: a unit linked to a requirement checked by a test must add a test naming it"
+deps = ["U-2645"]
+files = ["crates/kapel-reqs/src/tracegate.rs", "crates/kapel-reqs/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-reqs"
+what = """R-149 gate part. New module crates/kapel-reqs/src/tracegate.rs (register in lib.rs). pub fn lacking(document: &str, parents: &[u32], added: &[(String, String)], marker: &str) -> Vec<u32>: of the parent requirements of the unit's plan item whose Check field says test, those that no added or changed file in added (path, added text) names with the marker. Tests: parent with test Check and no mark in the added text is lacking; with the mark is not; a parent whose Check is not a test is never lacking; no parents gives nothing."""
+
+[[unit]]
+id = "U-2648"
+item = "P-065"
+title = "kapel-wire: the unit gate applies the setting req_traceability"
+deps = ["U-2647", "U-2593"]
+files = ["crates/kapel-wire/src/gatepath.rs", "crates/kapel-wire/src/codegate.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-149. In crates/kapel-wire (the module that composes the unit gate steps, gatepath.rs; read how the weakened tests step is composed there) add a step 'traceability' that, per the effective value of the setting req_traceability (off: no step; report: the step runs and its findings are journaled as findings but the unit stays green; gate: the step is red) takes the unit's plan item parents, the changed files with their added text and the test mark of the project's system (Data kind test_mark, by file extension) and gives kapel_reqs::tracegate::lacking as findings 'finding: requirements | R-<n> has no test naming it in this unit'. No mark data in the system means no step. Tests: gate value red for a unit with a lacking parent and green with the mark added; report value green with the finding; off value no step."""
+
+[[unit]]
+id = "U-2649"
+item = "P-065"
+title = "kapel-wire: the table requirement to tests of the main branch of a project"
+deps = ["U-2646", "U-2634"]
+files = ["crates/kapel-wire/src/reqtrace.rs", "crates/kapel-wire/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-149. New module crates/kapel-wire/src/reqtrace.rs (register in lib.rs). pub fn table_of(events, project, requirements: &str, files: &[(String, String)]) -> Result<Option<Table>, ReqTraceError>: with the test mark elements of the project's current system (parse_test_mark), keep from files (path, text) those whose extension is in a mark's extensions and build kapel_reqs::trace::build with that mark's marker (several marks: build with each and join: a requirement counts as tested when any table names it). None when the setting req_traceability is off or the system has no mark data. Tests: the three requirements case through the journal; off gives None."""
+
+[[unit]]
+id = "U-2650"
+item = "P-065"
+title = "kapel-pages: the untested requirements of the baseline shown for the project"
+deps = ["U-2646"]
+files = ["crates/kapel-pages/src/untested.rs", "crates/kapel-pages/src/lib.rs"]
+size = 50
+check = "cargo test -p kapel-pages"
+what = """R-149. New module crates/kapel-pages/src/untested.rs (register in lib.rs): pub struct UntestedPage {untested: Vec<u32>, total: usize, share_percent: u32} and pub fn page(table: &kapel_reqs::trace::Table) -> UntestedPage (share rounded down; zero total gives zero). Put the data only; no terminal drawing. Tests: the 1 of 3 case gives 33 percent and the number of the untested requirement."""
+
+[[unit]]
+id = "U-2651"
+item = "P-065"
+title = "kapel: default system content: the test mark of Rust, TypeScript and Python"
+deps = ["U-2644", "U-2634"]
+files = ["templates/default-system/data/testmark-rust.toml", "templates/default-system/data/testmark-typescript.toml", "templates/default-system/data/testmark-python.toml", "crates/kapel/src/defaultreq.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-156, R-149. Files under templates/default-system/data: testmark-rust.toml (kind test_mark, language rust, extensions rs, marker 'covers:'), testmark-typescript.toml (ts, tsx, js, jsx), testmark-python.toml (py); the marker is written after the comment sign, for example '// covers: R-012'. Register them in crates/kapel/src/defaultreq.rs as Data elements data-testmark-<language>. Tests: each parses with parse_test_mark; the setting req_traceability keeps gate for a new project and report for an existing one."""
