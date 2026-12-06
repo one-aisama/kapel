@@ -13,7 +13,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_name_from_the_closed_list_gives_its_kind_and_any_other_gives_none() {
-        assert_eq!((kind_of("long"), kind_of("forever")), (Some(RunKind::Long), None));
+    fn a_name_from_the_closed_list_gives_its_kind() {
+        assert_eq!(kind_of("long"), Some(RunKind::Long));
+    }
+
+    #[test]
+    fn a_name_outside_the_closed_list_gives_none() {
+        assert_eq!(kind_of("forever"), None);
     }
 }
