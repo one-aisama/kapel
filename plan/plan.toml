@@ -31356,3 +31356,45 @@ files = ["crates/kapel-claude/examples/fake_claude.rs", "crates/kapel-claude/tes
 size = 90
 check = "cargo test -p kapel-claude"
 what = """R-133. crates/kapel-claude/examples/fake_claude.rs is the crate's cross-platform stand-in used by tests/ (see tests/common/mod.rs fake_claude()). Move the three tests that are Unix-only only because they use `sh`: from src/process.rs tests `spawn_in_starts_the_child_in_the_given_folder` goes to tests/process.rs (add a fake_claude mode that prints one JSON line {"type":"echo","cwd":...} with its working folder; build the JSON with serde_json so backslashes are escaped); from src/session.rs tests the mcp_message test goes to tests/session.rs (add a mode doing what the SERVING script does: read a line, print the control_request, read a line, print {"type":"echo","got":<that line>}), and `start_in_a_missing_folder_is_an_error` goes there too with the stand-in as the program. The process group tests (with_helper) and the busy program file test stay in src as Unix-only by nature: say why in a one-line comment. Every moved test keeps its time limits and closes its child. Verify with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel-claude`; never connect to the Windows machine yourself."""
+
+# ---------- units added by a sub-center for item P-084: non-blocking review notes of the Windows device fault units
+
+[[unit]]
+id = "U-2829"
+item = "P-084"
+title = "gate refusal for a system with no step: withdraw the notification and journal each commit"
+deps = []
+files = ["crates/kapel/src/othersystems.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-064, R-072, review note of U-2788: crates/kapel/src/othersystems.rs refuse: the inbox item of a system with no gate step is never withdrawn, and while it waits a later commit of the same unit gets the red mark but no new system_gate_refused event. Withdraw the item once the project marks a step for that system (the same way other inbox items are withdrawn), journal system_gate_refused once per commit, and word the reason without 'marked' for a system other than windows. Tests in the same file, failing before the change."""
+
+[[unit]]
+id = "U-2830"
+item = "P-084"
+title = "restart: a withdrawn hand-in is not gated again"
+deps = []
+files = ["crates/kapel/src/resume.rs", "crates/kapel/src/recover.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """review note of U-2789: crates/kapel/src/resume.rs collects handed-in units without the Running status check that orphan_units has: a unit withdrawn during review would have its gate run again after a restart with no reviewer behind it. Collect only units that are still Running. Add tests: a withdrawn handed-in unit spawns no gate after restart; a hand-in of an earlier run followed by a new run still leaves the unit orphaned."""
+
+[[unit]]
+id = "U-2831"
+item = "P-084"
+title = "ssh watcher test: no chance failure when the core is slow to start the watcher"
+deps = ["U-2829"]
+files = ["crates/kapel/src/remotelaunch.rs"]
+size = 20
+check = "cargo test -p kapel"
+what = """review note of U-2786: the test that kills a stand-in core during the upload kills it as soon as the stand-in ssh has written its pid, which can be before the core started the watcher process (crates/kapel-device/src/sshchild.rs run_bounded). Make the stand-in wait shortly before it writes its pid, or have the test wait for a sign that the watcher runs."""
+
+[[unit]]
+id = "U-2832"
+item = "P-084"
+title = "small cleanups of the Windows device fixes"
+deps = ["U-2830"]
+files = ["crates/kapel-wire/src/usagemeter.rs", "crates/kapel-sessions/src/writeguard.rs", "crates/kapel-sessions/src/bashguard.rs", "crates/kapel-project/src/localproject.rs"]
+size = 30
+check = "cargo test -p kapel-wire -p kapel-sessions -p kapel-project"
+what = """review notes of U-2784, U-2785, U-2787: crates/kapel-wire/src/usagemeter.rs uses the LOCAL_DEVICE constant of gateresult.rs instead of the literal; in crates/kapel-sessions the Linux assertions of the Git-Bash conversion prove nothing: replace them with one that allows /c/work/unit/a under the Linux root /c/work/unit; in crates/kapel-project/src/localproject.rs the match arm that names the unfit character must name a newline only for a newline."""
