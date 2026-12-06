@@ -31054,3 +31054,15 @@ files = ["crates/kapel-runs/src/listfetch.rs", "crates/kapel-runs/src/lib.rs"]
 size = 90
 check = "cargo test -p kapel-runs listfetch"
 what = """New module crates/kapel-runs/src/listfetch.rs (mod line in lib.rs): `Request` (GET or POST with body), `Lists {advisory, registry: Option<PathBuf>}`, `fetch_lists(folder, dest, fetch: &dyn Fn(Request) -> Option<String>) -> Lists` that uses listcollect::collect, listdeps, listosv and listreg, and writes the two list files into `dest`; a list is None when no dependency exists or a fetch failed (never invented data). Tests with a fake fetcher only, no network. Draft: the dropped unit's code is on branch unit/U-2794 (`git show unit/U-2794:crates/kapel-runs/src/listfetch.rs`); take only this part (without the collecting function)."""
+
+# ---------- units added by a sub-center for item P-083: main is red on Windows: a test stand-in of the running core skips the access key
+
+[[unit]]
+id = "U-2802"
+item = "P-083"
+title = "The fake core of the register test admits clients as the server does"
+deps = ["U-2775"]
+files = ["crates/kapel/src/wire_projectcli.rs"]
+size = 20
+check = "cargo test -p kapel -- wire_projectcli"
+what = """R-142. The test a_running_core_is_asked_to_register_and_a_step_is_refused in crates/kapel/src/wire_projectcli.rs fails on Windows: its stand-in core binds a bare listener, so channel::connect (used by ask_core) finds no access key file, ask_core says no core answers and register is refused as on a stopped core. Test-only fix, following the stand-in of crates/kapel/src/stop.rs: after bind call kapel_core::channel::owner_only on the socket, and call kapel_core::channel::admit on every accepted stream. The probe connection must be admitted too before it is dropped (so the client's key write cannot hit a closed peer); its admit result may be ignored. The second connection requires admit to succeed before the lines are read. Both calls are no-ops or a mode change on Linux; no cfg switch, no change of product code, no assertion weakened."""
