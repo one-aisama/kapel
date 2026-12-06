@@ -368,7 +368,6 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn a_failed_reviewer_run_is_tried_again_after_the_pause() -> Result<(), Box<dyn std::error::Error>> {
         use crate::wire_rebaseline::tests::{based, stand_in};
-        use std::os::unix::fs::PermissionsExt;
         let dir = Dir::new("keeper-retry")?;
         crate::remoteclone::core_git(&dir.0, &["init", "-q", "-b", "main"])?;
         let mut events = based(&dir, "old")?;
@@ -387,8 +386,7 @@ mod tests {
             flag.display()
         );
         let claude = dir.0.join("claude-twice.sh");
-        std::fs::write(&claude, script)?;
-        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755))?;
+        crate::testdir::write_exec(&claude, &script)?;
         let host = Host::new()?;
         let mut keeper = StepKeeper::new(dir.0.clone(), claude.to_string_lossy().into_owned(), Limiter::default());
         keeper.pause = Duration::from_millis(300);
