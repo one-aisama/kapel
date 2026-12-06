@@ -15,14 +15,21 @@ pub fn add_line_signs(signs: &mut TestSigns, path: &str, source: &str, language:
         .collect();
     let count =
         |text: &str, patterns: &[String]| -> usize { patterns.iter().map(|p| text.matches(p.as_str()).count()).sum() };
+    // First line of the block attached to a test start: contiguous non-blank lines directly above it, at most two.
+    let attached = |at: usize, floor: usize| -> usize {
+        (at.saturating_sub(2).max(floor)..at)
+            .rev()
+            .take_while(|&l| !lines[l].trim().is_empty())
+            .last()
+            .unwrap_or(at)
+    };
     for (i, (at, name)) in starts.iter().enumerate() {
-        let end = starts.get(i + 1).map_or(lines.len(), |next| next.0);
+        let floor = if i == 0 { 0 } else { starts[i - 1].0 + 1 };
+        let before = lines[attached(*at, floor)..*at].join("\n");
+        let next = starts.get(i + 1).map(|next| next.0);
+        let end = next.unwrap_or(lines.len());
         let body = lines[*at..end].join("\n");
-        let own_end = starts
-            .get(i + 1)
-            .map_or(end, |next| next.0.saturating_sub(2).max(at + 1));
-        let own = lines[*at..own_end].join("\n");
-        let before = lines[at.saturating_sub(2)..*at].join("\n");
+        let own = lines[*at..next.map_or(end, |n| attached(n, at + 1))].join("\n");
         let key = format!("{path}::{name}");
         let checks = u32::try_from(count(&body, &language.checks)).unwrap_or(u32::MAX);
         let sum = signs.checks.entry(key.clone()).or_default();
@@ -65,7 +72,7 @@ mod tests {
     }
 
     fn python() -> LanguageSigns {
-        language(&["def test_"], &["@pytest.mark.skip"], &["assert "])
+        language(&["def test_"], &["@pytest.mark.skip", "pytest.skip("], &["assert "])
     }
 
     fn typescript() -> LanguageSigns {
@@ -97,6 +104,15 @@ mod tests {
         add_line_signs(&mut signs, "t.py", src, &python());
         let skipped: Vec<_> = signs.skipped.iter().cloned().collect();
         assert_eq!(skipped, ["t.py::b"]);
+    }
+
+    #[test]
+    fn skip_on_the_last_body_line_stays_with_its_test() {
+        let mut signs = TestSigns::default();
+        let src = "def test_a():\n    assert 1\n    pytest.skip(\"x\")\n\ndef test_b():\n    assert 1\n";
+        add_line_signs(&mut signs, "t.py", src, &python());
+        let skipped: Vec<_> = signs.skipped.iter().cloned().collect();
+        assert_eq!(skipped, ["t.py::a"]);
     }
 
     #[test]
