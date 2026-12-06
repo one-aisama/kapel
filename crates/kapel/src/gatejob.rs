@@ -178,59 +178,55 @@ pub(crate) fn spawn_gate_telling(
             findingsjournal::tell_ends(to, of, &folder, &run.gate);
             findingsjournal::tell(to, of, &folder, &run.gate, &limiter, &sandbox);
         }
-        if let Some(commands) = mutants.filter(|_| run.gate.outcome() == RunOutcome::Green) {
-            let name = "mutants".to_owned();
-            let base = base_of(&units, &unit);
-            let changed = base
-                .as_deref()
-                .and_then(|base| crate::touched::changed(&repo, base, &commit));
-            if let Some(why) = pick.skipped(changed.as_deref()) {
-                let place = Finding {
-                    place: Place::Unknown,
-                    text: why,
-                };
-                // A feed that is gone journals nothing any more.
-                if let Some(to) = &findings {
-                    drop(to.send(Told::Findings(CheckFindings {
-                        unit: unit.clone(),
-                        commit: commit.clone(),
-                        check: name,
-                        findings: vec![place],
-                    })));
-                }
-            } else {
-                if let Some(started) = started {
-                    drop(started.send(name.clone()));
-                }
-                let list = ListAsk {
-                    project,
-                    limiter,
-                    timeout: commands.timeout,
-                };
-                let (exit, busy) = match base {
-                    Some(base) => mutants_exit(
-                        &MutantAsk {
-                            list,
-                            repo,
-                            folder: folder.clone(),
-                            base,
-                            commit,
-                            commands,
-                            // Beside the unit folders, outside every agent's write root.
-                            store: units.join(format!("{unit}.mutants.json")),
-                            pick,
-                        },
-                        &cancel,
-                        findings.as_ref().map(|to| (to, unit.as_str())),
-                    ),
-                    None => {
-                        eprintln!("kapel: no mutants for unit {unit:?}: it has no base");
-                        (None, false)
-                    }
-                };
-                run.limiter_busy |= busy;
-                run.gate.steps.push(StepResult { name, exit });
+        let green = run.gate.outcome() == RunOutcome::Green;
+        let changed = base_of(&units, &unit).and_then(|base| crate::touched::changed(&repo, &base, &commit));
+        let why = pick.skipped(changed.as_deref()).filter(|_| green && mutants.is_some());
+        if let Some(why) = why {
+            // A feed that is gone journals nothing any more.
+            if let Some(to) = &findings {
+                drop(to.send(Told::Findings(CheckFindings {
+                    unit: unit.clone(),
+                    commit: commit.clone(),
+                    check: "mutants".to_owned(),
+                    findings: vec![Finding {
+                        place: Place::Unknown,
+                        text: why,
+                    }],
+                })));
             }
+        } else if let Some(commands) = mutants.filter(|_| green) {
+            let name = "mutants".to_owned();
+            if let Some(started) = started {
+                drop(started.send(name.clone()));
+            }
+            let list = ListAsk {
+                project,
+                limiter,
+                timeout: commands.timeout,
+            };
+            let (exit, busy) = match base_of(&units, &unit) {
+                Some(base) => mutants_exit(
+                    &MutantAsk {
+                        list,
+                        repo,
+                        folder: folder.clone(),
+                        base,
+                        commit,
+                        commands,
+                        // Beside the unit folders, outside every agent's write root.
+                        store: units.join(format!("{unit}.mutants.json")),
+                        pick,
+                    },
+                    &cancel,
+                    findings.as_ref().map(|to| (to, unit.as_str())),
+                ),
+                None => {
+                    eprintln!("kapel: no mutants for unit {unit:?}: it has no base");
+                    (None, false)
+                }
+            };
+            run.limiter_busy |= busy;
+            run.gate.steps.push(StepResult { name, exit });
         }
         // A red gate keeps its folder, so the cause stays to be read; a failed removal must not
         // change the result of the gate.
