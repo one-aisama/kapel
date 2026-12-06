@@ -7,6 +7,7 @@ use crate::devprobe::probe_this_device;
 use crate::host::{Host, Launching, Tag};
 use crate::localos::local_os;
 use crate::placer::lacks;
+use crate::projectkeys::KeySpec;
 use crate::sessionnumbers::next_number;
 use crate::sessiontask::Pin;
 use crate::unitdirs;
@@ -104,6 +105,8 @@ pub struct LocalHarness {
     read_limit: Option<u64>,
     /// The Claude Code versions the device cards record.
     device_versions: CardVersions,
+    /// The keys the local config names for this project (R-070); empty when it names none.
+    project_keys: Vec<KeySpec>,
 }
 
 impl LocalHarness {
@@ -118,7 +121,19 @@ impl LocalHarness {
             facts: None,
             read_limit: Settings::default_of("read_limit_lines"),
             device_versions: CardVersions::default(),
+            project_keys: Vec::new(),
         }
+    }
+
+    /// The keys of this project that the local config names (R-070).
+    pub fn with_project_keys(mut self, keys: Vec<KeySpec>) -> LocalHarness {
+        self.project_keys = keys;
+        self
+    }
+
+    #[allow(dead_code, reason = "the run environment reads the keys in the next unit")]
+    pub(crate) fn project_keys(&self) -> &[KeySpec] {
+        &self.project_keys
     }
 
     /// The read limit of the served settings; None keeps the built-in default.
@@ -435,6 +450,27 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
             pin: None,
         };
         Ok(LocalHarness::new(parts, 7))
+    }
+
+    #[test]
+    fn the_harness_holds_the_keys_of_its_project_and_none_by_default() -> Outcome {
+        let dir = temp("keys");
+        let config = "[[project_key]]\nproject = 'demo'\nname = 'A_KEY'\nenv = 'X_A'\n\
+                      [[project_key]]\nproject = 'other'\nname = 'B_KEY'\nenv = 'X_B'\n\
+                      [[project_key]]\nproject = 'demo'\nname = 'C_KEY'\nenv = 'X_C'\n";
+        assert!(harness(&dir, "claude")?.project_keys().is_empty());
+        let keys = crate::projectkeys::keys_of(config, "demo")?;
+        let held = harness(&dir, "claude")?.with_project_keys(keys);
+        let names: Vec<&str> = held.project_keys().iter().map(|k| k.name.as_str()).collect();
+        assert_eq!(names, ["A_KEY", "C_KEY"]);
+        let none = crate::projectkeys::keys_of(config, "absent")?;
+        assert!(
+            harness(&dir, "claude")?
+                .with_project_keys(none)
+                .project_keys()
+                .is_empty()
+        );
+        Ok(())
     }
 
     #[cfg(unix)]
