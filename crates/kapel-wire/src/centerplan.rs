@@ -326,7 +326,7 @@ mod tests {
             // Not a file of U-1, which is running and holds its files (R-038).
             files: vec!["b.rs".into()],
             size: 9,
-            check: "test".into(),
+            check: "cargo test".into(),
         };
         apply_mark(&mut core, "demo", "s-1", &base, "U-1-F1", &mark).map_err(|e| format!("{e:?}"))?;
         let view = with_cuts(&base, core.events_after(0), "demo");

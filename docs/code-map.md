@@ -80,6 +80,7 @@
 | `crates/kapel-env/src/rollback.rs` | Package history with restore, and the response to a broken guard: block and restore the previous version. |
 | `crates/kapel-env/src/rulefollowup.rs` | What follows a violated text rule: a plan item to make it a guard or check, or a clarification (R-087). |
 | `crates/kapel-env/src/rulescore.rs` | Where a rule is put, and the rules core must not be longer than its limit, or the check is red (R-085). |
+| `crates/kapel-env/src/toolneed.rs` | Tools a unit needs that a device card's programs do not list, and the install note. |
 | `crates/kapel-env/src/violation.rs` | Record of a violated text rule: which rule, where, who (R-087). |
 | `crates/kapel-gate/src/addedfinding.rs` | A finding of an added reviewer question must name a rule or a requirement (R-147). |
 | `crates/kapel-gate/src/batch.rs` | One review for a batch of small units of one module, one verdict each (R-057). |
@@ -244,6 +245,7 @@
 | `crates/kapel-project/src/registry.rs` | The "project registered" journal event and the project registry folded from the journal (R-108). |
 | `crates/kapel-project/src/retelling.rs` | The retelling to the owner, confirmed only by the owner's word (R-023). |
 | `crates/kapel-project/src/rulescore.rs` | The rules core of a new project, built from its principles and the general code rules, and its limit (R-109). |
+| `crates/kapel-project/src/rulesort.rs` | Sorting of an old text rule into guard, check, core, skill or outdated by its marks (R-114, R-085). |
 | `crates/kapel-project/src/rulessource.rs` | Which set of code rules a rules core was built from, as the journal keeps it (R-095). |
 | `crates/kapel-project/src/sample.rs` | A sound sample project "p" that passes every template step, for tests (R-109). |
 | `crates/kapel-project/src/sensitive.rs` | The sensitive paths of a project: which changed files touch them and which names are refused. |
@@ -569,6 +571,7 @@
 | `crates/kapel-wire/src/itemoutcome.rs` | The outcome of a plan item at the end of a wave is checked and recorded (R-043, R-044, R-045). |
 | `crates/kapel-wire/src/itemstatus.rs` | Statuses of plan items, computed from their outcomes and unit statuses, recorded on change (R-040). |
 | `crates/kapel-wire/src/keeperwire.rs` | A rule violated twice reaches its counter and is offered to the rules keeper (R-090, R-094). |
+| `crates/kapel-wire/src/knownredlog.rs` | Known red of an existing project, recorded in the journal and replayed (R-112). |
 | `crates/kapel-wire/src/lib.rs` | Wiring: connects the module libraries to the journal and to each other (R-099, R-100). |
 | `crates/kapel-wire/src/lifecycle_system_tests.rs` | Tests: the system of a project and the life cycle of a system, end to end on a real journal (R-135, R-136). |
 | `crates/kapel-wire/src/lifecycle_tests.rs` | Tests: an archived project is stopped but stays readable, and works again after the return (R-134). |
@@ -596,6 +599,7 @@
 | `crates/kapel-wire/src/refusals.rs` | Journal record of a unit rejected by the give-out check, with the conditions named (R-037). |
 | `crates/kapel-wire/src/release.rs` | A version moving to stable is recorded in the journal (R-042). |
 | `crates/kapel-wire/src/releasekeepwire.rs` | Whether a release keeps the files of its release checks (setting release_files), and the journal record of what it kept (R-152). |
+| `crates/kapel-wire/src/releaserun.rs` | The release checks of a project's system run in the commit of a released version, and the files they name are kept (R-152). |
 | `crates/kapel-wire/src/reportcase.rs` | The oldest report the center has not read, the task made of it and the record that it was read (R-016, R-091). |
 | `crates/kapel-wire/src/reqtopics.rs` | The topics of the project's system that the requirements text does not cover yet (R-148). |
 | `crates/kapel-wire/src/reqtrace.rs` | The table of requirements to the tests of a project's main branch, by the marks of its system (R-149). |

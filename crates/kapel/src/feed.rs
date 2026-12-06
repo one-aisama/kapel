@@ -1209,14 +1209,15 @@ mod tests {
         Ok(())
     }
 
-    // Unix only: the stand-in is a shell script.
-    #[cfg(unix)]
     #[test]
     fn lines_drained_in_one_turn_are_one_journal_batch() -> Result<(), Box<dyn std::error::Error>> {
-        const TALKING: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
-            echo '{"type":"system","subtype":"init","session_id":"s","model":"m"}'
-            echo '{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}'
-        ;; esac; done"#;
+        const TALKING: &str = concat!(
+            "serve\non\t\"type\":\"user\"\tprint\t",
+            r#"{"type":"system","subtype":"init","session_id":"s","model":"m"}"#,
+            "\nthen\tprint\t",
+            r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}"#,
+            "\n"
+        );
         let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-batch-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;
         let project = r#"
@@ -1244,8 +1245,7 @@ mod tests {
         // The first call recovers a restart: it comes before any session of this run exists.
         feed.signals(&mut core);
         let before = std::fs::read_to_string(&journal)?.lines().count();
-        let mut launching = crate::sessiontask::tests::launching("sh")?;
-        launching.args = vec!["-c".into(), TALKING.into()];
+        let launching = crate::sessiontask::tests::launching_script(TALKING)?;
         feed.parts.host.launch(launching)?;
         // The open request shows that the host has read the last line, without draining any.
         let asked = || feed.parts.host.talk("7").is_some_and(|talk| talk.ask.is_some());

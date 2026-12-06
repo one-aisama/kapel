@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::projectfiles::load_project_or;
 use crate::reviewevents::review_events;
-use crate::wire_basereview::{review_record, review_requirements};
+use crate::wire_basereview::{recovered_view_word, review_record, review_requirements};
 use crate::wire_steps::{StepEnv, form_report};
 use kapel_core::core::Core;
 use kapel_gate::mark::Fingerprint;
@@ -84,6 +84,7 @@ pub fn make_rebaseline(
     if report.exit_code() != 0 {
         return Err(refused(format!("the form check is red\n{report}")));
     }
+    recovered_view_word(events, project, &files.repo).map_err(refused)?;
     let uncovered =
         uncovered_topics(events, project, &files.requirements).map_err(|error| refused(error.to_string()))?;
     if let Some(topic) = uncovered.first() {
@@ -185,6 +186,8 @@ pub(crate) mod tests {
     use kapel_project::card::ProjectKind;
     use kapel_project::steplog::step_event;
     use kapel_project::template::Step;
+    use kapel_wire::word::word_event;
+    use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
 
@@ -279,6 +282,53 @@ pub(crate) mod tests {
             record_rebaseline(&dir.0, &mut core, who(), "x", "y", &failed)
                 .is_err_and(|e| e.contains("ReviewNotAccepted"))
         );
+        Ok(())
+    }
+
+    /// Journals an Existing "demo" with `recovered` as its file and, when given, the owner's word on it.
+    fn existing(
+        dir: &Dir,
+        recovered: &str,
+        said: Option<Verdict>,
+    ) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
+        std::fs::write(dir.0.join(".kapel/recovered.toml"), recovered)?;
+        let path = dir.0.join("existing.jsonl");
+        let mut journal = Journal::open(&path)?;
+        let (_, event) = register_event(&[], "demo", ProjectKind::Existing, who())?.ok_or("registered")?;
+        journal.append(event)?;
+        if let Some(verdict) = said {
+            let target = format!("recovered@{:x}", Sha256::digest(recovered));
+            let subject = Subject {
+                project: "demo".into(),
+                target,
+            };
+            let word = OwnerWord::new(WordKind::View, "ok".into(), subject, 1, Some(verdict), None, None);
+            journal.append(Event {
+                seq: 2,
+                ..word_event(&word.map_err(|e| format!("{e:?}"))?)
+            })?;
+        }
+        drop(journal);
+        Ok(read_all(&path)?.events)
+    }
+
+    #[test]
+    fn an_existing_project_needs_a_sound_recovered_file_and_the_owners_word() -> Outcome {
+        let dir = Dir::new("recovered")?;
+        let sound = "[[req]]\nid = \"A\"\ntext = \"t\"\nmark = \"assumed\"\ncode = [\"a.rs:1\"]\n";
+        let bare = sound.replace("[\"a.rs:1\"]", "[]");
+        let cases = [
+            (sound, None, "no word of the owner"),
+            (sound, Some(Verdict::No), "no word of the owner"),
+            (bare.as_str(), Some(Verdict::Yes), "A: no code link"),
+        ];
+        for (file, said, text) in cases {
+            let events = existing(&dir, file, said)?;
+            let error = make_rebaseline(&dir.0, &events, who(), "w", "y", &stand_in(&dir.0, "pass")?).err();
+            assert!(matches!(&error, Some(Stop::Refused(e)) if e.contains(text)), "{text}");
+        }
+        let events = existing(&dir, sound, Some(Verdict::Yes))?;
+        assert!(recovered_view_word(&events, "demo", &dir.0).is_ok());
         Ok(())
     }
 
