@@ -1,10 +1,11 @@
-//! Baseline entries of the requirements in the journal: the first from the base version step.
+//! Baseline entries of the requirements in the journal: the first from the base version step, later ones from baseline_made.
 
 use crate::steplog::baseline;
 use kapel_journal::Recorded;
 use serde_json::Value;
 
 const STEP_DONE: &str = "project_step_done";
+const BASELINE_MADE: &str = "baseline_made";
 
 /// One baseline version of the requirements with its record of what and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,7 +20,7 @@ fn text(data: &Value, key: &str) -> String {
     data.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
-/// The entries of the project: only the first baseline, from the counted base version step.
+/// The entries of the project: the first baseline from the base version step, then the baseline_made events.
 pub fn entries(project: &str, events: &[Recorded]) -> Vec<Entry> {
     let Some(first) = baseline(project, events) else {
         return Vec::new();
@@ -32,12 +33,28 @@ pub fn entries(project: &str, events: &[Recorded]) -> Vec<Entry> {
         .find(|data| data.get("baseline").and_then(Value::as_u64) == Some(u64::from(first)))
         .map(|data| text(data, "requirements_sha256"))
         .unwrap_or_default();
-    vec![Entry {
+    let mut list = vec![Entry {
         number: first,
         sha,
         what: "first baseline".to_string(),
         why: "template".to_string(),
-    }]
+    }];
+    let later = events
+        .iter()
+        .map(Recorded::event)
+        .filter(|event| event.project == project && event.kind == BASELINE_MADE)
+        .filter_map(|event| event.data.as_ref())
+        .filter_map(|data| {
+            let number = u32::try_from(data.get("number")?.as_u64()?).ok()?;
+            Some(Entry {
+                number,
+                sha: text(data, "requirements_sha256"),
+                what: text(data, "what"),
+                why: text(data, "why"),
+            })
+        });
+    list.extend(later);
+    list
 }
 
 /// The number of the latest baseline.
@@ -127,6 +144,34 @@ mod tests {
         );
         assert_eq!(current("p", &events), Some(1));
         assert_eq!(current("q", &events), None);
+        Ok(())
+    }
+
+    fn made(project: &str, number: u32, sha: &str, what: &str) -> Event {
+        let data = serde_json::json!({
+            "number": number, "requirements_sha256": sha, "what": what, "why": "owner view changed"
+        });
+        Event {
+            kind: "baseline_made".to_string(),
+            project: project.to_string(),
+            data: Some(data),
+            ..step_event("p", Step::BaseVersion, who())
+        }
+    }
+
+    #[test]
+    fn later_baselines_follow_in_journal_order_and_skip_other_projects() -> Outcome {
+        let mut all = based()?;
+        all.push(made("p", 2, "b", "added a view"));
+        all.push(made("q", 9, "z", "other project"));
+        all.push(made("p", 3, "c", "changed a view"));
+        let events = journaled("later", all)?;
+        let list = entries("p", &events);
+        let numbers: Vec<u32> = list.iter().map(|entry| entry.number).collect();
+        assert_eq!(numbers, vec![1, 2, 3]);
+        assert_eq!((list[2].sha.as_str(), list[2].what.as_str()), ("c", "changed a view"));
+        assert_eq!(list[1].why, "owner view changed");
+        assert_eq!(current("p", &events), Some(3));
         Ok(())
     }
 }
