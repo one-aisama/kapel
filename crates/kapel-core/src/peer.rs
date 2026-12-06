@@ -161,7 +161,11 @@ mod tests {
         server.join().map_err(|_| "server panicked")??;
         let child = String::from_utf8_lossy(&child.stdout);
         assert!(own.contains("\"ack\"") && !own.contains("refused"), "{own}");
-        assert!(child.contains("REPLY") && child.contains("refused"), "{child}");
+        let reply = child.lines().find(|l| l.starts_with("REPLY ")).unwrap_or("");
+        assert!(
+            reply.contains("owner actions come only from the owner") && !reply.contains("\"ack\""),
+            "{child}"
+        );
         Ok(())
     }
 
