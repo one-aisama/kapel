@@ -97,3 +97,54 @@ pub fn answer_version(
         },
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testdir::TestDir;
+    use kapel_wire::fullrun::snapshot_green;
+    use serde_json::json;
+
+    type R = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn units_with_a_change_line_give_entries_under_their_groups() -> R {
+        let dir = TestDir::new("kapel-wire-versions", "entries")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let unit = |id: &str, kind: &str, change: Option<&str>, group: &str| {
+            let mut unit = json!({"id": id, "item": "I", "title": "t", "files": [], "size": 1, "what": "w"});
+            for (key, value) in [
+                ("kind", kind),
+                ("change", change.unwrap_or("")),
+                ("change_group", group),
+            ] {
+                if !value.is_empty() {
+                    unit[key] = json!(value);
+                }
+            }
+            unit
+        };
+        let units = [
+            unit("U-1", "", Some("first"), ""),
+            unit("U-2", "feature", Some("second"), ""),
+            unit("U-3", "feature", None, ""),
+            unit("U-4", "feature", Some("fourth"), "removed"),
+        ];
+        let plan: PlanFile = serde_json::from_value(json!({"wave": 1, "unit": units}))?;
+        let ids: Vec<String> = ["U-1", "U-2", "U-3", "U-4"].map(str::to_owned).to_vec();
+        snapshot_green(&mut core, "demo", 1, "abc", &ids, false)?;
+        let (kinds, entries) = snapshot_kinds(&core, &plan, "abc");
+        let entry = |group, line: &str| Entry {
+            group,
+            line: line.to_owned(),
+        };
+        let expected = vec![
+            entry(Group::Fixed, "first"),
+            entry(Group::Added, "second"),
+            entry(Group::Removed, "fourth"),
+        ];
+        assert_eq!(entries, expected);
+        assert_eq!(kinds, vec![Kind::Fix, Kind::Feature, Kind::Feature, Kind::Feature]);
+        Ok(())
+    }
+}
