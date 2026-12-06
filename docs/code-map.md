@@ -285,6 +285,7 @@
 | `crates/kapel-runs/src/host.rs` | Gate sandbox host: the caller's toolchain locations, all a gate takes from the caller (R-077). |
 | `crates/kapel-runs/src/lib.rs` | Kapel runs: run kinds and strict requirements. |
 | `crates/kapel-runs/src/list.rs` | Run record and the run list in arrival order (R-065, R-069). |
+| `crates/kapel-runs/src/listcollect.rs` | Collects the dependency files of a folder, opening only regular files of a fair size. |
 | `crates/kapel-runs/src/listdeps.rs` | Dependencies read from Cargo.lock and requirements texts for the gate lists. |
 | `crates/kapel-runs/src/listosv.rs` | Advisory request and reply of the OSV service for the gate lists. |
 | `crates/kapel-runs/src/listreg.rs` | Registry page address, publish time and list line of one dependency for the gate lists. |
