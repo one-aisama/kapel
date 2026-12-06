@@ -28,7 +28,7 @@ pub fn peer_pid(stream: &UnixStream) -> Option<u32> {
             None,
         )
     };
-    (status == 0 && returned == size_of::<u32>() as u32).then_some(pid)
+    (status == 0).then_some(pid)
 }
 
 /// The parent process id of `pid`; 0 when it has no parent entry that is alive; `None` when the process list

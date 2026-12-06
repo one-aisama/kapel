@@ -29,9 +29,10 @@ windows-sys = { version = "0.61", features = [
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["net"] }
 
-# Own tables instead of `workspace = true`: every workspace lint is repeated except `unsafe_code`, because the Windows
-# peer lookup calls Win32 (as in kapel-winsandbox).
+# Own tables instead of `workspace = true`: `unsafe_code` is `deny` (not `forbid`) so that only the Windows peer module
+# can allow it; every other lint is repeated from the workspace.
 [lints.rust]
+unsafe_code = "deny"
 unused_must_use = "deny"
 unsafe_op_in_unsafe_fn = "deny"
 
