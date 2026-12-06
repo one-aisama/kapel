@@ -59,8 +59,10 @@ pub(crate) fn register_existing(
             (files.repo.display().to_string(), files.file.name)
         }
         Some(far) => {
+            let folder = quote_sh(&new.folder);
             let file = quote_sh(&format!("{}/.kapel/project.toml", new.folder));
-            let script = linux_script(&format!("[ -f {file} ] || exit 3; cat {file}"));
+            // A folder without the file answers nothing, which is no project; exit 3 means no folder.
+            let script = linux_script(&format!("[ -d {folder} ] || exit 3; [ ! -f {file} ] || cat {file}"));
             let text = String::from_utf8(on_device(far, &script)?).map_err(|e| no_project(e.to_string()))?;
             let file = parse_project(&text).map_err(|e| no_project(e.to_string()))?;
             (new.folder.clone(), file.name)
@@ -268,7 +270,7 @@ mod tests {
     use kapel_system::{record::Author, system::System};
     use kapel_wire::connectionchoice::set_connection_choice;
     use kapel_wire::rolemodel::set_system_role_model;
-    use kapel_wire::systemword::{Asked, create_system};
+    use kapel_wire::systemword::{Asked, copy_system, create_system};
     use serde_json::json;
     use std::time::{Duration, Instant};
 
@@ -508,13 +510,21 @@ mod tests {
             login: "work".into(),
             device: "local".into(),
         }))?;
+        let who: Who = serde_json::from_value(json!({"role": "center", "session": "s7"}))?;
+        let author = Author::new(who).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "kapel",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        copy_system(&mut core, asked, DEFAULT_SYSTEM, "web").map_err(|e| format!("{e:?}"))?;
         let mut pages = Backend::new(HostLive::new(Arc::new(Host::new()?)));
         let mut add = |core: &mut Core, folder: &Path| {
             let action = Action::AddProject {
                 folder: folder.display().to_string(),
                 device: "local".into(),
                 connection: "conn-a".into(),
-                system: DEFAULT_SYSTEM.into(),
+                system: "web".into(),
             };
             pages.act(core, &action)
         };
@@ -527,7 +537,7 @@ mod tests {
         let events = core.events_after(0);
         let mut registered = events.iter().filter(|r| r.event().kind == "project_registered");
         let name = &registered.next_back().ok_or("not registered")?.event().project;
-        assert_eq!(current_system(name, events).as_deref(), Some(DEFAULT_SYSTEM));
+        assert_eq!(current_system(name, events).as_deref(), Some("web"));
         let listed = project_connections(name, events).ok_or("no connections")?;
         assert_eq!(listed.order(), ["conn-a"]);
         Ok(())
