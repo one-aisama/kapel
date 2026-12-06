@@ -4,8 +4,9 @@ use kapel_journal::state::STATUS_KIND;
 use kapel_journal::{Recorded, State};
 use kapel_link::{FinishedWork, Part, PartState, Structure, Work};
 use kapel_model::{ItemStatus, UnitStatus};
-use kapel_plan::{Item, PlanFile, Unit};
+use kapel_plan::{Item, ItemOutcome, PlanFile, Unit};
 use kapel_wire::itemstatus;
+use serde::Deserialize;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
@@ -28,7 +29,7 @@ pub fn structure(plan: &PlanFile, project: &str, events: &[Recorded]) -> Structu
     });
     Structure {
         parts: parts.collect(),
-        finished: finished(plan, events),
+        finished: finished(plan, project, events),
     }
 }
 
@@ -85,9 +86,37 @@ fn part<'a>(item: &Item, units: impl Iterator<Item = &'a Unit>, project: &str, s
     }
 }
 
+/// The entry of an item whose latest outcome withdrew or deferred it (R-044), as of that event.
+fn held_work(item: &Item, project: &str, events: &[Recorded]) -> Option<FinishedWork> {
+    let newest_first = events.iter().rev();
+    let mut own = newest_first.filter(|rec| rec.event().kind == "item_outcome" && rec.event().project == project);
+    let (rec, data) = own.find_map(|rec| {
+        let data = rec
+            .event()
+            .data
+            .as_ref()
+            .filter(|data| data["item"] == item.id.as_str())?;
+        Some((rec, data))
+    })?;
+    let outcome = match ItemOutcome::deserialize(data.get("outcome")?).ok()? {
+        ItemOutcome::Withdraw => "removed",
+        ItemOutcome::Defer => "postponed",
+        _ => return None,
+    };
+    let name = data["reason"]
+        .as_str()
+        .map_or_else(|| item.title.clone(), |r| format!("{}: {r}", item.title));
+    Some(FinishedWork {
+        unit: item.id.clone(),
+        name,
+        at_ms: rec.at_ms(),
+        outcome: outcome.to_string(),
+    })
+}
+
 /// Newest first; the time is that of the move into merged or done, not of a later move between them.
-fn finished(plan: &PlanFile, events: &[Recorded]) -> Vec<FinishedWork> {
-    let mut since: BTreeMap<&str, u64> = BTreeMap::new();
+fn finished(plan: &PlanFile, project: &str, events: &[Recorded]) -> Vec<FinishedWork> {
+    let mut since: BTreeMap<&str, (u64, UnitStatus)> = BTreeMap::new();
     for rec in events {
         let event = rec.event();
         if event.kind != STATUS_KIND {
@@ -99,7 +128,7 @@ fn finished(plan: &PlanFile, events: &[Recorded]) -> Vec<FinishedWork> {
             continue;
         };
         if is_finished(status) {
-            since.entry(unit).or_insert(rec.at_ms());
+            since.entry(unit).or_insert((rec.at_ms(), status));
         } else {
             since.remove(unit);
         }
@@ -108,14 +137,16 @@ fn finished(plan: &PlanFile, events: &[Recorded]) -> Vec<FinishedWork> {
         .units
         .iter()
         .filter_map(|unit| {
-            let at_ms = *since.get(unit.id.as_str())?;
+            let (at_ms, status) = *since.get(unit.id.as_str())?;
             Some(FinishedWork {
                 unit: unit.id.clone(),
                 name: unit.title.clone(),
                 at_ms,
+                outcome: serde_json::json!(status).as_str().unwrap_or_default().to_string(),
             })
         })
         .collect();
+    journal.extend(plan.items.iter().filter_map(|item| held_work(item, project, events)));
     journal.sort_by_key(|work| Reverse(work.at_ms));
     journal
 }
@@ -198,6 +229,46 @@ mod tests {
             ("U-3".to_string(), "T U-3".to_string(), other),
         ];
         assert_eq!(view(&core), (parts(idle, idle), journal));
+        Ok(())
+    }
+
+    #[test]
+    fn withdrawn_and_deferred_items_are_journalled_with_their_outcome_unless_lifted() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-structure-held-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut text = "wave = 1\n".to_string();
+        for id in ["P-1", "P-2", "P-3"] {
+            text += &format!("[[item]]\nid = '{id}'\ntitle = 'I {id}'\nwave = 1\n");
+        }
+        text += "[[unit]]\nid = 'U-1'\nitem = 'P-1'\ntitle = 'T'\nfiles = []\nsize = 1\nwhat = 'w'\n";
+        let plan = kapel_plan::parse_plan(&text).map_err(|e| format!("{e:?}"))?;
+        let merged = put(&mut core, "U-1", "merged")?;
+        let mut outcome = |item: &str, outcome: &str, reason: &str| -> Result<u64, Box<dyn std::error::Error>> {
+            std::thread::sleep(Duration::from_millis(2));
+            let data = json!({"item": item, "outcome": outcome, "reason": reason});
+            let event =
+                json!({"seq": 0, "kind": "item_outcome", "project": "p", "who": {"role": "program"}, "data": data});
+            Ok(core.record(serde_json::from_value(event)?)?.at_ms())
+        };
+        let deferred = outcome("P-2", "defer", "later")?;
+        outcome("P-3", "defer", "")?;
+        outcome("P-3", "override", "")?;
+        let removed = outcome("P-1", "withdraw", "gone")?;
+        let page = structure(&plan, "p", core.events_after(0));
+        let journal: Vec<_> = page
+            .finished
+            .into_iter()
+            .map(|w| (w.unit, w.name, w.at_ms, w.outcome))
+            .collect();
+        let unit = |id: &str, name: &str, at: u64, out: &str| (id.to_string(), name.to_string(), at, out.to_string());
+        // P-3 was deferred and overridden at once: the latest outcome is not a hold.
+        let want = vec![
+            unit("P-1", "I P-1: gone", removed, "removed"),
+            unit("P-2", "I P-2: later", deferred, "postponed"),
+            unit("U-1", "T", merged, "merged"),
+        ];
+        assert_eq!(journal, want);
         Ok(())
     }
 

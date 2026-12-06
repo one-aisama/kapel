@@ -3,12 +3,14 @@
 #[macro_use]
 mod logline;
 
+pub mod asvsgaps;
 mod batchanswer;
 pub mod cardversions;
 pub mod centerdesk;
 pub mod centerlaunch;
 mod claudeargs;
 pub mod cleaning;
+mod connectionstart;
 pub mod coreremove;
 pub mod deadruns;
 #[cfg(test)]
@@ -164,7 +166,9 @@ pub mod usage;
 pub mod verdictfile;
 mod viewdesk;
 pub mod viewpending;
+pub mod viewrebase;
 pub mod wavekeeper;
+pub mod winfiles;
 pub mod wingate;
 pub mod wire_basereview;
 pub mod wire_devices;

@@ -148,6 +148,15 @@ impl CenterDesk {
         }
     }
 
+    /// The hand-over text of the session that `next` follows, if it ran on another connection or broke off.
+    fn hand_over(&self, events: &[Recorded], next: Option<&(String, Option<CenterRef>)>) -> Option<String> {
+        let (connection, after) = next?;
+        let after = after.as_ref()?;
+        let moved = after.connection.is_some() && after.connection.as_ref() != Some(connection);
+        let told = moved || broke_off(events, &after.number);
+        told.then(|| handover_text(events, &self.parts.project.name, &after.number))?
+    }
+
     /// Launches a center session for `subject`; `next` is its connection and the session it follows.
     fn call(
         &mut self,
@@ -158,10 +167,7 @@ impl CenterDesk {
     ) {
         let project = self.parts.project.name.clone();
         let connection = next.as_ref().map(|(connection, _)| connection.clone());
-        let after = next.as_ref().and_then(|(_, after)| after.as_ref());
-        let told =
-            after.filter(|a| (a.connection.is_some() && a.connection != connection) || broke_off(events, &a.number));
-        let mut text = told.and_then(|a| handover_text(events, &project, &a.number));
+        let mut text = self.hand_over(events, next.as_ref());
         let own = !matches!(subject, Subject::Report(_));
         let reports = own.then(|| reports_text(core, &project));
         if let Some(Some(more)) = reports {
@@ -262,7 +268,8 @@ impl CenterDesk {
     ) {
         let number = next_name(&format!("center-{}", request.id), events);
         let connection = next.as_ref().map(|(connection, _)| connection.clone());
-        let started = viewdesk::launch(&self.parts, events, number, &request, connection)
+        let text = self.hand_over(events, next.as_ref());
+        let started = viewdesk::launch(&self.parts, events, number, &request, connection, text.as_deref())
             .and_then(|record| self.record_launched(core, record, next.as_ref()));
         match started {
             Ok(number) => {
@@ -1057,6 +1064,43 @@ done
         desk.advance(&mut core, UsageReading { percent: 10 });
         assert_eq!((called(&core, "view_gave_up"), desk.view.is_none()), (1, true));
         assert_eq!(called(&core, "session_created"), 0);
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_broken_off_view_retelling_is_followed_by_one_that_gets_the_hand_over() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let (dir, mut core, parts) = view_only("viewbroke")?;
+        list_connections(&mut core)?;
+        let mut desk = CenterDesk::new(parts, 80);
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        let first = desk
+            .view
+            .as_ref()
+            .map(|call| call.number.clone())
+            .ok_or("no first call")?;
+        core.record(event("demo", "session_init", Role::Center, Some(&first), json!({})))?;
+        let data = json!({"session": first});
+        core.record(event("demo", "session_broke_off", Role::Program, None, data))?;
+        desk.dropped(&mut core, &first, None);
+        assert!(desk.view.is_none());
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        let next = desk
+            .view
+            .as_ref()
+            .map(|call| call.number.clone())
+            .ok_or("no second call")?;
+        assert_eq!(center_links(core.events_after(0), "demo"), [(first.clone(), next)]);
+        let wanted = format!("Previous central session {first} ran on a");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let seen = || std::fs::read_to_string(dir.join("claude.in")).unwrap_or_default();
+        while !seen().contains(&wanted) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let text = seen();
+        let line = text.lines().find(|line| line.contains(&wanted)).ok_or(text.clone())?;
+        assert!(line.contains("changed a view. Retell"), "{line}");
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }

@@ -12,6 +12,8 @@ pub struct VersionRow {
     pub stable: bool,
     /// For a restored version, the version whose code it holds.
     pub restored_of: Option<String>,
+    /// The owner's latest recorded word on this version is a no.
+    pub declined: bool,
 }
 
 /// The versions of a project, newest first, and the current stable number if any.

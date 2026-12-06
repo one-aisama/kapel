@@ -4,10 +4,24 @@ use serde_json::{Map, Value, json};
 
 use crate::decision::{Class, Effect, PermRule};
 
+/// Why the rules cannot be kept in the `--settings` value of a launch.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum KeepError {
+    /// The value is not a JSON object (a file path, broken text, a list).
+    #[error("the --settings value {0:?} is not a JSON object and cannot carry the rules")]
+    NotObject(String),
+    /// The flag is the last argument.
+    #[error("the --settings flag has no value")]
+    Missing,
+}
+
 /// The launch arguments whose `--settings` value also makes the harness ask for the tools of the
 /// security asks and deny the tools of the deny rules. With neither, the arguments stay as given.
-/// An existing value that is not a JSON object is left as it is and a second flag follows it.
-pub fn keep_rules(mut args: Vec<String>, rules: &[PermRule]) -> Vec<String> {
+/// An existing value that is a JSON object is merged. One that is not (a file path, broken text),
+/// or a flag with no value, is refused with a [`KeepError`] naming it: dropping it would start the
+/// session without the sandbox settings it carries, and a second flag lets the harness pick either.
+/// On success there is exactly one `--settings` and it carries the rules.
+pub fn keep_rules(mut args: Vec<String>, rules: &[PermRule]) -> Result<Vec<String>, KeepError> {
     let tools = |effect: Effect, class: Option<Class>| -> Vec<Value> {
         let hit = rules
             .iter()
@@ -19,17 +33,15 @@ pub fn keep_rules(mut args: Vec<String>, rules: &[PermRule]) -> Vec<String> {
         ("deny", tools(Effect::Deny, None)),
     ];
     if lists.iter().all(|(_, tools)| tools.is_empty()) {
-        return args;
+        return Ok(args);
     }
-    let flag = args.iter().position(|arg| arg == "--settings");
-    let existing = flag.and_then(|flag| {
-        let settings: Map<String, Value> = serde_json::from_str(args.get(flag + 1)?).ok()?;
-        Some((flag + 1, Value::Object(settings)))
-    });
-    let (at, mut settings) = match existing {
-        Some((at, settings)) => (Some(at), settings),
-        None => (None, json!({})),
-    };
+    let at = args.iter().position(|arg| arg == "--settings").map(|flag| flag + 1);
+    let mut existing = Map::new();
+    if let Some(at) = at {
+        let value = args.get(at).ok_or(KeepError::Missing)?;
+        existing = serde_json::from_str(value).map_err(|_| KeepError::NotObject(value.clone()))?;
+    }
+    let mut settings = Value::Object(existing);
     let permissions = &mut settings["permissions"];
     if !permissions.is_object() {
         *permissions = json!({});
@@ -45,7 +57,7 @@ pub fn keep_rules(mut args: Vec<String>, rules: &[PermRule]) -> Vec<String> {
         Some(value) => *value = settings.to_string(),
         None => args.extend(["--settings".to_owned(), settings.to_string()]),
     }
-    args
+    Ok(args)
 }
 
 #[cfg(test)]
@@ -73,7 +85,7 @@ mod tests {
     #[test]
     fn an_existing_settings_value_is_merged() {
         let before = r#"{"sandbox":{"enabled":true},"permissions":{"ask":["Edit"]}}"#;
-        let args = keep_rules(strings(&["--settings", before, "--add-dir=/work/a"]), &rules());
+        let args = keep_rules(strings(&["--settings", before, "--add-dir=/work/a"]), &rules()).unwrap_or_default();
         assert_eq!(args.len(), 3, "{args:?}");
         assert_eq!(
             (args[0].as_str(), args[2].as_str()),
@@ -88,8 +100,23 @@ mod tests {
     }
 
     #[test]
+    fn a_settings_value_that_is_not_an_object_is_refused() {
+        for before in ["/work/settings.json", "[1]", "{broken"] {
+            let args = strings(&["--settings", before, "--add-dir=/work/a"]);
+            let refused = keep_rules(args, &rules());
+            assert_eq!(refused, Err(KeepError::NotObject(before.to_owned())));
+        }
+    }
+
+    #[test]
+    fn a_settings_flag_without_a_value_is_refused() {
+        let refused = keep_rules(strings(&["--settings"]), &rules());
+        assert_eq!(refused, Err(KeepError::Missing));
+    }
+
+    #[test]
     fn the_flag_is_added_when_there_is_none() {
-        let args = keep_rules(strings(&["--add-dir=/work/a"]), &rules());
+        let args = keep_rules(strings(&["--add-dir=/work/a"]), &rules()).unwrap_or_default();
         assert_eq!(args.len(), 3, "{args:?}");
         assert_eq!(args[..2], ["--add-dir=/work/a", "--settings"]);
         let settings: Value = serde_json::from_str(&args[2]).unwrap_or_default();
@@ -102,8 +129,8 @@ mod tests {
     #[test]
     fn nothing_is_added_without_a_security_ask_or_a_deny() {
         let quiet = &rules()[..1];
-        assert_eq!(keep_rules(Vec::new(), quiet), Vec::<String>::new());
+        assert_eq!(keep_rules(Vec::new(), quiet), Ok(Vec::new()));
         let before = strings(&["--settings", "{}"]);
-        assert_eq!(keep_rules(before.clone(), &rules()[2..3]), before);
+        assert_eq!(keep_rules(before.clone(), &rules()[2..3]), Ok(before));
     }
 }

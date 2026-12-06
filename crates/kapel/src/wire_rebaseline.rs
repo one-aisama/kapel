@@ -23,7 +23,7 @@ use kapel_word::InboxItem;
 use sha2::{Digest, Sha256};
 
 /// Raises a Yes/No question on each waiting View record, unless one is open on its target.
-fn raise_waiting(core: &mut Core, project: &str, requirements: &str, waiting: &[u16]) -> Result<(), String> {
+pub(crate) fn raise_waiting(core: &mut Core, project: &str, requirements: &str, waiting: &[u16]) -> Result<(), String> {
     for block in doc::parse(requirements) {
         let Heading::Requirement { number, name } = &block.heading else {
             continue;
@@ -166,7 +166,7 @@ pub fn record_rebaseline(
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::wire_register::register_event;
     use crate::wire_steps::tests::Dir;
@@ -186,7 +186,7 @@ mod tests {
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
-    fn who() -> Who {
+    pub(crate) fn who() -> Who {
         Who {
             role: kapel_model::Role::Program,
             session: Some("author".into()),
@@ -196,7 +196,7 @@ mod tests {
     }
 
     /// A stand-in claude answering every user message with `verdict`.
-    fn stand_in(dir: &Path, verdict: &str) -> Result<StepEnv, Box<dyn std::error::Error>> {
+    pub(crate) fn stand_in(dir: &Path, verdict: &str) -> Result<StepEnv, Box<dyn std::error::Error>> {
         let path = dir.join("claude.sh");
         let init = r#"{"type":"system","subtype":"init","session_id":"s","model":"m","capabilities":[]}"#;
         let result = format!(
@@ -215,7 +215,7 @@ mod tests {
     }
 
     /// Journals the base version step of "demo" with the sha of the old requirements.
-    fn based(dir: &Dir, sha: &str) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
+    pub(crate) fn based(dir: &Dir, sha: &str) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
         let path = dir.0.join("journal.jsonl");
         let data = serde_json::json!({ "step": Step::BaseVersion, "baseline": 1, "requirements_sha256": sha });
         std::fs::remove_file(&path)?;
@@ -238,7 +238,7 @@ mod tests {
         Ok(read_all(&path)?.events)
     }
 
-    fn core_of(dir: &Dir) -> Result<Core, Box<dyn std::error::Error>> {
+    pub(crate) fn core_of(dir: &Dir) -> Result<Core, Box<dyn std::error::Error>> {
         Ok(Core::open(&dir.0.join("journal.jsonl"))?)
     }
 

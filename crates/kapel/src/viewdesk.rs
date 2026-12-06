@@ -49,12 +49,16 @@ pub fn launch(
     number: String,
     request: &ViewRequest,
     connection: Option<String>,
+    hand_over: Option<&str>,
 ) -> Result<SessionRecord, String> {
-    let prompt = format!(
+    let mut prompt = format!(
         "The owner of project {} changed a view. Retell the new view and name the requirements it changes.\n\n\
          The new view, in the owner's words:\n{}\n\nThe requirements document of the project:\n{}\n\n{FORMAT}",
         parts.project.name, request.text, parts.requirements
     );
+    if let Some(text) = hand_over {
+        prompt = format!("{prompt}\n\n{text}");
+    }
     let name = number.clone();
     launch_session(parts, events, number, &name, &request.id, prompt, connection)
 }
@@ -153,7 +157,7 @@ mod tests {
             id: "view-1".into(),
             text: "sort it by date".into(),
         };
-        let record = launch(&parts, &[], "center-view".into(), &request, Some("a".into()))?;
+        let record = launch(&parts, &[], "center-view".into(), &request, Some("a".into()), None)?;
         assert_eq!(
             (record.number.as_str(), record.connection.as_deref()),
             ("center-view", Some("a"))

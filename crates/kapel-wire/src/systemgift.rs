@@ -49,7 +49,7 @@ fn prompt(system: &System) -> String {
     let rules = system.rules.iter();
     blocks.extend(rules.map(|p| format!("### {}: {}\n{}", p.id, p.description, p.body)));
     let elements = system.package.elements.iter();
-    let elements = elements.filter(|e| e.enabled && !matches!(e.kind, ElementKind::Setting | ElementKind::Norm));
+    let elements = elements.filter(|e| e.enabled && !e.kind.is_declaration());
     let (rules, others): (Vec<&Element>, Vec<&Element>) = elements.partition(|e| e.kind == ElementKind::Rule);
     blocks.extend(rules.iter().map(|e| format!("### {}\n{}", e.id, e.text)));
     if !others.is_empty() {
@@ -193,6 +193,7 @@ mod tests {
                         text: "name = 'tls'\ngroup = 'net'\ndomain = 'number'\ndefault = 1\nreason = 'safe'".into(),
                         ..element("tls", ElementKind::Setting, true)
                     },
+                    element("signs", ElementKind::Signs, true),
                     Element {
                         text: "name = 'n'\nversion = '1'".into(),
                         ..element("asvs", ElementKind::Norm, true)

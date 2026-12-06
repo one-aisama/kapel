@@ -41,6 +41,8 @@ pub struct FinishedWork {
     pub unit: String,
     pub name: String,
     pub at_ms: u64,
+    /// "merged" or "done" for a unit; "removed" or "postponed" for an item.
+    pub outcome: String,
 }
 
 /// The Structure tab of a project.
@@ -163,6 +165,7 @@ mod tests {
                 unit: "U-9".to_string(),
                 name: "f".to_string(),
                 at_ms: 1,
+                outcome: "merged".to_string(),
             }],
         };
         let line = serde_json::to_string(&structure)?;

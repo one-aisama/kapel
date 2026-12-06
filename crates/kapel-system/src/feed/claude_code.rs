@@ -38,13 +38,17 @@ fn text(system: &System) -> String {
     let steps = system.steps.iter().enumerate();
     let steps = steps.map(|(i, p)| format!("{}. {}", i + 1, described(p)));
     let rules = system.rules.iter().map(|p| format!("- {}", described(p)));
-    let elements = system.package.elements.iter().filter(|e| e.enabled);
+    let elements = system
+        .package
+        .elements
+        .iter()
+        .filter(|e| e.enabled && !e.kind.is_declaration());
     let elements = elements.filter_map(|e| {
         let kind = match e.kind {
             ElementKind::Guard => "guard",
             ElementKind::Check => "check",
             ElementKind::Rule => "rule",
-            ElementKind::Setting | ElementKind::Norm => return None,
+            _ => return None,
         };
         Some(format!("- {kind}: {}", e.text))
     });

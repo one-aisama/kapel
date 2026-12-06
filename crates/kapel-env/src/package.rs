@@ -93,7 +93,11 @@ impl Package {
             match e.kind {
                 ElementKind::Setting => check_setting(e)?,
                 ElementKind::Norm => check_norm(e, &self.elements)?,
-                ElementKind::Guard | ElementKind::Check | ElementKind::Rule => {}
+                ElementKind::Guard
+                | ElementKind::Check
+                | ElementKind::Rule
+                | ElementKind::Signs
+                | ElementKind::Data => {}
             }
         }
         let mut doc_ids = BTreeSet::new();
@@ -404,6 +408,20 @@ mod tests {
             broken.validate(),
             Err(PackageError::BadSetting(id, DeclarationError::Syntax(_))) if id == "tls"
         ));
+    }
+
+    #[test]
+    fn a_signs_element_needs_text_only() {
+        let signs = |text: &str| Element {
+            kind: ElementKind::Signs,
+            ..el("signs-rust", Class::Quality, text)
+        };
+        assert_eq!(
+            pkg(1, vec![signs("[tests]\nskip = [\"#[ignore]\"]")]).validate(),
+            Ok(())
+        );
+        let blank = pkg(1, vec![signs(" ")]);
+        assert_eq!(blank.validate(), Err(PackageError::EmptyText("signs-rust".into())));
     }
 
     #[test]

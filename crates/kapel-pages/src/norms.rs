@@ -18,11 +18,14 @@ fn is_off(value: &str) -> bool {
 }
 
 fn holder(element: &Element) -> Option<ClauseHolder> {
+    if element.kind.is_declaration() {
+        return None;
+    }
     let kind = match element.kind {
         ElementKind::Check => HolderKind::Check,
         ElementKind::Guard => HolderKind::Guard,
         ElementKind::Rule => HolderKind::Rule,
-        ElementKind::Setting | ElementKind::Norm => return None,
+        _ => return None,
     };
     let id = element.id.clone();
     Some(ClauseHolder { kind, id })
