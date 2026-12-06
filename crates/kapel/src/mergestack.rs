@@ -23,6 +23,7 @@ use crate::gaterun;
 use crate::localos::local_os;
 use crate::mergejob::{Checked, MergeAsk, Ran, Settled, retries, settle_on, spawn_merge_flagged};
 use crate::placer::Placer;
+use crate::poolcores::free_cores;
 use crate::queued::next_queued;
 use crate::remoteclone::{RemoteRepo, core_git};
 use crate::retryfit::place_fit;
@@ -124,8 +125,9 @@ impl MergeStack {
         }
         let events = core.events_after(0);
         let settings = settings_from_events(events, name).unwrap_or_default();
-        let free = std::thread::available_parallelism().map_or(1, NonZero::get);
-        let window = window_size(events, name, &settings, u32::try_from(free).unwrap_or(u32::MAX));
+        let local = std::thread::available_parallelism().map_or(1, NonZero::get);
+        let free = free_cores(self.capacity.as_ref(), u32::try_from(local).unwrap_or(u32::MAX));
+        let window = window_size(events, name, &settings, free);
         let mut taken = held.clone();
         taken.extend(self.running.iter().map(|run| run.unit.clone()));
         while self.running.len() < window as usize {
@@ -546,6 +548,98 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(started(&core)[1].as_deref(), Some("local"));
+        Ok(())
+    }
+
+    #[test]
+    fn an_idle_pool_widens_the_window_beyond_the_local_cores_and_a_busy_pool_does_not() -> Result<(), Box<dyn Error>> {
+        use crate::placer::Offer;
+        use kapel_runs::device::DeviceView;
+        use kapel_wire::settingslog::change_setting;
+        let local = std::thread::available_parallelism().map_or(1, NonZero::get);
+        let temp = Temp::forked("stack-pool-window", "unit.rs")?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let plan =
+            "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"";
+        let parts = FeedParts {
+            repo: temp.0.join("repo"),
+            units: temp.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        };
+        let mut running_after = Vec::new();
+        for free_cpu_percent in [100, 0] {
+            let mut offer = Offer::default();
+            for name in ["dev-a", "dev-b"] {
+                let card = format!(
+                    "[[device]]\nid = \"{name}\"\nos = \"linux\"\nos_version = \"1\"\nmemory_mib = 1024\n\
+                     env_version = \"0.1\"\nprojects = [\"demo\"]\nkind = \"own\"\n\
+                     [device.processor]\ncores = 2\nmodel = \"cpu-x\"\n[device.programs]\n"
+                );
+                offer.cards.insert(
+                    name.to_owned(),
+                    kapel_device::parse_devices(&card)
+                        .map_err(|error| format!("{error:?}"))?
+                        .remove(0),
+                );
+                offer.views.push(DeviceView {
+                    name: name.to_owned(),
+                    os: RunOs::Linux,
+                    programs: Default::default(),
+                    total_memory_mb: 1024,
+                    free_memory_mb: 1024,
+                    free_cpu_percent,
+                });
+            }
+            let placer = Placer::default();
+            placer.publish(offer);
+            let mut stack = MergeStack {
+                capacity: Some(placer),
+                ..MergeStack::default()
+            };
+            let mut core = Core::open(&temp.0.join(format!("journal-{free_cpu_percent}.jsonl")))?;
+            let wide = u64::try_from(local)? + 8;
+            change_setting(
+                &mut core,
+                &mut Default::default(),
+                "demo",
+                "merge_window",
+                wide,
+                "owner",
+                "room",
+                1,
+            )?;
+            let handed = json!({"commit": "c0ffee"});
+            write(&mut core, program_event(&parts, "result_handed_in", "U-1", handed));
+            let entered = json!({"status": UnitStatus::InMergeQueue});
+            write(&mut core, program_event(&parts, STATUS_KIND, "U-1", entered));
+            // The merges already running have each prepared their commit, so only the window limits a start.
+            for at in 0..local {
+                let thread = std::thread::spawn(|| std::panic::resume_unwind(Box::new(())));
+                let mut running = Running::new(format!("F-{at}"), thread);
+                running
+                    .prepared
+                    .set(Some("c0ffee".to_owned()))
+                    .map_err(|_| "set twice")?;
+                stack.running.push_back(running);
+            }
+            stack.fill(&mut core, &parts, &HashSet::new());
+            running_after.push(stack.running.len());
+        }
+        assert_eq!(running_after, [local + 1, local]);
         Ok(())
     }
 }
