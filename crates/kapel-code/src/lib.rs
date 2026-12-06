@@ -9,6 +9,7 @@ pub mod mutants;
 pub mod narrow;
 pub mod ruleskeeper;
 pub mod search;
+pub mod signsdata;
 pub mod testchange;
 pub mod testsigns;
 pub mod types;

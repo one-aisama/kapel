@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 kapel-gate = { path = "../kapel-gate" }
 serde = { version = "1", features = ["derive"] }
+toml = "0.8"
 sha2 = "0.10"
 
 [dev-dependencies]
