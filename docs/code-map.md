@@ -776,6 +776,7 @@
 | `crates/kapel/src/stepoutput.rs` | One gate step run in a clone, with the end of its output (R-050, R-052). |
 | `crates/kapel/src/steprun.rs` | One attempt on a creation step, run on its own thread (R-109, R-010). |
 | `crates/kapel/src/stop.rs` | `kapel stop`: asks the running core to stop and waits until it is gone (R-116, R-010). |
+| `crates/kapel/src/structurerun.rs` | The Structure step run again after a new baseline: its event and the notice for the creation session (R-028, R-046). |
 | `crates/kapel/src/structurestale.rs` | Which requirements a new baseline changed since the structure was last made (R-028, R-046). |
 | `crates/kapel/src/subdesk.rs` | The sub-center desk: starts sub-centers from the queue of scopes, sends them their cases and stops the ended ones (R-016, R-039). |
 | `crates/kapel/src/substop.rs` | Stops the idle sub-centers once the usage reading reaches the threshold (R-016, R-039). |

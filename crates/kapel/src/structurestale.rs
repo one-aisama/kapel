@@ -1,13 +1,12 @@
 //! Which requirements a new baseline changed since the structure was last made (R-028, R-046).
 
+use crate::structurerun::KIND;
 use crate::viewpending::view_why;
 use kapel_journal::Recorded;
 use kapel_project::baselinelog::{current, entries};
 use kapel_project::steplog::{first_baseline, progress};
 use kapel_wire::viewchange::view_record;
 use std::collections::BTreeSet;
-
-const STRUCTURE_UPDATED: &str = "structure_updated";
 
 /// The structure is behind the requirements: the newest baseline and the requirements it changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,7 +22,7 @@ pub fn stale(project: &str, events: &[Recorded]) -> Option<Stale> {
     }
     let latest = current(project, events)?;
     let updated = events.iter().map(Recorded::event);
-    let updated = updated.filter(|e| e.project == project && e.kind == STRUCTURE_UPDATED);
+    let updated = updated.filter(|e| e.project == project && e.kind == KIND);
     let mut made = updated.filter_map(|e| u32::try_from(e.data.as_ref()?.get("baseline")?.as_u64()?).ok());
     let known = made.next_back().or_else(|| first_baseline(project, events))?;
     if latest <= known {
@@ -45,7 +44,7 @@ pub fn stale(project: &str, events: &[Recorded]) -> Option<Stale> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::testdir::TestDir;
     use crate::wire_register::register_event;
@@ -80,7 +79,7 @@ mod tests {
     }
 
     /// A project "p" with the whole template done (first baseline 1) and views view-1 on R-3, R-1 and view-2 on R-3, R-2.
-    fn setup(name: &str) -> Result<(TestDir, Core), Box<dyn std::error::Error>> {
+    pub(crate) fn setup(name: &str) -> Result<(TestDir, Core), Box<dyn std::error::Error>> {
         let dir = TestDir::new("structurestale", name)?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let (_, registered) = register_event(&[], "p", ProjectKind::New, who())?.ok_or("registered")?;
@@ -99,7 +98,7 @@ mod tests {
         Ok((dir, core))
     }
 
-    fn baseline(core: &mut Core, number: u32, why: &str) -> R {
+    pub(crate) fn baseline(core: &mut Core, number: u32, why: &str) -> R {
         let data = json!({"number": number, "requirements_sha256": "s", "what": "w", "why": why});
         put(core, "baseline_made", data)
     }
@@ -125,7 +124,7 @@ mod tests {
     fn a_structure_update_hides_older_baselines_and_a_hand_made_one_names_nothing() -> R {
         let (_dir, mut core) = setup("update")?;
         baseline(&mut core, 2, &view_why("view-1"))?;
-        put(&mut core, STRUCTURE_UPDATED, json!({"baseline": 2}))?;
+        put(&mut core, KIND, json!({"baseline": 2}))?;
         assert_eq!(stale("p", core.events_after(0)), None);
         baseline(&mut core, 3, "by hand")?;
         let found = stale("p", core.events_after(0));
