@@ -28437,3 +28437,35 @@ files = ["crates/kapel/src/sessiontask.rs"]
 size = 90
 check = "cargo test -p kapel sessiontask"
 what = """R-133. In crates/kapel/src/sessiontask.rs the test module is `#[cfg(all(test, unix))] pub(crate) mod tests` with a shell stand-in (STAND_IN, GATED) started as program `sh -c`. Make the module `#[cfg(test)]` and replace the shell scripts with kapel::standin: `launching(program)` (used by other test modules as launching("sh"): keep that call working) now, when program is "sh", installs a stand-in program with crate::standin::install into a folder made for the call (a new folder under the system temp folder named from the process id and a counter) and sets Launching.program to the returned path and args to empty; any other program name stays as it is (the missing-program test). Script of STAND_IN: serve, then rule `"type":"user"` with print of the init json line (the same line as now) and then print of the result json line (result `done`). GATED becomes a script with serve, rule `more` (wait-file <gate path>, then print result `heard`) and rule `"type":"user"` (wait-file <gate path>, then print result `done`): build it with a helper that takes the gate path (a new `pub(crate) fn launching_gated(gate: &Path)`-style helper is fine) and update the test a_message_said_during_a_turn_follows_its_result_and_an_idle_owner_session_refuses; other users of GATED-like overrides stay as they are unless they are in this file. Keep every assert exactly. Other modules that call launching("sh") and override args with a shell script keep working on Unix only: leave their cfg as it is. If a test in this file is still Unix-only for another reason, put #[cfg(unix)] on that test with a comment. Before finishing, from the worktree run the Windows check script (wincheck.sh, in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000) with `test -p kapel` and the test filter of this unit; it must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through that script."""
+
+# ---------- units added by a sub-center for item P-056: SC-119: the window uses ConnectionRecords, SetProjectConnections and SetUsageAction
+
+[[unit]]
+id = "U-2557"
+item = "P-056"
+title = "The Connections page of the window shows the connection records of a project"
+deps = []
+files = ["crates/kapel-tui/src/pages/connect/records.rs", "crates/kapel-tui/src/pages/connect.rs"]
+size = 90
+check = "cargo test -p kapel-tui connect"
+what = """In crates/kapel-tui/src/pages/connect/ add the rows of Query::ConnectionRecords {project} (Page::ConnectionRecords) with the primary one marked; a project without a listing shows an empty page with a short line. Wire it into the Connections view and the sample/live data of the window as the other pages are (R-140). Look at harnesses.rs there for the pattern."""
+
+[[unit]]
+id = "U-2558"
+item = "P-056"
+title = "The owner changes the listing and the primary connection of a project in the window"
+deps = ["U-2557"]
+files = ["crates/kapel-tui/src/pages/connect/records.rs", "crates/kapel-tui/src/keys.rs"]
+size = 90
+check = "cargo test -p kapel-tui connect"
+what = """From the connection records page the owner toggles which connections a project lists and picks the primary one, sent as Action::SetProjectConnections {project, connections, primary}; the page shows the result or the refusal text (R-140)."""
+
+[[unit]]
+id = "U-2559"
+item = "P-056"
+title = "The owner sets the usage threshold action in the window"
+deps = []
+files = ["crates/kapel-tui/src/pages/system.rs", "crates/kapel-tui/src/keys.rs"]
+size = 90
+check = "cargo test -p kapel-tui system"
+what = """A setting on the system page (or the settings page, where the other system settings are) sends Action::SetUsageAction {system, action} with stop or hand_over and shows the current value (R-039). Follow how SetRoleModel is wired in the window."""
