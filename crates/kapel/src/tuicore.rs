@@ -163,11 +163,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_core_that_has_stopped_is_not_left_defunct() -> io::Result<()> {
-        use std::os::unix::fs::PermissionsExt;
         let dir = TestDir::new("kapel-tuicore", "reap")?;
         let program = dir.join("core.sh");
-        std::fs::write(&program, "#!/bin/sh\nsleep 0.3\n")?;
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))?;
+        crate::testdir::write_exec(&program, "#!/bin/sh\nsleep 0.3\n")?;
         let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
         let _listener = UnixListener::bind(&socket)?;
         owner_only(&socket)?;

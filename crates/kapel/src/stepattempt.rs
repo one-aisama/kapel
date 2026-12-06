@@ -202,7 +202,6 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_reviewer_without_a_verdict_is_retried_and_a_failed_review_is_refused() -> Outcome {
-        use std::os::unix::fs::PermissionsExt;
         for (answer, retry) in [("maybe", true), ("VERDICT: fail", false)] {
             let dir = project(&format!("attempt-review-{retry}"))?;
             let path = dir.0.join("journal.jsonl");
@@ -216,8 +215,7 @@ mod tests {
                  printf '%s\\n' '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"s\",\"result\":\"{answer}\"}}'\ndone\n"
             );
             let claude = dir.0.join("claude.sh");
-            std::fs::write(&claude, script)?;
-            std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755))?;
+            crate::testdir::write_exec(&claude, &script)?;
             let env = StepEnv {
                 claude: claude.to_string_lossy().into_owned(),
                 limiter: Limiter::default(),
