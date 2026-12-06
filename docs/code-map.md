@@ -523,6 +523,7 @@
 | `crates/kapel-wire/src/handin.rs` | An executor's hand-in of its result: checked against the unit its session was given, then recorded (R-015). |
 | `crates/kapel-wire/src/handovertext.rs` | The hand-over text of the next central session, built from the journal (R-141). |
 | `crates/kapel-wire/src/helpwire.rs` | Check triggers and "did not help" marks in the journal; no inbox item is made (R-089, R-097). |
+| `crates/kapel-wire/src/idleunits.rs` | Units in a working status with no journal event of their own for longer than the threshold (R-119, R-106). |
 | `crates/kapel-wire/src/inbox.rs` | Inbox items and their answers recorded in the journal. |
 | `crates/kapel-wire/src/itemoutcome.rs` | The outcome of a plan item at the end of a wave is checked and recorded (R-043, R-044, R-045). |
 | `crates/kapel-wire/src/itemstatus.rs` | Statuses of plan items, computed from their outcomes and unit statuses, recorded on change (R-040). |

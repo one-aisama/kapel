@@ -55,6 +55,7 @@ pub mod guardcrash;
 mod handin;
 pub mod handovertext;
 pub mod helpwire;
+pub mod idleunits;
 pub mod inbox;
 pub mod itemoutcome;
 pub mod itemstatus;

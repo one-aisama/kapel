@@ -25,6 +25,8 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("cuts_before_stuck", 2),
     // Red attempts in a row on the same failed steps, after a cut, that count as no movement (R-048).
     ("no_movement_attempts", 3),
+    // Minutes without an event of its own after which a running unit counts as without movement (R-119).
+    ("no_movement_minutes", 60),
     // Ended waves in a row that list an item as open after which it is recorded as stalled (R-043).
     ("stalled_waves", 2),
     // Plan volatility share in percent that raises a signal (placeholder, refinable by metrics).
@@ -314,6 +316,7 @@ mod tests {
             ("stuck_red_attempts", 3),
             ("cuts_before_stuck", 2),
             ("no_movement_attempts", 3),
+            ("no_movement_minutes", 60),
             ("stalled_waves", 2),
             ("plan_volatility_percent", 50),
             ("owner_appeal_per_day", 20),
