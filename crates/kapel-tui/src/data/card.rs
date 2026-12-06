@@ -205,6 +205,44 @@ pub struct Limit {
     pub history: Vec<LimitChange>,
 }
 
+/// Where a version of the fast channel stands (R-080, R-081).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum VersionState {
+    /// The owner said yes.
+    Released,
+    /// Waits for the owner's word.
+    Waits,
+    Fast,
+}
+
+impl VersionState {
+    /// The visible name of the state.
+    pub fn label(self) -> String {
+        t(match self {
+            Self::Released => "card.version_released",
+            Self::Waits => "card.version_waits",
+            Self::Fast => "card.version_fast",
+        })
+    }
+}
+
+/// One version of a project.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct VersionLine {
+    pub version: String,
+    pub state: VersionState,
+    pub commit: Option<String>,
+    /// For a restored version, the version whose code it holds.
+    pub restored_of: Option<String>,
+}
+
+/// The versions of a project, newest first (R-107).
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Versions {
+    pub current_stable: Option<String>,
+    pub rows: Vec<VersionLine>,
+}
+
 /// What the project card reads and does.
 pub trait CardSource {
     /// The structure of the project with this name.
@@ -243,6 +281,11 @@ pub trait CardSource {
 
     /// The environment of the project with this name.
     fn environment(&self, _project: &str) -> Option<Environment> {
+        None
+    }
+
+    /// The versions of the project with this name.
+    fn versions(&self, _project: &str) -> Option<Versions> {
         None
     }
 
@@ -322,6 +365,7 @@ mod tests {
         impl CardSource for Bare {}
         assert_eq!(Bare.merge_state("p"), None);
         assert_eq!(Bare.environment("p"), None);
+        assert_eq!(Bare.versions("p"), None);
         assert_eq!(Bare.limits("p"), Vec::new());
         assert_eq!(Bare.set_limit("p", "n", 1, "y"), Err(Refusal::Unavailable));
         assert!(Bare.connections_to_choose().is_empty());
@@ -335,6 +379,18 @@ mod tests {
             (LinkState::LimitUsed, "common.link_limit"),
             (LinkState::NoLogin, "common.link_no_login"),
             (LinkState::Disconnected, "common.link_off"),
+        ] {
+            assert_eq!(state.label(), t(key));
+            assert_ne!(state.label(), key);
+        }
+    }
+
+    #[test]
+    fn version_state_labels() {
+        for (state, key) in [
+            (VersionState::Released, "card.version_released"),
+            (VersionState::Waits, "card.version_waits"),
+            (VersionState::Fast, "card.version_fast"),
         ] {
             assert_eq!(state.label(), t(key));
             assert_ne!(state.label(), key);
