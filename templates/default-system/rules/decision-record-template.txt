@@ -1,0 +1,1 @@
+A decision record has a title, a date, a context, a decision and its consequences. It lives in the project folder docs/decisions, one file per decision.
