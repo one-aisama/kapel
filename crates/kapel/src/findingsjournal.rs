@@ -101,10 +101,10 @@ fn kept_output(folder: &Path, limiter: &Limiter, sandbox: &Sandbox) -> Option<St
 
 /// What one red system check found in a commit of a unit.
 pub(crate) struct CheckFindings {
-    unit: String,
-    commit: String,
-    check: String,
-    findings: Vec<Finding>,
+    pub(crate) unit: String,
+    pub(crate) commit: String,
+    pub(crate) check: String,
+    pub(crate) findings: Vec<Finding>,
 }
 
 /// Reads the end of the output that the red system check of `gate`, if there is one, left in the
