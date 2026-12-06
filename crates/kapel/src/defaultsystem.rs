@@ -94,6 +94,21 @@ const SETTINGS: &[(&str, Class, &str)] = &[
         Class::Quality,
         include_str!("../../../templates/default-system/settings/changelog.toml"),
     ),
+    (
+        "commit_trailers",
+        Class::Quality,
+        include_str!("../../../templates/default-system/settings/commit_trailers.toml"),
+    ),
+    (
+        "release_files",
+        Class::Quality,
+        include_str!("../../../templates/default-system/settings/release_files.toml"),
+    ),
+    (
+        "locked_build",
+        Class::Quality,
+        include_str!("../../../templates/default-system/settings/locked_build.toml"),
+    ),
 ];
 
 /// Norms: name, norm text.
@@ -267,6 +282,9 @@ mod tests {
             ("licence_check", "report", "spdx"),
             ("version_rule", "semver", "semver"),
             ("changelog", "on", "keep-a-changelog"),
+            ("commit_trailers", "on", "conventional-commits"),
+            ("release_files", "stable", "slsa-sbom"),
+            ("locked_build", "on", "reproducible-build"),
         ];
         for (name, default, norm) in expected {
             let d = declared(name)?;
