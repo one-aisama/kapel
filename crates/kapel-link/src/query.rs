@@ -31,6 +31,9 @@ pub enum Query {
     ProjectVersions {
         project: String,
     },
+    ProjectCoverage {
+        project: String,
+    },
     ProjectLimits {
         project: String,
     },
@@ -102,6 +105,7 @@ mod tests {
             Query::ProjectSettings { project: project() },
             Query::ProjectMetrics { project: project() },
             Query::ProjectVersions { project: project() },
+            Query::ProjectCoverage { project: project() },
             Query::ProjectLimits { project: project() },
             Query::ProjectMerge { project: project() },
             Query::ProjectEnvironment { project: project() },
