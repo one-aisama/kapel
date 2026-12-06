@@ -1,11 +1,7 @@
 #kapel setting: dependency_audit
 # Reads Cargo.lock and requirements*.txt files and refuses dependencies missing from the registry list or too new.
-# The list is a file named by KAPEL_REGISTRY_LIST with lines package|version|published (seconds since 1970).
+# A project without dependencies needs no list. The list is a file named by KAPEL_REGISTRY_LIST with lines package|version|published (seconds since 1970).
 list="${KAPEL_REGISTRY_LIST:-}"
-if [ -z "$list" ] || [ ! -r "$list" ] || [ -d "$list" ]; then
-  echo 'finding: - | no registry list'
-  exit 1
-fi
 days="${KAPEL_SETTING_NEW_DEPENDENCY_MIN_AGE_DAYS:-7}"
 now=$(date +%s)
 found=0
@@ -21,6 +17,10 @@ dependencies() {
 while IFS= read -r -d '' file; do
   [ -f "$file" ] || continue
   while read -r name version line; do
+    if [ -z "$list" ] || [ ! -r "$list" ] || [ -d "$list" ]; then
+      echo 'finding: - | no registry list'
+      exit 1
+    fi
     published=''
     while IFS='|' read -r pkg ver time || [ -n "$pkg" ]; do
       if [ "$pkg" = "$name" ] && [ "$ver" = "$version" ]; then
