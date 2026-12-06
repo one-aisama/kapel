@@ -29437,3 +29437,35 @@ files = ["templates/default-system/data/testmark-rust.toml", "templates/default-
 size = 60
 check = "cargo test -p kapel"
 what = """R-156, R-149. Files under templates/default-system/data: testmark-rust.toml (kind test_mark, language rust, extensions rs, marker 'covers:'), testmark-typescript.toml (ts, tsx, js, jsx), testmark-python.toml (py); the marker is written after the comment sign, for example '// covers: R-012'. Register them in crates/kapel/src/defaultreq.rs as Data elements data-testmark-<language>. Tests: each parses with parse_test_mark; the setting req_traceability keeps gate for a new project and report for an existing one."""
+
+# ---------- units added by a sub-center for item P-062: SC-133: a newer shipped default system reaches an existing journal
+
+[[unit]]
+id = "U-2652"
+item = "P-062"
+title = "Wire: bring a recorded default system to the shipped content, by the program, with history"
+deps = []
+files = ["crates/kapel-wire/src/systemupdate.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/systemauthored.rs"]
+size = 100
+check = "cargo test -p kapel-wire systemupdate"
+what = """R-155, R-012, R-021. New module crates/kapel-wire/src/systemupdate.rs (module line in lib.rs). pub enum Update { Unchanged, Applied, OwnerChanged, NeedsWord } and pub fn update_to_shipped(core: &mut Core, shipped: &System) -> Result<Update, String>. The stored system is kapel_wire::systemword::systems_from_journal(...).get(&shipped.name); a missing or archived one gives Unchanged. OwnerChanged: some event of kind system_changed with data.system equal to the name whose who.role is not Program (then nothing is recorded). Otherwise steps = kapel_system::authored::steps(stored, shipped) (an error becomes Err(text)); no steps gives Unchanged. Apply each step with the same calls as the private take of systemauthored.rs (make take and word_needed pub(crate) there, a small edit), project KAPEL_WIDE, Actor::Center, an author whose Who has role Program and session Some(format!("shipped-{}", shipped.version().0)), why "the shipped default system is newer", all inside one core.batch so a failure records nothing; a step refused only for lack of the owner's word (word_needed gives Some) makes the whole call record nothing and return NeedsWord; any other refusal is Err. Applied otherwise. Tests on a temp journal: a stored system equal to shipped except one non-security element text and one element missing gives Applied, the stored content then equals shipped content apart from the package version, the history has a revision made by the program, a second call gives Unchanged; a system_changed by the owner role gives OwnerChanged with the journal unchanged; a changed text of a security-class element gives NeedsWord with the journal unchanged."""
+
+[[unit]]
+id = "U-2653"
+item = "P-062"
+title = "Wire: offer the shipped default system in Notifications when it cannot be applied by the program"
+deps = ["U-2652"]
+files = ["crates/kapel-wire/src/systemupdate.rs"]
+size = 90
+check = "cargo test -p kapel-wire systemupdate"
+what = """R-155, R-021, R-088. In crates/kapel-wire/src/systemupdate.rs add pub fn update_or_offer(core: &mut Core, shipped: &System) -> Result<Update, String>: it calls update_to_shipped; on OwnerChanged or NeedsWord it offers the shipped system once per shipped package version: item number format!("shipped-{}", shipped.version().0), id format!("{}{number}", systemwaits::ITEM_PREFIX); when no event of kind inbox_item_added holds that id in its data (an answered or dropped offer is never raised again), call systemwaits::wait_for_word(core, &number, &shipped.name, &serde_json::to_string(shipped)?, reason) with reason "the shipped default system is newer than the one recorded" for NeedsWord (the update touches the security class) or "the shipped default system is newer than your changed system" for OwnerChanged. A yes of the owner then applies it through the existing waiting-change path (systemwaits::answered, which rewrites the stored system to the shipped text; for OwnerChanged this replaces the owner's changes of the steps, which the item title says). Tests: NeedsWord and OwnerChanged each leave one waiting item (kapel_wire::inbox::waiting_from_events), a second call leaves still one, an answered offer (use systemwaits::answered after a recorded owner yes as the tests of systemwaits do, or record an inbox answer) is not raised again, a plain Applied or Unchanged records no item."""
+
+[[unit]]
+id = "U-2654"
+item = "P-062"
+title = "Start: a recorded default system follows the shipped one at every core start"
+deps = ["U-2653"]
+files = ["crates/kapel/src/firststart.rs"]
+size = 80
+check = "cargo test -p kapel firststart"
+what = """R-155, R-108. In crates/kapel/src/firststart.rs move the construction of the shipped System (name DEFAULT_SYSTEM, logic, plan_template, package: default_package()?) into a private fn shipped_system() -> Result<System, String> used by prepare. When the store already holds DEFAULT_SYSTEM: if it is archived return Ok, else call kapel_wire::systemupdate::update_or_offer(core, &shipped_system()?) and map its Err into the prepare error; a program refusal must not stop the start, so print the text with eprintln! and still return Ok. Tests next to the existing ones: a journal whose default system was recorded from an older package (created from shipped_system() with one element removed or one element text changed, through shipped::created) is brought to the shipped content by prepare, the history holds a revision of role program; a second prepare records nothing more; with a system_changed of the owner role in the journal, prepare records one waiting item (waiting_from_events) and a second prepare no second one."""
