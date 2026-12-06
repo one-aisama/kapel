@@ -30707,3 +30707,45 @@ files = ["crates/kapel/src/pagescreation.rs"]
 size = 90
 check = "cargo test -p kapel pagescreation"
 what = """R-133. crates/kapel/src/pagescreation.rs tests module is cfg(all(test, unix)) only because of shell stand-ins: replace them by the stand-in (standin::install, launching_script of sessiontask tests), gate with cfg(test); a test that is Unix-only by nature stays cfg(unix) with a comment why. Verify with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel pagescreation`. Never connect to the Windows machine yourself."""
+
+# ---------- units added by a sub-center for item P-017: R-133: move the Unix-only tests of feed and pageslive onto the cross-platform stand-in
+
+[[unit]]
+id = "U-2771"
+item = "P-017"
+title = "feed tests on the cross-platform stand-in, part 1"
+deps = []
+files = ["crates/kapel/src/feed.rs"]
+size = 100
+check = "cargo test -p kapel feed"
+what = """R-133. In crates/kapel/src/feed.rs the tests module is cfg(all(test, unix)) because of shell stand-ins. Change its gate to cfg(test) and put #[cfg(unix)] on each test (and helper) that still needs a shell or the ssh stand-in (Fixture / LOCAL_SH of remoteclone: those stay, the ssh stand-ins are not in this scope). Then convert the FIRST HALF (in file order) of the tests that use a shell stand-in (`launching("sh")`, `sh -c` scripts, #!/bin/sh files) to the cross-platform stand-in: sessiontask::tests::launching_script(script) or standin::install(folder, name, script) with its ops (print, until, read, serve rules, note-*; see crates/kapel/src/standin.rs). A test that is Unix-only by nature keeps #[cfg(unix)] with a one-line comment why. Verify with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel feed`; never connect to the Windows machine yourself. The rest is done by the next unit."""
+
+[[unit]]
+id = "U-2772"
+item = "P-017"
+title = "feed tests on the cross-platform stand-in, part 2"
+deps = ["U-2771"]
+files = ["crates/kapel/src/feed.rs"]
+size = 100
+check = "cargo test -p kapel feed"
+what = """R-133. Continue the conversion in crates/kapel/src/feed.rs: the tests that still carry #[cfg(unix)] only because of shell stand-ins (not the ones using Fixture / LOCAL_SH ssh stand-ins, and not Unix-only by nature) move to the cross-platform stand-in (sessiontask::tests::launching_script(script) or standin::install(folder, name, script); ops in crates/kapel/src/standin.rs) and lose the #[cfg(unix)]. Verify with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel feed`; never connect to the Windows machine yourself."""
+
+[[unit]]
+id = "U-2773"
+item = "P-017"
+title = "pageslive tests on the cross-platform stand-in, part 1"
+deps = ["U-2772"]
+files = ["crates/kapel/src/pageslive.rs"]
+size = 100
+check = "cargo test -p kapel pageslive"
+what = """R-133. In crates/kapel/src/pageslive.rs the tests module is cfg(all(test, unix)) because of shell stand-ins. Change its gate to cfg(test) and put #[cfg(unix)] on each test (and helper) that still needs a shell or the ssh stand-in (Fixture / LOCAL_SH of remoteclone: those stay, the ssh stand-ins are not in this scope). Then convert the FIRST HALF (in file order) of the tests that use a shell stand-in (`launching("sh")`, `sh -c` scripts, #!/bin/sh files) to the cross-platform stand-in: sessiontask::tests::launching_script(script) or standin::install(folder, name, script) with its ops (print, until, read, serve rules, note-*; see crates/kapel/src/standin.rs). A test that is Unix-only by nature keeps #[cfg(unix)] with a one-line comment why. Verify with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel pageslive`; never connect to the Windows machine yourself. The rest is done by the next unit."""
+
+[[unit]]
+id = "U-2774"
+item = "P-017"
+title = "pageslive tests on the cross-platform stand-in, part 2"
+deps = ["U-2773"]
+files = ["crates/kapel/src/pageslive.rs"]
+size = 100
+check = "cargo test -p kapel pageslive"
+what = """R-133. Continue the conversion in crates/kapel/src/pageslive.rs: the tests that still carry #[cfg(unix)] only because of shell stand-ins (not the ones using Fixture / LOCAL_SH ssh stand-ins, and not Unix-only by nature) move to the cross-platform stand-in (sessiontask::tests::launching_script(script) or standin::install(folder, name, script); ops in crates/kapel/src/standin.rs) and lose the #[cfg(unix)]. Verify with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel pageslive`; never connect to the Windows machine yourself."""
