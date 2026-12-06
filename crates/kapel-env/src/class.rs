@@ -22,6 +22,15 @@ pub enum ElementKind {
     Setting,
     /// A declaration of a norm that the system applies (R-143).
     Norm,
+    /// A declaration of the signs of tests and types of one language, TOML text, never run, never given to agents.
+    Signs,
+}
+
+impl ElementKind {
+    /// Whether the element only declares data: it is not run and not a rule.
+    pub fn is_declaration(self) -> bool {
+        matches!(self, Self::Setting | Self::Norm | Self::Signs)
+    }
 }
 
 /// Subject of the rule; the first four topics always make an element security-class.
@@ -178,6 +187,15 @@ mod tests {
         let s = serde_json::to_string(&ElementKind::Norm).unwrap_or_default();
         assert_eq!(s, "\"norm\"");
         assert_eq!(serde_json::from_str::<ElementKind>(&s).ok(), Some(ElementKind::Norm));
+    }
+
+    #[test]
+    fn a_signs_kind_is_named_signs_and_is_a_declaration() {
+        let s = serde_json::to_string(&ElementKind::Signs).unwrap_or_default();
+        assert_eq!(s, "\"signs\"");
+        assert_eq!(serde_json::from_str::<ElementKind>(&s).ok(), Some(ElementKind::Signs));
+        assert!(ElementKind::Signs.is_declaration());
+        assert!(!ElementKind::Rule.is_declaration());
     }
 
     #[test]
