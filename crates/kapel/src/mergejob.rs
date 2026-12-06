@@ -68,6 +68,8 @@ pub enum Checked {
         prepare_output: Option<String>,
         /// The crashed steps of the gate (R-117).
         crashed: Vec<Crashed>,
+        /// The tools the gate reported as missing.
+        missing_tools: Vec<String>,
         /// The package version of the unit's system when the merge started.
         version: Option<u32>,
     },
@@ -171,6 +173,7 @@ fn check_flagged(
                     gate,
                     prepare_output,
                     crashed,
+                    missing_tools,
                     ..
                 } = run;
                 Ok(Checked::Merged {
@@ -181,6 +184,7 @@ fn check_flagged(
                     steps: steps.iter().map(|step| step.run.clone()).collect(),
                     prepare_output,
                     crashed,
+                    missing_tools,
                     version,
                 })
             }
@@ -280,8 +284,15 @@ fn settled(
             eprintln!("kapel: an event is not recorded: {error}");
         }
     }
-    if let Checked::Merged { crashed, version, .. } = &checked {
+    if let Checked::Merged {
+        crashed,
+        missing_tools,
+        version,
+        ..
+    } = &checked
+    {
         crate::wire_guard::record_crashes(core, &ask.project, &ask.unit, *version, crashed);
+        crate::wire_toolmiss::record_missing_tools(core, &ask.project, missing_tools);
     }
     let branch = format!("refs/heads/unit/{}", ask.unit);
     if rev_parse(&ask.repo, &branch)? != ask.change {
@@ -1001,6 +1012,21 @@ pub(crate) mod tests {
         assert_eq!(event.unit.as_deref(), Some("U-1"));
         let data = serde_json::json!({"output": "no network", "gate": "merge"});
         assert_eq!(event.data, Some(data));
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_tool_of_the_merge_gate_is_recorded() -> Outcome {
+        let temp = Temp::forked("settle-tool", "unit.rs")?;
+        let mut ran = temp.merge(30)?;
+        let Ok(Checked::Merged { missing_tools, .. }) = &mut ran.result else {
+            return Err("expected a merge".into());
+        };
+        missing_tools.push("zip".to_owned());
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        settle(&mut core, ran);
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        assert!(events.any(|event| event.kind == "tool_missing" && event.project == "demo"));
         Ok(())
     }
 
