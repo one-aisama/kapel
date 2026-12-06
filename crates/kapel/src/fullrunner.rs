@@ -31,7 +31,7 @@ use crate::placer::Placer;
 use crate::redbisect::spawn_bisect;
 use crate::remoteclone::RemoteRepo;
 use crate::retryfit::place_fit;
-use crate::retryplace::{self, SplitRun, device_name, run_split_gate};
+use crate::retryplace::{SplitRun, device_name, run_split_gate};
 use crate::rollbackjob::{gave_no_result, settle_rollback, spawn_rollback};
 use crate::suite::{Suites, unrun};
 use crate::wire_guard::record_full_crashes;
