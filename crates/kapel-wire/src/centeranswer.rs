@@ -74,6 +74,8 @@ pub struct Part {
     pub files: Vec<String>,
     /// Estimated added lines of code and tests.
     pub size: u32,
+    /// Blank (or left out) means the check of the cut unit (R-058).
+    #[serde(default)]
     pub check: String,
     /// What a run of the part needs, as a JSON object text (R-065).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -253,7 +255,7 @@ fn all_whole(parts: &[Part]) -> Result<(), String> {
 }
 
 fn whole(part: &Part) -> Result<(), String> {
-    let texts = [("title", &part.title), ("what", &part.what), ("check", &part.check)];
+    let texts = [("title", &part.title), ("what", &part.what)];
     for (field, text) in texts {
         filled(field, text.clone())?;
     }
@@ -368,10 +370,9 @@ mod tests {
         assert_eq!(parse_decision(&text), Ok(Decision::Cut { reason, parts }));
         refused(&[&cut_text(" ", &[part("a", 1), part("b", 1)])], "reason is blank");
         refused(&[&cut_text("r", &[part("a", 1)])], "at least 2 parts");
-        let spoils: [(Spoil, &str); 7] = [
+        let spoils: [(Spoil, &str); 6] = [
             (|p| p.title = " ".to_string(), "title is blank"),
             (|p| p.what.clear(), "what is blank"),
-            (|p| p.check = "\t".to_string(), "check is blank"),
             (|p| p.files.clear(), "files must"),
             (|p| p.files.push(" ".to_string()), "files must"),
             (|p| p.size = 0, "size is 0"),
