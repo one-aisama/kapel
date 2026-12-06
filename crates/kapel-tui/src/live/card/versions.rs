@@ -4,11 +4,11 @@ use kapel_link::{VersionRow, VersionsPage};
 
 use crate::data::card::{VersionLine, VersionState, Versions};
 
-fn line(at: usize, row: VersionRow) -> VersionLine {
-    let state = match (row.stable, at) {
+fn line(waits: bool, row: VersionRow) -> VersionLine {
+    let state = match (row.stable, waits) {
         (true, _) => VersionState::Released,
-        (false, 0) => VersionState::Waits,
-        (false, _) => VersionState::Fast,
+        (false, true) => VersionState::Waits,
+        (false, false) => VersionState::Fast,
     };
     VersionLine {
         version: row.version,
@@ -18,13 +18,21 @@ fn line(at: usize, row: VersionRow) -> VersionLine {
     }
 }
 
-/// A stable version is released; the newest one, when it is not stable, waits for the owner's
-/// word; the others stay fast. The link carries no refusal, so none is shown.
+/// A stable version is released; the newest version that is not stable and sits above the current
+/// stable one (or the newest when none is stable) waits for the owner's word; the others stay
+/// fast. The link carries no refusal, so none is shown.
 pub(super) fn versions(page: VersionsPage) -> Versions {
+    let current = page.current_stable;
+    let above = page
+        .versions
+        .iter()
+        .position(|r| Some(&r.version) == current.as_ref())
+        .unwrap_or(page.versions.len());
+    let waiting = page.versions.iter().take(above).position(|r| !r.stable);
     let rows = page.versions.into_iter().enumerate();
     Versions {
-        current_stable: page.current_stable,
-        rows: rows.map(|(at, row)| line(at, row)).collect(),
+        current_stable: current,
+        rows: rows.map(|(at, row)| line(Some(at) == waiting, row)).collect(),
     }
 }
 
@@ -75,6 +83,13 @@ mod tests {
     fn a_newest_stable_version_leaves_nothing_waiting() {
         let rows = vec![row("2", true), row("1", false)];
         assert_eq!(states(rows, Some("2")), [VersionState::Released, VersionState::Fast]);
+    }
+
+    #[test]
+    fn an_older_current_stable_lets_the_version_above_it_wait() {
+        let rows = vec![row("3", true), row("2", false), row("1", true)];
+        let expected = [VersionState::Released, VersionState::Waits, VersionState::Released];
+        assert_eq!(states(rows, Some("1")), expected);
     }
 
     #[test]
