@@ -28225,3 +28225,45 @@ files = ["crates/kapel-tui/src/live/card/ownerwork.rs", "crates/kapel-tui/src/li
 size = 70
 check = "cargo test -p kapel-tui ownerwork"
 what = """R-045, R-127. Before editing, message SC-125 (`sc125 six tui views`) that you edit crates/kapel-tui/src/live/card/ownerwork.rs and data/card.rs. In crates/kapel-tui/src/live/card/ownerwork.rs: set_work_state for WorkState::Postponed sends Action::PlanItemOutcome { project, unit: work, outcome: "defer", reason: t("card.hint_word"), title: None }; implement the CardSource set_owner_word of Live (add the forwarding fn in live/card.rs next to add_remark) so that it sends outcome "override" with reason and title both the typed text. Map LinkError::Refused to Refusal::Invalid and a transport error to Unavailable exactly as the withdraw does (use self.act). Update the existing test a_postponed_work_and_a_refused_act_are_unavailable_or_invalid so a postponed work sends the action, add a test that the override sends exact action values and that refusals map. The page keys d and o already exist in crates/kapel-tui/src/pages/work.rs: do not change that file. Rules for kapel-tui: every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both); code and tests hold no Cyrillic; no unwrap/expect/panic outside tests."""
+
+# ---------- units added by a sub-center for item P-038: SC-130: model and effort per connection
+
+[[unit]]
+id = "U-2537"
+item = "P-038"
+title = "Wire: the owner's model and effort of a connection, recorded and folded"
+deps = []
+files = ["crates/kapel-wire/src/connectionchoice.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire connectionchoice"
+what = """R-013, R-140. In crates/kapel-wire/src/connectionlife.rs (or a new file crates/kapel-wire/src/connectionchoice.rs with its module line in lib.rs, preferred) add: pub fn set_connection_choice(core, connection: &str, model: Option<&str>, effort: Option<&str>) -> Result<(), ConnectionLifeError-like error of your own enum>. Accepted when the connection is a name listed by kapel_system::connection::Connections::from_events or a name of kapel_system::feed::Harness::CONNECTABLE, at least one value is given, a model is a non-blank word without control characters or whitespace of at most 64 characters, an effort is one of low, medium, high, max (kapel_sessions::params::Effort when the crate is already a dependency of kapel-wire, else the four names as a const). Records one event of kind `connection_choice_set`, project `kapel`, who role Owner, data {connection, model (null when not given), effort (null when not given)}. pub fn connection_choices(events) -> HashMap<String, (Option<String>, Option<String>)> folds the owner's events in order: a given value replaces the old one, a null keeps it. Tests on a temp journal: both set, then only effort changes and model stays; unknown connection, blank model, model with a space, bad effort and no value each refuse with the journal file bytes unchanged; an environment harness name is accepted."""
+
+[[unit]]
+id = "U-2538"
+item = "P-038"
+title = "Pages: connection rows carry the chosen model and effort; the owner's choice action"
+deps = ["U-2537", "U-2533"]
+files = ["crates/kapel-pages/src/connect.rs", "crates/kapel-pages/src/connectionactions.rs"]
+size = 80
+check = "cargo test -p kapel-pages connect"
+what = """R-013, R-140, R-125. In crates/kapel-pages/src/connect.rs fill the new ConnectionRow fields model and effort from kapel_wire::connectionchoice::connection_choices(events) (empty string when none) in every place that builds ConnectionRow rows from the journal (connections() and the added-connection rows if they exist). In crates/kapel-pages/src/connectionactions.rs add pub fn choose(core, connection, model: Option<&str>, effort: Option<&str>) -> Result<Done, Refusal> calling set_connection_choice (refusal of the owner's input to Refusal::Refused, a core error to Unavailable) and returning Done with the last seq. Tests: after choose the connections page row holds the model and effort and a second choose of effort only keeps the model; a refused choice leaves the journal unchanged."""
+
+[[unit]]
+id = "U-2539"
+item = "P-038"
+title = "Backend serves SetConnectionChoice; end-to-end test through the core"
+deps = ["U-2538", "U-2535"]
+files = ["crates/kapel-pages/src/backend.rs"]
+size = 60
+check = "cargo test -p kapel-pages backend"
+what = """R-013, R-140. In crates/kapel-pages/src/backend.rs add the arm Action::SetConnectionChoice { connection, model, effort } calling connectionactions::choose(core, connection, model.as_deref(), effort.as_deref()); replace the temporary refusal arm of this variant. Test through Backend::act over a real Core: a choice by the action shows in Query::ProjectSettings rows (and the Connections page) as model and effort of that connection; a bad effort is refused and the journal is unchanged."""
+
+[[unit]]
+id = "U-2540"
+item = "P-038"
+title = "TUI Live: the connection's model and effort are read and cycled (m and e on Settings)"
+deps = ["U-2539", "U-2536"]
+files = ["crates/kapel-tui/src/live/card/links.rs", "crates/kapel-tui/src/live/card.rs"]
+size = 90
+check = "cargo test -p kapel-tui live"
+what = """R-013, R-127. Before editing, message SC-125 (`sc125 six tui views`) that you edit crates/kapel-tui/src/live/card/links.rs and live/card.rs. In crates/kapel-tui/src/live/card.rs fn connection(row) fills Link.model and Link.effort from the row. In crates/kapel-tui/src/live/card/links.rs implement cycle_link_model and cycle_link_effort of Live (and forward them from the CardSource impl in live/card.rs): read the current value of the connection from the project's card_info links, take the next of const MODELS = [opus, sonnet, haiku] (empty or unknown current: the first) or EFFORTS = [low, medium, high, max], and send Action::SetConnectionChoice with only that value set. Not found link: Refusal::NotFound; a refused action: Invalid; a transport error: Unavailable. The page keys m and e already exist (pages/card/settings.rs): do not change them. Tests: cycling from empty sends opus; from haiku wraps to opus; effort max wraps to low; exact action values; refusals map. Rules for kapel-tui: every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both); code and tests hold no Cyrillic; no unwrap/expect/panic outside tests."""
