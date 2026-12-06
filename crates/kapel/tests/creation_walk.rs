@@ -30,7 +30,7 @@ while read -r line; do
         *'step is \"Description\"'*) put $t/description.toml 'task = "t"' 'goal = "g"' 'in_scope = ["a"]' \
             'out_of_scope = ["b"]' 'constraints = ["c"]' 'unclear = []' 'scenarios = [{ text = "s", check = "c" }]' ;;
         *'step is \"Principles\"'*) put $t/principles.toml 'principles = ["tests first"]' ;;
-        *'step is \"Requirements\"'*) put docs/requirements.md '### R-001 One' '- What: a thing' '- Check: test: it' \
+        *'step is \"Requirements\"'*) put docs/requirements.md "$(for n in 'functional suitability' 'performance efficiency' compatibility 'interaction capability' reliability security maintainability flexibility safety; do echo "Not relevant: $n: a stand-in"; done)" '### R-001 One' '- What: a thing' '- Check: test: it' \
             '- Source: the description' '- Origin: derived' ;;
         *'step is \"View confirmation\"'*) put $t/retelling.toml 'number = 1' 'text = "a thing"' ;;
         *'step is \"Stack\"'*) put $t/stack.toml 'context = "c"' 'recommended = 0' 'consequences = "x"' \
