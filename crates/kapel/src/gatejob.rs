@@ -642,7 +642,11 @@ mod tests {
                 Some(mutants),
                 MutantPick::default(),
             );
-            thread.join().map_err(|_| "the gate thread panicked")?;
+            let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
+            if run == "true" {
+                let got: Vec<_> = gate.steps.iter().map(|one| (one.name.as_str(), one.exit)).collect();
+                assert_eq!(got, [("check", Some(0)), ("mutants", Some(1))]);
+            }
         }
         // Only the first run has a survivor: the second finds the judgment kept and says it again.
         let told: Vec<CheckFindings> = from
@@ -667,6 +671,50 @@ mod tests {
             [at]
         );
         assert_eq!(one.findings[0].text, "mutant survived: c");
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_killed_mutant_is_green_and_sends_no_findings() -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new("killed")?;
+        let base = temp.git(&["rev-parse", "HEAD"])?;
+        std::fs::write(temp.0.join("repo/x"), "one\n")?;
+        temp.git(&["add", "x"])?;
+        temp.git(&["commit", "-q", "-m", "x"])?;
+        let commit = temp.git(&["rev-parse", "HEAD"])?;
+        let units = temp.0.join("units");
+        std::fs::create_dir_all(&units)?;
+        std::fs::write(units.join("U-1.base"), base)?;
+        let (to, from) = std::sync::mpsc::channel();
+        let mutants = Mutants {
+            coverage: "echo x:1".to_owned(),
+            candidates: "echo x:1:c".to_owned(),
+            run: "false".to_owned(),
+            timeout: 30,
+        };
+        let thread = spawn_gate_telling(
+            temp.0.join("repo"),
+            units,
+            "U-1".to_owned(),
+            commit,
+            vec![step("check", "true", false, 30)],
+            Limiter::default(),
+            "demo".to_owned(),
+            Arc::default(),
+            None,
+            Suites::default(),
+            Some(to),
+            Some(mutants),
+            MutantPick::default(),
+        );
+        let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
+        let got: Vec<_> = gate.steps.iter().map(|one| (one.name.as_str(), one.exit)).collect();
+        assert_eq!(got, [("check", Some(0)), ("mutants", Some(0))]);
+        let sent = from
+            .try_iter()
+            .any(|told| matches!(told, Told::Findings(found) if found.check == "mutants"));
+        assert!(!sent);
         Ok(())
     }
 
