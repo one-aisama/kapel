@@ -3,7 +3,7 @@
 use crate::base::draft_in;
 use crate::buildloop::Signal;
 use crate::centeranswer::{ANSWER_FORMAT, Decision, parse_decision};
-use crate::centerapply::{ApplyError, apply_answer, apply_rework, give_up, record_decision};
+use crate::centerapply::{ApplyError, apply_answer, apply_counter_answer, apply_rework, give_up, record_decision};
 use crate::centerask::apply_ask;
 use crate::centercase::{Case, CaseKind};
 use crate::centercompose::apply_compose;
@@ -78,6 +78,13 @@ pub fn handle_answer(
             }
             _ if case.kind == CaseKind::NoRule => {
                 let reason = "a no_rule case accepts only answer";
+                Err(ApplyError::Refused(reason.to_string()))
+            }
+            Decision::Answer { text } if case.kind == CaseKind::CounterRefused => {
+                none(apply_counter_answer(core, project, session, case, &text))
+            }
+            _ if case.kind == CaseKind::CounterRefused => {
+                let reason = "a counter_refused case accepts only answer";
                 Err(ApplyError::Refused(reason.to_string()))
             }
             Decision::Edit(mark) if case.kind == CaseKind::Edit => {
