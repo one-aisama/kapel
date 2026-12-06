@@ -85,6 +85,10 @@ impl StepKeeper {
             let ready = |s: &Creation| s.due || words > s.words || s.retry_at.is_some_and(|at| at <= now);
             let due = self.sessions.iter().find(|(_, s)| ready(s));
             if let Some(number) = due.map(|(number, _)| number.clone()) {
+                // Changed requirements at the limit get their own item, as the reviewed text's item no longer counts.
+                if progress(project, core.events_after(0)).next() == Some(Step::BaseVersion) {
+                    raise_item(core, &self.folder, Step::BaseVersion)?;
+                }
                 self.start(core.events_after(0), project, number);
             }
         }
@@ -485,6 +489,12 @@ mod tests {
         kapel_wire::word::record_word(&mut core, &no)?;
         assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::BaseVersion));
         assert_eq!(failed_rounds(core.events_after(0), "demo"), 2);
+        let before = waits_for_word(&dir.0, core.events_after(0), Step::BaseVersion).map(|w| w.0);
+        std::fs::write(dir.0.join("requirements.md"), "changed after the limit")?;
+        assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::BaseVersion));
+        let after = waits_for_word(&dir.0, core.events_after(0), Step::BaseVersion).map(|w| w.0);
+        assert_ne!(before, after);
+        assert_eq!((failed_rounds(core.events_after(0), "demo"), items(&core)), (2, 2));
         Ok(())
     }
 
