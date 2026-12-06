@@ -21,6 +21,7 @@ use kapel_reqs::form;
 use kapel_runs::local::Limiter;
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::reqtopics::uncovered_topics;
+use kapel_wire::reqwording;
 use kapel_wire::settingslog::settings_from_events;
 use kapel_wire::skeletonchecks::skeleton_checks;
 use kapel_wire::word::words_from_events;
@@ -37,6 +38,29 @@ pub(crate) fn evidence_file<T>(
     let named = |error: String| format!("{}: {error}", path.display());
     let text = std::fs::read_to_string(&path).map_err(|error| named(error.to_string()))?;
     parse(&text).map_err(|error| named(error.to_string()))
+}
+
+/// The form check of the requirements with the lists of the project's system for the chosen stack; the
+/// built-in check when the system gives no list (R-146).
+pub(crate) fn form_report(
+    events: &[Recorded],
+    project: &str,
+    repo: &Path,
+    requirements: &str,
+) -> Result<form::Report, String> {
+    let record = evidence_file(repo, "stack.toml", toml::from_str::<StackRecord>).ok();
+    let words = words_from_events(events);
+    let chosen = record.as_ref().and_then(|record| record.chosen(project, &words));
+    let stacks: Vec<String> = chosen.map(|option| option.name.clone()).into_iter().collect();
+    let found = reqwording::lists(events, project, &stacks).map_err(|error| error.to_string())?;
+    Ok(match found {
+        Some(lists) => {
+            let vague: Vec<&str> = lists.vague.iter().map(String::as_str).collect();
+            let how: Vec<&str> = lists.how.iter().map(String::as_str).collect();
+            form::check_with_lists(requirements, &vague, &how)
+        }
+        None => form::check(requirements),
+    })
 }
 
 /// What the steps run besides reading files.
@@ -82,7 +106,7 @@ pub fn record_step(
             })
         }
         Step::Requirements => {
-            let report = form::check(&files.requirements);
+            let report = form_report(events, project, &files.repo, &files.requirements)?;
             let form_check = if report.exit_code() == 0 {
                 RunOutcome::Green
             } else {
@@ -121,7 +145,7 @@ pub fn record_step(
             steplog::progress(project, events)
                 .complete(step)
                 .map_err(|error| refused(format!("{error:?}")))?;
-            let report = form::check(&files.requirements);
+            let report = form_report(events, project, &files.repo, &files.requirements).map_err(refused)?;
             if report.exit_code() != 0 {
                 return Err(refused(format!("the form check is red\n{report}")));
             }
@@ -710,6 +734,78 @@ decision = { owner = { option = 0 } }"#,
         let text = std::fs::read_to_string(&path)?;
         std::fs::write(&path, format!("Not relevant: zebra: no animals\n\n{text}"))?;
         record_step(&dir.0, core.events_after(0), who(), Step::Requirements, &env("claude"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_vague_word_of_the_system_list_is_a_finding_and_a_project_without_a_list_is_unchanged() -> Outcome {
+        use kapel_core::core::Core;
+        use kapel_env::change::Actor;
+        use kapel_env::class::{Class, Element, ElementKind, Topic};
+        use kapel_env::package::{Package, Version};
+        use kapel_system::record::Author;
+        use kapel_system::system::System;
+        use kapel_wire::projectlife::switch_project_system;
+        use kapel_wire::systemword::{Asked, create_system};
+        let mut dir = Dir::new("vague")?;
+        walk(&mut dir, Step::Requirements)?;
+        let path = dir.0.join(FILES[2].0);
+        let text = std::fs::read_to_string(&path)?;
+        std::fs::write(&path, text.replace("a task is added", "a snappy task is added"))?;
+        record_step(&dir.0, &dir.events()?, who(), Step::Requirements, &env("claude"))?;
+        let mut core = Core::open(&dir.0.join("core.jsonl"))?;
+        for recorded in dir.events()? {
+            core.record(recorded.event().clone())?;
+        }
+        let center = Who {
+            role: kapel_model::Role::Center,
+            session: Some("s1".into()),
+            ..who()
+        };
+        let author = Author::new(center).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "demo",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let language = "name = 'req_wording_language'\ngroup = 'requirements'\ndomain = 'words'\n\
+                        default = ['English']\nreason = 'test'";
+        let wording = "kind = 'wording'\nlanguage = 'english'\nvague = ['snappy']\nhow = []";
+        let element = |id: &str, kind, text: &str| Element {
+            id: id.into(),
+            kind,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled: true,
+            text: text.into(),
+        };
+        let system = System {
+            name: "web".into(),
+            logic: "build in steps".into(),
+            steps: vec![],
+            rules: vec![],
+            utilities: vec![],
+            hooks: vec![],
+            watchers: vec![],
+            counters: vec![],
+            plan_template: "template".into(),
+            package: Package {
+                version: Version(1),
+                elements: vec![
+                    element("req_wording_language", ElementKind::Setting, language),
+                    element("en", ElementKind::Data, wording),
+                ],
+                docs: vec![],
+            },
+        };
+        create_system(&mut core, asked, system).map_err(|e| format!("{e:?}"))?;
+        let owner = Who {
+            role: kapel_model::Role::Owner,
+            ..who()
+        };
+        switch_project_system(&mut core, "demo", owner, "web")?;
+        let error = record_step(&dir.0, core.events_after(0), who(), Step::Requirements, &env("claude")).err();
+        assert!(error.is_some_and(|error| error.contains("snappy")));
         Ok(())
     }
 
