@@ -175,7 +175,7 @@ pub(crate) fn spawn_gate_telling(
         suites.keep_times(&folder, &units);
         if let Some(to) = &findings {
             let of = (unit.as_str(), commit.as_str());
-            findingsjournal::tell_ends(to, of, &folder, &run.gate);
+            findingsjournal::tell_ends(to, of, &folder, (&run.gate, &run.unstarted));
             findingsjournal::tell(to, of, &folder, &run.gate, &limiter, &sandbox);
         }
         let green = run.gate.outcome() == RunOutcome::Green;
