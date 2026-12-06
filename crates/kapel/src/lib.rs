@@ -9,6 +9,7 @@ pub mod centerdesk;
 pub mod centerlaunch;
 mod claudeargs;
 pub mod cleaning;
+mod connectionstart;
 pub mod coreremove;
 pub mod deadruns;
 #[cfg(test)]
