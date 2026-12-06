@@ -8,6 +8,7 @@ pub mod fork;
 pub mod mark;
 pub mod path;
 pub mod place;
+pub mod quarantine;
 pub mod readfacts;
 pub mod required;
 pub mod results;
