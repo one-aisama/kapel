@@ -268,13 +268,11 @@ impl CenterDesk {
     ) {
         let number = next_name(&format!("center-{}", request.id), events);
         let connection = next.as_ref().map(|(connection, _)| connection.clone());
-        let started = viewdesk::launch(&self.parts, events, number, &request, connection)
+        let text = self.hand_over(events, next.as_ref());
+        let started = viewdesk::launch(&self.parts, events, number, &request, connection, text.as_deref())
             .and_then(|record| self.record_launched(core, record, next.as_ref()));
         match started {
             Ok(number) => {
-                if let Some(text) = self.hand_over(events, next.as_ref()) {
-                    self.parts.host.send(&number, &text);
-                }
                 let (id, nudged) = (request.id, false);
                 self.view = Some(ViewCall { number, id, nudged });
             }
@@ -1100,7 +1098,9 @@ done
         while !seen().contains(&wanted) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(seen().contains(&wanted), "{}", seen());
+        let text = seen();
+        let line = text.lines().find(|line| line.contains(&wanted)).ok_or(text.clone())?;
+        assert!(line.contains("changed a view. Retell"), "{line}");
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
