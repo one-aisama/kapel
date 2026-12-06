@@ -26,6 +26,7 @@ use kapel_project::template::Step;
 use kapel_reqs::form;
 use kapel_runs::local::Limiter;
 use kapel_sessions::NewEvent;
+use kapel_wire::checkcmd::startable;
 use kapel_wire::declaredvalue::effective_settings;
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::reqtopics::uncovered_topics;
@@ -311,9 +312,25 @@ pub(crate) fn record_step_journaled(
             }
             Ok(event)
         }
-        Step::Plan => record(Evidence::Plan {
-            items: files.plan.items.len(),
-        }),
+        Step::Plan => {
+            // A prose check would run as a command at the gate and fail there (R-058).
+            let refused: Vec<String> = files
+                .plan
+                .units
+                .iter()
+                .filter(|unit| !unit.check.is_empty())
+                .filter_map(|unit| {
+                    let why = startable(&unit.check).err()?;
+                    Some(format!("unit {}: {why}", unit.id))
+                })
+                .collect();
+            if !refused.is_empty() {
+                return Err(format!("step {} refused: {}", step.label(), refused.join("; ")));
+            }
+            record(Evidence::Plan {
+                items: files.plan.items.len(),
+            })
+        }
     }
 }
 
@@ -595,6 +612,30 @@ decision = { owner = { option = 0 } }"#,
             let error = record_step(&dir.0, &dir.events()?, who(), step, &env("claude")).err();
             assert!(error.as_ref().is_some_and(|e| e.contains(expected)), "{error:?}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_check_in_prose_refuses_the_plan_step() -> Outcome {
+        let mut dir = Dir::new("prose-check")?;
+        walk(&mut dir, Step::Plan)?;
+        let plan = |check: &str| {
+            let unit = "[[unit]]\nid = \"U-001\"\nitem = \"P-001\"\ntitle = \"add\"\nfiles = [\"a\"]\nsize = 10\nwhat = \"add\"";
+            std::fs::write(
+                dir.0.join("plan.toml"),
+                format!("{}\n{unit}\ncheck = \"{check}\"", FILES[1].1),
+            )
+        };
+        plan("Make sure a task is listed")?;
+        let error = record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude")).err();
+        assert!(
+            error
+                .as_ref()
+                .is_some_and(|e| e.starts_with("step Plan refused: unit U-001: ") && e.contains("`Make`")),
+            "{error:?}"
+        );
+        plan("true")?;
+        record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude"))?;
         Ok(())
     }
 
