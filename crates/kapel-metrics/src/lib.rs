@@ -1,4 +1,4 @@
-//! Metrics computed from the journal: the catalogue of 20 metrics and the value type (R-105).
+//! Metrics computed from the journal: the catalogue of 21 metrics and the value type (R-105).
 
 pub mod branch;
 pub mod catalogue;
@@ -65,6 +65,8 @@ pub mod kind {
     /// wrapper is named by `who.env`). The event also makes its session known to loaded rules, so a session without a
     /// usable rules_loaded event shows 'no data'.
     pub const SESSION_STARTED: &str = "session_started";
+    /// Data `test` (name) and `on` (true: taken out of the gate, false: released).
+    pub const TEST_QUARANTINED: &str = "test_quarantined";
 }
 pub use branch::{MainState, failed_release_share, green_share, green_share_known, mean_recovery, recovery_times};
 pub use catalogue::{MetricId, MetricValue};
@@ -72,7 +74,7 @@ pub use context::{ContextSize, context_size, context_sizes, largest_context};
 pub use cost::{CostRole, TokenRecord, UnitCost, unit_cost, unmerged_run_share};
 pub use freshness::{CodemapTimes, Freshness, code_map_staleness, codemap_times, freshness};
 pub use helpshare::{CheckCounts, check_counts, did_not_help_share, overall_did_not_help};
-pub use load::{RunSpan, device_load, run_spans};
+pub use load::{RunSpan, device_load, run_spans, tests_out_of_gate};
 pub use plan::{
     PlanChange, Window, count_kind, guard_triggers, items_without_parent, owner_appeals, plan_growth, plan_volatility,
 };
