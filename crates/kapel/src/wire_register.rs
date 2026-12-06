@@ -83,7 +83,11 @@ mod tests {
         let general = kapel_env::generalrules::general_code_rules().map_err(|e| format!("{e:?}"))?;
         let elements = default_package()?.elements;
         let rules = elements.iter().filter(|e| e.kind == ElementKind::Rule);
-        assert_eq!(rules.count(), general.rules().len());
+        let own = crate::defaultsystem::elements()
+            .iter()
+            .filter(|e| e.kind == ElementKind::Rule)
+            .count();
+        assert_eq!(rules.count(), general.rules().len() + own);
         let mut others = elements.iter().filter(|e| e.kind != ElementKind::Rule);
         assert!(others.clone().count() > 0);
         assert!(others.all(|e| matches!(e.kind, ElementKind::Setting | ElementKind::Norm)));

@@ -1,0 +1,7 @@
+name = "personal-data"
+version = "principles"
+
+[[clauses]]
+id = "personal-data"
+title = "personal data of people is handled by rule (the standard texts were not read)"
+elements = []
