@@ -243,6 +243,10 @@ pub struct VersionLine {
     pub commit: Option<String>,
     /// For a restored version, the version whose code it holds.
     pub restored_of: Option<String>,
+    /// Path and sha256 of each released file the version keeps (R-152).
+    pub kept: Vec<(String, String)>,
+    /// How the version was built: short commit, package version and commands.
+    pub build: Option<String>,
 }
 
 /// The versions of a project, newest first (R-107).
@@ -250,6 +254,8 @@ pub struct VersionLine {
 pub struct Versions {
     pub current_stable: Option<String>,
     pub rows: Vec<VersionLine>,
+    /// Releases go without files because the setting is off (R-152).
+    pub release_files_off: bool,
 }
 
 /// The value of one entry of a metric (R-105, R-107).

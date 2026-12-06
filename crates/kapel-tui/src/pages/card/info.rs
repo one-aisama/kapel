@@ -293,6 +293,8 @@ mod tests {
             state,
             commit: Some("0123456789".to_owned()),
             restored_of: restored_of.map(str::to_owned),
+            kept: Vec::new(),
+            build: None,
         };
         let rows = vec![
             line("3", VersionState::Waits, None),
@@ -303,6 +305,7 @@ mod tests {
         let rows = version_rows(&Versions {
             current_stable: None,
             rows,
+            release_files_off: false,
         });
         let lines: Vec<_> = rows.iter().map(row_text).collect();
         let restored = fill("card.version_restored", &[("version", "1")]);
