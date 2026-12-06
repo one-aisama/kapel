@@ -1,7 +1,5 @@
 //! The state of one creation session's template steps and the messages it waits for (R-109, R-124).
 
-#![allow(dead_code, reason = "the step keeper uses this in a later unit")]
-
 use std::collections::HashSet;
 
 use kapel_journal::Recorded;
