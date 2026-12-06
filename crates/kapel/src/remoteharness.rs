@@ -344,9 +344,10 @@ mod tests {
             )
         };
         let list = r#"{"type":"control_request","request_id":"m1","request":{"subtype":"mcp_message","server_name":"kapel","message":{"jsonrpc":"2.0","id":1,"method":"tools/list"}}}"#;
+        let call = r#"{"type":"control_request","request_id":"m2","request":{"subtype":"mcp_message","server_name":"kapel","message":{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"code_window","arguments":{"path":"long.rs","start":2,"count":1}}}}}"#;
         let script = format!(
             "#!/bin/sh\nprintf 'a\\nb\\nc\\nd\\n' > long.rs\nwhile read -r line; do case \"$line\" in\n\
-             *'\"type\":\"user\"'*) echo '{}'; echo '{}'; echo '{list}' ;;\n\
+             *'\"type\":\"user\"'*) echo '{}'; echo '{}'; echo '{list}'; echo '{call}' ;;\n\
              *'\"type\":\"control_response\"'*) printf '%s\\n' \"$line\" >> \"$0.answers\" ;;\nesac; done\n",
             read("h1"),
             read("h2")
@@ -357,7 +358,7 @@ mod tests {
         harness.launch(&started)?;
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut answers = String::new();
-        while answers.lines().count() < 3 {
+        while answers.lines().count() < 4 {
             assert!(Instant::now() < deadline, "no answers: {answers}");
             std::thread::sleep(Duration::from_millis(10));
             answers = std::fs::read_to_string(fixture.0.join("claude.answers")).unwrap_or_default();
@@ -368,6 +369,7 @@ mod tests {
         for name in ["code_map", "file_skeleton", "code_window", "code_search"] {
             assert!(answer("\"m1\"")?.contains(name), "{name}");
         }
+        assert!(answer("\"m2\"")?.contains("2: b"), "{}", answer("\"m2\"")?);
         let host = &harness.local.parts().host;
         host.close(&started.record.number);
         let note = loop {
