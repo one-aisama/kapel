@@ -31652,3 +31652,102 @@ files = ["crates/kapel-tui/src/pages/projects.rs", "crates/kapel-tui/src/screen/
 size = 40
 check = "cargo test -p kapel-tui -- projects help"
 what = """R-142, R-125. On the Projects page (crates/kapel-tui/src/pages/projects.rs) the key o opens the add-existing form; its line is in the help list (screen/help.rs) and in the locales (shell en and ru). Test, failing before: o on the Projects page opens the form. Draft: the dropped unit's code is on branch unit/U-2698 (`git show unit/U-2698:<path>`); take only this part. Count the added .rs lines and keep them under 140."""
+
+# Item added by a sub-center for the center: SC-144: the live check of a new project found that it does not reach a merged unit by itself
+[[item]]
+id = "P-087"
+title = "A new project reaches a merged unit by itself"
+parent = ["R-110", "R-077", "R-058", "R-014"]
+wave = 1
+
+# ---------- units added by a sub-center for item P-087: SC-144: the live check of a new project found that it does not reach a merged unit by itself
+
+[[unit]]
+id = "U-2857"
+item = "P-087"
+title = "A never started main center does not keep the center turn"
+deps = []
+files = ["crates/kapel-wire/src/centerturn.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-014, R-141. Bug: crates/kapel-wire/src/centerturn.rs center_turn takes the placeholder session `main-<project>` (recorded by the program with only session_created, nothing launched: subcenterhandoff.rs record_missing_center and the research desk) as an open central session and returns Keep, so no central session ever starts and cases stay open for ever. Fix: a placeholder (a center with no starter whose number is `main-<project>` or `main-<project>-<n>` and whose registry entry has no state, i.e. no session event ever) is skipped when the latest center is looked for, so an open case gets a real session (Start; `after` is the last real session or none). Real sessions that have not yet reported keep the turn as today. Test first: a journal with only the placeholder gives Start; with the placeholder after an ended real session gives Start after that one; it must fail before the fix."""
+
+[[unit]]
+id = "U-2858"
+item = "P-087"
+title = "Stack tools: what of the device's Python tools a sandbox shows"
+deps = []
+files = ["crates/kapel-runs/src/stacktools.rs", "crates/kapel-runs/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, R-053. New module crates/kapel-runs/src/stacktools.rs (mod line in lib.rs), pure over a search path, a home folder and cargo homes. For each of python3, python, uv, uvx: the first executable of that name on the search path, resolved. Give back what to show: read-only folders or files and symlinks (link to target). Real file under /usr or /bin: nothing to bind, only a symlink when the found path itself is outside the system folders. Else for python the installation folder (parent of the bin folder) when it has a lib folder inside, for uv and uvx the real file only, plus a symlink from the found path to the real file when they differ. Never a folder that holds the home folder or a cargo home, never a whole bin folder of the user. Tests with a temp home: a uv in a user folder gives the file and not its neighbour; a python installation behind a link gives the installation and the link; a candidate whose folder holds the home is left out."""
+
+[[unit]]
+id = "U-2859"
+item = "P-087"
+title = "The gate sandbox shows the Python tools of the device"
+deps = ["U-2858"]
+files = ["crates/kapel-runs/src/sandbox.rs"]
+size = 50
+check = "cargo test -p kapel-runs"
+what = """R-077, R-053. The sandbox shows the cargo tools but not uv or a python3 that lies outside /usr, so the gate of a Python project is red. In crates/kapel-runs/src/sandbox.rs command_line, next to the toolchain binds and before the writable folder is bound, add the binds (--ro-bind) and symlinks of stacktools for host.path, and set UV_OFFLINE=1 (there is no network). Test: with a host whose PATH holds a uv in a user folder, the command line binds that file read-only; fails before the change."""
+
+[[unit]]
+id = "U-2860"
+item = "P-087"
+title = "A gate step whose stack tool is not on the device has no result"
+deps = ["U-2859"]
+files = ["crates/kapel-runs/src/local.rs", "crates/kapel-runs/src/stacktools.rs"]
+size = 80
+check = "cargo test -p kapel-runs"
+what = """R-077, R-058. In crates/kapel-runs/src/local.rs: when a step of run_gate_telling ends with exit 127, and a word of its script (split at white space and ; & | ( ) ) is one of python3, python, uv, uvx and no executable of that name is on sandbox.host.path (put the lookup in stacktools.rs), the step has no result (exit None) instead of red: add the tool to GateRun.missing_tools, add an Unstarted for the step with the text `<tool> is not on this device`, and do not record it as crashed. Other exit 127 stays red. Test: a step `uv sync` with a host path without uv gives no result, the name and the text; `nosuchprogram` stays red. The first must fail before the change."""
+
+[[unit]]
+id = "U-2861"
+item = "P-087"
+title = "The plan step refuses a unit check that is not a command"
+deps = []
+files = ["crates/kapel/src/wire_steps.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-058, R-051, R-110. In crates/kapel/src/wire_steps.rs, Step::Plan: before the evidence is recorded, every unit of the project's plan file with a check is tried with kapel_wire::checkcmd::startable (the same check as for cut parts and edit units); a unit without a check is refused only if the plan format requires one today (do not tighten that). A refusal is `step Plan refused: unit <id>: <why>` for all refused units joined, so the planning session gets the reasons (the Refused path of stepattempt.rs already sends the text back). Test: a plan whose unit check is prose is refused with the unit id and the reason and records no step; the same plan with `true` passes. The first must fail before the change."""
+
+[[unit]]
+id = "U-2862"
+item = "P-087"
+title = "A red or no-result unit gate step reaches the owner"
+deps = []
+files = ["crates/kapel/src/gatenotice.rs", "crates/kapel/src/findingsjournal.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-017, R-058. New module crates/kapel/src/gatenotice.rs: `tell(core, project, subject, step, exit: Option<i32>, tail)` raises one notification (InboxItem of kind CenterQuestion, id `gate/<project>/<subject>/<step>`, subject the unit) whose title says `Gate red` or `Gate has no result`, the unit, the step and the last lines of the output (at most 8 lines and 600 characters); never a second item for the same id, also after the first was answered or withdrawn (look for the item_added event in the journal). Hook it into crates/kapel/src/findingsjournal.rs FindingsJournal::record where gate_step_output is written (use the event data after the journal replaced secrets, or the same replacement: no secret may reach the title). Tests: two red ends of one step give one notification with the tail; a no-result end says so. The first must fail before the change."""
+
+[[unit]]
+id = "U-2863"
+item = "P-087"
+title = "The center case of a unit shows the output of its failed gate step"
+deps = ["U-2857"]
+files = ["crates/kapel-wire/src/centerfacts.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-014. Add `gate_step_output` to the event kinds the center reads about a unit in crates/kapel-wire/src/centerfacts.rs (KINDS; its data has step, exit, output; the line is cut at LINE_CHARS, so make sure the END of the output survives: shorten the output from the front for this kind). Test: a unit with a gate_step_output event has the step and the last words of the output in the case prompt; fails before the change."""
+
+[[unit]]
+id = "U-2864"
+item = "P-087"
+title = "A refused Skeleton step carries the output of the failing parts"
+deps = ["U-2861"]
+files = ["crates/kapel/src/wire_skeleton.rs", "crates/kapel/src/skeletonrun.rs", "crates/kapel/src/wire_steps.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-110, R-058. The skeleton runs drop the output: the session only reads `[Red(Build), ...]`. In crates/kapel/src/wire_skeleton.rs run the parts and the system checks with skeletonrun::run_logged (extend it or add a sibling so it also gives GateRun.missing_tools and the unstarted texts) and let run_skeleton hand back, for each part or check not green, a note: its name, `red` or `no result`, the missing tool or the unstarted reason if any, and the last 20 lines (at most 1500 characters) of its output. In crates/kapel/src/wire_steps.rs Step::Skeleton put the notes into the refusal text (also on the record() error path). Test: a failing build command that prints a word gives a refusal holding the word; fails before the change."""
+
+[[unit]]
+id = "U-2865"
+item = "P-087"
+title = "A refused Skeleton step is told to the owner"
+deps = ["U-2862", "U-2864"]
+files = ["crates/kapel/src/stepkeeper.rs", "crates/kapel/src/gatenotice.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-110, R-017. In crates/kapel/src/stepkeeper.rs, when the attempt on Step::Skeleton is Refused, call gatenotice::tell with subject `skeleton`, step `Skeleton`, exit None when the refusal says no result only (NoOutcome and no Red) else Some(1), and the refusal text as the output (its end holds the output of the failing part). One notification per project. Test: a keeper turn with a red skeleton leaves one waiting notification that holds the output word; a second turn adds none. Fails before the change."""
