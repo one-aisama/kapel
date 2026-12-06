@@ -230,6 +230,11 @@ const RULES: &[(&str, Class, &str)] = &[
         Class::Quality,
         include_str!("../../../templates/default-system/rules/performance-requirement-sample.txt"),
     ),
+    (
+        "question-tests",
+        Class::Quality,
+        include_str!("../../../templates/default-system/rules/question-tests.txt"),
+    ),
 ];
 
 /// Checks: id, class, step, body. A check that runs at two steps has two entries sharing one file.
@@ -860,6 +865,21 @@ mod tests {
         let new = file("@pytest.mark.skip\ndef test_a():\n    assert 1\n");
         let found = kapel_code::testchange::weakened_tests(&old, &new, &parsed);
         assert_eq!(found, [kapel_gate::weaken::Weakening::Skipped("t.py::a".into())]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_tests_question_is_a_quality_rule_with_its_text() -> Result<(), String> {
+        let all = elements();
+        let rule = all
+            .iter()
+            .find(|e| e.id == "question-tests")
+            .ok_or("question-tests is missing")?;
+        assert_eq!((rule.kind, rule.class), (ElementKind::Rule, Class::Quality));
+        assert!(
+            rule.text
+                .starts_with("Do the tests cover the boundary values and the invalid inputs")
+        );
         Ok(())
     }
 }
