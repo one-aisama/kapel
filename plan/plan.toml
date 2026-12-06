@@ -29977,3 +29977,25 @@ files = ["crates/kapel/src/centerlaunch.rs", "crates/kapel/src/pagescreation.rs"
 size = 90
 check = "cargo test -p kapel -- centerlaunch pagescreation"
 what = """R-013, R-140. Call connectionstart::apply_choice where the center session of a connection is started: in crates/kapel/src/centerlaunch.rs host_center (on the request's session before start_center, with the connection argument and events) and in crates/kapel/src/pagescreation.rs center_start (on the NewSession built there, with new.connection). The owner's choice wins over the system's role model and the parts' defaults; a session the owner starts with explicit parameters (ownersession.rs) and workers keep theirs. Tests: a center start for a connection with a recorded choice gets that model and effort in its SessionRecord (centerlaunch and creation start each), one without a choice is unchanged."""
+
+# ---------- cut of U-2554 by the center: SC-131: over size (172 against 150). U-2554 dropped; its draft is on unit/U-2554.
+
+[[unit]]
+id = "U-2702"
+item = "P-076"
+title = "View change without the owner's yes through the journal"
+deps = ["U-2553"]
+files = ["crates/kapel/tests/view_rebaseline.rs"]
+size = 100
+check = "cargo test -p kapel --test view_rebaseline"
+what = """New integration test file crates/kapel/tests/view_rebaseline.rs (Linux only, stand-in claude as in tests/rebaseline.rs): the shared helpers (project folder and journal with the template steps up to the base version, a StepKeeper over it, a drive loop that advances until a condition holds, an event counter) and the case with no owner yes: a view request and retelling are recorded, changed requirements, the keeper advanced: no baseline_made and exactly one inbox item. Keep the helpers in the shape the second part adds a test to."""
+
+[[unit]]
+id = "U-2703"
+item = "P-076"
+title = "Confirmed view change to new structure through the journal"
+deps = ["U-2702"]
+files = ["crates/kapel/tests/view_rebaseline.rs"]
+size = 70
+check = "cargo test -p kapel --test view_rebaseline"
+what = """Add to crates/kapel/tests/view_rebaseline.rs the test a_confirmed_view_makes_baseline_two_and_the_structure_follows_it: view request, retelling naming R-001 and the owner's yes recorded, apply_view applied, requirements file changed, keeper advanced until baseline_made appears with why "view change view-1" and the review session is in the journal; the creation session gets the notice naming R-001; structure.toml tied to baseline 2 gives structure_updated and structurestale::stale gives none. Use the helpers of the first part."""
