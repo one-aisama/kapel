@@ -12,8 +12,8 @@ use kapel_plan::parse_plan;
 use kapel_sessions::start::WorkerRequest;
 use kapel_sessions::workerinput::WorkerInput;
 use kapel_sessions::{
-    Effect, Effort, Launch, NewSession, PermRule, Permissions, RootInFolder, Started, SystemRef, answer_hook,
-    start_reviewer,
+    Effect, Effort, Launch, LaunchError, NewSession, PermRule, Permissions, RootInFolder, Started, SystemRef,
+    answer_hook, start_reviewer,
 };
 use serde_json::{Value, json};
 use tokio::time::timeout;
@@ -160,11 +160,11 @@ async fn a_folder_that_holds_a_write_root_is_refused_before_a_process_starts() -
         worker.write_roots = vec![repo("wt").join("inner")];
         let outcome = launched(worker, os, &read_outside(), &outgoing::hook_continue("q2")).await;
         // This error comes from `Started::launch`, which `launched` calls before `Session::start`.
-        let error = outcome.err().ok_or("launched")?.downcast::<RootInFolder>()?;
-        let expected = RootInFolder {
+        let error = outcome.err().ok_or("launched")?.downcast::<LaunchError>()?;
+        let expected = LaunchError::RootInFolder(RootInFolder {
             folder: repo("wt"),
             root: repo("wt").join("inner"),
-        };
+        });
         assert_eq!(*error, expected, "{os:?}");
     }
     Ok(())

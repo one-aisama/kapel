@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::decision::{Asker, Decision, PermRequest, PermRule, to_answer};
 use crate::folderrule::RootInFolder;
 use crate::guarded::{decide_guarded, objection};
-use crate::keptrules::keep_rules;
+use crate::keptrules::{KeepError, keep_rules};
 use crate::launchargs::launch_args;
 use crate::note::Notes;
 use crate::params::Permissions;
@@ -209,16 +209,27 @@ fn restricted_launch(
     })
 }
 
+/// Why a started session gives no launch.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum LaunchError {
+    /// A write root lies in the folder.
+    #[error(transparent)]
+    RootInFolder(#[from] RootInFolder),
+    /// The `--settings` value cannot carry the security rules.
+    #[error(transparent)]
+    Settings(#[from] KeepError),
+}
+
 /// A started session is always restricted, also one with no write root.
 impl Started {
     /// The launch of the session on a device of this OS; the record's role decides who asks (R-006).
-    pub fn launch(&self, os: Os, rules: Vec<PermRule>) -> Result<Launch, RootInFolder> {
+    pub fn launch(&self, os: Os, rules: Vec<PermRule>) -> Result<Launch, LaunchError> {
         self.launch_with(os, rules, SessionExtras::default())
     }
 
     /// [`Started::launch`] whose rule also gets these extras. Where the permissions of the record
     /// stop the harness asking, its settings carry the security rules (R-088).
-    pub fn launch_with(&self, os: Os, rules: Vec<PermRule>, extras: SessionExtras) -> Result<Launch, RootInFolder> {
+    pub fn launch_with(&self, os: Os, rules: Vec<PermRule>, extras: SessionExtras) -> Result<Launch, LaunchError> {
         let asker = match self.record.role {
             Role::Center => Asker::Center,
             Role::Executor | Role::Reviewer | Role::Program | Role::Owner => Asker::Executor,
@@ -228,7 +239,7 @@ impl Started {
             Permissions::Default | Permissions::Plan => Vec::new(),
         };
         let mut launch = restricted_launch(os, rules, asker, &self.record.folder, &self.write_roots, extras)?;
-        launch.args = keep_rules(launch.args, &kept);
+        launch.args = keep_rules(launch.args, &kept)?;
         Ok(launch)
     }
 }
@@ -752,7 +763,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         let root = folder.join("inner");
         got.write_roots = vec![root.clone()];
         let refused = got.launch(HOST, allow_all()).err();
-        assert_eq!(refused, Some(RootInFolder { folder, root }));
+        assert_eq!(refused, Some(LaunchError::RootInFolder(RootInFolder { folder, root })));
     }
 
     #[test]
