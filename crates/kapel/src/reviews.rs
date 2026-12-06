@@ -1370,7 +1370,6 @@ mod tests {
                 std::thread::yield_now();
             }
         }
-        drop(spawn);
         assert_eq!(spawned, 2);
         Ok(())
     }
