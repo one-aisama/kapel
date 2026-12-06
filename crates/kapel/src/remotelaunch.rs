@@ -75,12 +75,12 @@ pub fn login_launcher_text(
     Ok(text.replacen("\r\n", &set, 1))
 }
 
-/// Uploads `text` to `launcher_path` on the Windows device and returns the program and arguments that run it.
-pub fn windows_launch(target: &SshTarget, launcher_path: &str, text: &str) -> Result<(String, Vec<String>), String> {
-    if launcher_path.contains(['\'', '"', '%', '\r', '\n']) {
-        return Err(format!("the launcher path is not plain: {launcher_path}"));
+/// Writes `text` to `path` on the Windows device.
+pub fn windows_upload(target: &SshTarget, path: &str, text: &str) -> Result<(), String> {
+    if path.contains(['\'', '"', '%', '\r', '\n']) {
+        return Err(format!("the launcher path is not plain: {path}"));
     }
-    let write = format!("[IO.File]::WriteAllText('{launcher_path}', [Console]::In.ReadToEnd())");
+    let write = format!("[IO.File]::WriteAllText('{path}', [Console]::In.ReadToEnd())");
     let command = format!("powershell -NoProfile -Command \"{write}\"");
     let output = sshrun::run(target, &command, text.as_bytes(), UPLOAD_LIMIT).map_err(|error| error.to_string())?;
     if output.code != 0 {
@@ -89,6 +89,19 @@ pub fn windows_launch(target: &SshTarget, launcher_path: &str, text: &str) -> Re
             output.code, output.stderr
         ));
     }
+    Ok(())
+}
+
+/// Uploads the `(path, text)` files in order and stops at the first error.
+pub fn windows_upload_all(target: &SshTarget, files: &[(String, String)]) -> Result<(), String> {
+    files
+        .iter()
+        .try_for_each(|(path, text)| windows_upload(target, path, text))
+}
+
+/// Uploads `text` to `launcher_path` on the Windows device and returns the program and arguments that run it.
+pub fn windows_launch(target: &SshTarget, launcher_path: &str, text: &str) -> Result<(String, Vec<String>), String> {
+    windows_upload(target, launcher_path, text)?;
     let path = launcher_path.replace('/', "\\");
     Ok((target.program().to_string(), target.args(&format!("\"{path}\""))))
 }
@@ -223,6 +236,54 @@ mod tests {
         );
         assert_eq!(args.last().map(String::as_str), Some("\"C:\\Users\\b\\launch.cmd\""));
         assert!(windows_launch(&target, "C:/it's.cmd", &text).is_err());
+        Ok(())
+    }
+
+    /// A target whose stand-in ssh logs each command line to `commands.txt` and stdin to `stdin.txt`, and fails
+    /// a command that contains "bad".
+    fn logging_target(stand: &Stand) -> Result<SshTarget, Box<dyn std::error::Error>> {
+        std::fs::create_dir_all(&stand.0)?;
+        let ssh = stand.0.join("ssh");
+        let body = format!(
+            "for last; do :; done\nprintf '%s\\n' \"$last\" >> '{0}/commands.txt'\ncat >> '{0}/stdin.txt'\ncase \"$last\" in *bad*) echo no >&2; exit 3;; esac",
+            stand.0.display()
+        );
+        write_script(&ssh, &body)?;
+        let target = SshTarget::new("builder", "host.example", stand.0.join("test-key"), None)?;
+        Ok(target.with_program(&ssh.to_string_lossy()))
+    }
+
+    #[test]
+    fn two_files_arrive_with_their_text() -> Result<(), Box<dyn std::error::Error>> {
+        let stand = Stand(std::env::temp_dir().join(format!("kapel-winupload-{}", std::process::id())));
+        let target = logging_target(&stand)?;
+        let files = [
+            ("C:/a.cmd".to_string(), "one".to_string()),
+            ("C:/b.cmd".to_string(), "two".to_string()),
+        ];
+
+        windows_upload_all(&target, &files)?;
+
+        assert_eq!(std::fs::read_to_string(stand.0.join("stdin.txt"))?, "onetwo");
+        let ran = std::fs::read_to_string(stand.0.join("commands.txt"))?;
+        assert_eq!(ran.lines().count(), 2);
+        assert!(ran.contains("'C:/a.cmd'") && ran.contains("'C:/b.cmd'"), "{ran}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_first_failed_upload_stops_the_rest() -> Result<(), Box<dyn std::error::Error>> {
+        let stand = Stand(std::env::temp_dir().join(format!("kapel-winupload-stop-{}", std::process::id())));
+        let target = logging_target(&stand)?;
+        let file = |path: &str| (path.to_string(), "x".to_string());
+        let files = [file("C:/a.cmd"), file("C:/bad.cmd"), file("C:/c.cmd")];
+
+        let error = windows_upload_all(&target, &files).err().unwrap_or_default();
+
+        assert!(error.contains("failed (3): no"), "{error}");
+        let ran = std::fs::read_to_string(stand.0.join("commands.txt"))?;
+        assert_eq!(ran.lines().count(), 2);
+        assert!(!ran.contains("c.cmd"), "{ran}");
         Ok(())
     }
 }
