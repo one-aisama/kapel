@@ -63,7 +63,7 @@ pub struct Host {
     asked: Asked,
     kept: Mutex<Kept>,
     /// The Claude Code config folders of this device, by connection name.
-    connection_dirs: HashMap<String, String>,
+    connection_dirs: Mutex<HashMap<String, String>>,
 }
 
 impl Host {
@@ -99,19 +99,26 @@ impl Host {
             events: Mutex::new(events),
             asked,
             kept: Mutex::default(),
-            connection_dirs: HashMap::new(),
+            connection_dirs: Mutex::default(),
         })
     }
 
     /// Gives the host the config folder of each connection's login on this device (R-140).
-    pub fn with_connection_dirs(mut self, dirs: HashMap<String, String>) -> Host {
-        self.connection_dirs = dirs;
+    pub fn with_connection_dirs(self, dirs: HashMap<String, String>) -> Host {
+        *self.connection_dirs.lock().unwrap_or_else(PoisonError::into_inner) = dirs;
         self
     }
 
+    /// Sets the login folder of `connection` on a host that already serves; later sessions run under it.
+    pub fn set_connection_dir(&self, connection: &str, dir: &str) {
+        let mut dirs = self.connection_dirs.lock().unwrap_or_else(PoisonError::into_inner);
+        dirs.insert(connection.to_string(), dir.to_string());
+    }
+
     /// The config folder of the login of `connection`, a path on the device of that connection (R-140).
-    pub fn connection_dir(&self, connection: Option<&str>) -> Option<&str> {
-        self.connection_dirs.get(connection?).map(String::as_str)
+    pub fn connection_dir(&self, connection: Option<&str>) -> Option<String> {
+        let dirs = self.connection_dirs.lock().unwrap_or_else(PoisonError::into_inner);
+        dirs.get(connection?).cloned()
     }
 
     /// Runs a local session of a mapped connection under that login; over ssh the variable would not arrive,
@@ -423,6 +430,19 @@ mod tests {
             let seen = polled(&host, 1);
             assert!(matches!(seen.as_slice(), [Seen::Line(Incoming::Other(echo))] if echo["dir"] == want));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_session_started_after_a_login_folder_is_set_runs_under_it() -> Result<(), Box<dyn std::error::Error>> {
+        let host = Host::new()?;
+        host.set_connection_dir("late", "/logins/late");
+        let mut l = launching("sh")?;
+        l.tag.record.connection = Some("late".into());
+        l.args = vec!["-c".into(), TELLING.into()];
+        host.launch(l)?;
+        let seen = polled(&host, 1);
+        assert!(matches!(seen.as_slice(), [Seen::Line(Incoming::Other(echo))] if echo["dir"] == "/logins/late"));
         Ok(())
     }
 

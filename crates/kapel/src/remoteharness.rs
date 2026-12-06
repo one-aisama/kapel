@@ -161,10 +161,7 @@ pub(crate) fn launch_remote(
     };
     let (flags, folder) = (claude_flags(record, args), remote.folder(&unit));
     // The config folder on the device of the login of the record's connection (R-140).
-    let login = parts
-        .host
-        .connection_dir(record.connection.as_deref())
-        .map(str::to_string);
+    let login = parts.host.connection_dir(record.connection.as_deref());
     // The path and the text of the launcher a Windows device gets.
     let launcher = if windows {
         let text = login_launcher_text(&folder, "claude", &flags, login.as_deref())?;
