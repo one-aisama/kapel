@@ -217,6 +217,11 @@ pub fn install(folder: &Path, name: &str, script: &str) -> std::io::Result<PathB
         .and_then(Path::parent)
         .map(|d| d.join(&exe))
         .ok_or_else(|| std::io::Error::other("no folder above the test program"))?;
+    if !source.exists() {
+        // `cargo test --lib` alone does not build the stand-in binary; say so instead of a bare "not found".
+        let note = format!("{} is not built: test with --lib --bins", source.display());
+        return Err(std::io::Error::new(std::io::ErrorKind::NotFound, note));
+    }
     let target = folder.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     let _ = std::fs::remove_file(&target);
     if std::fs::hard_link(&source, &target).is_err() {
