@@ -253,58 +253,101 @@ mod tests {
     fn a_gate_with_no_result_retried_on_a_device_ends_with_the_mutants_step_only_with_mutants()
     -> Result<(), Box<dyn std::error::Error>> {
         use crate::mutantlist::ListAsk;
+        use crate::reviews::{ReviewCtx, Reviews};
+        use kapel_core::core::Core;
+        use kapel_journal::Recorded;
         use kapel_project::fastchecks::Mutants;
-        let step = Step {
-            name: "s".into(),
-            run: "true".into(),
-            heavy: false,
-            timeout_secs: 60,
-        };
-        // The first try loses its connection; the retry runs on a device that answers.
-        let (lost, fixture) = (
-            Fixture::new("retrylost", "exit 255"),
-            Fixture::new("retryagain", LOCAL_SH),
-        );
-        let (base, repo) = (fixture.commit(), fixture.0.join("repo"));
-        std::fs::write(repo.join("x"), "one\n")?;
-        let identity = ["-c", "user.name=t", "-c", "user.email=t@localhost"];
-        let commit = ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "two"];
-        core_git(&repo, &["add", "x"])?;
-        core_git(&repo, &[&identity[..], &commit[..]].concat())?;
-        let commit = String::from_utf8(core_git(&repo, &["rev-parse", "HEAD"])?)?
-            .trim()
-            .to_owned();
-        let ask = MutantAsk {
-            list: ListAsk {
-                project: "demo".into(),
-                limiter: Limiter::default(),
-                timeout: 30,
-            },
-            repo: repo.clone(),
-            folder: fixture.0.join("mutants-clone"),
-            base,
-            commit: commit.clone(),
-            commands: Mutants {
-                coverage: "printf 'x:1\\n'".into(),
-                candidates: "printf 'x:1:y\\n'".into(),
-                run: "false".into(),
-                timeout: 30,
-            },
-            store: fixture.0.join("U-1.mutants.json"),
-        };
-        let tries = [
-            (&lost, Some(ask.clone()), RunOutcome::NoResult, 1),
-            (&fixture, None, RunOutcome::Green, 1),
-        ]
-        .into_iter()
-        .chain([(&fixture, Some(ask), RunOutcome::Green, 2)]);
-        for (device, mutants, outcome, steps) in tries {
-            let (remote, repo) = (Arc::new(device.remote()), device.0.join("repo"));
-            let (unit, commit, run) = ("U-1".into(), commit.clone(), vec![step.clone()]);
-            let done = spawn_retry_gate(remote, repo, unit, commit, run, Arc::default(), mutants)
-                .join()
-                .map_err(|_| "the gate thread failed")?;
-            assert_eq!((done.gate.outcome(), done.gate.steps.len()), (outcome, steps));
+        use kapel_wire::buildloop::Signal;
+        for (with, want) in [(true, vec!["s", "mutants"]), (false, vec!["s"])] {
+            let fixture = Fixture::new(&format!("retryreal-{with}"), LOCAL_SH);
+            let (base, repo) = (fixture.commit(), fixture.0.join("repo"));
+            // The tip adds the covered line 1 of `x` to the base.
+            std::fs::write(repo.join("x"), "one\n")?;
+            let identity = ["-c", "user.name=t", "-c", "user.email=t@localhost"];
+            let commit = ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "two"];
+            core_git(&repo, &["add", "x"])?;
+            core_git(&repo, &[&identity[..], &commit[..]].concat())?;
+            let tip = String::from_utf8(core_git(&repo, &["rev-parse", "HEAD"])?)?
+                .trim()
+                .to_owned();
+            let mut core = Core::open(&fixture.0.join("j.jsonl"))?;
+            let handed = serde_json::json!({"unit": "U-1", "commit": tip, "session": "1"});
+            let made = serde_json::json!({"number": "2", "role": "reviewer"});
+            for (kind, role, data) in [
+                ("result_handed_in", "executor", handed),
+                ("session_created", "reviewer", made),
+            ] {
+                let event =
+                    serde_json::json!({"seq": 0, "kind": kind, "project": "p", "who": {"role": role}, "data": data});
+                core.record(serde_json::from_value(event)?)?;
+            }
+            let mut reviews = Reviews::default();
+            reviews.set_fleet(BTreeMap::from([("dev-a".to_owned(), Arc::new(fixture.remote()))]));
+            reviews.set_mutants(with.then(|| MutantAsk {
+                list: ListAsk {
+                    project: "demo".into(),
+                    limiter: Limiter::default(),
+                    timeout: 30,
+                },
+                repo: repo.clone(),
+                folder: fixture.0.join("mutants"),
+                base: String::new(),
+                commit: String::new(),
+                commands: Mutants {
+                    coverage: "printf 'x:1\\n'".into(),
+                    candidates: "printf 'x:1:y\\n'".into(),
+                    run: "true".into(),
+                    timeout: 30,
+                },
+                store: PathBuf::new(),
+            }));
+            reviews.handed_in("U-1", &tip, &base);
+            let ctx = ReviewCtx {
+                repo: &repo,
+                project: "p",
+                env_version: "env-1",
+                system: Os::Linux,
+            };
+            reviews.answer(&mut core, &ctx, "U-1", "2", Some("VERDICT: pass\nfine"));
+            let steps = |_, _: &str, _| {
+                let run = Step {
+                    name: "s".into(),
+                    run: "true".into(),
+                    heavy: false,
+                    timeout_secs: 60,
+                };
+                vec![(run, false)]
+            };
+            // The first try on this device gives no result; the retry goes to the fleet device.
+            let mut spawn = |_: &[Recorded], _: &str, _: &str, _: Arc<AtomicBool>, _| {
+                let steps = vec![StepResult {
+                    name: "s".into(),
+                    exit: None,
+                }];
+                let gate = GateRun {
+                    gate: Gate { steps },
+                    prepare_output: None,
+                    crashed: Vec::new(),
+                    limiter_busy: false,
+                };
+                std::thread::spawn(move || gate)
+            };
+            let mut signals = Vec::new();
+            while signals.is_empty() {
+                signals = reviews.advance_reusing(&mut core, &ctx, &|_, _| Vec::new(), &steps, &mut spawn);
+                std::thread::yield_now();
+            }
+            let retried = core
+                .events_after(0)
+                .iter()
+                .map(Recorded::event)
+                .find(|e| e.kind == "gate_retried");
+            assert_eq!(retried.and_then(|e| e.device.as_deref()), Some("dev-a"));
+            let [Signal::Gated { gate, .. }] = signals.as_slice() else {
+                return Err("no Gated signal".into());
+            };
+            let names: Vec<_> = gate.steps.iter().map(|one| one.name.as_str()).collect();
+            assert_eq!(names, want, "mutants {with}");
         }
         Ok(())
     }
