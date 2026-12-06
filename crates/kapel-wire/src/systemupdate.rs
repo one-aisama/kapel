@@ -84,6 +84,24 @@ pub fn update_or_offer(core: &mut Core, shipped: &System) -> Result<Update, Stri
         Update::OwnerChanged => "the shipped default system is newer than your changed system",
         Update::Unchanged | Update::Applied => return Ok(update),
     };
+    if update == Update::OwnerChanged {
+        let came_from = core.events_after(0).iter().map(|r| r.event()).filter_map(|event| {
+            let data = event
+                .data
+                .as_ref()
+                .filter(|data| data["system"] == shipped.name.as_str())?;
+            if event.kind == "system_created" && data["shipped"] == true {
+                return data["content"]["package"]["version"].as_u64();
+            }
+            event.who.session.as_deref()?.strip_prefix(SHIPPED)?.parse().ok()
+        });
+        let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
+        let stored = store.get(&shipped.name).ok_or("no system")?;
+        let same = steps(stored.system(), shipped).map_err(|e| e.to_string())?.is_empty();
+        if same || came_from.max() >= Some(u64::from(shipped.version().0)) {
+            return Ok(update);
+        }
+    }
     let number = format!("shipped-{}", shipped.version().0);
     let id = format!("{ITEM_PREFIX}{number}");
     let offered = core.events_after(0).iter().map(|r| r.event()).any(|event| {
@@ -281,6 +299,24 @@ mod tests {
         assert_eq!(update_or_offer(&mut core, &shipped)?, Update::Applied);
         assert_eq!(update_or_offer(&mut core, &shipped)?, Update::Unchanged);
         assert_eq!(offers(&core), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn an_owner_changed_system_is_offered_only_for_a_newer_shipped_version() -> R {
+        let dir = TestDir::new("systemupdate", "sameversion")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let first: System = serde_json::from_value(file(1, &[("a", "old")]))?;
+        let made = kapel_system::shipped::created(first).map_err(|e| format!("{e:?}"))?;
+        core.record(made.into_event(0, KAPEL_WIDE))?;
+        let mine = file(1, &[("a", "mine")]).to_string();
+        apply_authored(&mut core, "system-2", Some("default"), &mine)?;
+        let same: System = serde_json::from_value(file(1, &[("a", "new")]))?;
+        assert_eq!(update_or_offer(&mut core, &same)?, Update::OwnerChanged);
+        assert_eq!(offers(&core), 0);
+        let newer: System = serde_json::from_value(file(2, &[("a", "new")]))?;
+        update_or_offer(&mut core, &newer)?;
+        assert_eq!(offers(&core), 1);
         Ok(())
     }
 }
