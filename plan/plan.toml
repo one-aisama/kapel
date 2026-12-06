@@ -30345,3 +30345,75 @@ files = ["crates/kapel-sessions/src/startreview.rs", "crates/kapel-wire/src/sess
 size = 100
 check = "cargo test -p kapel-sessions -p kapel-wire -p kapel"
 what = """Part of R-147. From the draft take the wiring: crates/kapel-sessions/src/startreview.rs start_review and start_batch_reviewer take the Additions and pass them to build_review_task_with; SessionExecutor start_review and start_batch compute the additions and refuse through self.refusal on error; the callers in crates/kapel/src/fleetharness.rs and crates/kapel/src/remoteharness.rs and the sessions test. Test: the task of a started reviewer holds the question when the setting is on and not when off."""
+
+# ---------- units added by a sub-center for item P-051: product faults of the second live check: P1 and P3
+
+[[unit]]
+id = "U-2736"
+item = "P-051"
+title = "A step that did not start gives no result"
+deps = []
+files = ["crates/kapel-runs/src/local.rs"]
+size = 80
+check = "cargo test -p kapel-runs"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. In crates/kapel-runs/src/local.rs, function exit_of (the Linux path): a step that goes through a non-empty limiter prefix creates a start marker file in the gate folder as the first thing its bash script does (a constant name such as `.kapel-step-started`; the step's own Step.run text stays unchanged, the marker command is added only when the command line is built). The runner removes the marker before each such step. When the process has ended and the marker is missing, the limiter or the sandbox failed before the step: exit_of returns None whatever the exit code (not Some(code), not a crash, not busy). A step that did start keeps today's handling (busy code, 124, signals, 126/127). A step without a prefix is unchanged. Tests (Linux only, like the neighbours): a prefix script that exits 1 without running the command gives None; a step `exit 1` through a working prefix gives Some(1); the busy-code tests still pass. The test of the first case must fail before the change."""
+
+[[unit]]
+id = "U-2737"
+item = "P-051"
+title = "The limiter's own error text of a step that did not start is kept"
+deps = ["U-2736"]
+files = ["crates/kapel-runs/src/local.rs"]
+size = 80
+check = "cargo test -p kapel-runs"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. In crates/kapel-runs/src/local.rs: GateRun gets a field `unstarted: Vec<Unstarted>` with `pub struct Unstarted { pub step: String, pub text: String }` (Debug, Clone, PartialEq, Eq). For a step through a non-empty prefix the stderr of the prefixed command goes to a file in the gate folder (removed before each such step; a constant name) instead of null (status_in sets stderr to null today: give it a way to keep a given stderr). When exit_of finds that the step did not start (the marker of the unit before this one is missing), the last 2000 bytes of that file (lossy UTF-8) are pushed to `unstarted` with the step name; a step that started never adds one. Every place that builds a GateRun gets `unstarted: Vec::new()` (the compiler names them; the Windows path adds none). Tests: a prefix script that prints `limiter: no scope` to stderr and exits 1 gives one Unstarted with that text and exit None; a started step gives an empty list."""
+
+[[unit]]
+id = "U-2738"
+item = "P-051"
+title = "The journal holds the end of a step that did not start"
+deps = ["U-2737"]
+files = ["crates/kapel/src/findingsjournal.rs", "crates/kapel/src/gatejob.rs"]
+size = 70
+check = "cargo test -p kapel findingsjournal"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. In crates/kapel/src/findingsjournal.rs, tell_ends takes the run's `unstarted: &[Unstarted]` (from kapel_runs::local) as a further argument: for each step of the gate with exit None that is in `unstarted`, it sends Told::Ended with exit None and tail `step did not start: ` followed by the text of the Unstarted (so gate_step_output is journaled with the marker and the limiter's own error text) instead of skipping the missing output file silently; other missing-file cases stay skipped. Hook-in last: crates/kapel/src/gatejob.rs passes run.unstarted at the call of tell_ends (about line 178). Tests: tell_ends with an Unstarted journals one gate_step_output holding the marker and the text and exit null; a real gate run with a limiter prefix that fails before the step gives gate outcome NoResult (not Red) and that journal event, through run_gate_report and the journal feed as the neighbouring tests do. The second test must fail before the change."""
+
+[[unit]]
+id = "U-2739"
+item = "P-051"
+title = "Setting edit_units_per_unit"
+deps = ["U-2738"]
+files = ["crates/kapel-metrics/src/settings.rs"]
+size = 20
+check = "cargo test -p kapel-metrics"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. In crates/kapel-metrics/src/settings.rs add the built-in default ('edit_units_per_unit', 3) with a comment: the most edit units one original unit gets from its reviews (the rest of the findings go to the project's notes). Update every test or list that enumerates the defaults or the declared settings (the compiler and the tests name them). Test: Settings::default().get('edit_units_per_unit') is Some(3)."""
+
+[[unit]]
+id = "U-2740"
+item = "P-051"
+title = "Findings of an edit unit's review go to the project's notes"
+deps = ["U-2739"]
+files = ["crates/kapel-wire/src/findings.rs"]
+size = 70
+check = "cargo test -p kapel-wire findings"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. In crates/kapel-wire/src/findings.rs, record_findings: when `unit` is itself an edit unit that came from a review finding (the journal holds an `edit_unit_added` event of the project whose unit is `unit`), each FINDING line of its review is recorded as a journal event of kind `project_note` (unit = the unit, commit set, data {id: '<unit>-N', source: 'review', origin_unit, origin_commit, file, lines, what, check}) and never as `edit_proposed`, so no edit unit or center case comes from it. Once per commit as today. Tests on a real journal: findings of a review of an original unit still give edit_proposed; findings of a review of the unit U-1-F1 (after edit_unit_added for it) give project_note events and no edit_proposed, and a second call for the same commit adds nothing. The second test must fail before the change."""
+
+[[unit]]
+id = "U-2741"
+item = "P-051"
+title = "At most edit_units_per_unit proposals per original unit, the rest go to the notes"
+deps = ["U-2740"]
+files = ["crates/kapel-wire/src/findings.rs"]
+size = 90
+check = "cargo test -p kapel-wire findings"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. In crates/kapel-wire/src/findings.rs, record_findings: read the setting edit_units_per_unit of the project with settings_from_events (crates/kapel-wire/src/settingslog.rs; default 3 when absent). A unit may have at most that many `edit_proposed` events over the whole journal; the finding lines beyond it are recorded as `project_note` events (same data shape as the notes of the unit before this one) and, once per original unit, ONE inbox item is raised for the owner with record_item (kind InboxKind::CenterQuestion, which the notifications window shows as Seen; id `edit-notes-<unit>`, title `Review findings of <unit> went to the project's notes: the limit of edit units is reached`, subject the unit, no waits_unit); a later call does not raise it again. Tests: with the setting 2 and a review of 4 findings, two edit_proposed, two project_note and exactly one inbox_item_added; a second review of the same unit with one more finding adds a project_note and no second inbox item; a project that changed the setting to 1 gets one proposal. The first test must fail before the change."""
+
+[[unit]]
+id = "U-2742"
+item = "P-051"
+title = "End-to-end test: findings on findings end"
+deps = ["U-2741"]
+files = ["crates/kapel/tests/edit_converge.rs"]
+size = 95
+check = "cargo test -p kapel --test edit_converge"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. New integration test file crates/kapel/tests/edit_converge.rs, built on the pattern of crates/kapel/tests/edit_fork.rs and line_slow.rs (stand-in claude and the real build loop). It replays the loop of the live check: a unit whose reviewer answers with FINDING lines every time, including for every edit unit it made, and a center that turns each proposal into an edit unit. It runs the loop until it is idle and shows that it ends: the number of units made from the original is at most edit_units_per_unit (default 3), no edit_proposed has an origin_unit that is itself an edit unit, the later findings are project_note events, and exactly one inbox item about the notes was raised. Keep the stand-in short; if the existing helpers of edit_fork.rs can be shared, reuse them without changing that file."""
