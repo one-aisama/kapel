@@ -4,10 +4,12 @@ use crate::base::draft_in;
 use crate::declaredvalue::{DeclaredValueError, effective_settings};
 use crate::systemword::systems_from_journal;
 use crate::unitdiff::{UnitChange, UnitDiffError};
+use kapel_code::diff::FileDiff;
 use kapel_code::signsdata::{LanguageSigns, parse_signs};
 use kapel_code::types::{TypeSign, TypeWeakening, default_signs, type_check_exit, weakened_types};
 use kapel_core::core::{Core, CoreError};
 use kapel_env::class::ElementKind;
+use kapel_env::datadecl::{TestMarkSpec, parse_test_mark};
 use kapel_env::declared::Value as Declared;
 use kapel_gate::mark::{Fingerprint, GateMark};
 use kapel_gate::review::Verdict;
@@ -17,6 +19,7 @@ use kapel_journal::Recorded;
 use kapel_model::{Role, RunOutcome};
 use kapel_project::localproject::DeclaredSign;
 use kapel_project::systemuse::system_of_unit;
+use kapel_reqs::tracegate::lacking;
 use serde::Deserialize;
 use serde::de::Error as _;
 use serde_json::json;
@@ -27,6 +30,7 @@ const TESTS_STEP: &str = "weakened tests";
 const TYPES_STEP: &str = "weakened types";
 /// The journal kind of the separate review of weakened tests.
 const REVIEW_KIND: &str = "weakening_review";
+pub(crate) const TRACE_STEP: &str = "traceability";
 const PROJECT_FILE: &str = ".kapel/project.toml";
 
 /// Why the signs of the project could not be read at the base.
@@ -116,6 +120,8 @@ pub fn project_signs(repo: &Path, base: &str, languages: &[LanguageSigns]) -> Re
 pub struct CodeFindings {
     pub tests: Vec<Weakening>,
     pub types: Vec<TypeWeakening>,
+    /// What the traceability step found; empty until it runs (R-149).
+    pub trace: Vec<String>,
 }
 
 /// Runs both checks on the change of a unit; the tests are judged by `signs_of_languages`, the types by `signs`.
@@ -127,6 +133,7 @@ pub fn find_weakenings(
     CodeFindings {
         tests: kapel_code::testchange::weakened_tests(&change.old, &change.new, signs_of_languages),
         types: weakened_types(&change.diff, signs),
+        trace: Vec::new(),
     }
 }
 
@@ -149,6 +156,68 @@ pub fn weakening_check_on(events: &[Recorded], project: &str) -> Result<bool, De
     Ok(own.is_none_or(|e| e.setting.current != Declared::Text("off".into())))
 }
 
+/// The effective value of the setting req_traceability; a project without it is only reported to (R-149).
+pub fn traceability_mode(events: &[Recorded], project: &str) -> Result<String, DeclaredValueError> {
+    let all = effective_settings(events, project)?;
+    let own = all.iter().find(|e| e.setting.declaration.name == "req_traceability");
+    Ok(match own.map(|e| &e.setting.current) {
+        Some(Declared::Text(mode)) => mode.clone(),
+        _ => "report".to_string(),
+    })
+}
+
+/// The test marks of the enabled Data elements of the system the unit works under; none without a system.
+pub fn system_marks(project: &str, unit: &str, events: &[Recorded]) -> Result<Vec<TestMarkSpec>, SignsError> {
+    let Some(name) = system_of_unit(project, unit, events) else {
+        return Ok(Vec::new());
+    };
+    let store = systems_from_journal(events).map_err(|e| SignsError::System(format!("{e:?}")))?;
+    let entry = store.get(&name).ok_or_else(|| SignsError::System(name.clone()))?;
+    let data = entry.system().package.elements.iter();
+    Ok(data
+        .filter(|e| e.kind == ElementKind::Data && e.enabled)
+        .filter_map(|e| parse_test_mark(&e.text).ok())
+        .collect())
+}
+
+/// The requirements document committed at `base`; none there means nothing for a test to check.
+pub fn requirements_at(repo: &Path, base: &str) -> String {
+    let shown = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["show", &format!("{base}:docs/requirements.md")])
+        .output();
+    shown
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
+}
+
+/// The finding of every parent requirement that no added text of any mark's files names (R-149).
+pub fn trace_findings(marks: &[TestMarkSpec], document: &str, parents: &[String], diff: &[FileDiff]) -> Vec<String> {
+    let numbers: Vec<u32> = parents
+        .iter()
+        .filter_map(|p| p.strip_prefix("R-")?.parse().ok())
+        .collect();
+    let lacking = |mark: &TestMarkSpec| {
+        let files = diff.iter().filter_map(|f| {
+            let path = f.new_path.as_ref()?;
+            let (_, ext) = path.rsplit_once('.')?;
+            let text: Vec<&str> = f.added.iter().map(|l| l.text.as_str()).collect();
+            mark.extensions
+                .iter()
+                .any(|x| x == ext)
+                .then(|| (path.clone(), text.join("\n")))
+        });
+        lacking(document, &numbers, &files.collect::<Vec<_>>(), &mark.marker)
+    };
+    let per_mark: Vec<Vec<u32>> = marks.iter().map(lacking).collect();
+    let all = numbers
+        .iter()
+        .filter(|n| per_mark.iter().all(|found| found.contains(n)));
+    all.map(|n| format!("finding: requirements | R-{n} has no test naming it in this unit"))
+        .collect()
+}
+
 /// Appends one code_check event per step, with what its check found in the commit.
 pub fn record_code_checks(
     core: &mut Core,
@@ -166,6 +235,7 @@ pub fn record_code_checks(
                 .iter()
                 .map(|t| format!("{}:{} {}", t.path, t.line, t.pattern))
                 .collect(),
+            TRACE_STEP => findings.trace.clone(),
             _ => Vec::new(),
         };
         let data = json!({"step": step.name, "exit": step.exit, "findings": found});

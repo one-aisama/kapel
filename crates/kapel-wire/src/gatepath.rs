@@ -5,6 +5,7 @@ use std::path::Path;
 use kapel_core::core::{Core, CoreError};
 use kapel_gate::mark::Fingerprint;
 use kapel_gate::review::Verdict;
+use kapel_gate::steps::StepResult;
 use kapel_gate::systemstore::OsResultStore;
 use kapel_metrics::settings::Settings;
 
@@ -23,6 +24,8 @@ pub struct GateInput<'a> {
     pub base: &'a str,
     pub commit: &'a str,
     pub env_version: &'a str,
+    /// The parent requirements of the unit's plan item, as "R-<n>".
+    pub parents: &'a [String],
 }
 
 /// Why the gate path did not settle the unit.
@@ -66,7 +69,7 @@ pub fn settle_unit_gate(
     if languages.is_empty() {
         languages.push(kapel_code::signsdata::builtin_rust());
     }
-    let findings = codegate::find_weakenings(&change, &signs, &languages);
+    let mut findings = codegate::find_weakenings(&change, &signs, &languages);
     let reviewed = codegate::weakening_reviewed(core.events_after(0), input.project, input.unit, &tip);
     let on = codegate::weakening_check_on(core.events_after(0), input.project)?;
     let mut steps = if on {
@@ -74,6 +77,21 @@ pub fn settle_unit_gate(
     } else {
         Vec::new()
     };
+    let mode = codegate::traceability_mode(core.events_after(0), input.project)?;
+    let marks = match mode.as_str() {
+        "off" => Vec::new(),
+        _ => codegate::system_marks(input.project, input.unit, core.events_after(0))?,
+    };
+    if !marks.is_empty() {
+        let document = codegate::requirements_at(input.repo, input.base);
+        findings.trace = codegate::trace_findings(&marks, &document, input.parents, &change.diff);
+        let red = mode == "gate" && !findings.trace.is_empty();
+        let exit = Some(i32::from(red));
+        steps.push(StepResult {
+            name: codegate::TRACE_STEP.to_string(),
+            exit,
+        });
+    }
     steps.extend(sizegate::size_steps(core, input, &raw, limits)?);
     codegate::record_code_checks(core, input.project, input.unit, input.commit, &findings, &steps)?;
     if !on {
@@ -142,6 +160,7 @@ mod tests {
         tip: String,
         limits: kapel_plan::Settings,
         accept: bool,
+        parents: Vec<String>,
     }
 
     impl Unit {
@@ -168,6 +187,7 @@ mod tests {
                 tip,
                 limits: Default::default(),
                 accept: true,
+                parents: Vec::new(),
             })
         }
 
@@ -209,6 +229,7 @@ mod tests {
                 base: &self.base,
                 commit: &self.tip,
                 env_version: "1",
+                parents: &self.parents,
             };
             let settled = settle_unit_gate(
                 &mut self.core,
@@ -248,6 +269,7 @@ mod tests {
             base: "base",
             commit: "tip",
             env_version: "1",
+            parents: &[],
         };
         let before = core.events_after(0).len();
         let store = OsResultStore::default();
@@ -391,7 +413,7 @@ mod tests {
         name: &str,
         signs: &[(&str, &str)],
         edited: &str,
-        check: Option<&str>,
+        check: Option<(&str, &str)>,
     ) -> Result<Unit, Box<dyn Error>> {
         let mut unit = Unit::new(name)?;
         let who = |role| Who {
@@ -417,7 +439,12 @@ mod tests {
         let guard = element("guard", ElementKind::Guard, "g");
         let declared = "name = 'weakening_check'\ngroup = 'tests'\ndomain = { values = ['off', 'on'] }\n\
             default = 'on'\nreason = 'tests stay strong'";
+        let traced = "name = 'req_traceability'\ngroup = 'requirements'\ndomain = { values = ['off', 'report', 'gate'] }\n\
+            default = 'report'\nreason = 'tests name requirements'";
+        let mark = "kind = 'test_mark'\nlanguage = 'python'\nextensions = ['py']\nmarker = 'covers:'";
         let mut elements = vec![guard, element("weakening_check", ElementKind::Setting, declared)];
+        elements.push(element("req_traceability", ElementKind::Setting, traced));
+        elements.push(element("mark", ElementKind::Data, mark));
         elements.extend(signs.iter().map(|(id, text)| element(id, ElementKind::Signs, text)));
         let package = Package {
             version: Version(1),
@@ -443,22 +470,19 @@ mod tests {
         let record = given_out_event("demo", "U-1", unit.core.events_after(0)).ok_or("no record")?;
         unit.core.record(record)?;
         std::fs::write(unit.repo.join("t.py"), "def test_a():\n    assert 1\n")?;
+        std::fs::create_dir(unit.repo.join("docs"))?;
+        std::fs::write(
+            unit.repo.join("docs/requirements.md"),
+            "### R-001 One\n- What: a\n- Check: test: a\n",
+        )?;
         unit.base = commit(&unit.repo)?;
         std::fs::write(unit.repo.join("t.py"), edited)?;
         unit.tip = commit(&unit.repo)?;
-        if let Some(check) = check {
+        if let Some((name, check)) = check {
             let all = effective_settings(unit.core.events_after(0), "demo")?;
             let settings: Vec<_> = all.into_iter().map(|e| e.setting).collect();
             let value = Declared::Text(check.into());
-            override_setting(
-                &mut unit.core,
-                "demo",
-                &settings,
-                "weakening_check",
-                value,
-                &Actor::Center,
-                "test",
-            )?;
+            override_setting(&mut unit.core, "demo", &settings, name, value, &Actor::Center, "test")?;
         }
         Ok(unit)
     }
@@ -478,6 +502,35 @@ mod tests {
     }
 
     #[test]
+    fn req_traceability_decides_whether_a_parent_without_a_test_mark_is_red() -> Outcome {
+        let plain = "def test_a():\n    assert 2\n";
+        let marked = "# covers: R-001\ndef test_a():\n    assert 2\n";
+        let cases = [
+            ("gate", plain, json!(["traceability"])),
+            ("gate", marked, json!([])),
+            ("default", plain, json!([])),
+        ];
+        for (mode, edited, red) in cases {
+            let set = (mode == "gate").then_some(("req_traceability", mode));
+            let mut unit = signed_unit(&format!("trace-{mode}-{}", edited.len()), &[], edited, set)?;
+            unit.parents = vec!["R-001".to_string()];
+            assert_eq!(unit.gate(0)?.2, red);
+            let events = unit.core.events_after(0).iter().filter_map(|r| r.event().data.clone());
+            let found = events
+                .filter(|d| d["step"] == "traceability")
+                .flat_map(|d| d["findings"].as_array().cloned());
+            let lacking = json!("finding: requirements | R-1 has no test naming it in this unit");
+            assert_eq!(found.flatten().any(|f| f == lacking), edited == plain);
+        }
+        let mut off = signed_unit("trace-off", &[], plain, Some(("req_traceability", "off")))?;
+        off.parents = vec!["R-001".to_string()];
+        assert_eq!(off.gate(0)?.2, json!([]));
+        let steps = off.core.events_after(0).iter().filter_map(|r| r.event().data.clone());
+        assert!(steps.into_iter().all(|d| d["step"] != "traceability"));
+        Ok(())
+    }
+
+    #[test]
     fn weakening_check_off_runs_no_weakening_step_and_the_journal_says_why() -> Outcome {
         let skipped = "@pytest.mark.skip\ndef test_a():\n    assert 1\n";
         let python = "language = \"python\"\nextensions = [\"py\"]\ntest_start = [\"def test_\"]\n\
@@ -491,7 +544,12 @@ mod tests {
                 .collect()
         };
         for (check, red) in [(Some("off"), json!([])), (None, json!(["weakened tests"]))] {
-            let mut unit = signed_unit(&format!("check-{check:?}"), &signs, skipped, check)?;
+            let mut unit = signed_unit(
+                &format!("check-{check:?}"),
+                &signs,
+                skipped,
+                check.map(|c| ("weakening_check", c)),
+            )?;
             assert_eq!(unit.gate(0)?.2, red);
             let off = steps(&unit).iter().filter(|d| d["exit"].is_null()).count();
             assert_eq!(off, if check == Some("off") { 2 } else { 0 });
