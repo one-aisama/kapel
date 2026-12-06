@@ -63,30 +63,11 @@ fn a_release_keeps_the_files_of_its_checks_unless_the_setting_is_off() -> R {
         let repo = dir.join("repo");
         std::fs::create_dir_all(&repo)?;
         std::fs::write(repo.join("a.txt"), "a")?;
-        for args in [
-            &["init", "-q", "-b", "main"][..],
-            &["add", "-A"],
-            &["commit", "-qm", "work"],
-        ] {
-            let mut git = Command::new("git");
-            git.arg("-C").arg(&repo);
-            let ident = [
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@localhost",
-                "-c",
-                "commit.gpgsign=false",
-            ];
-            let done = git.args(ident).args(args).output()?;
-            assert!(done.status.success(), "git {args:?}: {done:?}");
-        }
-        let head = Command::new("git")
-            .arg("-C")
-            .arg(&repo)
-            .args(["rev-parse", "HEAD"])
-            .output()?;
-        let commit = String::from_utf8(head.stdout)?.trim().to_owned();
+        let script = "git init -q -b main && git add -A && git -c user.name=t -c user.email=t@localhost \
+            -c commit.gpgsign=false commit -qm work && git rev-parse HEAD";
+        let made = Command::new("sh").current_dir(&repo).args(["-c", script]).output()?;
+        assert!(made.status.success(), "{made:?}");
+        let commit = String::from_utf8(made.stdout)?.trim().to_owned();
 
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let package = Package {
