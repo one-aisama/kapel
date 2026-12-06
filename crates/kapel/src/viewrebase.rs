@@ -84,8 +84,7 @@ fn record_made(core: &mut Core, made: Made) -> Result<(), String> {
         let seq = core.next_seq().map_err(|e| format!("{e:?}"))?;
         core.append(event.into_event(seq)).map_err(|e| format!("{e:?}"))?;
     }
-    core.record(made.event).map_err(|e| format!("{e:?}"))?;
-    Ok(())
+    core.record(made.event).map(drop).map_err(|e| format!("{e:?}"))
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -115,8 +114,10 @@ mod tests {
     }
 
     fn baselines(core: &Core) -> Vec<(u32, String)> {
-        let entries = entries("demo", core.events_after(0));
-        entries.into_iter().map(|e| (e.number, e.why)).collect()
+        entries("demo", core.events_after(0))
+            .into_iter()
+            .map(|e| (e.number, e.why))
+            .collect()
     }
 
     fn impact(core: &mut Core) -> Outcome {
@@ -155,8 +156,7 @@ mod tests {
         let mut core = core_of(&dir)?;
         let env = Arc::new(stand_in(&dir.0, "pass")?);
         impact(&mut core)?;
-        let mut desk = ViewRebase::default();
-        settle(&mut desk, &mut core, &dir, &env);
+        settle(&mut ViewRebase::default(), &mut core, &dir, &env);
         assert_eq!(baselines(&core).len(), 1);
         Ok(())
     }
