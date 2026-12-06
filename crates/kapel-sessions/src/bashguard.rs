@@ -24,20 +24,6 @@ fn starts_with_drive(word: &str) -> bool {
     matches!(word.as_bytes(), [d, b':', b'/' | b'\\', ..] if d.is_ascii_alphabetic())
 }
 
-/// The drive form of a Git-Bash word: `/c/rest` or `/cygdrive/c/rest` becomes `C:/rest`.
-fn git_bash_drive(word: &str) -> Option<String> {
-    let rest = word.strip_prefix("/cygdrive").unwrap_or(word).strip_prefix('/')?;
-    let (drive, tail) = rest.split_at_checked(1)?;
-    let letter = drive.chars().next().filter(char::is_ascii_alphabetic)?;
-    (tail.is_empty() || tail.starts_with('/')).then(|| {
-        format!(
-            "{}:{}",
-            letter.to_ascii_uppercase(),
-            if tail.is_empty() { "/" } else { tail }
-        )
-    })
-}
-
 /// The path glued to a short option, as in `-o/etc/a`; any other word is returned whole.
 fn unglued(os: Os, word: &str) -> &str {
     let mut chars = word.chars();
@@ -103,9 +89,7 @@ pub fn check_command_on(os: Os, command: &str, roots: &[PathBuf]) -> Result<(), 
             Os::Linux | Os::Macos => word.starts_with('/'),
         };
         if rooted {
-            let converted = git_bash_drive(word).filter(|_| os == Os::Windows);
-            let checked = converted.as_deref().unwrap_or(word);
-            if word != "/dev/null" && check_write_on(os, Path::new(checked), roots).is_err() {
+            if word != "/dev/null" && check_write_on(os, Path::new(word), roots).is_err() {
                 return Err(BashRefused::Outside(word.to_string()));
             }
         } else if climbs_above_start(os, word) {
