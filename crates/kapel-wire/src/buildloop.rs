@@ -30,7 +30,8 @@ use kapel_gate::review::Verdict;
 use kapel_gate::steps::Gate;
 use kapel_journal::{Recorded, State};
 use kapel_merge::queue::{Admitted, Failed};
-use kapel_model::{Role, UnitStatus};
+use kapel_metrics::kind;
+use kapel_model::{Role, RunOutcome, UnitStatus};
 use kapel_plan::{MoveProof, Refusal, RefusalKind, UsageReading};
 use kapel_project::archiveeffects::gives_out;
 use kapel_runs::run::RunId;
@@ -374,7 +375,15 @@ fn stick_idle(core: &mut Core, project: &str) -> Result<(), LoopError> {
     let batch = crate::batchstart::waits(events, project);
     let mut found = Vec::new();
     for id in idle_units(events, project, &known, now, minutes) {
+        let handed_in = events
+            .iter()
+            .map(Recorded::event)
+            .rev()
+            .filter(|e| e.project == project && e.unit.as_deref() == Some(&id))
+            .find(|e| e.kind == "result_handed_in" || e.kind == kind::RUN_STARTED)
+            .is_some_and(|e| e.kind == "result_handed_in");
         if batch.contains(&id)
+            || handed_in
             || !is_running(events, project, &id)
             || !crate::linestart::queued_runs(events, project, &id).is_empty()
         {
@@ -392,13 +401,9 @@ fn stick_idle(core: &mut Core, project: &str) -> Result<(), LoopError> {
             json!({"failures": counter.failures, "failed_steps": steps, "last_events": last, "minutes_idle": idle});
         found.push((id, facts));
     }
-    let proof = MoveProof {
-        merged: false,
-        full_run_green: false,
-    };
     for (id, facts) in found {
         core.record(draft_in(project, "stuck_facts", Role::Program, Some(&id), facts))?;
-        record_move_in(core, project, &id, UnitStatus::Stuck, Role::Program, &proof)?;
+        end_run(core, project, &id, RunOutcome::NoResult, UnitStatus::Stuck)?;
         let stuck = draft_in(
             project,
             "unit_stuck",
@@ -671,13 +676,14 @@ pub(crate) mod tests {
 
     #[test]
     fn a_unit_idle_over_the_threshold_is_stuck_with_facts_for_the_center() -> Result<(), Box<dyn std::error::Error>> {
-        for (minutes, idle, waits, queued) in [
-            (61, false, false, false),
-            (0, true, false, false),
-            (0, false, true, false),
-            (0, false, false, true),
+        for (minutes, idle, waits, queued, handed) in [
+            (61, false, false, false, false),
+            (0, true, false, false, false),
+            (0, false, true, false, false),
+            (0, false, false, true, false),
+            (0, false, false, false, true),
         ] {
-            let dir = TestDir::new("buildloop", &format!("idle{minutes}{waits}{queued}"))?;
+            let dir = TestDir::new("buildloop", &format!("idle{minutes}{waits}{queued}{handed}"))?;
             let mut core = Core::open(&dir.join("j.jsonl"))?;
             let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
             let inputs = GiveOutInputs {
@@ -697,6 +703,15 @@ pub(crate) mod tests {
             if waits {
                 let waiting = draft_in("demo", "review_waits_batch", Role::Program, Some("U-1"), json!({}));
                 core.record(waiting)?;
+            }
+            if handed {
+                core.record(draft_in(
+                    "demo",
+                    "result_handed_in",
+                    Role::Executor,
+                    Some("U-1"),
+                    json!({}),
+                ))?;
             }
             if queued {
                 crate::runevents::record_run_queued(&mut core, "demo", RunId(99), "U-1")?;
@@ -718,6 +733,8 @@ pub(crate) mod tests {
             let kinds = |kind: &str| events.iter().filter(|r| r.event().kind == kind).count();
             let status = core.units().iter().find(|u| u.id == "U-1").and_then(|u| u.status);
             assert_eq!(status == Some(UnitStatus::Stuck), idle);
+            assert_eq!(open_run(events, "demo", "U-1").is_none(), idle);
+            assert_eq!(kinds("run_finished"), usize::from(idle));
             assert_eq!(
                 (kinds("unit_stuck"), kinds("stuck_facts")),
                 (usize::from(idle), usize::from(idle))
