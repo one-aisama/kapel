@@ -95,7 +95,9 @@ impl MergeStack {
             _ => RunOutcome::NoResult,
         };
         end_run(core, parts, first.run, outcome);
-        let settled = ran.map_or_else(Settled::Held, |ran| settle_on(core, ran, &self.fleet));
+        let settled = ran.map_or_else(Settled::Held, |ran| {
+            settle_on(core, ran, &self.fleet, self.capacity.as_ref())
+        });
         let moved = matches!(&settled, Settled::Signals(signals)
             if signals.iter().any(|signal| matches!(signal, Signal::Merged { .. })));
         if !moved {
