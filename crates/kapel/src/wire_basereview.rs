@@ -32,6 +32,7 @@ async fn result_text(session: &mut Session) -> Result<String, String> {
 pub fn review_requirements(
     claude: &str,
     folder: &Path,
+    session: &str,
     model: &str,
     effort: Effort,
     requirements: &str,
@@ -50,7 +51,7 @@ pub fn review_requirements(
         name: "local".into(),
         package_version: "1".into(),
     };
-    let record = SessionRecord::new(new, system, "review".into()).map_err(|e| e.to_string())?;
+    let record = SessionRecord::new(new, system, session.into()).map_err(|e| e.to_string())?;
     let args = claude_args(&record, claude, folder, vec!["--tools".into(), String::new()]);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -117,7 +118,7 @@ done
         let path = dir.join(name);
         std::fs::write(&path, body).map_err(|e| e.to_string())?;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
-        review_requirements(&path.to_string_lossy(), dir, "m", Effort::Low, text, timeout)
+        review_requirements(&path.to_string_lossy(), dir, "review", "m", Effort::Low, text, timeout)
     }
 
     #[test]
@@ -164,6 +165,37 @@ done
         drop(std::fs::remove_dir_all(&dir));
         assert!(unreadable.is_err_and(|e| e.contains("no verdict")));
         assert!(silent.is_err_and(|e| e.contains("timed out")));
+        Ok(())
+    }
+
+    #[test]
+    fn two_reviews_on_a_journal_with_a_review_session_get_their_own_names() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::sessionnumbers::next_name;
+        use kapel_core::core::Core;
+        use kapel_sessions::{SessionRecord, created_event};
+        let dir = crate::testdir::TestDir::new("kapel-basereview", "names")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let new = NewSession {
+            device: "local".into(),
+            folder: "f".into(),
+            role: Role::Reviewer,
+            model: "m".into(),
+            effort: Effort::Low,
+            permissions: Permissions::Default,
+            started_by: None,
+        };
+        let system = SystemRef {
+            name: "local".into(),
+            package_version: "1".into(),
+        };
+        let record = SessionRecord::new(new, system, "review".into())?;
+        let created = created_event(&record, "p").into_event(core.next_seq()?);
+        core.append(created)?;
+        let first = next_name("review", core.events_after(0));
+        let second = next_name("review", core.events_after(0));
+        assert!(first.starts_with("review-"), "{first}");
+        assert!(second.starts_with("review-"), "{second}");
+        assert_ne!(first, second);
         Ok(())
     }
 }

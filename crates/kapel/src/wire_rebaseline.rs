@@ -85,9 +85,11 @@ pub fn record_rebaseline(
         )));
     }
     let role = &files.file.roles.reviewer;
+    let reviewer_session = crate::sessionnumbers::next_name("review", events);
     let (passed, review) = review_requirements(
         &env.claude,
         &files.repo,
+        &reviewer_session,
         &role.model,
         role.effort,
         &files.requirements,
@@ -98,7 +100,7 @@ pub fn record_rebaseline(
         .map(|entry| (Fingerprint::of(&entry.sha, "1"), entry.what.clone(), entry.why.clone()))
         .collect();
     let facts = ReviewerFacts {
-        reviewer_session: "review".into(),
+        reviewer_session,
         executor_session: who.session.clone().unwrap_or_default(),
         reviewer_started_at: SystemTime::now()
             .duration_since(UNIX_EPOCH)
