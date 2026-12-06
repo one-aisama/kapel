@@ -16,70 +16,94 @@ const MAX_BYTES: u64 = 1024 * 1024;
 const MAX_FILES: usize = 5000;
 const MAX_HITS: usize = 50;
 
+/// Where the code tools read from: one file by relative path, and the listing of source files.
+pub trait FileSource {
+    /// The text of the file at the relative `path`.
+    fn read(&self, path: &str) -> Result<String, String>;
+    /// The source files and whether the listing was cut.
+    fn sources(&self) -> Result<(Vec<SourceFile>, bool), String>;
+}
+
+/// The files below the folder `root` on this device.
+pub struct LocalFiles {
+    pub root: PathBuf,
+}
+
 /// The code-reading tools over the folder `root`; paths are relative to it.
 pub struct CodeTools {
     pub root: PathBuf,
 }
 
-impl ToolSet for CodeTools {
-    fn list(&self) -> Vec<ToolSpec> {
-        let text = json!({"type": "string"});
-        let number = json!({"type": "integer"});
-        vec![
-            spec(
-                "code_map",
-                "Source files and their purpose",
-                json!({"query": text}),
-                &[],
-            ),
-            spec(
-                "file_skeleton",
-                "Item lines of a file",
-                json!({"path": text}),
-                &["path"],
-            ),
-            spec(
-                "code_window",
-                "Some lines of a file",
-                json!({"path": text, "start": number, "count": number}),
-                &["path", "start", "count"],
-            ),
-            spec(
-                "code_search",
-                "Search paths, headers and lines",
-                json!({"query": text}),
-                &["query"],
-            ),
-        ]
-    }
+/// The four tools, as the list shows them.
+pub(crate) fn tool_specs() -> Vec<ToolSpec> {
+    let text = json!({"type": "string"});
+    let number = json!({"type": "integer"});
+    vec![
+        spec(
+            "code_map",
+            "Source files and their purpose",
+            json!({"query": text}),
+            &[],
+        ),
+        spec(
+            "file_skeleton",
+            "Item lines of a file",
+            json!({"path": text}),
+            &["path"],
+        ),
+        spec(
+            "code_window",
+            "Some lines of a file",
+            json!({"path": text, "start": number, "count": number}),
+            &["path", "start", "count"],
+        ),
+        spec(
+            "code_search",
+            "Search paths, headers and lines",
+            json!({"query": text}),
+            &["query"],
+        ),
+    ]
+}
 
-    fn call(&mut self, name: &str, arguments: &Value) -> Result<String, String> {
-        match name {
-            "code_map" => self.over_sources(|files| search::map_rows(files, arguments["query"].as_str())),
-            "file_skeleton" => Ok(narrow::skeleton(&self.read(arguments)?)),
-            "code_window" => narrow::window(
-                &self.read(arguments)?,
-                number_of(arguments, "start")?,
-                number_of(arguments, "count")?,
-            ),
-            "code_search" => {
-                let query = text_of(arguments, "query")?;
-                self.over_sources(|files| {
-                    let hits = search::search(files, query, MAX_HITS);
-                    hits.iter()
-                        .map(|h| format!("{}:{}: {}\n", h.path, h.line, h.text))
-                        .collect()
-                })
-            }
-            _ => Err(format!("unknown tool: {name}")),
+/// The answer of the tool `name` over any file source.
+pub(crate) fn call_over(files: &dyn FileSource, name: &str, arguments: &Value) -> Result<String, String> {
+    let read = || files.read(text_of(arguments, "path")?);
+    match name {
+        "code_map" => over_sources(files, |files| search::map_rows(files, arguments["query"].as_str())),
+        "file_skeleton" => Ok(narrow::skeleton(&read()?)),
+        "code_window" => narrow::window(&read()?, number_of(arguments, "start")?, number_of(arguments, "count")?),
+        "code_search" => {
+            let query = text_of(arguments, "query")?;
+            over_sources(files, |files| {
+                let hits = search::search(files, query, MAX_HITS);
+                hits.iter()
+                    .map(|h| format!("{}:{}: {}\n", h.path, h.line, h.text))
+                    .collect()
+            })
         }
+        _ => Err(format!("unknown tool: {name}")),
     }
 }
 
-impl CodeTools {
-    /// The text of the file named by the argument `path`, if it lies inside the root.
-    fn read(&self, arguments: &Value) -> Result<String, String> {
-        let path = text_of(arguments, "path")?;
+impl ToolSet for CodeTools {
+    fn list(&self) -> Vec<ToolSpec> {
+        tool_specs()
+    }
+
+    fn call(&mut self, name: &str, arguments: &Value) -> Result<String, String> {
+        call_over(
+            &LocalFiles {
+                root: self.root.clone(),
+            },
+            name,
+            arguments,
+        )
+    }
+}
+
+impl FileSource for LocalFiles {
+    fn read(&self, path: &str) -> Result<String, String> {
         let inside = |c| matches!(c, Component::Normal(_) | Component::CurDir);
         if !Path::new(path).components().all(inside) {
             return Err(format!("{path}: refused, not a relative path without `..`"));
@@ -93,19 +117,24 @@ impl CodeTools {
         fs::read_to_string(full).map_err(failed)
     }
 
-    /// The answer made from the source files, with a note when it is empty or the walk was cut.
-    fn over_sources(&self, answer: impl FnOnce(&[SourceFile]) -> String) -> Result<String, String> {
+    fn sources(&self) -> Result<(Vec<SourceFile>, bool), String> {
         let mut files = Vec::new();
         let cut = walk(&self.root, "", &mut files).map_err(|e| format!("cannot list the folder: {e}"))?;
-        let mut text = answer(&files);
-        if text.is_empty() {
-            text.push_str("(no matches)\n");
-        }
-        if cut {
-            text.push_str(&format!("(cut: only the first {MAX_FILES} source files were read)\n"));
-        }
-        Ok(text)
+        Ok((files, cut))
     }
+}
+
+/// The answer made from the source files, with a note when it is empty or the listing was cut.
+fn over_sources(files: &dyn FileSource, answer: impl FnOnce(&[SourceFile]) -> String) -> Result<String, String> {
+    let (files, cut) = files.sources()?;
+    let mut text = answer(&files);
+    if text.is_empty() {
+        text.push_str("(no matches)\n");
+    }
+    if cut {
+        text.push_str(&format!("(cut: only the first {MAX_FILES} source files were read)\n"));
+    }
+    Ok(text)
 }
 
 /// Adds the source files below `folder`, symlinks and entries whose type or metadata cannot
@@ -194,6 +223,45 @@ mod tests {
         assert_eq!(window, Ok("2: fn limit() {}\n".into()));
         let found = set.call("code_search", &json!({"query": "fn limit"}));
         assert_eq!(found, Ok("src/a.rs:2: fn limit() {}\n".into()));
+    }
+
+    /// An in-memory source: the files it holds, listed uncut.
+    struct Memory(Vec<(&'static str, &'static str)>);
+
+    impl FileSource for Memory {
+        fn read(&self, path: &str) -> Result<String, String> {
+            let found = self.0.iter().find(|(name, _)| *name == path);
+            found
+                .map(|(_, text)| (*text).into())
+                .ok_or_else(|| format!("{path}: missing"))
+        }
+
+        fn sources(&self) -> Result<(Vec<SourceFile>, bool), String> {
+            let file = |(path, text): &(&str, &str)| SourceFile {
+                path: (*path).into(),
+                text: (*text).into(),
+            };
+            Ok((self.0.iter().map(file).collect(), false))
+        }
+    }
+
+    #[test]
+    fn the_tools_answer_over_an_in_memory_source() {
+        let files = Memory(vec![("m.rs", "//! Rate limit.\nfn limit() {}\n")]);
+        let ask = |name, arguments| call_over(&files, name, &arguments);
+        assert_eq!(
+            ask("code_map", json!({"query": "rate"})),
+            Ok("| `m.rs` | Rate limit. |\n".into())
+        );
+        let skeleton = ask("file_skeleton", json!({"path": "m.rs"}));
+        assert_eq!(skeleton, Ok("1: //! Rate limit.\n2: fn limit() {}\n".into()));
+        let window = ask("code_window", json!({"path": "m.rs", "start": 2, "count": 1}));
+        assert_eq!(window, Ok("2: fn limit() {}\n".into()));
+        assert_eq!(
+            ask("code_search", json!({"query": "fn limit"})),
+            Ok("m.rs:2: fn limit() {}\n".into())
+        );
+        assert!(ask("file_skeleton", json!({"path": "x.rs"})).is_err());
     }
 
     #[test]
