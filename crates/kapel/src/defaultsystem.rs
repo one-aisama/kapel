@@ -64,6 +64,21 @@ const SETTINGS: &[(&str, Class, &str)] = &[
         Class::Security,
         include_str!("../../../templates/default-system/settings/static_analysis.toml"),
     ),
+    (
+        "asvs_level",
+        Class::Security,
+        include_str!("../../../templates/default-system/settings/asvs_level.toml"),
+    ),
+    (
+        "personal_data",
+        Class::Security,
+        include_str!("../../../templates/default-system/settings/personal_data.toml"),
+    ),
+    (
+        "llm_app",
+        Class::Security,
+        include_str!("../../../templates/default-system/settings/llm_app.toml"),
+    ),
 ];
 
 /// Norms: name, norm text.
@@ -204,6 +219,26 @@ mod tests {
             let class = elements().into_iter().find(|e| e.id == name).map(|e| e.class);
             assert_eq!(class, Some(Class::Security));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_levels_default_to_none_and_rise_for_a_networked_project() -> Result<(), String> {
+        let text = |v: &str| Value::Text(v.into());
+        let expected = [
+            ("asvs_level", "none", "1", "owasp-asvs"),
+            ("personal_data", "none", "on", "personal-data"),
+        ];
+        for (name, plain, networked, norm) in expected {
+            let d = declared(name)?;
+            assert_eq!(d.group, "security");
+            assert_eq!(d.norm.as_deref(), Some(norm));
+            assert_eq!(d.default_for(&[]).0, &text(plain));
+            assert_eq!(d.default_for(&[Fact::Networked]).0, &text(networked));
+        }
+        let llm = declared("llm_app")?;
+        assert_eq!(llm.default_for(&[Fact::Networked]).0, &text("off"));
+        assert_eq!(llm.norm.as_deref(), Some("owasp-llm"));
         Ok(())
     }
 
