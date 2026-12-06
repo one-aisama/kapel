@@ -1,0 +1,22 @@
+name = "nist-sp-800-218"
+version = "1.1"
+
+[[clauses]]
+id = "PW.4.4"
+title = "dependency audit"
+elements = []
+
+[[clauses]]
+id = "RV.1.2"
+title = "dependency audit"
+elements = []
+
+[[clauses]]
+id = "PW.5.1"
+title = "secrets"
+elements = ["sec-secrets"]
+
+[[clauses]]
+id = "PW.7.2"
+title = "code analysis and review questions"
+elements = []
