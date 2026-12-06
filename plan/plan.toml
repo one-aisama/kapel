@@ -29938,7 +29938,7 @@ what = """R-142, R-125, R-124. Defect S4: the window cannot add an existing proj
 id = "U-2698"
 item = "P-083"
 title = "Window: the add-existing-project form"
-deps = ["U-2697"]
+deps = ["U-2821"]
 files = ["crates/kapel-tui/src/pages/projects.rs", "crates/kapel-tui/src/pages/addexisting.rs", "crates/kapel-tui/src/live/newproject.rs", "crates/kapel-tui/src/data/projects.rs", "locales/tui/projects.en.toml"]
 size = 100
 check = "cargo test -p kapel-tui -- projects addexisting"
@@ -31260,3 +31260,25 @@ files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/Cargo.toml", "Cargo.loc
 size = 100
 check = "cargo test -p kapel -- wire_steps"
 what = """R-023, R-109. When the Description step passes (crates/kapel/src/wire_steps.rs) keep_kinds writes the kinds into .kapel/project.toml with toml_edit::DocumentMut (add toml_edit to crates/kapel/Cargo.toml): only the kinds key changes, comments and key order stay, and the file is not written when the kinds are unchanged; the rules core of a ui project then holds the ui rules. Tests: kinds are kept, a comment and the key order survive with and without kinds. Draft: the dropped unit's code is on branch unit/U-2733 (`git show unit/U-2733:<path>`); take only this part."""
+
+# ---------- cut of U-2697 by the center: over size (196 lines): the link action, then the core registration. U-2697 dropped; its draft is on unit/U-2697.
+
+[[unit]]
+id = "U-2820"
+item = "P-083"
+title = "Link action AddProject and its way to the core's live side"
+deps = ["U-2749"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/live.rs"]
+size = 80
+check = "cargo test -p kapel-link -- action"
+what = """R-142, R-125. Add Action::AddProject {folder, device, connection, system} (crates/kapel-link/src/action.rs, with its serde round trip entry) and route it in crates/kapel-pages (backend.rs arm and a method add_project on the Live trait in live.rs whose default refuses with a reason). Tests: the round trip and that the backend arm calls the method and returns its refusal reason. Draft: the dropped unit's code is on branch unit/U-2697 (`git show unit/U-2697:<path>`); take only this part."""
+
+[[unit]]
+id = "U-2821"
+item = "P-083"
+title = "The core registers an existing project for the window"
+deps = ["U-2820"]
+files = ["crates/kapel/src/pagescreation.rs", "crates/kapel/src/pageslive.rs", "crates/kapel/src/wire_register.rs"]
+size = 100
+check = "cargo test -p kapel -- pagescreation"
+what = """R-142, R-124. Implement add_project in crates/kapel (HostLive in pageslive.rs): register_existing in pagescreation.rs does the same registration as kapel register (split register_at out of register_in in wire_register.rs) for a local folder or one on a connected device, with the chosen connection and system, hands the project to Newcomers so it is served, and returns the reason text on failure (not a project, name taken, device unknown). Test, failing before: the action records project_registered with the chosen system and connection; a folder that is no project is refused with a reason. Draft: the dropped unit's code is on branch unit/U-2697 (`git show unit/U-2697:<path>`); take only this part."""
