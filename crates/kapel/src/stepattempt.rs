@@ -12,18 +12,44 @@ use crate::remoteclone::core_git;
 use crate::seedfolder::AS_KAPEL;
 use crate::wire_steps::{StepEnv, record_step, waits_for_word};
 
-/// The work tree without the files that likely hold secrets.
-const NO_SECRETS: [&str; 5] = [
-    ".",
-    ":(exclude,glob)**/.env",
-    ":(exclude,glob)**/.env.*",
-    ":(exclude,glob)**/*.pem",
-    ":(exclude,glob)**/*.key",
+/// The globs of the files that likely hold secrets.
+const SECRET_GLOBS: [&str; 13] = [
+    "**/.env",
+    "**/.env.*",
+    "**/*.pem",
+    "**/*.key",
+    "**/id_rsa*",
+    "**/id_ed25519*",
+    "**/id_ecdsa*",
+    "**/*.p12",
+    "**/*.pfx",
+    "**/*.kdbx",
+    "**/credentials.json",
+    "**/.netrc",
+    "**/.npmrc",
 ];
 
-/// Commits the changes of the work tree as Kapel, likely secret files left out; nothing to commit is fine.
+/// Commits the changes of the work tree as Kapel, likely secret files left out and unstaged; nothing to commit is fine.
 pub(crate) fn commit_folder(repo: &Path) -> Result<(), String> {
-    core_git(repo, &[&["add", "-A", "--"][..], &NO_SECRETS].concat())?;
+    let secrets = |magic: &str| SECRET_GLOBS.map(|glob| format!(":({magic}glob){glob}"));
+    // What the owner staged earlier stays on disk but is not committed by the program.
+    core_git(
+        repo,
+        &[
+            &["reset", "-q", "--"][..],
+            &secrets("").iter().map(String::as_str).collect::<Vec<_>>(),
+        ]
+        .concat(),
+    )?;
+    let excluded = secrets("exclude,");
+    core_git(
+        repo,
+        &[
+            &["add", "-A", "--", "."][..],
+            &excluded.iter().map(String::as_str).collect::<Vec<_>>(),
+        ]
+        .concat(),
+    )?;
     if core_git(repo, &["diff", "--cached", "--name-only"])?.is_empty() {
         return Ok(());
     }
@@ -167,6 +193,22 @@ mod tests {
         let left = core_git(&dir.0, &["status", "--porcelain", "-uall"])?;
         assert_eq!(String::from_utf8(left)?, "?? .env\n?? .kapel/server.key\n");
         assert_eq!(core_git(&dir.0, &["rev-list", "--count", "HEAD"])?, b"1\n");
+        Ok(())
+    }
+
+    #[test]
+    fn commit_folder_unstages_what_the_owner_staged_of_the_secrets() -> Outcome {
+        let dir = project("attempt-unstage")?;
+        for name in ["id_rsa", ".env", "notes.txt"] {
+            std::fs::write(dir.0.join(name), "x")?;
+        }
+        core_git(&dir.0, &["add", "-f", "id_rsa", ".env"])?;
+        commit_folder(&dir.0)?;
+        let left = core_git(&dir.0, &["status", "--porcelain", "-uall"])?;
+        assert_eq!(String::from_utf8(left)?, "?? .env\n?? id_rsa\n");
+        assert!(dir.0.join("id_rsa").is_file() && dir.0.join(".env").is_file());
+        let tracked = core_git(&dir.0, &["ls-files"])?;
+        assert!(String::from_utf8(tracked)?.contains("notes.txt"));
         Ok(())
     }
 }
