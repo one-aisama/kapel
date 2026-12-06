@@ -1,6 +1,5 @@
 //! The files of a remote device read over ssh, for the narrow code tools and the read guard (R-093, R-005).
 
-use std::path::{Component, Path};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -31,27 +30,46 @@ impl RemoteFiles {
     /// The text of the file `path`: relative without `..`, or absolute under the folder.
     fn text_of(&self, path: &str) -> Result<String, String> {
         let refused = || format!("{path}: refused, not a relative path without `..` or a path under the folder");
-        let given = Path::new(path);
-        let relative = if given.is_absolute() {
-            given.strip_prefix(&self.folder).map_err(|_| refused())?
-        } else {
-            given
+        let windows = self.remote.os == Os::Windows;
+        let unified = |text: &str| {
+            if windows {
+                text.replace('\\', "/")
+            } else {
+                text.to_string()
+            }
         };
-        if !relative
-            .components()
-            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
-        {
+        let (given, base) = (unified(path), unified(&self.folder));
+        let same = |a: &str, b: &str| if windows { a.eq_ignore_ascii_case(b) } else { a == b };
+        let absolute = given.starts_with('/') || (windows && given.as_bytes().get(1) == Some(&b':'));
+        let mut parts: Vec<&str> = given.split('/').filter(|part| !part.is_empty()).collect();
+        if absolute {
+            let base: Vec<&str> = base.split('/').filter(|part| !part.is_empty()).collect();
+            if parts.len() < base.len() || !base.iter().zip(&parts).all(|(a, b)| same(a, b)) {
+                return Err(refused());
+            }
+            parts.drain(..base.len());
+        }
+        parts.retain(|part| *part != ".");
+        let bad = |part: &&str| *part == ".." || (windows && (part.contains(':') || part.ends_with(['.', ' '])));
+        if parts.iter().any(bad) {
             return Err(refused());
         }
-        let full = format!("{}/{}", self.folder, relative.display());
-        let line = if self.remote.os == Os::Windows {
+        let full = format!("{}/{}", self.folder, parts.join("/"));
+        let line = if windows {
             if full.contains(['\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}']) {
                 return Err(refused());
             }
-            let script = format!("Get-Content -Raw -LiteralPath '{}'", full.replace('\'', "''"));
+            let script = format!(
+                "$p='{}'; if (-not (Test-Path -LiteralPath $p -PathType Leaf)) {{ exit 1 }}; \
+                 $b = New-Object byte[] {}; $n = [IO.File]::OpenRead($p).Read($b, 0, $b.Length); \
+                 [Console]::OpenStandardOutput().Write($b, 0, $n)",
+                full.replace('\'', "''"),
+                MAX_BYTES + 1
+            );
             command_line(Os::Windows, &[], &["powershell", "-NoProfile", "-Command", &script])
         } else {
-            command_line(self.remote.os, &[], &["cat", "--", &full])
+            let script = format!("test -f \"$1\" && exec head -c {} -- \"$1\"", MAX_BYTES + 1);
+            command_line(self.remote.os, &[], &["sh", "-c", &script, "sh", &full])
         };
         let line = line.map_err(|_| refused())?;
         let output = run(&self.remote.device.target, &line, b"", LIMIT).map_err(|error| error.to_string())?;
@@ -114,5 +132,43 @@ mod tests {
             let error = files.read(bad).unwrap_err();
             assert!(error.contains("refused"), "{bad}: {error}");
         }
+    }
+
+    #[test]
+    fn a_file_over_the_limit_is_an_error() -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new("files-big", LOCAL_SH);
+        std::fs::write(fixture.0.join("big.txt"), vec![b'a'; MAX_BYTES + 5])?;
+        let files = RemoteFiles::new(Arc::new(fixture.remote()), fixture.0.display().to_string());
+        assert!(files.read("big.txt").unwrap_err().contains("larger"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_windows_device_is_checked_by_its_own_rules() -> Result<(), Box<dyn std::error::Error>> {
+        let logging = r#"printf '%s' "$(for last; do :; done; echo "$last")" > "$(dirname "$0")/log"; printf hi"#;
+        let fixture = Fixture::new("files-windows", logging);
+        let mut remote = fixture.remote();
+        remote.os = Os::Windows;
+        let files = RemoteFiles::new(Arc::new(remote), "C:/w/U-1".to_string());
+        for bad in [
+            "..\\..\\x",
+            ".. /x",
+            "a/../../x",
+            "C:/w/U-12/a",
+            "D:\\w\\U-1\\a",
+            "a:b",
+            "a.",
+            "//h/s/a",
+        ] {
+            assert!(files.read(bad).unwrap_err().contains("refused"), "{bad}");
+        }
+        assert_eq!(files.read("c:\\W\\u-1\\src\\a.rs"), Ok("hi".to_string()));
+        let line = std::fs::read_to_string(fixture.0.join("log"))?;
+        assert!(line.contains("Test-Path -LiteralPath $p -PathType Leaf"), "{line}");
+        assert!(
+            line.contains("$p=''C:/w/U-1/src/a.rs''") || line.contains("C:/w/U-1/src/a.rs"),
+            "{line}"
+        );
+        Ok(())
     }
 }
