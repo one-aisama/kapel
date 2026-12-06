@@ -63,6 +63,8 @@ mod tests {
             id: id.into(),
             scope,
             text: text.into(),
+            kinds: vec![],
+            min_unit_lines: 0,
         };
         CodeRules::new(given.iter().map(rule).collect())
     }

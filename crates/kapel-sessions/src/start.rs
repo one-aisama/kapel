@@ -267,6 +267,8 @@ end the turn with a final text whose first line is UNCLEAR: followed by the ques
             id: id.to_string(),
             scope: RuleScope::General,
             text: format!("text of {id}"),
+            kinds: vec![],
+            min_unit_lines: 0,
         };
         CodeRules::new(ids.iter().map(rule).collect()).expect("valid rules")
     }
