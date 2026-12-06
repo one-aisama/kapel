@@ -213,6 +213,7 @@ pub(crate) fn gifted_launch(
         extras.read = Settings::default_of("read_limit_lines").map(|lines| ReadGuard {
             limit_lines: usize::try_from(lines).unwrap_or(usize::MAX),
             folder: folder.to_path_buf(),
+            counter: None,
         });
     }
     let launch = started.launch_with(os, rules, extras);
