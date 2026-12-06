@@ -126,8 +126,8 @@ mod tests {
     }
 
     fn last(core: &Core, kind: &str) -> Option<serde_json::Value> {
-        let events = core.events_after(0).iter().map(Recorded::event);
-        events.filter(|e| e.kind == kind).next_back()?.data.clone()
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        events.rfind(|e| e.kind == kind)?.data.clone()
     }
 
     #[test]
