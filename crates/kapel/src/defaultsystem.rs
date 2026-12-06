@@ -249,7 +249,11 @@ pub fn elements() -> Vec<Element> {
     let rules = RULES
         .iter()
         .map(|(id, class, text)| element(id.to_string(), ElementKind::Rule, *class, text));
-    settings.chain(norms).chain(rules).collect()
+    settings
+        .chain(norms)
+        .chain(rules)
+        .chain(crate::defaultreq::elements())
+        .collect()
 }
 
 #[cfg(test)]
