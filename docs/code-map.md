@@ -790,6 +790,7 @@
 | `crates/kapel/src/wire_health.rs` | The top line of `kapel status` that shows a journal write failure, and the serving loop's retry of it (R-103). |
 | `crates/kapel/src/wire_help.rs` | Red system checks count as triggers; "did not help" commands of the owner become marks (R-089, R-097). |
 | `crates/kapel/src/wire_projectcli.rs` | Program commands that register a project and record its template steps on the journal of a stopped core (R-108, R-109, R-110). |
+| `crates/kapel/src/wire_rebaseline.rs` | A new baseline of changed requirements: form check, fresh review, then the baseline_made event (R-028, R-046). |
 | `crates/kapel/src/wire_register.rs` | Registration of a project in the common journal, with the default environment package (R-108). |
 | `crates/kapel/src/wire_rollback.rs` | A rollback of a version goes through the merge gate and the queue like a unit (R-082). |
 | `crates/kapel/src/wire_rules.rs` | The code rules of the executor: the built-in general ones, then the project's own files (R-095). |
