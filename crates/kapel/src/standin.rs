@@ -268,9 +268,9 @@ mod tests {
 
     #[test]
     fn serve_answers_rules_and_ignores_the_rest() {
-        let script = "note-line\tstart\nserve\non\tping\tprint\tpong\non\tbye\teprint\tciao\n";
+        let script = "print\thi\nserve\non\tping\tprint\tpong\non\tbye\teprint\tciao\n";
         let (r, o, e, _) = go(script, "ping\nzzz\nbye\nping x\n");
-        assert_eq!((r, o.as_str(), e.as_str()), (Ok(0), "pong\npong\n", "ciao\n"));
+        assert_eq!((r, o.as_str(), e.as_str()), (Ok(0), "hi\npong\npong\n", "ciao\n"));
     }
 
     #[test]
@@ -291,6 +291,7 @@ mod tests {
         });
         let script = format!("serve\non\tgo\twait-file\t{}\nthen\tprint\tok\n", path.display());
         let (r, o, ..) = go(&script, "go\n");
+        assert!(path.exists());
         let _ = t.join();
         let _ = std::fs::remove_file(&path);
         assert_eq!((r, o.as_str()), (Ok(0), "ok\n"));
