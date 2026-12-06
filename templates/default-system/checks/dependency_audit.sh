@@ -20,21 +20,21 @@ report() {
 dependencies() {
   case "$1" in
     *Cargo.lock)
-      awk '/^name = /{gsub(/"/, "", $3); n=$3; l=NR} /^version = /&&n!=""{gsub(/"/, "", $3); print n, $3, l; n=""}' "$1" ;;
+      awk '{sub(/\r$/, "")} /^name = /{gsub(/"/, "", $3); n=$3; l=NR} /^version = /&&n!=""{gsub(/"/, "", $3); print n, $3, l; n=""}' "$1" ;;
     *)
-      awk -F'==' '/^[A-Za-z0-9_.-]+==/{v=$2; sub(/[ ;#].*/, "", v); print $1, v, NR}' "$1" ;;
+      awk -F'==' '{sub(/\r$/, "")} /^[A-Za-z0-9_.-]+==/{v=$2; sub(/[ ;#].*/, "", v); print $1, v, NR}' "$1" ;;
   esac
 }
 while IFS= read -r -d '' file; do
   [ -f "$file" ] || continue
   while read -r name version line; do
-    while IFS='|' read -r pkg ver severity id; do
+    while IFS='|' read -r pkg ver severity id || [ -n "$pkg" ]; do
       [ "$pkg" = "$name" ] || continue
       [ "$ver" = '*' ] || [ "$ver" = "$version" ] || continue
       case "$level:$severity" in
         any:*|high:high|high:critical) report "$file" "$line" "$name" "$version" "$id" ;;
       esac
-    done < "$list"
+    done < <(tr -d '\r' < "$list")
   done < <(dependencies "$file")
 done < <(find . \( -name Cargo.lock -o -name 'requirements*.txt' \) -not -path '*/target/*' -not -path '*/.git/*' -print0 | sort -z)
 exit "$found"

@@ -506,6 +506,11 @@ mod tests {
             out.contains("requirements-dev.txt:2 | flask 2.0.1 is in advisory TEST-4"),
             "{out}"
         );
+        let bare = Some("tiny|0.2.0|high|TEST-1");
+        assert_eq!(audit("no-newline", "Cargo.lock", lock, bare, "high")?.0, 1);
+        let crlf = "flask==2.0.1\r\n";
+        let list = Some("flask|2.0.1|critical|TEST-4\n");
+        assert_eq!(audit("crlf", "requirements.txt", crlf, list, "high")?.0, 1);
         Ok(())
     }
 
