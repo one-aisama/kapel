@@ -119,6 +119,7 @@ impl NewProjectSource for Sample {
             links,
             system: project.system.clone(),
             networked: false,
+            types_not_checked: Vec::new(),
             sessions_total: Some(1),
             jobs_total: Some(0),
         };

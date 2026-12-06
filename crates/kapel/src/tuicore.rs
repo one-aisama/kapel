@@ -106,7 +106,9 @@ pub fn launch(program: &Path, journal: &Path, socket: &Path, projects: &[PathBuf
     // The deadline is checked after a try: `start_core` may return at or past it with a healthy core.
     while core.may_be_running() {
         if UnixStream::connect(socket).is_ok() {
-            return Ok(core.pid);
+            let pid = core.pid;
+            core.reap();
+            return Ok(pid);
         }
         if Instant::now() >= deadline {
             break;
@@ -156,6 +158,32 @@ mod tests {
         }
         stream.write_all(reply.as_bytes())?;
         stream.shutdown(Shutdown::Write)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_core_that_has_stopped_is_not_left_defunct() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TestDir::new("kapel-tuicore", "reap")?;
+        let program = dir.join("core.sh");
+        std::fs::write(&program, "#!/bin/sh\nsleep 0.3\n")?;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))?;
+        let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
+        let _listener = UnixListener::bind(&socket)?;
+        owner_only(&socket)?;
+        let pid = launch(&program, &journal, &socket, &[], &dir.join("core.log"))?;
+        let mut core = TuiCore {
+            socket,
+            ..core_at(&dir)
+        };
+        let state = || std::fs::read_to_string(format!("/proc/{pid}/stat")).ok();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while state().is_some() && Instant::now() < deadline {
+            assert!(core.alive());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(state().is_none(), "the stopped core is still there: {:?}", state());
+        Ok(())
     }
 
     #[test]

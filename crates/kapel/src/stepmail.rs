@@ -1,6 +1,7 @@
 //! The state of one creation session's template steps and the messages it waits for (R-109, R-124).
 
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
 use kapel_journal::Recorded;
 use kapel_project::template::Step;
@@ -28,6 +29,8 @@ pub(crate) struct Creation {
     /// The step, the main tip and the number of owner words of the last refused attempt.
     pub(crate) refused: Option<(Step, Vec<u8>, usize)>,
     pub(crate) told: HashSet<String>,
+    /// When a failed reviewer run is tried again by itself.
+    pub(crate) retry_at: Option<Instant>,
     /// The messages the session has not taken yet.
     pub(crate) outbox: Vec<String>,
 }
@@ -59,6 +62,16 @@ impl Creation {
         events: &[Recorded],
     ) {
         self.refused = Some((step, tip, words));
+        if self.told.insert(text.clone()) {
+            let note = step_note(project, events);
+            self.outbox.push(format!("{text}{note}"));
+        }
+    }
+
+    /// The reviewer run on a step failed with `text`: said once, no refused marker, tried again after `pause`.
+    pub(crate) fn retry(&mut self, text: String, project: &str, events: &[Recorded], pause: Duration) {
+        self.refused = None;
+        self.retry_at = Some(Instant::now() + pause);
         if self.told.insert(text.clone()) {
             let note = step_note(project, events);
             self.outbox.push(format!("{text}{note}"));

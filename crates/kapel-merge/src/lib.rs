@@ -12,5 +12,6 @@ pub mod protection;
 pub mod queue;
 pub mod releasekeep;
 pub mod snapshot;
+pub mod trailers;
 pub mod version;
 pub mod window;

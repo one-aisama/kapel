@@ -4,6 +4,7 @@ use crate::capabilities::missing;
 use crate::incoming::{Incoming, ParseError};
 use crate::outgoing::{self, HookSpec};
 use crate::process::{Event, Process, ProcessError};
+use std::path::Path;
 
 /// Session failure: process I/O, an unparsable line, or an answer that does not fit the request.
 #[derive(Debug, thiserror::Error)]
@@ -60,7 +61,19 @@ impl Session {
         required: &[String],
         rule: Rule,
     ) -> Result<Self, ProcessError> {
-        let mut process = Process::spawn(program, args)?;
+        Self::start_in(program, args, hooks, required, rule, None).await
+    }
+
+    /// Like `start`, with `cwd` as the process's working folder when given.
+    pub async fn start_in(
+        program: &str,
+        args: &[String],
+        hooks: &[HookSpec],
+        required: &[String],
+        rule: Rule,
+        cwd: Option<&Path>,
+    ) -> Result<Self, ProcessError> {
+        let mut process = Process::spawn_in(program, args, cwd)?;
         process.send(&outgoing::initialize("bm-0", hooks)).await?;
         Ok(Self {
             process,
@@ -182,5 +195,13 @@ mod tests {
         assert!(matches!(wrong, Err(SessionError::Mismatch)));
         s.close().await?;
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn start_in_a_missing_folder_is_an_error() {
+        let missing = std::env::temp_dir().join(format!("kapel-claude-missing-{}", std::process::id()));
+        let rule: Rule = Box::new(|_| None);
+        let started = Session::start_in("sh", &[], &[], &[], rule, Some(&missing)).await;
+        assert!(matches!(started, Err(ProcessError::Io(_))));
     }
 }

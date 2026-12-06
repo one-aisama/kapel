@@ -137,7 +137,7 @@ mod tests {
     fn setup(name: &str) -> Result<(TestDir, Core, Version), Box<dyn std::error::Error>> {
         let dir = TestDir::new("versionanswer", name)?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
-        let v = publish_version(&mut core, "p", "aaa")?;
+        let v = publish_version(&mut core, "p", "aaa", &[])?;
         Ok((dir, core, v))
     }
 
@@ -220,7 +220,7 @@ mod tests {
         let first = correction("0.1.0", "broken");
         let view = with_cuts(&plan()?, core.events_after(0), "p");
         assert_eq!(view.items, std::slice::from_ref(&first));
-        let other = publish_version(&mut core, "p", "bbb")?;
+        let other = publish_version(&mut core, "p", "bbb", &[])?;
         say(&mut core, other, Verdict::No, Some("slow"))?;
         let again = answer_version(&mut core, &plan()?, "p", other, None);
         assert!(matches!(again, Ok(Answered::Corrected { item, .. }) if item == "fix-0.1.1"));
@@ -235,7 +235,7 @@ mod tests {
         on_no: Option<NoOnStable>,
     ) -> Result<(Core, Answered, TestDir), Box<dyn std::error::Error>> {
         let (dir, mut core, first) = setup(name)?;
-        let second = publish_version(&mut core, "p", "bbb")?;
+        let second = publish_version(&mut core, "p", "bbb", &[])?;
         for v in [first, second] {
             say(&mut core, v, Verdict::Yes, None)?;
             answer_version(&mut core, &plan()?, "p", v, None).map_err(|e| format!("{e:?}"))?;
@@ -275,7 +275,7 @@ mod tests {
         let (_dir, mut core, first) = setup(name)?;
         let mut stable = vec![first];
         for commit in later {
-            stable.push(publish_version(&mut core, "p", commit)?);
+            stable.push(publish_version(&mut core, "p", commit, &[])?);
         }
         for v in &stable {
             say(&mut core, *v, Verdict::Yes, None)?;

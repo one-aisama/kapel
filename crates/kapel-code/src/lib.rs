@@ -2,6 +2,7 @@
 
 pub mod codemap;
 pub mod diff;
+pub mod hotspots;
 pub mod judgments;
 pub mod linesigns;
 pub mod mapfs;

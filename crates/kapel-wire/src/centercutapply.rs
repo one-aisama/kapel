@@ -28,6 +28,7 @@ pub fn apply_cut(
         let Some(old) = plan.units.iter().find(|u| u.id == unit) else {
             return Err(ApplyError::Refused(format!("unit {unit} is not in the plan")));
         };
+        let parts = resolved(parts, &old.check)?;
         let ids: Vec<String> = (1..=parts.len()).map(|n| format!("{unit}-{n}")).collect();
         let state = State::from_events(core.events_after(0));
         let taken = |id: &&String| plan.units.iter().any(|u| u.id == **id) || state.status_in(project, id).is_some();
@@ -60,6 +61,18 @@ pub fn apply_cut(
         }
         Ok(())
     })
+}
+
+/// The parts with a blank check given the check of the cut unit; the first check that is no command refuses the cut.
+fn resolved(parts: &[Part], unit_check: &str) -> Result<Vec<Part>, ApplyError> {
+    let mut out = parts.to_vec();
+    for (n, part) in out.iter_mut().enumerate() {
+        if part.check.trim().is_empty() {
+            part.check = unit_check.to_string();
+        }
+        crate::checkcmd::startable(&part.check).map_err(|why| ApplyError::Refused(format!("part {n}: {why}")))?;
+    }
+    Ok(out)
 }
 
 /// How many of the project's cuts in a row led to the unit.
@@ -124,7 +137,7 @@ mod tests {
             what: "w".to_string(),
             files: vec!["a.rs".to_string()],
             size,
-            check: "c".to_string(),
+            check: "cargo test".to_string(),
             needs: None,
         };
         apply_cut(core, "web", "s-1", &view, &case, "r", &[part.clone(), part])
@@ -157,9 +170,9 @@ mod tests {
         let (dir, mut core, plan) = journal("needs")?;
         let text = concat!(
             "DECISION: cut\n",
-            r#"{"reason":"r","parts":[{"title":"a","what":"w","files":["a.rs"],"size":1,"check":"c","#,
+            r#"{"reason":"r","parts":[{"title":"a","what":"w","files":["a.rs"],"size":1,"check":"cargo test","#,
             r#""needs":"{\"os\":\"windows\"}"},"#,
-            r#"{"title":"b","what":"w","files":["b.rs"],"size":1,"check":"c"}]}"#
+            r#"{"title":"b","what":"w","files":["b.rs"],"size":1,"check":"cargo test"}]}"#
         );
         let Decision::Cut { reason, parts } = parse_decision(text)? else {
             return Err("not a cut".into());
@@ -176,6 +189,71 @@ mod tests {
         drop(core);
         let replayed = Core::open(&dir.join("j.jsonl"))?;
         assert_eq!(needs(&replayed), want.map(|n| n.map(str::to_string)));
+        Ok(())
+    }
+
+    const PLAN_CHECKED: &str =
+        "wave=1\n[[unit]]\nid='U-1'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\ncheck='cargo fmt'\n";
+
+    fn cut_checks(core: &mut Core, plan: &PlanFile, checks: [&str; 2]) -> Result<(), ApplyError> {
+        let view = with_cuts(plan, core.events_after(0), "web");
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::Stuck,
+            seq: 1,
+        };
+        let part = |check: &str| Part {
+            title: "t".to_string(),
+            what: "w".to_string(),
+            files: vec!["a.rs".to_string()],
+            size: 1,
+            check: check.to_string(),
+            needs: None,
+        };
+        apply_cut(
+            core,
+            "web",
+            "s-1",
+            &view,
+            &case,
+            "r",
+            &[part(checks[0]), part(checks[1])],
+        )
+    }
+
+    #[test]
+    fn a_part_without_a_check_gets_the_check_of_the_cut_unit() -> R {
+        let (_dir, mut core, _) = journal("inherit")?;
+        let plan = parse_plan(PLAN_CHECKED).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(cut_checks(&mut core, &plan, ["cargo test", " "]), Ok(()));
+        let decision = core
+            .events_after(0)
+            .iter()
+            .map(Recorded::event)
+            .find(|e| e.kind == "center_decision");
+        let data = decision.and_then(|e| e.data.clone()).ok_or("no decision")?;
+        assert_eq!(data["parts"][1]["check"], "cargo fmt");
+        let view = with_cuts(&plan, core.events_after(0), "web");
+        let checks: Vec<_> = view.units.iter().map(|u| u.check.as_str()).collect();
+        assert_eq!(checks, ["cargo test", "cargo fmt"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_prose_check_and_a_blank_one_without_a_unit_check_are_refused_with_nothing_recorded() -> R {
+        let (_dir, mut core, plan) = journal("prose")?;
+        let before = core.events_after(0).len();
+        let prose = cut_checks(&mut core, &plan, ["cargo test", "the tests pass"]);
+        assert!(
+            matches!(&prose, Err(ApplyError::Refused(r)) if r.starts_with("part 1: ")),
+            "{prose:?}"
+        );
+        let blank = cut_checks(&mut core, &plan, ["", "cargo test"]);
+        assert!(
+            matches!(&blank, Err(ApplyError::Refused(r)) if r.starts_with("part 0: ")),
+            "{blank:?}"
+        );
+        assert_eq!(core.events_after(0).len(), before);
         Ok(())
     }
 

@@ -61,8 +61,8 @@ mod tests {
         let who = json!({"role": "program"});
         let event = json!({"seq": 0, "kind": "project_registered", "project": "p", "who": who, "data": data});
         core.record(serde_json::from_value(event)?)?;
-        let first = publish_version(&mut core, "p", "aaa")?;
-        publish_version(&mut core, "p", "bbb")?;
+        let first = publish_version(&mut core, "p", "aaa", &[])?;
+        publish_version(&mut core, "p", "bbb", &[])?;
         let subject = Subject {
             project: "p".into(),
             target: first.to_string(),
@@ -112,8 +112,8 @@ mod tests {
         let who = json!({"role": "program"});
         let event = json!({"seq": 0, "kind": "project_registered", "project": "p", "who": who, "data": data});
         core.record(serde_json::from_value(event)?)?;
-        let first = publish_version(&mut core, "p", "aaa")?;
-        let bad = publish_version(&mut core, "p", "bbb")?;
+        let first = publish_version(&mut core, "p", "aaa", &[])?;
+        let bad = publish_version(&mut core, "p", "bbb", &[])?;
         for version in [first, bad] {
             let subject = Subject {
                 project: "p".into(),
@@ -165,10 +165,10 @@ mod tests {
         let event = json!({"seq": 0, "kind": "project_registered", "project": "p", "who": who, "data": data});
         core.record(serde_json::from_value(event)?)?;
         let versions = [
-            publish_version(&mut core, "p", "aaa")?,
-            publish_version(&mut core, "p", "bbb")?,
+            publish_version(&mut core, "p", "aaa", &[])?,
+            publish_version(&mut core, "p", "bbb", &[])?,
         ];
-        publish_version(&mut core, "p", "ccc")?;
+        publish_version(&mut core, "p", "ccc", &[])?;
         let mut answer = |version: &Version, verdict| {
             let subject = Subject {
                 project: "p".into(),

@@ -40,6 +40,13 @@ impl Started {
         self.child.as_mut().is_none_or(|c| matches!(c.try_wait(), Ok(None)))
     }
 
+    /// Lets the core run on; a thread waits for it, so it does not stay defunct when it stops.
+    pub fn reap(self) {
+        if let Some(mut child) = self.child {
+            std::thread::spawn(move || drop(child.wait()));
+        }
+    }
+
     /// Ends the process; fails harmlessly on one that has already exited.
     pub fn kill(self) {
         match self.child {
