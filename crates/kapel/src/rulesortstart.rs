@@ -84,19 +84,22 @@ mod tests {
     use crate::wire_steps::tests::Dir;
     use kapel_journal::read_all;
     use kapel_project::card::ProjectKind;
+    use serde_json::Value;
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
-    /// Registers the project of `dir` as existing; gives the told text and the data of the events of a kind.
-    fn registered(dir: &Dir) -> Result<(String, impl Fn(&str) -> Vec<serde_json::Value>), Box<dyn std::error::Error>> {
+    /// The told text of a registration, the data of its `rule_sorted` events and of its item drafts.
+    struct Registered(String, Vec<Value>, Vec<Value>);
+
+    fn registered(dir: &Dir) -> Result<Registered, Box<dyn std::error::Error>> {
         let (journal, socket) = (dir.0.join("j.jsonl"), dir.0.join("s.sock"));
         let told = register(&journal, &socket, &dir.0, ProjectKind::Existing)?;
         let events = read_all(&journal)?.events;
-        let data = move |kind: &str| {
+        let data = |kind: &str| {
             let of_kind = events.iter().map(|r| r.event()).filter(|e| e.kind == kind);
             of_kind.filter_map(|e| e.data.clone()).collect()
         };
-        Ok((told, data))
+        Ok(Registered(told, data("rule_sorted"), data("plan_change")))
     }
 
     #[test]
@@ -113,13 +116,11 @@ mod tests {
             })
             .collect();
         std::fs::write(dir.0.join(RULES), rules)?;
-        let (told, data) = registered(&dir)?;
+        let Registered(told, sorted, drafts) = registered(&dir)?;
         assert!(told.ends_with("rules sorted: 10"), "{told}");
-        let sorted = data("rule_sorted");
         assert_eq!(sorted.len(), 10);
         let rest = sorted.iter().skip(3);
         assert!(rest.map(|d| &d["place"]).all(|p| p == "Core" || p == "Skill"));
-        let drafts = data("plan_change");
         assert_eq!(drafts.len(), 3);
         for (n, draft) in drafts.iter().enumerate() {
             assert_eq!(draft["parent"], json!(["R-114"]));
@@ -131,12 +132,12 @@ mod tests {
     #[test]
     fn a_missing_file_records_nothing_and_says_so() -> Outcome {
         let dir = Dir::new("rule-sort-missing")?;
-        let (told, data) = registered(&dir)?;
+        let Registered(told, sorted, drafts) = registered(&dir)?;
         assert!(
             told.ends_with("no rules sorted: no file .kapel/old-rules.toml"),
             "{told}"
         );
-        assert!(data("rule_sorted").is_empty() && data("plan_change").is_empty());
+        assert!(sorted.is_empty() && drafts.is_empty());
         Ok(())
     }
 }
