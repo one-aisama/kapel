@@ -269,6 +269,7 @@ mod tests {
             unit: format!("U-{name}"),
             name: name.to_owned(),
             at_ms,
+            outcome: "merged".to_owned(),
         });
         let page = Page::ProjectStructure(kapel_link::Structure {
             parts: vec![part("top", Vec::new(), vec![sub])],
