@@ -1,7 +1,7 @@
 //! Cross-platform interpreter that plays a stand-in claude from a script of answers.
 
 use std::io::{BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 fn num<T: std::str::FromStr>(text: &str, n: usize) -> Result<T, String> {
@@ -63,6 +63,23 @@ pub fn run(script: &str, input: &mut dyn BufRead, out: &mut dyn Write, err: &mut
         }
     }
     Ok(0)
+}
+
+/// Makes the stand-in program available as `folder/name` with `script` beside it; returns its path.
+pub fn install(folder: &Path, name: &str, script: &str) -> std::io::Result<PathBuf> {
+    let exe = format!("standin_claude{}", std::env::consts::EXE_SUFFIX);
+    let source = std::env::current_exe()?
+        .parent()
+        .and_then(Path::parent)
+        .map(|d| d.join(&exe))
+        .ok_or_else(|| std::io::Error::other("no folder above the test program"))?;
+    let target = folder.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    let _ = std::fs::remove_file(&target);
+    if std::fs::hard_link(&source, &target).is_err() {
+        std::fs::copy(&source, &target)?;
+    }
+    std::fs::write(target.with_extension("script"), script)?;
+    Ok(target)
 }
 
 #[cfg(test)]
@@ -128,5 +145,41 @@ mod tests {
         let _ = t.join();
         let _ = std::fs::remove_file(&path);
         assert_eq!((r, o.as_str()), (Ok(0), "ok\n"));
+    }
+
+    fn fresh_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("kapel-standin-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn installed_program_prints_and_exits() {
+        let dir = fresh_dir("exit");
+        let exe = install(&dir, "fakeclaude", "print\thello\nexit\t3\n").unwrap();
+        let out = std::process::Command::new(&exe).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "hello");
+        assert_eq!(out.status.code(), Some(3));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn installed_program_reads_stdin() {
+        use std::process::Stdio;
+        let dir = fresh_dir("until");
+        let exe = install(&dir, "fakeclaude", "until\tgo\nprint\tgot\n").unwrap();
+        let mut child = std::process::Command::new(&exe)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(b"a\ngo\n").unwrap();
+        drop(stdin);
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "got");
+        assert_eq!(out.status.code(), Some(0));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
