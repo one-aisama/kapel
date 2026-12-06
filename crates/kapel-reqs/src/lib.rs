@@ -14,6 +14,7 @@ pub mod remark;
 pub mod testmarks;
 pub mod topics;
 pub mod trace;
+pub mod tracegate;
 pub mod view;
 pub mod wording;
 
