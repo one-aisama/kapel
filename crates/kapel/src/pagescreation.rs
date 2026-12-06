@@ -2,6 +2,7 @@
 
 use crate::centerlaunch::gifted_launch;
 use crate::claudeargs::claude_args;
+use crate::connectionstart::apply_choice;
 use crate::host::{Host, Launching, Tag};
 use crate::localos::local_os;
 use crate::ownersession::continuation;
@@ -54,7 +55,7 @@ pub(crate) fn center_start(parts: &CreationParts, events: &[Recorded], new: &New
     let model = models.get(ModelRole::Center).unwrap_or(&parts.model).to_string();
     let version = started_version(events, &new.system)?;
     let version = version.unwrap_or_else(|| registration.package.version.0.to_string());
-    let request = WorkerRequest {
+    let mut request = WorkerRequest {
         session: NewSession {
             device: new.device.clone(),
             folder: new.folder.clone(),
@@ -72,6 +73,7 @@ pub(crate) fn center_start(parts: &CreationParts, events: &[Recorded], new: &New
         inputs: vec![WorkerInput::Task],
         items: vec![StartItem::Rules],
     };
+    apply_choice(events, Some(&new.connection), &mut request.session);
     let mut started =
         start_center(request, &new.name, "", prompt(events, new)).map_err(|refused| refused.error.to_string())?;
     started.record.connection = Some(new.connection.clone());
@@ -206,6 +208,7 @@ mod tests {
     use kapel_project::steplog::step_event;
     use kapel_project::template::Step;
     use kapel_system::{record::Author, system::System};
+    use kapel_wire::connectionchoice::set_connection_choice;
     use kapel_wire::rolemodel::set_system_role_model;
     use kapel_wire::systemword::{Asked, create_system};
     use serde_json::json;
@@ -402,6 +405,40 @@ cat > /dev/null
             assert_eq!((record.model.as_str(), record.effort), (asked_for, Effort::Low));
             assert_eq!(record.system.package_version, "7");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_creation_start_takes_the_model_and_effort_chosen_for_its_connection() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let (dir, folder) = sample("creationchoice")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let who: Who = serde_json::from_value(json!({"role": "owner"}))?;
+        let registered = register_event(core.events_after(0), "demo", ProjectKind::New, who)?;
+        core.record(registered.ok_or("already registered")?.1)?;
+        let created = json!({"seq": 0, "kind": "project_created", "project": "demo", "who": {"role": "owner"}});
+        core.record(serde_json::from_value(created)?)?;
+        let parts = CreationParts {
+            host: Arc::new(Host::new()?),
+            claude: "claude".into(),
+            model: "model-c".into(),
+            effort: Effort::Low,
+            pin: None,
+        };
+        let new = NewProject {
+            name: "demo".into(),
+            connection: "claude_code".into(),
+            device: "local".into(),
+            folder: folder.to_string_lossy().into_owned(),
+            extra_connections: Vec::new(),
+            extra_devices: Vec::new(),
+            system: "web".into(),
+        };
+        let plain = creation_start(&parts, core.events_after(0), &new)?.record;
+        assert_eq!((plain.model.as_str(), plain.effort), ("model-c", Effort::Low));
+        set_connection_choice(&mut core, "claude_code", Some("model-x"), Some("max"))?;
+        let chosen = creation_start(&parts, core.events_after(0), &new)?.record;
+        assert_eq!((chosen.model.as_str(), chosen.effort), ("model-x", Effort::Max));
         Ok(())
     }
 
