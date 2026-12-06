@@ -35,6 +35,7 @@ use crate::localos::local_os;
 use crate::lostfeed;
 use crate::mergestack::MergeStack;
 use crate::mutantlist::ListAsk;
+use crate::mutantpick::MutantPick;
 use crate::mutantrun::MutantAsk;
 use crate::ownerstops::OwnerStops;
 use crate::placer::Placer;
@@ -538,6 +539,11 @@ impl Feed for LocalFeed {
         let (reviews, finished) = (&mut self.reviews, &mut self.finished);
         signals.extend(self.fast.advance(core, &self.parts, reviews, finished, &self.stopped));
         let (parts, ctx) = (&self.parts, context(&self.parts));
+        let pick = MutantPick::read(
+            core.events_after(0),
+            &parts.project.name,
+            &parts.project.sensitive_paths,
+        );
         self.reviews
             .set_mutants(parts.project.mutants.clone().map(|commands| MutantAsk {
                 list: ListAsk {
@@ -551,6 +557,7 @@ impl Feed for LocalFeed {
                 commit: String::new(),
                 commands,
                 store: PathBuf::new(),
+                pick: pick.clone(),
             }));
         let changed = self.reviews.changed(&parts.repo);
         let handed_steps = |events: &[Recorded], unit: &str| {
@@ -577,7 +584,19 @@ impl Feed for LocalFeed {
                 let findings = Some(self.findings.sender());
                 let mutants = parts.project.mutants.clone();
                 spawn_gate_telling(
-                    repo, units, unit, commit, steps, limiter, project, cancel, started, suites, findings, mutants,
+                    repo,
+                    units,
+                    unit,
+                    commit,
+                    steps,
+                    limiter,
+                    project,
+                    cancel,
+                    started,
+                    suites,
+                    findings,
+                    mutants,
+                    pick.clone(),
                 )
             },
         ));
