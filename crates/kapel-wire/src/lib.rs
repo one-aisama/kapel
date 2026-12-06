@@ -98,6 +98,7 @@ pub mod rollbackbranch;
 pub mod rulereport;
 pub mod rulescheck;
 pub mod run;
+pub mod runestimate;
 pub mod runevents;
 pub mod scopequeue;
 pub mod scripting;
