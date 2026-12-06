@@ -379,6 +379,7 @@ impl Pending {
                     self.version = crate::wire_guard::package_version(ctx.project, unit, core.events_after(0));
                     let events = core.events_after(0);
                     let (names, commands): (Vec<_>, Vec<_>) = commands(events, unit).into_iter().unzip();
+                    let commands = crate::gatejob::keyed(commands, mutants.as_ref().map(|ask| &ask.commands));
                     self.input = GateInput::of(ctx.project, ctx.env_version, unit, events, commands);
                     let find = |input: &GateInput| input.find(events, ctx.project, &self.commit);
                     self.gate = self.input.as_ref().and_then(find);
