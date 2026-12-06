@@ -2,7 +2,7 @@
 
 use crate::app::App;
 use crate::data::card::{DoneWork, PartState, Section, WorkState};
-use crate::draw::rows::{Cell, Row, Table, blank, c, cs, head, info, item, text};
+use crate::draw::rows::{Cell, Row, Table, blank, c, cs, head, item, text};
 use crate::draw::view::View;
 use crate::pages::{Page, PageImpl, Win};
 use crate::text::t;
@@ -88,7 +88,7 @@ fn journal_rows(done: &[DoneWork]) -> Vec<Row> {
     let mut rows = vec![blank(), head(t("card.head_done"))];
     rows.extend(done.iter().map(|DoneWork { date, name, .. }| {
         let state = cs(t("card.work_done"), theme::dim());
-        info(vec![c(date), c(name), state]).t(&table)
+        item(vec![c(date), c(name), state]).t(&table)
     }));
     if done.is_empty() {
         rows.push(text(t("card.no_done")));
@@ -117,15 +117,20 @@ impl PageImpl for Structure {
         let Page::Project(name) = &win.page else {
             return;
         };
-        let lines = entries(&app.source.structure(name).parts);
-        match lines.into_iter().nth(win.sel) {
-            Some((_, Some(work))) => app.open(Page::Work {
-                project: name.clone(),
-                work,
-            }),
-            Some((_, None)) => app.say(t("card.section_state")),
-            None => {}
-        }
+        let structure = app.source.structure(name);
+        let lines = entries(&structure.parts);
+        let work = match lines.get(win.sel) {
+            Some((_, Some(work))) => work.clone(),
+            Some((_, None)) => return app.say(t("card.section_state")),
+            None => match structure.done.get(win.sel - lines.len()) {
+                Some(done) => done.unit.clone(),
+                None => return,
+            },
+        };
+        app.open(Page::Work {
+            project: name.clone(),
+            work,
+        });
     }
 }
 
@@ -228,7 +233,7 @@ mod tests {
         assert!(above.iter().all(|r| r.cells.iter().all(|c| c.text != name)));
         let finished: Vec<_> = below[1..].iter().flat_map(|r| &r.cells).map(|c| &c.text).collect();
         assert_eq!(finished, ["09.11", name, &t("card.work_done")]);
-        assert_eq!(view.selectable(), above.len() - 1);
+        assert_eq!(view.selectable(), above.len());
         assert_eq!(journal_rows(&[])[2].cells[0].text, t("card.no_done"));
     }
 
@@ -262,6 +267,23 @@ mod tests {
         let page = Page::Work {
             project: "crm-sync".to_owned(),
             work: "contact-channels".to_owned(),
+        };
+        assert_eq!(app.win().map(|w| &w.page), Some(&page));
+    }
+
+    #[test]
+    fn selection_moves_from_tree_rows_to_journal_rows_and_enter_opens_the_unit() {
+        let mut app = sample_app();
+        app.project_page("crm-sync", 2);
+        let tree = entries(&app.source.structure("crm-sync").parts).len();
+        let keys = vec![KeyCode::Down; tree];
+        press(&mut app, &keys);
+        assert_eq!(app.win().map(|w| w.sel), Some(tree));
+        press(&mut app, &[KeyCode::Enter]);
+        let unit = app.source.structure("crm-sync").done[0].unit.clone();
+        let page = Page::Work {
+            project: "crm-sync".to_owned(),
+            work: unit,
         };
         assert_eq!(app.win().map(|w| &w.page), Some(&page));
     }
