@@ -100,27 +100,25 @@ mod tests {
         assert_eq!(session.outbox.len(), 5);
     }
 
-    #[cfg(unix)]
     #[test]
     fn an_unknown_or_busy_session_keeps_its_outbox() -> Result<(), Box<dyn std::error::Error>> {
-        use crate::sessiontask::tests::launching;
+        use crate::sessiontask::tests::launching_script;
         use crate::testdir::TestDir;
         use kapel_link::ConversationEntry;
         use std::time::{Duration, Instant};
 
-        /// A stand-in whose turns end only once the file `$0` is there.
-        const GATED: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
-            while [ ! -e "$0" ]; do sleep 0.01; done
-            echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}'
-        ;; esac; done"#;
+        const DONE: &str = r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}"#;
 
         let dir = TestDir::new("kapel-stepmail", "busy")?;
         let gate = dir.join("gate");
         let host = Host::new()?;
-        let mut l = launching("sh")?;
+        let script = format!(
+            "serve\non\t\"type\":\"user\"\twait-file\t{}\nthen\tprint\t{DONE}\n",
+            gate.display()
+        );
+        let mut l = launching_script(&script)?;
         l.tag.record.number = "creation-1".into();
         l.tag.unit = String::new();
-        l.args = vec!["-c".into(), GATED.into(), gate.display().to_string()];
         host.launch(l)?;
         let mut session = Creation {
             outbox: vec!["one".into(), "two".into()],
