@@ -42,7 +42,7 @@ fn raise_waiting(core: &mut Core, project: &str, requirements: &str, waiting: &[
         if raised {
             continue;
         }
-        let id = format!("view/{project}/{}", events.last().map_or(0, |r| r.event().seq) + 1);
+        let id = format!("step/{project}/{}", events.last().map_or(0, |r| r.event().seq) + 1);
         let title = format!("R-{number:03} {name}: is this how you see it?");
         let options = vec!["Yes".into(), "No".into()];
         let item =
@@ -121,13 +121,18 @@ mod tests {
     use crate::wire_register::register_event;
     use crate::wire_steps::tests::Dir;
     use kapel_journal::{Journal, read_all};
+    use kapel_link::Reply;
+    use kapel_pages::answer::answer;
+    use kapel_pages::live::Live;
     use kapel_project::card::ProjectKind;
     use kapel_project::steplog::step_event;
     use kapel_project::template::Step;
-    use kapel_wire::word::record_word;
-    use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
+
+    struct NoLive;
+
+    impl Live for NoLive {}
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
@@ -232,15 +237,9 @@ mod tests {
         }
         let items = waiting_from_events(core.events_after(0));
         assert_eq!(items.len(), 1);
-        let block = doc::parse(text).into_iter().next().ok_or("block")?;
-        let target = view::target(&block).ok_or("target")?;
-        let subject = Subject {
-            project: "demo".into(),
-            target,
-        };
-        let yes = OwnerWord::new(WordKind::View, "yes".into(), subject, 0, Some(Verdict::Yes), None, None)
-            .map_err(|e| format!("{e:?}"))?;
-        record_word(&mut core, &yes)?;
+        let id = items.first().ok_or("item")?.id.clone();
+        let reply = Reply::Yes { text: "yes".into() };
+        answer(&mut core, &mut NoLive, &format!("inbox/{id}"), &reply, 1).map_err(|e| format!("{e:?}"))?;
         assert!(record_rebaseline(&dir.0, &mut core, who(), "more", "needed", &pass).is_ok());
         Ok(())
     }
