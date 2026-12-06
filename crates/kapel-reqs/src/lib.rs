@@ -8,6 +8,7 @@ pub mod freshness;
 mod impact;
 pub mod outline;
 pub mod ready;
+pub mod recovered;
 pub mod redirect;
 pub mod releaselog;
 pub mod remark;

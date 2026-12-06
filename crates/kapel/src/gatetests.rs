@@ -109,6 +109,7 @@ mod tests {
                             prepare_output: None,
                             crashed: Vec::new(),
                             limiter_busy: false,
+                            unstarted: Vec::new(),
                         })
                     },
                 );

@@ -381,6 +381,7 @@ impl LocalHarness {
             .map_err(|e| e.to_string())?;
         let flags = gift_args(&gift, &plan, launch.args).map_err(|e| e.to_string())?;
         parts.host.launch(Launching {
+            folder: None,
             tag: Tag {
                 record: record.clone(),
                 unit,

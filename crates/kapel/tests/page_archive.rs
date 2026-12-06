@@ -90,6 +90,7 @@ fn an_archive_over_the_socket_ends_the_session_without_losing_it() -> R {
     let record: SessionRecord = serde_json::from_str(SESSION)?;
     kapel_wire::session::record_created(&mut core, &record, "sample")?;
     driver.host().ok_or("no session host")?.launch(Launching {
+        folder: None,
         tag: Tag {
             record,
             unit: "U-1".into(),

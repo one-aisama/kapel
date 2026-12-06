@@ -22,6 +22,15 @@ use crate::store::ProjectStore;
 use crate::storeuse::StoreLock;
 use crate::winstep;
 
+/// File that a step through a limiter creates first; without it the step never started.
+const STARTED_MARKER: &str = ".kapel-step-started";
+
+/// File that gets the stderr of a step through a limiter, to keep the limiter's own error text.
+const LIMITER_STDERR: &str = ".kapel-limiter-stderr";
+
+/// How many bytes of the end of [`LIMITER_STDERR`] are kept.
+const UNSTARTED_TEXT_BYTES: u64 = 2000;
+
 /// Exit code by which the limiter says it is busy, unless the config names another.
 const DEFAULT_BUSY_CODE: i32 = 78;
 
@@ -117,6 +126,15 @@ pub struct GateRun {
     pub crashed: Vec<Crashed>,
     /// The limiter said it was busy, so the step that went through it did not run (R-072).
     pub limiter_busy: bool,
+    /// Steps that did not start, with the end of the stderr of the limiter (R-058).
+    pub unstarted: Vec<Unstarted>,
+}
+
+/// A step that went through the limiter and did not start, with what the limiter said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unstarted {
+    pub step: String,
+    pub text: String,
 }
 
 /// A step whose process crashed (R-117); the gate result does not change because of it.
@@ -163,6 +181,7 @@ pub fn run_gate_telling(
         prepare_output: None,
         crashed: Vec::new(),
         limiter_busy: false,
+        unstarted: Vec::new(),
     };
     if steps.is_empty() {
         return run;
@@ -181,11 +200,11 @@ pub fn run_gate_telling(
         return run;
     }
     for (step, result) in steps.iter().zip(&mut run.gate.steps) {
-        let (crashed, busy) = (&mut run.crashed, &mut run.limiter_busy);
+        let (crashed, busy, unstarted) = (&mut run.crashed, &mut run.limiter_busy, &mut run.unstarted);
         if let Some(started) = started.filter(|_| step.timeout_secs != 0 && !is_set(cancel)) {
             drop(started.send(step.name.clone()));
         }
-        result.exit = exit_of(folder, step, limiter, sandbox, cancel, crashed, busy);
+        result.exit = exit_of(folder, step, limiter, sandbox, cancel, (crashed, busy, unstarted));
         if result.exit != Some(0) {
             break;
         }
@@ -250,8 +269,7 @@ fn exit_of(
     limiter: &Limiter,
     sandbox: &Sandbox,
     cancel: Option<&AtomicBool>,
-    crashed: &mut Vec<Crashed>,
-    limiter_busy: &mut bool,
+    (crashed, limiter_busy, unstarted): (&mut Vec<Crashed>, &mut bool, &mut Vec<Unstarted>),
 ) -> Option<i32> {
     if step.timeout_secs == 0 || is_set(cancel) {
         return None;
@@ -276,11 +294,26 @@ fn exit_of(
     if cancel.is_some() {
         command.arg("--foreground");
     }
+    let marker = folder.join(STARTED_MARKER);
+    let errors = folder.join(LIMITER_STDERR);
+    let script = if prefix.is_empty() {
+        step.run.clone()
+    } else {
+        // A leftover marker would say that a step that did not start did start.
+        drop(fs::remove_file(&marker));
+        drop(fs::remove_file(&errors));
+        format!(": > {STARTED_MARKER}\n{}", step.run)
+    };
     command
         .args(["-k", "5", &step.timeout_secs.to_string()])
         .args(&wrap)
-        .args(["bash", "-c", &step.run]);
-    let status = status_in(folder, &mut command, cancel);
+        .args(["bash", "-c", &script]);
+    let stderr = if prefix.is_empty() {
+        None
+    } else {
+        fs::OpenOptions::new().write(true).create_new(true).open(&errors).ok()
+    };
+    let status = status_in(folder, &mut command, cancel, stderr);
     // What a cancelled step ended with says nothing about it.
     if is_set(cancel) {
         return None;
@@ -288,6 +321,21 @@ fn exit_of(
     let code = status?.code()?;
     let busy = !prefix.is_empty() && code == limiter.busy_code;
     *limiter_busy |= busy;
+    // The limiter or the sandbox failed before the step: whatever the code, no result.
+    if !prefix.is_empty() && !marker.exists() {
+        // A step that did start could have put a link in place of the file.
+        let plain = fs::symlink_metadata(&errors).is_ok_and(|found| found.is_file());
+        let text = if plain {
+            tail(&errors, UNSTARTED_TEXT_BYTES).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        unstarted.push(Unstarted {
+            step: step.name.clone(),
+            text,
+        });
+        return None;
+    }
     // 126 and 127 are a script that cannot be executed or found; they stay red.
     if !busy && matches!(code, 126 | 127 | 129..=192) {
         crashed.push(Crashed {
@@ -378,17 +426,17 @@ fn prepare_once(
     let log = store.root().join(format!("prepare.log.{}.{call}", std::process::id()));
     let code = prepare.run_logged(folder, host, PREPARE_TIMEOUT_SECS, &log);
     let failed = code.is_some_and(|code| code != 0);
-    let output = failed.then(|| tail(&log).ok()).flatten();
+    let output = failed.then(|| tail(&log, PREPARE_OUTPUT_BYTES).ok()).flatten();
     // A log that is left over does no harm: no later call reads it.
     drop(fs::remove_file(&log));
     (code, output)
 }
 
-/// The last [`PREPARE_OUTPUT_BYTES`] of `log` as text.
-fn tail(log: &Path) -> io::Result<String> {
+/// The last `bytes` of `log` as text.
+fn tail(log: &Path, bytes: u64) -> io::Result<String> {
     let mut file = File::open(log)?;
     let length = file.metadata()?.len();
-    file.seek(SeekFrom::Start(length.saturating_sub(PREPARE_OUTPUT_BYTES)))?;
+    file.seek(SeekFrom::Start(length.saturating_sub(bytes)))?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
@@ -404,20 +452,26 @@ fn usable_wrap(folder: &Path, sandbox: &Sandbox) -> Option<Vec<OsString>> {
     // A missing or unusable sandbox would otherwise read as a red step.
     let mut probe = Command::new("timeout");
     probe.args(["-k", "5", "30"]).args(&wrap).arg("true");
-    status_in(folder, &mut probe, None)
+    status_in(folder, &mut probe, None, None)
         .is_some_and(|status| status.success())
         .then_some(wrap)
 }
 
 /// Runs `command` in `folder`; `None` means that it did not start. With `cancel` it gets a
-/// process group of its own, which is killed once the flag is set; `None` then too.
-fn status_in(folder: &Path, command: &mut Command, cancel: Option<&AtomicBool>) -> Option<ExitStatus> {
+/// process group of its own, which is killed once the flag is set; `None` then too. The stderr
+/// goes to `stderr` if given, else nowhere.
+fn status_in(
+    folder: &Path,
+    command: &mut Command,
+    cancel: Option<&AtomicBool>,
+    stderr: Option<File>,
+) -> Option<ExitStatus> {
     // No pipes: a left-over child could hold one open.
     command
         .current_dir(folder)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(stderr.map_or_else(Stdio::null, Stdio::from));
     let Some(cancel) = cancel else {
         return command.status().ok();
     };
@@ -699,6 +753,78 @@ mod tests {
         assert!(!report(step("exit 42", false)).limiter_busy);
         let light = [step("exit 42", false)];
         assert_eq!(exits(&folder, &light, &limiter), [Some(42)]);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_step_that_did_not_start_gives_no_result() -> std::io::Result<()> {
+        let folder = Folder::new("unstarted")?;
+        std::fs::write(folder.0.join("fail.sh"), "exit 1\n")?;
+        let failing = Limiter {
+            prefix: vec!["bash".to_owned(), "fail.sh".to_owned()],
+            ..Limiter::default()
+        };
+        let run = run_gate_report(&folder.0, &[step("true", true)], &failing, &Sandbox::default());
+        assert_eq!((run.gate.steps[0].exit, run.crashed), (None, Vec::new()));
+        assert_eq!(run.unstarted.len(), 1);
+        let working = Limiter {
+            prefix: ["bash", "-c", r#""$@"; exit $?"#, "limiter"]
+                .map(str::to_owned)
+                .to_vec(),
+            ..Limiter::default()
+        };
+        assert_eq!(exits(&folder, &[step("exit 1", true)], &working), [Some(1)]);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_limiter_text_of_a_step_that_did_not_start_is_kept() -> std::io::Result<()> {
+        let folder = Folder::new("limiter-text")?;
+        std::fs::write(folder.0.join("fail.sh"), "echo 'limiter: no scope' >&2\nexit 1\n")?;
+        let failing = Limiter {
+            prefix: vec!["bash".to_owned(), "fail.sh".to_owned()],
+            ..Limiter::default()
+        };
+        let run = run_gate_report(&folder.0, &[step("true", true)], &failing, &Sandbox::default());
+        let text = "limiter: no scope\n".to_owned();
+        let unstarted = Unstarted {
+            step: run.gate.steps[0].name.clone(),
+            text,
+        };
+        assert_eq!((run.gate.steps[0].exit, run.unstarted), (None, vec![unstarted]));
+        let working = Limiter {
+            prefix: ["bash", "-c", r#""$@"; exit $?"#, "limiter"]
+                .map(str::to_owned)
+                .to_vec(),
+            ..Limiter::default()
+        };
+        let run = run_gate_report(&folder.0, &[step("exit 1", true)], &working, &Sandbox::default());
+        assert_eq!((run.gate.steps[0].exit, run.unstarted), (Some(1), Vec::new()));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_linked_limiter_text_is_not_read() -> std::io::Result<()> {
+        let folder = Folder::new("limiter-link")?;
+        let outside = Folder::new("limiter-link-outside")?;
+        std::fs::write(outside.0.join("secret"), "secret text\n")?;
+        let working = Limiter {
+            prefix: ["bash", "-c", r#""$@"; exit $?"#, "limiter"]
+                .map(str::to_owned)
+                .to_vec(),
+            ..Limiter::default()
+        };
+        let secret = outside.0.join("secret");
+        let run = format!(
+            "rm {STARTED_MARKER} {LIMITER_STDERR}; ln -s {} {LIMITER_STDERR}",
+            secret.display()
+        );
+        let run = run_gate_report(&folder.0, &[step(&run, true)], &working, &Sandbox::default());
+        assert_eq!(run.unstarted.len(), 1);
+        assert!(!run.unstarted[0].text.contains("secret"));
         Ok(())
     }
 

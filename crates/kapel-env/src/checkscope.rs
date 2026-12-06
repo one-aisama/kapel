@@ -19,6 +19,10 @@ pub struct CheckScope {
     pub paths: Vec<String>,
     /// The name of the setting that switches the check.
     pub setting: Option<String>,
+    /// The value the setting must have for the check to run; none means any value but off or none.
+    pub setting_value: Option<String>,
+    /// The boolean key of the project file that must be true for the check to run.
+    pub when_key: Option<String>,
 }
 
 impl CheckScope {
@@ -84,7 +88,7 @@ pub fn read_scope(script: &str) -> Result<CheckScope, ScopeError> {
         };
         let (key, value) = rest.split_once(':').unwrap_or((rest, ""));
         let (key, value) = (key.trim(), value.trim());
-        if !["step", "paths", "setting"].contains(&key) {
+        if !["step", "paths", "setting", "when"].contains(&key) {
             return Err(fail(ScopeProblem::UnknownKey));
         }
         if seen.contains(&key) {
@@ -112,7 +116,18 @@ pub fn read_scope(script: &str) -> Result<CheckScope, ScopeError> {
                     scope.paths.push(entry.to_string());
                 }
             }
-            _ => scope.setting = Some(value.to_string()),
+            "when" => scope.when_key = Some(value.to_string()),
+            _ => {
+                let (name, wanted) = match value.split_once('=') {
+                    Some((name, wanted)) => (name, Some(wanted)),
+                    None => (value, None),
+                };
+                if name.is_empty() || wanted == Some("") {
+                    return Err(fail(ScopeProblem::EmptyValue));
+                }
+                scope.setting = Some(name.to_string());
+                scope.setting_value = wanted.map(str::to_string);
+            }
         }
     }
     Ok(scope)
@@ -128,6 +143,22 @@ mod tests {
         assert_eq!(scope.step, Step::Gate);
         assert!(scope.paths.is_empty());
         assert_eq!(scope.setting, None);
+        assert_eq!(scope.setting_value, None);
+    }
+
+    #[test]
+    fn a_setting_is_a_name_or_a_name_with_a_value() {
+        let named = read_scope("#kapel setting: ui").map(|s| (s.setting, s.setting_value));
+        assert_eq!(named, Ok((Some("ui".to_string()), None)));
+        let valued = read_scope("#kapel setting: ui=check").map(|s| (s.setting, s.setting_value));
+        assert_eq!(valued, Ok((Some("ui".to_string()), Some("check".to_string()))));
+        for line in ["#kapel setting: =check", "#kapel setting: ui="] {
+            let problem = ScopeError {
+                line: 1,
+                problem: ScopeProblem::EmptyValue,
+            };
+            assert_eq!(read_scope(line), Err(problem));
+        }
     }
 
     #[test]
@@ -157,8 +188,19 @@ mod tests {
             step: Step::Release,
             paths: vec!["src".to_string(), "a.toml".to_string()],
             setting: Some("strict".to_string()),
+            setting_value: None,
+            when_key: None,
         };
         assert_eq!(read_scope(script), Ok(expected));
+    }
+
+    #[test]
+    fn a_when_line_names_the_key_of_the_project_file() {
+        let scope = read_scope("#kapel when: user_interface\ntrue");
+        assert_eq!(
+            scope.map(|scope| scope.when_key),
+            Ok(Some("user_interface".to_string()))
+        );
     }
 
     #[test]
@@ -172,7 +214,8 @@ mod tests {
     #[test]
     fn bad_lines_are_errors_that_name_the_line() {
         for (line, problem) in [
-            ("#kapel when: gate", ScopeProblem::UnknownKey),
+            ("#kapel mode: gate", ScopeProblem::UnknownKey),
+            ("#kapel when:  ", ScopeProblem::EmptyValue),
             ("#kapel step: merge", ScopeProblem::UnknownStep),
             ("#kapel setting: b", ScopeProblem::RepeatedKey),
             ("#kapel step:  ", ScopeProblem::EmptyValue),

@@ -6,12 +6,13 @@ use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
 use kapel_project::projectseed::seed_files;
 use kapel_project::template::Step;
+use kapel_sessions::NewEvent;
 
 use crate::projectfiles::read_local;
 use crate::remoteclone::core_git;
 use crate::seedfolder::AS_KAPEL;
 use crate::wire_basereview::REVIEWER_FAILED;
-use crate::wire_steps::{StepEnv, record_step, waits_for_word};
+use crate::wire_steps::{REVIEW_FAILED, StepEnv, record_step_journaled, waits_for_word};
 
 /// The globs of the files that likely hold secrets.
 const SECRET_GLOBS: [&str; 13] = [
@@ -70,7 +71,11 @@ pub(crate) enum Attempt {
     WaitsWord,
     /// The reviewer could not give a verdict: the step may be tried again.
     Retry(String),
+    /// The Base version review did not pass; the reasons.
+    ReviewFailed(String),
     Refused(String),
+    /// A review session ran: its journal events for the keeper to record, and what the attempt gave.
+    Reviewed(Vec<NewEvent>, Box<Attempt>),
 }
 
 fn program() -> Who {
@@ -93,11 +98,19 @@ pub(crate) fn attempt(project_dir: &Path, events: &[Recorded], step: Step, env: 
     if !written(project_dir, step) {
         return Attempt::NotWritten;
     }
-    match record_step(project_dir, events, program(), step, env) {
+    let mut journal = Vec::new();
+    let result = record_step_journaled(project_dir, events, program(), step, env, &mut journal);
+    let given = match result {
         Ok(event) => Attempt::Done(event),
         Err(_) if waits_for_word(project_dir, events, step).is_some() => Attempt::WaitsWord,
+        Err(error) if error.starts_with(REVIEW_FAILED) => Attempt::ReviewFailed(error),
         Err(error) if error.contains(REVIEWER_FAILED) => Attempt::Retry(error),
         Err(error) => Attempt::Refused(error),
+    };
+    if journal.is_empty() {
+        given
+    } else {
+        Attempt::Reviewed(journal, Box::new(given))
     }
 }
 
@@ -210,9 +223,16 @@ mod tests {
                 limiter: Limiter::default(),
                 review_timeout: Duration::from_secs(10),
             };
-            let result = attempt(&dir.0, &read_all(&path)?.events, Step::BaseVersion, &env);
-            assert_eq!(matches!(result, Attempt::Retry(_)), retry, "{answer}: {result:?}");
-            assert_eq!(matches!(result, Attempt::Refused(_)), !retry, "{answer}: {result:?}");
+            let Attempt::Reviewed(_, result) = attempt(&dir.0, &read_all(&path)?.events, Step::BaseVersion, &env)
+            else {
+                return Err("the review session is not carried".into());
+            };
+            assert_eq!(matches!(*result, Attempt::Retry(_)), retry, "{answer}: {result:?}");
+            assert_eq!(
+                matches!(*result, Attempt::ReviewFailed(_)),
+                !retry,
+                "{answer}: {result:?}"
+            );
         }
         Ok(())
     }

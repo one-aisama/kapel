@@ -30362,7 +30362,7 @@ what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in do
 id = "U-2737"
 item = "P-051"
 title = "The limiter's own error text of a step that did not start is kept"
-deps = ["U-2736"]
+deps = ["U-2777"]
 files = ["crates/kapel-runs/src/local.rs"]
 size = 80
 check = "cargo test -p kapel-runs"
@@ -30771,3 +30771,186 @@ files = ["crates/kapel/src/serve.rs", "crates/kapel/src/drive.rs", "crates/kapel
 size = 90
 check = "cargo test -p kapel -- serve drive"
 what = """R-060, R-142. In crates/kapel/src/serve.rs add the struct Newcomers: ticked by serve_loop_serving (crates/kapel/src/drive.rs) it calls apply_requests and, when the count of project_registered events grows, calls journaled_drivers and adds the new drivers; journaled_drivers takes a Builder function argument (main.rs passes local_driver) so a test can build a stand-in driver. Test with a stand-in core: after a register command the loop has a driver for the folder. Draft: the dropped unit's code is on branch unit/U-2748 (`git show unit/U-2748:<path>`); take only this part."""
+
+# ---------- cut of U-2736 by the center: the unit's own change makes a test of another file red (fullrunner.rs fakes a red step with a limiter script that never starts the step); the fix of that test belongs to the same unit. U-2736 dropped; its draft is on unit/U-2736.
+
+[[unit]]
+id = "U-2777"
+item = "P-051"
+title = "A step that did not start gives no result"
+deps = []
+files = ["crates/kapel-runs/src/local.rs", "crates/kapel/src/fullrunner.rs"]
+size = 50
+check = "cargo test -p kapel-runs"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. In crates/kapel-runs/src/local.rs, function exit_of (the Linux path): a step that goes through a non-empty limiter prefix creates a start marker file in the gate folder as the first thing its bash script does (a constant name such as `.kapel-step-started`; the step's own Step.run text stays unchanged, the marker command is added only when the command line is built). The runner removes the marker before each such step. When the process has ended and the marker is missing, the limiter or the sandbox failed before the step: exit_of returns None whatever the exit code (not Some(code), not a crash, not busy). A step that did start keeps today's handling (busy code, 124, signals, 126/127). A step without a prefix is unchanged. Tests (Linux only, like the neighbours): a prefix script that exits 1 without running the command gives None; a step `exit 1` through a working prefix gives Some(1); the busy-code tests still pass. The test of the first case must fail before the change. Also fix the test the_run_list_sees_the_run_of_a_revert_start_and_leave in crates/kapel/src/fullrunner.rs: its limiter script exits with a code without running the step, which is now no result; make the script create the start marker first (`: > .kapel-step-started`) so the step counts as started and red. Draft: the dropped unit's code is on branch unit/U-2736 (`git show unit/U-2736:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-051: main red on Windows: the command check needs bash, which the Windows check machine cannot run
+
+[[unit]]
+id = "U-2778"
+item = "P-051"
+title = "Command check without bash on non-Unix: first word looked up on the PATH"
+deps = []
+files = ["crates/kapel-wire/src/checkcmd.rs"]
+size = 60
+check = "cargo test -p kapel-wire checkcmd"
+what = """In crates/kapel-wire/src/checkcmd.rs, startable() runs `bash -n` and `bash -c 'type -t'`; on the Windows check these fail, so every check is refused as bad syntax (nine kapel-wire tests red: checkcmd real_commands_are_accepted, prose_with_unknown_first_word_is_refused, and six centercutapply tests and one subcentercase test that pass `cargo test` as a check). Fix: keep the current bash logic under cfg(unix) unchanged. Under cfg(not(unix)) skip the bash syntax step and decide only by the first word after leading VAR=value assignments: a word with a slash or backslash must be an existing file; any other word must be found as a file in one of the PATH folders, trying the bare name and each extension of PATHEXT (default .exe;.cmd;.bat;.com); otherwise return the same 'first word ... is not a program ... prose' error that names the word. Keep the blank check refusal for both. Tests: put prose_with_bad_syntax_is_refused and the `grep -q a b || true` assertion of real_commands_are_accepted under cfg(unix) (no grep or bash syntax on Windows); `FOO=1 cargo test -p x -- y` and `cargo test` stay accepted on every system; `Make sure the parser handles empty input` stays refused on every system. Change nothing else."""
+
+# ---------- cut of U-2723 by the center: SC-117: over size (about 210 lines), cut into the wire part and the part in the kapel crate. U-2723 dropped; its draft is on unit/U-2723.
+
+[[unit]]
+id = "U-2779"
+item = "P-066"
+title = "kapel-wire: run the release checks of a version and keep the files they name"
+deps = ["U-2720", "U-2721", "U-2722", "U-2716"]
+files = ["crates/kapel-wire/src/releaserun.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/skeletonchecks.rs", "crates/kapel-wire/src/versions.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """R-152. New module crates/kapel-wire/src/releaserun.rs (register in lib.rs) with run_release(events, project, version, run, read) -> Result<Option<Kept>, String>: none when releasekeepwire::wanted is false for the stable channel and no check runs; otherwise the release-step checks of the project's system (skeletonchecks::step_checks with Step::Release) run through the injected run closure in the commit of the version, a check that is not green refuses the release with its output, the files named by kapel_gate::releasefiles::files are read through the injected read closure and kept with kapel_merge::releasekeep::keep with a build record (commit of the version, environment package version of the system, the check scripts). Make visible what the module needs from skeletonchecks.rs and versions.rs (commit_of). Tests: a release check that prints a file line gives a kept file with the right hash; the setting off runs nothing and keeps nothing; a red check refuses. Draft: the dropped unit's code is on branch unit/U-2723 (`git show unit/U-2723:crates/kapel-wire/src/releaserun.rs`); take only this part."""
+
+[[unit]]
+id = "U-2780"
+item = "P-066"
+title = "kapel: a release to the stable channel runs the release checks and records the kept files"
+deps = ["U-2779"]
+files = ["crates/kapel/src/wire_versions.rs", "crates/kapel/src/wire_rollback.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/tests/local_run.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-152. In crates/kapel/src/wire_versions.rs, where the owner's answer releases a version to stable (answer_version and what it calls), call kapel_wire::releaserun::run_release with a run closure that runs a release check in the commit of the version (the way the skeleton checks are run in crates/kapel/src/wire_skeleton.rs) and a read closure that reads a file of that checkout; when it gives Kept, record it with kapel_wire::releasekeepwire::record; a refusal stops the release and is returned as the owner's sentence. Update the callers and tests that the changed signatures reach (wire_rollback.rs, wire_steps.rs, tests/local_run.rs). Test: a release check that prints a file line keeps the file with its hash on release; the setting off keeps nothing. Draft: the dropped unit's code is on branch unit/U-2723 (`git show unit/U-2723:crates/kapel/src/wire_versions.rs`); take only this part."""
+
+# ---------- units added by a sub-center for item P-051: Windows check of main is red: a test gives the check word test, a bash builtin that is no program on Windows
+
+[[unit]]
+id = "U-2781"
+item = "P-051"
+title = "Small edit unit test: the check is a real program on every system"
+deps = []
+files = ["crates/kapel-wire/src/centerplan.rs"]
+size = 3
+check = "cargo test -p kapel-wire -- a_small_edit_unit_is_in_the_view_once_and_is_given_out"
+what = """In crates/kapel-wire/src/centerplan.rs the test a_small_edit_unit_is_in_the_view_once_and_is_given_out builds a Mark with check "test". The check start rule (checkcmd::startable) accepts it on Unix, where test is a shell builtin, but refuses it on Windows (the first word is not a program). Change that check to "cargo test", which is a program on every system. Change nothing else."""
+
+# ---------- cut of U-2780 by the center: SC-117: over size (199 lines, 110 of them the end-to-end test), cut into the code and the test. U-2780 dropped; its draft is on unit/U-2780.
+
+[[unit]]
+id = "U-2782"
+item = "P-066"
+title = "kapel: a release to the stable channel runs the release checks and records the kept files"
+deps = ["U-2779"]
+files = ["crates/kapel/src/wire_versions.rs", "crates/kapel/src/wire_rollback.rs", "crates/kapel/tests/local_run.rs", "crates/kapel/tests/pageslive.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-152. In crates/kapel/src/wire_versions.rs, where the owner's answer releases a version to stable (answer_version), call kapel_wire::releaserun::run_release through a new function kept_release: it clones the commit of the version, runs the release checks in the clone (the way the skeleton checks run in crates/kapel/src/wire_skeleton.rs), reads the named files from the clone, and records the result with kapel_wire::releasekeepwire::record; a refusal stops the release and is returned as the owner's sentence. answer_version takes the repository folder as a new argument; update every caller (wire_rollback.rs, tests/local_run.rs, pageslive.rs). No end-to-end test in this part: keep it to the code and the changed signatures. Draft: the dropped unit's code is on branch unit/U-2780 (`git show unit/U-2780:<path>`); take only this part."""
+
+[[unit]]
+id = "U-2783"
+item = "P-066"
+title = "kapel: test that a release keeps the files of its release checks"
+deps = ["U-2782"]
+files = ["crates/kapel/tests/release_files.rs"]
+size = 95
+check = "cargo test -p kapel --test release_files"
+what = """R-152. A test in crates/kapel/tests (a new file release_files.rs) of kept_release / answer_version: a project whose system holds a release check that prints a file line keeps the file with its hash on release to stable; with the setting release_files off nothing is kept. Keep the fixture small: build the system and package with the public functions of the kapel and kapel-wire crates. Draft: the dropped unit's test is on branch unit/U-2780 (`git show unit/U-2780:<path>`); take only the test."""
+
+# Item added by a sub-center for the center: product faults of the Windows device live check: usage per connection, required system with no step, unlaunchable Windows step, write guard path forms, restart of handed-in units, session ssh process
+[[item]]
+id = "P-084"
+title = "Windows device live check: product faults"
+parent = ["R-140", "R-141", "R-057", "R-064"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-084: product faults of the Windows device live check: usage per connection, required system with no step, unlaunchable Windows step, write guard path forms, restart of handed-in units, session ssh process
+
+[[unit]]
+id = "U-2784"
+item = "P-084"
+title = "usage: the default login reading ignores sessions of other devices"
+deps = []
+files = ["crates/kapel-wire/src/usagemeter.rs", "crates/kapel/src/usage.rs", "crates/kapel/src/feed.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-140, R-141: crates/kapel-wire/src/usagemeter.rs default_login_percent takes the latest rate_limit of ANY session when the event names no connection (data["connection"].as_str().is_none_or(&runs_default)), so the reading of a login on a remote device stops the whole core. Change it: a reading counts for the default login of this device only when its event runs on this device (event.device is None or "local"; event.device of a remote device never counts), or its connection is accepted by runs_default; keep every other rule (resets_at, rejection). Update crates/kapel/src/usage.rs and crates/kapel/src/feed.rs only if the signature needs it. Tests in usagemeter.rs (and usage.rs if touched) with journal events: a rate_limit of 99 percent on a remote device id, none from local: default_login_percent is None; plus a local reading of 34: result 34; a failing test before the fix."""
+
+[[unit]]
+id = "U-2785"
+item = "P-084"
+title = "write guard on Windows: Git-Bash and other forms of the same folder"
+deps = ["U-2784"]
+files = ["crates/kapel-sessions/src/bashguard.rs"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """R-057: crates/kapel-sessions/src/bashguard.rs check_command_on: on Windows every word starting with '/' is compared with roots written as C:/...; the Git-Bash form /c/dir/... of the unit's own folder is refused as outside. For Os::Windows convert a word of the form /<drive letter>/rest (and the form /cygdrive/<letter>/rest) to <LETTER>:/rest before the check; compare drive letters without case and treat the forward slash and the backslash alike; a word like /other/x stays outside. Look at check_write_on and the path helpers used by the write guard for Windows and make the Write tool path check accept the same forms of the folder. Tests (cargo test -p kapel-sessions): Bash command naming /c/work/unit with root C:/work/unit is allowed; /c/work/other, /d/work/unit refused; a backslash form of the same folder allowed; a failing test before the fix."""
+
+[[unit]]
+id = "U-2786"
+item = "P-084"
+title = "session launch on a device: the ssh process of the prompt file ends with its core"
+deps = ["U-2785"]
+files = ["crates/kapel/src/remotelaunch.rs", "crates/kapel/src/sshrun.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-072: the ssh call that writes the prompt file of a Windows session (crates/kapel/src/remotelaunch.rs:130, a script reading [Console]::In.ReadToEnd()) stayed alive waiting on stdin 1 h 45 min after the core stopped. Find how it is run (sshrun::run or a spawn) and make it end: stdin is written and closed at once, and the call has a time limit that kills the child; when the core stops or the call fails its child is killed and reaped. Test with the stand-in ssh of the crate tests: a stand-in that never reads stdin ends within the limit with an error, and no child is left; a failing test before the fix. If the fault is already absent in the code say so in the unit's test comment and test the behaviour anyway."""
+
+[[unit]]
+id = "U-2787"
+item = "P-084"
+title = "project load: a Windows step the launcher cannot pass is refused with the reason"
+deps = []
+files = ["crates/kapel-project/src/localproject.rs", "crates/kapel/src/remoterun.rs"]
+size = 100
+check = "cargo test -p kapel-project"
+what = """R-064, decision of the Windows device live check: crates/kapel/src/remoterun.rs:85-87 run_windows_step gives no result for a step whose run holds a double quote, a percent sign or a newline, without a word. Choice recorded here: refuse such a step when the project is loaded. In crates/kapel-project/src/localproject.rs (where a step marked windows is parsed, near line 293) refuse a gate step with windows = true whose run holds one of those characters: the error names the step and the character. Put the character set as one public function/const in kapel-project and use it also in remoterun.rs so both agree. Tests in localproject.rs: windows step with quote, percent, newline refused with the step name; without windows = true the same run is accepted; a failing test before the fix."""
+
+[[unit]]
+id = "U-2788"
+item = "P-084"
+title = "gate: a required system with no gate step for it is refused at once with the reason"
+deps = ["U-2787"]
+files = ["crates/kapel/src/systemsgate.rs", "crates/kapel-wire/src/systemgate.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-064, R-072: crates/kapel/src/systemsgate.rs:41-46 gives Windows only the steps with windows = true and :77 returns planned (no result) for no steps; crates/kapel-wire/src/systemgate.rs:125 settle_commit then waits for ever. Change: when a required system has no step for it (steps_for gives none) the gate result for that system is a refusal with the reason (the project requires <system> and no gate step is marked for it) that sends no ssh call: journal an event with the reason and a notification to the owner (follow how other gate notifications are recorded; reuse an existing notification kind if there is one), and settle_commit does not wait for this system: the unit goes to rework/refused with the reason instead of waiting. Tests (cargo test -p kapel and kapel-wire as the files need): a project requiring windows with no marked step gets the refusal and the notification once, never a no_result wait; a project with a marked step is unchanged; a failing test before the fix. Keep the change small: if it cannot fit, cut it."""
+
+[[unit]]
+id = "U-2789"
+item = "P-084"
+title = "restart: a unit already handed in is not given to a new executor"
+deps = ["U-2788"]
+files = ["crates/kapel/src/recover.rs", "crates/kapel/src/resume.rs", "crates/kapel/src/lostline.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """decision 5 of the Windows device live check: after a core restart every unit is marked orphaned and an executor starts again for units that were already handed in (result_handed_in recorded, a commit exists). Read crates/kapel/src/recover.rs, resume.rs and lostline.rs. Change: a unit that has a hand-in for its current attempt and no later reopening is not restarted as an orphan; its hand-in continues to the gate (the step that follows result_handed_in). Tests in the crate on journals with result_handed_in before the restart: no new session is given out for it, the gate step is reached; a unit with no hand-in is still resumed; a failing test before the fix."""
+
+[[unit]]
+id = "U-2790"
+item = "P-084"
+title = "startup: no run waits with no device before the device cards are confirmed"
+deps = ["U-2789"]
+files = ["crates/kapel/src/runwait.rs", "crates/kapel/src/linewait.rs", "crates/kapel/src/devdesk.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """live check F6: at the start of every core a run journals a wait with reason no device (crates/kapel/src/runwait.rs, linewait.rs, devdesk.rs, systemwait.rs:76) before the cards of the devices are confirmed, then goes on. Change: while the core has devices configured whose cards are not yet confirmed (device_added/device_confirmed not yet seen after core_started), the placer does not journal a no-device wait (and no owner question) and does not give out a line there; it waits silently until the cards are in or a probe has failed. Tests: before confirmation no run_wait event and no owner ask; after the cards are confirmed the normal wait appears when no device fits; a failing test before the fix."""
+
+# ---------- units added by a sub-center for item P-064: SC-137: the exit code of a missing check tool must not equal the limiter busy code
+
+[[unit]]
+id = "U-2791"
+item = "P-064"
+title = "Missing check tool exit code differs from the limiter busy code"
+deps = []
+files = ["crates/kapel-runs/src/toolmiss.rs", "templates/default-system/checks/static_analysis.sh", "crates/kapel/src/defaultsystem.rs"]
+size = 30
+check = "cargo test -p kapel-runs toolmiss"
+what = """The limiter busy code is 78 (DEFAULT_BUSY_CODE in crates/kapel-runs/src/local.rs), so the missing-tool exit code 78 chosen in toolmiss.rs and static_analysis.sh would read as a busy limiter on a heavy step. Change TOOL_MISSING_EXIT to 69 in crates/kapel-runs/src/toolmiss.rs, the exit code and comment in templates/default-system/checks/static_analysis.sh, and the expectations in the tests of crates/kapel/src/defaultsystem.rs (use 69, and a test that the constant differs from the limiter default busy code). Do not touch local.rs."""
+
+# ---------- units added by a sub-center for item P-017: R-133: starting the local claude directly (no shell in front) makes parallel tests hit a busy program file; the start must wait for it
+
+[[unit]]
+id = "U-2792"
+item = "P-017"
+title = "Process start retries while the program file is busy"
+deps = []
+files = ["crates/kapel-claude/src/process.rs"]
+size = 50
+check = "cargo test -p kapel-claude"
+what = """R-133. In crates/kapel-claude/src/process.rs, spawn_in: when the OS refuses the start with the error 'text file busy' (Unix raw os error 26: another thread of the process has the program file open for writing, which a shell in front used to hide), wait 50 ms and try again, up to 40 tries (about 2 s), then return the last error; every other error returns at once. Same Command is reused for the retry (spawn takes &mut self). The wait is a plain std::thread::sleep (spawn_in is not async). Unix only (cfg(unix) helper); no change on other systems. Test (cfg(unix)), failing before the change: write a small executable script file in a temp folder and keep a write handle open on it; drop the handle from another thread after 300 ms; Process::spawn_in on the script (inside a tokio test) succeeds and prints its line; before the change it returns the busy error at once."""
