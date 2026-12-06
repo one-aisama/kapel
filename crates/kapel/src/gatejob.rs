@@ -1079,6 +1079,8 @@ mod tests {
             "test",
         )?;
         assert_eq!(quarantined(core.events_after(0), "demo").quarantined, None);
+        // A new project has no known red: its gate judges by the exit codes alone (R-112).
+        assert!(quarantined(core.events_after(0), "demo").known.is_none());
         Ok(())
     }
 
