@@ -16,6 +16,8 @@ pub enum Coverage {
     Named(Vec<u32>),
     /// A line outside the blocks says the topic is not relevant, with this reason.
     NotRelevant(String),
+    /// A line outside the blocks says nothing is known about the topic, with this note.
+    Gap(String),
     Missing,
 }
 
@@ -41,10 +43,18 @@ pub fn coverage(document: &str, topics: &[Topic]) -> Vec<(String, Coverage)> {
                 let reason = reason.trim();
                 (name.trim().eq_ignore_ascii_case(&topic.name) && !reason.is_empty()).then(|| reason.to_owned())
             });
-            let result = match (numbers.is_empty(), reason) {
-                (false, _) => Coverage::Named(numbers),
-                (true, Some(reason)) => Coverage::NotRelevant(reason),
-                (true, None) => Coverage::Missing,
+            let gap = loose.iter().find_map(|line| {
+                let rest = line.strip_prefix("Gap:")?;
+                let (name, note) = rest.split_once(':').unwrap_or((rest, ""));
+                name.trim()
+                    .eq_ignore_ascii_case(&topic.name)
+                    .then(|| note.trim().to_owned())
+            });
+            let result = match (numbers.is_empty(), reason, gap) {
+                (false, _, _) => Coverage::Named(numbers),
+                (true, Some(reason), _) => Coverage::NotRelevant(reason),
+                (true, None, Some(note)) => Coverage::Gap(note),
+                (true, None, None) => Coverage::Missing,
             };
             (topic.name.clone(), result)
         })
@@ -52,10 +62,30 @@ pub fn coverage(document: &str, topics: &[Topic]) -> Vec<(String, Coverage)> {
 }
 
 /// The names of the topics that are neither named nor marked not relevant.
+/// A gap counts as missing here.
 pub fn missing(document: &str, topics: &[Topic]) -> Vec<String> {
     coverage(document, topics)
         .into_iter()
+        .filter_map(|(name, found)| matches!(found, Coverage::Missing | Coverage::Gap(_)).then_some(name))
+        .collect()
+}
+
+/// Like `missing`, but a topic marked as a gap is left out.
+pub fn missing_without_gaps(document: &str, topics: &[Topic]) -> Vec<String> {
+    coverage(document, topics)
+        .into_iter()
         .filter_map(|(name, found)| (found == Coverage::Missing).then_some(name))
+        .collect()
+}
+
+/// The topics marked as a gap, each with its note.
+pub fn gaps(document: &str, topics: &[Topic]) -> Vec<(String, String)> {
+    coverage(document, topics)
+        .into_iter()
+        .filter_map(|(name, found)| match found {
+            Coverage::Gap(note) => Some((name, note)),
+            _ => None,
+        })
         .collect()
 }
 
@@ -136,5 +166,28 @@ mod tests {
     fn a_blank_reason_does_not_count() {
         let document = format!("Not relevant: Security:   \n{BASE}");
         assert_eq!(missing(&document, &[topic("Security", &[])]).len(), 1);
+    }
+
+    #[test]
+    fn a_gap_line_is_missing_only_for_the_strict_check() {
+        let document = format!("Gap: security: ask the owner\nGap: Privacy\n\n{BASE}");
+        let topics = [topic("Security", &[]), topic("Privacy", &[])];
+        assert_eq!(missing(&document, &topics), vec!["Security", "Privacy"]);
+        assert!(missing_without_gaps(&document, &topics).is_empty());
+        assert_eq!(
+            gaps(&document, &topics),
+            vec![
+                ("Security".to_owned(), "ask the owner".to_owned()),
+                ("Privacy".to_owned(), String::new()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_requirement_and_a_not_relevant_line_win_over_a_gap() {
+        let document = format!("Gap: Speed\nGap: Security\nNot relevant: Security: no network\n\n{BASE}");
+        let found = coverage(&document, &[topic("Speed", &[]), topic("Security", &[])]);
+        assert_eq!(found[0].1, Coverage::Named(vec![1]));
+        assert_eq!(found[1].1, Coverage::NotRelevant("no network".to_owned()));
     }
 }
