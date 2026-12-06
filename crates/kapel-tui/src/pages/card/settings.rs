@@ -307,6 +307,25 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_limit_shows_the_reason_of_the_core_after_the_fixed_text() {
+        let mut app = sample_app();
+        app.project_page("shop-bot", 5);
+        press(
+            &mut app,
+            &[
+                KeyCode::End,
+                KeyCode::Up,
+                KeyCode::Up,
+                KeyCode::Enter,
+                KeyCode::Char('0'),
+                KeyCode::Enter,
+            ],
+        );
+        let shown = format!("{}: a limit cannot be zero", t("card.limit_refused"));
+        assert_eq!(app.toast, Some(shown));
+    }
+
+    #[test]
     fn a_text_that_is_not_a_number_sends_nothing() {
         let mut app = sample_app();
         app.project_page("shop-bot", 5);
