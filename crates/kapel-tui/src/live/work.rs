@@ -564,6 +564,29 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_final_answer_gives_the_reason_and_keeps_the_question() {
+        let Page::Conversation(mut conversation) = page(0) else {
+            unreachable!()
+        };
+        conversation.ask = Some(OpenAsk {
+            notification: "i".to_owned(),
+            tool: "run".to_owned(),
+            line: "ls".to_owned(),
+            questions: vec![Ask {
+                question: "one?".to_owned(),
+                options: vec!["a".to_owned()],
+                multi: false,
+            }],
+        });
+        let reason = "no such question".to_owned();
+        let refused = Err(LinkError::Refused { reason: reason.clone() });
+        let (mut source, _) = live(Ok(Page::Conversation(conversation)), refused);
+        assert_eq!(source.answer("1", 0), Err(Refusal::Said(reason)));
+        let shown = source.conversation("1").pop();
+        assert!(matches!(shown, Some(Message::Question { text, .. }) if text == "one?"));
+    }
+
+    #[test]
     fn a_session_command_is_sent_and_a_refusal_on_a_finished_session_gives_finished() {
         let (mut source, sent) = live(Ok(page(0)), Ok(Done { seq: None }));
         assert_eq!(source.session_command("1", "model", "opus  fast"), Ok(()));
