@@ -277,6 +277,7 @@
 | `crates/kapel-runs/src/host.rs` | Gate sandbox host: the caller's toolchain locations, all a gate takes from the caller (R-077). |
 | `crates/kapel-runs/src/lib.rs` | Kapel runs: run kinds and strict requirements. |
 | `crates/kapel-runs/src/list.rs` | Run record and the run list in arrival order (R-065, R-069). |
+| `crates/kapel-runs/src/listdeps.rs` | Dependencies read from Cargo.lock and requirements texts for the gate lists. |
 | `crates/kapel-runs/src/local.rs` | Local runner: the run limiter of the local machine config and gate steps run under it (R-053). |
 | `crates/kapel-runs/src/order.rs` | Pure ordering of waiting runs by kind, project share and aging (R-066). |
 | `crates/kapel-runs/src/outcome.rs` | Starting and ending a run: green and red leave the list, no result returns it to waiting (R-064). |
