@@ -9,7 +9,7 @@ use kapel_core::core::Core;
 use kapel_gate::place::{Finding, Place, findings};
 use kapel_gate::steps::{Gate, StepResult, outcome_of};
 use kapel_model::RunOutcome;
-use kapel_runs::local::{Limiter, Step, run_gate_report};
+use kapel_runs::local::{Limiter, Step, Unstarted, run_gate_report};
 use kapel_runs::sandbox::Sandbox;
 use serde_json::{Value, json};
 
@@ -170,11 +170,24 @@ pub(crate) fn tell(
 }
 
 /// Sends the end of the output of each step of `gate` that ended red or with no result, as far as
-/// its kept output is a regular file in the clone `folder`.
-pub(crate) fn tell_ends(to: &Sender<Told>, (unit, commit): (&str, &str), folder: &Path, gate: &Gate) {
+/// its kept output is a regular file in the clone `folder`; a step that did not start has the
+/// text of the limiter in place of the output.
+pub(crate) fn tell_ends(
+    to: &Sender<Told>,
+    (unit, commit): (&str, &str),
+    folder: &Path,
+    (gate, unstarted): (&Gate, &[Unstarted]),
+) {
     for (index, step) in gate.steps.iter().enumerate().filter(|(_, step)| step.exit != Some(0)) {
-        let Ok(tail) = tail(&folder.join(output_of(cfg!(windows), index)), ENDED_BYTES) else {
-            continue;
+        let missed = unstarted
+            .iter()
+            .find(|missed| step.exit.is_none() && missed.step == step.name);
+        let tail = match missed {
+            Some(missed) => format!("step did not start: {}", missed.text),
+            None => match tail(&folder.join(output_of(cfg!(windows), index)), ENDED_BYTES) {
+                Ok(tail) => tail,
+                Err(_) => continue,
+            },
         };
         let (unit, commit, step, exit) = (unit.to_owned(), commit.to_owned(), step.name.clone(), step.exit);
         // A feed that is gone journals nothing any more.
@@ -300,7 +313,7 @@ mod tests {
             vec![step("fmt", "echo fine"), step("unit check", "echo fine")],
         ] {
             let gate = run_gate_report(&dir, &keeping_output(steps), &Limiter::default(), &Sandbox::default()).gate;
-            tell_ends(&journal.sender(), ("U-1", "abc"), &dir, &gate);
+            tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate, &[]));
         }
         journal.record(&mut core, "demo");
         let events = core.events_after(0).iter().map(|recorded| recorded.event());
@@ -314,6 +327,66 @@ mod tests {
         assert!(text.ends_with("0end\n"));
         let second = ended[1].data.clone().unwrap_or_default();
         assert_eq!(second, json!({"step": "unit check", "exit": null, "output": "cut\n"}));
+        Ok(())
+    }
+
+    #[test]
+    fn a_step_that_did_not_start_journals_the_marker_and_the_limiter_text() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-findings", "unstarted")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let journal = FindingsJournal::default();
+        let gate = Gate {
+            steps: vec![StepResult {
+                name: "test".to_owned(),
+                exit: None,
+            }],
+        };
+        let missed = Unstarted {
+            step: "test".to_owned(),
+            text: "limiter: no scope\n".to_owned(),
+        };
+        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate, &[missed]));
+        journal.record(&mut core, "demo");
+        let events = core.events_after(0).iter().map(|recorded| recorded.event());
+        let ended: Vec<_> = events.filter(|event| event.kind == "gate_step_output").collect();
+        assert_eq!(ended.len(), 1);
+        let output = "step did not start: limiter: no scope\n";
+        assert_eq!(
+            ended[0].data,
+            Some(json!({"step": "test", "exit": null, "output": output}))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_limiter_that_fails_before_the_step_gives_no_result_and_its_text() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-findings", "limiter-fails")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let journal = FindingsJournal::default();
+        std::fs::create_dir(dir.join(".git"))?;
+        std::fs::write(dir.join("fail.sh"), "echo 'limiter: no scope' >&2\nexit 1\n")?;
+        let limiter = Limiter {
+            prefix: vec!["bash".to_owned(), "fail.sh".to_owned()],
+            ..Limiter::default()
+        };
+        let step = Step {
+            name: "test".to_owned(),
+            run: "echo hi".to_owned(),
+            heavy: true,
+            timeout_secs: 30,
+        };
+        let run = run_gate_report(&dir, &keeping_output(vec![step]), &limiter, &Sandbox::default());
+        assert_eq!(run.gate.outcome(), RunOutcome::NoResult);
+        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&run.gate, &run.unstarted));
+        journal.record(&mut core, "demo");
+        let events = core.events_after(0).iter().map(|recorded| recorded.event());
+        let ended: Vec<_> = events.filter(|event| event.kind == "gate_step_output").collect();
+        assert_eq!(ended.len(), 1);
+        let output = "step did not start: limiter: no scope\n";
+        assert_eq!(
+            ended[0].data,
+            Some(json!({"step": "test", "exit": null, "output": output}))
+        );
         Ok(())
     }
 }
