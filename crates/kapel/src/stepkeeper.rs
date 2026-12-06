@@ -229,7 +229,6 @@ impl StepKeeper {
 mod tests {
     use super::*;
     use crate::wire_steps::tests::Dir;
-    use kapel_sessions::SessionState;
 
     /// Ends a turn of the session, advances until no attempt runs and gives the next step.
     fn turn(keeper: &mut StepKeeper, core: &mut Core, host: &Host) -> Result<Option<Step>, String> {
@@ -412,7 +411,10 @@ mod tests {
         assert_eq!(reviews.len(), 2);
         assert!(reviews.iter().all(|entry| entry.record.role == Role::Reviewer));
         let states: Vec<_> = reviews.iter().map(|entry| entry.state).collect();
-        assert!(states.contains(&Some(SessionState::Error)) && states.contains(&Some(SessionState::Finished)));
+        assert!(
+            states.contains(&Some(kapel_sessions::SessionState::Error))
+                && states.contains(&Some(kapel_sessions::SessionState::Finished))
+        );
         let created = |e: &&Recorded| e.event().kind == "session_created" && e.event().project == "demo";
         assert_eq!(core.events_after(0).iter().filter(created).count(), 2);
         Ok(())
