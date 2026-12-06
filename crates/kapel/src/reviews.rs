@@ -42,8 +42,6 @@ use crate::touched;
 use crate::verdictfile;
 use crate::wire_weakening::{Next, next, second_reviewer};
 
-/// Seconds after a busy limiter before the gate is started again; also the threshold of the wait.
-
 /// The ssh devices, by id.
 type Fleet = BTreeMap<String, Arc<RemoteRepo>>;
 /// The fleet and the capacity a try is placed by.
