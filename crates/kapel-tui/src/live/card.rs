@@ -5,6 +5,7 @@ mod journal;
 mod limits;
 mod links;
 mod merge;
+mod metrics;
 mod ownerwork;
 mod versions;
 
@@ -13,8 +14,8 @@ use kapel_link::{Action, ConnectionRow, DeviceFolder, ModelTokens, Page, Part, Q
 use super::Live;
 use crate::data::Refusal;
 use crate::data::card::{
-    CardInfo, CardSource, DoneWork, Environment, Folder, Limit, Link, LinkState, MergeState, Section, Structure,
-    TokenUse, Versions, Work, WorkState,
+    CardInfo, CardSource, DoneWork, Environment, Folder, Limit, Link, LinkState, MergeState, Metric, Section,
+    Structure, TokenUse, Versions, Work, WorkState,
 };
 use crate::data::journal::ProjectJournal;
 
@@ -180,6 +181,14 @@ impl CardSource for Live {
         let project = project.to_owned();
         match self.page(&Query::ProjectVersions { project })? {
             Page::ProjectVersions(page) => Some(versions::versions(page)),
+            _ => None,
+        }
+    }
+
+    fn metrics(&self, project: &str) -> Option<Vec<Metric>> {
+        let project = project.to_owned();
+        match self.page(&Query::ProjectMetrics { project })? {
+            Page::ProjectMetrics(lines) => Some(lines.into_iter().map(metrics::metric).collect()),
             _ => None,
         }
     }
