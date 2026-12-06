@@ -89,10 +89,7 @@ fn found_sessions(sessions: &[SessionInfo], project: &str, found: impl Fn(&Sessi
 /// The trees of the projects in their order, the live system and outside sessions, then the
 /// journal of finished ones; with them the session id of every selectable row, in order.
 fn build(sessions: &[SessionInfo], projects: &[String], query: &str) -> (Vec<Row>, Vec<String>) {
-    let found = |s: &SessionInfo| {
-        let project = s.project.as_deref().unwrap_or_default();
-        matches(query, &format!("{} {project}", s.name))
-    };
+    let found = |s: &SessionInfo| matches(query, &format!("{} {}", s.name, project_text(s)));
     let mut rows = vec![head(t("sessions.head_projects")), columns("sessions.col_context")];
     let mut ids = Vec::new();
     for project in projects {
@@ -396,6 +393,15 @@ mod tests {
         for key in ["sessions.no_match", "sessions.no_finished"] {
             assert!(shown.contains(&t(key)), "{key}");
         }
+    }
+
+    #[test]
+    fn search_matches_the_shown_label_of_a_session_of_no_project() {
+        let sessions = [session("system", Place::System, None)];
+        let label = t("sessions.system_project");
+        let (rows, ids) = build(&sessions, &[], &label);
+        assert_eq!(ids, ["system"]);
+        assert!(rows.iter().any(|r| r.cells.get(1).is_some_and(|c| c.text == label)));
     }
 
     #[test]

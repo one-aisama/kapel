@@ -7,6 +7,7 @@ use crate::data::Refusal;
 use crate::data::card::LinkState;
 use crate::data::harness::{HarnessLink, HarnessSource};
 use crate::data::systems::{SystemInfo, SystemsSource};
+use crate::pages::newproject::LOCAL_DEVICE;
 use crate::text::t;
 
 /// A connection of the link; it is known by its name, and the figures it does not carry stay empty.
@@ -39,9 +40,6 @@ fn of_connection(link: HarnessLink, row: ConnectionRow) -> HarnessLink {
         ..link
     }
 }
-
-/// The device a new connection is recorded on when the link lists it in use.
-const LOCAL_DEVICE: &str = "local";
 
 impl Live {
     /// The environments that can be connected; `None` when the query fails.

@@ -17,8 +17,9 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 const WORK_FOLDER: &str = "~/work";
 /// The name of a project created without one.
 const UNNAMED: &str = "new-project";
-/// This device: the core itself makes the missing folder of a creation it accepts.
-const LOCAL_DEVICE: &str = "local";
+/// This device: the core itself makes the missing folder of a creation it accepts, and a new
+/// connection is recorded on it when the link lists it in use.
+pub(crate) const LOCAL_DEVICE: &str = "local";
 /// The end of the core's words before the cause of a creation session that did not start.
 const NOT_STARTED: &str = "did not start: ";
 /// The positions of the typed steps, which show a cursor when selected.
