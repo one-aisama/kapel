@@ -30287,3 +30287,15 @@ files = ["crates/kapel-wire/src/gatepath.rs"]
 size = 10
 check = "cargo test -p kapel-wire"
 what = """In crates/kapel-wire/src/gatepath.rs the test weakening_check_off_runs_no_weakening_step_and_the_journal_says_why names its unit with format!("check-{check:?}"), which gives check-Some("off"); the name becomes a directory and Windows refuses quote characters in a file name (InvalidFilename). Build the name from plain words instead: check-off when the check is Some("off"), check-default when it is None. Change nothing else."""
+
+# ---------- units added by a sub-center for item P-025: Windows check of main red: wire_rules tests share one temp folder
+
+[[unit]]
+id = "U-2731"
+item = "P-025"
+title = "Each wire_rules test loads its rules from a folder of its own"
+deps = []
+files = ["crates/kapel/src/wire_rules.rs"]
+size = 20
+check = "cargo test -p kapel wire_rules"
+what = """In the tests of crates/kapel/src/wire_rules.rs the helper load builds its temp folder name from the process id and the length of the extra text only, so a_file_rule_without_kinds_loads_as_before and the_loaded_set_picks_by_the_project_kinds (both with an empty extra) write and read the same own.json at the same time; the Windows check of main failed on it (left (false, 0), right (true, 0)). Make the folder unique per call (a static atomic counter in the name next to the process id) and remove the folder at the end of load. No behaviour change outside tests. The test must stay as it is; verify by running the module's tests several times."""
