@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::knownredstart::tell_start;
 use crate::localconfig::local_config_text;
 use crate::projectfiles::load_project_or;
 use crate::wire_rebaseline::record_rebaseline;
@@ -61,14 +62,23 @@ pub fn on_stopped_core(
 }
 
 /// Registers the project of `project` as a new card; a repeat is an error. A running core is asked to do it.
+/// An existing project also gets its known red recorded (R-112) on a stopped core.
 pub fn register(journal: &Path, socket: &Path, project: &Path, kind: ProjectKind) -> Result<String, String> {
     let folder = std::fs::canonicalize(project).map_err(|e| format!("{}: {e}", project.display()))?;
     let text = folder
         .to_str()
         .ok_or_else(|| format!("{}: not a UTF-8 path", folder.display()))?;
     let args = serde_json::json!({"folder": text, "kind": kind});
-    ask_core(socket, "register_project", &args)
-        .unwrap_or_else(|| on_stopped_core(journal, socket, |core| register_in(core, project, kind)))
+    ask_core(socket, "register_project", &args).unwrap_or_else(|| {
+        on_stopped_core(journal, socket, |core| {
+            let card = register_in(core, project, kind)?;
+            if kind != ProjectKind::Existing {
+                return Ok(card);
+            }
+            let limiter = step_env().map(|env| env.limiter);
+            Ok(format!("{card}; {}", tell_start(core, project, limiter)))
+        })
+    })
 }
 
 /// Records the template step `step_name` of the project; returns the step done and the next one.
