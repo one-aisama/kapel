@@ -30795,3 +30795,25 @@ files = ["crates/kapel-wire/src/checkcmd.rs"]
 size = 60
 check = "cargo test -p kapel-wire checkcmd"
 what = """In crates/kapel-wire/src/checkcmd.rs, startable() runs `bash -n` and `bash -c 'type -t'`; on the Windows check these fail, so every check is refused as bad syntax (nine kapel-wire tests red: checkcmd real_commands_are_accepted, prose_with_unknown_first_word_is_refused, and six centercutapply tests and one subcentercase test that pass `cargo test` as a check). Fix: keep the current bash logic under cfg(unix) unchanged. Under cfg(not(unix)) skip the bash syntax step and decide only by the first word after leading VAR=value assignments: a word with a slash or backslash must be an existing file; any other word must be found as a file in one of the PATH folders, trying the bare name and each extension of PATHEXT (default .exe;.cmd;.bat;.com); otherwise return the same 'first word ... is not a program ... prose' error that names the word. Keep the blank check refusal for both. Tests: put prose_with_bad_syntax_is_refused and the `grep -q a b || true` assertion of real_commands_are_accepted under cfg(unix) (no grep or bash syntax on Windows); `FOO=1 cargo test -p x -- y` and `cargo test` stay accepted on every system; `Make sure the parser handles empty input` stays refused on every system. Change nothing else."""
+
+# ---------- cut of U-2723 by the center: SC-117: over size (about 210 lines), cut into the wire part and the part in the kapel crate. U-2723 dropped; its draft is on unit/U-2723.
+
+[[unit]]
+id = "U-2779"
+item = "P-066"
+title = "kapel-wire: run the release checks of a version and keep the files they name"
+deps = ["U-2720", "U-2721", "U-2722", "U-2716"]
+files = ["crates/kapel-wire/src/releaserun.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/skeletonchecks.rs", "crates/kapel-wire/src/versions.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """R-152. New module crates/kapel-wire/src/releaserun.rs (register in lib.rs) with run_release(events, project, version, run, read) -> Result<Option<Kept>, String>: none when releasekeepwire::wanted is false for the stable channel and no check runs; otherwise the release-step checks of the project's system (skeletonchecks::step_checks with Step::Release) run through the injected run closure in the commit of the version, a check that is not green refuses the release with its output, the files named by kapel_gate::releasefiles::files are read through the injected read closure and kept with kapel_merge::releasekeep::keep with a build record (commit of the version, environment package version of the system, the check scripts). Make visible what the module needs from skeletonchecks.rs and versions.rs (commit_of). Tests: a release check that prints a file line gives a kept file with the right hash; the setting off runs nothing and keeps nothing; a red check refuses. Draft: the dropped unit's code is on branch unit/U-2723 (`git show unit/U-2723:crates/kapel-wire/src/releaserun.rs`); take only this part."""
+
+[[unit]]
+id = "U-2780"
+item = "P-066"
+title = "kapel: a release to the stable channel runs the release checks and records the kept files"
+deps = ["U-2779"]
+files = ["crates/kapel/src/wire_versions.rs", "crates/kapel/src/wire_rollback.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/tests/local_run.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-152. In crates/kapel/src/wire_versions.rs, where the owner's answer releases a version to stable (answer_version and what it calls), call kapel_wire::releaserun::run_release with a run closure that runs a release check in the commit of the version (the way the skeleton checks are run in crates/kapel/src/wire_skeleton.rs) and a read closure that reads a file of that checkout; when it gives Kept, record it with kapel_wire::releasekeepwire::record; a refusal stops the release and is returned as the owner's sentence. Update the callers and tests that the changed signatures reach (wire_rollback.rs, wire_steps.rs, tests/local_run.rs). Test: a release check that prints a file line keeps the file with its hash on release; the setting off keeps nothing. Draft: the dropped unit's code is on branch unit/U-2723 (`git show unit/U-2723:crates/kapel/src/wire_versions.rs`); take only this part."""
