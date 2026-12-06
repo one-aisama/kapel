@@ -1,7 +1,7 @@
 //! The creation session of a new project: its start, what is refused, and its launch (R-142).
 
 use crate::centerlaunch::gifted_launch;
-use crate::claudeargs::claude_args;
+use crate::claudeargs::claude_flags;
 use crate::connectionstart::apply_choice;
 use crate::host::{Host, Launching, Tag};
 use crate::localos::local_os;
@@ -135,15 +135,14 @@ fn built(
     let (mut launch, notes) = gifted_launch(&started, events, local_os(), author_rules(), String::new(), here)?;
     launch.args.extend(extra);
     let record = started.record;
-    let folder = Path::new(&record.folder);
     Ok(Launching {
-        folder: None,
+        folder: Some(PathBuf::from(&record.folder)),
         tag: Tag {
             record: record.clone(),
             unit: String::new(),
         },
-        program: "sh".into(),
-        args: claude_args(&record, &parts.claude, folder, launch.args),
+        program: parts.claude.clone(),
+        args: claude_flags(&record, launch.args),
         hooks: launch.hooks,
         rule: launch.rule,
         prompt: started.prompt,
