@@ -31282,3 +31282,65 @@ files = ["crates/kapel/src/pagescreation.rs", "crates/kapel/src/pageslive.rs", "
 size = 100
 check = "cargo test -p kapel -- pagescreation"
 what = """R-142, R-124. Implement add_project in crates/kapel (HostLive in pageslive.rs): register_existing in pagescreation.rs does the same registration as kapel register (split register_at out of register_in in wire_register.rs) for a local folder or one on a connected device, with the chosen connection and system, hands the project to Newcomers so it is served, and returns the reason text on failure (not a project, name taken, device unknown). Test, failing before: the action records project_registered with the chosen system and connection; a folder that is no project is refused with a reason. Draft: the dropped unit's code is on branch unit/U-2697 (`git show unit/U-2697:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-051: SC-141: project notes readable by the owner, composed units' checks refused like cut parts, Windows steps report did not start
+
+[[unit]]
+id = "U-2822"
+item = "P-051"
+title = "A composed unit whose check is not a command is refused with the reason"
+deps = []
+files = ["crates/kapel-wire/src/centercompose.rs"]
+size = 45
+check = "cargo test -p kapel-wire"
+what = """R-058, R-051. In apply_compose (crates/kapel-wire/src/centercompose.rs, the path centerreply.rs calls for DECISION: compose) refuse every unit whose check crate::checkcmd::startable rejects, before anything is recorded, with ApplyError::Refused `part <n>: <why>`, in the same wording as cuts in centercutapply.rs. Test first: a compose with a prose check is refused with the reason and records no event. Fix the existing test's placeholder check so it is a command (for example true)."""
+
+[[unit]]
+id = "U-2823"
+item = "P-051"
+title = "The journal page carries the project's notes and their count"
+deps = []
+files = ["crates/kapel-link/src/journal.rs", "crates/kapel-pages/src/journalpage.rs", "crates/kapel-tui/src/live/card/journal.rs", "crates/kapel-tui/src/live/devices/journal.rs"]
+size = 90
+check = "cargo test -p kapel-link -p kapel-pages -p kapel-tui"
+what = """Project notes are journal events of kind project_note (crates/kapel-wire/src/findings.rs; data fields file, lines, what, check, origin_unit). The owner must be able to read them. In kapel-link add NoteLine {at_ms: u64, unit: Option<String>, file: String, what: String} and to JournalPage the fields notes: Vec<NoteLine> and note_count: u64 (export NoteLine). In journalpage::page fill them when no unit is asked: all project_note events of the asked project over the WHOLE journal (not only the lines of the page, not limited by before_seq), newest first, at most 200 lines, note_count the total. With a unit asked both are empty/0. Add the new fields to the existing constructors in the TUI tests so they compile. Test first: a note older than 200 later events is still in notes, notes are newest first, another project's note is absent."""
+
+[[unit]]
+id = "U-2824"
+item = "P-051"
+title = "The Journal tab of the project card shows a Notes section"
+deps = ["U-2823"]
+files = ["crates/kapel-tui/src/data/journal.rs", "crates/kapel-tui/src/live/card/journal.rs", "crates/kapel-tui/src/sample/card.rs", "crates/kapel-tui/src/pages/card/journal.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """ProjectJournal (crates/kapel-tui/src/data/journal.rs) gets notes (time, unit, file, what) and note_count, mapped from JournalPage in live/card/journal.rs (the real source), empty in the sample (or one sample note if no existing screen test breaks). The Journal tab (pages/card/journal.rs) shows, above the events, a section headed card.head_notes (en: Notes) listing the notes newest first (the page already gives that order): time, unit, then `<file>: <what>`; no section when there are no notes; when note_count is larger than the listed notes a text row card.notes_older. Add the keys to both card locale files (Russian only in the .ru file). Test first: lines() of a journal with two notes has the head and both in the given order; the live mapping keeps them."""
+
+[[unit]]
+id = "U-2825"
+item = "P-051"
+title = "The State tab of the project card shows the number of project notes"
+deps = ["U-2824"]
+files = ["crates/kapel-tui/src/pages/card/state.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 40
+check = "cargo test -p kapel-tui"
+what = """In the State tab (pages/card/state.rs), in the project block, add a key-value row card.notes (en: Notes) with ProjectJournal.note_count taken from app.source.project_journal(name); no row when the source gives no journal. Add the key to both card locale files (Russian only in the .ru file). Test first: the drawn State tab of a source with a journal of 3 notes shows the count."""
+
+[[unit]]
+id = "U-2826"
+item = "P-051"
+title = "A Windows gate step that did not start says why: runner marker and owner side"
+deps = []
+files = ["crates/kapel-runs/src/winrunner.rs", "crates/kapel-runs/src/winowner.rs", "crates/kapel-runs/src/winstep.rs"]
+size = 90
+check = "cargo test -p kapel-runs"
+what = """R-058, R-077. Make the Windows owner side tell a step that did not start from one without a result. (1) winrunner: right after spawn succeeds, the runner writes a marker file next to the result file (path of the result with extension `started`; the step cannot write that folder); remove a leftover one with the result at the start. Give the marker path by one pub(crate) function. (2) winowner::run_step returns Result<i32, Option<String>>: Err(Some(why)) when the step did not start (prepare, credential or logon failed, or the runner ended without the started marker: why = the error text, never made from the password or credential text), Err(None) for a cancel, a time out or a started step without result. Keep the corelog line. Not on Windows: Err(Some("a Windows gate step runs on Windows only")). (3) winstep maps it with .ok() for now (a later unit reports the text). Windows-only code is cfg(windows): keep it type-correct with care. Tests first (running on Linux): the missing-credential test of winowner expects Err(Some(non-empty)); the marker path function."""
+
+[[unit]]
+id = "U-2827"
+item = "P-051"
+title = "A Windows gate step that did not start is reported like a local one"
+deps = ["U-2826"]
+files = ["crates/kapel-runs/src/winstep.rs", "crates/kapel-runs/src/local.rs"]
+size = 70
+check = "cargo test -p kapel-runs"
+what = """R-058. winstep::exit_of takes unstarted: &mut Vec<Unstarted> (local::Unstarted) and pushes {step name, text} whenever the step did not start: heavy step behind a limiter (text says the limiter cannot wrap a Windows step), a command of several lines, no Windows gate settings, sandbox refusal of a path, cargo home that cannot be made, and run_step's Err(Some(why)). A cancel, a time out or a started step without result pushes nothing. In local.rs exit_of only pass `unstarted` at the cfg!(windows) branch (smallest possible edit, other units change that file). The journal then reports `step did not start: <text>` by the existing findingsjournal path. Test first, running on Linux against winstep::exit_of: heavy step with a limiter and a sandbox without Windows settings each give None and one Unstarted with a non-empty text; a cancelled call gives none."""
