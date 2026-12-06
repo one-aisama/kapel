@@ -756,6 +756,7 @@ dependencies = [
  "kapel-word",
  "serde_json",
  "sha2",
+ "toml",
 ]
 
 [[package]]
