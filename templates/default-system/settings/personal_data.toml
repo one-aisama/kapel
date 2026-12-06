@@ -1,0 +1,11 @@
+name = "personal_data"
+group = "security"
+domain = { values = ["none", "on"] }
+default = "none"
+reason = "a project that is not on a network does not handle personal data by default"
+norm = "personal-data"
+
+[[fact_defaults]]
+fact = "networked"
+default = "on"
+reason = "a networked project may collect personal data of its users, so the rules on personal data apply"

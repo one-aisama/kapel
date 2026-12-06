@@ -1,0 +1,11 @@
+name = "asvs_level"
+group = "security"
+domain = { values = ["none", "1", "2", "3"] }
+default = "none"
+reason = "a project that is not on a network has no verification level to meet, so none is asked for"
+norm = "owasp-asvs"
+
+[[fact_defaults]]
+fact = "networked"
+default = "1"
+reason = "a networked project is reachable by others, so it meets at least the first level of application security verification"
