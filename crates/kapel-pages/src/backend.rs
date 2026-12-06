@@ -5,7 +5,7 @@ use crate::{
     answer, attemptpage, card, connect, connectionactions, conversationpage, create, declared, deviceactions, envpage,
     helpaction, jobs, journalpage, lifecycle, limits, mergepage, metrics, networked, newdefaults, notices, ownerword,
     planoutcome, projects, remarkaction, runpage, sessionactions, stepword, structure, systemactions, systempage, tree,
-    tuisettings, usageaction, versions, viewaction, withdrawunit,
+    tuisettings, untested, usageaction, versions, viewaction, withdrawunit,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{ActLater, Later, Pages, Refusal};
@@ -13,8 +13,8 @@ use kapel_device::DeviceId;
 use kapel_env::declared::Fact;
 use kapel_journal::Recorded;
 use kapel_link::{
-    Action, ConnectionRow, DeviceRow, Done, Health, Machine, NewProject, NotificationKind, Page, Processes,
-    ProjectInfo, ProjectSessions, ProjectSettings, Query,
+    Action, ConnectionRow, CoverageGap, CoveragePage, DeviceRow, Done, Health, Machine, NewProject, NotificationKind,
+    Page, Processes, ProjectInfo, ProjectSessions, ProjectSettings, Query,
 };
 use kapel_plan::PlanFile;
 use kapel_project::{archive, connections::project_connections, projectsystem, registry::registry};
@@ -26,6 +26,8 @@ use kapel_wire::deviceplaces::places_set;
 use kapel_wire::outcomeview::with_outcomes;
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::planview;
+use kapel_wire::reqtopics::gap_topics;
+use kapel_wire::reqtrace::table_of;
 use kapel_wire::systemword::systems_from_journal;
 
 /// Answers the page queries of the client link.
@@ -184,6 +186,7 @@ impl<L: Live> Backend<L> {
             | Query::ProjectMerge { project }
             | Query::ProjectEnvironment { project }
             | Query::ProjectVersions { project }
+            | Query::ProjectCoverage { project }
             | Query::ProjectAttempt { project, .. }
             | Query::ProjectRun { project, .. }
             | Query::Norms { project }
@@ -233,6 +236,7 @@ impl<L: Live> Backend<L> {
                 let page = versions::page(events, p).map_err(|e| Refusal::Refused(e.to_string()))?;
                 Page::ProjectVersions(page)
             }
+            (Query::ProjectCoverage { .. }, Some(p)) => Page::ProjectCoverage(coverage(events, &mut self.live, p)?),
             (Query::ProjectLimits { .. }, Some(p)) => Page::ProjectLimits(limits::rows(events, p)?),
             (Query::ProjectMerge { .. }, Some(p)) => Page::ProjectMerge(mergepage::section(core, p)),
             (Query::ProjectAttempt { unit, .. }, Some(p)) => {
@@ -543,21 +547,47 @@ impl<L: Live> Pages for Backend<L> {
     }
 }
 
+/// The topic gaps of the main branch requirements and the requirements no test names (R-148, R-149).
+fn coverage(events: &[Recorded], live: &mut impl Live, project: &str) -> Result<CoveragePage, Refusal> {
+    let texts = live.main_texts(project);
+    let (requirements, files) =
+        texts.ok_or_else(|| Refusal::Unavailable("no main branch files for this project".to_string()))?;
+    let gaps = gap_topics(events, project, &requirements).map_err(|e| Refusal::Unavailable(e.to_string()))?;
+    let table = table_of(events, project, &requirements, &files).map_err(|e| Refusal::Unavailable(e.to_string()))?;
+    let shown = table.as_ref().map(untested::page);
+    let traced = shown.is_some();
+    let (untested, total, share_percent) = shown.map_or((Vec::new(), 0, 0), |s| (s.untested, s.total, s.share_percent));
+    Ok(CoveragePage {
+        gaps: gaps
+            .into_iter()
+            .map(|(topic, note)| CoverageGap { topic, note })
+            .collect(),
+        untested,
+        total: u32::try_from(total).unwrap_or(u32::MAX),
+        share_percent,
+        traced,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::live::NoLive;
-    use kapel_journal::KAPEL_WIDE;
+    use kapel_env::change::Actor;
+    use kapel_journal::{KAPEL_WIDE, Who};
     use kapel_link::{Folders, MetricFigure, MetricLine, StepState};
     use kapel_metrics::MetricId;
     use kapel_model::Role;
     use kapel_plan::ItemOutcome;
     use kapel_runs::list::Run;
     use kapel_runs::run::{ProjectId, Requirements, RunId, RunKind};
+    use kapel_system::record::Author;
     use kapel_wire::itemoutcome::{OutcomeAsk, record};
     use kapel_wire::planjournal::record_plan_file;
+    use kapel_wire::projectlife::switch_project_system;
     use kapel_wire::settingslog::settings_from_events;
     use kapel_wire::status::record_move_in;
+    use kapel_wire::systemword::{Asked, create_system};
     use kapel_wire::word::words_from_events;
     use serde_json::json;
     use std::path::PathBuf;
@@ -587,6 +617,76 @@ mod tests {
         let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
         let data = json!({"card": card, "package": package});
         put(core, "project_registered", None, data)
+    }
+
+    /// The main branch: three requirements, a gap line and one test file naming two of them.
+    struct MainBranch;
+
+    impl Live for MainBranch {
+        fn main_texts(&mut self, _project: &str) -> Option<(String, Vec<(String, String)>)> {
+            let mut text = "Gap: performance: ask the owner\n".to_string();
+            for number in 1..=3 {
+                text += &format!("### R-00{number} Name\n- What: a\n- Check: test: a\n");
+            }
+            let file = ("a.rs".to_string(), "// covers: R-001\n// covers: R-002".to_string());
+            Some((text, vec![file]))
+        }
+    }
+
+    #[test]
+    fn the_coverage_page_shows_the_gap_and_the_untested_requirement() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-coverage-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        let setting = "name = 'req_characteristics'\ngroup = 'r'\ndomain = { values = ['off', 'on'] }\n\
+                       default = 'on'\nreason = 'x'";
+        let topics = "kind = 'topics'\n[[topic]]\nname = 'performance'\naliases = []";
+        let mark = "kind = 'test_mark'\nlanguage = 'rust'\nextensions = ['rs']\nmarker = 'covers:'";
+        let element = |id: &str, kind: &str, text: &str| json!({"id": id, "kind": kind, "class": "quality", "topic": "other", "enabled": true, "text": text});
+        let elements = [
+            element("req_characteristics", "setting", setting),
+            element("topics", "data", topics),
+            element("mark", "data", mark),
+        ];
+        let system = serde_json::from_value(json!({
+            "name": "web", "logic": "l", "steps": [], "rules": [], "utilities": [], "hooks": [],
+            "watchers": [], "counters": [], "plan_template": "t",
+            "package": {"version": 1, "elements": elements, "docs": []},
+        }))?;
+        let who = |role| Who {
+            role,
+            session: Some("s1".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "p",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        create_system(&mut core, asked, system).map_err(|e| format!("{e:?}"))?;
+        switch_project_system(&mut core, "p", who(Role::Owner), "web").map_err(|e| format!("{e:?}"))?;
+        let query = Query::ProjectCoverage { project: "p".into() };
+        let page = Backend::new(MainBranch).page_at(&core, &query, 0);
+        let expected = CoveragePage {
+            gaps: vec![CoverageGap {
+                topic: "performance".into(),
+                note: "ask the owner".into(),
+            }],
+            untested: vec![3],
+            total: 3,
+            share_percent: 33,
+            traced: true,
+        };
+        assert!(
+            matches!(&page, Ok(Page::ProjectCoverage(p)) if *p == expected),
+            "{page:?}"
+        );
+        let unknown = Backend::new(NoLive).page_at(&core, &query, 0);
+        assert!(matches!(unknown, Err(Refusal::Unavailable(_))), "{unknown:?}");
+        Ok(())
     }
 
     #[test]
