@@ -192,6 +192,7 @@ pub fn record_step(
             if report.exit_code() != 0 {
                 return Err(refused(format!("the form check is red\n{report}")));
             }
+            crate::wire_basereview::recovered_view_word(events, project, &files.repo).map_err(refused)?;
             let role = &files.file.roles.reviewer;
             let requirements = &files.requirements;
             let (review_passed, review) = review_requirements(
