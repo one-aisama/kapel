@@ -640,7 +640,14 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn analyse(name: &str, file: &str, program: &str, line: &str, exit: i32) -> Result<(i32, String), String> {
+    fn analyse(
+        name: &str,
+        file: &str,
+        program: &str,
+        args: &str,
+        line: &str,
+        exit: i32,
+    ) -> Result<(i32, String), String> {
         use std::os::unix::fs::PermissionsExt;
         use std::process::Command;
         let dir = std::env::temp_dir().join(format!("kapel-static-{}-{name}", std::process::id()));
@@ -651,18 +658,18 @@ mod tests {
         if !program.is_empty() {
             let tool = dir.join(program);
             std::fs::create_dir_all(tool.parent().ok_or("no parent")?).map_err(|x| x.to_string())?;
-            std::fs::write(&tool, format!("#!/bin/sh\necho '{line}'\nexit {exit}\n")).map_err(|x| x.to_string())?;
+            std::fs::write(
+                &tool,
+                format!("#!/bin/sh\n[ -z '{args}' ] || [ \"$*\" = '{args}' ] || exit 2\necho '{line}'\nexit {exit}\n"),
+            )
+            .map_err(|x| x.to_string())?;
             std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).map_err(|x| x.to_string())?;
         }
-        let path = format!(
-            "{}:{}",
-            dir.join("bin").display(),
-            std::env::var("PATH").unwrap_or_default()
-        );
-        let out = Command::new("bash")
+        std::os::unix::fs::symlink("/usr/bin/sed", dir.join("bin/sed")).map_err(|x| x.to_string())?;
+        let out = Command::new("/bin/bash")
             .arg(&script)
             .current_dir(&dir)
-            .env("PATH", path)
+            .env("PATH", dir.join("bin"))
             .output()
             .map_err(|x| x.to_string())?;
         let _ = std::fs::remove_dir_all(&dir);
@@ -677,34 +684,40 @@ mod tests {
     fn the_static_analysis_runs_the_analyser_of_each_stack() -> Result<(), String> {
         let cargo = "bin/cargo";
         let wrong = "src/lib.rs:7:5: error: this is wrong";
-        let (code, out) = analyse("red", "Cargo.toml", cargo, wrong, 101)?;
+        let (code, out) = analyse("red", "Cargo.toml", cargo, "", wrong, 101)?;
         assert_eq!(code, 1);
         assert!(out.contains("finding: src/lib.rs:7 | error: this is wrong"), "{out}");
-        assert_eq!(analyse("green", "Cargo.toml", cargo, wrong, 0)?.0, 0);
-        assert_eq!(analyse("none", "notes.txt", cargo, wrong, 101)?, (0, String::new()));
-        let (code, out) = analyse("python", "pyproject.toml", "", "", 0)?;
+        assert_eq!(analyse("green", "Cargo.toml", cargo, "", wrong, 0)?.0, 0);
+        assert_eq!(analyse("none", "notes.txt", cargo, "", wrong, 101)?, (0, String::new()));
+        let (code, out) = analyse("python", "pyproject.toml", "", "", "", 0)?;
         assert_eq!((code, out.trim()), (1, "finding: - | no analyser for python"));
+        let template = "-q -r . -f custom --msg-template finding: {relpath}:{line} | {test_id} {msg}";
         let bandit = analyse(
             "bandit",
             "requirements.txt",
             "bin/bandit",
+            template,
             "finding: a.py:3 | B101 assert used",
             1,
         )?;
         assert_eq!(bandit, (1, "finding: a.py:3 | B101 assert used\n".to_string()));
-        assert_eq!(analyse("bandit-green", "requirements.txt", "bin/bandit", "", 0)?.0, 0);
-        let (code, out) = analyse("ts-missing", "package.json", "", "", 0)?;
+        assert_eq!(
+            analyse("bandit-green", "requirements.txt", "bin/bandit", template, "", 0)?.0,
+            0
+        );
+        let (code, out) = analyse("ts-missing", "package.json", "", "", "", 0)?;
         assert_eq!((code, out.trim()), (1, "finding: - | no analyser for typescript"));
         let eslint = "node_modules/.bin/eslint";
         let (code, out) = analyse(
             "ts",
             "package.json",
             eslint,
+            ". -f unix",
             "src/a.ts:4:2: Unexpected any [Error/no-explicit-any]",
             1,
         )?;
         assert_eq!((code, out.trim()), (1, "finding: src/a.ts:4 | Unexpected any"));
-        assert_eq!(analyse("ts-green", "package.json", eslint, "", 0)?.0, 0);
+        assert_eq!(analyse("ts-green", "package.json", eslint, ". -f unix", "", 0)?.0, 0);
         Ok(())
     }
 
