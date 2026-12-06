@@ -51,7 +51,7 @@ fn selected(app: &App, win: &Win) -> Option<(String, Vec<String>, usize)> {
         let records = app.source.connection_records(&project.name);
         let rows = rows_of(&project.name, &records);
         let names: Vec<String> = records.iter().map(|r| r.name.clone()).collect();
-        for (at, row) in rows
+        for (at, _) in rows
             .iter()
             .enumerate()
             .filter(|(_, row)| matches(&win.query, &row_text(row)))
