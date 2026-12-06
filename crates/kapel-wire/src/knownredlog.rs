@@ -1,0 +1,126 @@
+//! Known red of an existing project, recorded in the journal and replayed (R-112).
+
+use crate::base::draft_in;
+use kapel_core::core::{Core, CoreError};
+use kapel_gate::knownred::KnownRed;
+use kapel_journal::Recorded;
+use kapel_model::Role;
+use kapel_project::card::ProjectKind;
+use kapel_project::registry::registry;
+use serde_json::json;
+
+const KIND: &str = "known_red_recorded";
+
+/// The known red of the project: the names of its latest event; empty when none was recorded.
+pub fn known_red(events: &[Recorded], project: &str) -> KnownRed {
+    let latest = events.iter().rev().map(Recorded::event);
+    let mut own = latest.filter(|e| e.kind == KIND && e.project == project);
+    let names = own.find_map(|e| e.data.as_ref()?.get("names")?.as_array().cloned());
+    let names: Vec<String> = names
+        .iter()
+        .flatten()
+        .filter_map(|n| n.as_str().map(str::to_string))
+        .collect();
+    KnownRed::from_names(&names)
+}
+
+/// Journals the failing names of an existing project at a commit; a project that is not registered
+/// as existing is refused.
+pub fn record_known_red(core: &mut Core, project: &str, commit: &str, names: &[String]) -> Result<(), CoreError> {
+    let registered = registry(core.events_after(0))
+        .into_iter()
+        .find(|r| r.card.name == project);
+    if !registered.is_some_and(|r| r.card.kind == ProjectKind::Existing) {
+        return Err(CoreError::JournalFault(format!(
+            "project {project} is not registered as an existing project: it has no known red"
+        )));
+    }
+    let mut event = draft_in(project, KIND, Role::Program, None, json!({"names": names}));
+    event.commit = Some(commit.to_string());
+    core.record(event)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testdir::TestDir;
+    use kapel_env::class::{Class, Element, ElementKind, Topic};
+    use kapel_env::package::{Package, Version};
+    use kapel_journal::Who;
+    use kapel_project::card::register;
+    use kapel_project::registry::registration_event;
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn open(name: &str, kinds: &[(&str, ProjectKind)]) -> Result<Core, Box<dyn std::error::Error>> {
+        let dir = TestDir::new("knownredlog", name)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let package = Package {
+            version: Version(1),
+            elements: vec![Element {
+                id: "a".into(),
+                kind: ElementKind::Guard,
+                class: Class::Quality,
+                topic: Topic::Other,
+                enabled: true,
+                text: "x".into(),
+            }],
+            docs: vec![],
+        };
+        for (number, (project, kind)) in (1..).zip(kinds) {
+            let card = register(number, project, kind.clone(), &package).map_err(|e| format!("{e:?}"))?;
+            let who = Who {
+                role: Role::Owner,
+                session: None,
+                env: None,
+                model: None,
+            };
+            core.record(registration_event(&card, who)?)?;
+        }
+        Ok(core)
+    }
+
+    #[test]
+    fn the_latest_event_wins() -> Result<(), Box<dyn std::error::Error>> {
+        let mut core = open("latest", &[("p", ProjectKind::Existing)])?;
+        assert_eq!(known_red(core.events_after(0), "p"), KnownRed::default());
+        record_known_red(&mut core, "p", "c1", &names(&["a", "b"]))?;
+        record_known_red(&mut core, "p", "c2", &names(&["b"]))?;
+        let known = known_red(core.events_after(0), "p");
+        assert_eq!(known, KnownRed::from_names(&names(&["b"])));
+        let last = core.events_after(0).last().map(|r| r.event().commit.clone());
+        assert_eq!(last, Some(Some("c2".to_string())));
+        Ok(())
+    }
+
+    #[test]
+    fn projects_stay_apart() -> Result<(), Box<dyn std::error::Error>> {
+        let both = [("p", ProjectKind::Existing), ("q", ProjectKind::Existing)];
+        let mut core = open("apart", &both)?;
+        record_known_red(&mut core, "p", "c1", &names(&["a"]))?;
+        record_known_red(&mut core, "q", "c2", &names(&["z"]))?;
+        assert_eq!(
+            known_red(core.events_after(0), "p"),
+            KnownRed::from_names(&names(&["a"]))
+        );
+        assert_eq!(
+            known_red(core.events_after(0), "q"),
+            KnownRed::from_names(&names(&["z"]))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_project_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+        let mut core = open("refused", &[("fresh", ProjectKind::New)])?;
+        let refused = record_known_red(&mut core, "fresh", "c1", &names(&["a"]));
+        assert!(refused.is_err_and(|e| e.to_string().contains("fresh")));
+        let unknown = record_known_red(&mut core, "nobody", "c1", &[]);
+        assert!(unknown.is_err());
+        assert_eq!(known_red(core.events_after(0), "fresh"), KnownRed::default());
+        Ok(())
+    }
+}
