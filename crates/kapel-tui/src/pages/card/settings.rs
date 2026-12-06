@@ -147,7 +147,7 @@ impl PageImpl for Settings {
                 );
                 if links.is_some_and(|links| win.sel == 2 + links + limits) {
                     toggle_networked(app, name);
-                } else if let Some(limit) = selected_limit(app, name, win.sel) {
+                } else if selected_limit(app, name, win.sel).is_some() {
                     app.edit = Some(Edit {
                         kind: EditKind::Limit,
                         label: "card.limit_entry".to_owned(),
