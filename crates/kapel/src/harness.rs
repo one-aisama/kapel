@@ -613,7 +613,7 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
         let started = kapel_sessions::start_executor(request, "demo", "U-1", plan, &statuses, &rules, None)
             .map_err(|refused| refused.error)?;
         let error = harness.launch(&started).err().ok_or("a missing claude was started")?;
-        assert!(error.contains("No such file"), "{error}");
+        assert!(error.contains("os error 2"), "{error}");
         assert!(
             dir.0.join("units").join("U-1").is_dir(),
             "the unit folder is made before the start"
