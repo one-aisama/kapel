@@ -28750,3 +28750,95 @@ files = ["crates/kapel/src/wire_secrets.rs"]
 size = 50
 check = "cargo test -p kapel wire_secrets"
 what = """R-070, R-102. In wire_secrets.rs `secrets` also returns the (name, value) of every variable that a `[[project_key]]` entry of the config names in `env`, so the journal and the core log scrub it even when its name carries no secret mark. Tests: a variable named in a project key entry is scrubbed whatever its name; a variable not named stays as before; an empty value is not scrubbed."""
+
+# ---------- units added by a sub-center for item P-063: SC-115: signs of tests and types per language as system data (R-146, R-157)
+
+[[unit]]
+id = "U-2587"
+item = "P-063"
+title = "kapel-env: element kind Signs, a data element the gate reads and agents never get"
+deps = []
+files = ["crates/kapel-env/src/class.rs", "crates/kapel-env/src/package.rs", "crates/kapel-env/src/normmark.rs", "crates/kapel-wire/src/systemgift.rs", "crates/kapel-pages/src/norms.rs", "crates/kapel-system/src/feed/claude_code.rs"]
+size = 70
+check = "cargo test -p kapel-env -p kapel-wire -p kapel-pages -p kapel-system"
+what = """Part of R-146: signs of a language are data of the system. Add ElementKind::Signs in crates/kapel-env/src/class.rs (doc: a declaration of the signs of tests and types of one language, TOML text, never run, never given to agents). Add a method ElementKind::is_declaration() that is true for Setting, Norm and Signs, and use it instead of the matches!(.., Setting | Norm) tests at every place that treats settings and norms as not runnable and not a rule (find them with grep for ElementKind::Setting; at least kapel-env normmark.rs, kapel-wire systemgift.rs, kapel-pages norms.rs, kapel-system feed/claude_code.rs). A Signs element validates in the package like a Setting: non-blank text. Tests: serde round trip of the new kind; a package with a Signs element validates; the system gift of an element of kind Signs gives no check and no rule."""
+
+[[unit]]
+id = "U-2588"
+item = "P-063"
+title = "kapel-code: the signs of one language read from TOML text"
+deps = []
+files = ["crates/kapel-code/src/signsdata.rs", "crates/kapel-code/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-code"
+what = """Part of R-146. New module crates/kapel-code/src/signsdata.rs (add to lib.rs): pub struct LanguageSigns { language: String, extensions: Vec<String>, method: Method, test_start: Vec<String>, skip: Vec<String>, checks: Vec<String>, type_widening: Vec<String> } with Method {RustAttributes, Lines} (TOML values rust_attributes and lines; default lines). pub fn parse_signs(text: &str) -> Result<LanguageSigns, SignsError> via toml and serde. Refusals: blank language; no extension; a blank pattern in any list; method lines with an empty test_start or empty checks. type_widening may be empty: that means the language has no type signs ('types not checked'). pub fn types_checked(&self) -> bool. pub fn for_extension(all: &[LanguageSigns], ext: &str) -> Option<&LanguageSigns>. Engine names no language. Tests: a full text parses; each refusal; for_extension; empty type_widening gives types_checked false."""
+
+[[unit]]
+id = "U-2589"
+item = "P-063"
+title = "kapel-code: test signs of a language that has no attribute syntax, by line patterns"
+deps = ["U-2588"]
+files = ["crates/kapel-code/src/linesigns.rs", "crates/kapel-code/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-code"
+what = """Part of R-146. New module crates/kapel-code/src/linesigns.rs (add to lib.rs): pub fn add_line_signs(signs: &mut kapel_gate::weaken::TestSigns, path: &str, source: &str, language: &LanguageSigns) that fills TestSigns the way crates/kapel-code/src/testsigns.rs does for Rust: a test starts at a line whose trimmed text starts with a test_start pattern; its key is '<path>::<name>' where name is the text after the matched pattern up to the first character that is not a letter, digit, underscore, quote, space or dash (trim quotes and spaces); the body is the lines up to the next test start or the end of the file; checks = the number of occurrences of the checks patterns in the body; the test is skipped (signs.skipped gets the key) when a skip pattern occurs in the body or in the up to two lines before the test start line; same key twice sums checks. No thresholds. Use only the data of the given LanguageSigns. Tests with data written in the test for a Python-like and a TypeScript-like language: checks counted, skip on the line before and inside, two tests with bodies separated, no test lines gives empty signs."""
+
+[[unit]]
+id = "U-2590"
+item = "P-063"
+title = "kapel-code: weakened tests of a change judged by the signs of each file's language"
+deps = ["U-2589"]
+files = ["crates/kapel-code/src/testchange.rs", "crates/kapel-code/src/signsdata.rs", "crates/kapel-wire/src/codegate.rs", "crates/kapel-wire/src/gatepath.rs", "crates/kapel/src/wire_weakening.rs"]
+size = 80
+check = "cargo test -p kapel-code -p kapel-wire -p kapel"
+what = """Part of R-146. In crates/kapel-code/src/testchange.rs make weakened_tests take the list of signs: weakened_tests(old, new, signs: &[LanguageSigns]). For each file, pick the LanguageSigns by file extension (signsdata::for_extension); method RustAttributes uses testsigns::add_signs, method Lines uses linesigns::add_line_signs; a file whose extension has no signs is ignored. Update the callers: crates/kapel-wire/src/codegate.rs find_weakenings gets a new parameter signs_of_languages: &[LanguageSigns] (the type signs parameter stays); callers gatepath.rs and crates/kapel/src/wire_weakening.rs pass for now a builtin list made by a new fn kapel_code::signsdata::builtin_rust() -> LanguageSigns (language rust, extension rs, method RustAttributes), so behaviour does not change until the system gives signs. Tests: existing ones pass; a Lines-method language file with a deleted test and with an added skip mark gives both findings; a file of an unknown extension gives none."""
+
+[[unit]]
+id = "U-2591"
+item = "P-063"
+title = "Default system content: signs of Rust, TypeScript and Python"
+deps = ["U-2587", "U-2590"]
+files = ["templates/default-system/signs/rust.toml", "templates/default-system/signs/typescript.toml", "templates/default-system/signs/python.toml", "crates/kapel/src/defaultsystem.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """Part of R-157 and R-146; the engine names no language, the content does. Add templates/default-system/signs/rust.toml (language rust, extensions [rs], method rust_attributes, type_widening [] with a comment that Rust types are not widened this way, so the card says types not checked), typescript.toml (extensions ts, tsx; method lines; test_start [it(, test(, it.each, test.each]; skip [.skip(, xit(, xtest(, it.todo(, test.todo(]; checks [expect(, assert]; type_widening [': any', 'as any', '<any>', 'any[]']) and python.toml (extension py; test_start ['def test_', 'async def test_']; skip ['@pytest.mark.skip', '@unittest.skip', 'pytest.skip(', 'self.skipTest(', '@pytest.mark.xfail']; checks ['assert ', 'self.assert', 'pytest.raises']; type_widening ['Any', ': object', '# type: ignore']). In crates/kapel/src/defaultsystem.rs add a SIGNS list (name, text via include_str!) and make elements() add one element per entry: id signs-<name>, kind Signs, class Quality, enabled. Test: all three parse with kapel_code::signsdata::parse_signs; the default package validates; a Python source that adds a skip mark to a test is found as a skipped test by testchange::weakened_tests with the parsed python signs (R-157 check). Keep default_package's version number logic as it is, raising it by one if the code does that for changed content."""
+
+[[unit]]
+id = "U-2592"
+item = "P-063"
+title = "kapel-wire: the unit gate judges tests and types by the signs of the project's system"
+deps = ["U-2591"]
+files = ["crates/kapel-wire/src/gatepath.rs", "crates/kapel-wire/src/codegate.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Part of R-146. The gate path (crates/kapel-wire/src/gatepath.rs settle_unit_gate, codegate.rs) reads the elements of kind Signs of the project's system package (the package of the project's system at the unit's env_version; reuse the way the gate path or systemchecks.rs already reads the system's checks), parses each with kapel_code::signsdata::parse_signs, and passes them to find_weakenings; the type signs are built from every language's type_widening patterns with the language's extensions (a TypeSign per extension and pattern) plus the declared ones of .kapel/project.toml as now. When the system has no Signs elements the builtin Rust signs and the TypeScript default signs stay (as today), so a custom system without signs works as before. A Signs element that does not parse is a gate error that names the element id. Remove nothing else. Tests: a system with python signs and a unit that adds a skip mark to a python test gives a red weakened tests step; a system with no Signs elements behaves as before; a broken Signs element names its id."""
+
+[[unit]]
+id = "U-2593"
+item = "P-063"
+title = "weakening_check setting switches the weakened tests and types steps"
+deps = ["U-2592"]
+files = ["crates/kapel-wire/src/gatepath.rs", "crates/kapel-wire/src/codegate.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """Part of R-157 and R-144. In the gate path, read the effective value of the setting weakening_check of the project (kapel-wire declaredvalue.rs effective_settings over the journal events; value on or off; the default is on). With off both steps weakened tests and weakened types are not run: no step result for them and one code_check event per step with exit null and a finding line 'switched off by setting weakening_check'. With on nothing changes. Security-class settings are unaffected; this one is class quality. Tests: off gives no red from a weakening and the journal says why; on gives red; a setting never changed gives on."""
+
+[[unit]]
+id = "U-2594"
+item = "P-063"
+title = "Skeleton step refuses a stack language without test signs"
+deps = ["U-2591"]
+files = ["crates/kapel-project/src/signcover.rs", "crates/kapel-project/src/lib.rs", "crates/kapel-project/src/localproject.rs", "crates/kapel/src/wire_skeleton.rs"]
+size = 90
+check = "cargo test -p kapel-project -p kapel"
+what = """Part of R-146. The project file .kapel/project.toml may declare languages = ["python", ...] (names as in the language field of the signs of the system). Add the field to the project file reader (crates/kapel-project/src/localproject.rs, optional, default empty) and a pure fn in a new module crates/kapel-project/src/signcover.rs: missing_test_signs(languages: &[String], signed: &[String]) -> Vec<String> (declared languages with no signs, sorted, case-insensitive compare). In crates/kapel/src/wire_skeleton.rs after the parts run, the Skeleton step does not pass while a declared language has no Signs element in the project's system: the failure names the language (the way failed_checks ids are given with the skeleton; follow the existing refusal path). Tests: signcover unit tests; a skeleton with a declared language that the system has no signs for is refused naming it; with signs it passes."""
+
+[[unit]]
+id = "U-2595"
+item = "P-063"
+title = "Project card says 'types not checked' for a language without type signs"
+deps = ["U-2594"]
+files = ["crates/kapel-pages/src/typescover.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/src/card.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
+size = 80
+check = "cargo test -p kapel-pages"
+what = """Part of R-146. On the project card (crates/kapel-pages, where the card of the project is built; find the card page of a project with its Settings or overview section) add a line per declared language (languages key of .kapel/project.toml) whose signs in the project's system have empty type_widening and no declared type_signs for its extensions: 'types not checked: <language>'. A pure fn types_not_checked(languages: &[String], signs: &[kapel_code::signsdata::LanguageSigns]) -> Vec<String> in crates/kapel-pages/src/typescover.rs (new module, add to lib.rs). The Russian text lives under locales/ the way other card texts do (follow the existing locale mechanism; English key and text, the Russian translation of the same line in the ru file). Tests: pure fn cases (rust has none, typescript has some); the card shows the line for a declared Rust language."""
