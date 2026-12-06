@@ -21,7 +21,7 @@ use crate::findingsjournal::{self, CheckFindings, Told};
 use crate::mutantlist::BUSY;
 use crate::mutantlist::ListAsk;
 use crate::mutantpick::MutantPick;
-use crate::mutantrun::{MutantAsk, gate_exit, run_in_clone};
+use crate::mutantrun::{MutantAsk, finding_line, gate_exit, run_in_clone, survived_text};
 use crate::suite::{Suites, unrun};
 use crate::unitdirs::base_of;
 
@@ -264,14 +264,16 @@ fn mutants_exit(ask: &MutantAsk, cancel: &AtomicBool, told: Option<(&Sender<Told
     match &judged {
         Err(error) => eprintln!("kapel: no result for the mutants of {}: {error}", ask.commit),
         Ok(run) if !run.survivors.is_empty() => {
-            eprintln!("kapel: mutants of {} survived: {:?}", ask.commit, run.survivors);
+            for (at, change) in &run.survivors {
+                eprintln!("{}", finding_line(at, change));
+            }
             if let Some((to, unit)) = told {
-                let place = |at: &LineRef| Finding {
+                let place = |(at, change): &(LineRef, String)| Finding {
                     place: Place::Line {
                         file: at.path.clone(),
                         line: at.line,
                     },
-                    text: "a mutant of this line survived".to_owned(),
+                    text: survived_text(change),
                 };
                 // A feed that is gone journals nothing any more.
                 drop(to.send(Told::Findings(CheckFindings {
@@ -664,6 +666,7 @@ mod tests {
             one.findings.iter().map(|found| found.place.clone()).collect::<Vec<_>>(),
             [at]
         );
+        assert_eq!(one.findings[0].text, "mutant survived: c");
         Ok(())
     }
 
