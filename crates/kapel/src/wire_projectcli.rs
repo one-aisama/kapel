@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use crate::localconfig::local_config_text;
 use crate::projectfiles::{load_project, load_project_or};
+use crate::wire_rebaseline::record_rebaseline;
 use crate::wire_register::{record_default_system, register_event};
 use crate::wire_secrets::secrets;
 use crate::wire_steps::{StepEnv, record_step, waits_for_word};
@@ -93,6 +94,19 @@ pub fn step(journal: &Path, socket: &Path, project: &Path, step_name: &str, env:
             "step {} done; next {}",
             step.label(),
             next.map_or("none", Step::label)
+        ))
+    })
+}
+
+/// Makes the next baseline of the changed requirements, with what changed and why; owner-word items are raised when refused.
+pub fn rebaseline(journal: &Path, socket: &Path, project: &Path, what: &str, why: &str) -> Result<String, String> {
+    on_stopped_core(journal, socket, |core| {
+        let event = record_rebaseline(project, core, who(Role::Program), what, why, &step_env()?)?;
+        let number = event.data.as_ref().and_then(|data| data["number"].as_u64());
+        core.record(event).map_err(|e| format!("{e:?}"))?;
+        Ok(format!(
+            "baseline {} made",
+            number.map_or_else(String::new, |n| n.to_string())
         ))
     })
 }

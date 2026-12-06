@@ -13,7 +13,7 @@ use kapel::serving::Serving;
 use kapel::stop::stop;
 use kapel::tuicore::{TuiCore, launch};
 use kapel::wingate::RUNNER;
-use kapel::wire_projectcli::{on_stopped_core, register, run, run_step};
+use kapel::wire_projectcli::{on_stopped_core, rebaseline, register, run, run_step};
 use kapel_core::channel::{UnixStream, connect};
 use kapel_core::core::Core;
 use kapel_core::failures::agent_check_unavailable;
@@ -32,7 +32,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] [--project <dir>]... [--device <id> (with exactly one --project)] | start [--journal <path>] [--socket <path>] [--project <dir>]... | status [--socket <path>] | stop [--socket <path>] | register --project <dir> --kind new|existing [--journal <path>] [--socket <path>] | step <step> --project <dir> [--journal <path>] [--socket <path>] | device list | device connect <id> --project <folder> [--journal <path>] | tui [--sample] [--lang ru|en] [--shot <id> [WxH]]";
+const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] [--project <dir>]... [--device <id> (with exactly one --project)] | start [--journal <path>] [--socket <path>] [--project <dir>]... | status [--socket <path>] | stop [--socket <path>] | register --project <dir> --kind new|existing [--journal <path>] [--socket <path>] | step <step> --project <dir> [--journal <path>] [--socket <path>] | baseline --project <dir> --what <text> --why <text> [--journal <path>] [--socket <path>] | device list | device connect <id> --project <folder> [--journal <path>] | tui [--sample] [--lang ru|en] [--shot <id> [WxH]]";
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
@@ -67,6 +67,13 @@ enum Command {
     Step {
         step: String,
         project: PathBuf,
+        journal: Option<PathBuf>,
+        socket: Option<PathBuf>,
+    },
+    Baseline {
+        project: PathBuf,
+        what: String,
+        why: String,
         journal: Option<PathBuf>,
         socket: Option<PathBuf>,
     },
@@ -106,14 +113,19 @@ fn parse(args: &[String]) -> Result<Command, &'static str> {
         None
     };
     let (mut journal, mut socket, mut kind, mut device) = (None, None, None, None);
+    let (mut what, mut why) = (None, None);
     let mut projects = Vec::new();
     while let Some(flag) = rest.next().filter(|_| !matches!(name, None | Some("--version"))) {
         let value = rest.next().map(PathBuf::from).ok_or(USAGE)?;
         match flag {
             "--journal" if !matches!(name, Some("status" | "stop")) => journal = Some(value),
             "--socket" => socket = Some(value),
-            "--project" if matches!(name, Some("serve" | "start" | "register" | "step")) => projects.push(value),
+            "--project" if matches!(name, Some("serve" | "start" | "register" | "step" | "baseline")) => {
+                projects.push(value)
+            }
             "--device" if name == Some("serve") => device = Some(value.to_str().ok_or(USAGE)?.to_string()),
+            "--what" if name == Some("baseline") => what = Some(value.to_string_lossy().into_owned()),
+            "--why" if name == Some("baseline") => why = Some(value.to_string_lossy().into_owned()),
             "--kind" if name == Some("register") => {
                 kind = Some(match value.to_str() {
                     Some("new") => ProjectKind::New,
@@ -151,6 +163,13 @@ fn parse(args: &[String]) -> Result<Command, &'static str> {
         Some("step") => Ok(Command::Step {
             step: step.ok_or(USAGE)?,
             project: projects.pop().ok_or(USAGE)?,
+            journal,
+            socket,
+        }),
+        Some("baseline") => Ok(Command::Baseline {
+            project: projects.pop().ok_or(USAGE)?,
+            what: what.ok_or(USAGE)?,
+            why: why.ok_or(USAGE)?,
             journal,
             socket,
         }),
@@ -442,6 +461,15 @@ fn main() {
             journal,
             socket,
         } => run("step", paths(journal, socket), |j, s| run_step(j, s, &project, &step)),
+        Command::Baseline {
+            project,
+            what,
+            why,
+            journal,
+            socket,
+        } => run("baseline", paths(journal, socket), |j, s| {
+            rebaseline(j, s, &project, &what, &why)
+        }),
         Command::DeviceList => device_list(&|k| std::env::var(k).ok(), &mut std::io::stdout()),
         Command::DeviceConnect { id, project, journal } => run("device connect", paths(journal, None), |j, s| {
             device_connect(j, s, &id, &project)
@@ -590,8 +618,31 @@ mod tests {
                 socket: None
             })
         );
+        let base = parse(&args(&[
+            "kapel",
+            "baseline",
+            "--project",
+            "d",
+            "--what",
+            "w",
+            "--why",
+            "y",
+        ]));
+        assert_eq!(
+            base,
+            Ok(Command::Baseline {
+                project: "d".into(),
+                what: "w".into(),
+                why: "y".into(),
+                journal: None,
+                socket: None
+            })
+        );
         for bad in [
             &["kapel", "nope"][..],
+            &["kapel", "baseline", "--project", "d", "--what", "w"],
+            &["kapel", "baseline", "--what", "w", "--why", "y"],
+            &["kapel", "step", "stack", "--what", "w"],
             &["kapel", "register", "--project", "d"],
             &["kapel", "register", "--kind", "new"],
             &["kapel", "register", "--project", "d", "--kind", "old"],
