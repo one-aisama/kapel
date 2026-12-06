@@ -79,6 +79,7 @@
 | `crates/kapel-env/src/rulefollowup.rs` | What follows a violated text rule: a plan item to make it a guard or check, or a clarification (R-087). |
 | `crates/kapel-env/src/rulescore.rs` | Where a rule is put, and the rules core must not be longer than its limit, or the check is red (R-085). |
 | `crates/kapel-env/src/violation.rs` | Record of a violated text rule: which rule, where, who (R-087). |
+| `crates/kapel-gate/src/addedfinding.rs` | A finding of an added reviewer question must name a rule or a requirement (R-147). |
 | `crates/kapel-gate/src/batch.rs` | One review for a batch of small units of one module, one verdict each (R-057). |
 | `crates/kapel-gate/src/counter.rs` | Unit failure counter across all gates: the cut finer decision (R-048, R-059). |
 | `crates/kapel-gate/src/fixsize.rs` | Size verdict with the tolerance for the fix round after a failed review (R-035). |
