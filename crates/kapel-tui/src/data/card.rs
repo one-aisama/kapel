@@ -243,6 +243,39 @@ pub struct Versions {
     pub rows: Vec<VersionLine>,
 }
 
+/// The value of one entry of a metric (R-105, R-107).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum MetricValue {
+    /// A number shown with one decimal.
+    Number(String),
+    Share {
+        part: u64,
+        whole: u64,
+    },
+    NotChecked,
+    NoData,
+}
+
+impl MetricValue {
+    /// The text at the right edge of a row.
+    pub fn label(&self) -> String {
+        match self {
+            Self::Number(n) => n.clone(),
+            Self::Share { part, whole } => format!("{part}/{whole}"),
+            Self::NotChecked => t("card.metric_not_checked"),
+            Self::NoData => t("card.metric_no_data"),
+        }
+    }
+}
+
+/// One metric of a project: its name, definition and keyed values.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Metric {
+    pub name: String,
+    pub definition: String,
+    pub entries: Vec<(String, MetricValue)>,
+}
+
 /// What the project card reads and does.
 pub trait CardSource {
     /// The structure of the project with this name.
@@ -286,6 +319,11 @@ pub trait CardSource {
 
     /// The versions of the project with this name.
     fn versions(&self, _project: &str) -> Option<Versions> {
+        None
+    }
+
+    /// The metrics of the project with this name.
+    fn metrics(&self, _project: &str) -> Option<Vec<Metric>> {
         None
     }
 
@@ -366,6 +404,7 @@ mod tests {
         assert_eq!(Bare.merge_state("p"), None);
         assert_eq!(Bare.environment("p"), None);
         assert_eq!(Bare.versions("p"), None);
+        assert_eq!(Bare.metrics("p"), None);
         assert_eq!(Bare.limits("p"), Vec::new());
         assert_eq!(Bare.set_limit("p", "n", 1, "y"), Err(Refusal::Unavailable));
         assert!(Bare.connections_to_choose().is_empty());
