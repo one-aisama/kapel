@@ -7,13 +7,17 @@ use std::sync::mpsc::Sender;
 use std::thread::JoinHandle;
 
 use kapel_code::mutants::LineRef;
+use kapel_env::declared::Value;
 use kapel_gate::place::{Finding, Place};
 use kapel_gate::steps::StepResult;
+use kapel_journal::Recorded;
 use kapel_model::RunOutcome;
 use kapel_project::fastchecks::Mutants;
 use kapel_project::localproject::LocalProject;
 use kapel_runs::local::{GateRun, Limiter, Step, run_gate_telling};
 use kapel_runs::sandbox::Sandbox;
+use kapel_wire::declaredvalue::effective_settings;
+use kapel_wire::quarantinelog::replay;
 use kapel_wire::systemchecks::{SystemCheck, SystemChecksError};
 use kapel_wire::unitclone::create_unit_folder;
 
@@ -121,7 +125,19 @@ pub fn spawn_gate(
         None,
         None,
         MutantPick::default(),
+        None,
     )
+}
+
+/// The names of the tests of `project` that are out of the gate; `None` unless the setting
+/// `flaky_quarantine` is on (R-150).
+pub(crate) fn quarantined(events: &[Recorded], project: &str) -> Option<Vec<String>> {
+    let settings = effective_settings(events, project).unwrap_or_default();
+    let on = settings.iter().any(|one| {
+        let set = &one.setting;
+        set.declaration.name == "flaky_quarantine" && set.current == Value::Text("on".to_owned())
+    });
+    on.then(|| replay(events, project).1.out_of_gate())
 }
 
 /// [`spawn_gate`] whose owner can receive on the other end of `started` the name of each step
@@ -131,6 +147,7 @@ pub fn spawn_gate(
 /// list command gives a busy report with no step run, as a busy step does (R-072). With
 /// `mutants`, a green gate gets one more step that runs them in the same clone (R-056), unless
 /// `pick` says the unit gets none; the reason is then a note of the check `mutants` (R-154).
+/// With `quarantined`, each step gets in `KAPEL_QUARANTINED` the file of these names (R-150).
 #[allow(clippy::too_many_arguments, reason = "each is one input of the gate thread")]
 pub(crate) fn spawn_gate_telling(
     repo: PathBuf,
@@ -146,6 +163,7 @@ pub(crate) fn spawn_gate_telling(
     findings: Option<Sender<Told>>,
     mutants: Option<Mutants>,
     pick: MutantPick,
+    quarantined: Option<Vec<String>>,
 ) -> JoinHandle<GateRun> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     std::thread::spawn(move || {
@@ -155,10 +173,21 @@ pub(crate) fn spawn_gate_telling(
             eprintln!("kapel: no gate for unit {unit:?}: {error}");
             return unrun(&steps, false);
         }
-        let sandbox = Sandbox {
+        let mut sandbox = Sandbox {
             project: Some(project.clone()),
             ..crate::wingate::sandbox()
         };
+        if let Some(names) = quarantined {
+            let file = folder.join(".git").join("kapel-quarantined");
+            let lines: String = names.iter().map(|name| format!("{name}\n")).collect();
+            if let Err(error) = std::fs::write(&file, lines) {
+                eprintln!("kapel: no gate for unit {unit:?}: the quarantined tests are not written: {error}");
+                drop(std::fs::remove_dir_all(&folder));
+                return unrun(&steps, false);
+            }
+            let path = file.to_string_lossy().into_owned();
+            sandbox.vars.insert("KAPEL_QUARANTINED".to_owned(), path);
+        }
         let mut busy = false;
         let expanded = suites.expand(steps.clone(), &folder, &units, &limiter, &sandbox, &mut busy);
         if busy {
@@ -542,6 +571,7 @@ mod tests {
                 None,
                 Some(mutants),
                 MutantPick::default(),
+                None,
             );
             let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
             let got: Vec<_> = gate.steps.iter().map(|one| (one.name.as_str(), one.exit)).collect();
@@ -592,6 +622,7 @@ mod tests {
                 Some(to.clone()),
                 Some(mutants),
                 pick,
+                None,
             );
             let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
             let names: Vec<_> = gate.steps.iter().map(|one| one.name.as_str()).collect();
@@ -642,6 +673,7 @@ mod tests {
                 Some(to.clone()),
                 Some(mutants),
                 MutantPick::default(),
+                None,
             );
             let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
             if run == "true" {
@@ -708,6 +740,7 @@ mod tests {
             Some(to),
             Some(mutants),
             MutantPick::default(),
+            None,
         );
         let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
         let got: Vec<_> = gate.steps.iter().map(|one| (one.name.as_str(), one.exit)).collect();
@@ -781,6 +814,7 @@ mod tests {
                 None,
                 None,
                 MutantPick::default(),
+                None,
             );
             let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
             assert_eq!(gate.outcome(), want);
@@ -838,6 +872,7 @@ mod tests {
             None,
             Some(mutants),
             MutantPick::default(),
+            None,
         );
         let run = thread.join().map_err(|_| "the gate thread panicked")?;
         assert!(run.limiter_busy);
@@ -876,6 +911,7 @@ mod tests {
                 None,
                 None,
                 MutantPick::default(),
+                None,
             );
             let run = thread.join().map_err(|_| "the gate thread panicked")?;
             assert_eq!(run.limiter_busy, busy);
@@ -886,6 +922,78 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&log)?.lines().count(), 1);
             assert_eq!(std::fs::read_dir(&units)?.count(), 0);
         }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_steps_get_the_file_of_quarantined_tests_only_when_names_are_given() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let temp = Temp::new("quarantined")?;
+        let commit = temp.git(&["rev-parse", "HEAD"])?;
+        let names = vec!["t1".to_owned(), "t2".to_owned()];
+        for (given, check) in [
+            (
+                Some(names),
+                r#"test "$(cat "$KAPEL_QUARANTINED")" = "$(printf 't1\nt2')""#,
+            ),
+            (None, r#"test -z "${KAPEL_QUARANTINED+set}""#),
+        ] {
+            let thread = spawn_gate_telling(
+                temp.0.join("repo"),
+                temp.0.join("units"),
+                "U-1".to_owned(),
+                commit.clone(),
+                vec![step("check", check, false, 30)],
+                Limiter::default(),
+                "demo".to_owned(),
+                Arc::default(),
+                None,
+                Suites::default(),
+                None,
+                None,
+                MutantPick::default(),
+                given,
+            );
+            let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
+            assert_eq!(gate.outcome(), RunOutcome::Green, "{check}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_names_are_told_only_while_the_setting_is_on() -> Result<(), Box<dyn std::error::Error>> {
+        use kapel_env::change::Actor;
+        let owner = kapel_journal::Who {
+            role: kapel_model::Role::Owner,
+            session: None,
+            env: None,
+            model: None,
+        };
+        let dir = crate::testdir::TestDir::new("gatejob", "quarantine-setting")?;
+        let mut core = kapel_core::core::Core::open(&dir.join("j.jsonl"))?;
+        crate::firststart::prepare(&mut core)?;
+        let kind = kapel_project::card::ProjectKind::New;
+        let registered = crate::wire_register::register_event(core.events_after(0), "demo", kind, owner.clone())?;
+        core.record(registered.ok_or("registered twice")?.1)?;
+        kapel_wire::projectlife::switch_project_system(&mut core, "demo", owner, "default")
+            .map_err(|e| format!("{e:?}"))?;
+        let known = ["P-1".to_owned()];
+        kapel_wire::quarantinelog::record_quarantine(&mut core, "demo", "t1", "P-1", &known, true)?;
+        assert_eq!(quarantined(core.events_after(0), "demo"), Some(vec!["t1".to_owned()]));
+        let all = effective_settings(core.events_after(0), "demo")?;
+        let settings: Vec<_> = all.into_iter().map(|one| one.setting).collect();
+        let off = Value::Text("off".to_owned());
+        kapel_wire::declaredlog::override_setting(
+            &mut core,
+            "demo",
+            &settings,
+            "flaky_quarantine",
+            off,
+            &Actor::Center,
+            "test",
+        )?;
+        assert_eq!(quarantined(core.events_after(0), "demo"), None);
         Ok(())
     }
 }

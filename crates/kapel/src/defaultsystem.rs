@@ -673,7 +673,6 @@ mod tests {
         line: &str,
         exit: i32,
     ) -> Result<(i32, String), String> {
-        use std::os::unix::fs::PermissionsExt;
         use std::process::Command;
         let dir = std::env::temp_dir().join(format!("kapel-static-{}-{name}", std::process::id()));
         std::fs::create_dir_all(dir.join("bin")).map_err(|x| x.to_string())?;
@@ -685,12 +684,11 @@ mod tests {
         if !program.is_empty() {
             let tool = dir.join(program);
             std::fs::create_dir_all(tool.parent().ok_or("no parent")?).map_err(|x| x.to_string())?;
-            std::fs::write(
+            crate::testdir::write_exec(
                 &tool,
-                format!("#!/bin/sh\n[ -z '{args}' ] || [ \"$*\" = '{args}' ] || exit 2\necho '{line}'\nexit {exit}\n"),
+                &format!("#!/bin/sh\n[ -z '{args}' ] || [ \"$*\" = '{args}' ] || exit 2\necho '{line}'\nexit {exit}\n"),
             )
             .map_err(|x| x.to_string())?;
-            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).map_err(|x| x.to_string())?;
         }
         std::os::unix::fs::symlink("/usr/bin/sed", dir.join("bin/sed")).map_err(|x| x.to_string())?;
         let out = Command::new("/bin/bash")

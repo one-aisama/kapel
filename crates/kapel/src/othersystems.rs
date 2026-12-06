@@ -9,19 +9,22 @@ use kapel_device::Os;
 use kapel_gate::mark::{Fingerprint, GateMark};
 use kapel_gate::required::system_name;
 use kapel_gate::results::RunDecision;
-use kapel_gate::steps::Gate;
+use kapel_gate::steps::{Gate, StepResult};
+use kapel_gate::systemstore::OsResultStore;
 use kapel_journal::Recorded;
 use kapel_model::RunOutcome;
 use kapel_runs::local::Step;
+use kapel_wire::inbox::record_item;
 use kapel_wire::settingslog::device_loss_retries;
 use kapel_wire::systemgate::{record_system_mark, system_store};
+use kapel_word::{InboxItem, InboxKind};
 use serde_json::json;
 
 use crate::recover::program_event;
 use crate::remoteclone::RemoteRepo;
 use crate::reviews::ReviewCtx;
 use crate::systemsgate::{pick, spawn_system_gate};
-use crate::systemwait::{ask_for_system, withdraw_system_wait};
+use crate::systemwait::{ask_for_system, is_waiting, withdraw_system_wait};
 
 /// The journal kind of one more try of a gate with no result.
 const RETRIED: &str = "system_gate_retried";
@@ -135,6 +138,11 @@ impl OtherSystems {
             }
             gates.swap_remove(index);
         }
+        let planned = steps(system);
+        if planned.is_empty() {
+            refuse(core, ctx, unit, system, &mut store, fingerprint)?;
+            return Ok(true);
+        }
         let further = further_tries(core, ctx, (unit, commit), system);
         let Some(remote) = pick(&self.fleet, system, further) else {
             ask_for_system(core, ctx.project, unit, system)?;
@@ -142,7 +150,7 @@ impl OtherSystems {
         };
         withdraw_system_wait(core, ctx.project, unit, system)?;
         let (repo, commit) = (ctx.repo.to_path_buf(), commit.to_owned());
-        let thread = spawn_system_gate(remote, repo, unit.to_owned(), commit, steps(system));
+        let thread = spawn_system_gate(remote, repo, unit.to_owned(), commit, planned);
         gates.push(Gating {
             system,
             fingerprint,
@@ -150,6 +158,42 @@ impl OtherSystems {
         });
         Ok(false)
     }
+}
+
+/// Refuses a required system that has no gate step: no device is asked, the owner is told once, and
+/// a red mark with the reason settles the unit as rework instead of a wait (R-064).
+fn refuse(
+    core: &mut Core,
+    ctx: &ReviewCtx,
+    unit: &str,
+    system: Os,
+    store: &mut OsResultStore,
+    fingerprint: Fingerprint,
+) -> Result<(), CoreError> {
+    let name = system_name(system);
+    let reason = format!("the project requires {name} and no gate step is marked for it");
+    let id = format!("no-gate-step-{}-{unit}-{name}", ctx.project);
+    if !is_waiting(core, &id) {
+        let item = InboxItem::new(&id, ctx.project, InboxKind::DeviceNeeded, &reason, unit)
+            .map_err(|error| CoreError::JournalFault(format!("{error:?}")))?;
+        let mut event = program_event(ctx.project, "system_gate_refused", Some(unit));
+        event.data = Some(json!({"system": name, "reason": reason}));
+        core.record(event)?;
+        record_item(core, &item)?;
+    }
+    let steps = vec![StepResult {
+        name: reason,
+        exit: Some(1),
+    }];
+    record_system_mark(
+        core,
+        ctx.project,
+        store,
+        unit,
+        system,
+        GateMark::from_gate(&Gate { steps }, fingerprint),
+    )?;
+    Ok(())
 }
 
 /// The further tries of the gate of `system` journalled for the unit and commit under the
@@ -288,6 +332,39 @@ mod tests {
         assert_eq!(data["mark"]["outcome"], json!(expected), "{run}");
         let fingerprint = Fingerprint::of(&commit, "env-1");
         assert_eq!(data["mark"]["fingerprint"], json!(fingerprint));
+        Ok(())
+    }
+
+    #[test]
+    fn a_required_system_with_no_gate_step_is_refused_once_with_the_reason() -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new("othersystems-nosteps", "exit 99");
+        let (commit, repo) = (fixture.commit(), fixture.0.join("repo"));
+        let mut core = Core::open(&fixture.0.join("j.jsonl"))?;
+        let mut others = OtherSystems::new(BTreeMap::from([("dev-a".to_owned(), Arc::new(fixture.remote()))]));
+        let ctx = ReviewCtx {
+            repo: &repo,
+            project: "proj-a",
+            env_version: "env-1",
+            system: Os::Linux,
+        };
+        for _ in 0..3 {
+            let ready = others.ready(&mut core, &ctx, "U-1", &commit, &[Os::Windows], Os::Linux, &|_| {
+                Vec::new()
+            });
+            assert!(ready);
+        }
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        let kinds: Vec<_> = events.clone().map(|e| e.kind.as_str()).collect();
+        assert_eq!(
+            kinds[1..],
+            ["system_gate_refused", "inbox_item_added", "system_gate_result"]
+        );
+        let reason = "the project requires windows and no gate step is marked for it";
+        let mark = events.next_back().and_then(|e| e.data.as_ref()).ok_or("no mark")?;
+        assert_eq!(
+            (&mark["mark"]["outcome"], &mark["mark"]["failed_steps"]),
+            (&json!("red"), &json!([reason]))
+        );
         Ok(())
     }
 

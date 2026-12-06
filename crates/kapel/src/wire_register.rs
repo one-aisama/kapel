@@ -1,7 +1,9 @@
 //! Registration of a project in the common journal, with the default environment package (R-108).
 
 use crate::defaultsystem::elements;
-use crate::projectfiles::load_project;
+use crate::localconfig::local_config_text;
+use crate::localdevices::connect_device;
+use crate::projectfiles::{load_project, load_project_or};
 use kapel_core::channel::connect;
 use kapel_core::core::Core;
 use kapel_core::protocol::Response;
@@ -15,6 +17,7 @@ use kapel_project::projectfolders::{DeviceFolder, ProjectFolders, folders_event}
 use kapel_project::projectsystem::current_system;
 use kapel_project::registry::{register_next, registration_event, registry};
 use kapel_system::shipped::DEFAULT_SYSTEM;
+use kapel_wire::planrebuild::from_journal;
 use kapel_wire::projectlife::switch_project_system;
 use kapel_wire::systemword::systems_from_journal;
 use serde_json::{Value, json};
@@ -108,6 +111,12 @@ pub fn register_in(core: &mut Core, folder: &Path, kind: ProjectKind) -> Result<
     ))
 }
 
+/// Connects the device `id` for the project of `folder` on `core`.
+pub fn connect_in(core: &mut Core, config: &str, id: &str, folder: &Path) -> Result<String, String> {
+    let files = load_project_or(folder, |name| from_journal(core.events_after(0), name))?;
+    connect_device(core, config, id, &files.file.name)
+}
+
 /// Sends the owner command to a core that answers on `socket`; `None` when no core answers. The core records it
 /// with its own journal handle and acts on it at its next tick (R-142).
 pub fn ask_core(socket: &Path, command: &str, args: &Value) -> Option<Result<String, String>> {
@@ -124,26 +133,39 @@ pub fn ask_core(socket: &Path, command: &str, args: &Value) -> Option<Result<Str
     }))
 }
 
-/// Does the `register_project` commands recorded after `handled`; a failure is printed.
-pub fn apply_requests(core: &mut Core, handled: &mut u64) {
-    let asked: Vec<(u64, Value)> = core
+/// Does the `register_project` and `connect_device` commands recorded after `handled`; a failure is printed.
+/// Without `config` a connection reads the local config of this machine.
+pub fn apply_requests(core: &mut Core, handled: &mut u64, config: Option<&str>) {
+    let asked: Vec<(u64, String, Value)> = core
         .events_after(*handled)
         .iter()
         .map(Recorded::event)
         .filter(|e| e.kind == "owner_command")
         .filter_map(|e| {
             let data = e.data.as_ref()?;
-            (data["command"] == "register_project").then(|| (e.seq, data["args"].clone()))
+            Some((e.seq, data["command"].as_str()?.to_owned(), data["args"].clone()))
         })
         .collect();
-    for (seq, args) in asked {
+    for (seq, command, args) in asked {
         *handled = seq;
         let folder = args["folder"].as_str().unwrap_or_default();
-        let done = serde_json::from_value(args["kind"].clone())
-            .map_err(|e| e.to_string())
-            .and_then(|kind| register_in(core, Path::new(folder), kind));
+        let done = match command.as_str() {
+            "register_project" => serde_json::from_value(args["kind"].clone())
+                .map_err(|e| e.to_string())
+                .and_then(|kind| register_in(core, Path::new(folder), kind)),
+            "connect_device" => config
+                .map_or_else(
+                    || local_config_text(&|k| std::env::var(k).ok()),
+                    |text| Ok(text.to_owned()),
+                )
+                .and_then(|text| {
+                    let id = args["id"].as_str().unwrap_or_default();
+                    connect_in(core, &text, id, Path::new(folder))
+                }),
+            _ => continue,
+        };
         if let Err(error) = done {
-            eprintln!("kapel serve: register_project {folder}: {error}");
+            eprintln!("kapel serve: {command} {folder}: {error}");
         }
     }
 }
@@ -308,8 +330,8 @@ mod tests {
         let args = json!({"folder": project.0, "kind": ProjectKind::New});
         core.record_owner_command("register_project", &args)?;
         let mut handled = 0;
-        apply_requests(&mut core, &mut handled);
-        apply_requests(&mut core, &mut handled);
+        apply_requests(&mut core, &mut handled, None);
+        apply_requests(&mut core, &mut handled, None);
         assert_eq!(kinds(&core, "project_registered"), 1);
         Ok(())
     }
