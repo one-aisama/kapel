@@ -28063,3 +28063,25 @@ files = ["crates/kapel/src/sessionnotes.rs"]
 size = 60
 check = "cargo test -p kapel --lib sessionnotes"
 what = """sessionnotes.rs in the kapel crate takes answered_items from the shared helper and drops its own copy; its tests stay and pass (R-006)."""
+
+# ---------- units added by a sub-center for item P-038: SC-121: role model and usage action in the TUI
+
+[[unit]]
+id = "U-2522"
+item = "P-038"
+title = "TUI data and Live: set a role model and the usage action of a system"
+deps = []
+files = ["crates/kapel-tui/src/data/systems.rs", "crates/kapel-tui/src/sample/systems.rs", "crates/kapel-tui/src/live/systemset.rs", "crates/kapel-tui/src/live/other.rs", "crates/kapel-tui/src/live.rs"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """Wiring rule: the real path (kapel tui / kapel serve / the core) must call the new code; never a constant instead of a check; tests use the link stand-in or the core with the stand-in claude. R-013, R-039, R-106: add SystemsSource::set_role_model(system, role, model, why) and set_usage_action(system, action) (both default Err(Refusal::Unavailable)) in data/systems.rs; sample impl in sample/systems.rs (recorded into the sample history); Live in new live/systemset.rs sending Action::SetRoleModel{system, role, model, why} and Action::SetUsageAction{system, action} (`stop` or `hand_over`); hook into the SystemsSource impl of Live in live/other.rs (small edit). Tests: exact actions, refused and unavailable mapping."""
+
+[[unit]]
+id = "U-2523"
+item = "P-038"
+title = "TUI system page: keys to change a role model and the usage action"
+deps = ["U-2522"]
+files = ["crates/kapel-tui/src/pages/system.rs", "crates/kapel-tui/src/app.rs", "locales/tui/systems.en.toml", "locales/tui/systems.ru.toml"]
+size = 95
+check = "cargo test -p kapel-tui"
+what = """Wiring rule: the real path (kapel tui / kapel serve / the core) must call the new code; never a constant instead of a check; tests use the link stand-in or the core with the stand-in claude. R-013, R-039: on the system page (pages/system.rs) key 'm' opens the text entry (new EditKind::RoleModel in app.rs, texts in locales/tui systems ru and en) for 'role model' (two words, role one of center, sub_center, executor, reviewer, runner); committing calls set_role_model with the reason 'owner' and says the result; wrong word count or role says so and sends nothing. Key 'u' opens an entry for the usage action (stop or hand_over) and calls set_usage_action. Add both keys to the hint line. Tests through the sample app: the sample history shows the change; invalid input sends nothing."""
