@@ -13,6 +13,7 @@ pub mod releaselog;
 pub mod remark;
 pub mod testmarks;
 pub mod topics;
+pub mod tracegate;
 pub mod view;
 pub mod wording;
 
