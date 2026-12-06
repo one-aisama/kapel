@@ -5,6 +5,7 @@ use crate::sessionnumbers::next_name;
 use crate::viewdesk::{self, ViewCall};
 use kapel_core::core::Core;
 use kapel_core::failures::core_started;
+use kapel_gate::counter::{CounterAction, StuckReason};
 use kapel_journal::{Event, Recorded};
 use kapel_plan::{PlanFile, UsageReading};
 use kapel_sessions::{SessionRecord, SessionState, created_event};
@@ -19,8 +20,10 @@ use kapel_wire::connlimit::limited_connections;
 use kapel_wire::handovertext::handover_text;
 use kapel_wire::inbox::{record_item, waiting_from_events};
 use kapel_wire::reportcase::{self, Report};
+use kapel_wire::reviewcounter::review_counter;
 use kapel_wire::session::{record_created, registry_of};
 use kapel_wire::subcentercase::case_owner;
+use kapel_wire::unitcounter::counter_settings;
 use kapel_wire::viewchange::ViewRequest;
 use kapel_wire::waveanswer;
 use kapel_wire::wavereview::{self, Review};
@@ -394,29 +397,80 @@ fn record_review_give_up(core: &mut Core, project: &str, review: &Review, reason
             review.wave
         );
     }
-    let id = format!("wave-review-gave-up-{project}-{}", review.seq);
+    let title = format!("The review of wave {} is given up: {reason}", review.wave);
+    tell_owner(core, project, review, ("wave-review-gave-up", &title));
+    count_review(core, project, review);
+}
+
+/// Counts the give-up in the review counter, records its failures and action and, when the loop is stuck, tells the
+/// owner once for this review (R-048).
+fn count_review(core: &mut Core, project: &str, review: &Review) {
+    let events = core.events_after(0);
+    let Ok(settings) = counter_settings(events, project) else {
+        return;
+    };
+    let (counter, action) = review_counter(events, project, &settings);
+    let name = match action {
+        CounterAction::Continue => "continue",
+        CounterAction::CutFiner => "cut_finer",
+        CounterAction::Stuck { .. } => "stuck",
+    };
+    let data = json!({"failures": counter.failures, "action": name});
+    let event = review_event(project, "review_counter", review, data);
+    let CounterAction::Stuck { reason, .. } = action else {
+        return record_or_say(core, event);
+    };
+    record_or_say(core, event);
+    let seen = |e: &Recorded| e.event().kind == "review_stuck" && e.event().cause == Some(review.seq);
+    if core.events_after(0).iter().any(seen) {
+        return;
+    }
+    let reason = match reason {
+        StuckReason::TwoCutsFailed => "two_cuts_failed",
+        StuckReason::NoMovement => "no_movement",
+    };
+    record_or_say(
+        core,
+        review_event(project, "review_stuck", review, json!({"reason": reason})),
+    );
+    let title = format!("The review loop of wave {} is stuck: {reason}", review.wave);
+    tell_owner(core, project, review, ("wave-review-stuck", &title));
+}
+
+/// A program event of the review loop of `project`, caused by the review and with no unit.
+fn review_event(project: &str, kind: &str, review: &Review, data: Value) -> Event {
+    Event {
+        kind: kind.into(),
+        project: project.into(),
+        cause: Some(review.seq),
+        data: Some(data),
+        ..core_started(false)
+    }
+}
+
+/// Records an event of the review loop; a failure is only said.
+fn record_or_say(core: &mut Core, event: Event) {
+    let kind = event.kind.clone();
+    if let Err(e) = core.record(event) {
+        eprintln!("kapel: cannot record {kind}: {e}");
+    }
+}
+
+/// Tells the owner once per review, by an inbox item of the id `prefix` and the review's seq.
+fn tell_owner(core: &mut Core, project: &str, review: &Review, (prefix, title): (&str, &str)) {
+    let id = format!("{prefix}-{project}-{}", review.seq);
     if waiting_from_events(core.events_after(0))
         .iter()
         .any(|item| item.id == id)
     {
         return;
     }
-    let title = format!("The review of wave {} is given up: {reason}", review.wave);
-    let item = InboxItem::new(
-        &id,
-        project,
-        InboxKind::CenterQuestion,
-        &title,
-        &review.wave.to_string(),
-    );
+    let item = InboxItem::new(&id, project, InboxKind::CenterQuestion, title, &review.wave.to_string());
     if let Err(e) = item
         .map_err(|e| format!("{e:?}"))
         .and_then(|item| record_item(core, &item).map_err(|e| format!("{e:?}")))
     {
-        eprintln!(
-            "kapel: cannot tell the owner of the give-up of wave {}: {e}",
-            review.wave
-        );
+        eprintln!("kapel: cannot tell the owner about wave {}: {e}", review.wave);
     }
 }
 
@@ -712,6 +766,58 @@ done
         desk.advance(&mut core, UsageReading { percent: 10 });
         assert_eq!(called(&core, "wave_review_gave_up"), 4);
         assert_eq!(called(&core, "center_called"), calls);
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn repeated_failed_reviews_of_an_ended_wave_are_counted_and_end_stuck() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, parts) = stuck_unit("counter")?;
+        let plan = PLAN.replace("wave=1\n", "wave=2\n[[item]]\nid='P'\ntitle='t'\nwave=1\n");
+        let mut desk = CenterDesk::new(parts, 80);
+        desk.parts.plan = kapel_plan::parse_plan(&plan).map_err(|e| format!("{e:?}"))?;
+        let ended = json!({"wave": 1, "open_items": ["P"]});
+        for _ in 0..12 {
+            core.record(event("demo", "wave_ended", Role::Program, None, ended.clone()))?;
+            desk.advance(&mut core, UsageReading { percent: 10 });
+            let number = desk.open.as_ref().map(|call| call.0.clone()).ok_or("no review call")?;
+            desk.dropped(&mut core, &number, None);
+            if called(&core, "review_stuck") > 0 {
+                break;
+            }
+        }
+        let events = core.events_after(0);
+        let counted = events.iter().map(|e| e.event()).filter(|e| e.kind == "review_counter");
+        let rows: Vec<_> = counted
+            .map(|e| (e.unit.clone(), e.data.clone().unwrap_or_default()))
+            .collect();
+        let gave_up = called(&core, "wave_review_gave_up");
+        assert_eq!(rows.len(), gave_up);
+        assert_eq!(rows[0], (None, json!({"failures": 1, "action": "continue"})));
+        assert!(rows.iter().any(|(_, data)| data["action"] == "cut_finer"));
+        assert_eq!(
+            rows.last().map(|(_, data)| data["action"].clone()),
+            Some(json!("stuck"))
+        );
+        let stuck = events
+            .iter()
+            .map(|e| e.event())
+            .filter(|e| e.kind == "review_stuck")
+            .count();
+        assert_eq!(stuck, 1);
+        let stuck = events
+            .iter()
+            .map(|e| e.event())
+            .find(|e| e.kind == "review_stuck")
+            .ok_or("no stuck")?;
+        let seq = stuck.cause.ok_or("no cause")?;
+        let items = waiting_from_events(events);
+        assert!(
+            items
+                .iter()
+                .any(|item| item.id == format!("wave-review-stuck-demo-{seq}"))
+        );
+        assert_eq!(items.len(), gave_up + 1);
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
