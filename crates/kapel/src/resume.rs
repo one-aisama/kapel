@@ -1,21 +1,26 @@
 //! The restart state of one feed: orphaned units are given out again (R-010, R-015, R-099).
 //!
 //! Held merges need nothing here: the held set lives in memory only, so a restarted feed tries a queued unit again.
-//! A review in progress needs nothing either: the orphaned unit is given out again and its new executor hands in.
+//! A unit handed in before the restart is not orphaned: its commit goes back to the reviews and their gate.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use kapel_core::core::Core;
 use kapel_journal::Recorded;
 use kapel_plan::{PlanFile, UsageReading};
 use kapel_wire::buildloop::Signal;
 
-use crate::recover::{recover, to_give_out};
+use crate::recover::{handed_in, recover, to_give_out};
+use crate::reviews::Reviews;
+use crate::unitdirs::base_of;
 
 /// What the feed remembers of its restart.
 #[derive(Default)]
 pub struct Resume {
     recovered: bool,
+    /// The units and commits whose hand-in the recovery found, until the reviews take them.
+    handed: Vec<(String, String)>,
     /// The usage percent of the latest reading.
     percent: Option<u32>,
     /// At the last Rework of each unit: the usage percent and the number of its latest `unit_orphaned` event.
@@ -43,6 +48,11 @@ impl Resume {
                 return signals;
             }
             self.recovered = true;
+            let events = core.events_after(0);
+            let units = plan.units.iter().map(|u| u.id.clone());
+            self.handed = units
+                .filter_map(|unit| handed_in(events, project, &unit).map(|commit| (unit, commit)))
+                .collect();
         }
         for unit in to_give_out(core.events_after(0), project, plan) {
             let orphaned = (core.events_after(0).iter().rev().map(Recorded::event))
@@ -56,14 +66,28 @@ impl Resume {
         }
         signals
     }
+
+    /// Gives the reviews each hand-in the recovery found, with the base of its unit folder under `units`.
+    pub fn reopen(&mut self, units: &Path, reviews: &mut Reviews) {
+        for (unit, commit) in self.handed.drain(..) {
+            match base_of(units, &unit) {
+                Some(base) => reviews.handed_in(&unit, &commit, &base),
+                None => eprintln!("kapel: unit {unit} has no base, its hand-in is not gated"),
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::reviews::ReviewCtx;
+    use kapel_device::card::Os;
+    use kapel_gate::steps::Gate;
     use kapel_journal::state::STATUS_KIND;
+    use kapel_runs::local::GateRun;
     use kapel_runs::run::RunId;
-    use kapel_wire::runevents::record_run_queued;
+    use kapel_wire::runevents::{record_run_queued, record_run_started};
     use serde_json::json;
 
     #[test]
@@ -104,6 +128,55 @@ mod tests {
         resume.reading(Some(&UsageReading { percent: 30 }));
         assert!(resume.signals(&mut core, "p", &plan).is_empty());
         drop(std::fs::remove_file(&path));
+        Ok(())
+    }
+
+    #[test]
+    fn a_handed_in_unit_goes_to_its_gate_and_gets_no_new_executor() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("kapel-resume-handed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("U-1.base"), "b0")?;
+        let units =
+            ["U-1", "U-2"].map(|id| format!("[[unit]]\nid='{id}'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n"));
+        let plan = kapel_plan::parse_plan(&format!("wave = 1\n{}", units.concat())).map_err(|e| format!("{e:?}"))?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for (run, unit) in [(1, "U-1"), (2, "U-2")] {
+            let mut status = crate::recover::program_event("p", STATUS_KIND, Some(unit));
+            status.data = Some(json!({"status": "running"}));
+            core.record(status)?;
+            record_run_queued(&mut core, "p", RunId(run), unit)?;
+            record_run_started(&mut core, "p", RunId(run), unit, "d")?;
+        }
+        let mut handed = crate::recover::program_event("p", "result_handed_in", Some("U-1"));
+        handed.data = Some(json!({"unit": "U-1", "commit": "c1"}));
+        core.record(handed)?;
+        let (mut resume, mut reviews) = (Resume::default(), Reviews::default());
+        let signals = resume.signals(&mut core, "p", &plan);
+        assert_eq!(signals, [Signal::Rework { unit: "U-2".into() }]);
+        resume.reopen(&dir, &mut reviews);
+        let waits = (core.events_after(0).iter().map(Recorded::event))
+            .filter(|e| e.kind == "review_waits_batch")
+            .map(|e| e.unit.as_deref());
+        assert_eq!(waits.collect::<Vec<_>>(), [Some("U-1")]);
+        let ctx = ReviewCtx {
+            repo: &dir,
+            project: "p",
+            env_version: "1",
+            system: Os::Linux,
+        };
+        let mut spawned = Vec::new();
+        reviews.advance(&mut core, &ctx, &mut |_, unit, commit, _| {
+            spawned.push(format!("{unit} {commit}"));
+            std::thread::spawn(|| GateRun {
+                gate: Gate { steps: Vec::new() },
+                prepare_output: None,
+                crashed: Vec::new(),
+                limiter_busy: false,
+                unstarted: Vec::new(),
+            })
+        });
+        assert_eq!(spawned, ["U-1 c1"]);
+        drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
 }

@@ -372,6 +372,7 @@ impl Feed for LocalFeed {
         let parts = &self.parts;
         let mut signals = lostfeed::signals(core, &parts.project.name, &parts.host, &mut self.finished);
         signals.extend(self.resume.signals(core, &parts.project.name, &parts.plan));
+        self.resume.reopen(&parts.units, &mut self.reviews);
         self.stops.apply(&self.parts.host, &mut self.stopped, &mut self.held);
         let (repo, host) = (&parts.repo, &parts.host);
         crate::dropped::close(core, repo, &parts.project.name, host, &mut self.stopped);

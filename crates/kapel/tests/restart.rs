@@ -1,4 +1,4 @@
-//! A killed local run resumes: executor, review and a held merge are given out or retried again (R-010, R-099).
+//! A killed local run resumes: the executor is given out, the review restarted and a held merge retried (R-010, R-099).
 #![cfg(target_os = "linux")]
 
 use kapel::serve::{ServeOptions, build_driver};
@@ -168,8 +168,8 @@ fn a_killed_executor_is_given_out_again() -> R {
 }
 
 #[test]
-fn a_killed_review_is_given_out_again() -> R {
-    killed_run("review", &["EXEC"], ("session_created", "reviewer", "REVIEW"), 2)
+fn a_killed_review_gets_a_new_reviewer_and_no_new_executor() -> R {
+    killed_run("review", &["EXEC"], ("session_created", "reviewer", "REVIEW"), 1)
 }
 
 #[test]
