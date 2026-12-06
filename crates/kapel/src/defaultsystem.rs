@@ -294,6 +294,7 @@ pub fn elements() -> Vec<Element> {
         .chain(norms)
         .chain(rules)
         .chain(crate::defaultreq::elements())
+        .chain(crate::defaultrel::elements())
         .collect()
 }
 
