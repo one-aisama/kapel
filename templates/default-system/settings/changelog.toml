@@ -1,0 +1,6 @@
+name = "changelog"
+group = "release"
+domain = { values = ["off", "on"] }
+default = "on"
+reason = "each release lists what changed for its users, so they can see what to expect before they update"
+norm = "keep-a-changelog"

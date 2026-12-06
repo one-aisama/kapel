@@ -79,6 +79,21 @@ const SETTINGS: &[(&str, Class, &str)] = &[
         Class::Security,
         include_str!("../../../templates/default-system/settings/llm_app.toml"),
     ),
+    (
+        "licence_check",
+        Class::Quality,
+        include_str!("../../../templates/default-system/settings/licence_check.toml"),
+    ),
+    (
+        "version_rule",
+        Class::Quality,
+        include_str!("../../../templates/default-system/settings/version_rule.toml"),
+    ),
+    (
+        "changelog",
+        Class::Quality,
+        include_str!("../../../templates/default-system/settings/changelog.toml"),
+    ),
 ];
 
 /// Norms: name, norm text.
@@ -242,6 +257,23 @@ mod tests {
             assert!(!d.reason.is_empty());
             let class = elements().into_iter().find(|e| e.id == name).map(|e| e.class);
             assert_eq!(class, Some(Class::Security));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_release_settings_parse_and_carry_their_defaults() -> Result<(), String> {
+        let expected = [
+            ("licence_check", "report", "spdx"),
+            ("version_rule", "semver", "semver"),
+            ("changelog", "on", "keep-a-changelog"),
+        ];
+        for (name, default, norm) in expected {
+            let d = declared(name)?;
+            assert_eq!(d.group, "release");
+            assert_eq!(d.default, Value::Text(default.into()));
+            assert_eq!(d.norm.as_deref(), Some(norm));
+            assert!(!d.reason.is_empty());
         }
         Ok(())
     }

@@ -1,0 +1,6 @@
+name = "licence_check"
+group = "release"
+domain = { values = ["off", "report", "gate"] }
+default = "report"
+reason = "the licences of the dependencies are checked, so a release does not carry a licence the project cannot use"
+norm = "spdx"
