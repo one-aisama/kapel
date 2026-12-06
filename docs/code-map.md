@@ -635,6 +635,7 @@
 | `crates/kapel-word/src/route.rs` | Routing of a session question to the center or to the owner's inbox (R-006). |
 | `crates/kapel-word/src/word.rs` | The owner's word: ten kinds and the verbatim word record (R-020). |
 | `crates/kapel/src/batchanswer.rs` | A batch reviewer's answer split into one answer for each of its units (R-057). |
+| `crates/kapel/src/bin/standin_claude.rs` | Stand-in claude program: plays the script stored next to this executable. |
 | `crates/kapel/src/cardversions.rs` | The Claude Code versions of the device cards, shared and following the journal (R-005, R-083). |
 | `crates/kapel/src/centerdesk.rs` | The center desk: one center session at a time answers waiting units and ended waves (R-014, R-091, R-039, R-043). |
 | `crates/kapel/src/centerlaunch.rs` | The launch of a center session on this device (R-014, R-091, R-005, R-016). |
