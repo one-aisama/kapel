@@ -99,6 +99,7 @@ pub mod remoteconnect;
 pub mod remoteenv;
 pub mod remotefeed;
 pub mod remotefile;
+pub mod remotefiles;
 pub mod remotehandin;
 pub mod remoteharness;
 pub mod remotelaunch;
