@@ -1,12 +1,13 @@
 //! The files of a remote device read over ssh, for the narrow code tools and the read guard (R-093, R-005).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use kapel_code::codemap::SourceFile;
 use kapel_device::{Os, command_line, run};
 use kapel_sessions::LineCounter;
-use kapel_sessions::codetools::FileSource;
+use kapel_sessions::codetools::{EXTENSIONS, FileSource, MAX_FILES};
 
 use crate::remoteclone::RemoteRepo;
 
@@ -100,7 +101,35 @@ impl FileSource for RemoteFiles {
     }
 
     fn sources(&self) -> Result<(Vec<SourceFile>, bool), String> {
-        Err("listing the files of a remote device is not available yet".to_string())
+        let patterns: Vec<String> = EXTENSIONS.iter().map(|extension| format!("*.{extension}")).collect();
+        let head = ["-C", &self.folder, "grep", "-I", "-n", "--untracked", "-e", "", "--"];
+        let args: Vec<&str> = head.into_iter().chain(patterns.iter().map(String::as_str)).collect();
+        let output = self.remote.git(&args, &[], b"")?;
+        if output.code != 0 {
+            return Err(format!("git grep failed on the device with exit code {}", output.code));
+        }
+        let mut texts: BTreeMap<&str, String> = BTreeMap::new();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        for line in stdout.lines() {
+            let mut parts = line.splitn(3, ':');
+            if let (Some(path), Some(_number), Some(text)) = (parts.next(), parts.next(), parts.next()) {
+                let file = texts.entry(path).or_default();
+                file.push_str(text);
+                file.push('\n');
+            }
+        }
+        let listed = texts.len();
+        let files: Vec<SourceFile> = texts
+            .into_iter()
+            .take(MAX_FILES)
+            .filter(|(_, text)| text.len() <= MAX_BYTES)
+            .map(|(path, text)| SourceFile {
+                path: path.to_string(),
+                text,
+            })
+            .collect();
+        let cut = files.len() < listed;
+        Ok((files, cut))
     }
 }
 
@@ -120,8 +149,32 @@ mod tests {
         let counter = files.line_counter();
         assert_eq!((counter.0)("it's a.txt"), Some(3));
         assert_eq!((counter.0)("missing.txt"), None);
-        assert!(files.sources().is_err());
         Ok(())
+    }
+
+    #[test]
+    fn the_listing_rebuilds_files_in_line_order_and_a_cap_or_failure_is_reported() {
+        let list = Fixture::new("list-a", r"printf 'a.rs:1:fn a() {}\nb.md:1:# b\na.rs:2:  x: 1\n'");
+        let (listed, cut) = RemoteFiles::new(Arc::new(list.remote()), "/w".to_string())
+            .sources()
+            .unwrap();
+        let texts: Vec<(&str, &str)> = listed.iter().map(|f| (f.path.as_str(), f.text.as_str())).collect();
+        assert_eq!(texts, [("a.rs", "fn a() {}\n  x: 1\n"), ("b.md", "# b\n")]);
+        assert!(!cut);
+        let many = Fixture::new(
+            "list-b",
+            r#"i=0; while [ $i -le 5000 ]; do echo "f$i.rs:1:x"; i=$((i+1)); done"#,
+        );
+        let (listed, cut) = RemoteFiles::new(Arc::new(many.remote()), "/w".to_string())
+            .sources()
+            .unwrap();
+        assert_eq!((listed.len(), cut), (5000, true));
+        let bad = Fixture::new("list-c", "echo 'secret text' >&2; echo 'a.rs:1:secret'; exit 3");
+        let error = RemoteFiles::new(Arc::new(bad.remote()), "/w".to_string())
+            .sources()
+            .err()
+            .unwrap_or_default();
+        assert!(error.contains("exit code 3") && !error.contains("secret"), "{error}");
     }
 
     #[test]
