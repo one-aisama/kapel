@@ -29469,3 +29469,15 @@ files = ["crates/kapel/src/firststart.rs"]
 size = 80
 check = "cargo test -p kapel firststart"
 what = """R-155, R-108. In crates/kapel/src/firststart.rs move the construction of the shipped System (name DEFAULT_SYSTEM, logic, plan_template, package: default_package()?) into a private fn shipped_system() -> Result<System, String> used by prepare. When the store already holds DEFAULT_SYSTEM: if it is archived return Ok, else call kapel_wire::systemupdate::update_or_offer(core, &shipped_system()?) and map its Err into the prepare error; a program refusal must not stop the start, so print the text with eprintln! and still return Ok. Tests next to the existing ones: a journal whose default system was recorded from an older package (created from shipped_system() with one element removed or one element text changed, through shipped::created) is brought to the shipped content by prepare, the history holds a revision of role program; a second prepare records nothing more; with a system_changed of the owner role in the journal, prepare records one waiting item (waiting_from_events) and a second prepare no second one."""
+
+# ---------- units added by a sub-center for item P-017: R-133: shared helpers for moving the shell stand-ins of the session tests
+
+[[unit]]
+id = "U-2655"
+item = "P-017"
+title = "Stand-in: save-line action and a launching helper that takes a script"
+deps = []
+files = ["crates/kapel/src/standin.rs", "crates/kapel/src/sessiontask.rs"]
+size = 60
+check = "cargo test -p kapel sessiontask"
+what = """R-133. (1) In crates/kapel/src/standin.rs add the rule action and plain op `save-line<TAB>file`: appends the input line that matched the rule (for a plain op, the last line read) and a newline to the file named; one shared implementation with the other actions; test it in a serve rule. (2) In crates/kapel/src/sessiontask.rs tests add `pub(crate) fn launching_script(script: &str) -> Result<Launching, Box<dyn std::error::Error>>`: a launching like `launching("no-such-program")` whose program is the stand-in installed from `script` with the existing stand_in helper (on every system, Unix too) and whose args are empty; use it inside launching_gated, and add a short test that a launching_script with a serve rule answering the user line starts and gives the result (a copy of the first test of the module with this helper)."""
