@@ -126,6 +126,7 @@ pub mod systemchecks;
 pub mod systemgate;
 pub mod systemgift;
 pub mod systemlife;
+pub mod systemupdate;
 pub mod systemwaits;
 pub mod systemword;
 #[cfg(test)]

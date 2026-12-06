@@ -163,7 +163,7 @@ fn apply(
 }
 
 /// Applies one step of a rewrite to the named system and records it.
-fn take(core: &mut Core, asked: Asked, name: &str, step: &Step, why: &str) -> Result<(), LiveError> {
+pub(crate) fn take(core: &mut Core, asked: Asked, name: &str, step: &Step, why: &str) -> Result<(), LiveError> {
     match step {
         Step::Edit(edit) => change_system(core, asked, name, edit, why),
         Step::Guard { id, change } => change_system_guard(core, asked, name, id, change.clone(), why),
@@ -172,7 +172,7 @@ fn take(core: &mut Core, asked: Asked, name: &str, step: &Step, why: &str) -> Re
 }
 
 /// What to tell when the step is refused only for lack of the owner's word.
-fn word_needed(step: &Step, error: &LiveError) -> Option<String> {
+pub(crate) fn word_needed(step: &Step, error: &LiveError) -> Option<String> {
     let what = match (step, error) {
         (Step::Guard { id, change }, LiveError::Guard(GuardError::Refused(change::ChangeError::OwnerWordRequired))) => {
             format!("the change {change:?} of element {id}")
