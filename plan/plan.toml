@@ -29834,3 +29834,112 @@ files = ["crates/kapel/src/wire_steps.rs"]
 size = 80
 check = "cargo test -p kapel wire_steps"
 what = """R-109, R-028. Defect S2: in crates/kapel/src/wire_steps.rs the Step::BaseVersion arm of record_step: when an owner word with verdict yes stands on target 'base-version/<sha256 of the current requirements>' (words_from_events), skip the reviewer, use review_passed = true and store in the event data review = 'accepted by the owner after N failed rounds' (N from failed_rounds) together with requirements_sha256, so the baseline event holds that the owner accepted it. A change of the requirements after the yes gives a new target, so the word does not carry over. Tests: with the yes word the step is recorded and no claude is started (stand-in that fails when run); after the requirements text changes the step is refused again and the reviewer is asked; a yes of another target does not accept. """
+
+# Item added by a sub-center for the center: SC-135: owner path of the window from the live check
+[[item]]
+id = "P-083"
+title = "Owner path of the window: multi-part questions, add existing project, small defects"
+parent = ["R-124", "R-125", "R-139"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-083: SC-135: owner path of the window from the live check
+
+[[unit]]
+id = "U-2689"
+item = "P-083"
+title = "Window: the refusal reason of an answer is shown, not 'Invalid choice'"
+deps = []
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/work.rs"]
+size = 70
+check = "cargo test -p kapel-tui live"
+what = """R-125, R-124. Defect S3: crates/kapel-tui/src/live.rs act() maps every core refusal to Refusal::Invalid while act_saying() keeps the reason; the answer to a session question (live/work.rs answer by number, around line 218, and send()) uses act(), so the owner saw 'Invalid choice' with no reason. Make the answer paths of live/work.rs (the numbered choice and the Reply::Text send) use act_saying, keeping Refusal::Finished for a refused send to a closed session; check how the work page prints Refusal::Said (crates/kapel-tui/src/pages/work*) and make it show the reason text. Test, failing before: a stand-in link that refuses an Action::Answer with reason 'no such question' makes answering by number give Refusal::Said('no such question'), and the page shows the text. The live-check evidence is in the build center's research folder, the folder of the 2026-12-06 live check whose name starts with live- and ends with 2026-12-06, the one that is not for the PC or the laptop (journal-final.jsonl, seq = line number) next to its note of the same name. """
+
+[[unit]]
+id = "U-2690"
+item = "P-083"
+title = "Core: a question with several parts is answered part by part through the session ask"
+deps = []
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel-pages/src/answer.rs", "crates/kapel-sessions/src/openrequest.rs"]
+size = 100
+check = "cargo test -p kapel-pages answer && cargo test -p kapel pageslive"
+what = """R-139, R-124, R-125. Defect S3: in the live check a three-part AskUserQuestion of a creation session was answered by number keys in the window: after the last digit the window sent Action::Answer with Reply::Answers and the core refused ('Invalid choice', reason hidden; the reason is not proven). Make it visible and prove it: write a test in crates/kapel/src/pageslive.rs (or kapel-pages/src/answer.rs tests) that opens a session whose stand-in claude asks AskUserQuestion with three questions of the shape the real Claude Code gives (read the real input in the live-check evidence: claude-calls.log and the transcripts folder; check the field names of questions, options, multiSelect and the question texts, which are the keys of Reply::Answers) and answers it through the notification id the conversation page gives (session/<number>) with Reply::Answers built from the page's own questions, the way crates/kapel-tui/src/live/work.rs builds it; the test must go through kapel_pages::answer::answer and Host::answer. If it fails, fix the cause (answer_session oldest_open check, group_of, answered_each matching, the question texts the page gives versus the request input, trimming) in the product; if it passes with the evidence shape, find which condition of the live run differs (a second open request on the same session, an inbox item of the same question, a restarted core) by reading the evidence journal and reproduce that one. Every refusal on this path must carry its reason text. Record the found cause in the commit message. The live-check evidence is in the build center's research folder, the folder of the 2026-12-06 live check whose name starts with live- and ends with 2026-12-06, the one that is not for the PC or the laptop (journal-final.jsonl, seq = line number) next to its note of the same name. """
+
+[[unit]]
+id = "U-2691"
+item = "P-083"
+title = "Notifications: every part of a session question is shown and answering there unblocks the session"
+deps = ["U-2690"]
+files = ["crates/kapel-pages/src/notices.rs", "crates/kapel-tui/src/live/notices.rs", "crates/kapel/src/pageslive.rs"]
+size = 100
+check = "cargo test -p kapel-pages notices && cargo test -p kapel-tui live"
+what = """R-124, R-139. Defect S3: for the three-part question the notification title held only the first question (inbox item owner-request/<session>/<n>, kind center_question, options empty, title cut at 70 characters), the window offered a single 'Seen', and answering it wrote the owner word 'Seen' (inbox item answered) while the session stayed blocked. Fix: the notification of a held session question (crates/kapel-pages/src/notices.rs: the session/<number> item whose tool is the question tool, and the held inbox item beside it) carries all the parts: its questions field (kapel_link::Notification.questions) is filled from the live ask (Live::asks, crates/kapel/src/pageslive.rs) with each question and its options, and the Notifications window (crates/kapel-tui/src/live/notices.rs, pages/notices.rs) shows every part numbered and answers them part by part with the number keys, sending Action::Answer with Reply::Answers to the session/<number> notification when the last part is chosen; a 'Seen' answer on the inbox twin of a held question must not be offered. Test, failing before: with a held three-question request the page lists three questions; answering all three through the window source gives one Action::Answer with three answers and the stand-in session receives the answers. The live-check evidence is in the build center's research folder, the folder of the 2026-12-06 live check whose name starts with live- and ends with 2026-12-06, the one that is not for the PC or the laptop (journal-final.jsonl, seq = line number) next to its note of the same name. """
+
+[[unit]]
+id = "U-2692"
+item = "P-083"
+title = "Notifications: Enter on a project question opens the session that asked"
+deps = ["U-2691"]
+files = ["crates/kapel-pages/src/notices.rs", "crates/kapel-tui/src/pages/notices.rs"]
+size = 60
+check = "cargo test -p kapel-pages notices && cargo test -p kapel-tui notices"
+what = """R-124, R-125. Small defect: Enter on a notification of a project question (an inbox item of kind center_question or view_question that comes from a session) opens the project page; it must open the work page of the session (the notification has a session or its id holds owner-request/<session>/..). Find the Enter handling in crates/kapel-tui/src/pages/notices.rs and live/notices.rs; give the Notification of such an item its session (kapel-pages notices.rs sets session: None for inbox items: fill it from the item subject when the item is a held question of a session). Test, failing before: Enter on such a row yields the open-session action for that session number, not the project page. """
+
+[[unit]]
+id = "U-2693"
+item = "P-083"
+title = "Settings page: the limit edit line starts empty and a refused change names its reason"
+deps = ["U-2692"]
+files = ["crates/kapel-tui/src/pages/settings.rs", "crates/kapel-tui/src/live/settings.rs", "locales/tui/settings.en.toml"]
+size = 70
+check = "cargo test -p kapel-tui settings"
+what = """R-106, R-125. Small defects: the limit edit line on the settings page is prefilled with the current value, so typed digits are appended and give a bad number; it must start empty (the current value stays shown beside it). And the refusal text 'The setting could not be changed' (locales/tui/settings.en.toml key refused) must name the reason the core gave: use act_saying in crates/kapel-tui/src/live/settings.rs for the change and show the Refusal::Said text after the fixed text. Find the edit line in crates/kapel-tui/src/pages/settings.rs. Tests, failing before: the edit line is empty when opened on a numeric setting; a core refusal reason is shown. Also add the Russian line if locales/tui has a Russian twin of the key. """
+
+[[unit]]
+id = "U-2694"
+item = "P-083"
+title = "Work card: the owner's word shows at once after it is given"
+deps = ["U-2693"]
+files = ["crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/linkcache.rs"]
+size = 70
+check = "cargo test -p kapel-tui card linkcache"
+what = """R-125, R-124. Small defect: the Work card showed 'Owner's word: none' right after an owner word was given (live check journal seq 2111, owner_word in the journal); not rechecked, so first make it a test: a stand-in link whose card page changes only after the next query, a word given from the card, and the card read again at once; find in crates/kapel-tui/src/live/card.rs and live/card/ and the cache (crates/kapel-tui/src/linkcache.rs) why the old card stays (a cached page not dropped after an action) and fix the cause. Test, failing before: after the word action the next card read asks the link again and shows the word. The live-check evidence is in the build center's research folder, the folder of the 2026-12-06 live check whose name starts with live- and ends with 2026-12-06, the one that is not for the PC or the laptop (journal-final.jsonl, seq = line number) next to its note of the same name. """
+
+[[unit]]
+id = "U-2695"
+item = "P-083"
+title = "Window: the core child started by kapel tui is reaped, no defunct process is left"
+deps = ["U-2694"]
+files = ["crates/kapel/src/tuicore.rs", "crates/kapel/src/detach.rs"]
+size = 60
+check = "cargo test -p kapel tuicore detach"
+what = """R-125, R-010. Small defect: the core process started by kapel tui (crates/kapel/src/tuicore.rs launch / detach.rs start_core) stays <defunct> under the window's process when the core stops, because the Child is dropped without wait. Keep the Child (or a thread) and wait for it when it ends (try_wait in the alive() check or a small thread that calls wait), without killing it. Test, failing before: start a short-lived stand-in program through the same launch path, let it end, call the check that the window already makes (alive/connect) and assert the child's process state is gone (on linux read /proc/<pid>/stat state not 'Z', or use try_wait on the kept child); linux only. """
+
+[[unit]]
+id = "U-2696"
+item = "P-083"
+title = "Register and device connect work while a core runs, and the new project is served at once"
+deps = ["U-2695"]
+files = ["crates/kapel/src/main.rs", "crates/kapel/src/wire_register.rs", "crates/kapel/src/serve.rs"]
+size = 100
+check = "cargo test -p kapel wire_register serve"
+what = """R-142, R-060, R-125. Defect S4: kapel register and kapel device connect refuse while a core runs, and after register nothing was served (journaled_drivers in crates/kapel/src/serve.rs runs at start only), so 'kapel start --project <dir>' was needed. Find where the CLI refuses (crates/kapel/src/main.rs, wire_register.rs, connectionstart.rs and the journal lock) and make these two commands send their request to the running core over its socket (a new kapel_core protocol request or an Action of kapel-link, whichever the existing owner commands use, e.g. owner_command) so the core records the registration with its own journal handle; without a core they work as today. Then the running core serves the newly registered local project without a restart: its serve loop calls journaled_drivers on a changed journal tick and adds the driver (R-060). Tests, failing before: register against a running stand-in core records project_registered once and the core's loop has a driver for the folder after the next tick; device connect likewise records the connection. """
+
+[[unit]]
+id = "U-2697"
+item = "P-083"
+title = "Window: add an existing project (link action and core side)"
+deps = ["U-2696"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel/src/pagescreation.rs"]
+size = 100
+check = "cargo test -p kapel-link action && cargo test -p kapel pagescreation"
+what = """R-142, R-125, R-124. Defect S4: the window cannot add an existing project. Add to kapel-link an Action::AddProject {folder, device, connection, system} (crates/kapel-link/src/action.rs, with its serde round trip test like the other actions) and a core handler (where the other Action cases are handled, search for Action::ArchiveProject or Action::CreateProject in crates/kapel-pages and crates/kapel) that runs the same registration as kapel register for a local folder or a folder on a connected device, with the connection and system chosen, and returns the refusal reason text on failure (folder is not a project, name taken, device unknown). Test, failing before: the action on a stand-in core with a prepared project folder records project_registered with the chosen system and connection; a folder that is no project is refused with a reason. """
+
+[[unit]]
+id = "U-2698"
+item = "P-083"
+title = "Window: the add-existing-project form"
+deps = ["U-2697"]
+files = ["crates/kapel-tui/src/pages/projects.rs", "crates/kapel-tui/src/pages/addexisting.rs", "crates/kapel-tui/src/live/newproject.rs", "crates/kapel-tui/src/data/projects.rs", "locales/tui/projects.en.toml"]
+size = 100
+check = "cargo test -p kapel-tui projects addexisting"
+what = """R-142, R-125, R-124. Defect S4, window side: on the Projects page add the key 'o' (open an existing project; add its line to the help list and locales/tui) that opens a form built like the new-project form (crates/kapel-tui/src/pages/newproject.rs, live/newproject.rs, folder browser pages/folders.rs): folder (browse), device, connection, system; the confirm sends the Action::AddProject of the previous unit through the source (ProjectsSource gets add_existing(...) -> Result<(), Refusal> with the live implementation using act_saying so the core's reason is shown) and the sample source answers Ok. Test, failing before: the form walks folder, device, connection, system and sends the action with those values; a refusal shows its reason on the form. Russian and English locale lines. """
