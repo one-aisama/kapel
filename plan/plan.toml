@@ -30491,3 +30491,15 @@ files = ["crates/kapel/src/main.rs", "crates/kapel/src/serve.rs", "crates/kapel/
 size = 80
 check = "cargo test -p kapel -- wire_register serve"
 what = """R-142, R-125. kapel device connect sends its request to the running core as an owner command (connect_device) that the core's Newcomers tick applies with its own journal handle and records device_added; without a core it works as today (connect_in holds the logic that sat in main.rs). Test: against a stand-in core device connect records device_added, with an ssh stand-in. Draft: the dropped unit's code is on branch unit/U-2696 (`git show unit/U-2696:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-051: main is red on Windows: checkcmd.rs uses Unix-only permission APIs
+
+[[unit]]
+id = "U-2750"
+item = "P-051"
+title = "Command check builds on Windows: Unix permission bits only under cfg(unix)"
+deps = []
+files = ["crates/kapel-wire/src/checkcmd.rs"]
+size = 30
+check = "cargo test -p kapel-wire checkcmd"
+what = """crates/kapel-wire/src/checkcmd.rs fails to compile on Windows: `use std::os::unix::fs::PermissionsExt`, `permissions().mode()` in known_word and `Permissions::from_mode` in the test. Fix: remove the top-level PermissionsExt import; put the executable-bit test in a small helper `is_executable(meta: &std::fs::Metadata) -> bool` with two cfg variants: under cfg(unix) it uses PermissionsExt (import inside that variant) and checks `mode() & 0o111 != 0`; under cfg(not(unix)) it returns true for a file (Windows has no executable bit). known_word uses `m.is_file() && is_executable(&m)`. In the tests, mark executable_path_is_accepted_only_when_executable with #[cfg(unix)] and import PermissionsExt inside it (or inside a cfg(unix) block). Behaviour on Unix is unchanged; the existing tests pass."""
