@@ -30930,3 +30930,15 @@ files = ["crates/kapel/src/runwait.rs", "crates/kapel/src/linewait.rs", "crates/
 size = 100
 check = "cargo test -p kapel"
 what = """live check F6: at the start of every core a run journals a wait with reason no device (crates/kapel/src/runwait.rs, linewait.rs, devdesk.rs, systemwait.rs:76) before the cards of the devices are confirmed, then goes on. Change: while the core has devices configured whose cards are not yet confirmed (device_added/device_confirmed not yet seen after core_started), the placer does not journal a no-device wait (and no owner question) and does not give out a line there; it waits silently until the cards are in or a probe has failed. Tests: before confirmation no run_wait event and no owner ask; after the cards are confirmed the normal wait appears when no device fits; a failing test before the fix."""
+
+# ---------- units added by a sub-center for item P-064: SC-137: the exit code of a missing check tool must not equal the limiter busy code
+
+[[unit]]
+id = "U-2791"
+item = "P-064"
+title = "Missing check tool exit code differs from the limiter busy code"
+deps = []
+files = ["crates/kapel-runs/src/toolmiss.rs", "templates/default-system/checks/static_analysis.sh", "crates/kapel/src/defaultsystem.rs"]
+size = 30
+check = "cargo test -p kapel-runs toolmiss"
+what = """The limiter busy code is 78 (DEFAULT_BUSY_CODE in crates/kapel-runs/src/local.rs), so the missing-tool exit code 78 chosen in toolmiss.rs and static_analysis.sh would read as a busy limiter on a heavy step. Change TOOL_MISSING_EXIT to 69 in crates/kapel-runs/src/toolmiss.rs, the exit code and comment in templates/default-system/checks/static_analysis.sh, and the expectations in the tests of crates/kapel/src/defaultsystem.rs (use 69, and a test that the constant differs from the limiter default busy code). Do not touch local.rs."""
