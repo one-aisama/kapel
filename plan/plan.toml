@@ -29577,3 +29577,45 @@ files = ["crates/kapel-tui/src/pages/card/settings.rs", "locales/tui/card.en.tom
 size = 90
 check = "cargo test -p kapel-tui settings"
 what = """R-144, R-127. In crates/kapel-tui/src/pages/card/settings.rs add one selectable row at the end of the tab, after the limits block, so the indices of the system, norms, connection and limit rows do not change: label card.networked_row and the value yes or no (keys card.networked_yes, card.networked_no) from CardInfo.networked. Its index is 2 + links + limits; Enter on it calls source.set_networked(project, !current) and says card.networked_set with the new value, or card.link_refused-like text (new key card.networked_refused) on refusal. Add the keys to locales/tui/card.en.toml and card.ru.toml. Tests: the row is drawn with the current value, Enter toggles through the sample source and the next view shows the other value, the other rows still act on their own indices."""
+
+# ---------- units added by a sub-center for item P-017: R-133: shell stand-ins of module tests replaced, group 1
+
+[[unit]]
+id = "U-2665"
+item = "P-017"
+title = "ownerstops tests run on Windows"
+deps = ["U-2655"]
+files = ["crates/kapel/src/ownerstops.rs"]
+size = 40
+check = "cargo test -p kapel --lib ownerstops"
+what = """R-133. In crates/kapel/src/ownerstops.rs: change the test module gate #[cfg(all(test, unix))] to #[cfg(test)] and make its tests run on Windows. The module's tests use launching("sh") from crate::sessiontask::tests: that already works on Windows; check the rest of the module for Unix-only code (shell, chmod, signals) and replace it with the stand-in of crate::standin where it is only a stand-in. Keep every assert as it is. Before finishing, from the worktree run the Windows check script (wincheck.sh, in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000) with `test -p kapel --lib` and this module's name as the test filter; every test of the module must pass on Windows; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through that script. If a test of the module is Unix-only for a reason other than the stand-in, put #[cfg(unix)] on that single test with a comment saying why; never weaken an assert."""
+
+[[unit]]
+id = "U-2666"
+item = "P-017"
+title = "lostfeed tests run on Windows"
+deps = ["U-2665"]
+files = ["crates/kapel/src/lostfeed.rs"]
+size = 50
+check = "cargo test -p kapel --lib lostfeed"
+what = """R-133. In crates/kapel/src/lostfeed.rs: change the test module gate #[cfg(all(test, unix))] to #[cfg(test)] and make its tests run on Windows. One test sets args to the shell text `read -r line; read -r line`: replace it by a launching_script (sessiontask tests helper) whose script is the plain ops `read` and `read` (two lines read, then the stand-in ends). Other tests use launching("sh") that already works on Windows. Keep every assert as it is. Before finishing, from the worktree run the Windows check script (wincheck.sh, in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000) with `test -p kapel --lib` and this module's name as the test filter; every test of the module must pass on Windows; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through that script. If a test of the module is Unix-only for a reason other than the stand-in, put #[cfg(unix)] on that single test with a comment saying why; never weaken an assert."""
+
+[[unit]]
+id = "U-2667"
+item = "P-017"
+title = "guardseen tests run on Windows"
+deps = ["U-2666"]
+files = ["crates/kapel/src/guardseen.rs"]
+size = 50
+check = "cargo test -p kapel --lib guardseen"
+what = """R-133. In crates/kapel/src/guardseen.rs: change the test module gate #[cfg(all(test, unix))] to #[cfg(test)] and make its tests run on Windows. The module's shell ASKING stand-in becomes a launching_script with serve and rule on `"type":"user"` printing the two json lines (the control request line and the result line) in order, exactly the text of the shell version. Keep every assert as it is. Before finishing, from the worktree run the Windows check script (wincheck.sh, in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000) with `test -p kapel --lib` and this module's name as the test filter; every test of the module must pass on Windows; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through that script. If a test of the module is Unix-only for a reason other than the stand-in, put #[cfg(unix)] on that single test with a comment saying why; never weaken an assert."""
+
+[[unit]]
+id = "U-2668"
+item = "P-017"
+title = "hostprep tests run on Windows"
+deps = ["U-2667"]
+files = ["crates/kapel/src/hostprep.rs"]
+size = 50
+check = "cargo test -p kapel --lib hostprep"
+what = """R-133. In crates/kapel/src/hostprep.rs: change the test module gate #[cfg(all(test, unix))] to #[cfg(test)] and make its tests run on Windows. Use launching_script where a test replaces the arguments with a shell text, otherwise launching("sh") that already works. Keep every assert as it is. Before finishing, from the worktree run the Windows check script (wincheck.sh, in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000) with `test -p kapel --lib` and this module's name as the test filter; every test of the module must pass on Windows; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through that script. If a test of the module is Unix-only for a reason other than the stand-in, put #[cfg(unix)] on that single test with a comment saying why; never weaken an assert."""
