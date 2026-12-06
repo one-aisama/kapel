@@ -55,6 +55,10 @@ pub fn serve_loop(
 
 /// [`serve_loop`] that also drains `serving` at every tick: the drivers added there are turned with the others,
 /// and its owner stops reach the feeds of all of them (R-060, R-134).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the one entry of the serve loop; a bundle would only move the list"
+)]
 pub fn serve_loop_serving(
     core: Core,
     socket: &Path,
