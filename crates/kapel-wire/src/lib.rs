@@ -89,6 +89,7 @@ mod refusals;
 pub mod release;
 pub mod reportcase;
 pub mod research;
+pub mod reviewcounter;
 pub mod reviewfacts;
 pub mod rolemodel;
 pub mod rollbackbranch;
