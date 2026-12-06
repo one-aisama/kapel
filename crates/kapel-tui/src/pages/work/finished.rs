@@ -117,23 +117,24 @@ mod tests {
         assert_eq!(shown.hints.len(), 1);
     }
 
+    macro_rules! stub_areas {
+        ($($area:path),*) => {$(impl $area for Stub {})*};
+    }
+    stub_areas!(
+        crate::data::sessions::SessionsSource,
+        crate::data::work::WorkSource,
+        crate::data::notices::NoticeSource,
+        crate::data::projects::ProjectsSource,
+        crate::data::newproject::NewProjectSource,
+        crate::data::devices::DeviceSource,
+        crate::data::harness::HarnessSource,
+        crate::data::systems::SystemsSource,
+        crate::data::norms::NormsSource,
+        crate::data::settings::SettingsSource
+    );
+
     #[test]
     fn the_journal_follows_the_merge_line() {
-        macro_rules! stub_areas {
-            ($($area:path),*) => {$(impl $area for Stub {})*};
-        }
-        stub_areas!(
-            crate::data::sessions::SessionsSource,
-            crate::data::work::WorkSource,
-            crate::data::notices::NoticeSource,
-            crate::data::projects::ProjectsSource,
-            crate::data::newproject::NewProjectSource,
-            crate::data::devices::DeviceSource,
-            crate::data::harness::HarnessSource,
-            crate::data::systems::SystemsSource,
-            crate::data::norms::NormsSource,
-            crate::data::settings::SettingsSource
-        );
         let app = App::new(Box::new(Stub));
         let done = find(&app, "p", "U-1").expect("the stub has this work");
         let rows = view(&app, "p", &done).rows;
