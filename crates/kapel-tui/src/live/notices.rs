@@ -193,6 +193,14 @@ mod tests {
     }
 
     #[test]
+    fn a_held_question_of_a_session_targets_that_session() {
+        let id = "inbox/owner-request/5/2";
+        let held = item(id, NotificationKind::Question, Some("5"), &["a"]);
+        let (source, _) = live(Ok(Page::Notifications(vec![held])), Ok(Done { seq: None }));
+        assert_eq!(source.notices()[0].target, Target::Session("5".to_owned()));
+    }
+
+    #[test]
     fn each_kind_sends_its_reply() {
         let (mut source, sent) = live(Ok(Page::Notifications(items())), Ok(Done { seq: None }));
         let answers = [("choice", 1), ("asked", 0), ("release", 0), ("release", 1)];

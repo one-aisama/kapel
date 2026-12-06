@@ -162,12 +162,6 @@ mod tests {
     #[test]
     fn enter_on_a_question_of_a_session_opens_that_session() {
         let mut sample = Sample::default();
-        let id = sample
-            .sessions
-            .sessions
-            .first()
-            .map(|s| s.id.clone())
-            .unwrap_or_default();
         sample.notices.pending.insert(
             0,
             Notice {
@@ -176,14 +170,17 @@ mod tests {
                 text: "which?".to_owned(),
                 kind: NoticeKind::Question,
                 options: vec!["a".to_owned()],
-                target: Target::Session(id.clone()),
+                target: Target::Session("cart".to_owned()),
             },
         );
         let mut app = App::new(Box::new(sample));
         ctrl(&mut app, 'w');
+        let rows = app.source.notices();
+        let row = rows.iter().position(|n| n.id == "inbox/owner-request/1/4");
+        assert!(row.is_some_and(|row| row > 0));
+        press(&mut app, &vec![KeyCode::Down; row.unwrap_or(0)]);
         press(&mut app, &[KeyCode::Enter]);
-        assert!(!id.is_empty());
-        assert_eq!(app.session, Some(id));
+        assert_eq!(app.session, Some("cart".to_owned()));
     }
 
     #[test]
