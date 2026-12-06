@@ -3,11 +3,16 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::thread;
+use std::time::Instant;
 
+use crate::host::Host;
 use crate::listcollect::collect;
 use crate::listdeps::{Dep, all_deps};
 use crate::listosv::{advisory_lines, osv_ids, osv_query_body, osv_severity};
 use crate::listreg::{published_secs, registry_line, registry_url};
+use crate::prepare::{finish, isolated};
 
 /// One request of the list fetch: a page, or a body sent to an address.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +26,50 @@ pub enum Request {
 pub struct Lists {
     pub advisory: Option<PathBuf>,
     pub registry: Option<PathBuf>,
+}
+
+/// The arguments of curl for one request; `None` for an address that is not https. The body of
+/// a post is read from stdin: a large one does not fit on a command line.
+fn curl_args(request: &Request) -> Option<Vec<&str>> {
+    // `-q` has to be first: no curl config file of the home is read. `--globoff`: a package
+    // name from a lock file must never expand into many requests.
+    let flags = "-q --globoff --silent --location --proto =https --proto-redir =https \
+                 --max-redirs 3 --max-time 60 --max-filesize 33554432 --write-out";
+    let mut args: Vec<&str> = flags.split_whitespace().collect();
+    // The code follows the body: a 404 is an answer ("absent"), not a failed fetch.
+    args.push("\n%{http_code}");
+    let url = match request {
+        Request::Get(url) => url,
+        Request::Post(url, _) => {
+            args.extend(["--header", "Content-Type: application/json", "--data-binary", "@-"]);
+            url
+        }
+    };
+    url.starts_with("https://").then(|| {
+        args.push(url);
+        args
+    })
+}
+
+/// The real fetcher: curl outside the sandbox with a cleared environment, until `deadline`.
+pub fn curl_fetch(host: &Host, deadline: Instant) -> impl Fn(Request) -> Option<String> + '_ {
+    move |request| {
+        let mut command = isolated("curl", host, deadline, None)?;
+        command.args(curl_args(&request)?).stdout(Stdio::piped());
+        if let Request::Post(_, body) = &request {
+            let (reader, mut writer) = std::io::pipe().ok()?;
+            command.stdin(reader);
+            let body = body.clone();
+            // Written aside: curl reads only once it runs. A broken pipe shows as its failure.
+            thread::spawn(move || drop(writer.write_all(body.as_bytes())));
+        }
+        let output = finish(&mut command, deadline)?;
+        let text = String::from_utf8(output.stdout)
+            .ok()
+            .filter(|_| output.status.success())?;
+        let (body, code) = text.rsplit_once('\n')?;
+        matches!(code, "200" | "404").then(|| body.to_string())
+    }
 }
 
 fn advisory_text(deps: &[Dep], fetch: &dyn Fn(Request) -> Option<String>) -> Option<String> {
@@ -102,6 +151,24 @@ mod tests {
             Request::Post(..) => page(r#"{"results":[{"vulns":[{"id":"RUSTSEC-1"}]}]}"#),
             Request::Get(url) if url.contains("vulns") => page(r#"{"database_specific":{"severity":"LOW"}}"#),
             Request::Get(_) => page(r#"{"versions":[{"num":"1.0.0","created_at":"1970-01-01T00:01:00Z"}]}"#),
+        }
+    }
+
+    #[test]
+    fn curl_takes_only_https_and_never_expands_an_address() {
+        let url = "https://example.org/{a,b}".to_string();
+        let post = Request::Post(url.clone(), "{}".to_string());
+        for request in [Request::Get(url.clone()), post] {
+            let args = curl_args(&request).unwrap_or_default();
+            assert_eq!(args.first(), Some(&"-q"));
+            assert!(args.contains(&"--globoff"));
+            for flag in ["--proto", "--proto-redir"] {
+                assert!(args.windows(2).any(|pair| pair == [flag, "=https"]));
+            }
+            assert_eq!(args.last(), Some(&url.as_str()));
+        }
+        for other in ["http://example.org", "file:///etc/hosts", "-Kfile"] {
+            assert_eq!(curl_args(&Request::Get(other.to_string())), None);
         }
     }
 
