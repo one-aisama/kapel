@@ -31145,3 +31145,52 @@ files = ["crates/kapel/src/pageslive.rs"]
 size = 80
 check = "cargo test -p kapel --lib -- pageslive"
 what = """R-148, R-149. In crates/kapel/src/pageslive.rs implement Live::main_texts for the real adapter: the requirements text is the project's requirements file read from the project's main checkout (use the local project file the adapter already reads, see local_project and read_local; take the path of the requirements the way wire_steps.rs files.requirements does), and the files are the tracked files of that checkout (git ls-files, run in the checkout) that are UTF-8 text under 200 KB, as (relative path, text). Failure of any read gives None. Test first with a temporary git repository holding a requirements file and a test file with a mark, through the adapter: main_texts gives both. """
+
+# Item added by a sub-center for the center: SC-140: what a released version keeps, shown in the Information section of the project window (R-152)
+[[item]]
+id = "P-086"
+title = "Released version files, hashes, build record and the release files off line in the window"
+parent = ["R-152"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-086: SC-140: what a released version keeps, shown in the Information section of the project window (R-152)
+
+[[unit]]
+id = "U-2810"
+item = "P-086"
+title = "Link: a version row carries what the release kept, the versions page carries the off flag"
+deps = []
+files = ["crates/kapel-link/src/versions.rs", "crates/kapel-link/src/lib.rs", "crates/kapel-pages/src/versions.rs", "crates/kapel-tui/src/live/card/versions.rs"]
+size = 70
+check = "cargo test -p kapel-link"
+what = """R-152, R-120. In crates/kapel-link/src/versions.rs add to VersionRow the field kept: Option<KeptRow> (serde default, skipped when none) with KeptRow { files: Vec<KeptFile { path, sha256 }>, commit: String, package_version: u32, commands: Vec<String> }, and to VersionsPage the field release_files_off: bool (serde default). Export the new types from lib.rs. Give the places that build a VersionRow or a VersionsPage in crates/kapel-pages/src/versions.rs and crates/kapel-tui/src/live/card/versions.rs (tests included) the new fields (None and false). Test first: a round trip of a row with kept and of an old line without the two fields (they default). """
+
+[[unit]]
+id = "U-2811"
+item = "P-086"
+title = "Pages: the versions page fills what the release kept and the off flag"
+deps = ["U-2810"]
+files = ["crates/kapel-pages/src/versions.rs", "crates/kapel-pages/src/releasefiles.rs"]
+size = 70
+check = "cargo test -p kapel-pages versions"
+what = """R-152. In crates/kapel-pages/src/versions.rs page() fills each row's kept from releasefiles::kept_of (path and sha256 of each file, the build record commit, env_version as package_version, commands) and the page's release_files_off from releasefiles::card_line (some means true). Test first: a project with release_files_kept for version 1.0.0 and not for 1.0.1: the row of 1.0.0 has the file with its hash and the build commit, the row of 1.0.1 has none; with the setting off the flag is true and no row has kept (reuse the journal set-up of the test in releasefiles.rs). """
+
+[[unit]]
+id = "U-2812"
+item = "P-086"
+title = "Window data: a version line holds its kept files and build record, the versions hold the off flag"
+deps = ["U-2811"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card/versions.rs", "crates/kapel-tui/src/sample/mod.rs"]
+size = 80
+check = "cargo test -p kapel-tui live::card::versions"
+what = """R-152. In crates/kapel-tui/src/data/card.rs VersionLine gets kept: Vec<(String, String)> (path, sha256) and build: Option<String> (the build record as one text: first seven characters of the commit, package version, then the commands joined with a semicolon), Versions gets release_files_off: bool; crates/kapel-tui/src/live/card/versions.rs maps them from the link page; the sample data (crates/kapel-tui/src/sample) gives the newest sample version one kept file with a hash and a build record. Message the session named sc135 kapel owner path in one line before editing, if SendMessage can reach it. Test first: the live mapping of a page with one kept row and the off flag. """
+
+[[unit]]
+id = "U-2813"
+item = "P-086"
+title = "Information section: the kept files, hashes and build record under a version, and the release files off line"
+deps = ["U-2812"]
+files = ["crates/kapel-tui/src/pages/card/info.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 80
+check = "cargo test -p kapel-tui pages::card::info"
+what = """R-152. In crates/kapel-tui/src/pages/card/info.rs version_rows: under the line of a version with kept files add one line per file (path at the left, the first 12 characters of the hash at the right edge, like the state of a version) and one line for the build record; when Versions.release_files_off is true add one text row t("card.release_files_off") right below the Versions head. Add the keys card.release_files_off and card.kept_build (text with {record}) to locales/tui/card.en.toml and card.ru.toml (Russian text in the .ru file only). Fixed window size is kept: long paths are cut by the existing row drawing, not by new code. Test first: version_rows of a version with two kept files has the two lines and the build line; the off flag gives the line and no kept lines. """
