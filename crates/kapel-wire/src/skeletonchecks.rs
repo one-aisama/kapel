@@ -1,7 +1,8 @@
 //! The checks of the skeleton step of a project's current system (R-145, R-110).
 
 use crate::declaredvalue::DeclaredValueError;
-use crate::systemchecks::{SystemCheck, switched_off};
+use crate::settingenv::{export_block, with_exports};
+use crate::systemchecks::{SystemCheck, effective_values, switched_off};
 use crate::systemword::{JournalSystemsError, systems_from_journal};
 use kapel_env::checkscope::{ScopeError, Step, read_scope};
 use kapel_env::class::ElementKind;
@@ -32,6 +33,7 @@ pub fn skeleton_checks(project: &str, events: &[Recorded]) -> Result<Vec<SystemC
         return Err(SkeletonChecksError::Unknown(name));
     };
     let elements = &entry.system().package.elements;
+    let block = export_block(&effective_values(elements, project, events)?);
     let off = switched_off(elements, project, events)?;
     let mut checks = Vec::new();
     for element in elements {
@@ -45,7 +47,7 @@ pub fn skeleton_checks(project: &str, events: &[Recorded]) -> Result<Vec<SystemC
         if scope.step == Step::Skeleton && !scope.setting.is_some_and(|name| off.contains(&name)) {
             checks.push(SystemCheck {
                 id: element.id.clone(),
-                script: element.text.clone(),
+                script: with_exports(&element.text, &block),
             });
         }
     }

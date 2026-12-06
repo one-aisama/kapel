@@ -583,6 +583,7 @@
 | `crates/kapel-wire/src/session.rs` | Wiring of the session list to the journal. |
 | `crates/kapel-wire/src/sessionconn.rs` | The connection a session start runs on: chosen among the project's connections on its device (R-140). |
 | `crates/kapel-wire/src/sessionexec.rs` | The loop's executor that starts sessions through the checks of `start_executor` (R-005, R-015, R-095). |
+| `crates/kapel-wire/src/settingenv.rs` | Hands the values of a system's settings to its check scripts as environment exports (R-144, R-145). |
 | `crates/kapel-wire/src/settingslog.rs` | Setting changes, lists included, are journaled and replayed (R-106). |
 | `crates/kapel-wire/src/silence.rs` | Working sessions that went silent past the threshold of their project, read from the journal (R-101). |
 | `crates/kapel-wire/src/sizegate.rs` | The size and formatting checks of a unit's real diff as gate steps, judged once per commit (R-035). |
