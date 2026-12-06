@@ -28454,7 +28454,7 @@ what = """In crates/kapel-tui/src/pages/connect/ add the rows of Query::Connecti
 id = "U-2558"
 item = "P-056"
 title = "The owner changes the listing and the primary connection of a project in the window"
-deps = ["U-2557"]
+deps = ["U-2705"]
 files = ["crates/kapel-tui/src/pages/connect/records.rs", "crates/kapel-tui/src/keys.rs"]
 size = 90
 check = "cargo test -p kapel-tui connect"
@@ -29999,3 +29999,25 @@ files = ["crates/kapel/tests/view_rebaseline.rs"]
 size = 70
 check = "cargo test -p kapel --test view_rebaseline"
 what = """Add to crates/kapel/tests/view_rebaseline.rs the test a_confirmed_view_makes_baseline_two_and_the_structure_follows_it: view request, retelling naming R-001 and the owner's yes recorded, apply_view applied, requirements file changed, keeper advanced until baseline_made appears with why "view change view-1" and the review session is in the journal; the creation session gets the notice naming R-001; structure.toml tied to baseline 2 gives structure_updated and structurestale::stale gives none. Use the helpers of the first part."""
+
+# ---------- cut of U-2557 by the center: over size (about 170 lines) and two review findings. U-2557 dropped; its draft is on unit/U-2557.
+
+[[unit]]
+id = "U-2704"
+item = "P-056"
+title = "The Connections page of the window draws the connection records of a project"
+deps = []
+files = ["crates/kapel-tui/src/pages/connect/records.rs", "crates/kapel-tui/src/pages/connect.rs", "locales/tui/connect.en.toml", "locales/tui/connect.ru.toml"]
+size = 95
+check = "cargo test -p kapel-tui connect"
+what = """In crates/kapel-tui/src/pages/connect/ add the page of Query::ConnectionRecords {project} (Page::ConnectionRecords): one row per record with the primary one marked, wired into the Connections view and its locale texts (R-140). A project without a listing shows the full short line (connect.no_records) as its own text row where it is not cut: the table column caps text at about 11 characters, which turns the Russian line into its opposite meaning; add a check on the drawn output (render_text) that the full line is visible in both locales. Live data comes from the query as the other pages do. Draft: the dropped unit's code is on branch unit/U-2557 (git show unit/U-2557:<path>); take only this part, no sample-data change."""
+
+[[unit]]
+id = "U-2705"
+item = "P-056"
+title = "The sample data of the window takes the connection records from the project listing"
+deps = ["U-2704"]
+files = ["crates/kapel-tui/src/sample/harness.rs"]
+size = 80
+check = "cargo test -p kapel-tui sample"
+what = """In crates/kapel-tui/src/sample/harness.rs connection_records builds records from the static harness links in row order and calls the first one primary. Take the order and the primary (index 0) from the sample's own project listing (card_info(project).links, the data set_project_links and create_project write) and fill harness, login, device and connected from the HarnessLink with the same id. A project created in the sample shows its listing; changing the primary in the card picker changes the Records page. Update the test: the primary of shop-bot is the one the card names; add a check that set_project_links changes what the page shows (R-140). Draft: the dropped unit's code is on branch unit/U-2557; take only this part."""
