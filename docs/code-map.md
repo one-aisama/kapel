@@ -264,6 +264,7 @@
 | `crates/kapel-reqs/src/lib.rs` | Kapel requirements: reading, form and wording check of a project's requirements document (R-025). |
 | `crates/kapel-reqs/src/outline.rs` | Whether a plan is detailed for the near wave only and in outline beyond it (R-034). |
 | `crates/kapel-reqs/src/ready.rs` | "Ready" belongs to a version: it is in the stable channel and has the owner's yes on its number (R-042). |
+| `crates/kapel-reqs/src/recovered.rs` | A requirement recovered from code carries one of three marks and links to the code (R-111). |
 | `crates/kapel-reqs/src/redirect.rs` | A new view of the owner: the record of the center, and its impact after the yes of the owner (R-046). |
 | `crates/kapel-reqs/src/releaselog.rs` | A version's release record and the owner's words on it, read from the journal (R-042). |
 | `crates/kapel-reqs/src/remark.rs` | The plan item of the owner's remark, placed by the center under the remark or a version (R-033, R-031). |
