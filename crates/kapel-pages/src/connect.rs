@@ -8,7 +8,10 @@ use kapel_sessions::Registry;
 use kapel_system::connection::Connections;
 use kapel_system::envlink::Environments;
 use kapel_system::feed::Harness;
-use kapel_wire::{envjournal::role_uses, envsessions::open_sessions, systemword::systems_from_journal};
+use kapel_wire::{
+    connectionchoice::connection_choices, envjournal::role_uses, envsessions::open_sessions,
+    systemword::systems_from_journal,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One row for every device of the journal, withdrawn ones too, sorted by id; a device with a card in `cards` carries it.
@@ -66,6 +69,7 @@ pub(crate) fn missing_here(events: &[Recorded], harness: &str, device: &str) -> 
 pub fn connections(events: &[Recorded]) -> Vec<ConnectionRow> {
     let links = Environments::from_events(events);
     let (uses, open) = (role_uses(events), open_sessions(events));
+    let choices = connection_choices(events);
     Harness::CONNECTABLE
         .map(Harness::name)
         .into_iter()
@@ -75,6 +79,7 @@ pub fn connections(events: &[Recorded]) -> Vec<ConnectionRow> {
                 .filter(|held| held.environment == name && !held.project_archived)
                 .map(|held| &held.project)
                 .collect();
+            let (model, effort) = choices.get(name).cloned().unwrap_or_default();
             ConnectionRow {
                 name: name.into(),
                 connected: links.is_connected(name) && !missing_here(events, name, "local"),
@@ -83,8 +88,8 @@ pub fn connections(events: &[Recorded]) -> Vec<ConnectionRow> {
                 harness: name.into(),
                 device: String::new(),
                 login: String::new(),
-                model: String::new(),
-                effort: String::new(),
+                model: model.unwrap_or_default(),
+                effort: effort.unwrap_or_default(),
             }
         })
         .collect()

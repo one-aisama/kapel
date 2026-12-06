@@ -9,6 +9,7 @@ use kapel_link::Done;
 use kapel_model::Role;
 use kapel_system::connection::{ADDED, Connection};
 use kapel_system::feed::Harness;
+use kapel_wire::connectionchoice::{ChoiceError, set_connection_choice};
 use kapel_wire::connectionlife::{ConnectionLifeError, add_connection, set_connection_dir, set_project_connections};
 
 /// Records the connection when its harness can be connected and its device is listed and not retired.
@@ -47,6 +48,17 @@ pub fn set(core: &mut Core, project: &str, connections: &[String], primary: &str
 pub fn set_dir(core: &mut Core, live: &mut impl Live, connection: &str, dir: &str) -> Result<Done, Refusal> {
     set_connection_dir(core, connection, dir).map_err(refusal)?;
     live.connection_dir_set(connection, dir);
+    Ok(Done {
+        seq: core.events_after(0).last().map(|r| r.event().seq),
+    })
+}
+
+/// Records the owner's model and effort of a connection; a value left out keeps the earlier one (R-013).
+pub fn choose(core: &mut Core, connection: &str, model: Option<&str>, effort: Option<&str>) -> Result<Done, Refusal> {
+    set_connection_choice(core, connection, model, effort).map_err(|error| match error {
+        ChoiceError::Core(e) => Refusal::Unavailable(e.to_string()),
+        other => Refusal::Refused(other.to_string()),
+    })?;
     Ok(Done {
         seq: core.events_after(0).last().map(|r| r.event().seq),
     })
@@ -242,6 +254,39 @@ mod tests {
         }
         assert_eq!(core.events_after(0).len(), before);
         assert_eq!(*calls.lock().map_err(|e| e.to_string())?, told);
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_choice_shows_on_the_connection_row_and_a_refused_one_writes_nothing() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = std::env::temp_dir().join(format!("kapel-pages-choice-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let row = |core: &Core| {
+            let rows = crate::connect::connections(core.events_after(0));
+            rows.into_iter()
+                .find(|r| r.name == "claude_code")
+                .map(|r| (r.model, r.effort))
+        };
+        assert_eq!(row(&core), Some((String::new(), String::new())));
+        let done = super::choose(&mut core, "claude_code", Some("opus"), Some("low"));
+        let last = core.events_after(0).last().ok_or("empty journal")?.event();
+        assert_eq!(done, Ok(Done { seq: Some(last.seq) }));
+        assert_eq!(row(&core), Some(("opus".into(), "low".into())));
+        super::choose(&mut core, "claude_code", None, Some("high")).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(row(&core), Some(("opus".into(), "high".into())));
+        let before = core.events_after(0).len();
+        for refused in [
+            super::choose(&mut core, "none", Some("m"), None),
+            super::choose(&mut core, "claude_code", None, None),
+            super::choose(&mut core, "claude_code", Some("a b"), None),
+            super::choose(&mut core, "claude_code", None, Some("huge")),
+        ] {
+            assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
+        }
+        assert_eq!(core.events_after(0).len(), before);
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
