@@ -8,6 +8,9 @@ pub mod failures;
 pub mod handler;
 pub mod pages;
 pub mod peer;
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code, reason = "macOS peer lookup, R-021")]
+pub mod peer_macos;
 #[cfg(windows)]
 #[allow(unsafe_code, reason = "Win32 peer lookup, R-021")]
 pub mod peer_windows;

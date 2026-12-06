@@ -34,6 +34,7 @@
 | `crates/kapel-core/src/lib.rs` | Kapel core: the client protocol and, later, the core loop that serves it. |
 | `crates/kapel-core/src/pages.rs` | The Pages hook of the core: who answers the page queries and owner actions of a client (R-010, R-125). |
 | `crates/kapel-core/src/peer.rs` | Peer check: whether a client of the core's socket is an agent process of this core (R-021, R-100). |
+| `crates/kapel-core/src/peer_macos.rs` | macOS peer lookup: the process of a socket client and the parent of a process (R-021). |
 | `crates/kapel-core/src/peer_windows.rs` | Windows peer lookup: the process of a socket client and the parent of a process (R-021, R-133). |
 | `crates/kapel-core/src/protocol.rs` | Client protocol of the core: request and response messages. |
 | `crates/kapel-core/src/server.rs` | Local socket server of the core and a sync client helper, on Linux and Windows. |
