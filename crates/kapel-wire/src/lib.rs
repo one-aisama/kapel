@@ -17,6 +17,7 @@ pub mod centergap;
 pub mod centerhandover;
 pub mod centerplan;
 pub mod centerreply;
+pub mod centerreports;
 #[cfg(test)]
 mod centerrotation_tests;
 pub mod centerturn;
