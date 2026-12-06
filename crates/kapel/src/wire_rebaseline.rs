@@ -6,25 +6,63 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::projectfiles::load_project_or;
 use crate::wire_basereview::review_requirements;
 use crate::wire_steps::StepEnv;
+use kapel_core::core::Core;
 use kapel_gate::mark::Fingerprint;
 use kapel_gate::review::{ReviewerFacts, Verdict};
 use kapel_journal::{Event, Recorded, Who};
 use kapel_project::baselinelog;
 use kapel_reqs::baseline::History;
-use kapel_reqs::form;
+use kapel_reqs::doc::{self, Heading};
+use kapel_reqs::{form, view};
+use kapel_wire::inbox::{record_item, waiting_from_events};
 use kapel_wire::planrebuild::from_journal;
+use kapel_wire::word::words_from_events;
+use kapel_word::InboxItem;
 use sha2::{Digest, Sha256};
 
+/// Raises a Yes/No question on each waiting View record, unless one is open on its target.
+fn raise_waiting(core: &mut Core, project: &str, requirements: &str, waiting: &[u16]) -> Result<(), String> {
+    for block in doc::parse(requirements) {
+        let Heading::Requirement { number, name } = &block.heading else {
+            continue;
+        };
+        let Some(target) = view::target(&block).filter(|_| waiting.contains(number)) else {
+            continue;
+        };
+        let events = core.events_after(0);
+        let open = waiting_from_events(events);
+        let raised = events.iter().map(Recorded::event).any(|event| {
+            let data = |key: &str| event.data.as_ref()?.get(key)?.as_str();
+            event.kind == "inbox_item_added"
+                && data("subject") == Some(target.as_str())
+                && open
+                    .iter()
+                    .any(|w| w.project == project && data("id") == Some(w.id.as_str()))
+        });
+        if raised {
+            continue;
+        }
+        let id = format!("view/{project}/{}", events.last().map_or(0, |r| r.event().seq) + 1);
+        let title = format!("R-{number:03} {name}: is this how you see it?");
+        let options = vec!["Yes".into(), "No".into()];
+        let item =
+            InboxItem::question(&id, project, &title, &target, options, 0, None).map_err(|e| format!("{e:?}"))?;
+        record_item(core, &item).map_err(|e| format!("{e:?}"))?;
+    }
+    Ok(())
+}
+
 /// Checks the changed requirements of the project folder and gives the baseline_made event for the caller to append.
-/// A refusal changes nothing.
+/// A View record without the owner's yes on its current text refuses it and raises a question; a refusal changes nothing else.
 pub fn record_rebaseline(
     project_dir: &Path,
-    events: &[Recorded],
+    core: &mut Core,
     who: Who,
     what: &str,
     why: &str,
     env: &StepEnv,
 ) -> Result<Event, String> {
+    let events = &core.events_after(0).to_vec();
     let files = load_project_or(project_dir, |name| from_journal(events, name))?;
     let project = files.file.name.as_str();
     let refused = |error: String| format!("re-baseline refused: {error}");
@@ -36,6 +74,15 @@ pub fn record_rebaseline(
     let entries = baselinelog::entries(project, events);
     if entries.last().is_some_and(|entry| entry.sha == sha) {
         return Err(refused("the requirements are unchanged".into()));
+    }
+    let waiting = view::waiting(&files.requirements, project, &words_from_events(events));
+    if !waiting.is_empty() {
+        raise_waiting(core, project, &files.requirements, &waiting)?;
+        let names: Vec<_> = waiting.iter().map(|number| format!("R-{number:03}")).collect();
+        return Err(refused(format!(
+            "no yes of the owner on the view: {}",
+            names.join(", ")
+        )));
     }
     let role = &files.file.roles.reviewer;
     let (passed, review) = review_requirements(
@@ -71,10 +118,14 @@ pub fn record_rebaseline(
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    use crate::wire_register::register_event;
     use crate::wire_steps::tests::Dir;
     use kapel_journal::{Journal, read_all};
+    use kapel_project::card::ProjectKind;
     use kapel_project::steplog::step_event;
     use kapel_project::template::Step;
+    use kapel_wire::word::record_word;
+    use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
 
@@ -112,11 +163,19 @@ mod tests {
     fn based(dir: &Dir, sha: &str) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
         let path = dir.0.join("journal.jsonl");
         let data = serde_json::json!({ "step": Step::BaseVersion, "baseline": 1, "requirements_sha256": sha });
+        std::fs::remove_file(&path)?;
         let mut journal = Journal::open(&path)?;
-        for step in Step::all().into_iter().take_while(|step| *step != Step::BaseVersion) {
-            journal.append(step_event("demo", step, who()))?;
+        let (_, registered) = register_event(&[], "demo", ProjectKind::New, who())?.ok_or("registered")?;
+        journal.append(Event { seq: 1, ..registered })?;
+        let steps = Step::all().into_iter().take_while(|step| *step != Step::BaseVersion);
+        for (seq, step) in (2..).zip(steps) {
+            journal.append(Event {
+                seq,
+                ..step_event("demo", step, who())
+            })?;
         }
         journal.append(Event {
+            seq: 6,
             data: Some(data),
             ..step_event("demo", Step::BaseVersion, who())
         })?;
@@ -124,32 +183,65 @@ mod tests {
         Ok(read_all(&path)?.events)
     }
 
+    fn core_of(dir: &Dir) -> Result<Core, Box<dyn std::error::Error>> {
+        Ok(Core::open(&dir.0.join("journal.jsonl"))?)
+    }
+
     #[test]
     fn changed_requirements_with_a_pass_make_baseline_two_and_the_rest_is_refused() -> Outcome {
         let dir = Dir::new("rebaseline")?;
-        let events = based(&dir, "old")?;
+        based(&dir, "old")?;
+        let mut core = core_of(&dir)?;
         let pass = stand_in(&dir.0, "pass")?;
-        let event = record_rebaseline(&dir.0, &events, who(), "more", "needed", &pass)?;
+        let event = record_rebaseline(&dir.0, &mut core, who(), "more", "needed", &pass)?;
         let data = event.data.ok_or("data")?;
         assert_eq!(
             (data["number"].as_u64(), data["what"].as_str(), data["why"].as_str()),
             (Some(2), Some("more"), Some("needed"))
         );
+        assert!(waiting_from_events(core.events_after(0)).is_empty());
         let kept = Dir::new("rebaseline-same")?;
-        let same = based(
-            &kept,
-            &format!(
-                "{:x}",
-                Sha256::digest(std::fs::read_to_string(kept.0.join("requirements.md"))?)
-            ),
-        )?;
-        assert!(record_rebaseline(&kept.0, &same, who(), "x", "y", &pass).is_err_and(|e| e.contains("unchanged")));
-        assert!(record_rebaseline(&dir.0, &events, who(), " ", "y", &pass).is_err());
+        let sha = format!(
+            "{:x}",
+            Sha256::digest(std::fs::read_to_string(kept.0.join("requirements.md"))?)
+        );
+        based(&kept, &sha)?;
+        let mut same = core_of(&kept)?;
+        assert!(record_rebaseline(&kept.0, &mut same, who(), "x", "y", &pass).is_err_and(|e| e.contains("unchanged")));
+        assert!(record_rebaseline(&dir.0, &mut core, who(), " ", "y", &pass).is_err());
         let failed = stand_in(&dir.0, "fail")?;
         assert!(
-            record_rebaseline(&dir.0, &events, who(), "x", "y", &failed)
+            record_rebaseline(&dir.0, &mut core, who(), "x", "y", &failed)
                 .is_err_and(|e| e.contains("ReviewNotAccepted"))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_view_requirement_blocks_with_one_item_until_the_owner_says_yes() -> Outcome {
+        let dir = Dir::new("rebaseline-view")?;
+        let text =
+            "### R-001 Add\n- What: a task is added\n- Check: test: add one\n- Source: notes\n- Origin: owner's view\n";
+        std::fs::write(dir.0.join("requirements.md"), text)?;
+        based(&dir, "old")?;
+        let mut core = core_of(&dir)?;
+        let pass = stand_in(&dir.0, "pass")?;
+        for _ in 0..2 {
+            let refusal = record_rebaseline(&dir.0, &mut core, who(), "more", "needed", &pass);
+            assert!(refusal.is_err_and(|e| e.contains("R-001")));
+        }
+        let items = waiting_from_events(core.events_after(0));
+        assert_eq!(items.len(), 1);
+        let block = doc::parse(text).into_iter().next().ok_or("block")?;
+        let target = view::target(&block).ok_or("target")?;
+        let subject = Subject {
+            project: "demo".into(),
+            target,
+        };
+        let yes = OwnerWord::new(WordKind::View, "yes".into(), subject, 0, Some(Verdict::Yes), None, None)
+            .map_err(|e| format!("{e:?}"))?;
+        record_word(&mut core, &yes)?;
+        assert!(record_rebaseline(&dir.0, &mut core, who(), "more", "needed", &pass).is_ok());
         Ok(())
     }
 }
