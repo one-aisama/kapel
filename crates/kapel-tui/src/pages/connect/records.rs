@@ -74,7 +74,7 @@ impl PageImpl for Records {
 mod tests {
     use super::*;
     use crate::pages::Page;
-    use crate::shot::{press, render_text, sample_app};
+    use crate::shot::{press, render_text};
     use crate::text::{Lang, set_lang};
     use ratatui::crossterm::event::KeyCode;
 
