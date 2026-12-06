@@ -2,6 +2,7 @@
 
 use crate::data::Refusal;
 use crate::data::card::LinkState;
+use kapel_link::ConnectionRecordRow;
 
 /// One connected account of a harness (R-140).
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -39,6 +40,11 @@ impl HarnessLink {
 pub trait HarnessSource {
     /// All connections the source knows.
     fn links(&self) -> Vec<HarnessLink> {
+        Vec::new()
+    }
+
+    /// The connection records of the project, the primary one marked; empty when it lists none (R-140).
+    fn connection_records(&self, _project: &str) -> Vec<ConnectionRecordRow> {
         Vec::new()
     }
 

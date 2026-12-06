@@ -424,6 +424,7 @@
 | `crates/kapel-tui/src/pages/connect.rs` | Connect page: the page dispatches by tab to devices and harnesses (R-120). |
 | `crates/kapel-tui/src/pages/connect/devices.rs` | The Devices tab of the connect page: the devices and the row to connect one (R-120, R-122). |
 | `crates/kapel-tui/src/pages/connect/harnesses.rs` | The IDE tab of the connect page: the harness connections and the row to add one (R-120, R-122). |
+| `crates/kapel-tui/src/pages/connect/records.rs` | The Records tab of the connect page: the connection records of each project, the primary one marked (R-140). |
 | `crates/kapel-tui/src/pages/device.rs` | The device page: the details of a device and the jobs on it (R-120, R-122). |
 | `crates/kapel-tui/src/pages/device_new.rs` | The new device form and the check of the device it describes (R-125). |
 | `crates/kapel-tui/src/pages/folders.rs` | The folder browser of the new project: the folders of the target device (R-142). |

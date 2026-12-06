@@ -2,6 +2,7 @@
 
 pub mod devices;
 pub mod harnesses;
+pub mod records;
 
 use crate::app::{App, EditKind};
 use crate::draw::view::{View, hints};
@@ -11,13 +12,14 @@ use ratatui::crossterm::event::KeyEvent;
 use std::any::type_name;
 
 /// The names of the tabs, in their order.
-const NAMES: [&str; 2] = ["connect.tab_devices", "connect.tab_ide"];
+const NAMES: [&str; 3] = ["connect.tab_devices", "connect.tab_ide", "connect.tab_records"];
 
-/// The implementation of a tab with its name; the tabs are Devices and IDE.
+/// The implementation of a tab with its name; the tabs are Devices, IDE and Records.
 fn tab(index: usize) -> (&'static dyn PageImpl, &'static str) {
     match index {
         0 => (&devices::Devices, type_name::<devices::Devices>()),
-        _ => (&harnesses::Harnesses, type_name::<harnesses::Harnesses>()),
+        1 => (&harnesses::Harnesses, type_name::<harnesses::Harnesses>()),
+        _ => (&records::Records, type_name::<records::Records>()),
     }
 }
 
@@ -72,14 +74,15 @@ mod tests {
     #[test]
     fn every_tab_has_its_own_module() {
         assert_ne!(tab(0).1, tab(1).1);
+        assert_ne!(tab(1).1, tab(2).1);
     }
 
     #[test]
-    fn the_arrows_switch_between_devices_and_ide_with_search_on_both() {
+    fn the_arrows_switch_between_the_tabs_with_search_on_all() {
         let mut app = sample_app();
         app.go(Page::Connect);
         assert_eq!(app.title(), t("connect.crumb"));
-        for index in [0, 1] {
+        for index in [0, 1, 2] {
             let view = app.win().map(|w| Connect.view(&app, w)).unwrap_or_default();
             assert_eq!((view.tabs, view.tab), (NAMES.map(t).to_vec(), index));
             assert!(view.search);
