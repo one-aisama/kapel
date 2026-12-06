@@ -35,6 +35,7 @@ use crate::retryplace::{SplitRun, device_name, run_split_gate};
 use crate::rollbackjob::{gave_no_result, settle_rollback, spawn_rollback};
 use crate::suite::{Suites, unrun};
 use crate::wire_guard::record_full_crashes;
+use crate::wire_toolmiss::record_missing_tools;
 use crate::wire_versions::{published, unversioned_green};
 
 /// A snapshot whose full run is going.
@@ -356,6 +357,7 @@ impl FullRunner {
         } = going;
         let outcome = thread.join().map_or(RunOutcome::NoResult, |run| {
             record_full_crashes(core, project, &units, seen, &run.crashed);
+            record_missing_tools(core, project, &run.missing_tools);
             run.gate.outcome()
         });
         if let Err(error) = record_full_run_finished(core, project, run, outcome) {

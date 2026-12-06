@@ -193,5 +193,6 @@ pub mod wire_secrets;
 pub mod wire_settings;
 pub mod wire_skeleton;
 pub mod wire_steps;
+pub mod wire_toolmiss;
 pub mod wire_versions;
 pub mod wire_weakening;
