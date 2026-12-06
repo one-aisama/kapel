@@ -395,6 +395,7 @@ impl Pending {
                     self.version = crate::wire_guard::package_version(ctx.project, unit, core.events_after(0));
                     let events = core.events_after(0);
                     let (names, commands): (Vec<_>, Vec<_>) = commands(events, unit).into_iter().unzip();
+                    let commands = crate::gatejob::keyed(commands, mutants.as_ref().map(|ask| &ask.commands));
                     self.input = GateInput::of(ctx.project, ctx.env_version, unit, events, commands);
                     let find = |input: &GateInput| input.find(events, ctx.project, &self.commit);
                     self.gate = self.input.as_ref().and_then(find);
@@ -1365,6 +1366,54 @@ mod tests {
         let ran = events.filter(|e| e.kind == "unit_gate_ran");
         let devices: Vec<_> = ran.map(|e| e.device.as_deref()).collect();
         assert_eq!(devices, [Some("local"); 2]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_gatejob_key_keeps_a_gate_stored_without_mutants_from_being_reused() -> R {
+        use crate::mutantlist::ListAsk;
+        let mut temp = Temp::new("mutant-key")?;
+        temp.hand_in()?;
+        temp.write(
+            "session_created",
+            "reviewer",
+            json!({"number": "2", "role": "reviewer"}),
+        )?;
+        let ask = |run: &str| MutantAsk {
+            list: ListAsk {
+                project: "p".into(),
+                limiter: Default::default(),
+                timeout: 30,
+            },
+            repo: PathBuf::new(),
+            folder: PathBuf::new(),
+            base: String::new(),
+            commit: String::new(),
+            commands: kapel_project::fastchecks::Mutants {
+                coverage: "c".into(),
+                candidates: "d".into(),
+                run: run.into(),
+                timeout: 30,
+            },
+            store: PathBuf::new(),
+        };
+        let mut spawned = 0;
+        let mut spawn = |_: &[Recorded], _: &str, _: &str, _: Arc<AtomicBool>, _| {
+            spawned += 1;
+            std::thread::spawn(green_run)
+        };
+        for mutants in [None, Some(ask("a")), Some(ask("a"))] {
+            let mut reviews = handed_in();
+            reviews.set_mutants(mutants);
+            reviews.answer(&mut temp.1, &ctx(), "U-1", "2", Some("VERDICT: pass\nfine"));
+            let mut signals = Vec::new();
+            while signals.is_empty() {
+                let commands = &|_: &_, _: &_| vec![("test".into(), "run test".into())];
+                signals = reviews.advance_reusing(&mut temp.1, &ctx(), commands, &|_, _, _| Vec::new(), &mut spawn);
+                std::thread::yield_now();
+            }
+        }
+        assert_eq!(spawned, 2);
         Ok(())
     }
 

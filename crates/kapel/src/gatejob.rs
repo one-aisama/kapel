@@ -196,6 +196,17 @@ pub(crate) fn spawn_gate_telling(
     })
 }
 
+/// `commands` with the `[mutants]` commands: a stored gate is reused only with the same ones (R-056).
+pub(crate) fn keyed(mut commands: Vec<String>, mutants: Option<&Mutants>) -> Vec<String> {
+    if let Some(m) = mutants {
+        commands.push(format!(
+            "mutants {} | {} | {} | {}",
+            m.coverage, m.candidates, m.run, m.timeout
+        ));
+    }
+    commands
+}
+
 /// The `mutants` step of `ask` in its clone, which the caller made and removes (R-056).
 pub(crate) fn mutants_step(ask: &MutantAsk, cancel: &AtomicBool) -> StepResult {
     StepResult {
@@ -461,6 +472,20 @@ mod tests {
             assert_eq!(got, want);
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_stored_gate_is_reused_only_with_the_same_mutant_commands() {
+        let declared = |run: &str| Mutants {
+            coverage: "c".to_owned(),
+            candidates: "d".to_owned(),
+            run: run.to_owned(),
+            timeout: 30,
+        };
+        let key = |mutants: Option<&Mutants>| keyed(vec!["cargo test".to_owned()], mutants);
+        let (none, one, other) = (key(None), key(Some(&declared("a"))), key(Some(&declared("b"))));
+        assert_eq!(none, vec!["cargo test".to_owned()]);
+        assert!(none != one && one != other && one == key(Some(&declared("a"))));
     }
 
     #[cfg(target_os = "linux")]
