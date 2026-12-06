@@ -4,7 +4,7 @@ use crate::app::App;
 use crate::draw::rows::{Align, Row, Table, c, cols, cs, item, matches, row_text, text_cells};
 use crate::draw::view::View;
 use crate::pages::{PageImpl, Win};
-use crate::text::t;
+use crate::text::{fill, t};
 use crate::theme;
 use kapel_link::ConnectionRecordRow;
 
@@ -44,6 +44,39 @@ fn rows_of(project: &str, records: &[ConnectionRecordRow]) -> Vec<Row> {
     records.iter().map(row).collect()
 }
 
+/// The project and the names it lists, the primary first, with the position of the selected record.
+fn selected(app: &App, win: &Win) -> Option<(String, Vec<String>, usize)> {
+    let mut left = win.sel;
+    for project in app.source.projects() {
+        let records = app.source.connection_records(&project.name);
+        let rows = rows_of(&project.name, &records);
+        let names: Vec<String> = records.iter().map(|r| r.name.clone()).collect();
+        for (at, row) in rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| matches(&win.query, &row_text(row)))
+        {
+            if left == 0 && at < names.len() {
+                return Some((project.name, names, at));
+            }
+            left = left.saturating_sub(1);
+        }
+    }
+    None
+}
+
+/// Sends the new list, the first of it the primary one, and shows the result or the refusal.
+fn send(app: &mut App, project: &str, links: &[String]) {
+    let Some(primary) = links.first() else {
+        app.say(t("card.links_refused"));
+        return;
+    };
+    match app.source.set_project_links(project, links, primary) {
+        Ok(()) => app.say(fill("card.links_set", &[("count", &links.len().to_string())])),
+        Err(_) => app.say(t("card.links_refused")),
+    }
+}
+
 /// The tab.
 pub struct Records;
 
@@ -67,6 +100,35 @@ impl PageImpl for Records {
             rows,
             ..View::default()
         }
+    }
+
+    /// Enter drops the selected connection from the listing of its project.
+    fn enter(&self, app: &mut App, win: &Win) {
+        if let Some((project, mut names, at)) = selected(app, win) {
+            drop(names.remove(at));
+            send(app, &project, &names);
+        }
+    }
+
+    /// `p` makes the selected connection primary; `a` adds the first connection the project does not list.
+    fn action(&self, app: &mut App, win: &Win, key: char) {
+        let Some((project, mut names, at)) = selected(app, win) else {
+            return;
+        };
+        match key {
+            'p' => names.swap(0, at),
+            'a' => match app
+                .source
+                .connections_to_choose()
+                .into_iter()
+                .find(|n| !names.contains(n))
+            {
+                Some(name) => names.push(name),
+                None => return,
+            },
+            _ => return,
+        }
+        send(app, &project, &names);
     }
 }
 
@@ -100,6 +162,38 @@ mod tests {
         let mark = t("connect.primary_mark");
         assert_eq!(texts[0][..3], ["shop", "claude-1", mark.as_str()]);
         assert_eq!(texts[1][..3], ["shop", "claude-2", ""]);
+    }
+
+    fn listed(app: &App) -> Vec<String> {
+        let records = app.source.connection_records("shop-bot");
+        records.into_iter().map(|r| r.name).collect()
+    }
+
+    #[test]
+    fn p_makes_primary_enter_drops_and_a_adds_a_connection() {
+        let mut app = App::new(Box::new(crate::sample::Sample::default()));
+        app.go(Page::Connect);
+        press(
+            &mut app,
+            &[KeyCode::Right, KeyCode::Right, KeyCode::Down, KeyCode::Char('p')],
+        );
+        assert_eq!(listed(&app), ["claude-1", "claude-3", "claude-2"]);
+        press(&mut app, &[KeyCode::Enter]);
+        assert_eq!(listed(&app), ["claude-1", "claude-2"]);
+        press(&mut app, &[KeyCode::Char('a')]);
+        assert_eq!(listed(&app), ["claude-1", "claude-2", "claude-3"]);
+    }
+
+    #[test]
+    fn a_refusal_is_shown_as_its_text() {
+        let mut app = App::new(Box::new(crate::sample::Sample::default()));
+        app.go(Page::Connect);
+        let down = [KeyCode::Down; 3];
+        press(&mut app, &[KeyCode::Right, KeyCode::Right]);
+        press(&mut app, &down);
+        press(&mut app, &[KeyCode::Enter]);
+        let shown = render_text(&mut app, 120, 60);
+        assert!(shown.contains(&t("card.links_refused")), "{shown}");
     }
 
     #[test]
