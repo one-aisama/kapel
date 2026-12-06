@@ -102,6 +102,7 @@ pub(crate) fn unrun(steps: &[Step], limiter_busy: bool) -> GateRun {
         prepare_output: None,
         crashed: Vec::new(),
         limiter_busy,
+        unstarted: Vec::new(),
     }
 }
 
