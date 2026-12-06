@@ -101,6 +101,18 @@ pub fn connections(events: &[Recorded]) -> Vec<ConnectionRow> {
         .collect()
 }
 
+/// The number of sessions not yet ended that run on the connection `name`.
+pub fn open_on_connection(sessions: &Registry, name: &str) -> u32 {
+    sessions
+        .list()
+        .into_iter()
+        .filter(|entry| {
+            entry.state.is_none_or(|state| !state.is_terminal()) && entry.record.connection.as_deref() == Some(name)
+        })
+        .map(|_| 1)
+        .sum()
+}
+
 /// One row for every connection the project lists, the primary first; none while it has no listing (R-140).
 pub fn connection_records(events: &[Recorded], project: &str) -> Vec<ConnectionRecordRow> {
     let Some(listing) = project_connections(project, events) else {
@@ -110,9 +122,6 @@ pub fn connection_records(events: &[Recorded], project: &str) -> Vec<ConnectionR
     let (added, sessions) = (Connections::from_events(events), Registry::from_events(events));
     let row = |name: &str| {
         let record = added.get(name);
-        let open = sessions.list().into_iter().filter(|entry| {
-            entry.state.is_none_or(|state| !state.is_terminal()) && entry.record.connection.as_deref() == Some(name)
-        });
         ConnectionRecordRow {
             name: name.to_string(),
             harness: record.map(|c| c.harness.clone()).unwrap_or_default(),
@@ -120,7 +129,7 @@ pub fn connection_records(events: &[Recorded], project: &str) -> Vec<ConnectionR
             device: record.map(|c| c.device.clone()).unwrap_or_default(),
             connected: record.is_some_and(|c| links.is_connected(&c.harness)),
             primary: name == listing.primary,
-            open_sessions: open.map(|_| 1).sum(),
+            open_sessions: open_on_connection(&sessions, name),
         }
     };
     listing.order().into_iter().map(row).collect()
