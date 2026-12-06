@@ -28,7 +28,7 @@ pub use declared::{
     NormsPage, SettingClass, SettingLevel,
 };
 pub use health::Health;
-pub use journal::{JournalLine, JournalPage};
+pub use journal::{JournalLine, JournalPage, NoteLine};
 pub use limits::{LimitChange, LimitRow};
 pub use metrics::{MetricEntry, MetricFigure, MetricLine};
 pub use newproject::{Draft, STEPS, Step};

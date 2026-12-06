@@ -55,6 +55,8 @@ mod tests {
         let page = JournalPage {
             lines: vec![line(Some("U-1"), Some("red")), line(None, None)],
             older: true,
+            notes: Vec::new(),
+            note_count: 0,
         };
         let shown = live(Ok(Page::Journal(page)), Ok(Done { seq: None }))
             .0

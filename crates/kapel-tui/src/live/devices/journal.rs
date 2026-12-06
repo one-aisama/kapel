@@ -77,6 +77,8 @@ mod tests {
         let page = JournalPage {
             lines: vec![line(1, "started", None), line(2, "finished", Some("red"))],
             older: true,
+            notes: Vec::new(),
+            note_count: 0,
         };
         let source = Live::new(Box::new(OneJournal(page)));
         let mapped = |kind: &str, outcome: Option<&str>| JournalEntry {
