@@ -8,6 +8,7 @@ use crate::data::card::{
     CardInfo, CardSource, Document, DoneWork, Environment, Limit, LimitChange, MergeState, MergedWork, Section,
     Structure, WaitingUnit, Work, WorkState,
 };
+use crate::data::journal::{ProjectEvent, ProjectJournal};
 use crate::text;
 
 /// Sample state of the project card: the structure of every project.
@@ -199,6 +200,24 @@ impl CardSource for Sample {
         })
     }
 
+    fn project_journal(&self, project: &str) -> Option<ProjectJournal> {
+        let event = |time: &str, kind: &str, unit: &str, outcome: Option<&str>| ProjectEvent {
+            time: time.to_owned(),
+            kind: kind.to_owned(),
+            unit: Some(unit.to_owned()),
+            role: "executor".to_owned(),
+            outcome: outcome.map(str::to_owned),
+        };
+        self.card.projects.contains_key(project).then(|| ProjectJournal {
+            lines: vec![
+                event("09:10", "started", "U-12", None),
+                event("09:42", "finished", "U-12", Some("green")),
+                event("10:05", "started", "U-13", None),
+            ],
+            older: true,
+        })
+    }
+
     fn environment(&self, project: &str) -> Option<Environment> {
         let document = |name: &str, path: &str| Document {
             name: name.to_owned(),
@@ -269,6 +288,14 @@ mod tests {
         let units: Vec<_> = sample.structure("shop-bot").done.into_iter().map(|w| w.unit).collect();
         assert_eq!(units, ["U-11", "U-10", "U-9"]);
         assert_eq!(sample.structure("crm-sync").done[0].unit, "U-8");
+    }
+
+    #[test]
+    fn the_sample_has_events_for_its_projects_only() {
+        let sample = Sample::default();
+        let journal = sample.project_journal("shop-bot").map(|j| j.lines.len());
+        assert_eq!(journal, Some(3));
+        assert_eq!(sample.project_journal("nothing"), None);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Data and actions of the project card (R-125, R-127).
 
 use crate::data::Refusal;
+use crate::data::journal::ProjectJournal;
 use crate::text::t;
 
 /// Where a work stands.
@@ -232,6 +233,11 @@ pub trait CardSource {
 
     /// The merge section of the project with this name.
     fn merge_state(&self, _project: &str) -> Option<MergeState> {
+        None
+    }
+
+    /// The events of all units of the project with this name.
+    fn project_journal(&self, _project: &str) -> Option<ProjectJournal> {
         None
     }
 

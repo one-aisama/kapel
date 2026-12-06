@@ -3,6 +3,7 @@
 pub mod card;
 pub mod devices;
 pub mod harness;
+pub mod journal;
 pub mod newproject;
 pub mod norms;
 pub mod notices;

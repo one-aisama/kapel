@@ -81,7 +81,7 @@ fn elapsed(since_ms: u64, now_ms: u64) -> Option<String> {
 }
 
 /// Hours and minutes of a time since the Unix epoch, in UTC.
-fn clock(at_ms: u64) -> String {
+pub(super) fn clock(at_ms: u64) -> String {
     let minutes = at_ms / 60_000 % 1440;
     format!("{:02}:{:02}", minutes / 60, minutes % 60)
 }

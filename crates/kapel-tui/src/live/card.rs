@@ -1,6 +1,7 @@
 //! The live project card: the structure and information of a project and the choice of its system (R-127).
 
 mod environment;
+mod journal;
 mod limits;
 mod links;
 mod merge;
@@ -14,6 +15,7 @@ use crate::data::card::{
     CardInfo, CardSource, DoneWork, Environment, Folder, Limit, Link, LinkState, MergeState, Section, Structure,
     TokenUse, Work, WorkState,
 };
+use crate::data::journal::ProjectJournal;
 
 /// A work of the link; of the statuses of a work in the tree only "in list" is waiting.
 fn work(work: kapel_link::Work) -> Work {
@@ -149,6 +151,18 @@ impl CardSource for Live {
         let project = project.to_owned();
         match self.page(&Query::ProjectMerge { project })? {
             Page::ProjectMerge(section) => Some(merge::state(section)),
+            _ => None,
+        }
+    }
+
+    fn project_journal(&self, project: &str) -> Option<ProjectJournal> {
+        let query = Query::Journal {
+            project: Some(project.to_owned()),
+            unit: None,
+            before_seq: None,
+        };
+        match self.page(&query)? {
+            Page::Journal(page) => Some(journal::project_journal(page)),
             _ => None,
         }
     }
