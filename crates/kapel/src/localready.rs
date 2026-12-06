@@ -54,13 +54,17 @@ impl Cadence {
     }
 }
 
-/// Whether the latest outcome of the local device in the journal is `device_rejected`.
+/// Whether the latest outcome of the local device in the journal is a `device_rejected` that a new check can lift:
+/// every reason names a missing command.
 pub fn rejected(core: &Core) -> bool {
     let mut events = core.events_after(0).iter().map(|r| r.event());
     let last = events.rfind(|e| {
         e.device.as_deref() == Some("local") && matches!(e.kind.as_str(), "device_confirmed" | "device_rejected")
     });
-    last.is_some_and(|e| e.kind == "device_rejected")
+    last.is_some_and(|e| {
+        let reason = e.data.as_ref().and_then(|d| d["reason"].as_str()).unwrap_or("");
+        e.kind == "device_rejected" && reason.split(',').all(|r| r.ends_with("_missing"))
+    })
 }
 
 /// The serve loop's watch over a rejected local device: the probe runs on its own thread, the turn records it.
@@ -260,13 +264,23 @@ mod cadence_tests {
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let id = DeviceId::new("local").map_err(|e| e.to_string())?;
         assert!(!rejected(&core));
-        core.record(device_event("device_rejected", &id, json!({})))?;
-        assert!(rejected(&core));
-        core.record(device_event("device_confirmed", &id, json!({})))?;
+        core.record(device_event(
+            "device_rejected",
+            &id,
+            json!({"reason": "claude_version_not_pinned"}),
+        ))?;
         assert!(!rejected(&core));
         let mut watch = LocalWatch::new("claude".to_string(), String::new());
         watch.tick(&mut core);
         assert!(watch.running.is_none());
+        core.record(device_event(
+            "device_rejected",
+            &id,
+            json!({"reason": "claude_missing"}),
+        ))?;
+        assert!(rejected(&core));
+        core.record(device_event("device_confirmed", &id, json!({})))?;
+        assert!(!rejected(&core));
         Ok(())
     }
 }
