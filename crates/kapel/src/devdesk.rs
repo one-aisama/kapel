@@ -864,9 +864,12 @@ mod tests {
         Ok(())
     }
 
-    fn run_waits(core: &Core) -> usize {
+    fn run_waits(core: &Core) -> Vec<Option<String>> {
         let events = core.events_after(0).iter();
-        events.filter(|r| r.event().kind == "run_waits").count()
+        let waits = events.filter(|r| r.event().kind == "run_waits");
+        waits
+            .map(|r| r.event().data.as_ref()?["reason"].as_str().map(String::from))
+            .collect()
     }
 
     #[test]
@@ -877,16 +880,18 @@ mod tests {
         let settings = Settings::default();
         let desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
         let mut desk = desk.with_placer(Placer::default());
-        desk.tick(&mut core, &settings, LATE)?;
-        assert_eq!(run_waits(&core), 1);
+        let reason = Some(WaitReason::NoDevice.label().to_string());
+        let first = desk.tick(&mut core, &settings, LATE)?;
+        assert_eq!(first, Verdict::Waits(WaitReason::NoDevice));
+        assert_eq!(run_waits(&core), vec![reason.clone()]);
         desk.tick(&mut core, &settings, LATE + 1)?;
-        assert_eq!(run_waits(&core), 1);
+        assert_eq!(run_waits(&core), vec![reason.clone()]);
         join(&mut core, "b", "p")?;
         assert_eq!(desk.tick(&mut core, &settings, LATE + 2)?, Verdict::Free);
         let b = DeviceId::new("b").map_err(|e| e.to_string())?;
         core.record(device_event("device_vanished", &b, json!({})))?;
         desk.tick(&mut core, &settings, LATE + 3)?;
-        assert_eq!(run_waits(&core), 2);
+        assert_eq!(run_waits(&core), vec![reason.clone(), reason]);
         Ok(())
     }
 
