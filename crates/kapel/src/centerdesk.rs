@@ -15,6 +15,7 @@ use kapel_wire::centercase::{Case, open_cases};
 use kapel_wire::centerfacts::case_prompt;
 use kapel_wire::centerhandover::start_next_center;
 use kapel_wire::centerreply::{Reply, handle_answer};
+use kapel_wire::centerreports::{mark_read, reports_text};
 use kapel_wire::centerturn::{CenterRef, CenterTurn, center_turn};
 use kapel_wire::connlimit::limited_connections;
 use kapel_wire::handovertext::handover_text;
@@ -23,6 +24,7 @@ use kapel_wire::reportcase::{self, Report};
 use kapel_wire::reviewcounter::review_counter;
 use kapel_wire::session::{record_created, registry_of};
 use kapel_wire::subcentercase::case_owner;
+use kapel_wire::subcenterreport::unread_reports;
 use kapel_wire::unitcounter::counter_settings;
 use kapel_wire::viewchange::ViewRequest;
 use kapel_wire::waveanswer;
@@ -159,7 +161,13 @@ impl CenterDesk {
         let after = next.as_ref().and_then(|(_, after)| after.as_ref());
         let told =
             after.filter(|a| (a.connection.is_some() && a.connection != connection) || broke_off(events, &a.number));
-        let text = told.and_then(|a| handover_text(events, &project, &a.number));
+        let mut text = told.and_then(|a| handover_text(events, &project, &a.number));
+        let own = !matches!(subject, Subject::Report(_));
+        let center = registry_of(core).center_session().map(|e| e.record.number.clone());
+        let reports = own.then(|| reports_text(core, &project, center.as_deref().unwrap_or_default()));
+        if let Some(Some(more)) = reports {
+            text = Some(format!("{}{more}", text.map(|t| t + "\n").unwrap_or_default()));
+        }
         let launched = match &subject {
             Subject::Unit(case) => launch_center(&self.parts, events, case, connection, text.as_deref()),
             Subject::Wave(review) => {
@@ -183,6 +191,15 @@ impl CenterDesk {
                 return;
             }
         };
+        if own {
+            let seqs: Vec<u64> = unread_reports(core.events_after(0), &project)
+                .iter()
+                .map(|e| e.seq)
+                .collect();
+            if let Err(e) = mark_read(core, &project, &seqs) {
+                eprintln!("kapel: cannot record the read of the reports: {e}");
+            }
+        }
         let (unit, cause, data) = match &subject {
             Subject::Unit(case) => {
                 let data = json!({"case": case.kind.name(), "session": number});
@@ -1077,6 +1094,37 @@ done
         assert_eq!((reads.len(), reason), (2, Some("the center's turn failed: boom")));
         desk.advance(&mut core, UsageReading { percent: 10 });
         assert!(desk.open.is_none());
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_report_is_in_the_prompt_of_the_next_center_session_is_marked_read_and_missing_from_the_one_after()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, parts) = stuck_unit("reports")?;
+        let data = json!({"session": "C-1", "items": ["P-1"], "reason": "line_cap"});
+        core.record(event("demo", "subcenter_report", Role::Program, None, data))?;
+        let seen = || std::fs::read_to_string(dir.join("claude.in")).unwrap_or_default();
+        let mut desk = CenterDesk::new(parts, 80);
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        let first = desk.open.as_ref().map(|call| call.0.clone()).ok_or("no call")?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !seen().contains("Report of sub-center") && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(seen().contains("ended by") && seen().contains("line_cap"));
+        assert_eq!(called(&core, "center_report_read"), 1);
+        desk.turn_ended(&mut core, &first, false, "DECISION: rework\n{\"note\":\"again\"}");
+        std::fs::write(dir.join("claude.in"), "")?;
+        for to in [Running, Stuck] {
+            let proof = MoveProof {
+                merged: false,
+                full_run_green: false,
+            };
+            record_move_in(&mut core, "demo", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
+        }
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert!(desk.open.is_some() && !seen().contains("Report of sub-center"));
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
