@@ -490,6 +490,10 @@ impl Driver {
         self.settings = fresh.settings;
         self.executor = fresh.executor;
         self.feed = fresh.feed;
+        // The old gate keeps its record of what it withheld; its check is the one built from the fresh file.
+        if let (Some(old), Some(new)) = (&mut self.env, fresh.env) {
+            old.check = new.check;
+        }
         // The new executor follows these, and the desk offers its devices to the new placer.
         self.card_versions = fresh.card_versions;
         if let Some(placer) = fresh.placer {
@@ -874,6 +878,42 @@ mod tests {
         assert!(!held.contains("Started"), "{held}");
         let events = core.events_after(0).iter();
         assert_eq!(events.filter(|r| r.event().kind == "unit_withheld").count(), 1);
+        let started = format!("{:?}", driver.turn(&mut core));
+        assert!(started.starts_with(r#"[Ok([Started { unit: "U-1""#), "{started}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_reload_with_a_changed_env_version_makes_the_next_check_use_it() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-reload-env-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let inputs = || GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let make = |check: EnvCheck| {
+            let plan = kapel_plan::parse_plan(PLAN).unwrap();
+            let tips = Box::new(Tips([Some("abc"); 3].into()));
+            let driver = Driver::new(
+                plan,
+                "demo".into(),
+                inputs(),
+                Settings::default(),
+                Vec::new(),
+                Box::new(StandIn),
+                tips,
+            );
+            driver.with_env_check("local", check)
+        };
+        let withheld = serde_json::json!({"seq": 0, "kind": "unit_withheld", "project": "demo",
+            "who": {"role": "program"}, "package_version": "1", "data": {"reason": "package version"}});
+        let withheld: Event = serde_json::from_value(withheld).unwrap();
+        let mut driver = make(Box::new(move || Some(withheld.clone())));
+        let held = format!("{:?}", driver.turn(&mut core));
+        assert!(!held.contains("Started"), "{held}");
+        driver.take_over(make(Box::new(|| None)));
         let started = format!("{:?}", driver.turn(&mut core));
         assert!(started.starts_with(r#"[Ok([Started { unit: "U-1""#), "{started}");
         std::fs::remove_dir_all(&dir).unwrap();
