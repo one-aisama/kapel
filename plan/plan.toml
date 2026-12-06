@@ -30362,7 +30362,7 @@ what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in do
 id = "U-2737"
 item = "P-051"
 title = "The limiter's own error text of a step that did not start is kept"
-deps = ["U-2736"]
+deps = ["U-2777"]
 files = ["crates/kapel-runs/src/local.rs"]
 size = 80
 check = "cargo test -p kapel-runs"
@@ -30771,3 +30771,15 @@ files = ["crates/kapel/src/serve.rs", "crates/kapel/src/drive.rs", "crates/kapel
 size = 90
 check = "cargo test -p kapel -- serve drive"
 what = """R-060, R-142. In crates/kapel/src/serve.rs add the struct Newcomers: ticked by serve_loop_serving (crates/kapel/src/drive.rs) it calls apply_requests and, when the count of project_registered events grows, calls journaled_drivers and adds the new drivers; journaled_drivers takes a Builder function argument (main.rs passes local_driver) so a test can build a stand-in driver. Test with a stand-in core: after a register command the loop has a driver for the folder. Draft: the dropped unit's code is on branch unit/U-2748 (`git show unit/U-2748:<path>`); take only this part."""
+
+# ---------- cut of U-2736 by the center: the unit's own change makes a test of another file red (fullrunner.rs fakes a red step with a limiter script that never starts the step); the fix of that test belongs to the same unit. U-2736 dropped; its draft is on unit/U-2736.
+
+[[unit]]
+id = "U-2777"
+item = "P-051"
+title = "A step that did not start gives no result"
+deps = []
+files = ["crates/kapel-runs/src/local.rs", "crates/kapel/src/fullrunner.rs"]
+size = 50
+check = "cargo test -p kapel-runs"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. In crates/kapel-runs/src/local.rs, function exit_of (the Linux path): a step that goes through a non-empty limiter prefix creates a start marker file in the gate folder as the first thing its bash script does (a constant name such as `.kapel-step-started`; the step's own Step.run text stays unchanged, the marker command is added only when the command line is built). The runner removes the marker before each such step. When the process has ended and the marker is missing, the limiter or the sandbox failed before the step: exit_of returns None whatever the exit code (not Some(code), not a crash, not busy). A step that did start keeps today's handling (busy code, 124, signals, 126/127). A step without a prefix is unchanged. Tests (Linux only, like the neighbours): a prefix script that exits 1 without running the command gives None; a step `exit 1` through a working prefix gives Some(1); the busy-code tests still pass. The test of the first case must fail before the change. Also fix the test the_run_list_sees_the_run_of_a_revert_start_and_leave in crates/kapel/src/fullrunner.rs: its limiter script exits with a code without running the step, which is now no result; make the script create the start marker first (`: > .kapel-step-started`) so the step counts as started and red. Draft: the dropped unit's code is on branch unit/U-2736 (`git show unit/U-2736:<path>`); take only this part."""
