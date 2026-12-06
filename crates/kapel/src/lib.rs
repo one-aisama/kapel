@@ -164,6 +164,7 @@ pub mod wire_guard;
 pub mod wire_health;
 pub mod wire_help;
 pub mod wire_projectcli;
+pub mod wire_rebaseline;
 pub mod wire_register;
 pub mod wire_rollback;
 pub mod wire_rules;
