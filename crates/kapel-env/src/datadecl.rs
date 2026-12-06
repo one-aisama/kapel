@@ -135,7 +135,7 @@ pub fn parse_wording(text: &str) -> Result<WordingSpec, DataError> {
     })
 }
 
-/// The test mark of a Data element of kind test_mark.
+/// The test mark and file extensions of a Data element of kind test_mark.
 pub fn parse_test_mark(text: &str) -> Result<TestMarkSpec, DataError> {
     let data = read_kind(text, "test_mark")?;
     let language = data.language.trim().to_lowercase();
