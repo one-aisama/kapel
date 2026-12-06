@@ -712,6 +712,7 @@
 | `crates/kapel/src/hostprep.rs` | A session prepared off the turn before its start, one preparation per device at a time (R-010). |
 | `crates/kapel/src/journaled.rs` | The projects of the journal that `kapel serve` serves again after a restart (R-010, R-060, R-134, R-142). |
 | `crates/kapel/src/journalgate.rs` | The turn's look at the journal: a faulted journal stops the turn until it is written again (R-118). |
+| `crates/kapel/src/keyplace.rs` | Project keys placed as files on a Linux device, the value only on stdin (R-070, R-102). |
 | `crates/kapel/src/lib.rs` | Library of the `kapel` program: what the binary drives. |
 | `crates/kapel/src/limiterwait.rs` | A busy run limiter is a wait in the list, not no result (R-072, R-064). |
 | `crates/kapel/src/linebatch.rs` | The events of the session lines drained in one turn, journaled in one batch (R-010, R-098, R-099). |
