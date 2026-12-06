@@ -2,6 +2,7 @@
 
 use kapel_journal::Recorded;
 use kapel_link::{Notification, NotificationKind};
+use kapel_sessions::oldestopen::oldest_open;
 use kapel_sessions::{Group, QUESTION_TOOL, Registry, sessions_by_state};
 use kapel_wire::inbox::waiting_from_events;
 use serde_json::Value;
@@ -97,7 +98,32 @@ pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
             questions: Vec::new(),
         });
     }
+    fold_held_questions(&mut items, events);
     items
+}
+
+/// An inbox item of a held request whose session is not marked as needing the owner (it finished a turn and went on)
+/// is still the session's question when the oldest open request uses the question tool: it becomes the session's
+/// item, with no acknowledgement to offer.
+fn fold_held_questions(items: &mut Vec<Notification>, events: &[Recorded]) {
+    let mut at = 0;
+    while at < items.len() {
+        let rest = items[at].id.strip_prefix(HELD_ITEM);
+        let number = rest.and_then(|rest| rest.split('/').next()).map(str::to_owned);
+        if let Some(number) = number.filter(|n| oldest_open(events, n) == Some(QUESTION_TOOL)) {
+            let id = format!("session/{number}");
+            if items.iter().any(|item| item.id == id) {
+                items.remove(at);
+                continue;
+            }
+            let item = &mut items[at];
+            item.id = id;
+            item.kind = NotificationKind::Question;
+            item.session = Some(number);
+            item.options.clear();
+        }
+        at += 1;
+    }
 }
 
 #[cfg(test)]
@@ -212,6 +238,25 @@ mod tests {
                 ("session/2", NotificationKind::Permission, security),
             ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_item_of_a_question_after_a_finished_turn_is_the_session_row_without_seen() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-notices-again-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        for kind in ["session_created", "session_init", "session_result", "session_init"] {
+            put(&mut core, "p", Some("11"), kind, json!({"role": "center"}))?;
+        }
+        let asked = json!({"tool": QUESTION_TOOL});
+        put(&mut core, "p", Some("11"), "permission_request", asked)?;
+        let item = json!({"id": "owner-request/11/241", "project": "p", "kind": "center_question", "title": "Which?"});
+        put(&mut core, "p", None, "inbox_item_added", item)?;
+        let items = notifications(core.events_after(0), 0);
+        let got: Vec<_> = items.iter().map(|n| (n.id.as_str(), n.options.len())).collect();
+        assert_eq!(got, [("session/11", 0)]);
+        assert_eq!(items[0].kind, NotificationKind::Question);
         Ok(())
     }
 }
