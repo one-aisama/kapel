@@ -107,6 +107,8 @@ pub struct HostLive {
     outside: Option<Arc<OutsideListing>>,
     /// The loads the device desk measures; without them no device shows a load.
     loads: MeasuredLoads,
+    /// The command `claude` and the config text the connect checks this device with; without them it is not checked.
+    local_check: Option<(String, String)>,
 }
 
 impl HostLive {
@@ -121,7 +123,14 @@ impl HostLive {
             creation: None,
             outside: None,
             loads: MeasuredLoads::default(),
+            local_check: None,
         }
+    }
+
+    /// Has this device checked again on connect, as at the first start, with `claude` and `config_text` (R-062).
+    pub fn with_local_check(mut self, claude: String, config_text: String) -> HostLive {
+        self.local_check = Some((claude, config_text));
+        self
     }
 
     /// Names the ssh devices of the local config, whose folders are browsed over ssh (R-142).
@@ -317,6 +326,15 @@ impl HostLive {
 }
 
 impl Live for HostLive {
+    fn recheck_local(&mut self, core: &mut Core) {
+        let Some((claude, config)) = &self.local_check else {
+            return;
+        };
+        if let Err(error) = crate::localready::check(core, claude, config) {
+            eprintln!("kapel serve: the local device is not checked: {error}");
+        }
+    }
+
     fn connection_dir_set(&mut self, connection: &str, dir: &str) {
         for host in self.hosts() {
             host.set_connection_dir(connection, dir);
