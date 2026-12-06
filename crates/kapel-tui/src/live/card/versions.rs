@@ -53,6 +53,7 @@ mod tests {
             stable,
             restored_of: None,
             declined: false,
+            kept: None,
         }
     }
 
@@ -60,6 +61,7 @@ mod tests {
         let page = Page::ProjectVersions(VersionsPage {
             current_stable: current_stable.map(str::to_owned),
             versions: rows,
+            release_files_off: false,
         });
         let shown = live(Ok(page), Ok(Done { seq: None })).0.versions("p");
         shown
@@ -109,6 +111,7 @@ mod tests {
         let page = Page::ProjectVersions(VersionsPage {
             current_stable: Some("3".to_owned()),
             versions: vec![restored],
+            release_files_off: false,
         });
         let shown = live(Ok(page), Ok(Done { seq: None })).0.versions("p");
         let line = shown.and_then(|v| v.rows.into_iter().next());

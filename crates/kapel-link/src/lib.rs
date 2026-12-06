@@ -44,7 +44,7 @@ pub use projects::{
 pub use query::Query;
 pub use sections::{Document, EnvironmentSection, MergeSection, MergedUnit, QueuedUnit};
 pub use system::{SystemItem, SystemPage, SystemRecord, SystemSection, SystemVersion};
-pub use versions::{VersionRow, VersionsPage};
+pub use versions::{KeptFile, KeptRow, VersionRow, VersionsPage};
 pub use work::{
     FinishedJob, FinishedWork, Job, JobKind, JobOutcome, JobState, Jobs, Machine, Part, PartState, Processes,
     Structure, Work,
