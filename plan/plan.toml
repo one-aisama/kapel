@@ -30851,3 +30851,82 @@ files = ["crates/kapel/tests/release_files.rs"]
 size = 95
 check = "cargo test -p kapel --test release_files"
 what = """R-152. A test in crates/kapel/tests (a new file release_files.rs) of kept_release / answer_version: a project whose system holds a release check that prints a file line keeps the file with its hash on release to stable; with the setting release_files off nothing is kept. Keep the fixture small: build the system and package with the public functions of the kapel and kapel-wire crates. Draft: the dropped unit's test is on branch unit/U-2780 (`git show unit/U-2780:<path>`); take only the test."""
+
+# Item added by a sub-center for the center: product faults of the Windows device live check: usage per connection, required system with no step, unlaunchable Windows step, write guard path forms, restart of handed-in units, session ssh process
+[[item]]
+id = "P-084"
+title = "Windows device live check: product faults"
+parent = ["R-140", "R-141", "R-057", "R-064"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-084: product faults of the Windows device live check: usage per connection, required system with no step, unlaunchable Windows step, write guard path forms, restart of handed-in units, session ssh process
+
+[[unit]]
+id = "U-2784"
+item = "P-084"
+title = "usage: the default login reading ignores sessions of other devices"
+deps = []
+files = ["crates/kapel-wire/src/usagemeter.rs", "crates/kapel/src/usage.rs", "crates/kapel/src/feed.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-140, R-141: crates/kapel-wire/src/usagemeter.rs default_login_percent takes the latest rate_limit of ANY session when the event names no connection (data["connection"].as_str().is_none_or(&runs_default)), so the reading of a login on a remote device stops the whole core. Change it: a reading counts for the default login of this device only when its event runs on this device (event.device is None or "local"; event.device of a remote device never counts), or its connection is accepted by runs_default; keep every other rule (resets_at, rejection). Update crates/kapel/src/usage.rs and crates/kapel/src/feed.rs only if the signature needs it. Tests in usagemeter.rs (and usage.rs if touched) with journal events: a rate_limit of 99 percent on a remote device id, none from local: default_login_percent is None; plus a local reading of 34: result 34; a failing test before the fix."""
+
+[[unit]]
+id = "U-2785"
+item = "P-084"
+title = "write guard on Windows: Git-Bash and other forms of the same folder"
+deps = ["U-2784"]
+files = ["crates/kapel-sessions/src/bashguard.rs"]
+size = 100
+check = "cargo test -p kapel-sessions"
+what = """R-057: crates/kapel-sessions/src/bashguard.rs check_command_on: on Windows every word starting with '/' is compared with roots written as C:/...; the Git-Bash form /c/dir/... of the unit's own folder is refused as outside. For Os::Windows convert a word of the form /<drive letter>/rest (and the form /cygdrive/<letter>/rest) to <LETTER>:/rest before the check; compare drive letters without case and treat the forward slash and the backslash alike; a word like /other/x stays outside. Look at check_write_on and the path helpers used by the write guard for Windows and make the Write tool path check accept the same forms of the folder. Tests (cargo test -p kapel-sessions): Bash command naming /c/work/unit with root C:/work/unit is allowed; /c/work/other, /d/work/unit refused; a backslash form of the same folder allowed; a failing test before the fix."""
+
+[[unit]]
+id = "U-2786"
+item = "P-084"
+title = "session launch on a device: the ssh process of the prompt file ends with its core"
+deps = ["U-2785"]
+files = ["crates/kapel/src/remotelaunch.rs", "crates/kapel/src/sshrun.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-072: the ssh call that writes the prompt file of a Windows session (crates/kapel/src/remotelaunch.rs:130, a script reading [Console]::In.ReadToEnd()) stayed alive waiting on stdin 1 h 45 min after the core stopped. Find how it is run (sshrun::run or a spawn) and make it end: stdin is written and closed at once, and the call has a time limit that kills the child; when the core stops or the call fails its child is killed and reaped. Test with the stand-in ssh of the crate tests: a stand-in that never reads stdin ends within the limit with an error, and no child is left; a failing test before the fix. If the fault is already absent in the code say so in the unit's test comment and test the behaviour anyway."""
+
+[[unit]]
+id = "U-2787"
+item = "P-084"
+title = "project load: a Windows step the launcher cannot pass is refused with the reason"
+deps = []
+files = ["crates/kapel-project/src/localproject.rs", "crates/kapel/src/remoterun.rs"]
+size = 100
+check = "cargo test -p kapel-project"
+what = """R-064, decision of the Windows device live check: crates/kapel/src/remoterun.rs:85-87 run_windows_step gives no result for a step whose run holds a double quote, a percent sign or a newline, without a word. Choice recorded here: refuse such a step when the project is loaded. In crates/kapel-project/src/localproject.rs (where a step marked windows is parsed, near line 293) refuse a gate step with windows = true whose run holds one of those characters: the error names the step and the character. Put the character set as one public function/const in kapel-project and use it also in remoterun.rs so both agree. Tests in localproject.rs: windows step with quote, percent, newline refused with the step name; without windows = true the same run is accepted; a failing test before the fix."""
+
+[[unit]]
+id = "U-2788"
+item = "P-084"
+title = "gate: a required system with no gate step for it is refused at once with the reason"
+deps = ["U-2787"]
+files = ["crates/kapel/src/systemsgate.rs", "crates/kapel-wire/src/systemgate.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-064, R-072: crates/kapel/src/systemsgate.rs:41-46 gives Windows only the steps with windows = true and :77 returns planned (no result) for no steps; crates/kapel-wire/src/systemgate.rs:125 settle_commit then waits for ever. Change: when a required system has no step for it (steps_for gives none) the gate result for that system is a refusal with the reason (the project requires <system> and no gate step is marked for it) that sends no ssh call: journal an event with the reason and a notification to the owner (follow how other gate notifications are recorded; reuse an existing notification kind if there is one), and settle_commit does not wait for this system: the unit goes to rework/refused with the reason instead of waiting. Tests (cargo test -p kapel and kapel-wire as the files need): a project requiring windows with no marked step gets the refusal and the notification once, never a no_result wait; a project with a marked step is unchanged; a failing test before the fix. Keep the change small: if it cannot fit, cut it."""
+
+[[unit]]
+id = "U-2789"
+item = "P-084"
+title = "restart: a unit already handed in is not given to a new executor"
+deps = ["U-2788"]
+files = ["crates/kapel/src/recover.rs", "crates/kapel/src/resume.rs", "crates/kapel/src/lostline.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """decision 5 of the Windows device live check: after a core restart every unit is marked orphaned and an executor starts again for units that were already handed in (result_handed_in recorded, a commit exists). Read crates/kapel/src/recover.rs, resume.rs and lostline.rs. Change: a unit that has a hand-in for its current attempt and no later reopening is not restarted as an orphan; its hand-in continues to the gate (the step that follows result_handed_in). Tests in the crate on journals with result_handed_in before the restart: no new session is given out for it, the gate step is reached; a unit with no hand-in is still resumed; a failing test before the fix."""
+
+[[unit]]
+id = "U-2790"
+item = "P-084"
+title = "startup: no run waits with no device before the device cards are confirmed"
+deps = ["U-2789"]
+files = ["crates/kapel/src/runwait.rs", "crates/kapel/src/linewait.rs", "crates/kapel/src/devdesk.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """live check F6: at the start of every core a run journals a wait with reason no device (crates/kapel/src/runwait.rs, linewait.rs, devdesk.rs, systemwait.rs:76) before the cards of the devices are confirmed, then goes on. Change: while the core has devices configured whose cards are not yet confirmed (device_added/device_confirmed not yet seen after core_started), the placer does not journal a no-device wait (and no owner question) and does not give out a line there; it waits silently until the cards are in or a probe has failed. Tests: before confirmation no run_wait event and no owner ask; after the cards are confirmed the normal wait appears when no device fits; a failing test before the fix."""
