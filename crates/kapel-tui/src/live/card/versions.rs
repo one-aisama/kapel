@@ -51,6 +51,7 @@ mod tests {
             commit: format!("c{version}"),
             stable,
             restored_of: None,
+            declined: false,
         }
     }
 

@@ -2,7 +2,9 @@
 
 use kapel_journal::Recorded;
 use kapel_link::{VersionRow, VersionsPage};
+use kapel_reqs::releaselog::latest_version_word;
 use kapel_wire::versions::{VersionsError, channels_from_journal};
+use kapel_word::Verdict;
 
 /// The text field `key` of the event that published or restored the version `number`.
 fn held(events: &[Recorded], project: &str, number: &str, key: &str) -> Option<String> {
@@ -24,6 +26,8 @@ pub fn page(events: &[Recorded], project: &str) -> Result<VersionsPage, Versions
             commit: held(events, project, &version, "commit").unwrap_or_default(),
             stable: channels.stable.contains(&record.version),
             restored_of: held(events, project, &version, "of"),
+            declined: latest_version_word(events, project, record.version)
+                .is_some_and(|w| w.verdict == Some(Verdict::No)),
             version,
         }
     });
@@ -35,10 +39,12 @@ pub fn page(events: &[Recorded], project: &str) -> Result<VersionsPage, Versions
 
 #[cfg(test)]
 mod tests {
+    use super::page;
     use crate::backend::Backend;
     use crate::live::NoLive;
     use kapel_core::core::Core;
     use kapel_link::{Page, Query, VersionRow};
+    use kapel_merge::version::Version;
     use kapel_wire::release::release_version;
     use kapel_wire::versions::{channels_from_journal, publish_version, restore_version};
     use kapel_wire::word::record_word;
@@ -85,6 +91,7 @@ mod tests {
             commit: commit.into(),
             stable,
             restored_of: None,
+            declined: false,
         };
         assert_eq!(
             page.versions,
@@ -138,11 +145,53 @@ mod tests {
             commit: "aaa".into(),
             stable: true,
             restored_of: Some("0.1.0".into()),
+            declined: false,
         };
         assert_eq!(page.versions.first(), Some(&restored));
         let stable: Vec<bool> = page.versions.iter().map(|row| row.stable).collect();
         assert_eq!(stable, [true, false, true]);
         assert_eq!(page.current_stable.as_deref(), Some("0.1.2"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_version_answered_no_is_declined_until_a_later_yes() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("kapel-pages-declined-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
+        let data = json!({"card": card, "package": {"version": 1, "elements": [], "docs": []}});
+        let who = json!({"role": "program"});
+        let event = json!({"seq": 0, "kind": "project_registered", "project": "p", "who": who, "data": data});
+        core.record(serde_json::from_value(event)?)?;
+        let versions = [
+            publish_version(&mut core, "p", "aaa")?,
+            publish_version(&mut core, "p", "bbb")?,
+        ];
+        publish_version(&mut core, "p", "ccc")?;
+        let mut answer = |version: &Version, verdict| {
+            let subject = Subject {
+                project: "p".into(),
+                target: version.to_string(),
+            };
+            let word = OwnerWord {
+                kind: WordKind::Version,
+                text: "answer".into(),
+                subject,
+                at_ms: 7,
+                verdict: Some(verdict),
+                reason: None,
+                plan_change: None,
+            };
+            record_word(&mut core, &word)
+        };
+        answer(&versions[0], Verdict::No)?;
+        answer(&versions[0], Verdict::Yes)?;
+        answer(&versions[1], Verdict::No)?;
+        let found = page(core.events_after(0), "p")?;
+        drop(std::fs::remove_dir_all(&dir));
+        let declined: Vec<bool> = found.versions.iter().map(|row| row.declined).collect();
+        assert_eq!(declined, [false, true, false]);
         Ok(())
     }
 }
