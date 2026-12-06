@@ -3,6 +3,7 @@
 use crate::declaredfacts::project_facts;
 use crate::declaredlog::replay_overrides;
 use crate::declaredvalue::DeclaredValueError;
+use crate::settingenv::{export_block, with_exports};
 use crate::systemword::{JournalSystemsError, systems_from_journal};
 use kapel_env::checkscope::{ScopeError, Step, read_scope};
 use kapel_env::class::{Element, ElementKind};
@@ -30,16 +31,16 @@ pub enum SystemChecksError {
     Settings(#[from] DeclaredValueError),
 }
 
-/// The names of the settings declared among a system's enabled elements whose effective value for the
-/// project is off or none: the override when it fits the declaration, else the default.
-pub(crate) fn switched_off(
+/// The effective value of each setting declared among a system's enabled elements, as text: the override when it
+/// fits the declaration, else the default; a number as its plain decimal text, words joined by a comma.
+pub(crate) fn effective_values(
     elements: &[Element],
     project: &str,
     events: &[Recorded],
-) -> Result<Vec<String>, DeclaredValueError> {
+) -> Result<Vec<(String, String)>, DeclaredValueError> {
     let overrides = replay_overrides(events, project)?;
     let facts = project_facts(events, project);
-    let mut off = Vec::new();
+    let mut values = Vec::new();
     for element in elements.iter().filter(|e| e.kind == ElementKind::Setting && e.enabled) {
         let declaration = parse_declaration(&element.text).map_err(|error| DeclaredValueError::Declaration {
             id: element.id.clone(),
@@ -47,12 +48,29 @@ pub(crate) fn switched_off(
         })?;
         let own = overrides.values.get(&declaration.name);
         let own = own.filter(|value| declaration.domain.fits(value));
-        let value = own.unwrap_or(declaration.default_for(&facts).0);
-        if matches!(value, Value::Text(text) if text == "off" || text == "none") {
-            off.push(declaration.name.clone());
-        }
+        let text = match own.unwrap_or(declaration.default_for(&facts).0) {
+            Value::Text(text) => text.clone(),
+            Value::Number(number) => number.to_string(),
+            Value::Words(words) => words.join(","),
+        };
+        values.push((declaration.name.clone(), text));
     }
-    Ok(off)
+    Ok(values)
+}
+
+/// The names of the settings declared among a system's enabled elements whose effective value for the
+/// project is off or none.
+pub(crate) fn switched_off(
+    elements: &[Element],
+    project: &str,
+    events: &[Recorded],
+) -> Result<Vec<String>, DeclaredValueError> {
+    let values = effective_values(elements, project, events)?;
+    Ok(values
+        .into_iter()
+        .filter(|(_, value)| value == "off" || value == "none")
+        .map(|(name, _)| name)
+        .collect())
 }
 
 /// The enabled checks of the gate step that no setting switches off, in package order, of the current content of the system the
@@ -67,6 +85,8 @@ pub fn system_checks(project: &str, unit: &str, events: &[Recorded]) -> Result<V
         return Err(SystemChecksError::Unknown(name));
     };
     let elements = &entry.system().package.elements;
+    let values = effective_values(elements, project, events)?;
+    let block = export_block(&values);
     let off = switched_off(elements, project, events)?;
     let mut checks = Vec::new();
     for element in elements {
@@ -80,7 +100,7 @@ pub fn system_checks(project: &str, unit: &str, events: &[Recorded]) -> Result<V
         if scope.step == Step::Gate && !scope.setting.is_some_and(|name| off.contains(&name)) {
             checks.push(SystemCheck {
                 id: element.id.clone(),
-                script: element.text.clone(),
+                script: with_exports(&element.text, &block),
             });
         }
     }
@@ -341,6 +361,64 @@ mod tests {
         // The unit keeps the declarations of the system it was given out under.
         switch_project_system(&mut core, "p", who(Role::Owner), "docs")?;
         assert_eq!(ids(&core)?, ["c-tls", "c-ghost"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_gate_script_holds_the_values_of_the_settings_and_an_override_changes_them()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("systemchecks", "exports")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let who = |role| Who {
+            role,
+            session: Some("s7".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "p",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let audit = "name = 'dependency_audit'\ngroup = 'g'\ndomain = { values = ['off', 'high', 'any'] }\n\
+                     default = 'high'\nreason = 'r'";
+        let limit = "name = 'limit'\ngroup = 'g'\ndomain = 'number'\ndefault = 3\nreason = 'r'";
+        let check = scoped("c", ElementKind::Check, "#!/bin/sh\n#kapel step: gate\ntrue");
+        let elements = vec![
+            scoped("dependency_audit", ElementKind::Setting, audit),
+            scoped("limit", ElementKind::Setting, limit),
+            check,
+        ];
+        create_system(&mut core, asked, system("web", elements)).map_err(|e| format!("{e:?}"))?;
+        let guard = element("guard", ElementKind::Guard);
+        let reg = register(1, "p", ProjectKind::New, &system("x", vec![guard]).package);
+        core.record(registration_event(
+            &reg.map_err(|e| format!("{e:?}"))?,
+            who(Role::Owner),
+        )?)?;
+        switch_project_system(&mut core, "p", who(Role::Owner), "web")?;
+        let record = given_out_event("p", "U-1", core.events_after(0)).ok_or("no record")?;
+        core.record(record)?;
+        let script = |core: &Core| -> Result<String, SystemChecksError> {
+            Ok(system_checks("p", "U-1", core.events_after(0))?.remove(0).script)
+        };
+        let first = "#!/bin/sh\n#kapel step: gate\nexport KAPEL_SETTING_DEPENDENCY_AUDIT=high\n";
+        assert_eq!(script(&core)?, format!("{first}export KAPEL_SETTING_LIMIT=3\ntrue"));
+
+        let all = effective_settings(core.events_after(0), "p")?;
+        let settings: Vec<_> = all.into_iter().map(|e| e.setting).collect();
+        let any = Value::Text("any".into());
+        override_setting(
+            &mut core,
+            "p",
+            &settings,
+            "dependency_audit",
+            any,
+            &Actor::Center,
+            "why",
+        )?;
+        assert!(script(&core)?.contains("export KAPEL_SETTING_DEPENDENCY_AUDIT=any\n"));
         Ok(())
     }
 }
