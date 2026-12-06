@@ -163,8 +163,7 @@ impl CenterDesk {
             after.filter(|a| (a.connection.is_some() && a.connection != connection) || broke_off(events, &a.number));
         let mut text = told.and_then(|a| handover_text(events, &project, &a.number));
         let own = !matches!(subject, Subject::Report(_));
-        let center = registry_of(core).center_session().map(|e| e.record.number.clone());
-        let reports = own.then(|| reports_text(core, &project, center.as_deref().unwrap_or_default()));
+        let reports = own.then(|| reports_text(core, &project));
         if let Some(Some(more)) = reports {
             text = Some(format!("{}{more}", text.map(|t| t + "\n").unwrap_or_default()));
         }
@@ -542,6 +541,7 @@ mod tests {
     use kapel_project::registry::registration_event;
     use kapel_sessions::{Asker, SessionExtras, session_rule_with};
     use kapel_system::connection::{Connection, added_event};
+    use kapel_wire::active::{ActiveKind, record_active_started};
     use kapel_wire::centerhandover::center_links;
     use kapel_wire::status::record_move_in;
     use kapel_wire::viewchange::record_request;
@@ -1114,6 +1114,10 @@ done
         }
         assert!(seen().contains("ended by") && seen().contains("line_cap"));
         assert_eq!(called(&core, "center_report_read"), 1);
+        let mut record = registry_of(&core).get(&first).ok_or("no session")?.record.clone();
+        (record.number, record.started_by) = ("S-9".into(), Some(first.clone()));
+        record_created(&mut core, &record, "demo")?;
+        record_active_started(&mut core, "demo", ActiveKind::Line, "L-1", Some("U-1"), "S-9")?;
         desk.turn_ended(&mut core, &first, false, "DECISION: rework\n{\"note\":\"again\"}");
         std::fs::write(dir.join("claude.in"), "")?;
         for to in [Running, Stuck] {
@@ -1124,7 +1128,12 @@ done
             record_move_in(&mut core, "demo", "U-1", to, Role::Program, &proof).map_err(|e| format!("{e:?}"))?;
         }
         desk.advance(&mut core, UsageReading { percent: 10 });
-        assert!(desk.open.is_some() && !seen().contains("Report of sub-center"));
+        assert!(desk.open.is_some());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !seen().contains("leads") && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(seen().contains("Sub-center S-9 leads L-1") && !seen().contains("Report of sub-center"));
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
