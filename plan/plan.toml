@@ -31432,3 +31432,25 @@ files = ["crates/kapel-pages/src/versions.rs"]
 size = 40
 check = "cargo test -p kapel-pages versions"
 what = """R-152. Review note of U-2811: add a test in crates/kapel-pages/src/versions.rs that pins that a version whose files were kept still shows them after the setting release_files is switched to off, while release_files_off is true. Change code only if the test shows otherwise. """
+
+# ---------- units added by a sub-center for item P-085: SC-140: requirement gaps and untested requirements in the Information section
+
+[[unit]]
+id = "U-2836"
+item = "P-085"
+title = "Window data: the coverage of a project (gaps, requirements no test names) from the link"
+deps = ["U-2809"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/live/card/coverage.rs", "crates/kapel-tui/src/sample/mod.rs"]
+size = 90
+check = "cargo test -p kapel-tui live::card"
+what = """R-148, R-149, R-120. In crates/kapel-tui/src/data/card.rs add Coverage { gaps: Vec<(String, String)> (topic, note), untested: Vec<u32>, total: u32, share_percent: u32, traced: bool } and to the same card source trait that has versions() the method coverage(project) -> Option<Coverage> (default None). Implement it in the live source (crates/kapel-tui/src/live/card.rs, the mapping in a new file crates/kapel-tui/src/live/card/coverage.rs) with Query::ProjectCoverage and Page::ProjectCoverage, and give the sample source (crates/kapel-tui/src/sample) one gap and one untested requirement of three. Test first: the live mapping of a link page with a gap and an untested number. """
+
+[[unit]]
+id = "U-2837"
+item = "P-085"
+title = "Information section: requirements without a test and requirement topics with a gap"
+deps = ["U-2836"]
+files = ["crates/kapel-tui/src/pages/card/info.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 80
+check = "cargo test -p kapel-tui pages::card::info"
+what = """R-148, R-149. In crates/kapel-tui/src/pages/card/info.rs add after the versions rows a section from app.source.coverage(name) (nothing when None): a head card.head_coverage; when traced a line card.untested_share with the count of untested of total and the share in percent at the right edge, then one line per untested requirement (R- number padded to three digits, state at the right edge: the neutral text card.no_test); when not traced one line card.not_traced. When gaps is not empty one line per gap: the topic (and note) at the left, card.gap at the right edge. Keys go to locales/tui/card.en.toml and card.ru.toml (Russian only in the .ru file). Fixed window size, state rightmost, as the version lines do. Test first: rows of a coverage with one untested of three and one gap; None adds nothing. """
