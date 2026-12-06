@@ -87,7 +87,6 @@ pub fn system_checks(project: &str, unit: &str, events: &[Recorded]) -> Result<V
     let elements = &entry.system().package.elements;
     let values = effective_values(elements, project, events)?;
     let block = export_block(&values);
-    let off = switched_off(elements, project, events)?;
     let mut checks = Vec::new();
     for element in elements {
         if element.kind != ElementKind::Check || !element.enabled {
@@ -97,7 +96,13 @@ pub fn system_checks(project: &str, unit: &str, events: &[Recorded]) -> Result<V
             check: element.id.clone(),
             error,
         })?;
-        if scope.step == Step::Gate && !scope.setting.is_some_and(|name| off.contains(&name)) {
+        let value_of = |name: &String| values.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str());
+        let runs = match (&scope.setting, &scope.setting_value) {
+            (Some(name), Some(wanted)) => value_of(name) == Some(wanted.as_str()),
+            (Some(name), None) => !matches!(value_of(name), Some("off" | "none")),
+            _ => true,
+        };
+        if scope.step == Step::Gate && runs {
             checks.push(SystemCheck {
                 id: element.id.clone(),
                 script: with_exports(&element.text, &block),
@@ -328,6 +333,10 @@ mod tests {
             );
             elements.push(scoped(name, ElementKind::Setting, &text));
         }
+        let text = "name = 'ui'\ngroup = 'g'\ndomain = { values = ['off', 'text', 'check'] }\n\
+                    default = 'check'\nreason = 'r'";
+        elements.push(scoped("ui", ElementKind::Setting, text));
+        elements.push(scoped("c-ui", ElementKind::Check, "#kapel setting: ui=check\ntrue"));
         for name in ["tls", "log", "fmt", "ghost"] {
             let text = format!("#kapel setting: {name}\ntrue");
             elements.push(scoped(&format!("c-{name}"), ElementKind::Check, &text));
@@ -348,14 +357,26 @@ mod tests {
             let checks = system_checks("p", "U-1", core.events_after(0))?;
             Ok(checks.into_iter().map(|check| check.id).collect())
         };
-        assert_eq!(ids(&core)?, ["c-fmt", "c-ghost"]);
+        assert_eq!(ids(&core)?, ["c-ui", "c-fmt", "c-ghost"]);
 
-        for (name, value) in [("tls", "on"), ("fmt", "off")] {
+        for (name, value) in [("tls", "on"), ("fmt", "off"), ("ui", "text")] {
             let all = effective_settings(core.events_after(0), "p")?;
             let settings: Vec<_> = all.into_iter().map(|e| e.setting).collect();
             let value = Value::Text(value.into());
             override_setting(&mut core, "p", &settings, name, value, &Actor::Center, "why")?;
         }
+        assert_eq!(ids(&core)?, ["c-tls", "c-ghost"]);
+        let all = effective_settings(core.events_after(0), "p")?;
+        let settings: Vec<_> = all.into_iter().map(|e| e.setting).collect();
+        override_setting(
+            &mut core,
+            "p",
+            &settings,
+            "ui",
+            Value::Text("off".into()),
+            &Actor::Center,
+            "why",
+        )?;
         assert_eq!(ids(&core)?, ["c-tls", "c-ghost"]);
 
         // The unit keeps the declarations of the system it was given out under.
