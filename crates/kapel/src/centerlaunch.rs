@@ -1,6 +1,6 @@
 //! The launch of a center session on this device (R-014, R-091, R-005, R-016).
 
-use crate::claudeargs::claude_args;
+use crate::claudeargs::claude_flags;
 use crate::connectionstart::apply_choice;
 use crate::host::{Host, Launching, Tag};
 use crate::localos::local_os;
@@ -171,13 +171,13 @@ fn host_center(
     let (launch, notes) = gifted_launch(&started, events, local_os(), center_rules(), plan, Some(&folder))?;
     let record = started.record;
     parts.host.launch(Launching {
-        folder: None,
+        folder: Some(folder),
         tag: Tag {
             record: record.clone(),
             unit: unit.into(),
         },
-        program: "sh".into(),
-        args: claude_args(&record, &parts.claude, &folder, launch.args),
+        program: parts.claude.clone(),
+        args: claude_flags(&record, launch.args),
         hooks: launch.hooks,
         rule: guard_main(project.main_branch.clone(), launch.rule),
         prompt: started.prompt,
