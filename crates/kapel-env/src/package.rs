@@ -93,7 +93,11 @@ impl Package {
             match e.kind {
                 ElementKind::Setting => check_setting(e)?,
                 ElementKind::Norm => check_norm(e, &self.elements)?,
-                ElementKind::Guard | ElementKind::Check | ElementKind::Rule | ElementKind::Signs => {}
+                ElementKind::Guard
+                | ElementKind::Check
+                | ElementKind::Rule
+                | ElementKind::Signs
+                | ElementKind::Data => {}
             }
         }
         let mut doc_ids = BTreeSet::new();
