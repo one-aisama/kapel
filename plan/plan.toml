@@ -30021,3 +30021,15 @@ files = ["crates/kapel-tui/src/sample/harness.rs"]
 size = 80
 check = "cargo test -p kapel-tui sample"
 what = """In crates/kapel-tui/src/sample/harness.rs connection_records builds records from the static harness links in row order and calls the first one primary. Take the order and the primary (index 0) from the sample's own project listing (card_info(project).links, the data set_project_links and create_project write) and fill harness, login, device and connected from the HarnessLink with the same id. A project created in the sample shows its listing; changing the primary in the card picker changes the Records page. Update the test: the primary of shop-bot is the one the card names; add a check that set_project_links changes what the page shows (R-140). Draft: the dropped unit's code is on branch unit/U-2557; take only this part."""
+
+# ---------- units added by a sub-center for item P-017: R-133: systemturn fails on Windows
+
+[[unit]]
+id = "U-2706"
+item = "P-017"
+title = "systemturn test passes on Windows"
+deps = []
+files = ["crates/kapel/src/systemturn.rs", "crates/kapel/src/standin.rs"]
+size = 50
+check = "cargo test -p kapel --lib systemturn"
+what = """R-133. On Windows the test a_missing_file_is_sent_back_to_the_session_and_the_second_turn_end_closes_it in crates/kapel/src/systemturn.rs fails at its second `shown(&host, false)` (the result of the second turn, after the nudge, never shows; the first turn works; Linux passes). Find the cause with the Windows check script (add temporary debugging output if needed and remove it) and fix it: it may be in the stand-in (crates/kapel/src/standin.rs: the save-line action, the serve loop, line ends), in the test helper, or in how the host sends the nudge on Windows; fix the real cause and say which it was in a comment of the commit. If the cause is product code outside these files, still fix it with the smallest change. Never weaken the test. From the worktree run the Windows check script (wincheck.sh, in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000) with `test -p kapel --lib <module name>`; every test of the module must pass on Windows; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through that script. If a test is Unix-only for a reason other than the stand-in, put #[cfg(unix)] on that single test with a comment saying why; never weaken an assert."""
