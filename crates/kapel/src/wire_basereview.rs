@@ -11,9 +11,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-const ASK: &str = "Review these project requirements as a strict reviewer: are they clear, complete, consistent and testable? \
-Answer with the first line exactly 'VERDICT: pass' or 'VERDICT: fail', then the reasons.\n\n";
-
 /// Reads the turn lines of `session` until its result; gives the text of the result.
 async fn result_text(session: &mut Session) -> Result<String, String> {
     while let Some(line) = session.next().await {
@@ -72,7 +69,12 @@ pub fn review_requirements(
         let mut session = Session::start("sh", &args, &[], &[], rule)
             .await
             .map_err(|e| e.to_string())?;
-        let ask = format!("{ASK}{requirements}");
+        let ask = format!(
+            "Review these project requirements as a strict reviewer: are they clear, complete, consistent and testable?\n\
+             {}\n\
+             Answer with the first line exactly 'VERDICT: pass' or 'VERDICT: fail', then the reasons.\n\n{requirements}",
+            kapel_reqs::assignment::review_conditions()
+        );
         let run = async {
             session.send_user_message(&ask).await.map_err(|e| e.to_string())?;
             result_text(&mut session).await
@@ -102,6 +104,7 @@ prev=x; tools=no
 for a in "$@"; do [ "$prev" = --tools ] && [ -z "$a" ] && tools=yes; prev=$a; done
 while read -r line; do
     case "$line" in *'"type":"user"'*) ;; *) continue ;; esac
+    printf '%s\n' "$line" > "$0.seen"
     answer='{answer}'$tools
     printf '%s\n' '{{"type":"system","subtype":"init","session_id":"s","model":"m","capabilities":[]}}'
     printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"'"$answer"'"}}'
@@ -115,6 +118,26 @@ done
         std::fs::write(&path, body).map_err(|e| e.to_string())?;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
         review_requirements(&path.to_string_lossy(), dir, "m", Effort::Low, text, timeout)
+    }
+
+    #[test]
+    fn the_user_message_carries_the_review_conditions() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("kapel-basereview-seen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let done = review(
+            &dir,
+            "seen",
+            &script(r"VERDICT: pass\nTOOLS="),
+            "R-001 a",
+            Duration::from_secs(10),
+        );
+        let seen = std::fs::read_to_string(dir.join("seen.seen")).map_err(|e| e.to_string());
+        drop(std::fs::remove_dir_all(&dir));
+        assert!(done.is_ok(), "{done:?}");
+        let seen = seen?;
+        assert!(seen.contains("Is it more complex than needed now?"), "{seen}");
+        assert!(seen.contains("Do not touch style."), "{seen}");
+        Ok(())
     }
 
     #[test]
