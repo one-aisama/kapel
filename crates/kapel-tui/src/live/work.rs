@@ -13,7 +13,7 @@ use crate::text::{fill, t};
 pub(super) type Answers = BTreeMap<String, Vec<String>>;
 
 /// The first question of an ask that has no chosen label yet.
-fn unanswered<'a>(questions: &'a [Ask], given: Option<&Answers>) -> Option<&'a Ask> {
+pub(super) fn unanswered<'a>(questions: &'a [Ask], given: Option<&Answers>) -> Option<&'a Ask> {
     let open = |ask: &&Ask| given.is_none_or(|given| !given.contains_key(&ask.question));
     questions.iter().find(open)
 }

@@ -29769,7 +29769,7 @@ what = """R-109, R-010. Defect S1: in the live check an owner message (kind owne
 id = "U-2682"
 item = "P-082"
 title = "Steps: a failed reviewer run is told apart from a review that failed the requirements"
-deps = ["U-2681"]
+deps = ["U-2729"]
 files = ["crates/kapel/src/wire_basereview.rs", "crates/kapel/src/stepattempt.rs", "crates/kapel/src/stepkeeper.rs"]
 size = 80
 check = "cargo test -p kapel wire_basereview stepattempt"
@@ -30079,3 +30079,199 @@ files = ["crates/kapel/src/wire_basereview.rs", "crates/kapel/src/stepattempt.rs
 size = 100
 check = "cargo test -p kapel wire_basereview stepkeeper"
 what = """R-027, R-109. The review session of the Base version step (crates/kapel/src/wire_basereview.rs review_requirements, called from record_step in wire_steps.rs; its name comes from sessionnumbers::next_name with the prefix review) is run with a session record (review_record) but nothing is written to the journal, so the owner, the center and a live check cannot see it. Record it the way other sessions are recorded (find how a creation or review session of a unit is recorded: kapel_wire::session record functions such as session_created and the ended/finished record; search crates/kapel-wire/src/session*.rs and reviewjournal.rs) : session_created with the reviewer role, model, effort and the folder before the run starts, and its end after the result (also on a timeout or error), by the project of the step, with who role reviewer. The record must make next_name give a new number the next time. Because the review runs on the step thread without the core, return what is needed to record it from the attempt (a small struct with the record and the end state carried in Attempt or in the Event batch) and let the keeper record it in returned(). Test, failing before: after one attempt on the Base version step with a stand-in claude the journal holds a session_created and an end event of the review session for the project, and a second attempt gets the next review number."""
+
+# ---------- units added by a sub-center for item P-066: SC-117: release norms (R-151, R-152, R-159)
+
+[[unit]]
+id = "U-2711"
+item = "P-066"
+title = "kapel-plan: a unit carries a kind of change and a line for the list of changes"
+deps = []
+files = ["crates/kapel-plan/src/types.rs", "crates/kapel-plan/src/validate.rs"]
+size = 80
+check = "cargo test -p kapel-plan"
+what = """R-151. In crates/kapel-plan/src/types.rs add to Unit optional fields (serde default, so existing plans still read): kind: Option<ChangeKind> (fix, feature, breaking, lower case in TOML), change: Option<String> (the line for the list of changes) and change_group: Option<ChangeGroup> (added, changed, deprecated, removed, fixed, security). Validation (crates/kapel-plan/src/validate.rs): change_group without change is refused; a blank change is refused. A unit without a kind counts as fix (document it at the field). Tests: a plan with the fields reads; each refusal; a plan without them reads as before."""
+
+[[unit]]
+id = "U-2712"
+item = "P-066"
+title = "kapel-merge: version growth by the kind of change"
+deps = []
+files = ["crates/kapel-merge/src/growth.rs", "crates/kapel-merge/src/lib.rs"]
+size = 60
+check = "cargo test -p kapel-merge"
+what = """R-151 engine part. New module crates/kapel-merge/src/growth.rs (register in lib.rs). pub enum Kind {Fix, Feature, Breaking}; pub enum Rule {PatchOnly, ByKind}; pub fn next(previous: Version, rule: Rule, kinds: &[Kind]) -> Version. PatchOnly: patch plus one. ByKind: the highest kind decides: Breaking raises major and zeroes minor and patch, Feature raises minor and zeroes patch, otherwise or with no kind patch plus one. Tests from R-151: after 1.2.3 a fix and a feature give 1.3.0, a breaking unit gives 2.0.0, patch growth gives 1.2.4; no kinds gives 1.2.4."""
+
+[[unit]]
+id = "U-2713"
+item = "P-066"
+title = "kapel-merge: the green snapshot takes its number by a growth rule"
+deps = ["U-2712"]
+files = ["crates/kapel-merge/src/version.rs"]
+size = 60
+check = "cargo test -p kapel-merge"
+what = """R-151. In crates/kapel-merge/src/version.rs Channels::publish_green gives the next patch number. Add publish_green_by(&mut self, snapshot: u32, rule: growth::Rule, kinds: &[growth::Kind]) -> Result<Version, VersionError> that grows from the highest version published so far with growth::next; publish_green stays and equals publish_green_by with PatchOnly. Tests: after 1.2.3 a feature snapshot gets 1.3.0 under ByKind and 1.2.4 under PatchOnly; the first version stays what publish_green gives today."""
+
+[[unit]]
+id = "U-2714"
+item = "P-066"
+title = "kapel-wire: publishing a version reads the setting version_rule and the kinds of the snapshot's units"
+deps = ["U-2713", "U-2711"]
+files = ["crates/kapel-wire/src/versions.rs", "crates/kapel/src/wire_versions.rs"]
+size = 100
+check = "cargo test -p kapel-wire -p kapel"
+what = """R-151. In crates/kapel-wire/src/versions.rs publish_version(core, project, commit) gets the plan and the units of the snapshot: add a parameter kinds: &[kapel_merge::growth::Kind] and rule from the effective setting version_rule (patch_only or semver; a project without a system keeps patch_only; read with kapel_wire::declaredvalue::effective_settings) and call publish_green_by. Update the caller crates/kapel/src/wire_versions.rs: the kinds are those of the plan units merged into the snapshot (the snapshot's merged_units from the journal; a unit without a kind is Fix). Tests: with semver and a feature unit in the snapshot the published version raises the minor part; with patch_only it raises the patch; the recorded event keeps the version."""
+
+[[unit]]
+id = "U-2715"
+item = "P-066"
+title = "kapel-merge: a list of changes grouped as in Keep a Changelog"
+deps = []
+files = ["crates/kapel-merge/src/changelog.rs", "crates/kapel-merge/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-merge"
+what = """R-151 engine part. New module crates/kapel-merge/src/changelog.rs (register in lib.rs). pub enum Group {Added, Changed, Deprecated, Removed, Fixed, Security}; pub struct Entry {group: Group, line: String}; pub fn render(version: &str, entries: &[Entry]) -> String giving markdown: a heading '## [<version>]' then, for each group that has entries, in the order Added, Changed, Deprecated, Removed, Fixed, Security, a heading '### <Group>' and one '- <line>' per entry in the given order. Tests: the R-151 case (a fix entry and a feature entry both appear under their groups, empty groups left out); order of groups."""
+
+[[unit]]
+id = "U-2716"
+item = "P-066"
+title = "kapel-wire: the list of changes of a version is built and kept when the setting changelog is on"
+deps = ["U-2714", "U-2715"]
+files = ["crates/kapel-wire/src/versions.rs", "crates/kapel/src/wire_versions.rs"]
+size = 80
+check = "cargo test -p kapel-wire -p kapel"
+what = """R-151. In the publish step of crates/kapel-wire/src/versions.rs (after the previous unit of this item that reads the kinds), when the effective setting changelog is on, build the entries from the snapshot's plan units that have a change line (group from change_group, else Fixed for a fix kind and Added for others) with kapel_merge::changelog::render and keep the text in the published event data under 'changelog'. Off keeps no key. Tests: two units give a text with both lines under their groups; setting off gives no key."""
+
+[[unit]]
+id = "U-2717"
+item = "P-066"
+title = "kapel-merge: trailer lines of the merge commit"
+deps = ["U-2712"]
+files = ["crates/kapel-merge/src/trailers.rs", "crates/kapel-merge/src/lib.rs"]
+size = 50
+check = "cargo test -p kapel-merge"
+what = """R-151 engine part. New module crates/kapel-merge/src/trailers.rs (register in lib.rs). pub fn lines(unit: &str, item: &str, requirements: &[String], kind: Option<growth::Kind>) -> String giving footer lines as Conventional Commits 1.0.0 footers, one per line: 'Unit: <unit>', 'Item: <item>', 'Requirements: R-1, R-2' (omitted when none), 'Kind: fix|feature|breaking' (omitted when none). Test from R-151: a unit linked to two requirements has the trailer lines naming the unit, the item, both requirements and the kind."""
+
+[[unit]]
+id = "U-2718"
+item = "P-066"
+title = "kapel: the merge commit message carries the trailer lines when given"
+deps = []
+files = ["crates/kapel/src/mergejob.rs", "crates/kapel/src/mergestack.rs", "crates/kapel/src/fullrunner.rs", "crates/kapel/src/rollbackjob.rs", "crates/kapel/src/wire_rollback.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-151. In crates/kapel/src/mergejob.rs MergeAsk gets an optional field trailers: Option<String>; the merge commit message stays 'Merge <unit>' when none, else 'Merge <unit>' a blank line and the trailers. Update every constructor of MergeAsk. Tests: with trailers the commit message ends with them after a blank line; without, unchanged."""
+
+[[unit]]
+id = "U-2719"
+item = "P-066"
+title = "kapel: the merge of a unit asks for trailers by the setting commit_trailers"
+deps = ["U-2717", "U-2718", "U-2711"]
+files = ["crates/kapel/src/mergestack.rs", "crates/kapel/src/fullrunner.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-151. Where MergeAsk is built for a unit (find it with grep in crates/kapel/src), when the effective setting commit_trailers is on, fill trailers with kapel_merge::trailers::lines from the unit's plan item, the requirements that are parents of its item and the unit's kind; off or no system leaves None. Test: a unit linked to two requirements gets a merge ask whose trailers name both; the setting off gives none."""
+
+[[unit]]
+id = "U-2720"
+item = "P-066"
+title = "kapel-gate: files given by a check of the release step"
+deps = []
+files = ["crates/kapel-gate/src/releasefiles.rs", "crates/kapel-gate/src/lib.rs"]
+size = 60
+check = "cargo test -p kapel-gate"
+what = """R-152 engine part. New module crates/kapel-gate/src/releasefiles.rs (register in lib.rs). pub fn files(output: &str) -> Result<Vec<String>, FileError>: lines of the form 'file: <relative path>' give paths; an absolute path, a path with '..' or a blank path is refused naming it. Other lines are ignored. Tests for good lines, each refusal, and ignoring other text."""
+
+[[unit]]
+id = "U-2721"
+item = "P-066"
+title = "kapel-merge: what a released version keeps"
+deps = []
+files = ["crates/kapel-merge/src/releasekeep.rs", "crates/kapel-merge/src/lib.rs", "crates/kapel-merge/Cargo.toml"]
+size = 70
+check = "cargo test -p kapel-merge"
+what = """R-152. New module crates/kapel-merge/src/releasekeep.rs (register in lib.rs; sha2 is a dependency of other crates, add it here as they do). pub struct Kept {files: Vec<(String, String)> /* path, sha256 in hex */, build: BuildRecord}; pub struct BuildRecord {commit: String, env_version: u32, commands: Vec<String>}; pub fn keep(files: &[(String, Vec<u8>)], build: BuildRecord) -> Kept hashing each content; Kept serialises to JSON (serde) and reads back. Test: the hash of a released file matches the hash of its content computed independently in the test with a known value for the text 'abc'; round trip."""
+
+[[unit]]
+id = "U-2722"
+item = "P-066"
+title = "kapel-wire: a release keeps the files of its release checks by the setting release_files"
+deps = ["U-2721"]
+files = ["crates/kapel-wire/src/releasekeepwire.rs", "crates/kapel-wire/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-152. New module crates/kapel-wire/src/releasekeepwire.rs (register in lib.rs). pub fn wanted(events, project, channel: &str) -> bool: the effective setting release_files is stable (wanted for the stable channel only) or all (every channel) or off (never; a project without a system: never). pub fn record(core, project, version, kept: &Kept) -> Result<(), ..> writing a journal event 'release_files_kept' with the Kept JSON in its data. Tests: the three setting values by channel; the event is written and read back."""
+
+[[unit]]
+id = "U-2723"
+item = "P-066"
+title = "kapel: a release runs the checks of the release step and keeps their files"
+deps = ["U-2720", "U-2721", "U-2722", "U-2716"]
+files = ["crates/kapel/src/wire_versions.rs", "crates/kapel-wire/src/releaserun.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire -p kapel"
+what = """R-152. Where a version is released to a channel (crates/kapel/src/wire_versions.rs answer_version and the kapel-wire code it calls), when releasekeepwire::wanted is true, run the release-step checks of the project's system (the checks whose scope step is release, as crates/kapel-wire/src/skeletonchecks.rs runs the skeleton ones; reuse its runner) in the commit of the version, collect the files named by their output with kapel_gate::releasefiles::files, read them and record kapel_merge::releasekeep::keep with the build record (commit, environment package version of the project's system, the check commands). A failing release check refuses the release with its output. Tests: a release check that prints a file line gives a kept file with the right hash; setting off runs nothing and keeps nothing."""
+
+[[unit]]
+id = "U-2724"
+item = "P-066"
+title = "kapel-pages: the version page shows kept files, hashes and the build record; the card says when off"
+deps = ["U-2722"]
+files = ["crates/kapel-pages/src/releasefiles.rs", "crates/kapel-pages/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """R-152. In crates/kapel-pages (find the page that lists versions with grep for version_published) add the kept files with hashes and the build record of a version from the event release_files_kept, and when the effective setting release_files is off a line on the project card data: 'release files: off'. Data only. Tests: a version with a kept file shows path, hash and build commit; a project with the setting off has the card line and the version has none of the data."""
+
+[[unit]]
+id = "U-2725"
+item = "P-066"
+title = "kapel: default system content of the release group: elements and the list of changes template"
+deps = ["U-2639"]
+files = ["crates/kapel/src/defaultrel.rs", "templates/default-system/rules/changelog-lines.txt", "crates/kapel/src/lib.rs", "crates/kapel/src/defaultsystem.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-159. New module crates/kapel/src/defaultrel.rs (register in lib.rs) with pub fn elements() -> Vec<Element> for the content of the release group that is not yet there, starting with the rule 'changelog-lines' (class quality, text from templates/default-system/rules/changelog-lines.txt: a unit that users see states its kind and one change line with its group, written for a reader of the version history). Chain defaultrel::elements() into defaultsystem::elements() with one line. Tests: the rule is present with class quality; the five release settings of the group keep the defaults of R-159 (version_rule semver, changelog on, commit_trailers on, release_files stable, locked_build on)."""
+
+[[unit]]
+id = "U-2726"
+item = "P-066"
+title = "kapel: default system content: the component list check of the release step, by stack"
+deps = ["U-2725"]
+files = ["templates/default-system/checks/release-sbom.sh", "crates/kapel/src/defaultrel.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-159, R-152. Scripts under templates/default-system/checks: release-sbom.sh with leading comment lines '#kapel step: release' and '#kapel setting: release_files'; it finds the lock file of the stack in the working folder (Cargo.lock, package-lock.json, or requirements.txt) and writes sbom.json in the CycloneDX 1.5 JSON shape (bomFormat, specVersion, components with name and version, one per locked package) using only the shell tools every checkout has plus the stack's own tool when present (cargo metadata, npm ls, or plain parsing of requirements.txt); prints 'file: sbom.json'; exits red with a text when it finds no lock file. Register as a Check element id release-sbom in defaultrel.rs. Tests: the element is a Check with the scope step release and the setting release_files; run the script on a sample Cargo.lock in a temp folder and read the file line."""
+
+[[unit]]
+id = "U-2727"
+item = "P-066"
+title = "kapel: default system content: the build follows the lock file, rule and check"
+deps = ["U-2725"]
+files = ["templates/default-system/rules/locked-build.txt", "templates/default-system/checks/locked-build.sh", "crates/kapel/src/defaultrel.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-159. Rule locked-build (templates/default-system/rules/locked-build.txt, class quality): dependencies are pinned by a committed lock file and the build runs in the strict mode that refuses to change it. Check script templates/default-system/checks/locked-build.sh with '#kapel step: gate' and '#kapel setting: locked_build': Rust: cargo metadata --locked --offline must succeed; TypeScript: npm ci --dry-run --offline; Python: uv lock --check when uv.lock exists; a stack without a lock file of its kind is red with a text naming the missing file; no stack file at all is green. Register rule and check in defaultrel.rs. Tests: element kinds and scope; the script run in a temp folder with a Cargo.toml and no Cargo.lock is red."""
+
+# ---------- units added by a sub-center for item P-051: SC-134: flaky full runner tests, a stale test folder with the same name
+
+[[unit]]
+id = "U-2728"
+item = "P-051"
+title = "Test temp folders of the merge tests get a unique name and start empty"
+deps = []
+files = ["crates/kapel/src/mergejob.rs", "crates/kapel/src/remoteclone.rs"]
+size = 60
+check = "cargo test -p kapel fullrunner"
+what = """The test fullrunner::tests::a_limiter_busy_twice_gives_a_green_full_run_and_one_wait_event (and two neighbours: a_bisection_that_waits_for_a_busy_limiter_gives_one_wait_event, a_second_red_of_the_same_head_that_does_not_reproduce_keeps_the_queue_stopped) fails now and then in stored gates with a panic at the git helper of crates/kapel/src/mergejob.rs tests: git commit -q -m start fails with an empty stderr. Cause found by reading the code: Temp::forked names its folder kapel-mergejob-<process id>-<label> in the shared temp folder and does not clear it, so a folder left by an earlier process with the same process number (a killed run, or a gate sandbox with its own process numbers) already holds the start file with the same content, and git says nothing to commit on stdout. Fix the product of the test helper, not the tests: the folder name also carries a counter of the process and the current time in nanoseconds, any existing folder of that name is removed before it is created, and the same is done for any other test temp helper in crates/kapel/src that names a folder by process number and label alone and is used by the full runner tests (check remoteclone Fixture). Add a test that fails before the change: a folder of the old name with a committed start file does not break forked. Prove with 100 repeated runs of the three named tests (a shell loop under the run limiter, each run must pass) and report the count in the unit notes."""
+
+# ---------- cut of U-2681 by the center: the check of the unit was not runnable (cargo takes one filter before the separator); code is done on the draft branch. U-2681 dropped; its draft is on unit/U-2681.
+
+[[unit]]
+id = "U-2729"
+item = "P-082"
+title = "Steps: an owner message to the creation session counts as a change for a refused step"
+deps = []
+files = ["crates/kapel/src/stepmail.rs", "crates/kapel/src/stepkeeper.rs"]
+size = 60
+check = "cargo test -p kapel -- stepmail stepkeeper"
+what = """R-109, R-010. Defect S1: owner_words (crates/kapel/src/stepmail.rs) must count, besides the owner words of the project, the events of kind owner_message of that project, so the keeper starts an attempt on a refused step when the count grew (stepkeeper.rs advance compares it to session.words). Tests: a keeper test where a refused step is retried after an owner_message, and an owner_words unit test (one word, two messages of this project, one message of another project). Draft: the dropped unit's code is on branch unit/U-2681 (`git show unit/U-2681:<path>`); take only this part."""

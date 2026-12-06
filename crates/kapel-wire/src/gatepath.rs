@@ -12,7 +12,7 @@ use crate::codegate;
 use crate::sizegate;
 use crate::status::MoveRecordError;
 use crate::systemgate::{CommitSettled, RequiredSettingError, required_systems, settle_commit};
-use crate::unitdiff::{UnitDiffError, read_unit_change, read_unit_raw_diff};
+use crate::unitdiff::{UnitDiffError, read_unit_change_of, read_unit_raw_diff};
 
 /// The commit of a unit at the gate and where its change is read from.
 pub struct GateInput<'a> {
@@ -52,10 +52,18 @@ pub fn settle_unit_gate(
 ) -> Result<CommitSettled, GatePathError> {
     let tip = Fingerprint::of(input.commit, input.env_version);
     let required = required_systems(settings)?;
-    let change = read_unit_change(input.repo, input.base, input.commit)?;
+    let mut languages = codegate::system_languages(input.project, input.unit, core.events_after(0))?;
+    let extensions: Vec<String> = match languages.is_empty() {
+        true => vec!["rs".to_string()],
+        false => languages.iter().flat_map(|l| l.extensions.clone()).collect(),
+    };
+    let change = read_unit_change_of(input.repo, input.base, input.commit, &extensions)?;
     let raw = read_unit_raw_diff(input.repo, input.base, input.commit)?;
-    let signs = codegate::project_signs(input.repo, input.base)?;
-    let findings = codegate::find_weakenings(&change, &signs, &[kapel_code::signsdata::builtin_rust()]);
+    let signs = codegate::project_signs(input.repo, input.base, &languages)?;
+    if languages.is_empty() {
+        languages.push(kapel_code::signsdata::builtin_rust());
+    }
+    let findings = codegate::find_weakenings(&change, &signs, &languages);
     let reviewed = codegate::weakening_reviewed(core.events_after(0), input.project, input.unit, &tip);
     let mut steps = codegate::code_steps(&findings, reviewed);
     steps.extend(sizegate::size_steps(core, input, &raw, limits)?);
@@ -67,19 +75,30 @@ pub fn settle_unit_gate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::projectlife::switch_project_system;
     use crate::sizegate::{FORMAT_STEP, SIZE_STEP};
     use crate::status::record_move_in;
+    use crate::systemword::{Asked, create_system};
     use crate::testdir::TestDir;
     use crate::unitdiff::tests::{commit, repository};
     use Os::{Linux, Windows};
     use kapel_device::card::Os;
+    use kapel_env::change::Actor;
+    use kapel_env::class::{Class, Element, ElementKind, Topic};
+    use kapel_env::package::{Package, Version};
     use kapel_gate::mark::GateMark;
     use kapel_gate::required::system_name;
     use kapel_gate::review::ReviewerFacts;
     use kapel_gate::steps::{Gate, StepResult};
     use kapel_journal::State;
+    use kapel_journal::Who;
     use kapel_model::{Role, UnitStatus};
     use kapel_plan::MoveProof;
+    use kapel_project::card::{ProjectKind, register};
+    use kapel_project::registry::registration_event;
+    use kapel_project::systemuse::given_out_event;
+    use kapel_system::record::Author;
+    use kapel_system::system::System;
     use serde_json::{Value, json};
     use std::error::Error;
 
@@ -341,6 +360,84 @@ mod tests {
             let expected = json!({"step": "weakened types", "exit": exit, "findings": found});
             assert_eq!((types, failed), (Some(&expected), red), "{name}");
         }
+        Ok(())
+    }
+
+    /// Gives U-1 out under a system holding these Signs elements, then commits a python test at the
+    /// base and `edited` at the tip; gives the red steps of the gate, or its error text.
+    fn with_signs(name: &str, signs: &[(&str, &str)], edited: &str) -> Result<Result<Value, String>, Box<dyn Error>> {
+        let mut unit = Unit::new(name)?;
+        let who = |role| Who {
+            role,
+            session: Some("s7".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "demo",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let element = |id: &str, kind, text: &str| Element {
+            id: id.into(),
+            kind,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled: true,
+            text: text.into(),
+        };
+        let guard = element("guard", ElementKind::Guard, "g");
+        let mut elements = vec![guard];
+        elements.extend(signs.iter().map(|(id, text)| element(id, ElementKind::Signs, text)));
+        let package = Package {
+            version: Version(1),
+            elements,
+            docs: vec![],
+        };
+        let made = System {
+            name: "py".into(),
+            logic: "build".into(),
+            steps: vec![],
+            rules: vec![],
+            utilities: vec![],
+            hooks: vec![],
+            watchers: vec![],
+            counters: vec![],
+            plan_template: "template".into(),
+            package: package.clone(),
+        };
+        create_system(&mut unit.core, asked, made).map_err(|e| format!("{e:?}"))?;
+        let reg = register(1, "demo", ProjectKind::New, &package).map_err(|e| format!("{e:?}"))?;
+        unit.core.record(registration_event(&reg, who(Role::Owner))?)?;
+        switch_project_system(&mut unit.core, "demo", who(Role::Owner), "py")?;
+        let record = given_out_event("demo", "U-1", unit.core.events_after(0)).ok_or("no record")?;
+        unit.core.record(record)?;
+        std::fs::write(unit.repo.join("t.py"), "def test_a():\n    assert 1\n")?;
+        unit.base = commit(&unit.repo)?;
+        std::fs::write(unit.repo.join("t.py"), edited)?;
+        unit.tip = commit(&unit.repo)?;
+        Ok(unit.gate(0).map(|g| g.2).map_err(|e| e.to_string()))
+    }
+
+    #[test]
+    fn the_signs_of_the_system_judge_the_tests_of_its_language() -> Outcome {
+        let python = "language = \"python\"\nextensions = [\"py\"]\ntest_start = [\"def test_\"]\n\
+            skip = [\"@pytest.mark.skip\"]\nchecks = [\"assert \"]\n";
+        let skipped = "@pytest.mark.skip\ndef test_a():\n    assert 1\n";
+        assert_eq!(
+            with_signs("py-skip", &[("py", python)], skipped)?,
+            Ok(json!(["weakened tests"]))
+        );
+        // A system without signs keeps the builtin Rust signs, which know nothing of python.
+        assert_eq!(with_signs("py-none", &[], skipped)?, Ok(json!([])));
+        Ok(())
+    }
+
+    #[test]
+    fn a_signs_element_that_does_not_parse_names_its_id() -> Outcome {
+        let error = with_signs("py-broken", &[("bad-signs", "language = [")], "")?;
+        assert!(error.is_err_and(|e| e.contains("bad-signs")));
         Ok(())
     }
 

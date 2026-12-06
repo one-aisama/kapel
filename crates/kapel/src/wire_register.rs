@@ -114,7 +114,7 @@ mod tests {
         assert!(others.clone().count() > 0);
         assert!(others.all(|e| matches!(
             e.kind,
-            ElementKind::Setting | ElementKind::Check | ElementKind::Norm | ElementKind::Data
+            ElementKind::Setting | ElementKind::Check | ElementKind::Norm | ElementKind::Data | ElementKind::Signs
         )));
         Ok(())
     }

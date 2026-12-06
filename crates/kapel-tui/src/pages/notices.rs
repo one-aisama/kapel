@@ -35,12 +35,14 @@ impl PageImpl for Notices {
                 NoticeKind::Other => "notices.kind_other",
             });
             let answers = answers(&notice);
+            let mut lines = notice.text.lines();
             let cells = vec![
                 cs(notice.source, theme::text()),
-                cs(notice.text, theme::bright()),
+                cs(lines.next().unwrap_or_default(), theme::bright()),
                 c(kind),
             ];
             rows.push(item(cells).t(&table));
+            rows.extend(lines.map(text));
             rows.push(keys(&answers));
         }
         let pairs = [

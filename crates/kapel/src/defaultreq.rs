@@ -24,6 +24,18 @@ const DATA: &[(&str, &str)] = &[
         "data-wording-en-python",
         include_str!("../../../templates/default-system/data/wording-en-python.toml"),
     ),
+    (
+        "data-testmark-rust",
+        include_str!("../../../templates/default-system/data/testmark-rust.toml"),
+    ),
+    (
+        "data-testmark-typescript",
+        include_str!("../../../templates/default-system/data/testmark-typescript.toml"),
+    ),
+    (
+        "data-testmark-python",
+        include_str!("../../../templates/default-system/data/testmark-python.toml"),
+    ),
     ("data-wording-ru", include_str!("../../../locales/wording/ru.toml")),
 ];
 
@@ -44,7 +56,7 @@ pub fn elements() -> Vec<Element> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kapel_env::datadecl::{parse_topics, parse_wording};
+    use kapel_env::datadecl::{parse_test_mark, parse_topics, parse_wording};
     use kapel_env::declared::{Value, parse_declaration};
 
     #[test]
@@ -115,6 +127,23 @@ mod tests {
             .ok_or("no setting")?;
         let d = parse_declaration(&s.text).map_err(|x| format!("{x:?}"))?;
         assert_eq!(d.default, Value::Words(vec!["english".into()]));
+        Ok(())
+    }
+
+    #[test]
+    fn the_test_mark_elements_parse_with_their_extensions() -> Result<(), String> {
+        let all = elements();
+        for (language, extensions) in [
+            ("rust", vec!["rs"]),
+            ("typescript", vec!["ts", "tsx", "js", "jsx"]),
+            ("python", vec!["py"]),
+        ] {
+            let id = format!("data-testmark-{language}");
+            let e = all.iter().find(|e| e.id == id).ok_or(id)?;
+            let spec = parse_test_mark(&e.text).map_err(|x| format!("{x:?}"))?;
+            assert_eq!((spec.language.as_str(), spec.marker.as_str()), (language, "covers:"));
+            assert_eq!(spec.extensions, extensions);
+        }
         Ok(())
     }
 }

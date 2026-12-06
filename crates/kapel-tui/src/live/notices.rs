@@ -1,28 +1,26 @@
 //! The live Notifications window: the items of the link as items of the window (R-124).
 
-use std::collections::BTreeMap;
-
 use kapel_link::{Action, Notification, NotificationKind, Page, Query, Reply};
 
 use super::Live;
+use super::work::{Answers, unanswered};
 use crate::data::Refusal;
 use crate::data::notices::{Notice, NoticeKind, NoticeSource, Target};
 
-/// The options that one choice can answer: those of the only single-choice question of a
-/// session, or those of the item itself when it carries no questions.
-fn options(item: &Notification) -> &[String] {
+/// The options that one choice can answer: those of the first question not yet answered, or
+/// those of the item itself when it carries no questions.
+fn options<'a>(item: &'a Notification, given: Option<&Answers>) -> &'a [String] {
     match item.questions.as_slice() {
         [] => &item.options,
-        [ask] if !ask.multi => &ask.options,
-        _ => &[],
+        asks => unanswered(asks, given).map_or(&[], |ask| &ask.options),
     }
 }
 
 /// The kind as the window knows it: a permission request is a security one, and an item of
 /// another kind is a question when it has options, else a yes or no item of the neutral kind.
-fn kind(item: &Notification) -> NoticeKind {
+fn kind(item: &Notification, given: Option<&Answers>) -> NoticeKind {
     match item.kind {
-        NotificationKind::Other if options(item).is_empty() => NoticeKind::Other,
+        NotificationKind::Other if options(item, given).is_empty() => NoticeKind::Other,
         NotificationKind::Question | NotificationKind::Other => NoticeKind::Question,
         NotificationKind::VersionRelease => NoticeKind::Release,
         NotificationKind::Usage => NoticeKind::Usage,
@@ -30,19 +28,35 @@ fn kind(item: &Notification) -> NoticeKind {
     }
 }
 
+/// The text of an item: its title, and for a question with parts a line for every part, numbered,
+/// with the word chosen for it so far.
+fn parts(item: &Notification, given: Option<&Answers>) -> String {
+    let numbered = item.questions.iter().enumerate().map(|(k, ask)| {
+        let chosen = given.and_then(|given| given.get(&ask.question));
+        let word = chosen.map_or_else(String::new, |words| format!(" = {}", words.join(", ")));
+        format!("{}. {}{word}", k + 1, ask.question)
+    });
+    let all: Vec<String> = numbered.collect();
+    if all.len() < 2 {
+        return item.title.clone();
+    }
+    format!("{}\n{}", item.title, all.join("\n"))
+}
+
 /// An item of the link as an item of the window.
-fn notice(item: Notification) -> Notice {
-    let kind = kind(&item);
+fn notice(item: Notification, given: Option<&Answers>) -> Notice {
+    let kind = kind(&item, given);
     let options = match kind {
-        NoticeKind::Question | NoticeKind::Usage => options(&item).to_vec(),
+        NoticeKind::Question | NoticeKind::Usage => options(&item, given).to_vec(),
         NoticeKind::Release | NoticeKind::Security | NoticeKind::Other => Vec::new(),
     };
     let project = || Target::Project(item.project.clone());
+    let text = parts(&item, given);
     Notice {
         target: item.session.clone().map_or_else(project, Target::Session),
         id: item.id,
         source: item.project,
-        text: item.title,
+        text,
         kind,
         options,
     }
@@ -53,14 +67,9 @@ fn notice(item: Notification) -> Notice {
 /// answers to its question, allow or deny to its permission request. The words of a yes, a no
 /// and a deny are fixed English ones: the record does not depend on the interface language.
 fn reply(item: &Notification, option: usize) -> Option<Reply> {
-    if kind(item).by_digit() {
-        let text = options(item).get(option)?.clone();
-        return match item.questions.first() {
-            Some(ask) => Some(Reply::Answers {
-                answers: BTreeMap::from([(ask.question.clone(), vec![text])]),
-            }),
-            None => u32::try_from(option).ok().map(|index| Reply::Choice { index, text }),
-        };
+    if kind(item, None).by_digit() {
+        let text = options(item, None).get(option)?.clone();
+        return u32::try_from(option).ok().map(|index| Reply::Choice { index, text });
     }
     let permission = item.kind == NotificationKind::Permission;
     match option {
@@ -76,10 +85,37 @@ fn reply(item: &Notification, option: usize) -> Option<Reply> {
     }
 }
 
+impl Live {
+    /// Takes the word for the first open part of a question item; the last part sends all of them.
+    fn answer_part(&mut self, item: Notification, option: usize) -> Result<(), Refusal> {
+        let mut answers = self.answers.get(&item.id).cloned().unwrap_or_default();
+        let open = unanswered(&item.questions, Some(&answers)).ok_or(Refusal::Already)?;
+        let label = open.options.get(option).ok_or(Refusal::Invalid)?.clone();
+        answers.insert(open.question.clone(), vec![label]);
+        if unanswered(&item.questions, Some(&answers)).is_some() {
+            self.answers.insert(item.id, answers);
+            return Ok(());
+        }
+        let reply = Reply::Answers { answers };
+        self.act(&Action::Answer {
+            notification: item.id.clone(),
+            reply,
+        })?;
+        self.answers.remove(&item.id);
+        Ok(())
+    }
+}
+
 impl NoticeSource for Live {
     fn notices(&self) -> Vec<Notice> {
         match self.page(&Query::Notifications) {
-            Some(Page::Notifications(items)) => items.into_iter().map(notice).collect(),
+            Some(Page::Notifications(items)) => items
+                .into_iter()
+                .map(|item| {
+                    let given = self.answers.get(&item.id);
+                    notice(item, given)
+                })
+                .collect(),
             _ => Vec::new(),
         }
     }
@@ -89,6 +125,9 @@ impl NoticeSource for Live {
             return Err(Refusal::Unavailable);
         };
         let item = items.iter().find(|item| item.id == id).ok_or(Refusal::NotFound)?;
+        if !item.questions.is_empty() {
+            return self.answer_part(item.clone(), option);
+        }
         let reply = reply(item, option).ok_or(Refusal::Invalid)?;
         self.act(&Action::Answer {
             notification: id.to_owned(),
@@ -99,6 +138,8 @@ impl NoticeSource for Live {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use kapel_link::{Ask, Done, LinkError};
 
     use super::super::tests::live;
@@ -191,6 +232,59 @@ mod tests {
             ),
         ];
         assert_eq!(*sent.borrow(), expected);
+    }
+
+    #[test]
+    fn a_three_part_question_is_answered_part_by_part_in_one_action() {
+        let mut asked = item("session/7", NotificationKind::Question, Some("7"), &[]);
+        let ask = |question: &str, options: &[&str]| Ask {
+            question: question.to_owned(),
+            options: options.iter().map(|&o| o.to_owned()).collect(),
+            multi: false,
+        };
+        asked.questions = vec![ask("a?", &["x", "y"]), ask("b?", &["z"]), ask("c?", &["u", "v"])];
+        let (source, sent) = live(Ok(Page::Notifications(vec![asked])), Ok(Done { seq: None }));
+        let mut app = App::new(Box::new(source));
+        ctrl(&mut app, 'w');
+        let shown = render_text(&mut app, 200, 48);
+        assert!(shown.contains("1. a?") && shown.contains("2. b?") && shown.contains("3. c?"));
+        typed(&mut app, "2");
+        assert!(sent.borrow().is_empty());
+        let shown = render_text(&mut app, 200, 48);
+        assert!(shown.contains("1. a? = y") && shown.contains("1 z"));
+        typed(&mut app, "1");
+        assert!(sent.borrow().is_empty());
+        typed(&mut app, "2");
+        let answers = [("a?", "y"), ("b?", "z"), ("c?", "v")];
+        let answers = answers.map(|(q, a)| (q.to_owned(), vec![a.to_owned()]));
+        let expected = Action::Answer {
+            notification: "session/7".to_owned(),
+            reply: Reply::Answers {
+                answers: answers.into(),
+            },
+        };
+        assert_eq!(*sent.borrow(), [expected]);
+    }
+
+    #[test]
+    fn long_parts_of_a_question_are_all_visible_at_a_normal_width() {
+        let mut asked = item("session/7", NotificationKind::Question, Some("7"), &[]);
+        let long = |question: &str| Ask {
+            question: format!("{question} and then the rest of a long question about the greeting program"),
+            options: vec!["x".to_owned()],
+            multi: false,
+        };
+        asked.questions = vec![long("Which names"), long("What if missing"), long("Which output")];
+        let (source, _) = live(Ok(Page::Notifications(vec![asked])), Ok(Done { seq: None }));
+        let mut app = App::new(Box::new(source));
+        ctrl(&mut app, 'w');
+        let shown = render_text(&mut app, 120, 48);
+        for part in ["1. Which names", "2. What if missing", "3. Which output"] {
+            assert!(
+                shown.contains(&format!("{part} and then the rest of a long question")),
+                "{shown}"
+            );
+        }
     }
 
     #[test]

@@ -243,6 +243,22 @@ const CHECKS: &[(&str, Class, &str, &str)] = &[
     ),
 ];
 
+/// Signs of a language: name, text.
+const SIGNS: &[(&str, &str)] = &[
+    (
+        "rust",
+        include_str!("../../../templates/default-system/signs/rust.toml"),
+    ),
+    (
+        "typescript",
+        include_str!("../../../templates/default-system/signs/typescript.toml"),
+    ),
+    (
+        "python",
+        include_str!("../../../templates/default-system/signs/python.toml"),
+    ),
+];
+
 fn element(id: String, kind: ElementKind, class: Class, text: &str) -> Element {
     Element {
         id,
@@ -269,8 +285,12 @@ pub fn elements() -> Vec<Element> {
         let text = format!("#!/bin/bash\n#kapel step: {step}\n{body}");
         element(id.to_string(), ElementKind::Check, *class, &text)
     });
+    let signs = SIGNS
+        .iter()
+        .map(|(name, text)| element(format!("signs-{name}"), ElementKind::Signs, Class::Quality, text));
     settings
         .chain(checks)
+        .chain(signs)
         .chain(norms)
         .chain(rules)
         .chain(crate::defaultreq::elements())
@@ -572,6 +592,35 @@ mod tests {
             let rule = find(holder)?;
             assert_eq!((rule.kind, rule.class), (ElementKind::Rule, Class::Quality));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_signs_parse_and_a_python_skip_mark_is_found() -> Result<(), String> {
+        let package = crate::wire_register::default_package()?;
+        assert_eq!(package.validate(), Ok(()));
+        let mut parsed = Vec::new();
+        for (name, _) in SIGNS {
+            let id = format!("signs-{name}");
+            let found = package.elements.iter().find(|e| e.id == id);
+            let element = found.ok_or_else(|| format!("{id} is missing"))?;
+            assert_eq!(
+                (element.kind, element.class, element.enabled),
+                (ElementKind::Signs, Class::Quality, true)
+            );
+            parsed.push(kapel_code::signsdata::parse_signs(&element.text).map_err(|x| x.to_string())?);
+        }
+        assert!(!parsed[0].types_checked() && parsed[1].types_checked() && parsed[2].types_checked());
+        let file = |text: &str| {
+            [kapel_code::codemap::SourceFile {
+                path: "t.py".into(),
+                text: text.into(),
+            }]
+        };
+        let old = file("def test_a():\n    assert 1\n");
+        let new = file("@pytest.mark.skip\ndef test_a():\n    assert 1\n");
+        let found = kapel_code::testchange::weakened_tests(&old, &new, &parsed);
+        assert_eq!(found, [kapel_gate::weaken::Weakening::Skipped("t.py::a".into())]);
         Ok(())
     }
 }
