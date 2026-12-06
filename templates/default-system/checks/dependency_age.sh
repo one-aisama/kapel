@@ -1,5 +1,5 @@
 #kapel setting: dependency_audit
-# Reads the Cargo.lock and requirements*.txt files and refuses dependencies missing from the registry list or too new.
+# Reads the registry-sourced packages of the Cargo.lock and requirements*.txt files and refuses dependencies missing from the registry list or too new.
 # A project without dependencies needs no list. The list is a file named by KAPEL_REGISTRY_LIST with lines package|version|published (seconds since 1970).
 list="${KAPEL_REGISTRY_LIST:-}"
 days="${KAPEL_SETTING_NEW_DEPENDENCY_MIN_AGE_DAYS:-7}"
