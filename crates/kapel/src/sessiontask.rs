@@ -535,7 +535,7 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&folder)?;
         l.folder = Some(folder.clone());
         block_limited(async {
-            let mut session = start(l).await?;
+            let session = start(l).await?;
             for _ in 0..100 {
                 if seen.exists() {
                     break;
