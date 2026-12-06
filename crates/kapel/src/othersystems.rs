@@ -353,14 +353,14 @@ mod tests {
             });
             assert!(ready);
         }
-        let events = core.events_after(0).iter().map(Recorded::event);
+        let mut events = core.events_after(0).iter().map(Recorded::event);
         let kinds: Vec<_> = events.clone().map(|e| e.kind.as_str()).collect();
         assert_eq!(
             kinds[1..],
             ["system_gate_refused", "inbox_item_added", "system_gate_result"]
         );
         let reason = "the project requires windows and no gate step is marked for it";
-        let mark = events.last().and_then(|e| e.data.as_ref()).ok_or("no mark")?;
+        let mark = events.next_back().and_then(|e| e.data.as_ref()).ok_or("no mark")?;
         assert_eq!(
             (&mark["mark"]["outcome"], &mark["mark"]["failed_steps"]),
             (&json!("red"), &json!([reason]))

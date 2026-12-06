@@ -248,7 +248,14 @@ impl Reviews {
     #[cfg(test)]
     pub(crate) fn advance(&mut self, core: &mut Core, ctx: &ReviewCtx, spawn: &mut SilentSpawnGate<'_>) -> Vec<Signal> {
         let mut spawn = |events: &[Recorded], unit: &str, commit: &str, cancel, _| spawn(events, unit, commit, cancel);
-        self.advance_reusing(core, ctx, &|_, _| Vec::new(), &|_, _, _| Vec::new(), &mut spawn)
+        let step = || kapel_runs::local::Step {
+            name: "s".into(),
+            run: "true".into(),
+            heavy: false,
+            timeout_secs: 60,
+        };
+        let elsewhere = |_, _: &str, _| vec![(step(), false)];
+        self.advance_reusing(core, ctx, &|_, _| Vec::new(), &elsewhere, &mut spawn)
     }
 
     /// Moves every pending review as far as the journal and its gate thread allow.

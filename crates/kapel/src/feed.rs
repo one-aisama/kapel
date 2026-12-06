@@ -1334,7 +1334,7 @@ mod tests {
             env_version = "1"
             roles.executor = { model = "model-a", effort = "medium" }
             roles.reviewer = { model = "model-b", effort = "high" }
-            gate = [{ name = "ok", run = "true", timeout = 60 }]
+            gate = [{ name = "ok", run = "true", timeout = 60, windows = true }]
         "#;
         let plan = kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?;
         let feed = LocalFeed::new(FeedParts {
