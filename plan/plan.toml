@@ -30417,3 +30417,55 @@ files = ["crates/kapel/tests/edit_converge.rs"]
 size = 95
 check = "cargo test -p kapel --test edit_converge"
 what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. New integration test file crates/kapel/tests/edit_converge.rs, built on the pattern of crates/kapel/tests/edit_fork.rs and line_slow.rs (stand-in claude and the real build loop). It replays the loop of the live check: a unit whose reviewer answers with FINDING lines every time, including for every edit unit it made, and a center that turns each proposal into an edit unit. It runs the loop until it is idle and shows that it ends: the number of units made from the original is at most edit_units_per_unit (default 3), no edit_proposed has an origin_unit that is itself an edit unit, the later findings are project_note events, and exactly one inbox item about the notes was raised. Keep the stand-in short; if the existing helpers of edit_fork.rs can be shared, reuse them without changing that file."""
+
+# ---------- units added by a sub-center for item P-051: product faults of the second live check: P2 and the GAP form
+
+[[unit]]
+id = "U-2743"
+item = "P-051"
+title = "Command check: is the unit's check a command the core can start"
+deps = []
+files = ["crates/kapel-wire/src/checkcmd.rs", "crates/kapel-wire/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-wire checkcmd"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. New module crates/kapel-wire/src/checkcmd.rs (pub mod in lib.rs): `pub fn startable(check: &str) -> Result<(), String>`. Refuses a blank check; refuses a check that bash cannot parse (run `bash -n -c <check>`, with the check passed as an argument, never through a shell string); then takes the first word of the check after any leading VAR=value assignments and accepts it only if bash knows it as a builtin, keyword, function or file found on the PATH (`bash -c 'type -t "$1"' _ <word>` prints a non-empty kind), or, for a word with a slash, an existing executable file. The Err text is one English sentence that names the word and says that a check must be a command and that prose belongs to the text of the unit. Tests: `cargo test -p kapel-wire` and `cargo test` pass; `Fix the parser so that it doesn't fail` is refused (syntax); `Make sure the parser handles empty input` is refused (first word not a program); blank is refused; `FOO=1 cargo test -p x -- y` and `grep -q a b || true` and `./run.sh` (when the file is made executable in a temp folder) are accepted. Note the form in a doc comment: it is the one place that decides what a check is."""
+
+[[unit]]
+id = "U-2744"
+item = "P-051"
+title = "A cut part without its own command inherits the check; a prose check is refused"
+deps = ["U-2743"]
+files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centercutapply.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. crates/kapel-wire/src/centeranswer.rs: a part's `check` may be blank in the center's answer (change `whole` so the blank check is no longer an error; the field keeps its type, with serde default so it may be left out). crates/kapel-wire/src/centercutapply.rs apply_cut: before anything is recorded, a blank part check becomes the check of the cut unit (`old.check` of the plan view); then every part's check goes through kapel_wire::checkcmd::startable and the first refusal is returned as ApplyError::Refused(`part N: <why>`), so the reason goes back to the center; a unit with a blank check whose part has none is refused too. The parts that are recorded in the center_decision data and used by the plan view are the resolved ones. Tests: a cut whose second part has a blank check gives parts that hold the cut unit's check in the decision data and in with_cuts; a cut with a prose check is refused and records nothing; the existing cut tests pass (their checks must be real commands: fix the test data if it holds placeholder words, e.g. `cargo test`). The prose test must fail before the change."""
+
+[[unit]]
+id = "U-2745"
+item = "P-051"
+title = "An edit unit is made only with a check that is a command"
+deps = ["U-2744"]
+files = ["crates/kapel-wire/src/editfork.rs"]
+size = 50
+check = "cargo test -p kapel-wire editfork"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. crates/kapel-wire/src/editfork.rs apply_mark: when the mark's check is not blank and kapel_wire::checkcmd::startable refuses it, return ApplyError::Refused(`proposal <id>: <why>`) before anything is recorded (no closing center_decision, so the center may answer again); a blank check goes to the project as today. Fix the existing test data of the module if it holds a check that is not a command (use `cargo test`). Tests: a mark with a prose check and small, one file, 9 lines is refused and the proposal stays open; the same mark with `cargo test -p x` makes the unit. The first test must fail before the change."""
+
+[[unit]]
+id = "U-2746"
+item = "P-051"
+title = "The center is told that a check is a command and how a GAP rule is written"
+deps = ["U-2745"]
+files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/reportcase.rs"]
+size = 40
+check = "cargo test -p kapel-wire"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. crates/kapel-wire/src/centeranswer.rs ANSWER_FORMAT: say plainly (a) the check of a unit, of a cut part and of an edit is one command that the program starts as it is (for example `cargo test -p parser`), never a sentence; prose belongs in `what`; (b) a cut part may leave its check out to inherit the check of the cut unit; (c) in a GAP line the rule is `R-` and three digits taken from the requirements (for example R-014), never a name or a word; a gap in no numbered rule is not written as a GAP. Also add the sentence (c) to the sub-center report prompt in crates/kapel-wire/src/reportcase.rs (the text that shows the GAP form, about line 45). Tests: ANSWER_FORMAT contains the three statements (assert on short key phrases); the report case prompt contains the R-NNN sentence; the existing prompt tests pass."""
+
+[[unit]]
+id = "U-2747"
+item = "P-051"
+title = "End-to-end test: a prose check is refused and the loop ends"
+deps = ["U-2746"]
+files = ["crates/kapel/tests/check_command.rs"]
+size = 80
+check = "cargo test -p kapel --test check_command"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. New integration test file crates/kapel/tests/check_command.rs, on the pattern of crates/kapel/tests/edit_fork.rs (stand-in claude, real loop). It replays the first part of the live check: the stand-in center answers a case with an edit whose check is a sentence, then with a cut whose parts hold prose checks; the program refuses each with the reason (center_decision_refused in the journal naming that a check must be a command), and when the center answers with a real command the unit is made; a cut part with a blank check holds the cut unit's check. Assert that no unit holding a prose check ever appears in the plan view and that the number of units made is the small count the answers allow."""
