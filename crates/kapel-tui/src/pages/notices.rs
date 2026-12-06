@@ -160,6 +160,33 @@ mod tests {
     }
 
     #[test]
+    fn enter_on_a_question_of_a_session_opens_that_session() {
+        let mut sample = Sample::default();
+        let id = sample
+            .sessions
+            .sessions
+            .first()
+            .map(|s| s.id.clone())
+            .unwrap_or_default();
+        sample.notices.pending.insert(
+            0,
+            Notice {
+                id: "inbox/owner-request/1/4".to_owned(),
+                source: "shop-bot".to_owned(),
+                text: "which?".to_owned(),
+                kind: NoticeKind::Question,
+                options: vec!["a".to_owned()],
+                target: Target::Session(id.clone()),
+            },
+        );
+        let mut app = App::new(Box::new(sample));
+        ctrl(&mut app, 'w');
+        press(&mut app, &[KeyCode::Enter]);
+        assert!(!id.is_empty());
+        assert_eq!(app.session, Some(id));
+    }
+
+    #[test]
     fn y_on_a_digit_item_says_its_own_text() {
         let mut sample = Sample::default();
         sample.notices.pending.push(Notice {
