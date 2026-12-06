@@ -91,7 +91,7 @@ mod tests {
         let builds = (build, dir.join("data"), |_: &mut Core, _, _: &str| {
             Err("no ssh".to_string())
         });
-        let mut pages = pages_built(Vec::<&Driver>::new(), &serving, "", builds)?;
+        let mut pages = pages_built(Vec::<&Driver>::new(), &serving, ("", None), builds)?;
         let query = Query::Folders {
             device: "local".into(),
             path: dir.display().to_string(),
@@ -171,7 +171,7 @@ mod tests {
             crate::serve::build_with(core, options, None, Some(remote))
         };
         let builds = (|_: &mut Core, _| Err("local".to_string()), dir.join("data"), build_ssh);
-        let mut pages = pages_built(Vec::<&Driver>::new(), &serving, &config, builds)?;
+        let mut pages = pages_built(Vec::<&Driver>::new(), &serving, (&config, None), builds)?;
         let remote = dir.join("remote");
         std::fs::create_dir_all(&remote)?;
         let new = NewProject {

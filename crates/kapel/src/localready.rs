@@ -123,4 +123,33 @@ mod tests {
         assert_eq!(names, ["claude_code"]);
         Ok(())
     }
+
+    #[test]
+    fn a_connect_checks_the_device_again_and_a_claude_put_on_the_path_confirms_it()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::host::Host;
+        use crate::pageslive::HostLive;
+        use kapel_pages::live::Live;
+        use std::sync::Arc;
+        let dir = TestDir::new("kapel-localready", "connect")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        prepare(&mut core)?;
+        let claude = dir.join("claude");
+        let path = claude.to_string_lossy().to_string();
+        check(&mut core, &path, "")?;
+        assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
+        let write = r#"printf '#!/bin/sh\necho "2.1.0 (Claude Code)"\n' > "$1" && chmod +x "$1""#;
+        assert!(
+            Command::new("sh")
+                .args(["-c", write, "sh"])
+                .arg(&claude)
+                .status()?
+                .success()
+        );
+        let mut live = HostLive::new(Arc::new(Host::new()?)).with_local_check(path, String::new());
+        live.recheck_local(&mut core);
+        assert_eq!(data_of(&core, "device_confirmed"), [Some(json!({}))]);
+        assert!(waiting_from_events(core.events_after(0)).is_empty());
+        Ok(())
+    }
 }

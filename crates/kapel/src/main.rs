@@ -284,11 +284,17 @@ fn serve_core(
     {
         eprintln!("kapel serve: the local device is not checked: {error}");
     }
+    let unpinned = build.is_none();
     let drivers = build.map(|build| build(&mut core)).transpose()?.unwrap_or_default();
     let restored = journaled_drivers(&mut core, &drivers);
     let serving = Serving::default();
     // The pages know the restored projects from the start; the loop takes their drivers from the handle.
-    let pages = serving_pages(drivers.iter().chain(&restored), &serving, &config)?;
+    let pages = serving_pages(
+        drivers.iter().chain(&restored),
+        &serving,
+        &config,
+        unpinned.then(|| "claude".to_string()),
+    )?;
     restored.into_iter().for_each(|driver| serving.add(driver));
     serve_loop_serving(core, socket, stop, TURN, drivers, pages, serving).map_err(|e| e.to_string())
 }

@@ -79,24 +79,33 @@ pub fn serving_pages<'a>(
     drivers: impl IntoIterator<Item = &'a Driver>,
     serving: &Serving,
     config_text: &str,
+    local_check: Option<String>,
 ) -> Result<Box<dyn Pages>, String> {
     let data_home = kapel_runs::sandbox::Sandbox::default().host.data_home;
     let local = |core: &mut Core, folder| local_driver(core, folder, None);
-    pages_built(drivers, serving, config_text, (local, data_home, remote_driver))
+    pages_built(
+        drivers,
+        serving,
+        (config_text, local_check),
+        (local, data_home, remote_driver),
+    )
 }
 
 /// [`serving_pages`] with `build` making the driver of a new project's folder.
 pub(crate) fn pages_built<'a>(
     drivers: impl IntoIterator<Item = &'a Driver>,
     serving: &Serving,
-    config_text: &str,
+    (config_text, local_check): (&str, Option<String>),
     builds: (
         impl FnMut(&mut Core, PathBuf) -> Result<Driver, String> + Send + 'static,
         PathBuf,
         impl Fn(&mut Core, PathBuf, &str) -> Result<Driver, String> + Send + 'static,
     ),
 ) -> Result<Box<dyn Pages>, String> {
-    let live = live(drivers, config_text)?.with_stops(serving.stops());
+    let mut live = live(drivers, config_text)?.with_stops(serving.stops());
+    if let Some(claude) = local_check {
+        live = live.with_local_check(claude, config_text.to_string());
+    }
     Ok(Box::new(Backend::new(
         live.with_newcomer(newcomer(serving.clone(), builds)),
     )))
