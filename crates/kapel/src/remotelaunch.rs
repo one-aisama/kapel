@@ -400,10 +400,21 @@ mod tests {
             done()
         };
         let started = wait_for(&|| std::fs::read_to_string(&pid).is_ok_and(|text| text.ends_with('\n')));
+        let ssh_pid = std::fs::read_to_string(&pid).unwrap_or_default();
+        // The core starts its watcher after ssh, so ssh may run first; the watcher's last argument is the id of ssh.
+        let tail = format!("\0sh\0{}\0", ssh_pid.trim());
+        let watched = wait_for(&|| {
+            std::fs::read_dir("/proc").is_ok_and(|entries| {
+                entries.flatten().any(|entry| {
+                    std::fs::read(entry.path().join("cmdline")).is_ok_and(|line| line.ends_with(tail.as_bytes()))
+                })
+            })
+        });
         core.kill()?;
         core.wait()?;
         assert!(started, "the stand-in ssh did not start");
-        let stat = format!("/proc/{}/stat", std::fs::read_to_string(&pid)?.trim());
+        assert!(watched, "the core did not start the watcher");
+        let stat = format!("/proc/{}/stat", ssh_pid.trim());
         // Gone, or a zombie that waits only for its new parent.
         let ended = wait_for(&|| std::fs::read_to_string(&stat).map_or(true, |text| text.contains(") Z ")));
         assert!(ended, "the stand-in ssh outlived its core");
