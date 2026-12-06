@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::thread::JoinHandle;
 
+use kapel_code::mutants::LineRef;
+use kapel_gate::place::{Finding, Place};
 use kapel_gate::steps::StepResult;
 use kapel_model::RunOutcome;
 use kapel_project::fastchecks::Mutants;
@@ -183,6 +185,7 @@ pub(crate) fn spawn_gate_telling(
                         store: units.join(format!("{unit}.mutants.json")),
                     },
                     &cancel,
+                    findings.as_ref().map(|to| (to, unit.as_str())),
                 ),
                 None => {
                     eprintln!("kapel: no mutants for unit {unit:?}: it has no base");
@@ -213,18 +216,39 @@ pub(crate) fn keyed(mut commands: Vec<String>, mutants: Option<&Mutants>) -> Vec
 pub(crate) fn mutants_step(ask: &MutantAsk, cancel: &AtomicBool) -> StepResult {
     StepResult {
         name: "mutants".to_owned(),
-        exit: mutants_exit(ask, cancel).0,
+        exit: mutants_exit(ask, cancel, None).0,
     }
 }
 
 /// The exit of the `mutants` step and whether the limiter was too busy to run it (R-072); what
-/// survived or failed is told on standard error.
-fn mutants_exit(ask: &MutantAsk, cancel: &AtomicBool) -> (Option<i32>, bool) {
+/// survived or failed is told on standard error, and the survivors also go to `told`, the sender
+/// of the findings and the unit, as the findings of a check `mutants` for the journal.
+fn mutants_exit(
+    ask: &MutantAsk,
+    cancel: &AtomicBool,
+    told: Option<(&Sender<CheckFindings>, &str)>,
+) -> (Option<i32>, bool) {
     let judged = run_in_clone(ask, cancel);
     match &judged {
         Err(error) => eprintln!("kapel: no result for the mutants of {}: {error}", ask.commit),
         Ok(run) if !run.survivors.is_empty() => {
             eprintln!("kapel: mutants of {} survived: {:?}", ask.commit, run.survivors);
+            if let Some((to, unit)) = told {
+                let place = |at: &LineRef| Finding {
+                    place: Place::Line {
+                        file: at.path.clone(),
+                        line: at.line,
+                    },
+                    text: "a mutant of this line survived".to_owned(),
+                };
+                // A feed that is gone journals nothing any more.
+                drop(to.send(CheckFindings {
+                    unit: unit.to_owned(),
+                    commit: ask.commit.clone(),
+                    check: "mutants".to_owned(),
+                    findings: run.survivors.iter().map(place).collect(),
+                }));
+            }
         }
         Ok(_) => {}
     }
@@ -475,6 +499,61 @@ mod tests {
             let got: Vec<_> = gate.steps.iter().map(|one| (one.name.as_str(), one.exit)).collect();
             assert_eq!(got, want);
         }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn surviving_mutant_lines_are_sent_to_the_journal_with_the_commit() -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new("survivors")?;
+        let base = temp.git(&["rev-parse", "HEAD"])?;
+        std::fs::write(temp.0.join("repo/x"), "one\n")?;
+        temp.git(&["add", "x"])?;
+        temp.git(&["commit", "-q", "-m", "x"])?;
+        let commit = temp.git(&["rev-parse", "HEAD"])?;
+        let units = temp.0.join("units");
+        std::fs::create_dir_all(&units)?;
+        std::fs::write(units.join("U-1.base"), base)?;
+        let (to, from) = std::sync::mpsc::channel();
+        for run in ["true", "false"] {
+            let mutants = Mutants {
+                coverage: "echo x:1".to_owned(),
+                candidates: "echo x:1:c".to_owned(),
+                run: run.to_owned(),
+                timeout: 30,
+            };
+            let thread = spawn_gate_telling(
+                temp.0.join("repo"),
+                units.clone(),
+                "U-1".to_owned(),
+                commit.clone(),
+                vec![step("check", "true", false, 30)],
+                Limiter::default(),
+                "demo".to_owned(),
+                Arc::default(),
+                None,
+                Suites::default(),
+                Some(to.clone()),
+                Some(mutants),
+            );
+            thread.join().map_err(|_| "the gate thread panicked")?;
+        }
+        // Only the first run has a survivor: the second finds the judgment kept and says it again.
+        let told: Vec<CheckFindings> = from.try_iter().collect();
+        assert!(!told.is_empty());
+        let one = &told[0];
+        assert_eq!(
+            (one.unit.as_str(), one.commit.as_str(), one.check.as_str()),
+            ("U-1", commit.as_str(), "mutants")
+        );
+        let at = Place::Line {
+            file: "x".to_owned(),
+            line: 1,
+        };
+        assert_eq!(
+            one.findings.iter().map(|found| found.place.clone()).collect::<Vec<_>>(),
+            [at]
+        );
         Ok(())
     }
 
