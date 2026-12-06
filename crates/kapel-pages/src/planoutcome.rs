@@ -61,15 +61,13 @@ pub fn give(
         target: item.clone(),
     };
     let origin = Origin::OwnerPanel { panel: "tui".into() };
-    let kind = WordKind::PlanItem;
-    let verdict = Some(Verdict::Yes);
     let recorder = WordRecorder::new().record(
         origin,
-        kind,
+        WordKind::PlanItem,
         reason.into(),
         subject,
         now_ms,
-        verdict,
+        Some(Verdict::Yes),
         None,
         Some(change),
     );
@@ -129,7 +127,7 @@ mod tests {
 
     fn last(core: &Core, kind: &str) -> Option<serde_json::Value> {
         let events = core.events_after(0).iter().map(Recorded::event);
-        events.filter(|e| e.kind == kind).last()?.data.clone()
+        events.filter(|e| e.kind == kind).next_back()?.data.clone()
     }
 
     #[test]
