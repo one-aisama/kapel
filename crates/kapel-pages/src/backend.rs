@@ -4,8 +4,8 @@ use crate::live::{Job, Live};
 use crate::{
     answer, attemptpage, card, connect, connectionactions, conversationpage, create, declared, deviceactions, envpage,
     helpaction, jobs, journalpage, lifecycle, limits, mergepage, metrics, networked, newdefaults, notices, ownerword,
-    projects, remarkaction, runpage, sessionactions, stepword, structure, systemactions, systempage, tree, tuisettings,
-    usageaction, versions, viewaction, withdrawunit,
+    planoutcome, projects, remarkaction, runpage, sessionactions, stepword, structure, systemactions, systempage, tree,
+    tuisettings, usageaction, versions, viewaction, withdrawunit,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{ActLater, Later, Pages, Refusal};
@@ -499,9 +499,20 @@ impl<L: Live> Pages for Backend<L> {
                 remarkaction::remark(core, &plan, project, version.as_deref(), text)
             }
             Action::ChangeView { project, text } => viewaction::change(core, project, text),
-            Action::PlanItemOutcome { .. } | Action::SetConnectionChoice { .. } => {
-                Err(Refusal::Unavailable("not served yet".to_string()))
+            Action::PlanItemOutcome {
+                project,
+                unit,
+                outcome,
+                reason,
+                title,
+            } => {
+                let plan = live.plan(project);
+                let plan = plan.or_else(|| from_journal(core.events_after(0), project));
+                let plan = plan.ok_or_else(|| Refusal::Unavailable("no plan for this project".to_string()))?;
+                let plan = with_cuts(&plan, core.events_after(0), project);
+                planoutcome::give(core, &plan, project, unit, outcome, reason, title.as_deref(), now_ms())
             }
+            Action::SetConnectionChoice { .. } => Err(Refusal::Unavailable("not served yet".to_string())),
         }
     }
 }
@@ -810,6 +821,56 @@ mod tests {
         assert_eq!((last.kind.as_str(), Some(last.seq)), ("plan_change", done.seq));
         let state = kapel_journal::State::from_events(core.events_after(0));
         assert_eq!(state.status_in("p", "U-1"), Some(kapel_model::UnitStatus::Dropped));
+        Ok(())
+    }
+
+    #[test]
+    fn a_plan_item_outcome_through_act_is_recorded_shown_and_a_blank_reason_changes_nothing() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-outcome-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        let mut text = "wave = 1\n".to_string();
+        for n in [1, 2] {
+            text += &format!("[[item]]\nid = 'P-{n}'\ntitle = 'Old {n}'\nparent = ['R-1']\nwave = 1\nview = true\n");
+            text += &format!("[[unit]]\nid = 'U-{n}'\nitem = 'P-{n}'\ntitle = 'T'\nfiles = []\nsize = 1\nwhat = 'w'\n");
+        }
+        let plan = kapel_plan::parse_plan(&text).map_err(|e| format!("{e:?}"))?;
+        record_plan_file(&mut core, "p", &plan)?;
+        let ask = |unit: &str, outcome: &str, reason: &str, title: Option<&str>| Action::PlanItemOutcome {
+            project: "p".into(),
+            unit: unit.into(),
+            outcome: outcome.into(),
+            reason: reason.into(),
+            title: title.map(Into::into),
+        };
+        let mut backend = Backend::new(NoLive);
+        let before = core.events_after(0).len();
+        let blank = backend.act(&mut core, &ask("U-1", "defer", "  ", None));
+        assert!(matches!(blank, Err(Refusal::Refused(_))), "{blank:?}");
+        assert_eq!(core.events_after(0).len(), before);
+        backend
+            .act(&mut core, &ask("U-1", "defer", "later", None))
+            .map_err(|e| format!("{e:?}"))?;
+        let new_title = Some("New 2");
+        let over = ask("U-2", "override", "reworded", new_title);
+        backend.act(&mut core, &over).map_err(|e| format!("{e:?}"))?;
+        let kinds: Vec<_> = core.events_after(0)[before..]
+            .iter()
+            .map(|r| r.event().kind.clone())
+            .collect();
+        assert_eq!(kinds, ["owner_word", "item_outcome", "owner_word", "item_outcome"]);
+        let query = Query::ProjectStructure { project: "p".into() };
+        let page = backend.page_at(&core, &query, 0);
+        let Ok(Page::ProjectStructure(structure)) = page else {
+            return Err(format!("{page:?}").into());
+        };
+        let parts = structure.parts.iter().map(|part| {
+            let works: Vec<String> = part.works.iter().map(|w| format!("{} {}", w.id, w.status)).collect();
+            format!("{}: {}", part.name, works.join(", "))
+        });
+        let expected = ["Old 1: P-1 postponed", "New 2: U-2 in_list"];
+        assert_eq!(parts.collect::<Vec<_>>(), expected);
         Ok(())
     }
 
