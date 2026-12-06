@@ -95,15 +95,19 @@ fn environment_rows(env: &Environment) -> Vec<Row> {
     rows
 }
 
-/// The current stable line, then one line per version newest first with its state at the right edge.
+/// The current stable line, then one line per version newest first with its state at the right edge,
+/// followed by its kept files and build record (R-152).
 fn version_rows(versions: &Versions) -> Vec<Row> {
     let mut rows = vec![blank(), head(t("card.head_versions"))];
     let stable = versions.current_stable.as_deref().unwrap_or(ABSENT);
     rows.push(kv(&t("card.current_stable"), stable));
+    if versions.release_files_off {
+        rows.insert(2, text(t("card.release_files_off")));
+    }
     if versions.rows.is_empty() {
         rows.push(text(t("card.no_versions")));
     }
-    rows.extend(versions.rows.iter().map(|line| {
+    rows.extend(versions.rows.iter().flat_map(|line| {
         let commit: String = line.commit.iter().flat_map(|full| full.chars().take(7)).collect();
         let mut name = format!("{} {commit}", line.version);
         if let Some(source) = &line.restored_of {
@@ -114,7 +118,14 @@ fn version_rows(versions: &Versions) -> Vec<Row> {
         } else {
             theme::dim()
         };
-        info(vec![c(name.trim_end()), cs(line.state.label(), style)])
+        let mut under = vec![info(vec![c(name.trim_end()), cs(line.state.label(), style)])];
+        under.extend(line.kept.iter().map(|(path, hash)| {
+            let short: String = hash.chars().take(12).collect();
+            info(vec![c(path), cs(short, theme::dim())])
+        }));
+        let build = line.build.as_deref();
+        under.extend(build.map(|record| text(fill("card.kept_build", &[("record", record)]))));
+        under
     }));
     rows
 }
@@ -277,11 +288,13 @@ mod tests {
             t("card.head_versions"),
             format!("{} 1.2", t("card.current_stable")),
             format!("1.4 c41d9a2 {}", t("card.version_fast")),
+            "dist/shop-bot.tar.gz 9f86d081884c".to_owned(),
+            fill("card.kept_build", &[("record", "c41d9a2 3 cargo build --release")]),
             format!("1.3 7be2d41 {}", t("card.version_waits")),
             format!("1.2 a1f3c09 {}", t("card.version_released")),
         ];
         let lines = lines_of(&app);
-        assert!(lines.windows(5).any(|five| five == expected), "{lines:?}");
+        assert!(lines.windows(7).any(|seven| seven == expected), "{lines:?}");
         app.project_page("crm-sync", 4);
         assert!(!lines_of(&app).contains(&t("card.head_versions")));
     }
@@ -320,6 +333,49 @@ mod tests {
         }
         let none = version_rows(&Versions::default());
         assert!(none.iter().map(row_text).any(|l| l == t("card.no_versions")));
+    }
+
+    #[test]
+    fn kept_files_and_the_build_record_follow_their_version() {
+        let kept = [("dist/app", "0123456789abcdef"), ("dist/app.sig", "fedcba9876543210")];
+        let line = VersionLine {
+            version: "2".to_owned(),
+            state: VersionState::Fast,
+            commit: None,
+            restored_of: None,
+            kept: kept.map(|(p, h)| (p.to_owned(), h.to_owned())).to_vec(),
+            build: Some("abc1234 · 3".to_owned()),
+        };
+        let rows = version_rows(&Versions {
+            rows: vec![line],
+            ..Versions::default()
+        });
+        let lines: Vec<_> = rows.iter().map(row_text).collect();
+        let expected = [
+            format!("2 {}", VersionState::Fast.label()),
+            "dist/app 0123456789ab".to_owned(),
+            "dist/app.sig fedcba987654".to_owned(),
+            fill("card.kept_build", &[("record", "abc1234 · 3")]),
+        ];
+        assert!(lines.ends_with(&expected), "{lines:?}");
+        assert!(!lines.contains(&t("card.release_files_off")), "{lines:?}");
+    }
+
+    #[test]
+    fn release_files_off_is_said_right_below_the_head() {
+        let rows = version_rows(&Versions {
+            release_files_off: true,
+            ..Versions::default()
+        });
+        let lines: Vec<_> = rows.iter().map(row_text).collect();
+        let expected = [
+            String::new(),
+            t("card.head_versions"),
+            t("card.release_files_off"),
+            format!("{} —", t("card.current_stable")),
+            t("card.no_versions"),
+        ];
+        assert_eq!(lines, expected);
     }
 
     #[test]
