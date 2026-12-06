@@ -73,6 +73,8 @@ pub fn load_rules(repo: &Path, file: &LocalProject) -> Result<LoadedRules, Strin
                 id: rule.id,
                 scope: rule.scope,
                 text: rule.text,
+                kinds: vec![],
+                min_unit_lines: 0,
             });
         }
     }

@@ -70,6 +70,8 @@ pub struct DoneWork {
     pub date: String,
     pub name: String,
     pub unit: String,
+    /// "merged", "done", "removed" or "postponed".
+    pub outcome: String,
 }
 
 /// The structure of a project and the journal of finished works.

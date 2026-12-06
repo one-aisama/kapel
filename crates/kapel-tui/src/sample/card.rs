@@ -49,6 +49,7 @@ fn done(rows: &[(&str, &str, &str)]) -> Vec<DoneWork> {
         date: date.to_owned(),
         name: name.to_owned(),
         unit: unit.to_owned(),
+        outcome: "merged".to_owned(),
     };
     rows.iter().map(work).collect()
 }

@@ -17,7 +17,7 @@ use kapel_runs::sandbox::Sandbox;
 use kapel_wire::systemchecks::{SystemCheck, SystemChecksError};
 use kapel_wire::unitclone::create_unit_folder;
 
-use crate::findingsjournal::{self, CheckFindings};
+use crate::findingsjournal::{self, CheckFindings, Told};
 use crate::mutantlist::BUSY;
 use crate::mutantlist::ListAsk;
 use crate::mutantrun::{MutantAsk, gate_exit, run_in_clone};
@@ -129,7 +129,7 @@ pub(crate) fn spawn_gate_telling(
     cancel: Arc<AtomicBool>,
     started: Option<Sender<String>>,
     suites: Suites,
-    findings: Option<Sender<CheckFindings>>,
+    findings: Option<Sender<Told>>,
     mutants: Option<Mutants>,
 ) -> JoinHandle<GateRun> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -160,6 +160,7 @@ pub(crate) fn spawn_gate_telling(
         suites.keep_times(&folder, &units);
         if let Some(to) = &findings {
             let of = (unit.as_str(), commit.as_str());
+            findingsjournal::tell_ends(to, of, &folder, &run.gate);
             findingsjournal::tell(to, of, &folder, &run.gate, &limiter, &sandbox);
         }
         if let Some(commands) = mutants.filter(|_| run.gate.outcome() == RunOutcome::Green) {
@@ -223,11 +224,7 @@ pub(crate) fn mutants_step(ask: &MutantAsk, cancel: &AtomicBool) -> StepResult {
 /// The exit of the `mutants` step and whether the limiter was too busy to run it (R-072); what
 /// survived or failed is told on standard error, and the survivors also go to `told`, the sender
 /// of the findings and the unit, as the findings of a check `mutants` for the journal.
-fn mutants_exit(
-    ask: &MutantAsk,
-    cancel: &AtomicBool,
-    told: Option<(&Sender<CheckFindings>, &str)>,
-) -> (Option<i32>, bool) {
+fn mutants_exit(ask: &MutantAsk, cancel: &AtomicBool, told: Option<(&Sender<Told>, &str)>) -> (Option<i32>, bool) {
     let judged = run_in_clone(ask, cancel);
     match &judged {
         Err(error) => eprintln!("kapel: no result for the mutants of {}: {error}", ask.commit),
@@ -242,12 +239,12 @@ fn mutants_exit(
                     text: "a mutant of this line survived".to_owned(),
                 };
                 // A feed that is gone journals nothing any more.
-                drop(to.send(CheckFindings {
+                drop(to.send(Told::Findings(CheckFindings {
                     unit: unit.to_owned(),
                     commit: ask.commit.clone(),
                     check: "mutants".to_owned(),
                     findings: run.survivors.iter().map(place).collect(),
-                }));
+                })));
             }
         }
         Ok(_) => {}
@@ -539,7 +536,13 @@ mod tests {
             thread.join().map_err(|_| "the gate thread panicked")?;
         }
         // Only the first run has a survivor: the second finds the judgment kept and says it again.
-        let told: Vec<CheckFindings> = from.try_iter().collect();
+        let told: Vec<CheckFindings> = from
+            .try_iter()
+            .filter_map(|told| match told {
+                Told::Findings(found) => Some(found),
+                Told::Ended(_) => None,
+            })
+            .collect();
         assert!(!told.is_empty());
         let one = &told[0];
         assert_eq!(

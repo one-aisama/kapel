@@ -48,6 +48,8 @@ fn code_rule(id: &str, scope: RuleScope) -> CodeRule {
         id: id.into(),
         scope,
         text: "placeholder text".into(),
+        kinds: vec![],
+        min_unit_lines: 0,
     }
 }
 
