@@ -196,6 +196,7 @@ mod tests {
             base: None,
             prepared: Default::default(),
             suites: Default::default(),
+            trailers: None,
         };
         let step = Step {
             name: "gone".to_owned(),

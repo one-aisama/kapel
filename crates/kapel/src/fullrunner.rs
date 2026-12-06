@@ -343,6 +343,7 @@ impl FullRunner {
             base: None,
             prepared: Default::default(),
             suites: Suites::of(&parts.project, core.events_after(0)),
+            trailers: None,
         };
         let device = device_name(place.as_deref());
         let run = noted(gaterun::begin_revert(core, &parts.project.name, &unit, device));
