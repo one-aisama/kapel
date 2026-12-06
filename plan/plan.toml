@@ -30299,3 +30299,15 @@ files = ["crates/kapel/src/wire_rules.rs"]
 size = 20
 check = "cargo test -p kapel wire_rules"
 what = """In the tests of crates/kapel/src/wire_rules.rs the helper load builds its temp folder name from the process id and the length of the extra text only, so a_file_rule_without_kinds_loads_as_before and the_loaded_set_picks_by_the_project_kinds (both with an empty extra) write and read the same own.json at the same time; the Windows check of main failed on it (left (false, 0), right (true, 0)). Make the folder unique per call (a static atomic counter in the name next to the process id) and remove the folder at the end of load. No behaviour change outside tests. The test must stay as it is; verify by running the module's tests several times."""
+
+# ---------- units added by a sub-center for item P-081: SC-115: kinds of an existing project from its analysis (center request, R-111)
+
+[[unit]]
+id = "U-2732"
+item = "P-081"
+title = "The analysis of an existing project sets its kinds, each marked confirmed or assumed"
+deps = ["U-2629"]
+files = ["crates/kapel-reqs/src/kindsfound.rs", "crates/kapel-reqs/src/lib.rs"]
+size = 85
+check = "cargo test -p kapel-reqs"
+what = """Part of R-111, asked by the center: code rules apply by project kinds (key kinds in the project file: ui, database, api, web; empty means none of those rules). New pure module crates/kapel-reqs/src/kindsfound.rs (add to lib.rs): pub struct KindFinding { kind: String, mark: kapel_reqs::recovered::Mark, evidence: Vec<String> } ; pub fn check(findings: &[KindFinding]) -> Vec<String> naming problems: a kind outside ui, database, api, web; a repeated kind; a Confirmed or Assumed finding with no evidence path (relative, no '..'); a Gap mark (a kind is either found or not listed). pub fn parse(text: &str) -> Result<Vec<KindFinding>, String> from TOML (array of tables 'kind' with name, mark, evidence) read from .kapel/kinds-found.toml written by the analysis session; pub fn kinds_to_set(findings: &[KindFinding]) -> Vec<String> (sorted names of Confirmed ones only; Assumed ones are listed on the card for the owner's confirmation, not set). Tests: valid file; each problem; Assumed not set; empty file gives no kinds."""
