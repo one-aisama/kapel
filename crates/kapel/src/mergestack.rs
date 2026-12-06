@@ -475,4 +475,77 @@ mod tests {
         assert_eq!(outcomes, [RunOutcome::NoResult; 3]);
         Ok(())
     }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_busy_fleet_device_in_the_offer_gets_the_first_retry_of_a_merge_on_this_device() -> Result<(), Box<dyn Error>> {
+        use crate::placer::Offer;
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+        use kapel_runs::device::DeviceView;
+        let temp = Temp::forked("stack-capacity", "unit.rs")?;
+        let fixture = Fixture::new("stack-capacity", LOCAL_SH);
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            gate = [{ name = "a", run = "test -f unit.rs && test -f shared", timeout = 60, heavy = true }]
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let plan =
+            "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"";
+        let parts = FeedParts {
+            repo: temp.0.join("repo"),
+            units: temp.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            // Every heavy run ends like a timeout, which is no result, so the merge is tried again.
+            limiter: serde_json::from_value(json!({"limiter": ["bash", "-c", "exit 124"]}))?,
+            assumed: None,
+        };
+        let busy = DeviceView {
+            name: "dev-a".to_owned(),
+            os: RunOs::Linux,
+            programs: Default::default(),
+            total_memory_mb: 1024,
+            free_memory_mb: 1024,
+            free_cpu_percent: 5,
+        };
+        let placer = Placer::default();
+        placer.publish(Offer {
+            views: vec![busy],
+            min_free_cpu: 10,
+            ..Default::default()
+        });
+        let fleet = BTreeMap::from([("dev-a".to_owned(), Arc::new(fixture.remote()))]);
+        let mut stack = MergeStack {
+            fleet,
+            capacity: Some(placer),
+            ..MergeStack::default()
+        };
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let handed = json!({"commit": temp.git(&["rev-parse", "unit/U-1"])?});
+        write(&mut core, program_event(&parts, "result_handed_in", "U-1", handed));
+        let entered = json!({"status": UnitStatus::InMergeQueue});
+        write(&mut core, program_event(&parts, STATUS_KIND, "U-1", entered));
+        let (mut held, deadline) = (HashSet::new(), Instant::now() + Duration::from_secs(60));
+        let started = |core: &Core| {
+            let events = core.events_after(0).iter().map(Recorded::event);
+            events
+                .filter(|e| e.kind == "run_started")
+                .map(|e| e.device.clone())
+                .collect::<Vec<_>>()
+        };
+        while started(&core).len() < 2 && Instant::now() < deadline {
+            stack.step(&mut core, &parts, &mut held);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(started(&core)[1].as_deref(), Some("local"));
+        Ok(())
+    }
 }
