@@ -31010,3 +31010,25 @@ files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/feed.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """Part of R-150. From the draft take the rest: crates/kapel/src/gatejob.rs spawn_gate_telling gets quarantined: Option<Vec<String>>; when Some, the names go one per line into a file in the gate clone and its path goes to every step as KAPEL_QUARANTINED; quarantined() returns None when the setting flaky_quarantine is not on, so the variable is not given; crates/kapel/src/feed.rs passes the value; the gatejob tests of the draft (on gives the file and the variable, off gives none; the setting override test)."""
+
+# ---------- cut of U-2605 by the center: needs a change in kapel-wire outside the listed files; cut by crate. U-2605 dropped; its draft is on unit/U-2605.
+
+[[unit]]
+id = "U-2798"
+item = "P-063"
+title = "Metric tests_out_of_gate in the catalogue and its loader"
+deps = ["U-2603"]
+files = ["crates/kapel-metrics/src/catalogue.rs", "crates/kapel-metrics/src/load.rs", "crates/kapel-metrics/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-metrics"
+what = """Part of R-150 and R-153. From the draft take the kapel-metrics part: the metric tests_out_of_gate in crates/kapel-metrics/src/catalogue.rs (definition 'the number of tests that left the gate by quarantine and are not released', source kind test_quarantined), the kind constant, the count of metrics raised by one where asserted, and its computation in crates/kapel-metrics/src/load.rs with its test (two quarantined, one released gives 1; no events give 0)."""
+
+[[unit]]
+id = "U-2799"
+item = "P-063"
+title = "The metrics report and page show tests out of the gate with its definition"
+deps = ["U-2798"]
+files = ["crates/kapel-wire/src/metricsreport.rs", "crates/kapel-pages/src/metrics.rs"]
+size = 80
+check = "cargo test -p kapel-wire -p kapel-pages"
+what = """Part of R-150 and R-153. In crates/kapel-wire/src/metricsreport.rs report() returns one row per MetricId::ALL entry, so add the row for TestsOutOfGate at the end (NoData for an empty journal); in crates/kapel-pages/src/metrics.rs show it with its definition, without the page-side append the draft used (it is on branch unit/U-2605). Fix the tests of metricsreport that count rows. Tests: the row exists, shows the definition, empty journal gives no data."""
