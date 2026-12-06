@@ -308,7 +308,7 @@ mod tests {
     #[test]
     #[cfg(target_os = "linux")]
     fn a_failed_reviewer_run_is_tried_again_after_the_pause() -> Result<(), Box<dyn std::error::Error>> {
-        use crate::wire_rebaseline::tests::{based, core_of, stand_in};
+        use crate::wire_rebaseline::tests::{based, stand_in};
         use std::os::unix::fs::PermissionsExt;
         let dir = Dir::new("keeper-retry")?;
         crate::remoteclone::core_git(&dir.0, &["init", "-q", "-b", "main"])?;
