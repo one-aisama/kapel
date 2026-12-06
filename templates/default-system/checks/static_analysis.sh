@@ -43,5 +43,6 @@ rust_stack() {
 if [ -f pyproject.toml ] || [ -f requirements.txt ]; then python_stack; fi
 [ -f package.json ] && typescript_stack
 [ "$found" -eq 0 ] || exit 1
-[ "$missing" -eq 0 ] || exit 78
+# 69 is the missing-tool exit code, apart from the limiter busy code 78.
+[ "$missing" -eq 0 ] || exit 69
 exit 0

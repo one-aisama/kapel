@@ -725,7 +725,7 @@ mod tests {
             "error: no such command: `clippy`",
             101,
         )?;
-        assert_eq!(code, 78);
+        assert_eq!(code, 69);
         assert!(
             out.contains("missing-tool: cargo-clippy\n") && !out.contains("finding"),
             "{out}"
@@ -738,7 +738,7 @@ mod tests {
             "error: cargo-clippy is not installed for the toolchain stable",
             1,
         )?;
-        assert_eq!(code, 78);
+        assert_eq!(code, 69);
         assert!(
             out.contains("missing-tool: cargo-clippy\n") && !out.contains("finding"),
             "{out}"
@@ -750,10 +750,10 @@ mod tests {
             "{out}"
         );
         let (code, out) = analyse("no-cargo", "Cargo.toml", "", "", "", 0)?;
-        assert_eq!((code, out.contains("missing-tool: cargo-clippy")), (78, true));
+        assert_eq!((code, out.contains("missing-tool: cargo-clippy")), (69, true));
         assert_eq!(analyse("none", "notes.txt", cargo, "", wrong, 101)?, (0, String::new()));
         let (code, out) = analyse("python", "pyproject.toml", "", "", "", 0)?;
-        assert_eq!(code, 78);
+        assert_eq!(code, 69);
         assert!(
             out.contains("note: bandit is not installed") && out.contains("missing-tool: bandit\n"),
             "{out}"
@@ -773,7 +773,7 @@ mod tests {
             0
         );
         let (code, out) = analyse("ts-missing", "package.json", "", "", "", 0)?;
-        assert_eq!(code, 78);
+        assert_eq!(code, 69);
         assert!(
             out.contains("missing-tool: eslint\n") && !out.contains("finding"),
             "{out}"
