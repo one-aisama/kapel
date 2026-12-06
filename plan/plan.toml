@@ -30055,3 +30055,15 @@ files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/feed.rs", "crates/kape
 size = 100
 check = "cargo test -p kapel"
 what = """Part of R-154. Take from the draft the wiring: crates/kapel/src/gatejob.rs decides per unit after a green gate (changed paths from base to commit, MutantPick), journals the skip reason as a check_findings note for the check mutants and skips the step; keyed takes the setting value so a stored gate is not reused across values; crates/kapel/src/feed.rs reads the setting; the small edits of mutantrun.rs, retryplace.rs and reviews.rs the draft needed. Test: with sensitive_paths an untouched unit runs no mutants."""
+
+# ---------- units added by a sub-center for item P-017: R-133: sessionnotes on Windows
+
+[[unit]]
+id = "U-2709"
+item = "P-017"
+title = "sessionnotes tests run on Windows"
+deps = []
+files = ["crates/kapel/src/sessionnotes.rs"]
+size = 70
+check = "cargo test -p kapel --lib sessionnotes"
+what = """R-133. In crates/kapel/src/sessionnotes.rs change the test module gate #[cfg(all(test, unix))] to #[cfg(test)]; its shell texts (the ASKING stand-in and the launching args overrides) become launching_script scripts of crate::standin (serve rules; print, wait-file, save-line ops) with the same lines printed in the same order; launching("sh") elsewhere already works on Windows. Keep every assert. From the worktree run the Windows check script (wincheck.sh, in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000) with `test -p kapel --lib <module name>`; every test of the module must pass on Windows; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through that script. If a test is Unix-only for a reason other than the stand-in, put #[cfg(unix)] on that single test with a comment saying why; never weaken an assert."""
