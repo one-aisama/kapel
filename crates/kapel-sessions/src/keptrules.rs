@@ -6,7 +6,9 @@ use crate::decision::{Class, Effect, PermRule};
 
 /// The launch arguments whose `--settings` value also makes the harness ask for the tools of the
 /// security asks and deny the tools of the deny rules. With neither, the arguments stay as given.
-/// An existing value that is not a JSON object is left as it is and a second flag follows it.
+/// An existing value that is a JSON object is merged. One that is not (a file path, broken text)
+/// cannot be merged and is not kept next to a second flag, where the harness could pick either:
+/// it is replaced, so there is exactly one `--settings` and it always carries the rules.
 pub fn keep_rules(mut args: Vec<String>, rules: &[PermRule]) -> Vec<String> {
     let tools = |effect: Effect, class: Option<Class>| -> Vec<Value> {
         let hit = rules
@@ -21,15 +23,9 @@ pub fn keep_rules(mut args: Vec<String>, rules: &[PermRule]) -> Vec<String> {
     if lists.iter().all(|(_, tools)| tools.is_empty()) {
         return args;
     }
-    let flag = args.iter().position(|arg| arg == "--settings");
-    let existing = flag.and_then(|flag| {
-        let settings: Map<String, Value> = serde_json::from_str(args.get(flag + 1)?).ok()?;
-        Some((flag + 1, Value::Object(settings)))
-    });
-    let (at, mut settings) = match existing {
-        Some((at, settings)) => (Some(at), settings),
-        None => (None, json!({})),
-    };
+    let at = args.iter().position(|arg| arg == "--settings").map(|flag| flag + 1);
+    let existing = at.and_then(|at| serde_json::from_str::<Map<String, Value>>(args.get(at)?).ok());
+    let mut settings = Value::Object(existing.unwrap_or_default());
     let permissions = &mut settings["permissions"];
     if !permissions.is_object() {
         *permissions = json!({});
@@ -85,6 +81,18 @@ mod tests {
             settings,
             json!({"sandbox": {"enabled": true}, "permissions": permissions})
         );
+    }
+
+    #[test]
+    fn a_settings_value_that_is_not_an_object_is_replaced() {
+        for before in ["/work/settings.json", "[1]", "{broken"] {
+            let args = keep_rules(strings(&["--settings", before, "--add-dir=/work/a"]), &rules());
+            assert_eq!(args.len(), 3, "{args:?}");
+            assert_eq!(args.iter().filter(|arg| *arg == "--settings").count(), 1, "{args:?}");
+            let settings: Value = serde_json::from_str(&args[1]).unwrap_or_default();
+            let permissions = json!({"ask": ["WebFetch"], "deny": ["Bash"]});
+            assert_eq!(settings, json!({"permissions": permissions}), "{before}");
+        }
     }
 
     #[test]
