@@ -29454,7 +29454,7 @@ what = """R-155, R-012, R-021. New module crates/kapel-wire/src/systemupdate.rs 
 id = "U-2653"
 item = "P-062"
 title = "Wire: offer the shipped default system in Notifications when it cannot be applied by the program"
-deps = ["U-2652"]
+deps = ["U-2700"]
 files = ["crates/kapel-wire/src/systemupdate.rs"]
 size = 90
 check = "cargo test -p kapel-wire systemupdate"
@@ -29943,3 +29943,25 @@ files = ["crates/kapel-tui/src/pages/projects.rs", "crates/kapel-tui/src/pages/a
 size = 100
 check = "cargo test -p kapel-tui projects addexisting"
 what = """R-142, R-125, R-124. Defect S4, window side: on the Projects page add the key 'o' (open an existing project; add its line to the help list and locales/tui) that opens a form built like the new-project form (crates/kapel-tui/src/pages/newproject.rs, live/newproject.rs, folder browser pages/folders.rs): folder (browse), device, connection, system; the confirm sends the Action::AddProject of the previous unit through the source (ProjectsSource gets add_existing(...) -> Result<(), Refusal> with the live implementation using act_saying so the core's reason is shown) and the sample source answers Ok. Test, failing before: the form walks folder, device, connection, system and sends the action with those values; a refusal shows its reason on the form. Russian and English locale lines. """
+
+# ---------- cut of U-2652 by the center: the system record refuses the Program role as author (Author::new, replay); the program's update is written as a Center author with a shipped- session. U-2652 dropped; its draft is on unit/U-2652.
+
+[[unit]]
+id = "U-2699"
+item = "P-062"
+title = "Wire: bring a recorded default system to the shipped content, with history (applied, unchanged, owner changed)"
+deps = []
+files = ["crates/kapel-wire/src/systemupdate.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/systemauthored.rs"]
+size = 90
+check = "cargo test -p kapel-wire systemupdate"
+what = """R-155, R-012, R-021. New module crates/kapel-wire/src/systemupdate.rs (module line in lib.rs). pub enum Update { Unchanged, Applied, OwnerChanged, NeedsWord } and pub fn update_to_shipped(core: &mut Core, shipped: &System) -> Result<Update, String>. The stored system is kapel_wire::systemword::systems_from_journal(...).get(&shipped.name); a missing or archived one gives Unchanged. The system record refuses the roles Program and Owner as author (kapel_system::record::Author::new, also on replay), so the program's update is written by an author whose Who has role Center and session Some(format!("shipped-{}", shipped.version().0)); a session number that starts with "shipped-" marks a change of the program. OwnerChanged: some event of kind system_changed with data.system equal to the name whose who.session does not start with "shipped-" (then nothing is recorded). Otherwise steps = kapel_system::authored::steps(stored, shipped) (an error becomes Err(text)); no steps gives Unchanged. Apply each step with the same calls as the private take of systemauthored.rs (make take and word_needed pub(crate) there, a small edit), project KAPEL_WIDE, Actor::Center, why "the shipped default system is newer", all inside one core.batch so a failure records nothing; a step refused for lack of the owner's word (word_needed gives Some) is returned as Update::NeedsWord with nothing recorded (batch rolled back); any other refusal is Err. Applied otherwise. Tests on a temp journal: a stored system equal to shipped except one non-security element text and one element missing gives Applied, the stored content then equals shipped content apart from the package version, the history holds a revision with a shipped- session, a second call gives Unchanged; a system_changed of another session gives OwnerChanged with the journal unchanged."""
+
+[[unit]]
+id = "U-2700"
+item = "P-062"
+title = "Wire: a shipped update that touches a security element reports NeedsWord and records nothing"
+deps = ["U-2699"]
+files = ["crates/kapel-wire/src/systemupdate.rs"]
+size = 50
+check = "cargo test -p kapel-wire systemupdate"
+what = """R-021, R-155. In crates/kapel-wire/src/systemupdate.rs add the test (and any code still missing) that a changed text of a security-class element of the shipped system gives Update::NeedsWord with the journal bytes unchanged, and that a security element whose enabled flag differs does the same; non-security changes in the same update are not recorded either (all or nothing). If the first part already returns NeedsWord, this part is the tests only plus any fix they show."""
