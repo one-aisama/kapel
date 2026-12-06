@@ -109,6 +109,11 @@ const SETTINGS: &[(&str, Class, &str)] = &[
         Class::Quality,
         include_str!("../../../templates/default-system/settings/locked_build.toml"),
     ),
+    (
+        "telemetry_skeleton",
+        Class::Quality,
+        include_str!("../../../templates/default-system/settings/telemetry_skeleton.toml"),
+    ),
 ];
 
 /// Norms: name, norm text.
@@ -184,6 +189,10 @@ const NORMS: &[(&str, &str)] = &[
     (
         "reproducible-build",
         include_str!("../../../templates/default-system/norms/reproducible-build.toml"),
+    ),
+    (
+        "opentelemetry",
+        include_str!("../../../templates/default-system/norms/opentelemetry.toml"),
     ),
 ];
 
@@ -321,6 +330,22 @@ mod tests {
     }
 
     #[test]
+    fn the_observability_setting_is_off_by_default_and_held_by_its_norm() -> Result<(), String> {
+        let d = declared("telemetry_skeleton")?;
+        assert_eq!(d.group, "observability");
+        assert_eq!(d.default, Value::Text("off".into()));
+        assert_eq!(d.norm.as_deref(), Some("opentelemetry"));
+        assert!(!d.reason.is_empty());
+        let package = crate::wire_register::default_package()?;
+        let text = |id: &str| package.elements.iter().find(|e| e.id == id).map(|e| e.text.clone());
+        let norm = kapel_env::norms::parse_norm(&text("norm-opentelemetry").ok_or("norm missing")?)
+            .map_err(|x| format!("{x:?}"))?;
+        assert_eq!(norm.version, "semantic conventions");
+        assert_eq!(norm.clauses[0].elements, ["api-logging", "err-context"]);
+        Ok(())
+    }
+
+    #[test]
     fn the_levels_default_to_none_and_rise_for_a_networked_project() -> Result<(), String> {
         let text = |v: &str| Value::Text(v.into());
         let expected = [
@@ -363,6 +388,7 @@ mod tests {
             "conventional-commits",
             "slsa-sbom",
             "reproducible-build",
+            "opentelemetry",
         ] {
             let id = format!("norm-{name}");
             let found = package.elements.iter().find(|e| e.id == id);

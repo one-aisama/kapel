@@ -1,0 +1,7 @@
+name = "opentelemetry"
+version = "semantic conventions"
+
+[[clauses]]
+id = "sample-run"
+title = "traces, metrics and logs of a sample run"
+elements = ["api-logging", "err-context"]
