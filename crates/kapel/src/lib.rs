@@ -56,6 +56,7 @@ pub mod host;
 pub mod hostprep;
 pub mod journaled;
 pub mod journalgate;
+pub mod keyplace;
 pub mod limiterwait;
 mod linebatch;
 pub mod linewait;
