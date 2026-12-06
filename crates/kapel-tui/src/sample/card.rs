@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use super::Sample;
 use crate::data::Refusal;
 use crate::data::card::{
-    CardInfo, CardSource, Document, DoneWork, Environment, Limit, LimitChange, MergeState, MergedWork, Metric,
-    MetricValue, Section, Structure, VersionLine, VersionState, Versions, WaitingUnit, Work, WorkState,
+    CardInfo, CardSource, Coverage, Document, DoneWork, Environment, Limit, LimitChange, MergeState, MergedWork,
+    Metric, MetricValue, Section, Structure, VersionLine, VersionState, Versions, WaitingUnit, Work, WorkState,
 };
 use crate::data::journal::{ProjectEvent, ProjectJournal};
 use crate::text;
@@ -234,6 +234,16 @@ impl CardSource for Sample {
                 document("Requirements", "docs/requirements.md"),
                 document("Code map", "docs/code-map.md"),
             ],
+        })
+    }
+
+    fn coverage(&self, project: &str) -> Option<Coverage> {
+        (project == "shop-bot").then(|| Coverage {
+            gaps: vec![("Backups".to_owned(), "gap".to_owned())],
+            untested: vec![3],
+            total: 3,
+            share_percent: 33,
+            traced: true,
         })
     }
 

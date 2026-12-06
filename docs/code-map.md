@@ -414,6 +414,7 @@
 | `crates/kapel-tui/src/linkcache.rs` | A link that keeps the answer of each query for a moment, so that one frame asks the core only once (R-129). |
 | `crates/kapel-tui/src/live.rs` | The live source of the pages: reads and acts over the client link (R-125). |
 | `crates/kapel-tui/src/live/card.rs` | The live project card: the structure and information of a project and the choice of its system (R-127). |
+| `crates/kapel-tui/src/live/card/coverage.rs` | The mapping of the coverage page of the link to the project card (R-148, R-149). |
 | `crates/kapel-tui/src/live/card/environment.rs` | The mapping of the environment section of the link to the project card (R-107, R-084). |
 | `crates/kapel-tui/src/live/card/journal.rs` | The mapping of the journal page of the link to the journal of a project (R-104, R-107). |
 | `crates/kapel-tui/src/live/card/limits.rs` | The mapping of the numeric settings of the link to the project card (R-106). |

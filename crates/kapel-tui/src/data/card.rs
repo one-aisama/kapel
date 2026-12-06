@@ -258,6 +258,19 @@ pub struct Versions {
     pub release_files_off: bool,
 }
 
+/// The topic gaps of a project's requirements and the requirements no test names (R-148, R-149).
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Coverage {
+    /// Topic and note.
+    pub gaps: Vec<(String, String)>,
+    pub untested: Vec<u32>,
+    pub total: u32,
+    /// The share of requirements no test names.
+    pub share_percent: u32,
+    /// False when no table exists.
+    pub traced: bool,
+}
+
 /// The value of one entry of a metric (R-105, R-107).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum MetricValue {
@@ -334,6 +347,11 @@ pub trait CardSource {
 
     /// The versions of the project with this name.
     fn versions(&self, _project: &str) -> Option<Versions> {
+        None
+    }
+
+    /// The requirements coverage of the project with this name.
+    fn coverage(&self, _project: &str) -> Option<Coverage> {
         None
     }
 
