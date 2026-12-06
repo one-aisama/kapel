@@ -1,5 +1,6 @@
 //! What the creation session is told about the current template step and its evidence (R-023, R-109).
 
+use crate::wire_steps::security_level_note;
 use kapel_journal::Recorded;
 use kapel_project::steplog;
 use kapel_project::template::Step;
@@ -105,8 +106,13 @@ pub(crate) fn step_note(project: &str, events: &[Recorded]) -> String {
     let Some(step) = steplog::progress(project, events).next() else {
         return String::new();
     };
+    let security = if step == Step::Principles {
+        security_level_note(project, events)
+    } else {
+        String::new()
+    };
     format!(
-        "\nThe current template step is \"{}\". Its check: {}{}{NO_SHELL}\n\
+        "\nThe current template step is \"{}\". Its check: {}{}{security}{NO_SHELL}\n\
          Mark unclear points and ask the owner about them, never guess. The program checks the files, \
          and only the owner's word confirms the retelling: you record neither.",
         step.label(),
@@ -148,5 +154,53 @@ mod tests {
         ] {
             assert!(note.contains(word), "{word}");
         }
+    }
+
+    /// The security section for a project on the default system, with the networked fact and the override as given.
+    fn section(networked: bool, level: Option<&str>) -> Result<String, Box<dyn std::error::Error>> {
+        use crate::testdir::TestDir;
+        use kapel_core::core::Core;
+        use kapel_env::change::Actor;
+        use kapel_env::declared::Value;
+        use kapel_journal::Who;
+        use kapel_model::Role;
+        use kapel_project::card::ProjectKind;
+        use kapel_wire::declaredfacts::record_networked;
+        use kapel_wire::declaredlog::override_setting;
+        use kapel_wire::declaredvalue::effective_settings;
+        use kapel_wire::projectlife::switch_project_system;
+        let owner = Who {
+            role: Role::Owner,
+            session: None,
+            env: None,
+            model: None,
+        };
+        let dir = TestDir::new("stepnotes", "security")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        crate::firststart::prepare(&mut core)?;
+        let (_, event) =
+            crate::wire_register::register_event(core.events_after(0), "demo", ProjectKind::New, owner.clone())?
+                .ok_or("registered twice")?;
+        core.record(event)?;
+        switch_project_system(&mut core, "demo", owner, "default").map_err(|e| format!("{e:?}"))?;
+        record_networked(&mut core, "demo", Role::Owner, networked)?;
+        if let Some(level) = level {
+            let all = effective_settings(core.events_after(0), "demo")?;
+            let settings: Vec<_> = all.into_iter().map(|e| e.setting).collect();
+            let value = Value::Text(level.into());
+            let owner_word = Actor::owner_word("J-1").ok_or("blank")?;
+            override_setting(&mut core, "demo", &settings, "asvs_level", value, &owner_word, "test")?;
+        }
+        Ok(security_level_note("demo", core.events_after(0)))
+    }
+
+    #[test]
+    fn the_principles_note_tells_the_level_and_the_gaps() -> Result<(), Box<dyn std::error::Error>> {
+        let networked = section(true, None)?;
+        assert!(networked.contains("application security level: 1\n") && networked.contains("gap: sec-secrets\n"));
+        let local = section(false, None)?;
+        assert!(local.contains("application security level: none") && !local.contains("gap:"));
+        assert!(section(true, Some("2"))?.contains("application security level: 2\n"));
+        Ok(())
     }
 }
