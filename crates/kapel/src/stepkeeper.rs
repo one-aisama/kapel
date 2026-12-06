@@ -11,7 +11,7 @@ use kapel_model::Role;
 use kapel_project::steplog::progress;
 use kapel_project::template::Step;
 use kapel_runs::local::Limiter;
-use kapel_sessions::{Registry, SessionState};
+use kapel_sessions::Registry;
 use sha2::{Digest, Sha256};
 
 use crate::host::Host;
@@ -229,6 +229,7 @@ impl StepKeeper {
 mod tests {
     use super::*;
     use crate::wire_steps::tests::Dir;
+    use kapel_sessions::SessionState;
 
     /// Ends a turn of the session, advances until no attempt runs and gives the next step.
     fn turn(keeper: &mut StepKeeper, core: &mut Core, host: &Host) -> Result<Option<Step>, String> {
