@@ -30550,7 +30550,7 @@ what = """New module crates/kapel-runs/src/listfetch.rs (mod line in lib.rs). `f
 id = "U-2755"
 item = "P-064"
 title = "Gate prepare step fetches the lists and the checks read them"
-deps = ["U-2754"]
+deps = ["U-2795"]
 files = ["crates/kapel-runs/src/local.rs", "crates/kapel-runs/src/prepare.rs", "crates/kapel-runs/src/sandbox.rs"]
 size = 90
 check = "cargo test -p kapel-runs local"
@@ -30930,3 +30930,61 @@ files = ["crates/kapel/src/runwait.rs", "crates/kapel/src/linewait.rs", "crates/
 size = 100
 check = "cargo test -p kapel"
 what = """live check F6: at the start of every core a run journals a wait with reason no device (crates/kapel/src/runwait.rs, linewait.rs, devdesk.rs, systemwait.rs:76) before the cards of the devices are confirmed, then goes on. Change: while the core has devices configured whose cards are not yet confirmed (device_added/device_confirmed not yet seen after core_started), the placer does not journal a no-device wait (and no owner question) and does not give out a line there; it waits silently until the cards are in or a probe has failed. Tests: before confirmation no run_wait event and no owner ask; after the cards are confirmed the normal wait appears when no device fits; a failing test before the fix."""
+
+# ---------- units added by a sub-center for item P-064: SC-137: the exit code of a missing check tool must not equal the limiter busy code
+
+[[unit]]
+id = "U-2791"
+item = "P-064"
+title = "Missing check tool exit code differs from the limiter busy code"
+deps = []
+files = ["crates/kapel-runs/src/toolmiss.rs", "templates/default-system/checks/static_analysis.sh", "crates/kapel/src/defaultsystem.rs"]
+size = 30
+check = "cargo test -p kapel-runs toolmiss"
+what = """The limiter busy code is 78 (DEFAULT_BUSY_CODE in crates/kapel-runs/src/local.rs), so the missing-tool exit code 78 chosen in toolmiss.rs and static_analysis.sh would read as a busy limiter on a heavy step. Change TOOL_MISSING_EXIT to 69 in crates/kapel-runs/src/toolmiss.rs, the exit code and comment in templates/default-system/checks/static_analysis.sh, and the expectations in the tests of crates/kapel/src/defaultsystem.rs (use 69, and a test that the constant differs from the limiter default busy code). Do not touch local.rs."""
+
+# ---------- units added by a sub-center for item P-017: R-133: starting the local claude directly (no shell in front) makes parallel tests hit a busy program file; the start must wait for it
+
+[[unit]]
+id = "U-2792"
+item = "P-017"
+title = "Process start retries while the program file is busy"
+deps = []
+files = ["crates/kapel-claude/src/process.rs"]
+size = 50
+check = "cargo test -p kapel-claude"
+what = """R-133. In crates/kapel-claude/src/process.rs, spawn_in: when the OS refuses the start with the error 'text file busy' (Unix raw os error 26: another thread of the process has the program file open for writing, which a shell in front used to hide), wait 50 ms and try again, up to 40 tries (about 2 s), then return the last error; every other error returns at once. Same Command is reused for the retry (spawn takes &mut self). The wait is a plain std::thread::sleep (spawn_in is not async). Unix only (cfg(unix) helper); no change on other systems. Test (cfg(unix)), failing before the change: write a small executable script file in a temp folder and keep a write handle open on it; drop the handle from another thread after 300 ms; Process::spawn_in on the script (inside a tokio test) succeeds and prints its line; before the change it returns the busy error at once."""
+
+# ---------- units added by a sub-center for item P-017: R-133: the Windows check of main hangs on one sessiontask test (a child that never ends); urgent, merge first
+
+[[unit]]
+id = "U-2793"
+item = "P-017"
+title = "sessiontask tests with a child end by a time limit and close the child"
+deps = []
+files = ["crates/kapel/src/sessiontask.rs"]
+size = 60
+check = "cargo test -p kapel sessiontask"
+what = """R-133, URGENT: the test a_launching_folder_is_the_working_folder_of_the_program in crates/kapel/src/sessiontask.rs never ends on Windows (the check of main hangs on it; the stand-in claude child stays alive). Cause is probably that the temporary runtime of `runtime()?.block_on(start(l))` is dropped while the child is alive and the session is closed only after it. Fix: add a test helper `block_limited(future)` (builds `runtime()`, runs the future under tokio::time::timeout of 30 seconds, an elapsed limit is an Err, so a test fails instead of hanging) and use it in every test of this module that starts a child (the start tests, including the folder test and a_missing_program_does_not_start). Rewrite the folder test as one async block: start, wait for the noted file with tokio::time::sleep up to 5 seconds, read it, compare the first line with the folder (canonicalized), then `session.close().await` before the runtime ends (the child must end when its test ends). Verify with the Windows check script: wincheck.sh in the folder of kcargo.sh, full path, Bash timeout 600000, `test -p kapel --lib sessiontask` (exit 78 = busy: run again; the automatic Windows check is paused, so the laptop is free; never connect to the Windows machine yourself). If the test still hangs or fails on Windows, find the real cause with the output (the note file name on Windows may differ: check how the note-args op names its file in standin.rs) and fix it. The tests of other modules that start a child are not in this unit."""
+
+# ---------- cut of U-2754 by the center: over size and two review findings (file reads of links, curl URL globbing). U-2754 dropped; its draft is on unit/U-2754.
+
+[[unit]]
+id = "U-2794"
+item = "P-064"
+title = "Gate lists: collect dependency files safely and compose the list files"
+deps = ["U-2752", "U-2753"]
+files = ["crates/kapel-runs/src/listfetch.rs", "crates/kapel-runs/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-runs listfetch"
+what = """New module crates/kapel-runs/src/listfetch.rs (mod line in lib.rs). `fetch_lists(folder, dest, fetch: &dyn Fn(Request) -> Option<String>) -> Lists {advisory: Option<PathBuf>, registry: Option<PathBuf>}` with `Request` (GET or POST with body). It collects Cargo.lock and requirements*.txt files of the folder: a file is read ONLY after symlink_metadata shows a regular file with a wanted name (never read an entry first and test later; links and other entries are never opened; skip files above 4 MiB), builds the requests with listdeps/listosv/listreg, writes the two list files into `dest`; a list is None when no dependency exists or a fetch failed (never invented data). Tests with a fake fetcher only: no network; a symlink to a FIFO and a symlink with a wanted name must never be opened. Draft: the dropped unit's code is on branch unit/U-2754 (`git show unit/U-2754:crates/kapel-runs/src/listfetch.rs`); take only this part."""
+
+[[unit]]
+id = "U-2795"
+item = "P-064"
+title = "Gate lists: the real fetcher runs curl outside the sandbox"
+deps = ["U-2794"]
+files = ["crates/kapel-runs/src/listfetch.rs", "crates/kapel-runs/src/prepare.rs"]
+size = 70
+check = "cargo test -p kapel-runs listfetch"
+what = """In crates/kapel-runs/src/listfetch.rs add `curl_fetch(host, deadline) -> impl Fn(Request) -> Option<String>`: runs the curl program outside the sandbox with a cleared environment, https only, `--globoff` (a package name from a lock file must never expand into many requests), a time limit and size limit, no project code; reuse or make `isolated` of prepare.rs pub(crate). Tests: the built argument list contains --globoff and only https; no network in tests. Draft: the dropped unit's code is on branch unit/U-2754 (`git show unit/U-2754:crates/kapel-runs/src/listfetch.rs`); take only this part."""
