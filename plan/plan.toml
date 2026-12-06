@@ -28183,3 +28183,45 @@ files = ["crates/kapel/src/devdesk.rs"]
 size = 60
 check = "cargo test -p kapel devdesk"
 what = """In crates/kapel/src/devdesk.rs add a LineWait field to DeviceDesk; in `tick`, the reason from `unplaceable()` (and the NoDevice of an unfit session device) is passed to LineWait::note, and None when the verdict is Free. Test: a desk whose placer offers no admitting device journals one run_waits event with reason no device on the first tick, none on the second, and a new one after a device appears and vanishes again. Basis: R-068, R-072."""
+
+# ---------- units added by a sub-center for item P-038: SC-130: postpone and override by the owner's word
+
+[[unit]]
+id = "U-2533"
+item = "P-038"
+title = "Link: PlanItemOutcome and SetConnectionChoice actions, model and effort on ConnectionRow"
+deps = []
+files = ["crates/kapel-link/src/action.rs", "crates/kapel-link/src/other.rs", "crates/kapel-link/src/page.rs", "crates/kapel-pages/src/connect.rs", "crates/kapel-pages/src/create.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-tui/src/live/other.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/live/card/links.rs"]
+size = 80
+check = "cargo test -p kapel-link -p kapel-pages -p kapel-tui"
+what = """R-045, R-013, R-140, R-125. In crates/kapel-link/src/action.rs add two Action variants with doc comments: PlanItemOutcome { project: String, unit: String, outcome: String, reason: String, title: Option<String> } (the owner postpones or overrides the plan item of a unit by their own word; outcome is `defer` or `override`; title is the new wording of an override) and SetConnectionChoice { connection: String, model: Option<String>, effort: Option<String> } (the owner's model and effort of a connection; a None keeps the old value). Add both to the round-trip test of the module. In crates/kapel-link/src/other.rs add to ConnectionRow two fields `#[serde(default)] pub model: String` and `#[serde(default)] pub effort: String` (empty means not chosen) and add them (empty strings) to every struct literal of ConnectionRow in the workspace so it builds (crates/kapel-link/src/page.rs, crates/kapel-pages/src/connect.rs, crates/kapel-pages/src/create.rs, crates/kapel-pages/src/backend.rs, crates/kapel-tui/src/live/other.rs, crates/kapel-tui/src/live/card.rs, crates/kapel-tui/src/live/card/links.rs). Tests: an older connection row line without the two fields still reads with empty values; a row with them round-trips. Where a match over Action is exhaustive elsewhere in the workspace, add the new variants to its refusal arm (they are served by later units: answer Refusal::Unavailable with the text `not served yet`)."""
+
+[[unit]]
+id = "U-2534"
+item = "P-038"
+title = "Pages: the owner's postponing or override of the plan item of a unit by the owner's word"
+deps = ["U-2533"]
+files = ["crates/kapel-pages/src/planoutcome.rs", "crates/kapel-pages/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-pages planoutcome"
+what = """R-045, R-021, R-020. New file crates/kapel-pages/src/planoutcome.rs (module line in lib.rs). pub fn give(core: &mut Core, plan: &PlanFile, project: &str, unit: &str, outcome: &str, reason: &str, title: Option<&str>, now_ms: u64) -> Result<Done, Refusal>. Refuse (Refusal::Refused, nothing recorded) a project that is not registered, a unit not in the plan, an outcome other than `defer` or `override`, a blank reason, an override without a non-blank title. The item is the unit's item in the plan. Inside core.batch: record the owner's word as the owner panel does (kapel_word::WordRecorder with Origin::OwnerPanel { panel: "tui" }, WordKind::PlanItem, Subject { project, target: item id }, Verdict::Yes, plan_change Defer or Override, text = reason; saved with kapel_wire::word::record_word) and then call kapel_wire::itemoutcome::record with Role::Owner and the session text `tui` (OutcomeAsk with the item, the outcome, the reason and the title); a refusal of record (ItemOutcomeError) maps to Refused, a Core error to Unavailable, and a refused outcome rolls the word back (nothing stays in the journal: do the check before the word or use the batch rollback; prove it in a test). Done.seq is the seq of the outcome event. Tests on a temp journal (see withdrawunit.rs tests for the setup): an item with view=true is postponed and then the item_outcome event holds outcome defer and the word is in the journal; an override carries the new title and keeps old_title; a technical item (view=false) is postponed with a reason; blank reason, unknown unit, wrong outcome and blank title each refuse with the journal unchanged."""
+
+[[unit]]
+id = "U-2535"
+item = "P-038"
+title = "Backend serves PlanItemOutcome; end-to-end test through the core"
+deps = ["U-2534"]
+files = ["crates/kapel-pages/src/backend.rs"]
+size = 70
+check = "cargo test -p kapel-pages backend"
+what = """R-045. In crates/kapel-pages/src/backend.rs add the arm Action::PlanItemOutcome { project, unit, outcome, reason, title } next to WithdrawUnit: get the plan the same way (live plan, else from_journal, with_cuts), then planoutcome::give(core, &plan, project, unit, outcome, reason, title.as_deref(), now_ms()). Replace the temporary refusal arm of the link unit for this variant. Test in the tests of backend.rs (or a new tests file crates/kapel-pages/tests/planoutcome_core.rs if it needs less setup): through Backend::act over a real Core journal with a recorded plan (see how the WithdrawUnit tests build theirs): postponing a unit whose item has view=true records the word and the outcome and the Structure page of the project then shows the item's work as postponed; the same action refused for a blank reason leaves the journal unchanged; an override changes the title seen in the structure."""
+
+[[unit]]
+id = "U-2536"
+item = "P-038"
+title = "TUI Live: postpone (d) and override (o) of a work send PlanItemOutcome"
+deps = ["U-2535"]
+files = ["crates/kapel-tui/src/live/card/ownerwork.rs", "crates/kapel-tui/src/live/card.rs"]
+size = 70
+check = "cargo test -p kapel-tui ownerwork"
+what = """R-045, R-127. Before editing, message SC-125 (`sc125 six tui views`) that you edit crates/kapel-tui/src/live/card/ownerwork.rs and data/card.rs. In crates/kapel-tui/src/live/card/ownerwork.rs: set_work_state for WorkState::Postponed sends Action::PlanItemOutcome { project, unit: work, outcome: "defer", reason: t("card.hint_word"), title: None }; implement the CardSource set_owner_word of Live (add the forwarding fn in live/card.rs next to add_remark) so that it sends outcome "override" with reason and title both the typed text. Map LinkError::Refused to Refusal::Invalid and a transport error to Unavailable exactly as the withdraw does (use self.act). Update the existing test a_postponed_work_and_a_refused_act_are_unavailable_or_invalid so a postponed work sends the action, add a test that the override sends exact action values and that refusals map. The page keys d and o already exist in crates/kapel-tui/src/pages/work.rs: do not change that file. Rules for kapel-tui: every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both); code and tests hold no Cyrillic; no unwrap/expect/panic outside tests."""
