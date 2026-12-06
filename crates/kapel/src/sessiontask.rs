@@ -490,10 +490,17 @@ pub(crate) mod tests {
         tokio::runtime::Builder::new_current_thread().enable_all().build()
     }
 
+    fn block_limited<T>(
+        future: impl std::future::Future<Output = Result<T, Box<dyn std::error::Error>>>,
+    ) -> Result<T, Box<dyn std::error::Error>> {
+        let limit = std::time::Duration::from_secs(30);
+        runtime()?.block_on(async { tokio::time::timeout(limit, future).await })?
+    }
+
     #[test]
     fn a_started_session_gets_the_prompt_and_answers() -> Result<(), Box<dyn std::error::Error>> {
         let l = launching("sh")?;
-        runtime()?.block_on(async {
+        block_limited(async {
             let mut session = start(l).await?;
             assert!(matches!(session.next().await, Some(Ok(Incoming::Init { .. }))));
             let result = session.next().await;
@@ -510,7 +517,7 @@ pub(crate) mod tests {
             result("done")
         );
         let l = launching_script(&script)?;
-        runtime()?.block_on(async {
+        block_limited(async {
             let mut session = start(l).await?;
             assert!(matches!(session.next().await, Some(Ok(Incoming::Init { .. }))));
             let result = session.next().await;
@@ -527,24 +534,26 @@ pub(crate) mod tests {
         let folder = std::env::temp_dir().join(format!("kapel-folder-{}", std::process::id()));
         std::fs::create_dir_all(&folder)?;
         l.folder = Some(folder.clone());
-        let session = runtime()?.block_on(start(l))?;
-        for _ in 0..100 {
-            if seen.exists() {
-                break;
+        block_limited(async {
+            let session = start(l).await?;
+            for _ in 0..100 {
+                if seen.exists() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        let text = std::fs::read_to_string(&seen)?;
-        let first = text.lines().next().unwrap_or_default();
-        assert_eq!(std::fs::canonicalize(first)?, std::fs::canonicalize(&folder)?);
-        drop(session);
-        Ok(())
+            let text = std::fs::read_to_string(&seen)?;
+            let first = text.lines().next().unwrap_or_default();
+            assert_eq!(std::fs::canonicalize(first)?, std::fs::canonicalize(&folder)?);
+            session.close().await?;
+            Ok(())
+        })
     }
 
     #[test]
     fn a_missing_program_does_not_start() -> Result<(), Box<dyn std::error::Error>> {
         let l = launching("no-such-program")?;
-        assert!(runtime()?.block_on(start(l)).is_err());
+        assert!(block_limited(async { Ok(start(l).await?) }).is_err());
         Ok(())
     }
 
