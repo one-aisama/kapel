@@ -30067,3 +30067,15 @@ files = ["crates/kapel/src/sessionnotes.rs"]
 size = 70
 check = "cargo test -p kapel --lib sessionnotes"
 what = """R-133. In crates/kapel/src/sessionnotes.rs change the test module gate #[cfg(all(test, unix))] to #[cfg(test)]; its shell texts (the ASKING stand-in and the launching args overrides) become launching_script scripts of crate::standin (serve rules; print, wait-file, save-line ops) with the same lines printed in the same order; launching("sh") elsewhere already works on Windows. Keep every assert. From the worktree run the Windows check script (wincheck.sh, in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000) with `test -p kapel --lib <module name>`; every test of the module must pass on Windows; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through that script. If a test is Unix-only for a reason other than the stand-in, put #[cfg(unix)] on that single test with a comment saying why; never weaken an assert."""
+
+# ---------- units added by a sub-center for item P-082: SC-135: the Base version review session is journaled
+
+[[unit]]
+id = "U-2710"
+item = "P-082"
+title = "Steps: the Base version review session is journaled like other sessions"
+deps = ["U-2688"]
+files = ["crates/kapel/src/wire_basereview.rs", "crates/kapel/src/stepattempt.rs", "crates/kapel/src/stepkeeper.rs", "crates/kapel/src/wire_steps.rs"]
+size = 100
+check = "cargo test -p kapel wire_basereview stepkeeper"
+what = """R-027, R-109. The review session of the Base version step (crates/kapel/src/wire_basereview.rs review_requirements, called from record_step in wire_steps.rs; its name comes from sessionnumbers::next_name with the prefix review) is run with a session record (review_record) but nothing is written to the journal, so the owner, the center and a live check cannot see it. Record it the way other sessions are recorded (find how a creation or review session of a unit is recorded: kapel_wire::session record functions such as session_created and the ended/finished record; search crates/kapel-wire/src/session*.rs and reviewjournal.rs) : session_created with the reviewer role, model, effort and the folder before the run starts, and its end after the result (also on a timeout or error), by the project of the step, with who role reviewer. The record must make next_name give a new number the next time. Because the review runs on the step thread without the core, return what is needed to record it from the attempt (a small struct with the record and the end state carried in Attempt or in the Event batch) and let the keeper record it in returned(). Test, failing before: after one attempt on the Base version step with a stand-in claude the journal holds a session_created and an end event of the review session for the project, and a second attempt gets the next review number."""
