@@ -170,18 +170,41 @@ impl DeviceDesk {
         let absent = |device: &String| !self.pool.pool.in_pool_ids().into_iter().any(|id| id == device);
         let blocked = self.packages.as_ref().map(FleetPackages::blocked).unwrap_or_default();
         let unfit = |device: &String| absent(device) || blocked.contains(device);
+        // While a card is not in, a missing device is not yet known: the line is held without a word.
+        let early = self.awaits_cards(core);
+        let said = |reason: &WaitReason| !(early && *reason == WaitReason::NoDevice);
         if self.sessions.as_ref().is_some_and(unfit) {
-            self.line.note(core, &self.project, Some(WaitReason::NoDevice))?;
+            let reason = Some(WaitReason::NoDevice).filter(said);
+            self.line.note(core, &self.project, reason)?;
             return Ok(Verdict::Waits(WaitReason::NoDevice));
         }
-        let verdict = self.decide(core, settings, now)?;
+        let verdict = self.decide(core, settings, now, early)?;
         let stuck = if verdict == Verdict::Free {
             self.unplaceable()
         } else {
             None
         };
-        self.line.note(core, &self.project, stuck)?;
+        self.line.note(core, &self.project, stuck.filter(said))?;
         Ok(stuck.map_or(verdict, Verdict::Waits))
+    }
+
+    /// Whether a device that admits the project is added but neither confirmed nor rejected by a check yet.
+    fn awaits_cards(&self, core: &Core) -> bool {
+        let pool = &self.pool.pool;
+        let rejected = |name: &str| {
+            let mut events = core.events_after(0).iter().map(|r| r.event());
+            let last = events.rfind(|e| {
+                e.device.as_deref() == Some(name) && matches!(e.kind.as_str(), "device_confirmed" | "device_rejected")
+            });
+            last.is_some_and(|e| e.kind == "device_rejected")
+        };
+        pool.all_ids().into_iter().any(|name| {
+            DeviceId::new(name).is_ok_and(|id| {
+                pool.state(&id) == Some(PoolState::Checking)
+                    && pool.card(&id).is_some_and(|card| admits(card, &self.project))
+                    && !rejected(name)
+            })
+        })
     }
 
     /// The devices of the pool and their cards; a measured device below the memory floor is shown as busy.
@@ -328,7 +351,7 @@ impl DeviceDesk {
     /// R-060, R-066, R-067, R-068, R-072: judges the waiting runs of all projects in their order and journals why
     /// those of this project wait while none can be placed. One that no device fits or that only finds its devices
     /// full holds nothing back; one that waits for a busy device holds the next start. Starts nothing.
-    fn decide(&mut self, core: &mut Core, settings: &Settings, now: u64) -> Result<Verdict, CoreError> {
+    fn decide(&mut self, core: &mut Core, settings: &Settings, now: u64, early: bool) -> Result<Verdict, CoreError> {
         let all = RunMirror::of_all_projects(core.events_after(0)).list;
         let (open, mut cards) = self.offered(settings);
         admit_waiting(&mut cards, &all);
@@ -343,7 +366,7 @@ impl DeviceDesk {
         order.retain(|id| own(*id) || !goes(&views, *id));
         while let Some((run, Decision::Wait(reason, need))) = first_to_start(&all, &views, &cards, &order, MIN_FREE_CPU)
         {
-            if own(run) {
+            if own(run) && !(early && reason == WaitReason::NoDevice) {
                 let unit = self.unit_of(core, run).unwrap_or_else(|| "-".to_owned());
                 self.waits
                     .note(core, &mut self.inbox, &self.project, run, &unit, reason, Some(&need))?;
@@ -505,7 +528,7 @@ mod tests {
         let before = core.events_after(0).len();
         let held = desk.tick(&mut core, &settings, 5)?;
         assert_eq!(held, Verdict::Waits(WaitReason::NoDevice));
-        assert_eq!(core.events_after(0).len(), before + 1);
+        assert_eq!(core.events_after(0).len(), before);
         core.record(device_event("device_confirmed", &id, json!({})))?;
         assert_eq!(desk.tick(&mut core, &settings, 15)?, Verdict::Free);
         Ok(())
@@ -892,6 +915,39 @@ mod tests {
         core.record(device_event("device_vanished", &b, json!({})))?;
         desk.tick(&mut core, &settings, LATE + 3)?;
         assert_eq!(run_waits(&core), vec![reason.clone(), reason]);
+        Ok(())
+    }
+
+    #[test]
+    fn nothing_is_journaled_or_asked_until_the_cards_are_confirmed_or_a_check_failed() -> R {
+        for (outcome, tag) in [("device_confirmed", "cards-in"), ("device_rejected", "cards-failed")] {
+            let path = std::env::temp_dir().join(format!("kapel-devdesk-{tag}-{}.jsonl", std::process::id()));
+            let _gone = std::fs::remove_file(&path);
+            let mut core = Core::open(&path)?;
+            let id = DeviceId::new("a").map_err(|e| e.to_string())?;
+            let data = json!({
+                "os": "linux", "os_version": "1", "memory_mib": 8000, "cores": 4, "cpu_model": "m",
+                "programs": {"git": "2"}, "env_version": "1", "projects": ["p"], "kind": "own",
+            });
+            core.record(device_event("device_added", &id, data))?;
+            let windows = Requirements {
+                os: Some(kapel_runs::run::Os::Windows),
+                ..Requirements::default()
+            };
+            record_run_queued_with(&mut core, "p", RunId(2), "U-2", RunKind::HoldsOtherWork, &windows)?;
+            let desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
+            let mut desk = desk.with_placer(Placer::default());
+            let settings = Settings::default();
+            let before = core.events_after(0).len();
+            let held = desk.tick(&mut core, &settings, 5)?;
+            assert_eq!(held, Verdict::Waits(WaitReason::NoDevice));
+            assert_eq!(core.events_after(0).len(), before);
+            assert!(desk.inbox.open_items().is_empty());
+            core.record(device_event(outcome, &id, json!({})))?;
+            desk.tick(&mut core, &settings, 15)?;
+            assert!(!run_waits(&core).is_empty());
+            assert_eq!(desk.inbox.open_items().len(), 1);
+        }
         Ok(())
     }
 
