@@ -80,6 +80,7 @@ mod tests {
         let step_row = |(n, state): (usize, Linked)| AttemptStepRow {
             step: n.to_string(),
             state,
+            result: None,
         };
         use kapel_link::TestState as LinkedTest;
         let linked_tests = [

@@ -17,6 +17,9 @@ pub enum StepState {
 pub struct AttemptStepRow {
     pub step: String,
     pub state: StepState,
+    /// What the step came to, when it is known (an older message has none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
 }
 
 /// Where one test of a run stands.
@@ -104,6 +107,7 @@ mod tests {
                 .map(|state| AttemptStepRow {
                     step: "s".to_string(),
                     state,
+                    result: text(),
                 })
                 .collect(),
             runs: vec![RunRef {
@@ -127,6 +131,14 @@ mod tests {
             assert!(!line.contains('\n'), "{line}");
             assert_eq!(serde_json::from_str::<Page>(&line)?, page);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_step_row_without_a_result_still_reads() -> Result<(), serde_json::Error> {
+        let row: AttemptStepRow = serde_json::from_str(r#"{"step":"s","state":"done"}"#)?;
+        assert_eq!(row.result, None);
+        assert!(!serde_json::to_string(&row)?.contains("result"));
         Ok(())
     }
 }
