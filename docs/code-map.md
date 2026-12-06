@@ -286,6 +286,7 @@
 | `crates/kapel-runs/src/host.rs` | Gate sandbox host: the caller's toolchain locations, all a gate takes from the caller (R-077). |
 | `crates/kapel-runs/src/lib.rs` | Kapel runs: run kinds and strict requirements. |
 | `crates/kapel-runs/src/list.rs` | Run record and the run list in arrival order (R-065, R-069). |
+| `crates/kapel-runs/src/listcollect.rs` | Collects the dependency files of a folder, opening only regular files of a fair size. |
 | `crates/kapel-runs/src/listdeps.rs` | Dependencies read from Cargo.lock and requirements texts for the gate lists. |
 | `crates/kapel-runs/src/listosv.rs` | Advisory request and reply of the OSV service for the gate lists. |
 | `crates/kapel-runs/src/listreg.rs` | Registry page address, publish time and list line of one dependency for the gate lists. |
@@ -689,7 +690,7 @@
 | `crates/kapel/src/cardversions.rs` | The Claude Code versions of the device cards, shared and following the journal (R-005, R-083). |
 | `crates/kapel/src/centerdesk.rs` | The center desk: one center session at a time answers waiting units and ended waves (R-014, R-091, R-039, R-043). |
 | `crates/kapel/src/centerlaunch.rs` | The launch of a center session on this device (R-014, R-091, R-005, R-016). |
-| `crates/kapel/src/claudeargs.rs` | The command line of a Claude Code session: its flags and the local launch (R-005, R-013, R-057). |
+| `crates/kapel/src/claudeargs.rs` | The command line of a Claude Code session: its flags (R-005, R-013, R-057). |
 | `crates/kapel/src/cleaning.rs` | Cleans the project stores of the build folder at most once an hour while `kapel serve` runs (R-077). |
 | `crates/kapel/src/connectionstart.rs` | Gives a new session the model and effort the owner chose for its connection (R-013, R-140). |
 | `crates/kapel/src/coreremove.rs` | Removal of the folders of a unit on the core, review clones included (R-015, R-057, R-077). |

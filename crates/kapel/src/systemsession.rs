@@ -1,6 +1,6 @@
 //! The launch of the session that writes a system: its request, folder and record (R-011, R-136, R-005).
 
-use crate::claudeargs::claude_args;
+use crate::claudeargs::claude_flags;
 use crate::host::{Launching, Tag};
 use crate::localos::local_os;
 use crate::pagescreation::{CreationParts, launch_recorded};
@@ -97,13 +97,13 @@ fn launch_in(
     let launch = started.launch(local_os(), author_rules()).map_err(|e| e.to_string())?;
     let record = started.record;
     let launching = Launching {
-        folder: None,
+        folder: Some(folder.to_path_buf()),
         tag: Tag {
             record: record.clone(),
             unit: String::new(),
         },
-        program: "sh".into(),
-        args: claude_args(&record, &parts.claude, folder, launch.args),
+        program: parts.claude.clone(),
+        args: claude_flags(&record, launch.args),
         hooks: launch.hooks,
         rule: launch.rule,
         prompt: started.prompt,

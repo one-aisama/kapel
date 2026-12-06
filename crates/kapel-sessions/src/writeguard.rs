@@ -92,9 +92,22 @@ fn shown(os: Os, parsed: &Parsed<'_>, clean: &[&[u8]], path: &Path) -> PathBuf {
     String::from_utf8(text).map_or_else(|_| path.to_path_buf(), PathBuf::from)
 }
 
+/// The drive form of a Git-Bash path: `/c/rest` or `/cygdrive/c/rest` becomes `C:/rest`.
+fn git_bash_drive(path: &Path) -> Option<PathBuf> {
+    let text = path.to_str()?;
+    let rest = text.strip_prefix("/cygdrive").unwrap_or(text).strip_prefix('/')?;
+    let (drive, tail) = rest.split_at_checked(1)?;
+    let letter = drive.chars().next().filter(char::is_ascii_alphabetic)?;
+    let tail = if tail.is_empty() { "/" } else { tail };
+    tail.starts_with(['/', '\\'])
+        .then(|| format!("{}:{tail}", letter.to_ascii_uppercase()).into())
+}
+
 /// Allows a write only when the normalized path lies under one of the worktree roots,
 /// read by the rules of the OS of the session's device (R-057).
 pub fn check_write_on(os: Os, path: &Path, worktree_roots: &[PathBuf]) -> Result<(), WriteRefused> {
+    let converted = git_bash_drive(path).filter(|_| os == Os::Windows);
+    let path = converted.as_deref().unwrap_or(path);
     // On Windows this also refuses `\x` (no drive) and `C:x` (drive-relative).
     let Some(parsed) = parse(os, path) else {
         return Err(WriteRefused::Relative(path.to_path_buf()));
@@ -234,6 +247,19 @@ mod tests {
             assert!(matches!(got, Err(WriteRefused::Outside(_))), "{rest}");
         }
         let got = on(Os::Windows, r"\\?\C:\wt\a/..\b", r"\\?\C:\wt");
+        assert!(matches!(got, Err(WriteRefused::Outside(_))));
+    }
+
+    #[test]
+    fn git_bash_file_paths_are_read_as_drive_paths_on_windows() {
+        let check = |path: &str| on(Os::Windows, path, "C:/work/unit");
+        for path in ["/c/work/unit/a", "/cygdrive/c/work/unit/a"] {
+            assert_eq!(check(path), Ok(()), "{path}");
+        }
+        for path in ["/d/work/unit/a", "/c/work/other/a"] {
+            assert!(matches!(check(path), Err(WriteRefused::Outside(_))), "{path}");
+        }
+        let got = on(Os::Linux, "/c/work/unit/a", "C:/work/unit");
         assert!(matches!(got, Err(WriteRefused::Outside(_))));
     }
 

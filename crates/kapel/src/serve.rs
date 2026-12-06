@@ -207,9 +207,12 @@ pub fn local_drivers(core: &mut Core, projects: Vec<PathBuf>, device: Option<Str
     Ok(drivers)
 }
 
-/// A [`local_driver`] per project of the journal that no driver of `served` serves (R-142, R-060); one that
+/// How a driver is made for a folder and an optional device: [`local_driver`] when serving.
+pub type Builder = fn(&mut Core, PathBuf, Option<String>) -> Result<Driver, String>;
+
+/// A `build` driver per project of the journal that no driver of `served` serves (R-142, R-060); one that
 /// cannot be built is printed and left out.
-pub fn journaled_drivers(core: &mut Core, served: &[Driver]) -> Vec<Driver> {
+pub fn journaled_drivers(core: &mut Core, served: &[Driver], build: Builder) -> Vec<Driver> {
     let given: Vec<(String, PathBuf)> = served.iter().filter_map(Driver::served).collect();
     let (names, folders): (HashSet<String>, Vec<PathBuf>) = given.into_iter().unzip();
     let mut drivers = Vec::new();
@@ -220,7 +223,7 @@ pub fn journaled_drivers(core: &mut Core, served: &[Driver]) -> Vec<Driver> {
         }
         // The build would register whatever other project the folder holds.
         let built = read_local(&folder).and_then(|(_, file)| match file.name == name {
-            true => local_driver(core, folder.clone(), None),
+            true => build(core, folder.clone(), None),
             false => Err(format!("the folder holds the project {}", file.name)),
         });
         match built {
@@ -229,6 +232,41 @@ pub fn journaled_drivers(core: &mut Core, served: &[Driver]) -> Vec<Driver> {
         }
     }
     drivers
+}
+
+/// What a running core takes up after its start: the `register` requests of the owner, and the drivers of the
+/// projects they add (R-142, R-060).
+pub struct Newcomers {
+    build: Builder,
+    handled: u64,
+    projects: usize,
+}
+
+impl Newcomers {
+    /// Takes the journal of `core` as it is: only what is recorded later counts as a request.
+    pub fn new(core: &Core) -> Self {
+        let events = core.events_after(0);
+        Self {
+            build: local_driver,
+            handled: events.last().map_or(0, |r| r.event().seq),
+            projects: registered(events),
+        }
+    }
+
+    /// Does the requests that came in; when the journal holds more projects than before, the drivers of those no
+    /// driver of `served` serves.
+    pub fn tick(&mut self, core: &mut Core, served: &[Driver]) -> Vec<Driver> {
+        crate::wire_register::apply_requests(core, &mut self.handled);
+        let count = registered(core.events_after(0));
+        if count == std::mem::replace(&mut self.projects, count) {
+            return Vec::new();
+        }
+        journaled_drivers(core, served, self.build)
+    }
+}
+
+fn registered(events: &[kapel_journal::Recorded]) -> usize {
+    events.iter().filter(|r| r.event().kind == "project_registered").count()
 }
 
 /// The desk of `serve --project` without `--device`: this device runs the sessions, and the sign of life is
@@ -554,7 +592,7 @@ pub(crate) mod tests {
     use kapel_project::template::Step;
     use std::time::{Duration, Instant};
 
-    type Outcome = Result<(), Box<dyn std::error::Error>>;
+    type Outcome<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     const PROJECT: &str = r#"
 name = "demo"
@@ -1063,6 +1101,62 @@ cat > /dev/null
         let dirs = login_dirs(core.events_after(0), "[connection_dirs]\nb = \"/config/b\"")?;
         assert_eq!(dirs["a"], "/journal/a");
         assert_eq!(dirs["b"], "/config/b");
+        Ok(())
+    }
+
+    /// A stand-in core on `dir` whose loop ticks like the served one: `register` runs against it, then it gives the
+    /// folders its drivers serve.
+    fn registered_against_core(dir: &Dir, repo: &Path) -> Outcome<(Vec<PathBuf>, usize)> {
+        use std::sync::{Arc, Mutex, atomic::AtomicBool, atomic::Ordering};
+        let (journal, socket) = (dir.0.join("journal.jsonl"), dir.0.join("core.sock"));
+        let core = Core::open(&journal)?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let folders: Arc<Mutex<Vec<PathBuf>>> = Arc::default();
+        let (flag, seen, path) = (stop.clone(), folders.clone(), socket.clone());
+        let mut newcomers = Newcomers::new(&core);
+        newcomers.build = |core, project, _| {
+            let options = ServeOptions {
+                project: project.clone(),
+                config_text: String::new(),
+                claude: "false".into(),
+            };
+            Ok(build_driver(core, options)?.with_folder(project))
+        };
+        let mut drivers = Vec::new();
+        let tick = move |core: &mut Core| {
+            drivers.extend(newcomers.tick(core, &drivers));
+            *seen.lock().unwrap_or_else(|e| e.into_inner()) =
+                drivers.iter().filter_map(|d| Some(d.served()?.1)).collect();
+        };
+        let every = Duration::from_millis(10);
+        let pages = Box::new(kapel_core::pages::NoPages);
+        let server = std::thread::spawn(move || kapel_core::server::serve_pages(core, &path, flag, every, tick, pages));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !socket.exists() && Instant::now() < deadline {
+            std::thread::sleep(every);
+        }
+        let said = crate::wire_projectcli::register(&journal, &socket, repo, ProjectKind::New);
+        while folders.lock().map_or(0, |f| f.len()) == 0 && Instant::now() < deadline {
+            std::thread::sleep(every);
+        }
+        stop.store(true, Ordering::Relaxed);
+        server.join().map_err(|_| "the core panicked")??;
+        assert_eq!(said?, "sent to the running core, which records it");
+        let all = kapel_journal::read_all(&journal)?;
+        let count = all
+            .events
+            .iter()
+            .filter(|r| r.event().kind == "project_registered")
+            .count();
+        let served = folders.lock().map_err(|e| e.to_string())?.clone();
+        Ok((served, count))
+    }
+
+    #[test]
+    fn a_register_against_a_running_core_is_recorded_once_and_the_project_is_served() -> Outcome {
+        let (dir, repo) = sample("late-register")?;
+        let (served, count) = registered_against_core(&dir, &repo)?;
+        assert_eq!((served, count), (vec![std::fs::canonicalize(&repo)?], 1));
         Ok(())
     }
 }

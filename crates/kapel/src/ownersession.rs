@@ -1,6 +1,6 @@
 //! The session the owner creates: its checks and its launch on this device (R-004).
 
-use crate::claudeargs::claude_args;
+use crate::claudeargs::claude_flags;
 use crate::host::{Launching, Tag};
 use crate::localos::local_os;
 use crate::ownersessionssh::Far;
@@ -16,7 +16,7 @@ use kapel_sessions::{NewSession, SessionRecord, StartItem, SystemRef, WorkerRequ
 use kapel_sessions::{guard_main, owner_rules, start_owner};
 use kapel_wire::sessionconn::on_connection;
 use kapel_wire::systemgift::started_version;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The served project an owner session is created in; its main branch is behind the push guard (R-077).
 #[derive(Clone, Copy)]
@@ -147,15 +147,18 @@ pub(crate) fn prepare(
         .map_err(|e| e.to_string())?;
     launch.args.extend(resume_args);
     let record = started.record;
-    let (program, args) = match far {
-        Some(far) => far.command(&parts.host, &parts.claude, &record, launch.args)?,
+    let (program, args, folder) = match far {
+        Some(far) => {
+            let (program, args) = far.command(&parts.host, &parts.claude, &record, launch.args)?;
+            (program, args, None)
+        }
         None => {
-            let args = claude_args(&record, &parts.claude, Path::new(&record.folder), launch.args);
-            ("sh".to_string(), args)
+            let args = claude_flags(&record, launch.args);
+            (parts.claude.clone(), args, Some(PathBuf::from(&record.folder)))
         }
     };
     Ok(Launching {
-        folder: None,
+        folder,
         tag: Tag {
             record: record.clone(),
             unit: String::new(),
@@ -344,6 +347,8 @@ cat > /dev/null
         };
         let events = core.events_after(0);
         let mut prepared = prepare(&parts, events, trunk, bypass, "look", None, None)?;
+        assert_eq!(prepared.program, parts.claude);
+        assert_eq!(prepared.folder.as_deref(), Some(folder.as_path()));
         let push = Incoming::HookCallback {
             request_id: "q".into(),
             callback_id: "write_guard".into(),

@@ -6,6 +6,7 @@ pub mod failures;
 pub mod flaky;
 pub mod host;
 pub mod list;
+pub mod listcollect;
 pub mod listdeps;
 pub mod listosv;
 pub mod listreg;
