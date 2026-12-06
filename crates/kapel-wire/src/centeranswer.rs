@@ -204,6 +204,9 @@ pub fn parse_decision(text: &str) -> Result<Decision, String> {
                 return Err("a compose needs at least 1 unit".to_string());
             }
             all_whole(&units)?;
+            if let Some(index) = units.iter().position(|u| u.check.trim().is_empty()) {
+                return Err(format!("part {index}: the check is blank"));
+            }
             Ok(Decision::Compose { units })
         }
         "DECISION: ask" => ask(object(rest)?),
@@ -394,6 +397,14 @@ mod tests {
         assert_eq!(parse_decision(&text(&units)), Ok(Decision::Compose { units }));
         refused(&[&text(&[])], "at least 1 unit");
         refused(&[&text(&[part("a", 1), part("b", 0)])], "part 1: the size is 0");
+        let mut blank = part("b", 1);
+        blank.check = " ".to_string();
+        refused(&[&text(&[part("a", 1), blank])], "part 1: the check is blank");
+        let left_out = r#"{"units":[{"title":"t","what":"w","files":["a.rs"],"size":1}]}"#;
+        refused(
+            &[&format!("DECISION: compose\n{left_out}")],
+            "part 0: the check is blank",
+        );
     }
 
     #[test]
