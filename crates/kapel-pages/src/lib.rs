@@ -25,6 +25,7 @@ pub mod newdefaults;
 pub mod norms;
 pub mod notices;
 pub mod ownerword;
+pub mod planoutcome;
 pub mod projects;
 pub mod remarkaction;
 pub mod runpage;
