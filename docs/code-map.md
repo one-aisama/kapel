@@ -611,6 +611,7 @@
 | `crates/kapel-wire/src/rollbackbranch.rs` | The revert branch of a rolled-back version: one commit on the main tip that takes the bad change back (R-082). |
 | `crates/kapel-wire/src/rulereport.rs` | A reviewer's violation lines become violation records and conversion items (R-087). |
 | `crates/kapel-wire/src/rulescheck.rs` | The re-check of a stored rules core is journaled (R-085, R-106, R-099). |
+| `crates/kapel-wire/src/rulesortlog.rs` | Journal of the sorting of old rules and of the removal of outdated ones (R-114, R-085). |
 | `crates/kapel-wire/src/run.rs` | Wiring of run records to the journal. |
 | `crates/kapel-wire/src/runestimate.rs` | Estimates the kind of a unit run from the past runs of the project (R-049). |
 | `crates/kapel-wire/src/runevents.rs` | Run, merge and code map events that the metrics read (R-091). |

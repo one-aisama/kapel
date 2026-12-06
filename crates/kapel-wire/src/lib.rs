@@ -105,6 +105,7 @@ pub mod rolemodel;
 pub mod rollbackbranch;
 pub mod rulereport;
 pub mod rulescheck;
+pub mod rulesortlog;
 pub mod run;
 pub mod runestimate;
 pub mod runevents;
