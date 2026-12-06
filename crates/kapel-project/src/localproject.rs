@@ -49,6 +49,9 @@ pub struct LocalProject {
     /// The paths of authentication, cryptography and permissions; none when absent (R-154).
     #[serde(default)]
     pub sensitive_paths: Vec<String>,
+    /// The languages of the stack that need test signs; none when absent (R-146).
+    #[serde(default)]
+    pub languages: Vec<String>,
     pub roles: Roles,
     /// What the owner's no on a stable version does; there is no default (R-106).
     pub on_stable_no: Option<String>,
@@ -373,6 +376,7 @@ effort = "high"
             fast: None,
             mutants: None,
             sensitive_paths: Vec::new(),
+            languages: Vec::new(),
             roles: Roles {
                 executor: role("model-a", Effort::Medium),
                 reviewer: role("model-b", Effort::High),

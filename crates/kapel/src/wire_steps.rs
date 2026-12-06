@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use crate::projectfiles::load_project_or;
 use crate::wire_basereview::review_requirements;
-use crate::wire_skeleton::run_skeleton;
+use crate::wire_skeleton::{run_skeleton, signed_languages};
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::outcome::RunOutcome;
 use kapel_project::description::Description;
@@ -168,7 +168,7 @@ pub fn record_step(
         Step::Skeleton => {
             let refused = |error: String| format!("step {} refused: {error}", step.label());
             let checks = skeleton_checks(project, events).map_err(|error| refused(error.to_string()))?;
-            let (skeleton, failed) = run_skeleton(&files, &env.limiter, &checks)?;
+            let (skeleton, failed) = run_skeleton(&files, &env.limiter, &checks, &signed_languages(project, events))?;
             if !failed.is_empty() {
                 let (ids, problems) = (failed.join(", "), skeleton.problems());
                 return Err(refused(format!("skeleton checks not green: {ids}; {problems:?}")));
