@@ -31610,3 +31610,45 @@ files = ["crates/kapel/src/feed.rs", "crates/kapel/src/stepkeeper.rs", "crates/k
 size = 100
 check = "cargo test -p kapel -- stepkeeper feed"
 what = """R-109, R-010, R-004. After a core restart (previous unit) the keeper takes up the creation session, but its message for the next step (stepmail.rs outbox) is delivered only to an open session, and the old one is closed, so the template stays where it was. Fix: when the keeper holds messages for a creation session that is not live and was found at the start from the journal, the core continues it once with continue_creation (crates/kapel/src/pagescreation.rs, the same way pageslive.rs continues a closed creation session on an owner message) with the held messages as the message; the keeper then follows the new session number (turn_ended of the new session). The call sits where the keeper is advanced (crates/kapel/src/feed.rs) because it needs the creation parts. A session that cannot be continued (no harness id, remote device) prints the reason once and is not retried in a loop. Test, failing before: with a stand-in claude, a restarted core with an unfinished creation starts one continued creation session whose first message holds the step note; a second tick starts no other."""
+
+# ---------- cut of U-2698 by the center: over size (197 lines): source method, shared form pieces, the form, its wiring. U-2698 dropped; its draft is on unit/U-2698.
+
+[[unit]]
+id = "U-2853"
+item = "P-083"
+title = "Window source: add an existing project"
+deps = ["U-2821"]
+files = ["crates/kapel-tui/src/data/projects.rs", "crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/newproject.rs", "crates/kapel-tui/src/sample/projects.rs"]
+size = 60
+check = "cargo test -p kapel-tui -- live"
+what = """R-142, R-125. ProjectsSource gets add_existing(...) -> Result<(), Refusal> (crates/kapel-tui/src/data/projects.rs); the live implementation (live.rs, live/newproject.rs) sends Action::AddProject with act_saying so the core's reason is shown; the sample source (sample/projects.rs) answers Ok. Test: the live call sends the action with the given values and keeps a refusal reason. Draft: the dropped unit's code is on branch unit/U-2698 (`git show unit/U-2698:<path>`); take only this part. Count the added .rs lines and keep them under 140."""
+
+[[unit]]
+id = "U-2854"
+item = "P-083"
+title = "New-project form pieces are shared for a second form"
+deps = ["U-2853"]
+files = ["crates/kapel-tui/src/pages/newproject.rs", "crates/kapel-tui/src/pages/folders.rs"]
+size = 60
+check = "cargo test -p kapel-tui -- newproject folders"
+what = """R-125. Make the pieces of the new-project form that the add-existing form needs (folder browsing, device, connection and system choice) usable from another page: the changes of the draft in crates/kapel-tui/src/pages/newproject.rs and pages/folders.rs, with no change of behaviour; the existing tests stay green. Draft: the dropped unit's code is on branch unit/U-2698 (`git show unit/U-2698:<path>`); take only this part. Count the added .rs lines and keep them under 140."""
+
+[[unit]]
+id = "U-2855"
+item = "P-083"
+title = "The add-existing-project form page"
+deps = ["U-2854"]
+files = ["crates/kapel-tui/src/pages/addexisting.rs", "crates/kapel-tui/src/pages/mod.rs", "crates/kapel-tui/src/app.rs", "locales/tui/projects.en.toml", "locales/tui/projects.ru.toml"]
+size = 100
+check = "cargo test -p kapel-tui -- addexisting"
+what = """R-142, R-125, R-124. The form page crates/kapel-tui/src/pages/addexisting.rs (module line and page arm in pages/mod.rs, app.rs): folder, device, connection, system; confirm calls add_existing; a refusal shows its reason on the form. One test, failing before: the form walks the fields and sends them; a refusal reason is shown. The key that opens it comes in the next unit. Draft: the dropped unit's code is on branch unit/U-2698 (`git show unit/U-2698:<path>`); take only this part. Count the added .rs lines and keep them under 140."""
+
+[[unit]]
+id = "U-2856"
+item = "P-083"
+title = "The Projects page opens the add-existing form with the key o"
+deps = ["U-2855"]
+files = ["crates/kapel-tui/src/pages/projects.rs", "crates/kapel-tui/src/screen/help.rs", "locales/tui/shell.en.toml", "locales/tui/shell.ru.toml"]
+size = 40
+check = "cargo test -p kapel-tui -- projects help"
+what = """R-142, R-125. On the Projects page (crates/kapel-tui/src/pages/projects.rs) the key o opens the add-existing form; its line is in the help list (screen/help.rs) and in the locales (shell en and ru). Test, failing before: o on the Projects page opens the form. Draft: the dropped unit's code is on branch unit/U-2698 (`git show unit/U-2698:<path>`); take only this part. Count the added .rs lines and keep them under 140."""
