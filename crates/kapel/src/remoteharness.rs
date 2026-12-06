@@ -4,11 +4,13 @@ use crate::claudeargs::claude_flags;
 use crate::fleetharness::launch_review;
 use crate::harness::LocalHarness;
 use crate::host::{Launching, Tag};
+use crate::keyplace::{key_dir, place_keys};
 use crate::placer::lacks;
+use crate::projectkeys::read_values;
 use crate::remoteclone::RemoteRepo;
 use crate::remoteenv;
 use crate::remotefiles::RemoteFiles;
-use crate::remotelaunch::{linux_launch, login_launcher_text, windows_launch, windows_upload_all};
+use crate::remotelaunch::{KeyEnv, linux_launch_keyed, login_launcher_text_keyed, windows_launch, windows_upload_all};
 use crate::remoteprep::prepare_folder;
 use crate::unitdirs;
 use crate::winfiles;
@@ -136,6 +138,7 @@ pub(crate) fn launch_remote(
         _ => return Err("a remote run starts executors and reviewers only".into()),
     };
     let gift = local.take_gift();
+    let specs = local.project_keys().to_vec();
     let parts = local.parts();
     let windows = remote.os == Os::Windows;
     let plan = brief_of(&parts.plan, Some(&unit));
@@ -173,9 +176,14 @@ pub(crate) fn launch_remote(
     let (flags, folder) = (claude_flags(record, args), remote.folder(&unit));
     // The config folder on the device of the login of the record's connection (R-140).
     let login = parts.host.connection_dir(record.connection.as_deref());
+    // The keys of the project the device holds for the session: names and folder only, never a value (R-070).
+    let key_env = (!specs.is_empty()).then(|| KeyEnv {
+        dir: key_dir(remote),
+        names: specs.iter().map(|spec| spec.name.clone()).collect(),
+    });
     // The path and the text of the launcher a Windows device gets.
     let launcher = if windows {
-        let text = login_launcher_text(&folder, "claude", &flags, login.as_deref())?;
+        let text = login_launcher_text_keyed(&folder, "claude", &flags, login.as_deref(), key_env.as_ref())?;
         let path = format!("{}/{}/{unit}.{}.cmd", remote.device.root, remote.project, record.number);
         Some((path, text))
     } else {
@@ -183,16 +191,30 @@ pub(crate) fn launch_remote(
     };
     let (job_remote, job_unit) = (Arc::clone(remote), unit.clone());
     let (repo, units, claude) = (parts.repo.clone(), parts.units.clone(), parts.claude.clone());
+    let job_notes = notes.clone();
     let prepare = Box::new(move || {
         if let Some(project) = package {
             remoteenv::ensure(&job_remote, &project)?;
         }
         prepare_folder(&job_remote, &repo, &units, &job_unit, tip)?;
+        if let Some(keys) = &key_env {
+            let values = read_values(&specs, |name| std::env::var(name).ok())?;
+            place_keys(&job_remote, &values)?;
+            let device = job_remote.device.id.as_str();
+            job_notes.add("project_keys_placed", json!({ "device": device, "names": keys.names }));
+        }
         let target = &job_remote.device.target;
         windows_upload_all(target, &files)?;
         match launcher {
             Some((path, text)) => windows_launch(target, &path, &text),
-            None => Ok(linux_launch(target, &folder, &claude, &flags, login.as_deref())),
+            None => Ok(linux_launch_keyed(
+                target,
+                &folder,
+                &claude,
+                &flags,
+                login.as_deref(),
+                key_env.as_ref(),
+            )),
         }
     });
     let tag = Tag {
@@ -230,7 +252,7 @@ mod tests {
     use kapel_claude::Incoming;
     use kapel_sessions::RejectReason;
     use kapel_sessions::SessionHook;
-    use kapel_sessions::startreview::{BatchReview, start_batch_reviewer};
+    use kapel_sessions::startreview::{Additions, BatchReview, start_batch_reviewer};
     use std::collections::HashMap;
     use std::process::Command;
     use std::time::{Duration, Instant};
@@ -415,6 +437,93 @@ mod tests {
         Ok(())
     }
 
+    fn spec(name: &str, env: &str) -> crate::projectkeys::KeySpec {
+        crate::projectkeys::KeySpec {
+            project: "demo".into(),
+            name: name.into(),
+            env: env.into(),
+        }
+    }
+
+    #[test]
+    fn project_keys_are_placed_on_the_device_and_loaded_by_the_launcher_without_a_value_in_the_notes() -> Outcome {
+        let (fixture, harness) = setup("keys-placed")?;
+        let RemoteHarness { local, remote } = harness;
+        let keys = vec![
+            spec("TOKEN_A", "CARGO_MANIFEST_DIR"),
+            spec("TOKEN_B", "CARGO_PKG_VERSION"),
+        ];
+        let mut harness = RemoteHarness {
+            local: local.with_project_keys(keys),
+            remote,
+        };
+        let script = "#!/bin/sh\n{ echo \"$TOKEN_A\"; echo \"$TOKEN_B\"; } > \"$0.part\" && mv \"$0.part\" \"$0.seen\"\ncat > /dev/null\n";
+        std::fs::write(fixture.0.join("claude"), script)?;
+        let started = executor(&mut harness)?;
+        harness.launch(&started)?;
+        let values = [env!("CARGO_MANIFEST_DIR"), env!("CARGO_PKG_VERSION")];
+        assert_eq!(seen(&fixture)?, format!("{}\n{}\n", values[0], values[1]));
+        let dir = std::path::PathBuf::from(key_dir(&harness.remote));
+        assert_eq!(std::fs::read_to_string(dir.join("TOKEN_B"))?, values[1]);
+        let host = &harness.local.parts().host;
+        host.close(&started.record.number);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let note = loop {
+            let noted = host.drain().into_iter().find_map(|event| match event.seen {
+                Seen::Note(note) if note.kind == "project_keys_placed" => Some(note),
+                _ => None,
+            });
+            if let Some(note) = noted {
+                break note;
+            }
+            assert!(Instant::now() < deadline, "no note");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let text = note.data.to_string();
+        assert!(text.contains("TOKEN_A") && text.contains("TOKEN_B"), "{text}");
+        assert!(values.iter().all(|value| !text.contains(value)), "{text}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_project_without_keys_places_nothing() -> Outcome {
+        let (fixture, mut harness) = setup("keys-none")?;
+        let started = executor(&mut harness)?;
+        harness.launch(&started)?;
+        seen(&fixture)?;
+        assert!(!std::path::Path::new(&key_dir(&harness.remote)).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn an_unset_variable_fails_the_start_naming_the_key_only() -> Outcome {
+        let (fixture, harness) = setup("keys-unset")?;
+        let RemoteHarness { local, remote } = harness;
+        let keys = vec![spec("TOKEN_A", "KAPEL_TEST_NEVER_SET_VARIABLE")];
+        let mut harness = RemoteHarness {
+            local: local.with_project_keys(keys),
+            remote,
+        };
+        let started = executor(&mut harness)?;
+        harness.launch(&started)?;
+        let host = &harness.local.parts().host;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let error = loop {
+            let closed = host.drain().into_iter().find_map(|event| match event.seen {
+                Seen::Closed(Some(error)) => Some(error),
+                _ => None,
+            });
+            if let Some(error) = closed {
+                break error;
+            }
+            assert!(Instant::now() < deadline, "no failure");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(error.contains("TOKEN_A"), "{error}");
+        assert!(!fixture.0.join("claude.seen").exists());
+        Ok(())
+    }
+
     #[test]
     fn a_launch_returns_while_the_ssh_of_the_device_is_blocked() -> Outcome {
         // Blocked while the file `block` lies beside it; after about ten seconds it gives up as unreachable.
@@ -535,7 +644,8 @@ mod tests {
             base: "b0",
             commit: "c1",
         };
-        let started = start_batch_reviewer(request, "demo", &plan, &[review]).map_err(|refused| refused.error)?;
+        let started = start_batch_reviewer(request, "demo", &plan, &[review], &Additions::default())
+            .map_err(|refused| refused.error)?;
         harness.launch(&started)?;
         assert_eq!(seen(&fixture)?.lines().next(), Some(repo.to_string_lossy().as_ref()));
         Ok(())

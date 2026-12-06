@@ -3,9 +3,15 @@
 use crate::projectfiles::ProjectFiles;
 use crate::skeletonrun::{failed_checks, run_alone};
 use crate::unitdirs::main_tip;
+use kapel_code::signsdata::parse_signs;
+use kapel_env::class::ElementKind;
+use kapel_journal::Recorded;
+use kapel_project::projectsystem::current_system;
+use kapel_project::signcover::missing_test_signs;
 use kapel_project::skeleton::{PartRun, Skeleton};
 use kapel_runs::local::{Limiter, Step};
 use kapel_wire::systemchecks::SystemCheck;
+use kapel_wire::systemword::systems_from_journal;
 
 /// Time limit of a part when skeleton.toml has no `timeout`.
 const TIMEOUT_SECS: u64 = 600;
@@ -13,11 +19,13 @@ const TIMEOUT_SECS: u64 = 600;
 /// Runs the parts named in .kapel/template/skeleton.toml (keys build, linter, tests and timeout in seconds), each in
 /// its own gate on a fresh clone of the tip of the main branch, so a red part does not hide the next ones. A blank
 /// command stays a missing part. The outcomes are read from exit codes only (R-058). After the parts the `checks` of
-/// the system run the same way (R-145); the ids of those not green are given with the skeleton.
+/// the system run the same way (R-145); the ids of those not green are given with the skeleton, and so is
+/// `signs:<language>` for each declared language that has no test signs among `signed` (R-146).
 pub fn run_skeleton(
     files: &ProjectFiles,
     limiter: &Limiter,
     checks: &[SystemCheck],
+    signed: &[String],
 ) -> Result<(Skeleton, Vec<String>), String> {
     let path = files.repo.join(".kapel/template/skeleton.toml");
     let named = |error: String| format!("{}: {error}", path.display());
@@ -41,7 +49,27 @@ pub fn run_skeleton(
         linter: part("linter")?,
         tests: part("tests")?,
     };
-    Ok((skeleton, failed_checks(files, limiter, &tip, timeout, checks)))
+    let mut failed = failed_checks(files, limiter, &tip, timeout, checks);
+    failed.extend(
+        missing_test_signs(&files.file.languages, signed)
+            .into_iter()
+            .map(|l| format!("signs:{l}")),
+    );
+    Ok((skeleton, failed))
+}
+
+/// The languages of the enabled signs elements of the project's current system.
+pub fn signed_languages(project: &str, events: &[Recorded]) -> Vec<String> {
+    let store = systems_from_journal(events).ok();
+    let entry = current_system(project, events).and_then(|name| store?.get(&name).cloned());
+    let elements = entry
+        .map(|entry| entry.system().package.elements.clone())
+        .unwrap_or_default();
+    let signs = elements.iter().filter(|e| e.kind == ElementKind::Signs && e.enabled);
+    signs
+        .filter_map(|e| parse_signs(&e.text).ok())
+        .map(|signs| signs.language)
+        .collect()
 }
 
 /// Runs the `(name, command)` as one heavy step of one gate on a fresh clone of `tip`.
@@ -105,8 +133,24 @@ pub(crate) mod tests {
         for (index, (commands, problems)) in cases.into_iter().enumerate() {
             let dir = Dir::new(&format!("skeleton-{index}"))?;
             commit_skeleton(&dir.0, commands)?;
-            let (skeleton, _) = run_skeleton(&load_project(&dir.0)?, &Limiter::default(), &[])?;
+            let (skeleton, _) = run_skeleton(&load_project(&dir.0)?, &Limiter::default(), &[], &[])?;
             assert_eq!(skeleton.problems(), problems, "{commands:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_declared_language_without_signs_is_named_in_the_failed_ids() -> Outcome {
+        let dir = Dir::new("skeleton-signs")?;
+        commit_skeleton(&dir.0, ["true", "true", "true"])?;
+        let mut files = load_project(&dir.0)?;
+        files.file.languages = vec!["python".into(), "Rust".into()];
+        for (signed, expected) in [
+            (vec!["RUST".to_owned()], vec!["signs:python"]),
+            (vec!["Python".into(), "rust".into()], vec![]),
+        ] {
+            let (_, failed) = run_skeleton(&files, &Limiter::default(), &[], &signed)?;
+            assert_eq!(failed, expected);
         }
         Ok(())
     }

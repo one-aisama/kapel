@@ -23,6 +23,9 @@ use crate::viewrebase::ViewRebase;
 use crate::wire_projectcli::raise_item;
 use crate::wire_steps::StepEnv;
 
+/// How long a failed reviewer run waits before the keeper tries it again.
+const RETRY_PAUSE: Duration = Duration::from_secs(60);
+
 const ALL_DONE: &str = "All template steps are done; building starts.";
 
 /// Keeps the template steps of one new project going with its creation sessions.
@@ -34,6 +37,7 @@ pub struct StepKeeper {
     remote: Option<Arc<RemoteRepo>>,
     rebase: ViewRebase,
     announced: u32,
+    pub(crate) pause: Duration,
 }
 
 impl StepKeeper {
@@ -51,6 +55,7 @@ impl StepKeeper {
             remote: None,
             rebase: ViewRebase::default(),
             announced: 0,
+            pause: RETRY_PAUSE,
         }
     }
 
@@ -74,7 +79,9 @@ impl StepKeeper {
         }
         if self.running.is_none() {
             let words = owner_words(project, core.events_after(0));
-            let due = self.sessions.iter().find(|(_, s)| s.due || words > s.words);
+            let now = std::time::Instant::now();
+            let ready = |s: &Creation| s.due || words > s.words || s.retry_at.is_some_and(|at| at <= now);
+            let due = self.sessions.iter().find(|(_, s)| ready(s));
             if let Some(number) = due.map(|(number, _)| number.clone()) {
                 self.start(core.events_after(0), project, number);
             }
@@ -116,7 +123,7 @@ impl StepKeeper {
     fn start(&mut self, events: &[Recorded], project: &str, number: String) {
         let words = owner_words(project, events);
         let session = self.sessions.entry(number.clone()).or_default();
-        (session.due, session.words) = (false, words);
+        (session.due, session.words, session.retry_at) = (false, words, None);
         let Some(step) = progress(project, events).next() else {
             return;
         };
@@ -149,7 +156,8 @@ impl StepKeeper {
                 raise_item(core, &self.folder, step)?;
                 session.waits(step);
             }
-            Some(Attempt::Retry(text) | Attempt::Refused(text)) => {
+            Some(Attempt::Retry(text)) => session.retry(text, project, core.events_after(0), self.pause),
+            Some(Attempt::Refused(text)) => {
                 session.refused(step, tip, words, text, project, core.events_after(0));
             }
         }
@@ -294,6 +302,50 @@ mod tests {
         }
         let last = entries("demo", core.events_after(0)).pop().map(|e| e.number);
         assert_eq!(last, Some(2));
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_failed_reviewer_run_is_tried_again_after_the_pause() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::wire_rebaseline::tests::{based, stand_in};
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Dir::new("keeper-retry")?;
+        crate::remoteclone::core_git(&dir.0, &["init", "-q", "-b", "main"])?;
+        let mut events = based(&dir, "old")?;
+        events.pop();
+        let mut core = Core::open(&dir.0.join("keeper.jsonl"))?;
+        for recorded in events {
+            core.record(recorded.event().clone())?;
+        }
+        let (silent, pass) = (dir.0.join("a"), dir.0.join("b"));
+        std::fs::create_dir_all(&silent)?;
+        std::fs::create_dir_all(&pass)?;
+        let (silent, pass) = (stand_in(&silent, "maybe")?.claude, stand_in(&pass, "pass")?.claude);
+        let flag = dir.0.join("first-run");
+        let script = format!(
+            "#!/bin/sh\nif [ -e {0} ]; then exec {pass}; fi\n: > {0}\nexec {silent}\n",
+            flag.display()
+        );
+        let claude = dir.0.join("claude-twice.sh");
+        std::fs::write(&claude, script)?;
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755))?;
+        let host = Host::new()?;
+        let mut keeper = StepKeeper::new(dir.0.clone(), claude.to_string_lossy().into_owned(), Limiter::default());
+        keeper.pause = Duration::from_millis(300);
+        assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::BaseVersion));
+        assert!(keeper.sessions["creation-1"].refused.is_none());
+        assert!(keeper.sessions["creation-1"].retry_at.is_some());
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while progress("demo", core.events_after(0)).next() == Some(Step::BaseVersion)
+            && std::time::Instant::now() < end
+        {
+            keeper.advance(&mut core, "demo", &host)?;
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(progress("demo", core.events_after(0)).next(), Some(Step::Stack));
+        let told = keeper.sessions["creation-1"].told.len();
+        assert_eq!(told, 1);
         Ok(())
     }
 

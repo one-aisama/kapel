@@ -79,9 +79,12 @@ pub fn review_requirements(
             .await
             .map_err(|e| format!("{REVIEWER_FAILED}{e}"))?;
         let ask = format!(
-            "Review these project requirements as a strict reviewer: are they clear, complete, consistent and testable?\n\
+            "Review these project requirements.\n\
              {}\n\
-             Answer with the first line exactly 'VERDICT: pass' or 'VERDICT: fail', then the reasons.\n\n{requirements}",
+             Judge the requirements as written. Point only at an unclear, contradictory or untestable statement, or at something that is more complex than needed now. \
+             Never ask for new features, new cases, new limits or more detail than the requirements need. \
+             Raise a point only when a builder could not build the requirement as it stands.\n\
+             Answer with the first line exactly 'VERDICT: pass' or 'VERDICT: fail', then the reasons (at most five, each naming its requirement id).\n\n{requirements}",
             kapel_reqs::assignment::review_conditions()
         );
         let run = async {
@@ -149,6 +152,13 @@ done
         let seen = seen?;
         assert!(seen.contains("Is it more complex than needed now?"), "{seen}");
         assert!(seen.contains("Do not touch style."), "{seen}");
+        assert!(
+            seen.contains(
+                "Never ask for new features, new cases, new limits or more detail than the requirements need."
+            ),
+            "{seen}"
+        );
+        assert!(!seen.to_lowercase().contains("strict"), "{seen}");
         Ok(())
     }
 

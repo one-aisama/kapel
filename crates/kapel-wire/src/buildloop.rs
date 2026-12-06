@@ -284,7 +284,10 @@ pub fn step(
             gate,
             verdict,
         } => {
+            let item = ctx.plan.units.iter().find(|u| u.id == unit).map(|u| u.item.as_str());
+            let parents = ctx.plan.items.iter().find(|i| Some(i.id.as_str()) == item);
             let input = GateInput {
+                parents: parents.map_or(&[], |i| i.parent.as_slice()),
                 project: ctx.project,
                 unit: &unit,
                 repo: &repo,

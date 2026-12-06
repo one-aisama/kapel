@@ -4,12 +4,16 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
+use crate::asvsgaps::{gaps, level_of, links};
 use crate::projectfiles::load_project_or;
 use crate::wire_basereview::review_requirements;
-use crate::wire_skeleton::run_skeleton;
+use crate::wire_skeleton::{run_skeleton, signed_languages};
+use kapel_env::class::{Class, ElementKind};
+use kapel_env::declared::Value;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::outcome::RunOutcome;
 use kapel_project::description::Description;
+use kapel_project::projectsystem::current_system;
 use kapel_project::retelling::Retelling;
 use kapel_project::skeletongate::derive_gate;
 use kapel_project::stack::StackRecord;
@@ -19,11 +23,13 @@ use kapel_project::structure::Structure;
 use kapel_project::template::Step;
 use kapel_reqs::form;
 use kapel_runs::local::Limiter;
+use kapel_wire::declaredvalue::effective_settings;
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::reqtopics::uncovered_topics;
 use kapel_wire::reqwording;
 use kapel_wire::settingslog::settings_from_events;
 use kapel_wire::skeletonchecks::skeleton_checks;
+use kapel_wire::systemword::systems_from_journal;
 use kapel_wire::word::words_from_events;
 use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
 use sha2::{Digest, Sha256};
@@ -61,6 +67,40 @@ pub(crate) fn form_report(
         }
         None => form::check(requirements),
     })
+}
+
+/// The application security level in force for the project (R-158) and a line `gap: <rule id>` for each
+/// security rule of its system that no requirement of the level is linked to; empty without a system.
+pub(crate) fn security_level_note(project: &str, events: &[Recorded]) -> String {
+    let Ok(settings) = effective_settings(events, project) else {
+        return String::new();
+    };
+    let level = settings.iter().find(|e| e.setting.declaration.name == "asvs_level");
+    let level = match level.map(|e| &e.setting.current) {
+        Some(Value::Text(text)) => text.as_str(),
+        _ => "none",
+    };
+    let mut note = format!("\napplication security level: {level}\n");
+    let name = current_system(project, events).unwrap_or_default();
+    let store = systems_from_journal(events).ok();
+    let elements = store
+        .as_ref()
+        .and_then(|store| store.get(&name))
+        .map(|e| &e.system().package.elements);
+    let is_security = |e: &&kapel_env::class::Element| e.kind == ElementKind::Rule && e.class == Class::Security;
+    let rules: Vec<String> = elements
+        .into_iter()
+        .flatten()
+        .filter(is_security)
+        .map(|e| e.id.clone())
+        .collect();
+    for rule in level_of(level)
+        .map(|l| gaps(l, &rules, &links().unwrap_or_default()))
+        .unwrap_or_default()
+    {
+        note.push_str(&format!("gap: {rule}\n"));
+    }
+    note
 }
 
 /// What the steps run besides reading files.
@@ -192,7 +232,7 @@ pub fn record_step(
         Step::Skeleton => {
             let refused = |error: String| format!("step {} refused: {error}", step.label());
             let checks = skeleton_checks(project, events).map_err(|error| refused(error.to_string()))?;
-            let (skeleton, failed) = run_skeleton(&files, &env.limiter, &checks)?;
+            let (skeleton, failed) = run_skeleton(&files, &env.limiter, &checks, &signed_languages(project, events))?;
             if !failed.is_empty() {
                 let (ids, problems) = (failed.join(", "), skeleton.problems());
                 return Err(refused(format!("skeleton checks not green: {ids}; {problems:?}")));
@@ -595,39 +635,68 @@ decision = { owner = { option = 0 } }"#,
         Ok(())
     }
 
+    /// A folder at the skeleton step with the committed skeleton and the project switched to a system of `elements`.
     #[cfg(target_os = "linux")]
-    #[test]
-    fn a_red_skeleton_check_of_the_system_keeps_the_skeleton_step_unpassed() -> Outcome {
+    fn skeleton_dir(tag: &str, elements: Vec<kapel_env::class::Element>) -> Result<(Dir, Vec<Recorded>), String> {
         use crate::wire_skeleton::tests::commit_skeleton;
         use kapel_core::core::Core;
         use kapel_env::change::Actor;
-        use kapel_env::class::{Class, Element, ElementKind, Topic};
         use kapel_env::package::{Package, Version};
         use kapel_system::record::Author;
         use kapel_system::system::System;
         use kapel_wire::projectlife::switch_project_system;
         use kapel_wire::systemword::{Asked, create_system};
+        let e = |error: Box<dyn std::error::Error>| error.to_string();
+        let mut dir = Dir::new(tag).map_err(e)?;
+        walk(&mut dir, Step::Skeleton).map_err(e)?;
+        commit_skeleton(&dir.0, ["true", "true", "true"]).map_err(e)?;
+        let mut core = Core::open(&dir.0.join("core.jsonl")).map_err(|e| format!("{e:?}"))?;
+        for recorded in dir.events().map_err(e)? {
+            core.record(recorded.event().clone()).map_err(|e| format!("{e:?}"))?;
+        }
+        let author = Who {
+            role: kapel_model::Role::Center,
+            session: Some("s1".into()),
+            ..who()
+        };
+        let author = Author::new(author).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "demo",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let system = System {
+            name: "web".into(),
+            logic: "build in steps".into(),
+            steps: vec![],
+            rules: vec![],
+            utilities: vec![],
+            hooks: vec![],
+            watchers: vec![],
+            counters: vec![],
+            plan_template: "template".into(),
+            package: Package {
+                version: Version(1),
+                elements,
+                docs: vec![],
+            },
+        };
+        create_system(&mut core, asked, system).map_err(|e| format!("{e:?}"))?;
+        let owner = Who {
+            role: kapel_model::Role::Owner,
+            ..who()
+        };
+        switch_project_system(&mut core, "demo", owner, "web").map_err(|e| format!("{e:?}"))?;
+        Ok((dir, core.events_after(0).to_vec()))
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_red_skeleton_check_of_the_system_keeps_the_skeleton_step_unpassed() -> Outcome {
+        use kapel_env::class::{Class, Element, ElementKind, Topic};
         // The command of the second check, and what the error holds.
         let cases = [("true", ""), ("exit 4", "skeleton checks not green: second;")];
         for (index, (command, expected)) in cases.into_iter().enumerate() {
-            let mut dir = Dir::new(&format!("step-check-{index}"))?;
-            walk(&mut dir, Step::Skeleton)?;
-            commit_skeleton(&dir.0, ["true", "true", "true"])?;
-            let mut core = Core::open(&dir.0.join("core.jsonl"))?;
-            for recorded in dir.events()? {
-                core.record(recorded.event().clone())?;
-            }
-            let author = Who {
-                role: kapel_model::Role::Center,
-                session: Some("s1".into()),
-                ..who()
-            };
-            let author = Author::new(author).map_err(|e| format!("{e:?}"))?;
-            let asked = Asked {
-                project: "demo",
-                actor: &Actor::Center,
-                author: &author,
-            };
             let check = |(id, command): (&str, &str)| Element {
                 id: id.into(),
                 kind: ElementKind::Check,
@@ -636,31 +705,43 @@ decision = { owner = { option = 0 } }"#,
                 enabled: true,
                 text: format!("#kapel step: skeleton\n{command}"),
             };
-            let system = System {
-                name: "web".into(),
-                logic: "build in steps".into(),
-                steps: vec![],
-                rules: vec![],
-                utilities: vec![],
-                hooks: vec![],
-                watchers: vec![],
-                counters: vec![],
-                plan_template: "template".into(),
-                package: Package {
-                    version: Version(1),
-                    elements: [("first", "test -f plan.toml"), ("second", command)].map(check).into(),
-                    docs: vec![],
-                },
-            };
-            create_system(&mut core, asked, system).map_err(|e| format!("{e:?}"))?;
-            let owner = Who {
-                role: kapel_model::Role::Owner,
-                ..who()
-            };
-            switch_project_system(&mut core, "demo", owner, "web")?;
-            let error = record_step(&dir.0, core.events_after(0), who(), Step::Skeleton, &env("claude")).err();
+            let elements = [("first", "test -f plan.toml"), ("second", command)].map(check).into();
+            let (dir, events) = skeleton_dir(&format!("step-check-{index}"), elements)?;
+            let error = record_step(&dir.0, &events, who(), Step::Skeleton, &env("claude")).err();
             assert_eq!(error.is_none(), expected.is_empty(), "{error:?}");
             assert!(error.is_none_or(|error| error.contains(expected)));
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_declared_language_needs_an_enabled_signs_element_in_the_system_to_pass_the_skeleton_step() -> Outcome {
+        use kapel_env::class::{Class, Element, ElementKind, Topic};
+        let signs = |language: &str, enabled| Element {
+            id: format!("signs-{language}"),
+            kind: ElementKind::Signs,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled,
+            text: format!("language = {language:?}\nextensions = [\"x\"]\ntest_start = [\"t\"]\nchecks = [\"c\"]"),
+        };
+        // The signs of the system, and whether the step passes.
+        let cases = [
+            (vec![signs("python", true)], false),
+            (vec![signs("python", true), signs("go", false)], false),
+            (vec![signs("python", true), signs("go", true)], true),
+        ];
+        for (index, (elements, passes)) in cases.into_iter().enumerate() {
+            let (dir, events) = skeleton_dir(&format!("step-signs-{index}"), elements)?;
+            let file = dir.0.join(".kapel/project.toml");
+            let text = std::fs::read_to_string(&file)?;
+            std::fs::write(&file, format!("languages = [\"python\", \"go\"]\n{text}"))?;
+            let error = record_step(&dir.0, &events, who(), Step::Skeleton, &env("claude")).err();
+            assert_eq!(error.is_none(), passes, "{error:?}");
+            let error = error.unwrap_or_default();
+            assert_eq!(error.contains("signs:go"), !passes, "{error}");
+            assert!(!error.contains("signs:python"), "{error}");
         }
         Ok(())
     }
