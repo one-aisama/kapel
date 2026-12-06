@@ -31194,3 +31194,35 @@ files = ["crates/kapel-tui/src/pages/card/info.rs", "locales/tui/card.en.toml", 
 size = 80
 check = "cargo test -p kapel-tui pages::card::info"
 what = """R-152. In crates/kapel-tui/src/pages/card/info.rs version_rows: under the line of a version with kept files add one line per file (path at the left, the first 12 characters of the hash at the right edge, like the state of a version) and one line for the build record; when Versions.release_files_off is true add one text row t("card.release_files_off") right below the Versions head. Add the keys card.release_files_off and card.kept_build (text with {record}) to locales/tui/card.en.toml and card.ru.toml (Russian text in the .ru file only). Fixed window size is kept: long paths are cut by the existing row drawing, not by new code. Test first: version_rows of a version with two kept files has the two lines and the build line; the off flag gives the line and no kept lines. """
+
+# ---------- units added by a sub-center for item P-051: review notes of the units for the live-check faults
+
+[[unit]]
+id = "U-2814"
+item = "P-051"
+title = "A command check with a quoted assignment or a subshell is not refused"
+deps = []
+files = ["crates/kapel-wire/src/checkcmd.rs"]
+size = 60
+check = "cargo test -p kapel-wire checkcmd"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. A follow-up from a review note. crates/kapel-wire/src/checkcmd.rs startable finds the first word by splitting on white space, so real commands are refused: `RUSTFLAGS="-D warnings" cargo test`, `(cd x && cargo test)`, `true&&cargo test`. Find the first command word the way bash reads it: skip leading assignments whose value may be quoted, skip leading `(`, `{` and `!`, and end the word at white space or one of ; & | ( ) < >. Prose stays refused as today. Tests: the three commands above are accepted (they fail before the change); the existing refusals stay."""
+
+[[unit]]
+id = "U-2815"
+item = "P-051"
+title = "The edit unit limit and its notice are counted per project"
+deps = ["U-2814"]
+files = ["crates/kapel-wire/src/findings.rs"]
+size = 50
+check = "cargo test -p kapel-wire findings"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. A follow-up from a review note. crates/kapel-wire/src/findings.rs record_findings counts a unit's edit_proposed events and looks for the already raised notice `edit-notes-<unit>` without looking at the project, so two projects with the same unit id share one limit and one notice. Count and look only at events of the given project (the ids of proposals stay unique within the project). Test: two projects with a unit U-1 each get their own edit_units_per_unit proposals and their own inbox item; it fails before the change."""
+
+[[unit]]
+id = "U-2816"
+item = "P-051"
+title = "A gate whose sandbox or prepare could not run says so"
+deps = []
+files = ["crates/kapel-runs/src/local.rs"]
+size = 50
+check = "cargo test -p kapel-runs"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. A follow-up from a review note. crates/kapel-runs/src/local.rs run_gate_telling: when prepared() fails without a red exit code (the sandbox cannot be used, or a prepare did not end with a code) no step starts and nothing is recorded in `unstarted`, so no gate_step_output is journaled. Push one Unstarted for the first step, with the prepare's output when there is one and else the sentence `the sandbox or a prepare of the gate could not run`. The gate stays without a result. Test: a gate with a sandbox that cannot be used for the folder gives exit None and one Unstarted for the first step; it fails before the change."""
