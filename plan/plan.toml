@@ -30829,3 +30829,25 @@ files = ["crates/kapel-wire/src/centerplan.rs"]
 size = 3
 check = "cargo test -p kapel-wire -- a_small_edit_unit_is_in_the_view_once_and_is_given_out"
 what = """In crates/kapel-wire/src/centerplan.rs the test a_small_edit_unit_is_in_the_view_once_and_is_given_out builds a Mark with check "test". The check start rule (checkcmd::startable) accepts it on Unix, where test is a shell builtin, but refuses it on Windows (the first word is not a program). Change that check to "cargo test", which is a program on every system. Change nothing else."""
+
+# ---------- cut of U-2780 by the center: SC-117: over size (199 lines, 110 of them the end-to-end test), cut into the code and the test. U-2780 dropped; its draft is on unit/U-2780.
+
+[[unit]]
+id = "U-2782"
+item = "P-066"
+title = "kapel: a release to the stable channel runs the release checks and records the kept files"
+deps = ["U-2779"]
+files = ["crates/kapel/src/wire_versions.rs", "crates/kapel/src/wire_rollback.rs", "crates/kapel/tests/local_run.rs", "crates/kapel/tests/pageslive.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-152. In crates/kapel/src/wire_versions.rs, where the owner's answer releases a version to stable (answer_version), call kapel_wire::releaserun::run_release through a new function kept_release: it clones the commit of the version, runs the release checks in the clone (the way the skeleton checks run in crates/kapel/src/wire_skeleton.rs), reads the named files from the clone, and records the result with kapel_wire::releasekeepwire::record; a refusal stops the release and is returned as the owner's sentence. answer_version takes the repository folder as a new argument; update every caller (wire_rollback.rs, tests/local_run.rs, pageslive.rs). No end-to-end test in this part: keep it to the code and the changed signatures. Draft: the dropped unit's code is on branch unit/U-2780 (`git show unit/U-2780:<path>`); take only this part."""
+
+[[unit]]
+id = "U-2783"
+item = "P-066"
+title = "kapel: test that a release keeps the files of its release checks"
+deps = ["U-2782"]
+files = ["crates/kapel/tests/release_files.rs"]
+size = 95
+check = "cargo test -p kapel --test release_files"
+what = """R-152. A test in crates/kapel/tests (a new file release_files.rs) of kept_release / answer_version: a project whose system holds a release check that prints a file line keeps the file with its hash on release to stable; with the setting release_files off nothing is kept. Keep the fixture small: build the system and package with the public functions of the kapel and kapel-wire crates. Draft: the dropped unit's test is on branch unit/U-2780 (`git show unit/U-2780:<path>`); take only the test."""
