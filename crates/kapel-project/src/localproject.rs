@@ -169,6 +169,12 @@ pub fn parse_project(text: &str) -> Result<LocalProject, ProjectFileError> {
     Ok(project)
 }
 
+/// The first character of `text` that the Windows launcher cannot pass (R-064): a double quote,
+/// a percent sign or a newline.
+pub fn launcher_unfit(text: &str) -> Option<char> {
+    text.chars().find(|c| matches!(c, '"' | '%' | '\n'))
+}
+
 fn check_values(project: &LocalProject) -> Result<(), ProjectFileError> {
     let refuse = |field, problem| {
         Err(ProjectFileError::Value {
@@ -292,6 +298,17 @@ pub(crate) fn check_steps(
             }
             if step.windows {
                 return refuse(list, named(), "is on a step marked windows, whose run is never split");
+            }
+        }
+        if step.windows {
+            let problem = match launcher_unfit(&step.run) {
+                Some('"') => Some("holds a double quote, which the Windows launcher cannot pass"),
+                Some('%') => Some("holds a percent sign, which the Windows launcher cannot pass"),
+                Some(_) => Some("holds a newline, which the Windows launcher cannot pass"),
+                None => None,
+            };
+            if let Some(problem) = problem {
+                return refuse(run, named(), problem);
             }
         }
         match (&step.list, step.run.contains("{tests}")) {
@@ -536,6 +553,25 @@ effort = "high"
             let message = format!(": gate.run (step \"test\"): {problem}");
             refused("run = \"cargo test\"", to, &message);
         }
+    }
+
+    #[test]
+    fn windows_step_with_quote_percent_or_newline_is_refused_by_name() {
+        for (run, problem) in [
+            ("echo \\\"a\\\"", "holds a double quote"),
+            ("echo %PATH%", "holds a percent sign"),
+            ("echo a\\necho b", "holds a newline"),
+        ] {
+            let to = format!("run = \"{run}\"\nwindows = true");
+            let message = format!(": gate.run (step \"fmt\"): {problem}, which the Windows launcher cannot pass");
+            refused("run = \"cargo fmt --check\"", &to, &message);
+        }
+    }
+
+    #[test]
+    fn same_run_without_windows_is_accepted() {
+        let to = "run = \"echo %PATH% \\\"a\\\"\\necho b\"";
+        assert!(parse_project(&FULL.replacen("run = \"cargo fmt --check\"", to, 1)).is_ok());
     }
 
     #[test]

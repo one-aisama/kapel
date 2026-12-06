@@ -1,19 +1,28 @@
 //! The gate of a handed-in commit, run in its own thread on a fresh clone (R-053, R-058).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::thread::JoinHandle;
 
 use kapel_code::mutants::LineRef;
+use kapel_env::declared::Value;
+use kapel_gate::knownred::KnownRed;
 use kapel_gate::place::{Finding, Place};
-use kapel_gate::steps::StepResult;
+use kapel_gate::steps::{StepResult, outcome_of};
+use kapel_gate::testoutcome::parse_outcomes;
+use kapel_journal::Recorded;
 use kapel_model::RunOutcome;
+use kapel_project::card::ProjectKind;
 use kapel_project::fastchecks::Mutants;
 use kapel_project::localproject::LocalProject;
+use kapel_project::registry::registry;
 use kapel_runs::local::{GateRun, Limiter, Step, run_gate_telling};
 use kapel_runs::sandbox::Sandbox;
+use kapel_wire::declaredvalue::effective_settings;
+use kapel_wire::knownredlog::known_red;
+use kapel_wire::quarantinelog::replay;
 use kapel_wire::systemchecks::{SystemCheck, SystemChecksError};
 use kapel_wire::unitclone::create_unit_folder;
 
@@ -22,6 +31,7 @@ use crate::mutantlist::BUSY;
 use crate::mutantlist::ListAsk;
 use crate::mutantpick::MutantPick;
 use crate::mutantrun::{MutantAsk, finding_line, gate_exit, run_in_clone, survived_text};
+use crate::stepoutput::tail;
 use crate::suite::{Suites, unrun};
 use crate::unitdirs::base_of;
 
@@ -121,7 +131,86 @@ pub fn spawn_gate(
         None,
         None,
         MutantPick::default(),
+        FromJournal::default(),
     )
+}
+
+/// What the journal says about the tests of a project, for its gate.
+#[derive(Default)]
+pub(crate) struct FromJournal {
+    /// The tests out of the gate; `None` unless the setting `flaky_quarantine` is on (R-150).
+    quarantined: Option<Vec<String>>,
+    /// The known red; `None` unless the project is an existing one (R-112).
+    known: Option<KnownRed>,
+}
+
+/// The quarantined tests and the known red of `project`.
+pub(crate) fn quarantined(events: &[Recorded], project: &str) -> FromJournal {
+    let settings = effective_settings(events, project).unwrap_or_default();
+    let on = settings.iter().any(|one| {
+        let set = &one.setting;
+        set.declaration.name == "flaky_quarantine" && set.current == Value::Text("on".to_owned())
+    });
+    let existing = registry(events)
+        .iter()
+        .any(|one| one.card.name == project && one.card.kind == ProjectKind::Existing);
+    FromJournal {
+        quarantined: on.then(|| replay(events, project).1.out_of_gate()),
+        known: existing.then(|| known_red(events, project)),
+    }
+}
+
+/// Judges the red steps of `run` that name failing tests by the known red (R-112). A step with
+/// only known failures turns green and the steps after it run; each judgment is told as a note.
+fn judge_known(
+    run: &mut GateRun,
+    known: &KnownRed,
+    (folder, steps, limiter, sandbox): (&Path, &[Step], &Limiter, &Sandbox),
+    (stop, started): (Option<&AtomicBool>, Option<&Sender<String>>),
+    told: Option<(&Sender<Told>, &str, &str)>,
+) {
+    while let Some(at) = run.gate.steps.iter().position(|step| step.exit != Some(0)) {
+        let step = &mut run.gate.steps[at];
+        // The whole output: a new failure must not be cut off.
+        let output = folder.join(".git").join(format!("kapel-step-output-{at}"));
+        let text = tail(&output, u64::MAX).unwrap_or_default();
+        let failing: Vec<String> = parse_outcomes(&text)
+            .into_iter()
+            .filter_map(|(name, pass)| (!pass).then_some(name))
+            .collect();
+        if outcome_of(step.exit) != RunOutcome::Red || failing.is_empty() {
+            return;
+        }
+        let new = known.new_failures(&failing);
+        let (what, names) = if new.is_empty() {
+            ("only known failures", &failing)
+        } else {
+            ("new failures", &new)
+        };
+        let note = format!("step {}: {what}: {}", step.name, names.join(", "));
+        if let Some((to, unit, commit)) = told {
+            // A feed that is gone journals nothing any more.
+            drop(to.send(Told::Findings(CheckFindings {
+                unit: unit.to_owned(),
+                commit: commit.to_owned(),
+                check: "known red".to_owned(),
+                findings: vec![Finding {
+                    place: Place::Unknown,
+                    text: note,
+                }],
+            })));
+        }
+        if !new.is_empty() {
+            return;
+        }
+        step.exit = known.step_exit(step.exit, &failing);
+        let rest = run_gate_telling(folder, &steps[at + 1..], limiter, sandbox, stop, started);
+        run.gate.steps.truncate(at + 1);
+        run.gate.steps.extend(rest.gate.steps);
+        run.crashed.extend(rest.crashed);
+        run.unstarted.extend(rest.unstarted);
+        run.limiter_busy |= rest.limiter_busy;
+    }
 }
 
 /// [`spawn_gate`] whose owner can receive on the other end of `started` the name of each step
@@ -131,6 +220,8 @@ pub fn spawn_gate(
 /// list command gives a busy report with no step run, as a busy step does (R-072). With
 /// `mutants`, a green gate gets one more step that runs them in the same clone (R-056), unless
 /// `pick` says the unit gets none; the reason is then a note of the check `mutants` (R-154).
+/// With quarantined tests, each step gets in `KAPEL_QUARANTINED` the file of their names (R-150).
+/// With a known red, the red steps are judged by [`judge_known`].
 #[allow(clippy::too_many_arguments, reason = "each is one input of the gate thread")]
 pub(crate) fn spawn_gate_telling(
     repo: PathBuf,
@@ -146,6 +237,7 @@ pub(crate) fn spawn_gate_telling(
     findings: Option<Sender<Told>>,
     mutants: Option<Mutants>,
     pick: MutantPick,
+    from_journal: FromJournal,
 ) -> JoinHandle<GateRun> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     std::thread::spawn(move || {
@@ -155,10 +247,21 @@ pub(crate) fn spawn_gate_telling(
             eprintln!("kapel: no gate for unit {unit:?}: {error}");
             return unrun(&steps, false);
         }
-        let sandbox = Sandbox {
+        let mut sandbox = Sandbox {
             project: Some(project.clone()),
             ..crate::wingate::sandbox()
         };
+        if let Some(names) = from_journal.quarantined {
+            let file = folder.join(".git").join("kapel-quarantined");
+            let lines: String = names.iter().map(|name| format!("{name}\n")).collect();
+            if let Err(error) = std::fs::write(&file, lines) {
+                eprintln!("kapel: no gate for unit {unit:?}: the quarantined tests are not written: {error}");
+                drop(std::fs::remove_dir_all(&folder));
+                return unrun(&steps, false);
+            }
+            let path = file.to_string_lossy().into_owned();
+            sandbox.vars.insert("KAPEL_QUARANTINED".to_owned(), path);
+        }
         let mut busy = false;
         let expanded = suites.expand(steps.clone(), &folder, &units, &limiter, &sandbox, &mut busy);
         if busy {
@@ -167,15 +270,21 @@ pub(crate) fn spawn_gate_telling(
             return unrun(&steps, true);
         }
         let mut steps = expanded;
-        if findings.is_some() {
+        if findings.is_some() || from_journal.known.is_some() {
             steps = findingsjournal::keeping_output(steps);
         }
         let (stop, started) = (Some(&*cancel), started.as_ref());
         let mut run = run_gate_telling(&folder, &steps, &limiter, &sandbox, stop, started);
+        if let Some(known) = &from_journal.known {
+            let at = (folder.as_path(), steps.as_slice(), &limiter, &sandbox);
+            let told = findings.as_ref().map(|to| (to, unit.as_str(), commit.as_str()));
+            judge_known(&mut run, known, at, (stop, started), told);
+        }
         suites.keep_times(&folder, &units);
         if let Some(to) = &findings {
             let of = (unit.as_str(), commit.as_str());
-            findingsjournal::tell_ends(to, of, &folder, &run.gate);
+            findingsjournal::tell_ends(to, of, &folder, (&run.gate, &run.unstarted));
+            findingsjournal::tell_outcomes(to, of, &folder, &run.gate);
             findingsjournal::tell(to, of, &folder, &run.gate, &limiter, &sandbox);
         }
         let green = run.gate.outcome() == RunOutcome::Green;
@@ -541,6 +650,7 @@ mod tests {
                 None,
                 Some(mutants),
                 MutantPick::default(),
+                FromJournal::default(),
             );
             let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
             let got: Vec<_> = gate.steps.iter().map(|one| (one.name.as_str(), one.exit)).collect();
@@ -591,6 +701,7 @@ mod tests {
                 Some(to.clone()),
                 Some(mutants),
                 pick,
+                FromJournal::default(),
             );
             let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
             let names: Vec<_> = gate.steps.iter().map(|one| one.name.as_str()).collect();
@@ -600,7 +711,7 @@ mod tests {
             .try_iter()
             .filter_map(|told| match told {
                 Told::Findings(found) => found.findings.into_iter().next().map(|one| one.text),
-                Told::Ended(_) => None,
+                _ => None,
             })
             .collect();
         assert_eq!(notes[0], "mutants: no sensitive path touched");
@@ -641,6 +752,7 @@ mod tests {
                 Some(to.clone()),
                 Some(mutants),
                 MutantPick::default(),
+                FromJournal::default(),
             );
             let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
             if run == "true" {
@@ -653,7 +765,7 @@ mod tests {
             .try_iter()
             .filter_map(|told| match told {
                 Told::Findings(found) => Some(found),
-                Told::Ended(_) => None,
+                _ => None,
             })
             .collect();
         assert!(!told.is_empty());
@@ -707,6 +819,7 @@ mod tests {
             Some(to),
             Some(mutants),
             MutantPick::default(),
+            FromJournal::default(),
         );
         let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
         let got: Vec<_> = gate.steps.iter().map(|one| (one.name.as_str(), one.exit)).collect();
@@ -780,6 +893,7 @@ mod tests {
                 None,
                 None,
                 MutantPick::default(),
+                FromJournal::default(),
             );
             let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
             assert_eq!(gate.outcome(), want);
@@ -837,6 +951,7 @@ mod tests {
             None,
             Some(mutants),
             MutantPick::default(),
+            FromJournal::default(),
         );
         let run = thread.join().map_err(|_| "the gate thread panicked")?;
         assert!(run.limiter_busy);
@@ -875,6 +990,7 @@ mod tests {
                 None,
                 None,
                 MutantPick::default(),
+                FromJournal::default(),
             );
             let run = thread.join().map_err(|_| "the gate thread panicked")?;
             assert_eq!(run.limiter_busy, busy);
@@ -884,6 +1000,132 @@ mod tests {
             // Only the list command asked the limiter, and the gate folder is gone.
             assert_eq!(std::fs::read_to_string(&log)?.lines().count(), 1);
             assert_eq!(std::fs::read_dir(&units)?.count(), 0);
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_steps_get_the_file_of_quarantined_tests_only_when_names_are_given() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let temp = Temp::new("quarantined")?;
+        let commit = temp.git(&["rev-parse", "HEAD"])?;
+        let names = vec!["t1".to_owned(), "t2".to_owned()];
+        for (given, check) in [
+            (
+                Some(names),
+                r#"test "$(cat "$KAPEL_QUARANTINED")" = "$(printf 't1\nt2')""#,
+            ),
+            (None, r#"test -z "${KAPEL_QUARANTINED+set}""#),
+        ] {
+            let thread = spawn_gate_telling(
+                temp.0.join("repo"),
+                temp.0.join("units"),
+                "U-1".to_owned(),
+                commit.clone(),
+                vec![step("check", check, false, 30)],
+                Limiter::default(),
+                "demo".to_owned(),
+                Arc::default(),
+                None,
+                Suites::default(),
+                None,
+                None,
+                MutantPick::default(),
+                FromJournal {
+                    quarantined: given,
+                    known: None,
+                },
+            );
+            let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
+            assert_eq!(gate.outcome(), RunOutcome::Green, "{check}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_names_are_told_only_while_the_setting_is_on() -> Result<(), Box<dyn std::error::Error>> {
+        use kapel_env::change::Actor;
+        let owner = kapel_journal::Who {
+            role: kapel_model::Role::Owner,
+            session: None,
+            env: None,
+            model: None,
+        };
+        let dir = crate::testdir::TestDir::new("gatejob", "quarantine-setting")?;
+        let mut core = kapel_core::core::Core::open(&dir.join("j.jsonl"))?;
+        crate::firststart::prepare(&mut core)?;
+        let kind = kapel_project::card::ProjectKind::New;
+        let registered = crate::wire_register::register_event(core.events_after(0), "demo", kind, owner.clone())?;
+        core.record(registered.ok_or("registered twice")?.1)?;
+        kapel_wire::projectlife::switch_project_system(&mut core, "demo", owner, "default")
+            .map_err(|e| format!("{e:?}"))?;
+        let known = ["P-1".to_owned()];
+        kapel_wire::quarantinelog::record_quarantine(&mut core, "demo", "t1", "P-1", &known, true)?;
+        assert_eq!(
+            quarantined(core.events_after(0), "demo").quarantined,
+            Some(vec!["t1".to_owned()])
+        );
+        let all = effective_settings(core.events_after(0), "demo")?;
+        let settings: Vec<_> = all.into_iter().map(|one| one.setting).collect();
+        let off = Value::Text("off".to_owned());
+        kapel_wire::declaredlog::override_setting(
+            &mut core,
+            "demo",
+            &settings,
+            "flaky_quarantine",
+            off,
+            &Actor::Center,
+            "test",
+        )?;
+        assert_eq!(quarantined(core.events_after(0), "demo").quarantined, None);
+        // A new project has no known red: its gate judges by the exit codes alone (R-112).
+        assert!(quarantined(core.events_after(0), "demo").known.is_none());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn five_known_failures_are_green_and_a_sixth_is_red_and_named() -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new("knownred")?;
+        let commit = temp.git(&["rev-parse", "HEAD"])?;
+        let five = ["a", "b", "c", "d", "e"].map(str::to_owned);
+        for (extra, exits, note) in [
+            ("", [Some(0), Some(0)], "step test: only known failures: a, b, c, d, e"),
+            (" f", [Some(1), None], "step test: new failures: f"),
+        ] {
+            let script = format!("for n in a b c d e{extra}; do echo \"test-outcome: $n | fail\"; done; exit 1");
+            let (to, from) = std::sync::mpsc::channel();
+            let thread = spawn_gate_telling(
+                temp.0.join("repo"),
+                temp.0.join("units"),
+                "U-1".to_owned(),
+                commit.clone(),
+                vec![step("test", &script, false, 30), step("after", "true", false, 30)],
+                Limiter::default(),
+                "demo".to_owned(),
+                Arc::default(),
+                None,
+                Suites::default(),
+                Some(to),
+                None,
+                MutantPick::default(),
+                FromJournal {
+                    quarantined: None,
+                    known: Some(KnownRed::from_names(&five)),
+                },
+            );
+            let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
+            let got: Vec<_> = gate.steps.iter().map(|one| one.exit).collect();
+            assert_eq!(got, exits);
+            let notes: Vec<_> = from
+                .try_iter()
+                .filter_map(|told| match told {
+                    Told::Findings(found) => found.findings.into_iter().next().map(|one| one.text),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(notes, [note]);
         }
         Ok(())
     }

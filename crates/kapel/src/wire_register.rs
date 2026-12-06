@@ -1,16 +1,28 @@
 //! Registration of a project in the common journal, with the default environment package (R-108).
 
 use crate::defaultsystem::elements;
+use crate::localconfig::local_config_text;
+use crate::localdevices::connect_device;
+use crate::projectfiles::{load_project, load_project_or};
+use kapel_core::channel::connect;
 use kapel_core::core::Core;
+use kapel_core::protocol::Response;
+use kapel_core::server::request;
 use kapel_env::class::{Class, Element, ElementKind, Topic};
 use kapel_env::package::{Package, Version};
 use kapel_journal::{Event, Recorded, Who};
+use kapel_model::Role;
 use kapel_project::card::{ProjectKind, Registration};
+use kapel_project::projectfolders::{DeviceFolder, ProjectFolders, folders_event};
 use kapel_project::projectsystem::current_system;
 use kapel_project::registry::{register_next, registration_event, registry};
 use kapel_system::shipped::DEFAULT_SYSTEM;
+use kapel_wire::planrebuild::from_journal;
 use kapel_wire::projectlife::switch_project_system;
 use kapel_wire::systemword::systems_from_journal;
+use serde_json::{Value, json};
+use std::path::Path;
+use std::time::Duration;
 
 /// The environment package of a project that has chosen no system: the general code rules, then the default system content, no docs.
 pub fn default_package() -> Result<Package, String> {
@@ -63,6 +75,99 @@ pub fn record_default_system(core: &mut Core, name: &str, who: Who) -> Result<()
         return Ok(());
     }
     switch_project_system(core, name, who, DEFAULT_SYSTEM).map_err(|e| format!("the default system of {name}: {e:?}"))
+}
+
+/// Registers the project of `folder` on `core` as a new card with the default system and its local folder; a repeat
+/// is an error.
+pub fn register_in(core: &mut Core, folder: &Path, kind: ProjectKind) -> Result<String, String> {
+    let name = load_project(folder)?.file.name;
+    let who = || Who {
+        role: Role::Owner,
+        session: None,
+        env: None,
+        model: None,
+    };
+    let (registration, event) = register_event(core.events_after(0), &name, kind, who())?
+        .ok_or_else(|| format!("{name} is already registered"))?;
+    core.record(event).map_err(|e| format!("{e:?}"))?;
+    record_default_system(core, &name, who())?;
+    let primary = DeviceFolder {
+        device: "local".into(),
+        folder: std::fs::canonicalize(folder)
+            .map_err(|e| e.to_string())?
+            .display()
+            .to_string(),
+    };
+    let folders = ProjectFolders {
+        primary,
+        others: Vec::new(),
+    };
+    core.record(folders_event(&name, who(), &folders).map_err(|e| format!("{e:?}"))?)
+        .map_err(|e| format!("{e:?}"))?;
+    let card = registration.card;
+    Ok(format!(
+        "project {} {}: {:?}, package version {}",
+        card.number, card.name, card.kind, card.package.0
+    ))
+}
+
+/// Connects the device `id` for the project of `folder` on `core`.
+pub fn connect_in(core: &mut Core, config: &str, id: &str, folder: &Path) -> Result<String, String> {
+    let files = load_project_or(folder, |name| from_journal(core.events_after(0), name))?;
+    connect_device(core, config, id, &files.file.name)
+}
+
+/// Sends the owner command to a core that answers on `socket`; `None` when no core answers. The core records it
+/// with its own journal handle and acts on it at its next tick (R-142).
+pub fn ask_core(socket: &Path, command: &str, args: &Value) -> Option<Result<String, String>> {
+    connect(socket).ok()?;
+    let line = json!({"type": "command", "command": command, "args": args}).to_string();
+    let answer = request(socket, &line, Duration::from_secs(10)).map_err(|e| e.to_string());
+    Some(answer.and_then(|lines| {
+        let found = lines.iter().find_map(|l| match serde_json::from_str(l) {
+            Ok(Response::Ack { .. }) => Some(Ok("sent to the running core, which records it".to_string())),
+            Ok(Response::Error { message, .. }) => Some(Err(message)),
+            _ => None,
+        });
+        found.unwrap_or_else(|| Err("the running core gave no answer".to_string()))
+    }))
+}
+
+/// Does the `register_project` and `connect_device` commands recorded after `handled`; a failure is printed.
+/// Without `config` a connection reads the local config of this machine.
+pub fn apply_requests(core: &mut Core, handled: &mut u64, config: Option<&str>) {
+    let asked: Vec<(u64, String, Value)> = core
+        .events_after(*handled)
+        .iter()
+        .map(Recorded::event)
+        .filter(|e| e.kind == "owner_command")
+        .filter_map(|e| {
+            let data = e.data.as_ref()?;
+            Some((e.seq, data["command"].as_str()?.to_owned(), data["args"].clone()))
+        })
+        .collect();
+    for (seq, command, args) in asked {
+        *handled = seq;
+        let folder = args["folder"].as_str().unwrap_or_default();
+        let done = match command.as_str() {
+            "register_project" => serde_json::from_value(args["kind"].clone())
+                .map_err(|e| e.to_string())
+                .and_then(|kind| register_in(core, Path::new(folder), kind)),
+            "connect_device" => config
+                .map_or_else(
+                    || local_config_text(&|k| std::env::var(k).ok()),
+                    |text| Ok(text.to_owned()),
+                )
+                .and_then(|text| {
+                    let id = args["id"].as_str().unwrap_or_default();
+                    connect_in(core, &text, id, Path::new(folder))
+                }),
+            _ => continue,
+        };
+        if let Err(error) = done {
+            eprintln!("kapel serve: {command} {folder}: {error}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -192,6 +297,42 @@ mod tests {
         switch_project_system(&mut core, "demo", owner(), "web").map_err(|e| format!("{e:?}"))?;
         record_default_system(&mut core, "demo", owner())?;
         assert_eq!(current_system("demo", core.events_after(0)).as_deref(), Some("web"));
+        Ok(())
+    }
+
+    fn kinds(core: &Core, kind: &str) -> usize {
+        core.events_after(0).iter().filter(|r| r.event().kind == kind).count()
+    }
+
+    #[test]
+    fn register_in_records_the_project_once_with_its_folder() -> Result<(), Box<dyn std::error::Error>> {
+        let project = crate::wire_steps::tests::Dir::new("register-in")?;
+        let dir = TestDir::new("kapel-wire-register", "in")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        crate::firststart::prepare(&mut core)?;
+        register_in(&mut core, &project.0, ProjectKind::New)?;
+        assert_eq!(kinds(&core, "project_registered"), 1);
+        let folders = crate::journaled::journaled_folders(core.events_after(0), &[]);
+        assert_eq!(folders, [("demo".to_string(), project.0.canonicalize()?)]);
+        assert_eq!(
+            register_in(&mut core, &project.0, ProjectKind::New),
+            Err("demo is already registered".into())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn apply_requests_applies_a_queued_register_project_once() -> Result<(), Box<dyn std::error::Error>> {
+        let project = crate::wire_steps::tests::Dir::new("apply-requests")?;
+        let dir = TestDir::new("kapel-wire-register", "apply")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        crate::firststart::prepare(&mut core)?;
+        let args = json!({"folder": project.0, "kind": ProjectKind::New});
+        core.record_owner_command("register_project", &args)?;
+        let mut handled = 0;
+        apply_requests(&mut core, &mut handled, None);
+        apply_requests(&mut core, &mut handled, None);
+        assert_eq!(kinds(&core, "project_registered"), 1);
         Ok(())
     }
 }

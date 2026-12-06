@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::localconfig::local_config_text;
-use crate::projectfiles::{load_project, load_project_or};
+use crate::projectfiles::load_project_or;
 use crate::wire_rebaseline::record_rebaseline;
-use crate::wire_register::{record_default_system, register_event};
+use crate::wire_register::{ask_core, register_in};
 use crate::wire_secrets::secrets;
 use crate::wire_steps::{StepEnv, record_step, waits_for_word};
 use kapel_core::channel::UnixStream;
@@ -60,20 +60,15 @@ pub fn on_stopped_core(
     result.and_then(|text| stopped.map(|()| text))
 }
 
-/// Registers the project of `project` as a new card; a repeat is an error.
+/// Registers the project of `project` as a new card; a repeat is an error. A running core is asked to do it.
 pub fn register(journal: &Path, socket: &Path, project: &Path, kind: ProjectKind) -> Result<String, String> {
-    let name = load_project(project)?.file.name;
-    on_stopped_core(journal, socket, |core| {
-        let (registration, event) = register_event(core.events_after(0), &name, kind, who(Role::Owner))?
-            .ok_or_else(|| format!("{name} is already registered"))?;
-        core.record(event).map_err(|e| format!("{e:?}"))?;
-        record_default_system(core, &name, who(Role::Owner))?;
-        let card = registration.card;
-        Ok(format!(
-            "project {} {}: {:?}, package version {}",
-            card.number, card.name, card.kind, card.package.0
-        ))
-    })
+    let folder = std::fs::canonicalize(project).map_err(|e| format!("{}: {e}", project.display()))?;
+    let text = folder
+        .to_str()
+        .ok_or_else(|| format!("{}: not a UTF-8 path", folder.display()))?;
+    let args = serde_json::json!({"folder": text, "kind": kind});
+    ask_core(socket, "register_project", &args)
+        .unwrap_or_else(|| on_stopped_core(journal, socket, |core| register_in(core, project, kind)))
 }
 
 /// Records the template step `step_name` of the project; returns the step done and the next one.
@@ -187,12 +182,13 @@ pub fn run(
 mod tests {
     use super::*;
     use crate::wire_steps::tests::Dir;
-    use kapel_core::channel::UnixListener;
+    use kapel_core::channel::{UnixListener, admit, owner_only};
     use kapel_journal::read_all;
     use kapel_plan::parse_plan;
     use kapel_project::retelling::Retelling;
     use kapel_runs::local::Limiter;
     use kapel_wire::planjournal::record_plan_file;
+    use std::io::{BufRead, Write};
     use std::time::Duration;
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
@@ -311,12 +307,37 @@ mod tests {
     }
 
     #[test]
-    fn a_running_core_is_refused_and_the_journal_is_untouched() -> Outcome {
+    fn a_running_core_is_asked_to_register_and_a_step_is_refused() -> Outcome {
         let dir = Dir::new("cli-running")?;
         let (journal, socket) = (dir.0.join("j.jsonl"), dir.0.join("s.sock"));
-        let _listener = UnixListener::bind(&socket)?;
-        let refused = register(&journal, &socket, &dir.0, ProjectKind::New);
-        assert!(refused.is_err_and(|e| e.contains("a core answers")));
+        let listener = UnixListener::bind(&socket)?;
+        owner_only(&socket)?;
+        let path = socket.clone();
+        // The first connection is the probe of ask_core; the second carries the hello line and the command.
+        let core = std::thread::spawn(move || -> std::io::Result<(String, UnixListener)> {
+            let mut probe = listener.accept()?.0;
+            // The probe sends nothing more, so only its key is taken before it is dropped.
+            let _ = admit(&mut probe, &path);
+            drop(probe);
+            let mut stream = listener.accept()?.0;
+            admit(&mut stream, &path)?;
+            let mut lines = std::io::BufReader::new(stream.try_clone()?).lines();
+            lines.next().transpose()?;
+            let command = lines.next().transpose()?.unwrap_or_default();
+            writeln!(
+                stream,
+                "{{\"type\":\"hello\",\"version\":1}}\n{{\"type\":\"ack\",\"seq\":1}}"
+            )?;
+            Ok((command, listener))
+        });
+        let answer = register(&journal, &socket, &dir.0, ProjectKind::New);
+        assert_eq!(answer, Ok("sent to the running core, which records it".into()));
+        let (command, _listener) = core.join().map_err(|_| "listener panicked")??;
+        let sent: serde_json::Value = serde_json::from_str(&command)?;
+        let folder = std::fs::canonicalize(&dir.0)?;
+        assert_eq!(sent["command"], "register_project");
+        assert_eq!(sent["args"]["folder"], folder.to_str().unwrap_or_default());
+        assert_eq!(sent["args"]["kind"], "new");
         let refused = step(&journal, &socket, &dir.0, "description", &env());
         assert!(refused.is_err_and(|e| e.contains("a core answers")));
         assert!(!journal.exists());

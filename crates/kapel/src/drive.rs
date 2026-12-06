@@ -11,6 +11,7 @@ use crate::ownerstops::OwnerStops;
 use crate::pagescreation::CreationParts;
 use crate::placer::Placer;
 use crate::remover::Remover;
+use crate::serve::Newcomers;
 use crate::serving::Serving;
 use crate::wire_health::{HealthWatch, health_tick};
 use kapel_core::core::Core;
@@ -70,6 +71,7 @@ pub fn serve_loop_serving(
     mut local: Option<LocalWatch>,
 ) -> io::Result<()> {
     let mut drivers: Vec<Driver> = drivers.into_iter().collect();
+    let mut newcomers = Newcomers::new(&core);
     let mut watch = HealthWatch::default();
     let tick = move |core: &mut Core| {
         health_tick(core, &mut watch, !drivers.is_empty());
@@ -77,6 +79,8 @@ pub fn serve_loop_serving(
             local.tick(core);
         }
         serving.drain(&mut drivers);
+        let added = newcomers.tick(core, &drivers);
+        drivers.extend(added);
         for driver in &mut drivers {
             report(&driver.turn(core));
         }

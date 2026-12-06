@@ -6,14 +6,14 @@ mod logline;
 use kapel::detach::{RELAY, relay};
 use kapel::drive::{Driver, TURN, serve_loop_serving};
 use kapel::localconfig::local_config_text;
-use kapel::localdevices::{connect_device, list_devices};
-use kapel::projectfiles::load_project_or;
-use kapel::serve::{journaled_drivers, local_drivers, serving_pages};
+use kapel::localdevices::list_devices;
+use kapel::serve::{journaled_drivers, local_driver, local_drivers, serving_pages};
 use kapel::serving::Serving;
 use kapel::stop::stop;
 use kapel::tuicore::{TuiCore, launch};
 use kapel::wingate::RUNNER;
 use kapel::wire_projectcli::{on_stopped_core, rebaseline, register, run, run_step};
+use kapel::wire_register::{ask_core, connect_in};
 use kapel_core::channel::{UnixStream, connect};
 use kapel_core::core::Core;
 use kapel_core::failures::agent_check_unavailable;
@@ -25,7 +25,6 @@ use kapel_core::server::request;
 use kapel_project::card::ProjectKind;
 use kapel_tui::nocore::CoreAccess;
 use kapel_tui::source::Offline;
-use kapel_wire::planrebuild::from_journal;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -219,13 +218,13 @@ fn device_list(env: &dyn Fn(&str) -> Option<String>, out: &mut impl Write) -> i3
     }
 }
 
-/// Connects the device for the project of `project` on the journal of a stopped core, as `register` does.
+/// Connects the device for the project of `project` on the journal of a stopped core, or asks the running one to.
 fn device_connect(journal: &Path, socket: &Path, id: &str, project: &Path) -> Result<String, String> {
     let config = local_config_text(&|k| std::env::var(k).ok())?;
-    on_stopped_core(journal, socket, |core| {
-        let files = load_project_or(project, |name| from_journal(core.events_after(0), name))?;
-        connect_device(core, &config, id, &files.file.name)
-    })
+    let folder = std::fs::canonicalize(project).map_err(|e| format!("{}: {e}", project.display()))?;
+    let args = serde_json::json!({"id": id, "folder": folder});
+    ask_core(socket, "connect_device", &args)
+        .unwrap_or_else(|| on_stopped_core(journal, socket, |core| connect_in(core, &config, id, project)))
 }
 
 /// Journal and socket paths by the rules of this system; `None` without a home directory.
@@ -287,7 +286,7 @@ fn serve_core(
     let unpinned = build.is_none();
     let local = unpinned.then(|| kapel::localready::LocalWatch::new("claude".to_string(), config.clone()));
     let drivers = build.map(|build| build(&mut core)).transpose()?.unwrap_or_default();
-    let restored = journaled_drivers(&mut core, &drivers);
+    let restored = journaled_drivers(&mut core, &drivers, local_driver);
     let serving = Serving::default();
     // The pages know the restored projects from the start; the loop takes their drivers from the handle.
     let pages = serving_pages(

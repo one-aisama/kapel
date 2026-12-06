@@ -1,6 +1,6 @@
 //! A vanished device that answers again: checked on itself and journaled back into the pool (R-062, R-063).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use kapel_core::core::{Core, CoreError};
 use kapel_device::{DeviceCard, DeviceId, Pool, PoolState};
@@ -30,9 +30,16 @@ pub struct Returns {
     rejected: BTreeMap<String, String>,
     /// The running checks, at most one per device.
     pending: Pending<Option<Result<Value, String>>>,
+    /// The devices a check of which ended without taking them back.
+    failed: BTreeSet<String>,
 }
 
 impl Returns {
+    /// Whether a check of `name` got no answer or was refused.
+    pub fn failed(&self, name: &str) -> bool {
+        self.failed.contains(name)
+    }
+
     /// R-062, R-063: journals the checks that have ended and rechecks every device of `vanished_before`
     /// that answered the probe (its state is checking); returns the devices taken back.
     pub fn bring_back(
@@ -49,6 +56,9 @@ impl Returns {
             };
             // A rebuilt pool shows the device vanished until it answers again; a withdrawn one is dropped.
             let out = matches!(pool.state(&id), Some(PoolState::Checking | PoolState::Vanished));
+            if !matches!(ended, Some(Some(Ok(_)))) {
+                self.failed.insert(name.clone());
+            }
             let Some(Some(outcome)) = ended else { continue };
             if out && self.journal(core, &id, outcome)? {
                 back.push(name);
@@ -66,10 +76,16 @@ impl Returns {
             if let Some(job) = check.job(card) {
                 // A thread that cannot start is tried again when the device answers next.
                 self.pending.start(name, job);
-            } else if let Some(outcome) = check.recheck(card)
-                && self.journal(core, &id, outcome)?
-            {
-                back.push(name.clone());
+            } else {
+                let outcome = check.recheck(card);
+                if !matches!(outcome, Some(Ok(_))) {
+                    self.failed.insert(name.clone());
+                }
+                if let Some(outcome) = outcome
+                    && self.journal(core, &id, outcome)?
+                {
+                    back.push(name.clone());
+                }
             }
         }
         Ok(back)

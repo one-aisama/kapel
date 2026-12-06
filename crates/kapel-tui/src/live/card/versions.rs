@@ -11,11 +11,23 @@ fn line(waits: bool, row: VersionRow) -> VersionLine {
         (false, false, true) => VersionState::Waits,
         (false, false, false) => VersionState::Fast,
     };
+    let (kept, build) = match row.kept {
+        Some(record) => {
+            let short: String = record.commit.chars().take(7).collect();
+            let commands = record.commands.join("; ");
+            let build = format!("{short} {} {commands}", record.package_version);
+            let files = record.files.into_iter().map(|f| (f.path, f.sha256));
+            (files.collect(), Some(build))
+        }
+        None => (Vec::new(), None),
+    };
     VersionLine {
         version: row.version,
         state,
         commit: Some(row.commit),
         restored_of: row.restored_of,
+        kept,
+        build,
     }
 }
 
@@ -33,13 +45,14 @@ pub(super) fn versions(page: VersionsPage) -> Versions {
     let rows = page.versions.into_iter().enumerate();
     Versions {
         current_stable: current,
+        release_files_off: page.release_files_off,
         rows: rows.map(|(at, row)| line(Some(at) == waiting, row)).collect(),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use kapel_link::{Done, LinkError, Page};
+    use kapel_link::{Done, KeptFile, KeptRow, LinkError, Page};
 
     use super::*;
     use crate::data::card::CardSource;
@@ -53,6 +66,7 @@ mod tests {
             stable,
             restored_of: None,
             declined: false,
+            kept: None,
         }
     }
 
@@ -60,6 +74,7 @@ mod tests {
         let page = Page::ProjectVersions(VersionsPage {
             current_stable: current_stable.map(str::to_owned),
             versions: rows,
+            release_files_off: false,
         });
         let shown = live(Ok(page), Ok(Done { seq: None })).0.versions("p");
         shown
@@ -109,12 +124,42 @@ mod tests {
         let page = Page::ProjectVersions(VersionsPage {
             current_stable: Some("3".to_owned()),
             versions: vec![restored],
+            release_files_off: false,
         });
         let shown = live(Ok(page), Ok(Done { seq: None })).0.versions("p");
         let line = shown.and_then(|v| v.rows.into_iter().next());
         assert_eq!(
             line.map(|l| (l.commit, l.restored_of)),
             Some((Some("c3".to_owned()), Some("1".to_owned())))
+        );
+    }
+
+    #[test]
+    fn the_kept_files_the_build_record_and_the_off_flag_are_mapped() {
+        let mut kept = row("1", true);
+        kept.kept = Some(KeptRow {
+            files: vec![KeptFile {
+                path: "app.bin".to_owned(),
+                sha256: "ab12".to_owned(),
+            }],
+            commit: "0123456789".to_owned(),
+            package_version: 3,
+            commands: vec!["make".to_owned(), "make check".to_owned()],
+        });
+        let page = Page::ProjectVersions(VersionsPage {
+            current_stable: None,
+            versions: vec![kept],
+            release_files_off: true,
+        });
+        let shown = live(Ok(page), Ok(Done { seq: None })).0.versions("p");
+        assert_eq!(shown.as_ref().map(|v| v.release_files_off), Some(true));
+        let line = shown.and_then(|v| v.rows.into_iter().next());
+        assert_eq!(
+            line.map(|l| (l.kept, l.build)),
+            Some((
+                vec![("app.bin".to_owned(), "ab12".to_owned())],
+                Some("0123456 3 make; make check".to_owned())
+            ))
         );
     }
 

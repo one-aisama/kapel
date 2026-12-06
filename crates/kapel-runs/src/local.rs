@@ -31,6 +31,9 @@ const LIMITER_STDERR: &str = ".kapel-limiter-stderr";
 /// How many bytes of the end of [`LIMITER_STDERR`] are kept.
 const UNSTARTED_TEXT_BYTES: u64 = 2000;
 
+/// What is told of a gate with no result when no prepare said anything.
+const UNPREPARED_TEXT: &str = "the sandbox or a prepare of the gate could not run";
+
 /// Exit code by which the limiter says it is busy, unless the config names another.
 const DEFAULT_BUSY_CODE: i32 = 78;
 
@@ -126,11 +129,12 @@ pub struct GateRun {
     pub crashed: Vec<Crashed>,
     /// The limiter said it was busy, so the step that went through it did not run (R-072).
     pub limiter_busy: bool,
-    /// Steps that did not start, with the end of the stderr of the limiter (R-058).
+    /// Steps that did not start, with the end of the stderr of the limiter, or why the sandbox or
+    /// a prepare left the gate without a result (R-058).
     pub unstarted: Vec<Unstarted>,
 }
 
-/// A step that went through the limiter and did not start, with what the limiter said.
+/// A step that did not start, with what the limiter or a prepare said.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unstarted {
     pub step: String,
@@ -193,10 +197,18 @@ pub fn run_gate_telling(
     let store = in_use.as_ref().map(|(store, _lock)| store);
     mark_build(sandbox, store);
     if let Err(failed) = prepared(folder, sandbox, store) {
-        run.prepare_output = failed.output;
         if let Some(first) = run.gate.steps.first_mut() {
             first.exit = failed.red;
+            // Without a red code the gate has no result, so it has to say why.
+            if failed.red.is_none() {
+                let text = failed.output.clone();
+                run.unstarted.push(Unstarted {
+                    step: first.name.clone(),
+                    text: text.unwrap_or_else(|| UNPREPARED_TEXT.to_owned()),
+                });
+            }
         }
+        run.prepare_output = failed.output;
         return run;
     }
     for (step, result) in steps.iter().zip(&mut run.gate.steps) {
@@ -1387,6 +1399,24 @@ mod tests {
             let name = entry?.file_name();
             assert!(!name.to_string_lossy().starts_with("prepare.failures"), "{name:?}");
         }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_gate_with_an_unusable_sandbox_says_so() -> std::io::Result<()> {
+        let folder = Folder::new("unusable")?;
+        let sandbox = Sandbox {
+            program: "/nonexistent/bwrap".into(),
+            ..Sandbox::default()
+        };
+        let steps = [step("true", false), step("exit 0", false)];
+        let run = run_gate_report(&folder.0, &steps, &Limiter::default(), &sandbox);
+        let unstarted = Unstarted {
+            step: "true".to_owned(),
+            text: UNPREPARED_TEXT.to_owned(),
+        };
+        assert_eq!((run.gate.steps[0].exit, run.unstarted), (None, vec![unstarted]));
         Ok(())
     }
 

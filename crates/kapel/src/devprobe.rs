@@ -13,6 +13,22 @@ const STAND_INS: [(&str, &str); 3] = [
     ("cpu", "cores=0\ncpu_model=0\n"),
 ];
 
+/// A step in `cmd`, the shell the Windows plan is written for; the line goes as it is, with its own quotes.
+#[cfg(windows)]
+fn shell(line: &str) -> Command {
+    let mut shell = Command::new("cmd");
+    std::os::windows::process::CommandExt::raw_arg(shell.arg("/C"), line);
+    shell
+}
+
+/// A step in `sh`.
+#[cfg(not(windows))]
+fn shell(line: &str) -> Command {
+    let mut shell = Command::new("sh");
+    shell.args(["-c", line]);
+    shell
+}
+
 /// Runs the probe plan of this system, each step within the limit; programs are not asked.
 pub fn probe_this_device(limit: Duration) -> Result<Probed, String> {
     let steps = probe_plan(local_os(), &[]).map_err(|e| format!("device probe, step plan: {e:?}"))?;
@@ -20,7 +36,7 @@ pub fn probe_this_device(limit: Duration) -> Result<Probed, String> {
     for step in steps.iter().filter(|s| s.key != "claude_version") {
         let failed = |why: String| format!("device probe, step {}: {why}", step.key);
         let started = Instant::now();
-        let output = run_within(Command::new("sh").args(["-c", &step.command]), limit);
+        let output = run_within(&mut shell(&step.command), limit);
         // A step may end between two looks at it, so the time it took is checked as well.
         if started.elapsed() >= limit {
             return Err(failed("ran over the time limit".to_string()));

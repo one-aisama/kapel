@@ -1,7 +1,7 @@
 //! The creation session of a new project: its start, what is refused, and its launch (R-142).
 
 use crate::centerlaunch::gifted_launch;
-use crate::claudeargs::claude_args;
+use crate::claudeargs::claude_flags;
 use crate::connectionstart::apply_choice;
 use crate::host::{Host, Launching, Tag};
 use crate::localos::local_os;
@@ -135,15 +135,14 @@ fn built(
     let (mut launch, notes) = gifted_launch(&started, events, local_os(), author_rules(), String::new(), here)?;
     launch.args.extend(extra);
     let record = started.record;
-    let folder = Path::new(&record.folder);
     Ok(Launching {
-        folder: None,
+        folder: Some(PathBuf::from(&record.folder)),
         tag: Tag {
             record: record.clone(),
             unit: String::new(),
         },
-        program: "sh".into(),
-        args: claude_args(&record, &parts.claude, folder, launch.args),
+        program: parts.claude.clone(),
+        args: claude_flags(&record, launch.args),
         hooks: launch.hooks,
         rule: launch.rule,
         prompt: started.prompt,
@@ -193,7 +192,7 @@ fn listed(items: &[String]) -> String {
     items.join(", ")
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::serve::tests::sample;
@@ -224,17 +223,12 @@ mod tests {
         core.record(registered.ok_or("already registered")?.1)?;
         let created = json!({"seq": 0, "kind": "project_created", "project": "demo", "who": {"role": "owner"}});
         core.record(serde_json::from_value(created)?)?;
-        let claude = dir.0.join("claude");
-        let script = r#"#!/bin/sh
-{ pwd -P; while read -r line; do printf '%s\n' "$line"; case "$line" in *'"type":"user"'*) break ;; esac; done
-} > "$0.part" && mv "$0.part" "$0.seen"
-cat > /dev/null
-"#;
-        // A child writes the script: no handle of this process can keep it busy when it is run.
-        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
-        let mut sh = std::process::Command::new("sh");
-        sh.args(["-c", write, "sh", script]).arg(&claude);
-        assert!(sh.status()?.success());
+        let line_file = dir.0.join("claude.line");
+        let script = format!(
+            "note-args\nread-note\t\"type\":\"user\"\t{}\ndrain\n",
+            line_file.display()
+        );
+        let claude = crate::standin::install(&dir.0, "claude", &script)?;
         let parts = CreationParts {
             host: Arc::new(Host::new()?),
             claude: claude.to_string_lossy().into_owned(),
@@ -252,17 +246,18 @@ cat > /dev/null
             system: "web".into(),
         };
         let record = launch_creation(&parts, &mut core, &new)?;
-        let seen_file = dir.0.join("claude.seen");
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !seen_file.exists() && Instant::now() < deadline {
+        let mut line = String::new();
+        while !line.ends_with('\n') && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
+            line = std::fs::read_to_string(&line_file).unwrap_or_default();
         }
-        let seen = std::fs::read_to_string(&seen_file)?;
-        assert_eq!(
-            seen.lines().next().map(Path::new),
-            Some(folder.canonicalize()?.as_path())
-        );
-        assert!(seen.contains("Create the new project"), "{seen}");
+        assert!(line.contains("Create the new project"), "{line}");
+        let mut seen_file = claude.into_os_string();
+        seen_file.push(".seen");
+        let seen = std::fs::read_to_string(seen_file)?;
+        let cwd = seen.lines().next().ok_or("no working folder")?;
+        assert_eq!(Path::new(cwd).canonicalize()?, folder.canonicalize()?);
         let mut events = core.events_after(0).iter().map(|r| r.event());
         let event = events
             .find(|e| e.kind == "session_created")

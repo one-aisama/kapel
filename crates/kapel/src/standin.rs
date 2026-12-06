@@ -209,6 +209,22 @@ fn add_rule(rules: &mut Vec<Rule>, line: &str, n: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// Copies the program through a child process: a write handle held here could be
+/// copied into another thread's fork and make starting the copy fail as "Text file busy".
+#[cfg(unix)]
+fn copy_program(source: &Path, target: &Path) -> std::io::Result<()> {
+    let status = std::process::Command::new("cp").arg(source).arg(target).status()?;
+    if !status.success() {
+        return Err(std::io::Error::other(format!("copying {}: {status}", target.display())));
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn copy_program(source: &Path, target: &Path) -> std::io::Result<()> {
+    std::fs::copy(source, target).map(drop)
+}
+
 /// Makes the stand-in program available as `folder/name` with `script` beside it; returns its path.
 pub fn install(folder: &Path, name: &str, script: &str) -> std::io::Result<PathBuf> {
     let exe = format!("standin_claude{}", std::env::consts::EXE_SUFFIX);
@@ -225,7 +241,7 @@ pub fn install(folder: &Path, name: &str, script: &str) -> std::io::Result<PathB
     let target = folder.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     let _ = std::fs::remove_file(&target);
     if std::fs::hard_link(&source, &target).is_err() {
-        std::fs::copy(&source, &target)?;
+        copy_program(&source, &target)?;
     }
     std::fs::write(target.with_extension("script"), script)?;
     Ok(target)

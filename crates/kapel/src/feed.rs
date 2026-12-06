@@ -27,7 +27,7 @@ use crate::drive::Feed;
 use crate::fastdesk::FastDesk;
 use crate::findingsjournal::FindingsJournal;
 use crate::fullrunner::FullRunner;
-use crate::gatejob::{gate_steps, spawn_gate_telling, with_system_checks};
+use crate::gatejob::{gate_steps, quarantined, spawn_gate_telling, with_system_checks};
 use crate::handin_end::{EndedTurn, HandInEnds, Read};
 use crate::host::{Host, HostEvent, Seen, Tag};
 use crate::linebatch::LineBatch;
@@ -372,6 +372,7 @@ impl Feed for LocalFeed {
         let parts = &self.parts;
         let mut signals = lostfeed::signals(core, &parts.project.name, &parts.host, &mut self.finished);
         signals.extend(self.resume.signals(core, &parts.project.name, &parts.plan));
+        self.resume.reopen(&parts.units, &mut self.reviews);
         self.stops.apply(&self.parts.host, &mut self.stopped, &mut self.held);
         let (repo, host) = (&parts.repo, &parts.host);
         crate::dropped::close(core, repo, &parts.project.name, host, &mut self.stopped);
@@ -583,6 +584,7 @@ impl Feed for LocalFeed {
                 let (started, suites) = (Some(started), Suites::of(&parts.project, events));
                 let findings = Some(self.findings.sender());
                 let mutants = parts.project.mutants.clone();
+                let quarantined = quarantined(events, &parts.project.name);
                 spawn_gate_telling(
                     repo,
                     units,
@@ -597,6 +599,7 @@ impl Feed for LocalFeed {
                     findings,
                     mutants,
                     pick.clone(),
+                    quarantined,
                 )
             },
         ));
@@ -1334,7 +1337,7 @@ mod tests {
             env_version = "1"
             roles.executor = { model = "model-a", effort = "medium" }
             roles.reviewer = { model = "model-b", effort = "high" }
-            gate = [{ name = "ok", run = "true", timeout = 60 }]
+            gate = [{ name = "ok", run = "true", timeout = 60, windows = true }]
         "#;
         let plan = kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?;
         let feed = LocalFeed::new(FeedParts {

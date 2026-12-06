@@ -75,6 +75,8 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("script_after_repeats", 3),
     // Longest estimated length in seconds of one part of a listed suite (R-071).
     ("run_part_secs", 120),
+    // Most edit units one original unit gets from its reviews; the rest of the findings go to the project's notes (R-051, R-058).
+    ("edit_units_per_unit", 3),
 ];
 
 /// Prefix of the per-project run share settings; a project that has none has weight 1 (R-066).
@@ -331,6 +333,7 @@ mod tests {
         for (name, value) in want {
             assert_eq!(s.get(name), Some(value), "{name}");
         }
+        assert_eq!(s.get("edit_units_per_unit"), Some(3));
         assert_eq!(s.get("nope"), None);
         assert_eq!(Settings::default_of("merge_window"), Some(4));
         assert_eq!(Settings::default_of("base_review_rounds"), Some(4));

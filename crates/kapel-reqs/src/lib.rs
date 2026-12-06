@@ -6,6 +6,7 @@ pub mod doc;
 pub mod form;
 pub mod freshness;
 mod impact;
+pub mod kindsfound;
 pub mod outline;
 pub mod ready;
 pub mod recovered;

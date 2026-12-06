@@ -293,6 +293,12 @@ const CHECKS: &[(&str, Class, &str, &str)] = &[
     ),
 ];
 
+/// Checks that carry their own scope lines: name, text. Each is a quality check with the id `check-<name>`.
+const OWN_CHECKS: &[(&str, &str)] = &[(
+    "ui_accessibility",
+    include_str!("../../../templates/default-system/checks/ui_accessibility.sh"),
+)];
+
 /// Signs of a language: name, text.
 const SIGNS: &[(&str, &str)] = &[
     (
@@ -335,11 +341,15 @@ pub fn elements() -> Vec<Element> {
         let text = format!("#!/bin/bash\n#kapel step: {step}\n{body}");
         element(id.to_string(), ElementKind::Check, *class, &text)
     });
+    let own = OWN_CHECKS
+        .iter()
+        .map(|(name, text)| element(format!("check-{name}"), ElementKind::Check, Class::Quality, text));
     let signs = SIGNS
         .iter()
         .map(|(name, text)| element(format!("signs-{name}"), ElementKind::Signs, Class::Quality, text));
     settings
         .chain(checks)
+        .chain(own)
         .chain(signs)
         .chain(norms)
         .chain(rules)
@@ -663,7 +673,6 @@ mod tests {
         line: &str,
         exit: i32,
     ) -> Result<(i32, String), String> {
-        use std::os::unix::fs::PermissionsExt;
         use std::process::Command;
         let dir = std::env::temp_dir().join(format!("kapel-static-{}-{name}", std::process::id()));
         std::fs::create_dir_all(dir.join("bin")).map_err(|x| x.to_string())?;
@@ -675,12 +684,11 @@ mod tests {
         if !program.is_empty() {
             let tool = dir.join(program);
             std::fs::create_dir_all(tool.parent().ok_or("no parent")?).map_err(|x| x.to_string())?;
-            std::fs::write(
+            crate::testdir::write_exec(
                 &tool,
-                format!("#!/bin/sh\n[ -z '{args}' ] || [ \"$*\" = '{args}' ] || exit 2\necho '{line}'\nexit {exit}\n"),
+                &format!("#!/bin/sh\n[ -z '{args}' ] || [ \"$*\" = '{args}' ] || exit 2\necho '{line}'\nexit {exit}\n"),
             )
             .map_err(|x| x.to_string())?;
-            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).map_err(|x| x.to_string())?;
         }
         std::os::unix::fs::symlink("/usr/bin/sed", dir.join("bin/sed")).map_err(|x| x.to_string())?;
         let out = Command::new("/bin/bash")
@@ -715,7 +723,7 @@ mod tests {
             "error: no such command: `clippy`",
             101,
         )?;
-        assert_eq!(code, 78);
+        assert_eq!(code, 69);
         assert!(
             out.contains("missing-tool: cargo-clippy\n") && !out.contains("finding"),
             "{out}"
@@ -728,7 +736,7 @@ mod tests {
             "error: cargo-clippy is not installed for the toolchain stable",
             1,
         )?;
-        assert_eq!(code, 78);
+        assert_eq!(code, 69);
         assert!(
             out.contains("missing-tool: cargo-clippy\n") && !out.contains("finding"),
             "{out}"
@@ -740,10 +748,10 @@ mod tests {
             "{out}"
         );
         let (code, out) = analyse("no-cargo", "Cargo.toml", "", "", "", 0)?;
-        assert_eq!((code, out.contains("missing-tool: cargo-clippy")), (78, true));
+        assert_eq!((code, out.contains("missing-tool: cargo-clippy")), (69, true));
         assert_eq!(analyse("none", "notes.txt", cargo, "", wrong, 101)?, (0, String::new()));
         let (code, out) = analyse("python", "pyproject.toml", "", "", "", 0)?;
-        assert_eq!(code, 78);
+        assert_eq!(code, 69);
         assert!(
             out.contains("note: bandit is not installed") && out.contains("missing-tool: bandit\n"),
             "{out}"
@@ -763,7 +771,7 @@ mod tests {
             0
         );
         let (code, out) = analyse("ts-missing", "package.json", "", "", "", 0)?;
-        assert_eq!(code, 78);
+        assert_eq!(code, 69);
         assert!(
             out.contains("missing-tool: eslint\n") && !out.contains("finding"),
             "{out}"
@@ -992,5 +1000,75 @@ mod tests {
                 .starts_with("Do the tests cover the boundary values and the invalid inputs")
         );
         Ok(())
+    }
+
+    #[test]
+    fn the_accessibility_check_reads_as_a_gate_check_and_only_a_user_interface_runs_it() -> Result<(), String> {
+        use kapel_env::change::Actor;
+        use kapel_env::package::{Package, Version};
+        use kapel_journal::Who;
+        use kapel_model::Role;
+        use kapel_system::{record::Author, system::System};
+        use kapel_wire::systemchecks::system_checks_when;
+        use kapel_wire::systemword::{Asked, create_system};
+        let package = crate::wire_register::default_package()?;
+        assert_eq!(package.validate(), Ok(()));
+        let both: Vec<_> = elements()
+            .into_iter()
+            .filter(|e| e.id.ends_with("ui_accessibility"))
+            .collect();
+        let e = both
+            .iter()
+            .find(|e| e.kind == ElementKind::Check)
+            .cloned()
+            .ok_or("the check is missing")?;
+        assert_eq!((e.kind, e.class, e.enabled), (ElementKind::Check, Class::Quality, true));
+        let scope = read_scope(&e.text).map_err(|x| x.to_string())?;
+        assert_eq!(scope.step, Step::Gate);
+        assert_eq!(scope.setting.as_deref(), Some("ui_accessibility"));
+        assert_eq!(scope.setting_value.as_deref(), Some("check"));
+        assert_eq!(scope.when_key.as_deref(), Some("user_interface"));
+
+        let dir = std::env::temp_dir().join(format!("kapel-ui-access-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        let mut core = kapel_core::core::Core::open(&dir.join("j.jsonl")).map_err(|x| x.to_string())?;
+        let who = Who {
+            role: Role::Center,
+            session: Some("s7".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who).map_err(|x| format!("{x:?}"))?;
+        let asked = Asked {
+            project: "p",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let web = System {
+            name: "web".into(),
+            logic: "build in steps".into(),
+            steps: vec![],
+            rules: vec![],
+            utilities: vec![],
+            hooks: vec![],
+            watchers: vec![],
+            counters: vec![],
+            plan_template: "template".into(),
+            package: Package {
+                version: Version(1),
+                elements: both,
+                docs: vec![],
+            },
+        };
+        create_system(&mut core, asked, web).map_err(|x| format!("{x:?}"))?;
+        let given = serde_json::json!({"seq": 0, "kind": "unit_given_out", "project": "p", "unit": "U-1",
+            "who": {"role": "program"}, "data": {"system": "web"}});
+        core.record(serde_json::from_value(given).map_err(|x| x.to_string())?)
+            .map_err(|x| x.to_string())?;
+        for (has, want) in [(false, 0), (true, 1)] {
+            let got = system_checks_when("p", "U-1", core.events_after(0), &|key| has && key == "user_interface");
+            assert_eq!(got.map_err(|x| x.to_string())?.len(), want);
+        }
+        std::fs::remove_dir_all(&dir).map_err(|x| x.to_string())
     }
 }

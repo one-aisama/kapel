@@ -1,6 +1,6 @@
 //! The project review of the requirements by a reviewer with no tools (R-028, R-109, R-057).
 
-use crate::claudeargs::claude_args;
+use crate::claudeargs::claude_flags;
 use kapel_claude::incoming::Incoming;
 use kapel_claude::session::{Answer, Session};
 use kapel_gate::reviewtask::parse_verdict;
@@ -128,7 +128,7 @@ pub fn review_requirements(
     timeout: Duration,
 ) -> Result<(bool, String), String> {
     let record = review_record(folder, session, model, effort)?;
-    let args = claude_args(&record, claude, folder, vec!["--tools".into(), String::new()]);
+    let args = claude_flags(&record, vec!["--tools".into(), String::new()]);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -143,7 +143,7 @@ pub fn review_requirements(
         _ => None,
     });
     let text = runtime.block_on(async {
-        let mut session = Session::start("sh", &args, &[], &[], rule)
+        let mut session = Session::start_in(claude, &args, &[], &[], rule, Some(folder))
             .await
             .map_err(|e| format!("{REVIEWER_FAILED}{e}"))?;
         let ask = format!(
@@ -177,7 +177,6 @@ pub fn review_requirements(
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     /// A stand-in claude: answers each user message with `$ANSWER` and tells whether it saw `--tools ""`.
     fn script(answer: &str) -> String {
@@ -198,8 +197,7 @@ done
 
     fn review(dir: &Path, name: &str, body: &str, text: &str, timeout: Duration) -> Result<(bool, String), String> {
         let path = dir.join(name);
-        std::fs::write(&path, body).map_err(|e| e.to_string())?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+        crate::testdir::write_exec(&path, body).map_err(|e| e.to_string())?;
         review_requirements(&path.to_string_lossy(), dir, "review", "m", Effort::Low, text, timeout)
     }
 
