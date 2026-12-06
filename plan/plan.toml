@@ -30817,3 +30817,15 @@ files = ["crates/kapel/src/wire_versions.rs", "crates/kapel/src/wire_rollback.rs
 size = 100
 check = "cargo test -p kapel"
 what = """R-152. In crates/kapel/src/wire_versions.rs, where the owner's answer releases a version to stable (answer_version and what it calls), call kapel_wire::releaserun::run_release with a run closure that runs a release check in the commit of the version (the way the skeleton checks are run in crates/kapel/src/wire_skeleton.rs) and a read closure that reads a file of that checkout; when it gives Kept, record it with kapel_wire::releasekeepwire::record; a refusal stops the release and is returned as the owner's sentence. Update the callers and tests that the changed signatures reach (wire_rollback.rs, wire_steps.rs, tests/local_run.rs). Test: a release check that prints a file line keeps the file with its hash on release; the setting off keeps nothing. Draft: the dropped unit's code is on branch unit/U-2723 (`git show unit/U-2723:crates/kapel/src/wire_versions.rs`); take only this part."""
+
+# ---------- units added by a sub-center for item P-051: Windows check of main is red: a test gives the check word test, a bash builtin that is no program on Windows
+
+[[unit]]
+id = "U-2781"
+item = "P-051"
+title = "Small edit unit test: the check is a real program on every system"
+deps = []
+files = ["crates/kapel-wire/src/centerplan.rs"]
+size = 3
+check = "cargo test -p kapel-wire -- a_small_edit_unit_is_in_the_view_once_and_is_given_out"
+what = """In crates/kapel-wire/src/centerplan.rs the test a_small_edit_unit_is_in_the_view_once_and_is_given_out builds a Mark with check "test". The check start rule (checkcmd::startable) accepts it on Unix, where test is a shell builtin, but refuses it on Windows (the first word is not a program). Change that check to "cargo test", which is a program on every system. Change nothing else."""
