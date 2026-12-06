@@ -7,7 +7,7 @@ use kapel_project::template::Step;
 
 /// How the evidence of the Description step is written, with an example of its fields.
 const DESCRIPTION_EVIDENCE: &str = r#"
-Write its evidence to the file .kapel/template/description.toml with the fields task (the task in brief), goal, in_scope and out_of_scope (what is in and what is not), scenarios (each with text and check), constraints, and unclear (each with mark, question and 2 or 3 options; an empty list when nothing is unclear). An example of the format, not of the content:
+Write its evidence to the file .kapel/template/description.toml with the fields task (the task in brief), goal, in_scope and out_of_scope (what is in and what is not), scenarios (each with text and check), constraints, unclear (each with mark, question and 2 or 3 options; an empty list when nothing is unclear), and kinds (the kinds of the project that pick its code rules, from ui, database, api, web; an empty list for a small tool; the owner sees them in the journal). An example of the format, not of the content:
 ```toml
 task = "a todo list"
 goal = "track tasks"
@@ -16,6 +16,7 @@ out_of_scope = ["sharing"]
 scenarios = [{ text = "add a task", check = "the task is listed" }]
 constraints = ["works offline"]
 unclear = [{ mark = "storage", question = "Where are tasks kept?", options = ["a file", "a database"] }]
+kinds = ["ui"]
 ```"#;
 
 const PRINCIPLES_EVIDENCE: &str = "
@@ -141,6 +142,12 @@ mod tests {
         let plan = kapel_plan::parse_plan(example(Step::Plan)?).map_err(|error| format!("{error:?}"))?;
         assert_eq!((plan.items.len(), plan.units.len()), (1, 1));
         Ok(())
+    }
+
+    #[test]
+    fn the_description_note_names_the_kinds_and_says_the_owner_sees_them() {
+        let note = evidence(Step::Description);
+        assert!(note.contains("kinds") && note.contains("owner sees them"));
     }
 
     #[test]
