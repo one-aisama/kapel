@@ -70,7 +70,11 @@ impl Drop for Dir {
 /// The served project with the connected device `dev-a`, probed every second and lost after 15 silent
 /// seconds, far above one slow probe of the stand-in ssh on a loaded machine.
 fn served(tag: &str) -> R<(Dir, Core, Driver)> {
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-device-return-{tag}-{}", std::process::id())));
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    let name = format!("kapel-device-return-{tag}-{}-{stamp}", std::process::id());
+    let dir = Dir(std::env::temp_dir().join(name));
     let mut sh = Command::new("sh");
     sh.args(["-c", SETUP, "sh"]).arg(&dir.0).args([PROJECT, PLAN, SSH]);
     assert!(sh.status()?.success());
