@@ -349,6 +349,7 @@ impl LocalHarness {
         let read = self.read_limit.map(|lines| ReadGuard {
             limit_lines: usize::try_from(lines).unwrap_or(usize::MAX),
             folder: folder.to_path_buf(),
+            counter: None,
         });
         let extras = SessionExtras {
             tools: vec![Box::new(PlanTools(brief)), Box::new(code)],

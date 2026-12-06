@@ -1,7 +1,9 @@
 //! Hard write guard: the PreToolUse hook, its answer and the rule of a session (R-057).
 
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use kapel_claude::Incoming;
 use kapel_claude::outgoing::{HookSpec, is_pre_tool_use};
@@ -40,6 +42,20 @@ fn read_hook() -> HookSpec {
     }
 }
 
+/// Counts the lines of the file a `Read` names, by its path text; `None` when it cannot tell.
+#[derive(Clone)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the counter type is fixed by the unit and named once"
+)]
+pub struct LineCounter(pub Arc<dyn Fn(&str) -> Option<usize> + Send + Sync>);
+
+impl fmt::Debug for LineCounter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("LineCounter")
+    }
+}
+
 /// The limit on reading a whole file (R-093).
 #[derive(Debug, Clone)]
 pub struct ReadGuard {
@@ -47,6 +63,8 @@ pub struct ReadGuard {
     pub limit_lines: usize,
     /// The folder a relative `file_path` resolves against.
     pub folder: PathBuf,
+    /// Counts the lines through a source instead of opening a file under `folder`.
+    pub counter: Option<LineCounter>,
 }
 
 impl ReadGuard {
@@ -75,12 +93,19 @@ impl ReadGuard {
                 .is_some_and(|n| usize::try_from(n).is_ok_and(|n| n <= limit)),
             None => given("offset").is_some(),
         };
-        let full = self.folder.join(path);
-        // Only a regular file is opened: reading a pipe or a device might never end.
-        if narrow || !full.is_file() {
+        if narrow {
             return None;
         }
-        let lines = fs::read_to_string(full).ok()?.lines().count();
+        let lines = if let Some(counter) = &self.counter {
+            (counter.0)(path)?
+        } else {
+            let full = self.folder.join(path);
+            // Only a regular file is opened: reading a pipe or a device might never end.
+            if !full.is_file() {
+                return None;
+            }
+            fs::read_to_string(full).ok()?.lines().count()
+        };
         if lines <= limit {
             return None;
         }
@@ -542,7 +567,11 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         fs::create_dir_all(&folder).expect("folder");
         fs::write(folder.join("short.rs"), "a\nb\nc\n").expect("short");
         fs::write(folder.join("long.rs"), "a\nb\nc\nd\n").expect("long");
-        ReadGuard { limit_lines: 3, folder }
+        ReadGuard {
+            limit_lines: 3,
+            folder,
+            counter: None,
+        }
     }
 
     #[test]
@@ -589,6 +618,40 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = ["a.rs"], size = 
         let long = json!({ "file_path": "long.rs" });
         assert_eq!(rule(&callback(hook("Write", &long))), Some(Answer::Continue));
         assert_eq!(noted(&notes), []);
+    }
+
+    #[test]
+    fn a_counter_replaces_opening_the_file() {
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counting = |answer: Option<usize>| {
+            let asked = asked.clone();
+            LineCounter(Arc::new(move |_: &str| {
+                asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                answer
+            }))
+        };
+        let mut guard = read_guard("counter");
+        let notes = Notes::default();
+        let whole = json!({ "file_path": "remote.rs" });
+        guard.limit_lines = 100;
+        guard.counter = Some(counting(Some(500)));
+        let why = guard.refusal(&whole, &notes).expect("refused");
+        assert!(
+            why.contains("remote.rs has 500 lines") && why.contains("limit of 100"),
+            "{why}"
+        );
+        let note = (
+            "read_refused".to_string(),
+            json!({ "path": "remote.rs", "lines": 500, "limit": 100 }),
+        );
+        assert_eq!(noted(&notes), [note]);
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let offset = json!({ "file_path": "remote.rs", "offset": 5 });
+        assert_eq!(guard.refusal(&offset, &notes), None);
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+        guard.counter = Some(counting(None));
+        assert_eq!(guard.refusal(&whole, &notes), None);
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     #[test]
