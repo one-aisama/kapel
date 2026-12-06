@@ -79,7 +79,7 @@ mod tests {
             what: "w".to_string(),
             files: vec!["a.rs".to_string()],
             size,
-            check: "true".to_string(),
+            check: "cargo test".to_string(),
             needs: None,
         };
         let mut case = Case {
