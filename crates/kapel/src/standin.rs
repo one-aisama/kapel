@@ -97,13 +97,14 @@ mod tests {
 
     #[test]
     fn exitpat_ends_before_print() {
-        let (r, o, _, _) = go("until\tgo\tbye\nprint\tno\n", "x\nbye\n");
-        assert_eq!((r, o.as_str()), (Ok(0), ""));
+        let (r, o, _, rest) = go("until\tgo\tbye\nprint\tno\n", "x\nbye\ngo\n");
+        assert_eq!((r, o.as_str(), rest.as_str()), (Ok(0), "", "go\n"));
     }
 
     #[test]
     fn read_at_end_and_exit_code() {
-        assert_eq!(go("read\nprint\tno\n", "").1, "");
+        let (r, o, ..) = go("read\nprint\tno\n", "");
+        assert_eq!((r, o.as_str()), (Ok(0), ""));
         assert_eq!(go("read\nexit\t7\nprint\tno\n", "x\n").0, Ok(7));
     }
 
