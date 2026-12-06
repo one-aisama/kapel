@@ -1,6 +1,6 @@
 //! Baseline entries of the requirements in the journal: the first from the base version step, later ones from baseline_made.
 
-use crate::steplog::baseline;
+use crate::steplog::first_baseline;
 use kapel_journal::{Event, Recorded, Who};
 use serde_json::Value;
 
@@ -31,7 +31,7 @@ fn text(data: &Value, key: &str) -> String {
 
 /// The entries of the project: the first baseline from the base version step, then the baseline_made events.
 pub fn entries(project: &str, events: &[Recorded]) -> Vec<Entry> {
-    let Some(first) = baseline(project, events) else {
+    let Some(first) = first_baseline(project, events) else {
         return Vec::new();
     };
     let sha = events

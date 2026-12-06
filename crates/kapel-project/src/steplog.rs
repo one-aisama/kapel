@@ -1,5 +1,6 @@
 //! Template steps kept in the journal: the step event, progress and recording (R-109).
 
+use crate::baselinelog::current;
 use crate::card::ProjectKind;
 use crate::registry::registry;
 use crate::rulescore::RulesCore;
@@ -36,8 +37,13 @@ pub fn progress(project: &str, events: &[Recorded]) -> Progress {
 }
 
 /// The number kept by the base version step event that `progress` counts.
-pub fn baseline(project: &str, events: &[Recorded]) -> Option<u32> {
+pub fn first_baseline(project: &str, events: &[Recorded]) -> Option<u32> {
     replay(project, events).baseline
+}
+
+/// The current baseline: the latest made one, else the number of the counted base version step event.
+pub fn baseline(project: &str, events: &[Recorded]) -> Option<u32> {
+    current(project, events)
 }
 
 /// The rules core kept by the Principles step event that `progress` counts.
@@ -499,14 +505,26 @@ mod tests {
             }
             if evidence.step() == Step::Structure {
                 assert_eq!(baseline("p", &events), Some(1));
+                let made = crate::baselinelog::event("p", who.clone(), &events, "other", "what", "why");
+                journal.append(made.map_err(|e| format!("{e:?}"))?)?;
+                let events = read_all(&path)?.events;
+                assert_eq!(baseline("p", &events), Some(2));
                 let mut structure = sample.structure.clone();
+                structure.tie(1);
+                let old = Evidence::Structure {
+                    structure: &structure,
+                    baseline: 1,
+                };
+                let refused = record("p", &events, who.clone(), &old);
+                assert_eq!(refused, Err(RecordStepError::OtherBaseline));
                 structure.tie(2);
-                let other = Evidence::Structure {
+                let current = Evidence::Structure {
                     structure: &structure,
                     baseline: 2,
                 };
-                let refused = record("p", &events, who.clone(), &other);
-                assert_eq!(refused, Err(RecordStepError::OtherBaseline));
+                let event = record("p", &events, who.clone(), &current).map_err(|e| format!("{e:?}"))?;
+                journal.append(event)?;
+                continue;
             }
             let event = record("p", &events, who.clone(), evidence).map_err(|e| format!("{e:?}"))?;
             journal.append(event)?;

@@ -17,7 +17,7 @@ use kapel_gate::steps::Gate;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::{Role, RunOutcome};
 use kapel_runs::local::{GateRun, Step};
-use kapel_runs::run::RunId;
+use kapel_runs::run::{Requirements, RunId};
 use kapel_sessions::RejectReason;
 use kapel_wire::buildloop::Signal;
 use kapel_wire::gatefp::gate_env_key;
@@ -33,7 +33,9 @@ use crate::gatetests;
 use crate::limiterwait::{SlotDesk, is_busy};
 use crate::mutantrun::MutantAsk;
 use crate::othersystems::OtherSystems;
+use crate::placer::Placer;
 use crate::remoteclone::RemoteRepo;
+use crate::retryfit::place_fit;
 use crate::retryplace::{self, LOCAL_DEVICE, device_name};
 use crate::reviewjournal::accepted_hand_in;
 use crate::touched;
@@ -45,6 +47,8 @@ const RETRY_SECS: u64 = 5;
 
 /// The ssh devices, by id.
 type Fleet = BTreeMap<String, Arc<RemoteRepo>>;
+/// The fleet and the capacity a try is placed by.
+type Placing<'a> = (&'a Fleet, Option<&'a Placer>);
 
 /// What every pending review of one project shares.
 pub struct ReviewCtx<'a> {
@@ -109,6 +113,8 @@ pub struct Reviews {
     others: OtherSystems,
     /// The devices a further try of a unit gate may run on.
     fleet: Fleet,
+    /// The device pool capacity a further try is placed by (R-067).
+    capacity: Option<Placer>,
     /// The mutants of a gate retried on another device, with the units folder as `folder`; none
     /// when the project has no `[mutants]`.
     mutants: Option<MutantAsk>,
@@ -123,6 +129,11 @@ impl Reviews {
     pub fn set_fleet(&mut self, fleet: Fleet) {
         self.fleet = fleet.clone();
         self.others = OtherSystems::new(fleet);
+    }
+
+    /// Sets the capacity a further try of a gate is placed by, so a busy device is skipped (R-067).
+    pub fn set_capacity(&mut self, capacity: Option<Placer>) {
+        self.capacity = capacity;
     }
 
     /// Sets the mutants a green gate retried on another device runs here (R-056).
@@ -266,7 +277,11 @@ impl Reviews {
                 ctx,
                 &unit,
                 commands,
-                (&mut self.others, (&self.fleet, &self.mutants), steps),
+                (
+                    &mut self.others,
+                    ((&self.fleet, self.capacity.as_ref()), &self.mutants),
+                    steps,
+                ),
                 spawn,
             ) {
                 Ok(Some(signal)) => {
@@ -319,7 +334,7 @@ impl Pending {
         events: &[Recorded],
         ctx: &ReviewCtx,
         unit: &str,
-        (fleet, mutants, steps): (&Fleet, &Option<MutantAsk>, &SystemSteps<'_>),
+        (fleet, mutants, steps): (Placing<'_>, &Option<MutantAsk>, &SystemSteps<'_>),
         spawn: &mut SpawnGate<'_>,
     ) -> Result<(), String> {
         let tries = events.iter().map(Recorded::event).filter(|e| {
@@ -328,7 +343,8 @@ impl Pending {
                 && e.unit.as_deref() == Some(unit)
                 && e.commit.as_deref() == Some(self.commit.as_str())
         });
-        let remote = retryplace::place(fleet, ctx.system, tries.count() as u64);
+        let attempt = tries.count() as u64;
+        let remote = place_fit(fleet.0, ctx.system, attempt, fleet.1, &Requirements::default());
         self.device = device_name(remote.as_deref()).to_owned();
         let Some(remote) = remote else {
             let (sender, started) = channel();
@@ -366,7 +382,7 @@ impl Pending {
         ctx: &ReviewCtx,
         unit: &str,
         commands: &GateCommands<'_>,
-        (others, (fleet, mutants), steps): (&mut OtherSystems, (&Fleet, &Option<MutantAsk>), &SystemSteps<'_>),
+        (others, (fleet, mutants), steps): (&mut OtherSystems, (Placing<'_>, &Option<MutantAsk>), &SystemSteps<'_>),
         spawn: &mut SpawnGate<'_>,
     ) -> Result<Option<Signal>, String> {
         if !accepted_hand_in(core.events_after(0), ctx.project, unit, &self.commit)? {
@@ -379,6 +395,7 @@ impl Pending {
                     self.version = crate::wire_guard::package_version(ctx.project, unit, core.events_after(0));
                     let events = core.events_after(0);
                     let (names, commands): (Vec<_>, Vec<_>) = commands(events, unit).into_iter().unzip();
+                    let commands = crate::gatejob::keyed(commands, mutants.as_ref().map(|ask| &ask.commands));
                     self.input = GateInput::of(ctx.project, ctx.env_version, unit, events, commands);
                     let find = |input: &GateInput| input.find(events, ctx.project, &self.commit);
                     self.gate = self.input.as_ref().and_then(find);
@@ -495,14 +512,17 @@ impl Pending {
 
     /// Whether the gate without a result is to be started again: journaled as gate_retried, and
     /// never without that record. The unit's failure counter does not grow (R-064).
-    fn retried(&self, core: &mut Core, ctx: &ReviewCtx, unit: &str, fleet: &Fleet) -> bool {
+    fn retried(&self, core: &mut Core, ctx: &ReviewCtx, unit: &str, fleet: Placing<'_>) -> bool {
         let Some(number) = gatecache::next_try(core.events_after(0), ctx.project, unit, &self.commit) else {
             return false;
         };
         let data = serde_json::json!({"try": number});
         let mut event = program_event(ctx, gatecache::RETRIED, unit, data);
         event.commit = Some(self.commit.clone());
-        event.device = Some(device_name(retryplace::place(fleet, ctx.system, number).as_deref()).to_owned());
+        event.device = Some(
+            device_name(place_fit(fleet.0, ctx.system, number, fleet.1, &Requirements::default()).as_deref())
+                .to_owned(),
+        );
         record(core, event)
     }
 
@@ -1001,8 +1021,15 @@ mod tests {
     #[test]
     #[cfg(target_os = "linux")]
     fn a_gate_without_a_result_is_retried_on_a_fleet_device_when_there_is_one() -> R {
+        use crate::placer::Offer;
         use crate::remoteclone::tests::{Fixture, LOCAL_SH};
-        for (label, devices, starts, device) in [("moved", 1, 1, "dev-a"), ("stays", 0, 2, "local")] {
+        use kapel_runs::device::DeviceView;
+        let cases = [
+            ("moved", 1, false, 1, "dev-a"),
+            ("stays", 0, false, 2, "local"),
+            ("busy", 1, true, 2, "local"),
+        ];
+        for (label, devices, busy, starts, device) in cases {
             let (mut temp, fixture) = (Temp::new(label)?, Fixture::new(&format!("reviews-{label}"), LOCAL_SH));
             let (commit, repo) = (fixture.commit(), fixture.0.join("repo"));
             let data = json!({"unit": "U-1", "commit": commit, "session": "1"});
@@ -1016,6 +1043,23 @@ mod tests {
             let mut reviews = Reviews::default();
             let fleet = std::iter::repeat_with(|| ("dev-a".to_owned(), Arc::new(fixture.remote())));
             reviews.set_fleet(fleet.take(devices).collect());
+            if busy {
+                let placer = Placer::default();
+                let view = DeviceView {
+                    name: "dev-a".to_owned(),
+                    os: kapel_runs::run::Os::Linux,
+                    programs: Default::default(),
+                    total_memory_mb: 1024,
+                    free_memory_mb: 1024,
+                    free_cpu_percent: 5,
+                };
+                placer.publish(Offer {
+                    views: vec![view],
+                    min_free_cpu: 10,
+                    ..Offer::default()
+                });
+                reviews.set_capacity(Some(placer));
+            }
             reviews.handed_in("U-1", &commit, &commit);
             reviews.answer(&mut temp.1, &ctx, "U-1", "2", Some("VERDICT: pass\nfine"));
             let steps = |_, _: &str, _| {
@@ -1322,6 +1366,54 @@ mod tests {
         let ran = events.filter(|e| e.kind == "unit_gate_ran");
         let devices: Vec<_> = ran.map(|e| e.device.as_deref()).collect();
         assert_eq!(devices, [Some("local"); 2]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_gatejob_key_keeps_a_gate_stored_without_mutants_from_being_reused() -> R {
+        use crate::mutantlist::ListAsk;
+        let mut temp = Temp::new("mutant-key")?;
+        temp.hand_in()?;
+        temp.write(
+            "session_created",
+            "reviewer",
+            json!({"number": "2", "role": "reviewer"}),
+        )?;
+        let ask = |run: &str| MutantAsk {
+            list: ListAsk {
+                project: "p".into(),
+                limiter: Default::default(),
+                timeout: 30,
+            },
+            repo: PathBuf::new(),
+            folder: PathBuf::new(),
+            base: String::new(),
+            commit: String::new(),
+            commands: kapel_project::fastchecks::Mutants {
+                coverage: "c".into(),
+                candidates: "d".into(),
+                run: run.into(),
+                timeout: 30,
+            },
+            store: PathBuf::new(),
+        };
+        let mut spawned = 0;
+        let mut spawn = |_: &[Recorded], _: &str, _: &str, _: Arc<AtomicBool>, _| {
+            spawned += 1;
+            std::thread::spawn(green_run)
+        };
+        for mutants in [None, Some(ask("a")), Some(ask("a"))] {
+            let mut reviews = handed_in();
+            reviews.set_mutants(mutants);
+            reviews.answer(&mut temp.1, &ctx(), "U-1", "2", Some("VERDICT: pass\nfine"));
+            let mut signals = Vec::new();
+            while signals.is_empty() {
+                let commands = &|_: &_, _: &_| vec![("test".into(), "run test".into())];
+                signals = reviews.advance_reusing(&mut temp.1, &ctx(), commands, &|_, _, _| Vec::new(), &mut spawn);
+                std::thread::yield_now();
+            }
+        }
+        assert_eq!(spawned, 2);
         Ok(())
     }
 

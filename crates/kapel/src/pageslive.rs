@@ -317,6 +317,12 @@ impl HostLive {
 }
 
 impl Live for HostLive {
+    fn connection_dir_set(&mut self, connection: &str, dir: &str) {
+        for host in self.hosts() {
+            host.set_connection_dir(connection, dir);
+        }
+    }
+
     fn folder_fit(&mut self, new: &NewProject) -> Result<(), Refusal> {
         if new.device != "local" {
             return Ok(());
@@ -695,6 +701,16 @@ mod tests {
         assert!(live.conversation("creation-7").is_some_and(|talk| talk.open));
         live.close_sessions(&["creation-7".into()]);
         assert!(matches!(polled(&second, 1).as_slice(), [Seen::Closed(None)]));
+        Ok(())
+    }
+
+    #[test]
+    fn a_login_folder_of_the_owner_reaches_every_host() -> Result<(), Box<dyn std::error::Error>> {
+        let second = Arc::new(Host::new()?);
+        let mut live = HostLive::new(Arc::new(Host::new()?)).with_further(second.clone(), None, None);
+        live.connection_dir_set("work", "/login/work");
+        assert_eq!(second.connection_dir(Some("work")).as_deref(), Some("/login/work"));
+        assert_eq!(live.host.connection_dir(Some("work")).as_deref(), Some("/login/work"));
         Ok(())
     }
 

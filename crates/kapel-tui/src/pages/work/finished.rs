@@ -13,7 +13,7 @@ pub(super) fn find(app: &App, project: &str, work: &str) -> Option<DoneWork> {
     structure.done.into_iter().find(|d| d.unit == work)
 }
 
-/// The page of the finished work: only going back is offered.
+/// The page of the finished work: opening the attempt and going back are offered.
 pub(super) fn view(app: &App, project: &str, done: &DoneWork) -> View {
     let merged = app.source.merge_state(project).map(|m| m.merged);
     let found = merged.into_iter().flatten().find(|m| m.unit == done.unit);
@@ -32,7 +32,7 @@ pub(super) fn view(app: &App, project: &str, done: &DoneWork) -> View {
     rows.extend(events.iter().flat_map(journal::lines));
     View {
         rows,
-        hints: hints(&[("Esc", &t("card.hint_back"))]),
+        hints: hints(&[("Enter", &t("card.hint_attempt")), ("Esc", &t("card.hint_back"))]),
         ..View::default()
     }
 }
@@ -43,7 +43,9 @@ mod tests {
     use crate::data::card::{CardSource, MergeState, MergedWork, Structure};
     use crate::data::processes::ProcessSource;
     use crate::data::processes::journal::{JournalEntry, UnitJournal};
-    use crate::shot::sample_app;
+    use crate::pages::Page;
+    use crate::shot::{press, render_text, sample_app};
+    use ratatui::crossterm::event::KeyCode;
 
     /// A source with one finished work, its merge commit and a journal that has older events.
     struct Stub;
@@ -114,7 +116,7 @@ mod tests {
         let done = find(&app, "crm-sync", "U-8").expect("the sample has this work");
         let shown = view(&app, "crm-sync", &done);
         assert_eq!(values(&shown)[3], t("card.detail_no_commit"));
-        assert_eq!(shown.hints.len(), 1);
+        assert_eq!(shown.hints.len(), 2);
     }
 
     macro_rules! stub_areas {
@@ -132,6 +134,39 @@ mod tests {
         crate::data::norms::NormsSource,
         crate::data::settings::SettingsSource
     );
+
+    #[test]
+    fn enter_opens_the_attempt_page_of_a_finished_work() {
+        let mut app = sample_app();
+        let work = Page::Work {
+            project: "shop-bot".to_owned(),
+            work: "U-11".to_owned(),
+        };
+        app.open(work);
+        assert!(render_text(&mut app, 100, 20).contains(&t("card.hint_attempt")));
+        press(&mut app, &[KeyCode::Enter]);
+        let page = app.win().map(|w| w.page.clone());
+        let (project, unit) = ("shop-bot".to_owned(), "U-11".to_owned());
+        assert_eq!(page, Some(Page::Attempt { project, unit }));
+    }
+
+    #[test]
+    fn the_stub_work_opens_its_attempt_page_too() {
+        let mut app = App::new(Box::new(Stub));
+        app.open(Page::Work {
+            project: "p".to_owned(),
+            work: "U-1".to_owned(),
+        });
+        press(&mut app, &[KeyCode::Enter]);
+        let page = app.win().map(|w| w.page.clone());
+        assert_eq!(
+            page,
+            Some(Page::Attempt {
+                project: "p".to_owned(),
+                unit: "U-1".to_owned()
+            })
+        );
+    }
 
     #[test]
     fn the_journal_follows_the_merge_line() {

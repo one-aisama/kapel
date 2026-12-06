@@ -27602,7 +27602,7 @@ what = """Add `CardSource::versions(project) -> Option<Versions>` in data/card.r
 id = "U-2478"
 item = "P-077"
 title = "Information tab: Versions section"
-deps = ["U-2477"]
+deps = ["U-2544"]
 files = ["crates/kapel-tui/src/pages/card/info.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
 size = 80
 check = "cargo test -p kapel-tui"
@@ -28279,3 +28279,37 @@ files = ["crates/kapel-tui/src/pages/work.rs", "crates/kapel-tui/src/pages/work/
 size = 50
 check = "cargo test -p kapel-tui"
 what = """On the Work page (pages/work.rs; live works and finished works from pages/work/finished.rs) Enter opens Page::Attempt{project, unit: work id} (the page exists, pages/attempt.rs); add the Enter hint to the hint rows of both with a new card.* locale key (en and ru). Esc back stays. Tests: Enter on a live sample work and on a finished sample work opens the Attempt page with the unit id; the hint is shown. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+# ---------- units added by a sub-center for item P-015: review of the peer wiring found the macOS parent lookup refused for processes of other users
+
+[[unit]]
+id = "U-2542"
+item = "P-015"
+title = "macOS parent lookup without the same-user limit"
+deps = []
+files = ["crates/kapel-core/src/peer_macos.rs"]
+size = 40
+check = "cargo test -p kapel-core"
+what = """R-021. crates/kapel-core/src/peer_macos.rs: parent_of reads the parent with proc_pidinfo(pid, libc::PROC_PIDT_SHORTBSDINFO, 0, &mut libc::proc_bsdshortinfo, size) and returns pbsi_ppid; this flavor has no same-user check, so the ancestors owned by root (up to pid 1) can be read by a core that is not root; the old flavor gives a permission error for them and the walk would count every client as an agent. None when the call fails or returns fewer bytes than the struct. Keep unsafe blocks commented. Add a test under cfg(target_os = "macos"): parent_of(1) is Some(0)."""
+
+# ---------- cut of U-2477 by the center: over the size limit (168 lines). U-2477 dropped; its draft is on unit/U-2477.
+
+[[unit]]
+id = "U-2543"
+item = "P-077"
+title = "Versions data and live mapping"
+deps = ["U-2476"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card/versions.rs", "crates/kapel-tui/src/live/card.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """Add `CardSource::versions(project) -> Option<Versions>` in data/card.rs: `Versions{current_stable: Option<String>, rows: Vec<VersionLine>}`, VersionLine{version, state: VersionState::{Released, Waits, Fast}, commit: Option<String>, restored_of: Option<String>}, VersionState::label() with locale keys in card.* (ru and en). Live mapping in new file live/card/versions.rs from Query::ProjectVersions (newest first): stable=true -> Released (owner said yes, R-081); the newest version not stable and newer than the current stable (or the newest when none is stable) -> Waits; every other not stable -> Fast. No 'no' answer is invented. Tests: each state, commit and restored_of carried, failed link gives None, labels. Texts in locales/tui (ru and en, same keys). English only."""
+
+[[unit]]
+id = "U-2544"
+item = "P-077"
+title = "Versions sample data"
+deps = ["U-2543"]
+files = ["crates/kapel-tui/src/sample/card.rs"]
+size = 50
+check = "cargo test -p kapel-tui"
+what = """Add sample versions for the sample projects in sample/card.rs (one Released, one Waits, one Fast row for shop-bot; none for another project) through CardSource::versions of the sample source. Test: the sample gives the three states in newest-first order. Texts in locales/tui (ru and en, same keys). English only."""

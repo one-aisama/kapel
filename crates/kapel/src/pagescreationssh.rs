@@ -73,6 +73,7 @@ pub fn creation_launching_ssh(
     let record = started.record;
     let flags = claude_flags(&record, launch.args);
     let login = parts.host.connection_dir(record.connection.as_deref());
+    let login = login.as_deref();
     let (program, args) = if os == Os::Windows {
         let text = login_launcher_text(&new.folder, "claude", &flags, login).map_err(Refusal::Refused)?;
         let path = format!("{}/{}.cmd", device.root, record.number);

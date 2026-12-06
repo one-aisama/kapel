@@ -1,7 +1,7 @@
 //! Cross-platform interpreter that plays a stand-in claude from a script of answers.
 
 use std::io::{BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 fn num<T: std::str::FromStr>(text: &str, n: usize) -> Result<T, String> {
@@ -18,8 +18,48 @@ fn line_of(input: &mut dyn BufRead) -> Option<String> {
     }
 }
 
-/// Runs the script on the given streams and returns the exit code.
-pub fn run(script: &str, input: &mut dyn BufRead, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
+/// The real call of the program: its path, arguments and working folder.
+pub struct Call {
+    pub exe: PathBuf,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+}
+
+impl Call {
+    fn beside(&self, ext: &str) -> PathBuf {
+        let mut name = self.exe.clone().into_os_string();
+        name.push(ext);
+        PathBuf::from(name)
+    }
+
+    fn append(&self, ext: &str, text: &str) -> std::io::Result<()> {
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.beside(ext))?;
+        f.write_all(text.as_bytes())
+    }
+
+    fn note_args(&self) -> std::io::Result<()> {
+        let mut text = format!("{}\n", self.cwd.display());
+        for a in &self.args {
+            text.push_str(a);
+            text.push('\n');
+        }
+        let part = self.beside(".part");
+        std::fs::write(&part, text)?;
+        std::fs::rename(part, self.beside(".seen"))
+    }
+}
+
+/// Runs the script for the given call on the given streams and returns the exit code.
+pub fn run(
+    script: &str,
+    call: &Call,
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<i32, String> {
     for (i, raw) in script.lines().enumerate() {
         let n = i + 1;
         let line = raw.trim_end_matches('\r');
@@ -58,11 +98,44 @@ pub fn run(script: &str, input: &mut dyn BufRead, out: &mut dyn Write, err: &mut
                     std::thread::sleep(Duration::from_millis(10));
                 }
             }
+            ("note-pid", _) => call
+                .append(".pids", &format!("{}\n", std::process::id()))
+                .map_err(io_err)?,
+            ("note-args", _) => call.note_args().map_err(io_err)?,
+            ("note-line", Some(text)) => call.append(".lines", &format!("{text}\n")).map_err(io_err)?,
+            ("note-env", Some(name)) => {
+                let value = std::env::var(name).unwrap_or_default();
+                call.append(".env", &format!("{name}={value}\n")).map_err(io_err)?;
+            }
+            ("read-note", Some(pat)) => loop {
+                let Some(got) = line_of(input) else { return Ok(0) };
+                if got.contains(pat) {
+                    std::fs::write(exitpat.unwrap_or(""), got).map_err(io_err)?;
+                    break;
+                }
+            },
             ("exit", Some(code)) => return num(code, n),
             _ => return Err(format!("line {n}: unknown op or missing field '{line}'")),
         }
     }
     Ok(0)
+}
+
+/// Makes the stand-in program available as `folder/name` with `script` beside it; returns its path.
+pub fn install(folder: &Path, name: &str, script: &str) -> std::io::Result<PathBuf> {
+    let exe = format!("standin_claude{}", std::env::consts::EXE_SUFFIX);
+    let source = std::env::current_exe()?
+        .parent()
+        .and_then(Path::parent)
+        .map(|d| d.join(&exe))
+        .ok_or_else(|| std::io::Error::other("no folder above the test program"))?;
+    let target = folder.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    let _ = std::fs::remove_file(&target);
+    if std::fs::hard_link(&source, &target).is_err() {
+        std::fs::copy(&source, &target)?;
+    }
+    std::fs::write(target.with_extension("script"), script)?;
+    Ok(target)
 }
 
 #[cfg(test)]
@@ -72,7 +145,12 @@ mod tests {
     fn go(script: &str, input: &str) -> (Result<i32, String>, String, String, String) {
         let mut inp = std::io::Cursor::new(input.as_bytes().to_vec());
         let (mut o, mut e) = (Vec::new(), Vec::new());
-        let r = run(script, &mut inp, &mut o, &mut e);
+        let call = Call {
+            exe: PathBuf::from("none"),
+            args: Vec::new(),
+            cwd: PathBuf::new(),
+        };
+        let r = run(script, &call, &mut inp, &mut o, &mut e);
         let mut rest = String::new();
         let _ = std::io::Read::read_to_string(&mut inp, &mut rest);
         (
@@ -128,5 +206,81 @@ mod tests {
         let _ = t.join();
         let _ = std::fs::remove_file(&path);
         assert_eq!((r, o.as_str()), (Ok(0), "ok\n"));
+    }
+
+    fn note_call(dir: &Path, script: &str, input: &str) -> Call {
+        let call = Call {
+            exe: dir.join("fake"),
+            args: vec!["-p".into(), "a b".into()],
+            cwd: dir.to_path_buf(),
+        };
+        let mut inp = std::io::Cursor::new(input.as_bytes().to_vec());
+        let r = run(script, &call, &mut inp, &mut Vec::new(), &mut Vec::new());
+        assert_eq!(r, Ok(0));
+        call
+    }
+
+    #[test]
+    fn note_ops_write_beside_exe() {
+        let dir = fresh_dir("notes");
+        let script = "note-pid\nnote-pid\nnote-args\nnote-line\thi there\nnote-env\tCARGO_PKG_NAME\nnote-env\tKAPEL_STANDIN_UNSET\n";
+        let c = note_call(&dir, script, "");
+        let read = |e: &str| std::fs::read_to_string(c.beside(e)).unwrap_or_default();
+        assert_eq!(read(".pids"), format!("{0}\n{0}\n", std::process::id()));
+        assert_eq!(read(".seen"), format!("{}\n-p\na b\n", dir.display()));
+        assert!(!c.beside(".part").exists());
+        assert_eq!(read(".lines"), "hi there\n");
+        assert_eq!(read(".env"), "CARGO_PKG_NAME=kapel\nKAPEL_STANDIN_UNSET=\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_note_saves_matching_line() {
+        let dir = fresh_dir("readnote");
+        let file = dir.join("got.txt");
+        let script = format!("read-note\tneedle\t{}\n", file.display());
+        note_call(&dir, &script, "a\nxx needle yy\nb\n");
+        assert_eq!(std::fs::read_to_string(&file).unwrap_or_default(), "xx needle yy\n");
+        std::fs::remove_file(&file).unwrap_or_default();
+        note_call(&dir, &script, "a\n");
+        assert!(!file.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn fresh_dir(tag: &str) -> PathBuf {
+        let base = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
+        let dir = base.join(format!("kapel-standin-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn installed_program_prints_and_exits() {
+        let dir = fresh_dir("exit");
+        let exe = install(&dir, "fakeclaude", "print\thello\nexit\t3\n").unwrap();
+        let out = std::process::Command::new(&exe).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "hello");
+        assert_eq!(out.status.code(), Some(3));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn installed_program_reads_stdin() {
+        use std::process::Stdio;
+        let dir = fresh_dir("until");
+        let exe = install(&dir, "fakeclaude", "until\tgo\nprint\tgot\n").unwrap();
+        let mut child = std::process::Command::new(&exe)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(b"a\ngo\n").unwrap();
+        drop(stdin);
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "got");
+        assert_eq!(out.status.code(), Some(0));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

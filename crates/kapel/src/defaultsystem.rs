@@ -94,6 +94,21 @@ const SETTINGS: &[(&str, Class, &str)] = &[
         Class::Quality,
         include_str!("../../../templates/default-system/settings/changelog.toml"),
     ),
+    (
+        "commit_trailers",
+        Class::Quality,
+        include_str!("../../../templates/default-system/settings/commit_trailers.toml"),
+    ),
+    (
+        "release_files",
+        Class::Quality,
+        include_str!("../../../templates/default-system/settings/release_files.toml"),
+    ),
+    (
+        "locked_build",
+        Class::Quality,
+        include_str!("../../../templates/default-system/settings/locked_build.toml"),
+    ),
 ];
 
 /// Norms: name, norm text.
@@ -145,6 +160,30 @@ const NORMS: &[(&str, &str)] = &[
     (
         "prompt-injection",
         include_str!("../../../templates/default-system/norms/prompt-injection.toml"),
+    ),
+    (
+        "spdx",
+        include_str!("../../../templates/default-system/norms/spdx.toml"),
+    ),
+    (
+        "semver",
+        include_str!("../../../templates/default-system/norms/semver.toml"),
+    ),
+    (
+        "keep-a-changelog",
+        include_str!("../../../templates/default-system/norms/keep-a-changelog.toml"),
+    ),
+    (
+        "conventional-commits",
+        include_str!("../../../templates/default-system/norms/conventional-commits.toml"),
+    ),
+    (
+        "slsa-sbom",
+        include_str!("../../../templates/default-system/norms/slsa-sbom.toml"),
+    ),
+    (
+        "reproducible-build",
+        include_str!("../../../templates/default-system/norms/reproducible-build.toml"),
     ),
 ];
 
@@ -267,6 +306,9 @@ mod tests {
             ("licence_check", "report", "spdx"),
             ("version_rule", "semver", "semver"),
             ("changelog", "on", "keep-a-changelog"),
+            ("commit_trailers", "on", "conventional-commits"),
+            ("release_files", "stable", "slsa-sbom"),
+            ("locked_build", "on", "reproducible-build"),
         ];
         for (name, default, norm) in expected {
             let d = declared(name)?;
@@ -315,6 +357,12 @@ mod tests {
             "personal-data",
             "owasp-llm",
             "prompt-injection",
+            "spdx",
+            "semver",
+            "keep-a-changelog",
+            "conventional-commits",
+            "slsa-sbom",
+            "reproducible-build",
         ] {
             let id = format!("norm-{name}");
             let found = package.elements.iter().find(|e| e.id == id);

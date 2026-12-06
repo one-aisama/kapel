@@ -1,0 +1,7 @@
+name = "slsa-sbom"
+version = "NIST SP 800-218 PS.2.1, PS.3.1, PS.3.2; SLSA 1.2 Build L1"
+
+[[clauses]]
+id = "release-files"
+title = "hashes, build record and SBOM per stack"
+elements = []

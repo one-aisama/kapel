@@ -1,0 +1,7 @@
+name = "conventional-commits"
+version = "1.0.0"
+
+[[clauses]]
+id = "footer"
+title = "footer lines of the merge commit: unit, item, requirements, kind"
+elements = []

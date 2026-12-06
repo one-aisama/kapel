@@ -1,6 +1,9 @@
 //! Peer check: whether a client of the core's socket is an agent process of this core (R-021, R-100).
 //!
-//! Only Linux can tell: there the peer process id comes from the socket credentials and the rest from `/proc`.
+//! Linux, Windows and macOS can tell. On Linux the peer process id comes from the socket credentials and the rest
+//! from `/proc`: a client is an agent when it descends from the core or holds its marker. On Windows and macOS the
+//! peer id and the parents come from the system, but the environment of another process is not read there, so the
+//! marker of detached sessions cannot be seen: a client is an agent only when it is a proper descendant of the core.
 //! On other systems [`is_agent_client`] always answers false: every client is taken as the owner.
 
 use crate::channel::UnixStream;
@@ -8,8 +11,8 @@ use crate::channel::UnixStream;
 /// The environment variable that holds the process id of the core in the processes of its sessions.
 pub const MARKER: &str = "KAPEL_CORE";
 
-/// Whether this system can tell an agent client of the socket from the owner: only Linux can.
-pub const CHECKS_CLIENTS: bool = cfg!(target_os = "linux");
+/// Whether this system can tell an agent client of the socket from the owner: Linux, Windows and macOS can.
+pub const CHECKS_CLIENTS: bool = cfg!(any(target_os = "linux", windows, target_os = "macos"));
 
 /// More parents than any real chain has; a longer walk means the answers of the lookup form a loop.
 const MAX_DEPTH: usize = 4096;
@@ -70,8 +73,19 @@ pub fn is_agent_client(stream: &UnixStream) -> bool {
     u32::try_from(pid).map_or(true, |pid| is_agent_process(pid, std::process::id()))
 }
 
+/// Whether the client at the other end of the accepted `stream` is an agent process: a proper descendant of this
+/// process, as the environment of another process is not read here; one whose id is unknown counts as an agent.
+#[cfg(any(windows, target_os = "macos"))]
+pub fn is_agent_client(stream: &UnixStream) -> bool {
+    #[cfg(target_os = "macos")]
+    use crate::peer_macos::{parent_of, peer_pid};
+    #[cfg(windows)]
+    use crate::peer_windows::{parent_of, peer_pid};
+    peer_pid(stream).is_none_or(|pid| is_agent(pid, std::process::id(), parent_of, |_| Some(Vec::new())))
+}
+
 /// Whether the client at the other end of the accepted `stream` is an agent process: never known on this system.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 pub fn is_agent_client(_stream: &UnixStream) -> bool {
     false
 }
@@ -103,8 +117,56 @@ mod tests {
     }
 
     #[test]
-    fn only_linux_checks_clients() {
-        assert_eq!(CHECKS_CLIENTS, cfg!(target_os = "linux"));
+    fn linux_windows_and_macos_check_clients() {
+        assert_eq!(
+            CHECKS_CLIENTS,
+            cfg!(any(target_os = "linux", windows, target_os = "macos"))
+        );
+    }
+
+    /// The socket of the serving test process, given to the child that is its own test executable.
+    const SOCKET: &str = "KAPEL_PEER_TEST_SOCKET";
+    const PAUSE: &str = "{\"type\":\"command\",\"command\":\"pause\",\"args\":{}}";
+
+    #[test]
+    fn a_child_process_is_refused_through_the_server_and_this_process_is_not() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use std::{sync::Arc, sync::atomic::AtomicBool, time::Duration};
+        let wait = Duration::from_secs(60);
+        if let Some(socket) = std::env::var_os(SOCKET) {
+            println!(
+                "REPLY {}",
+                crate::server::request(socket.as_ref(), PAUSE, wait)?.join(" ")
+            );
+            return Ok(());
+        }
+        if !CHECKS_CLIENTS {
+            return Ok(());
+        }
+        let dir = crate::core::TmpDir::new("peer", "child")?;
+        let core = crate::core::Core::open_quiet(&dir.join("j.jsonl"))?;
+        let (socket, stop) = (dir.join("s.sock"), Arc::new(AtomicBool::new(false)));
+        let (s, t) = (socket.clone(), stop.clone());
+        let server = std::thread::spawn(move || crate::server::serve(core, &s, t));
+        while !crate::channel::is_socket(&socket).unwrap_or(false) && !server.is_finished() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let own = crate::server::request(&socket, PAUSE, wait)?.join(" ");
+        let name = "peer::tests::a_child_process_is_refused_through_the_server_and_this_process_is_not";
+        let child = std::process::Command::new(std::env::current_exe()?)
+            .args([name, "--exact", "--nocapture"])
+            .env(SOCKET, &socket)
+            .output()?;
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        server.join().map_err(|_| "server panicked")??;
+        let child = String::from_utf8_lossy(&child.stdout);
+        assert!(own.contains("\"ack\"") && !own.contains("refused"), "{own}");
+        let reply = child.lines().find(|l| l.starts_with("REPLY ")).unwrap_or("");
+        assert!(
+            reply.contains("owner actions come only from the owner") && !reply.contains("\"ack\""),
+            "{child}"
+        );
+        Ok(())
     }
 
     #[test]
@@ -129,5 +191,17 @@ mod tests {
         let (accepted, _client) = UnixStream::pair()?;
         assert!(!is_agent_client(&accepted));
         Ok(())
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn the_parent_of_the_test_process_is_not_an_agent_of_it() {
+        #[cfg(target_os = "macos")]
+        use crate::peer_macos::parent_of;
+        #[cfg(windows)]
+        use crate::peer_windows::parent_of;
+        let own = std::process::id();
+        let parent = parent_of(own);
+        assert!(parent.is_some_and(|parent| !is_agent(parent, own, parent_of, |_| Some(Vec::new()))));
     }
 }

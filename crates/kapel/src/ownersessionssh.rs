@@ -43,6 +43,7 @@ impl Far {
     ) -> Result<(String, Vec<String>), String> {
         let flags = claude_flags(record, extra);
         let login = host.connection_dir(record.connection.as_deref());
+        let login = login.as_deref();
         if self.os != Os::Windows {
             let target = &self.device.target;
             return Ok(linux_launch(target, &record.folder, claude, &flags, login));

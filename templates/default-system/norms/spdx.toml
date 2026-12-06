@@ -1,0 +1,7 @@
+name = "spdx"
+version = "version identifiers"
+
+[[clauses]]
+id = "identifiers"
+title = "licences are named by identifier and checked against the allowed list"
+elements = []

@@ -74,9 +74,17 @@ impl PageImpl for Work {
                 ("d", &t("card.hint_postpone")),
                 ("o", &t("card.hint_word")),
                 ("n", &t("card.hint_remark")),
+                ("Enter", &t("card.hint_attempt")),
                 ("Esc", &t("card.hint_back")),
             ]),
             ..View::default()
+        }
+    }
+
+    fn enter(&self, app: &mut App, win: &Win) {
+        if let Page::Work { project, work } = &win.page {
+            let (project, unit) = (project.clone(), work.clone());
+            app.open(Page::Attempt { project, unit });
         }
     }
 
@@ -233,6 +241,25 @@ mod tests {
         assert_eq!(tree[4], ["Retry delivery".to_owned(), t("card.work_new")]);
         // The next part follows, so the new work stayed inside the section.
         assert_eq!(tree[5][0], "Reports");
+    }
+
+    #[test]
+    fn enter_opens_the_attempt_page_of_a_live_work_and_shows_the_hint() {
+        let mut app = opened();
+        let hint = t("card.hint_attempt");
+        assert!(render_text(&mut app, 100, 20).contains(&hint));
+        press(&mut app, &[KeyCode::Enter]);
+        let page = app.win().map(|w| w.page.clone());
+        let unit = "contact-channels".to_owned();
+        assert_eq!(
+            page,
+            Some(Page::Attempt {
+                project: "crm-sync".to_owned(),
+                unit
+            })
+        );
+        press(&mut app, &[KeyCode::Esc]);
+        assert!(matches!(app.win().map(|w| &w.page), Some(Page::Work { .. })));
     }
 
     #[test]
