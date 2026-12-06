@@ -95,16 +95,6 @@ impl Evidence<'_> {
         }
     }
 
-    /// The text that names the first uncovered topic of Requirements evidence, if there is one (R-148).
-    pub fn topic_refusal(&self) -> Option<String> {
-        match *self {
-            Self::Requirements { uncovered_topics, .. } => uncovered_topics
-                .first()
-                .map(|topic| format!("the requirements do not cover the topic \"{topic}\"")),
-            _ => None,
-        }
-    }
-
     /// Why the rules core of Principles evidence with a principle is refused: over its limit (R-085)
     /// or not built, because the built-in rules cannot be loaded.
     fn core_refusal(&self) -> Option<StepError> {
@@ -132,10 +122,12 @@ fn has_principle(principles: &[String]) -> bool {
 }
 
 /// Why the template does not advance.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StepError {
     Order(OrderError),
     CheckFailed(Step),
+    /// The requirements do not cover this topic, the first uncovered one (R-148).
+    TopicUncovered(String),
     /// The rules core is longer than its limit; the check holds both numbers.
     CoreOverLimit(CoreCheck),
     /// The built-in general code rules cannot be loaded, so there is no rules core.
@@ -149,6 +141,13 @@ pub fn advance(progress: &mut Progress, evidence: &Evidence) -> Result<Step, Ste
     advanced.complete(step).map_err(StepError::Order)?;
     if let Some(refusal) = evidence.core_refusal() {
         return Err(refusal);
+    }
+    if let Evidence::Requirements {
+        form_check: RunOutcome::Green,
+        uncovered_topics: [topic, ..],
+    } = *evidence
+    {
+        return Err(StepError::TopicUncovered(topic.clone()));
     }
     let passed = match *evidence {
         // The core was checked just above; `passes` would build it again.
@@ -202,9 +201,12 @@ mod tests {
             uncovered_topics,
         };
         check(evidence(&topics[..1]), Step::Requirements, false);
-        let refusal = evidence(&topics).topic_refusal();
-        assert!(refusal.is_some_and(|text| text.contains("security") && !text.contains("usability")));
-        assert_eq!(evidence(&[]).topic_refusal(), None);
+        let mut progress = Progress::default();
+        for step in [Step::Description, Step::Principles] {
+            assert_eq!(progress.complete(step), Ok(()));
+        }
+        let refusal = advance(&mut progress, &evidence(&topics));
+        assert_eq!(refusal, Err(StepError::TopicUncovered("security".to_string())));
         check(evidence(&[]), Step::Requirements, true);
     }
 
