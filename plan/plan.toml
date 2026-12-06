@@ -29545,3 +29545,35 @@ files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card.rs
 size = 100
 check = "cargo test -p kapel-tui structure"
 what = """R-044, R-127. Add `pub outcome: String` to DoneWork in crates/kapel-tui/src/data/card.rs; crates/kapel-tui/src/live/card.rs maps it from FinishedWork.outcome (the DoneWork literal in the same file's tests too), crates/kapel-tui/src/sample/card.rs and crates/kapel-tui/src/pages/work/finished.rs tests set "merged"; crates/kapel-tui/src/pages/card/structure.rs journal_rows shows the outcome label in the state column: merged and done as now (card.work_done), removed with a new key card.work_removed, postponed with card.work_postponed (keys in locales/tui/card.en.toml and card.ru.toml). The finished-work page (pages/work/finished.rs) for a removed or postponed entry shows the outcome label as state and the merge commit line as missing without failing. Tests: journal_rows of the four outcomes show the four labels; the finished page of a postponed entry builds."""
+
+# ---------- units added by a sub-center for item P-038: SC-133: a TUI row that records the networked fact
+
+[[unit]]
+id = "U-2662"
+item = "P-038"
+title = "Link and pages: the project settings page carries the networked fact"
+deps = []
+files = ["crates/kapel-link/src/other.rs", "crates/kapel-link/src/page.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/live/card/links.rs"]
+size = 80
+check = "cargo test -p kapel-pages backend"
+what = """R-144, R-127. Add `pub networked: bool` to ProjectSettings in crates/kapel-link/src/other.rs (fix its literal in crates/kapel-link/src/page.rs sample). In crates/kapel-pages/src/backend.rs the ProjectSettings answer fills it from kapel_wire::declaredfacts::project_facts(events, project) containing kapel_env::declared::Fact::Networked. Fix the ProjectSettings literals of crates/kapel-tui/src/live/card.rs and crates/kapel-tui/src/live/card/links.rs tests (networked false). Test through Backend::act over a core: before SetNetworked the page says false, after SetNetworked value true it says true, after value false false again."""
+
+[[unit]]
+id = "U-2663"
+item = "P-038"
+title = "TUI data: the card source reads the networked fact and sends SetNetworked"
+deps = ["U-2662"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/live/card/links.rs", "crates/kapel-tui/src/sample/card.rs", "crates/kapel-tui/src/sample/cardinfo.rs"]
+size = 100
+check = "cargo test -p kapel-tui card"
+what = """R-144, R-127. In crates/kapel-tui/src/data/card.rs add `pub networked: bool` to CardInfo and a CardSource method set_networked(&mut self, project: &str, value: bool) -> Result<(), Refusal> whose default refuses with Refusal::Unavailable like the other optional owner actions of that trait (cycle_link_model shows the shape). crates/kapel-tui/src/live/card.rs fills networked from ProjectSettings.networked and implements set_networked by live.act(&Action::SetNetworked { project, value }) with the refusal mapping the sibling actions use (see live/card/links.rs); the sample source (crates/kapel-tui/src/sample/card.rs and cardinfo.rs) keeps the value in memory and toggles it. Fix every CardInfo literal. Tests: the live source sends exactly one SetNetworked with the given value (stub link as in links.rs tests), a refusal is mapped, the sample source toggles."""
+
+[[unit]]
+id = "U-2664"
+item = "P-038"
+title = "TUI: a Networked row on the Settings tab toggles the fact"
+deps = ["U-2663"]
+files = ["crates/kapel-tui/src/pages/card/settings.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 90
+check = "cargo test -p kapel-tui settings"
+what = """R-144, R-127. In crates/kapel-tui/src/pages/card/settings.rs add one selectable row at the end of the tab, after the limits block, so the indices of the system, norms, connection and limit rows do not change: label card.networked_row and the value yes or no (keys card.networked_yes, card.networked_no) from CardInfo.networked. Its index is 2 + links + limits; Enter on it calls source.set_networked(project, !current) and says card.networked_set with the new value, or card.link_refused-like text (new key card.networked_refused) on refusal. Add the keys to locales/tui/card.en.toml and card.ru.toml. Tests: the row is drawn with the current value, Enter toggles through the sample source and the next view shows the other value, the other rows still act on their own indices."""
