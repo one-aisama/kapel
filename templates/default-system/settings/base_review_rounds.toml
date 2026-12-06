@@ -1,5 +1,0 @@
-name = "base_review_rounds"
-group = "requirements"
-domain = "number"
-default = 4
-reason = "a Base version review that keeps failing must end: after this many failed reviews the owner may accept the Base version"

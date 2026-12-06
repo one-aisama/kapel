@@ -119,11 +119,6 @@ const SETTINGS: &[(&str, Class, &str)] = &[
         Class::Quality,
         include_str!("../../../templates/default-system/settings/telemetry_skeleton.toml"),
     ),
-    (
-        "base_review_rounds",
-        Class::Quality,
-        include_str!("../../../templates/default-system/settings/base_review_rounds.toml"),
-    ),
 ];
 
 /// Norms: name, norm text.
@@ -435,13 +430,6 @@ mod tests {
             .find(|e| e.id == "new_dependency_min_age_days")
             .map(|e| e.class);
         assert_eq!(class, Some(Class::Security));
-        Ok(())
-    }
-
-    #[test]
-    fn the_rounds_of_the_base_review_are_a_declared_number() -> Result<(), String> {
-        let d = declared("base_review_rounds")?;
-        assert_eq!((d.group.as_str(), d.default), ("requirements", Value::Number(4.0)));
         Ok(())
     }
 
