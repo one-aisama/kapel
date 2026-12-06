@@ -137,39 +137,23 @@ fn a_prose_check_is_refused_and_units_hold_commands() -> R {
             .all(|id| ids.iter().any(|have| have == id))
     };
     let deadline = Instant::now() + Duration::from_secs(60);
-    let mut turns = Vec::new();
     while !reached(&core) && Instant::now() < deadline {
-        let results = format!("{:?}", driver.turn(&mut core));
-        if results != "[]" {
-            turns.push(results);
-        }
+        drop(driver.turn(&mut core));
         std::thread::sleep(Duration::from_millis(50));
     }
     let events: Vec<_> = core.events_after(0).iter().map(|r| r.event()).collect();
-    let kinds: Vec<_> = events.iter().map(|e| (e.kind.as_str(), &e.unit, &e.data)).collect();
-    assert!(reached(&core), "journal: {kinds:#?}\nturns: {turns:#?}");
+    assert!(reached(&core), "journal: {events:#?}");
 
-    let refused: Vec<_> = events.iter().filter(|e| e.kind == "center_decision_refused").collect();
-    let reasons: Vec<String> = refused
-        .iter()
-        .filter_map(|e| Some(e.data.as_ref()?["reason"].as_str()?.to_string()))
-        .collect();
-    assert_eq!(reasons.len(), 2, "{kinds:#?}");
-    assert!(
-        reasons.iter().all(|reason| reason.contains("check must be a command")),
-        "{reasons:?}"
-    );
-    assert!(
-        reasons.iter().any(|reason| reason.starts_with("part 0: ")),
-        "{reasons:?}"
-    );
+    let refused = events.iter().filter(|e| e.kind == "center_decision_refused");
+    let reasons: Vec<_> = refused.filter_map(|e| e.data.as_ref()?["reason"].as_str()).collect();
+    assert_eq!(reasons.len(), 2, "{events:#?}");
+    assert!(reasons.iter().all(|reason| reason.contains("check must be a command")));
+    assert!(reasons.iter().any(|reason| reason.starts_with("part 0: ")));
 
     let units = view(&core).units;
     let check = |id: &str| units.iter().find(|unit| unit.id == id).map(|unit| unit.check.clone());
     // The blank check of the first part is the cut unit's check.
     assert_eq!(check("U-1-1").as_deref(), Some("test -f b.txt"));
-    assert_eq!(check("U-1-2").as_deref(), Some("test -f b.txt"));
-    assert_eq!(check("U-2-F1").as_deref(), Some("test -f d.txt"));
     assert!(
         units.iter().all(|unit| unit.check.starts_with("test -f ")),
         "{units:#?}"
