@@ -75,7 +75,7 @@ fn run(folder: &Path, text: &str, limit_secs: u64, sandbox: &Sandbox, cancel: Op
         limit_secs,
         output: &output,
     };
-    let code = run_step(&step, cancel.unwrap_or(&never));
+    let code = run_step(&step, cancel.unwrap_or(&never)).ok();
     // A step that did not start left no file.
     drop(fs::remove_file(&output));
     code
