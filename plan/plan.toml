@@ -29772,7 +29772,7 @@ title = "Steps: a failed reviewer run is told apart from a review that failed th
 deps = ["U-2729"]
 files = ["crates/kapel/src/wire_basereview.rs", "crates/kapel/src/stepattempt.rs", "crates/kapel/src/stepkeeper.rs"]
 size = 80
-check = "cargo test -p kapel wire_basereview stepattempt"
+check = "cargo test -p kapel -- wire_basereview stepattempt"
 what = """R-109, R-028. Defect S1: crates/kapel/src/wire_basereview.rs review_requirements returns Err(text) both when the reviewer gave a bad verdict line / timed out / exited / asked for a tool (not about the files) and nothing else; a failed requirements review is Ok((false, reasons)) which wire_steps.rs turns into an Err with the reasons. Add in wire_basereview.rs a pub const REVIEWER_FAILED: &str = "the reviewer could not give a verdict: " and make every Err of review_requirements start with it (runtime, start, timeout, exit, tool request, no verdict). In crates/kapel/src/stepattempt.rs add the variant Attempt::Retry(String) and let attempt() return it when record_step's Err text holds REVIEWER_FAILED; in crates/kapel/src/stepkeeper.rs returned() treat Retry like Refused for now (same call) so it compiles. Tests: the existing wire_basereview tests assert the prefix on the no-verdict and timeout cases; an attempt test in stepattempt.rs with a stand-in claude that answers 'maybe' on a project at the Base version step gives Retry, and one that answers 'VERDICT: fail' gives Refused. The live-check evidence is in the build center's research folder, the folder of the 2026-12-06 live check whose name starts with live- and ends with 2026-12-06, the one that is not for the PC or the laptop (journal-final.jsonl, seq = line number) next to its note of the same name. """
 
 [[unit]]
@@ -29782,7 +29782,7 @@ title = "Steps: the keeper retries a failed reviewer run after a pause"
 deps = ["U-2682"]
 files = ["crates/kapel/src/stepmail.rs", "crates/kapel/src/stepkeeper.rs", "crates/kapel/src/steprun.rs"]
 size = 90
-check = "cargo test -p kapel stepkeeper stepmail steprun"
+check = "cargo test -p kapel -- stepkeeper stepmail steprun"
 what = """R-109, R-010. Defect S1: a step refused with Attempt::Retry (previous unit) must be tried again by itself after a pause, without a file change. In crates/kapel/src/stepmail.rs Creation gets retry_at: Option<std::time::Instant> and a method retry(&mut self, step, text, project, events, pause) that says the text once like refused() but keeps no refused marker (self.refused = None) and sets retry_at = now + pause. In crates/kapel/src/stepkeeper.rs StepKeeper gets a field pause: Duration (const RETRY_PAUSE = 60 seconds in new(); a pub(crate) setter or field for tests), returned() calls retry for Attempt::Retry, and advance() treats a session whose retry_at has passed as due (clears retry_at). Test with a short pause: a stand-in claude that gives no verdict the first time and 'VERDICT: pass' the second time at the Base version step: after the first attempt the step is not done, after the pause the next advance starts a second attempt and records the step; the session was told the reason once. The live-check evidence is in the build center's research folder, the folder of the 2026-12-06 live check whose name starts with live- and ends with 2026-12-06, the one that is not for the PC or the laptop (journal-final.jsonl, seq = line number) next to its note of the same name. """
 
 [[unit]]
@@ -29812,7 +29812,7 @@ title = "Steps: each failed Base version review is journaled as a round"
 deps = ["U-2685"]
 files = ["crates/kapel/src/stepattempt.rs", "crates/kapel/src/stepkeeper.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/basereviewrounds.rs", "crates/kapel/src/lib.rs"]
 size = 100
-check = "cargo test -p kapel basereviewrounds stepkeeper stepattempt"
+check = "cargo test -p kapel -- basereviewrounds stepkeeper stepattempt"
 what = """R-109, R-028, R-106. Defect S2: a failed review leaves no record, so rounds cannot be counted and the owner cannot see them. Add the variant Attempt::ReviewFailed(String) (the reasons) in crates/kapel/src/stepattempt.rs: attempt() returns it when the Base version step is refused only because the review did not pass (the Ok((false, reasons)) path of wire_steps.rs, today an Err built in record_step; give that Err a stable marker const REVIEW_FAILED in wire_steps.rs or return a typed error, the smallest way). In crates/kapel/src/stepkeeper.rs returned() records for it an event of kind base_review_failed (project, who role program, data {requirements_sha256, review}) through core.record and then behaves as Refused. New module crates/kapel/src/basereviewrounds.rs (module line in lib.rs): pub fn failed_rounds(events: &[Recorded], project: &str) -> usize counting those events for the project since the last project_step_done of Base version (a step done resets). Tests: failed_rounds on a hand-built journal; a keeper test where the stand-in reviewer says 'VERDICT: fail' twice on two different requirement texts: two events, failed_rounds is 2. """
 
 [[unit]]
@@ -29822,7 +29822,7 @@ title = "Steps: at the round limit the owner is asked in Notifications whether t
 deps = ["U-2686"]
 files = ["crates/kapel/src/stepkeeper.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_projectcli.rs", "crates/kapel-pages/src/answer.rs"]
 size = 100
-check = "cargo test -p kapel stepkeeper wire_steps"
+check = "cargo test -p kapel -- stepkeeper wire_steps"
 what = """R-109, R-028, R-124. Defect S2: when failed_rounds(project) >= the project's base_review_rounds setting (settings_from_events with Settings::default_of fallback, as fullrunner.rs setting() does) and the Base version step is still refused for a failed review, the keeper stops starting new reviewer runs for it and raises one inbox item the owner can answer yes or no, titled 'The Base version review failed N rounds: accept the base version as it is?', with the last review reasons in its text, through the same path as the existing waiting-step items (crates/kapel/src/wire_projectcli.rs raise_item and wire_steps.rs waits_for_word: add a Step::BaseVersion arm that gives (target, title) with target 'base-version/<requirements sha256>' when the limit is reached and no yes of the owner stands on that target). In crates/kapel-pages/src/answer.rs a yes on this item must record the owner word like the others of step items (a WordKind: reuse View with this target, or add one, whichever is the smaller change; say which in a comment). Test: with the limit set to 2 and a failing stand-in reviewer, after the second failed round exactly one inbox item waits and no third review runs; a no answer keeps it refused. """
 
 [[unit]]
@@ -29901,7 +29901,7 @@ title = "Work card: the owner's word shows at once after it is given"
 deps = ["U-2693"]
 files = ["crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/linkcache.rs"]
 size = 70
-check = "cargo test -p kapel-tui card linkcache"
+check = "cargo test -p kapel-tui -- card linkcache"
 what = """R-125, R-124. Small defect: the Work card showed 'Owner's word: none' right after an owner word was given (live check journal seq 2111, owner_word in the journal); not rechecked, so first make it a test: a stand-in link whose card page changes only after the next query, a word given from the card, and the card read again at once; find in crates/kapel-tui/src/live/card.rs and live/card/ and the cache (crates/kapel-tui/src/linkcache.rs) why the old card stays (a cached page not dropped after an action) and fix the cause. Test, failing before: after the word action the next card read asks the link again and shows the word. The live-check evidence is in the build center's research folder, the folder of the 2026-12-06 live check whose name starts with live- and ends with 2026-12-06, the one that is not for the PC or the laptop (journal-final.jsonl, seq = line number) next to its note of the same name. """
 
 [[unit]]
@@ -29911,7 +29911,7 @@ title = "Window: the core child started by kapel tui is reaped, no defunct proce
 deps = ["U-2694"]
 files = ["crates/kapel/src/tuicore.rs", "crates/kapel/src/detach.rs"]
 size = 60
-check = "cargo test -p kapel tuicore detach"
+check = "cargo test -p kapel -- tuicore detach"
 what = """R-125, R-010. Small defect: the core process started by kapel tui (crates/kapel/src/tuicore.rs launch / detach.rs start_core) stays <defunct> under the window's process when the core stops, because the Child is dropped without wait. Keep the Child (or a thread) and wait for it when it ends (try_wait in the alive() check or a small thread that calls wait), without killing it. Test, failing before: start a short-lived stand-in program through the same launch path, let it end, call the check that the window already makes (alive/connect) and assert the child's process state is gone (on linux read /proc/<pid>/stat state not 'Z', or use try_wait on the kept child); linux only. """
 
 [[unit]]
@@ -29921,7 +29921,7 @@ title = "Register and device connect work while a core runs, and the new project
 deps = ["U-2695"]
 files = ["crates/kapel/src/main.rs", "crates/kapel/src/wire_register.rs", "crates/kapel/src/serve.rs"]
 size = 100
-check = "cargo test -p kapel wire_register serve"
+check = "cargo test -p kapel -- wire_register serve"
 what = """R-142, R-060, R-125. Defect S4: kapel register and kapel device connect refuse while a core runs, and after register nothing was served (journaled_drivers in crates/kapel/src/serve.rs runs at start only), so 'kapel start --project <dir>' was needed. Find where the CLI refuses (crates/kapel/src/main.rs, wire_register.rs, connectionstart.rs and the journal lock) and make these two commands send their request to the running core over its socket (a new kapel_core protocol request or an Action of kapel-link, whichever the existing owner commands use, e.g. owner_command) so the core records the registration with its own journal handle; without a core they work as today. Then the running core serves the newly registered local project without a restart: its serve loop calls journaled_drivers on a changed journal tick and adds the driver (R-060). Tests, failing before: register against a running stand-in core records project_registered once and the core's loop has a driver for the folder after the next tick; device connect likewise records the connection. """
 
 [[unit]]
@@ -29941,7 +29941,7 @@ title = "Window: the add-existing-project form"
 deps = ["U-2697"]
 files = ["crates/kapel-tui/src/pages/projects.rs", "crates/kapel-tui/src/pages/addexisting.rs", "crates/kapel-tui/src/live/newproject.rs", "crates/kapel-tui/src/data/projects.rs", "locales/tui/projects.en.toml"]
 size = 100
-check = "cargo test -p kapel-tui projects addexisting"
+check = "cargo test -p kapel-tui -- projects addexisting"
 what = """R-142, R-125, R-124. Defect S4, window side: on the Projects page add the key 'o' (open an existing project; add its line to the help list and locales/tui) that opens a form built like the new-project form (crates/kapel-tui/src/pages/newproject.rs, live/newproject.rs, folder browser pages/folders.rs): folder (browse), device, connection, system; the confirm sends the Action::AddProject of the previous unit through the source (ProjectsSource gets add_existing(...) -> Result<(), Refusal> with the live implementation using act_saying so the core's reason is shown) and the sample source answers Ok. Test, failing before: the form walks folder, device, connection, system and sends the action with those values; a refusal shows its reason on the form. Russian and English locale lines. """
 
 # ---------- cut of U-2652 by the center: the system record refuses the Program role as author (Author::new, replay); the program's update is written as a Center author with a shipped- session. U-2652 dropped; its draft is on unit/U-2652.
@@ -30077,7 +30077,7 @@ title = "Steps: the Base version review session is journaled like other sessions
 deps = ["U-2688"]
 files = ["crates/kapel/src/wire_basereview.rs", "crates/kapel/src/stepattempt.rs", "crates/kapel/src/stepkeeper.rs", "crates/kapel/src/wire_steps.rs"]
 size = 100
-check = "cargo test -p kapel wire_basereview stepkeeper"
+check = "cargo test -p kapel -- wire_basereview stepkeeper"
 what = """R-027, R-109. The review session of the Base version step (crates/kapel/src/wire_basereview.rs review_requirements, called from record_step in wire_steps.rs; its name comes from sessionnumbers::next_name with the prefix review) is run with a session record (review_record) but nothing is written to the journal, so the owner, the center and a live check cannot see it. Record it the way other sessions are recorded (find how a creation or review session of a unit is recorded: kapel_wire::session record functions such as session_created and the ended/finished record; search crates/kapel-wire/src/session*.rs and reviewjournal.rs) : session_created with the reviewer role, model, effort and the folder before the run starts, and its end after the result (also on a timeout or error), by the project of the step, with who role reviewer. The record must make next_name give a new number the next time. Because the review runs on the step thread without the core, return what is needed to record it from the attempt (a small struct with the record and the end state carried in Attempt or in the Event batch) and let the keeper record it in returned(). Test, failing before: after one attempt on the Base version step with a stand-in claude the journal holds a session_created and an end event of the review session for the project, and a second attempt gets the next review number."""
 
 # ---------- units added by a sub-center for item P-066: SC-117: release norms (R-151, R-152, R-159)
