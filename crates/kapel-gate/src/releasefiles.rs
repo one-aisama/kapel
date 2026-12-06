@@ -1,7 +1,6 @@
 //! Reads the files a check of the release step gives (R-152).
 
 use std::fmt;
-use std::path::Path;
 
 /// A path a check gave that cannot be kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,7 +34,8 @@ pub fn files(output: &str) -> Result<Vec<String>, FileError> {
         if path.is_empty() {
             return Err(FileError::Blank);
         }
-        if path.starts_with('/') || path.starts_with('\\') || Path::new(path).is_absolute() {
+        let drive = matches!(path.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic());
+        if drive || path.starts_with(['/', '\\']) {
             return Err(FileError::Absolute(path.to_string()));
         }
         if path.split(['/', '\\']).any(|part| part == "..") {
@@ -62,6 +62,12 @@ mod tests {
             files("file: /etc/passwd"),
             Err(FileError::Absolute("/etc/passwd".into()))
         );
+    }
+
+    #[test]
+    fn drive_path_is_refused() {
+        assert_eq!(files("file: C:\\x"), Err(FileError::Absolute("C:\\x".into())));
+        assert_eq!(files("file: C:x"), Err(FileError::Absolute("C:x".into())));
     }
 
     #[test]
