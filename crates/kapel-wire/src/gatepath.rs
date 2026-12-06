@@ -519,7 +519,7 @@ mod tests {
             let found = events
                 .filter(|d| d["step"] == "traceability")
                 .flat_map(|d| d["findings"].as_array().cloned());
-            let lacking = json!("finding: requirements | R-1 has no test naming it in this unit");
+            let lacking = json!("finding: requirements | R-001 has no test naming it in this unit");
             assert_eq!(found.flatten().any(|f| f == lacking), edited == plain);
         }
         let mut off = signed_unit("trace-off", &[], plain, Some(("req_traceability", "off")))?;

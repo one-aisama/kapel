@@ -180,16 +180,28 @@ pub fn system_marks(project: &str, unit: &str, events: &[Recorded]) -> Result<Ve
         .collect())
 }
 
-/// The requirements document committed at `base`; none there means nothing for a test to check.
+/// The requirements path the project file at `base` declares.
+#[derive(Deserialize)]
+struct RequirementsPath {
+    requirements: Option<String>,
+}
+
+/// The requirements document committed at `base`, at the path the project file there declares
+/// (docs/requirements.md without one); none there means nothing for a test to check.
 pub fn requirements_at(repo: &Path, base: &str) -> String {
-    let shown = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(["show", &format!("{base}:docs/requirements.md")])
-        .output();
-    shown
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default()
+    let show = |path: &str| {
+        let shown = Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["show", &format!("{base}:{path}")])
+            .output();
+        shown.map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    };
+    let declared = show(PROJECT_FILE)
+        .ok()
+        .and_then(|text| toml::from_str::<RequirementsPath>(&text).ok());
+    let path = declared.and_then(|d| d.requirements);
+    show(path.as_deref().unwrap_or("docs/requirements.md")).unwrap_or_default()
 }
 
 /// The finding of every parent requirement that no added text of any mark's files names (R-149).
@@ -214,7 +226,7 @@ pub fn trace_findings(marks: &[TestMarkSpec], document: &str, parents: &[String]
     let all = numbers
         .iter()
         .filter(|n| per_mark.iter().all(|found| found.contains(n)));
-    all.map(|n| format!("finding: requirements | R-{n} has no test naming it in this unit"))
+    all.map(|n| format!("finding: requirements | R-{n:03} has no test naming it in this unit"))
         .collect()
 }
 
