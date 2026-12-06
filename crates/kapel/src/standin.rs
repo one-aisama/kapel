@@ -1,0 +1,131 @@
+//! Cross-platform interpreter that plays a stand-in claude from a script of answers.
+
+use std::io::{BufRead, Write};
+use std::path::Path;
+use std::time::Duration;
+
+fn num<T: std::str::FromStr>(text: &str, n: usize) -> Result<T, String> {
+    text.trim()
+        .parse()
+        .map_err(|_| format!("line {n}: bad number '{text}'"))
+}
+
+fn line_of(input: &mut dyn BufRead) -> Option<String> {
+    let mut buf = String::new();
+    match input.read_line(&mut buf) {
+        Ok(0) | Err(_) => None,
+        Ok(_) => Some(buf),
+    }
+}
+
+/// Runs the script on the given streams and returns the exit code.
+pub fn run(script: &str, input: &mut dyn BufRead, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
+    for (i, raw) in script.lines().enumerate() {
+        let n = i + 1;
+        let line = raw.trim_end_matches('\r');
+        if line.is_empty() {
+            continue;
+        }
+        let mut f = line.splitn(3, '\t');
+        let op = f.next().unwrap_or("");
+        let a = f.next();
+        let exitpat = f.next();
+        let io_err = |e: std::io::Error| format!("line {n}: {e}");
+        match (op, a) {
+            ("print", _) | ("eprint", _) => {
+                let w: &mut dyn Write = if op == "print" { &mut *out } else { &mut *err };
+                let text = line.split_once('\t').map_or("", |p| p.1);
+                writeln!(w, "{text}").and_then(|()| w.flush()).map_err(io_err)?;
+            }
+            ("read", _) => {
+                if line_of(input).is_none() {
+                    return Ok(0);
+                }
+            }
+            ("until", Some(pat)) => loop {
+                let Some(got) = line_of(input) else { return Ok(0) };
+                if exitpat.is_some_and(|x| got.contains(x)) {
+                    return Ok(0);
+                }
+                if got.contains(pat) {
+                    break;
+                }
+            },
+            ("drain", _) => while line_of(input).is_some() {},
+            ("sleep", Some(ms)) => std::thread::sleep(Duration::from_millis(num(ms, n)?)),
+            ("wait-file", Some(path)) => {
+                while !Path::new(path).exists() {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+            ("exit", Some(code)) => return num(code, n),
+            _ => return Err(format!("line {n}: unknown op or missing field '{line}'")),
+        }
+    }
+    Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn go(script: &str, input: &str) -> (Result<i32, String>, String, String, String) {
+        let mut inp = std::io::Cursor::new(input.as_bytes().to_vec());
+        let (mut o, mut e) = (Vec::new(), Vec::new());
+        let r = run(script, &mut inp, &mut o, &mut e);
+        let mut rest = String::new();
+        let _ = std::io::Read::read_to_string(&mut inp, &mut rest);
+        (
+            r,
+            String::from_utf8_lossy(&o).into(),
+            String::from_utf8_lossy(&e).into(),
+            rest,
+        )
+    }
+
+    #[test]
+    fn print_and_eprint() {
+        let (r, o, e, _) = go("print\thi\n\neprint\toops\n", "");
+        assert_eq!((r, o.as_str(), e.as_str()), (Ok(0), "hi\n", "oops\n"));
+    }
+
+    #[test]
+    fn until_leaves_next_lines() {
+        let (r, o, _, rest) = go("until\tb\nprint\tdone\n", "a\nb\nc\n");
+        assert_eq!((r, o.as_str(), rest.as_str()), (Ok(0), "done\n", "c\n"));
+    }
+
+    #[test]
+    fn exitpat_ends_before_print() {
+        let (r, o, _, _) = go("until\tgo\tbye\nprint\tno\n", "x\nbye\n");
+        assert_eq!((r, o.as_str()), (Ok(0), ""));
+    }
+
+    #[test]
+    fn read_at_end_and_exit_code() {
+        assert_eq!(go("read\nprint\tno\n", "").1, "");
+        assert_eq!(go("read\nexit\t7\nprint\tno\n", "x\n").0, Ok(7));
+    }
+
+    #[test]
+    fn unknown_op_is_error() {
+        let (r, ..) = go("print\ta\nfly\n", "");
+        assert!(r.is_err_and(|m| m.contains("line 2")));
+        assert!(go("exit\tx\n", "").0.is_err());
+    }
+
+    #[test]
+    fn wait_file_sees_other_thread() {
+        let path = std::env::temp_dir().join(format!("kapel-standin-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let p = path.clone();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            let _ = std::fs::write(p, "x");
+        });
+        let (r, o, ..) = go(&format!("wait-file\t{}\nprint\tok\n", path.display()), "");
+        let _ = t.join();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!((r, o.as_str()), (Ok(0), "ok\n"));
+    }
+}
