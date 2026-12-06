@@ -1,8 +1,8 @@
 //! The Journal tab of the project card: all events of the project, newest first (R-104, R-107).
 
 use crate::app::App;
-use crate::data::journal::{ProjectEvent, ProjectJournal};
-use crate::draw::rows::{Align, Row, Table, c, cs, head, info, text};
+use crate::data::journal::{ProjectEvent, ProjectJournal, ProjectNote};
+use crate::draw::rows::{Align, Row, Table, blank, c, cs, head, info, text};
 use crate::draw::view::View;
 use crate::pages::{Page, PageImpl, Win};
 use crate::text::t;
@@ -16,9 +16,32 @@ fn event(entry: &ProjectEvent) -> Row {
     info(vec![c(&entry.time), c(&entry.kind), c(unit), cs(last, theme::dim())]).t(&table)
 }
 
-/// The heading and the events from the newest, a word on earlier ones; or a text when none.
+/// The time and the unit of a note, then its file and words.
+fn note(entry: &ProjectNote) -> Row {
+    let unit = entry.unit.as_deref().unwrap_or("—");
+    let words = format!("{}: {}", entry.file, entry.what);
+    let table = Table::new(&[5, 8], &[], 0);
+    info(vec![c(&entry.time), c(unit), c(&words)]).t(&table)
+}
+
+/// The notes in the order of the source and a word on earlier ones; nothing when there are none.
+fn notes(journal: &ProjectJournal) -> Vec<Row> {
+    if journal.notes.is_empty() {
+        return Vec::new();
+    }
+    let mut rows = vec![head(t("card.head_notes"))];
+    rows.extend(journal.notes.iter().map(note));
+    if journal.note_count > journal.notes.len() as u64 {
+        rows.push(text(t("card.notes_older")));
+    }
+    rows.push(blank());
+    rows
+}
+
+/// The notes, then the heading and the events from the newest, a word on earlier ones; or a text when none.
 fn lines(journal: Option<&ProjectJournal>) -> Vec<Row> {
-    let mut rows = vec![head(t("card.head_events"))];
+    let mut rows = journal.map(notes).unwrap_or_default();
+    rows.push(head(t("card.head_events")));
     match journal {
         Some(j) if !j.lines.is_empty() => {
             rows.extend(j.lines.iter().rev().map(event));
@@ -90,16 +113,46 @@ mod tests {
         let empty = ProjectJournal {
             lines: Vec::new(),
             older: true,
+            notes: Vec::new(),
+            note_count: 0,
         };
         assert_eq!(lines(Some(&empty))[1].cells[0].text, t("card.no_events"));
         assert_eq!(lines(None).len(), 2);
         let one = ProjectJournal {
             lines: vec![stub("08:00", None, None)],
             older: false,
+            notes: Vec::new(),
+            note_count: 0,
         };
         let rows = lines(Some(&one));
         assert_eq!(rows.last().map(|r| r.kind), Some(Kind::Info));
         assert!(drawn(&rows)[0].ends_with("checker"));
+    }
+
+    #[test]
+    fn two_notes_stand_above_the_events_in_the_given_order() {
+        let entry = |time: &str, file: &str| ProjectNote {
+            time: time.to_owned(),
+            unit: Some("U-7".to_owned()),
+            file: file.to_owned(),
+            what: "split".to_owned(),
+        };
+        let mut journal = ProjectJournal {
+            lines: Vec::new(),
+            older: false,
+            notes: vec![entry("11:00", "b.rs"), entry("10:00", "a.rs")],
+            note_count: 2,
+        };
+        let rows = lines(Some(&journal));
+        assert_eq!(rows[0].cells[0].text, t("card.head_notes"));
+        let shown = drawn(&rows[..3]);
+        for (line, (time, words)) in shown.iter().zip([("11:00", "b.rs: split"), ("10:00", "a.rs: split")]) {
+            assert!(line.contains(time) && line.contains("U-7"), "{line}");
+            assert!(line.contains(words), "{line}");
+        }
+        assert_eq!(rows[4].cells[0].text, t("card.head_events"));
+        journal.note_count = 3;
+        assert_eq!(lines(Some(&journal))[3].cells[0].text, t("card.notes_older"));
     }
 
     #[test]
