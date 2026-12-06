@@ -604,7 +604,7 @@ impl Live for HostLive {
         };
         let files = load_project_or(folder, |name| from_journal(core.events_after(0), name));
         let files = files.map_err(Refusal::Refused)?;
-        answer_version(core, &files.file, &files.plan, version).map_err(Refusal::Refused)?;
+        answer_version(core, &files.file, &files.repo, &files.plan, version).map_err(Refusal::Refused)?;
         Ok(())
     }
 

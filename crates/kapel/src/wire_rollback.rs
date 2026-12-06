@@ -249,7 +249,7 @@ mod tests {
                 None,
             );
             record_word(&mut core, &word.map_err(|e| format!("{e:?}"))?)?;
-            crate::wire_versions::answer_version(&mut core, &project, &plan, &version.to_string())?;
+            crate::wire_versions::answer_version(&mut core, &project, &repo, &plan, &version.to_string())?;
         }
         let subject = Subject {
             project: "p".into(),
@@ -265,7 +265,7 @@ mod tests {
             None,
         );
         record_word(&mut core, &no.map_err(|e| format!("{e:?}"))?)?;
-        crate::wire_versions::answer_version(&mut core, &project, &plan, "0.1.1")?;
+        crate::wire_versions::answer_version(&mut core, &project, &repo, &plan, "0.1.1")?;
         let stable = |core: &Core| channels_from_journal(core.events_after(0), "p").map(|c| c.stable);
         let before = stable(&core)?;
         assert_eq!(before.len(), 2);
