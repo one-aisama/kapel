@@ -1,0 +1,119 @@
+//! The mapping of the versions page of the link to the project card (R-080, R-081).
+
+use kapel_link::{VersionRow, VersionsPage};
+
+use crate::data::card::{VersionLine, VersionState, Versions};
+
+fn line(waits: bool, row: VersionRow) -> VersionLine {
+    let state = match (row.stable, waits) {
+        (true, _) => VersionState::Released,
+        (false, true) => VersionState::Waits,
+        (false, false) => VersionState::Fast,
+    };
+    VersionLine {
+        version: row.version,
+        state,
+        commit: Some(row.commit),
+        restored_of: row.restored_of,
+    }
+}
+
+/// A stable version is released; the newest version that is not stable and sits above the current
+/// stable one (or the newest when none is stable) waits for the owner's word; the others stay
+/// fast. The link carries no refusal, so none is shown.
+pub(super) fn versions(page: VersionsPage) -> Versions {
+    let current = page.current_stable;
+    let above = page
+        .versions
+        .iter()
+        .position(|r| Some(&r.version) == current.as_ref())
+        .unwrap_or(page.versions.len());
+    let waiting = page.versions.iter().take(above).position(|r| !r.stable);
+    let rows = page.versions.into_iter().enumerate();
+    Versions {
+        current_stable: current,
+        rows: rows.map(|(at, row)| line(Some(at) == waiting, row)).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kapel_link::{Done, LinkError, Page};
+
+    use super::*;
+    use crate::data::card::CardSource;
+    use crate::live::tests::live;
+
+    fn row(version: &str, stable: bool) -> VersionRow {
+        VersionRow {
+            version: version.to_owned(),
+            snapshot: 1,
+            commit: format!("c{version}"),
+            stable,
+            restored_of: None,
+        }
+    }
+
+    fn states(rows: Vec<VersionRow>, current_stable: Option<&str>) -> Vec<VersionState> {
+        let page = Page::ProjectVersions(VersionsPage {
+            current_stable: current_stable.map(str::to_owned),
+            versions: rows,
+        });
+        let shown = live(Ok(page), Ok(Done { seq: None })).0.versions("p");
+        shown
+            .map(|v| v.rows.iter().map(|l| l.state).collect())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn the_newest_unreleased_version_waits_and_older_ones_are_fast() {
+        let rows = vec![row("4", false), row("3", false), row("2", true), row("1", false)];
+        let expected = [
+            VersionState::Waits,
+            VersionState::Fast,
+            VersionState::Released,
+            VersionState::Fast,
+        ];
+        assert_eq!(states(rows, Some("2")), expected);
+        let rows = vec![row("2", false), row("1", false)];
+        assert_eq!(states(rows, None), [VersionState::Waits, VersionState::Fast]);
+    }
+
+    #[test]
+    fn a_newest_stable_version_leaves_nothing_waiting() {
+        let rows = vec![row("2", true), row("1", false)];
+        assert_eq!(states(rows, Some("2")), [VersionState::Released, VersionState::Fast]);
+    }
+
+    #[test]
+    fn an_older_current_stable_lets_the_version_above_it_wait() {
+        let rows = vec![row("3", true), row("2", false), row("1", true)];
+        let expected = [VersionState::Released, VersionState::Waits, VersionState::Released];
+        assert_eq!(states(rows, Some("1")), expected);
+    }
+
+    #[test]
+    fn the_line_keeps_the_commit_and_the_restored_version() {
+        let mut restored = row("3", true);
+        restored.restored_of = Some("1".to_owned());
+        let page = Page::ProjectVersions(VersionsPage {
+            current_stable: Some("3".to_owned()),
+            versions: vec![restored],
+        });
+        let shown = live(Ok(page), Ok(Done { seq: None })).0.versions("p");
+        let line = shown.and_then(|v| v.rows.into_iter().next());
+        assert_eq!(
+            line.map(|l| (l.commit, l.restored_of)),
+            Some((Some("c3".to_owned()), Some("1".to_owned())))
+        );
+    }
+
+    #[test]
+    fn a_failed_link_gives_no_versions() {
+        let error = LinkError::Transport {
+            reason: "down".to_owned(),
+        };
+        let (failed, _) = live(Err(error.clone()), Err(error));
+        assert_eq!(failed.versions("p"), None);
+    }
+}

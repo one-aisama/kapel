@@ -6,6 +6,7 @@ mod limits;
 mod links;
 mod merge;
 mod ownerwork;
+mod versions;
 
 use kapel_link::{Action, ConnectionRow, DeviceFolder, ModelTokens, Page, Part, Query};
 
@@ -13,7 +14,7 @@ use super::Live;
 use crate::data::Refusal;
 use crate::data::card::{
     CardInfo, CardSource, DoneWork, Environment, Folder, Limit, Link, LinkState, MergeState, Section, Structure,
-    TokenUse, Work, WorkState,
+    TokenUse, Versions, Work, WorkState,
 };
 use crate::data::journal::ProjectJournal;
 
@@ -171,6 +172,14 @@ impl CardSource for Live {
         let project = project.to_owned();
         match self.page(&Query::ProjectEnvironment { project })? {
             Page::ProjectEnvironment(section) => Some(environment::environment(section)),
+            _ => None,
+        }
+    }
+
+    fn versions(&self, project: &str) -> Option<Versions> {
+        let project = project.to_owned();
+        match self.page(&Query::ProjectVersions { project })? {
+            Page::ProjectVersions(page) => Some(versions::versions(page)),
             _ => None,
         }
     }
