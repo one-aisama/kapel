@@ -1,7 +1,5 @@
 //! One attempt on a creation step, run on its own thread (R-109, R-010).
 
-#![allow(dead_code, reason = "the step keeper uses this in a later unit")]
-
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::JoinHandle;

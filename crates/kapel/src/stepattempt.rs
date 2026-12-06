@@ -1,7 +1,5 @@
 //! One attempt on a template step, after the program has committed the project folder (R-109, R-110, R-023).
 
-#![allow(dead_code, reason = "the running core calls this in a later unit")]
-
 use std::path::Path;
 
 use kapel_journal::{Event, Recorded, Who};
