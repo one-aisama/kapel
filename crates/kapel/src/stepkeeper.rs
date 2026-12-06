@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use kapel_core::core::Core;
-use kapel_journal::Recorded;
+use kapel_journal::{Recorded, Who};
+use kapel_model::Role;
 use kapel_project::steplog::progress;
 use kapel_runs::local::Limiter;
 use kapel_sessions::Registry;
@@ -16,6 +17,8 @@ use crate::remoteclone::RemoteRepo;
 use crate::stepattempt::Attempt;
 use crate::stepmail::{Creation, owner_words};
 use crate::steprun::Running;
+use crate::structurerun::{notice, rerun};
+use crate::structurestale::stale;
 use crate::viewrebase::ViewRebase;
 use crate::wire_projectcli::raise_item;
 use crate::wire_steps::StepEnv;
@@ -30,6 +33,7 @@ pub struct StepKeeper {
     running: Option<Running>,
     remote: Option<Arc<RemoteRepo>>,
     rebase: ViewRebase,
+    announced: u32,
 }
 
 impl StepKeeper {
@@ -46,6 +50,7 @@ impl StepKeeper {
             running: None,
             remote: None,
             rebase: ViewRebase::default(),
+            announced: 0,
         }
     }
 
@@ -79,6 +84,30 @@ impl StepKeeper {
         }
         if self.remote.is_none() {
             self.rebase.advance(core, project, &self.folder, &self.env);
+        }
+        self.keep_structure(core, project)
+    }
+
+    /// Tells the creation sessions once per stale baseline and records the structure update when its file is tied to it.
+    fn keep_structure(&mut self, core: &mut Core, project: &str) -> Result<(), String> {
+        let Some(stale) = stale(project, core.events_after(0)) else {
+            return Ok(());
+        };
+        if self.announced < stale.baseline {
+            self.announced = stale.baseline;
+            for session in self.sessions.values_mut() {
+                session.outbox.push(notice(&stale));
+            }
+        }
+        let who = Who {
+            role: Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        };
+        // A missing or unreadable structure file only means the session has not written it yet.
+        if let Ok(Some(event)) = rerun(&self.folder, core.events_after(0), who) {
+            core.record(event).map_err(|error| format!("{error:?}"))?;
         }
         Ok(())
     }
@@ -243,6 +272,44 @@ mod tests {
         }
         let last = entries("demo", core.events_after(0)).pop().map(|e| e.number);
         assert_eq!(last, Some(2));
+        Ok(())
+    }
+
+    #[test]
+    fn a_stale_structure_is_announced_once_and_updated_when_its_file_is_tied() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use crate::structurestale::tests::{baseline, setup};
+        use crate::viewpending::view_why;
+        let (dir, mut core) = setup("keeper-structure")?;
+        let host = Host::new()?;
+        let mut keeper = StepKeeper::new(dir.to_path_buf(), "claude".into(), Limiter::default());
+        keeper.turn_ended("creation-1");
+        baseline(&mut core, 2, &view_why("view-1"))?;
+        for _ in 0..2 {
+            keeper.advance(&mut core, "p", &host)?;
+        }
+        let outbox = &keeper.sessions["creation-1"].outbox;
+        assert_eq!(outbox.iter().filter(|text| text.contains("R-001")).count(), 1);
+        std::fs::create_dir_all(dir.join(".kapel/template"))?;
+        let project = "name = \"p\"\nplan = \"plan.toml\"\nrequirements = \"r.md\"\nmain_branch = \"main\"\nunits_folder = \"u\"\nrequired_systems = [\"linux\"]\nenv_version = \"1\"\nroles.executor = { model = \"a\", effort = \"medium\" }\nroles.reviewer = { model = \"b\", effort = \"high\" }";
+        let diagram = "text = \"d\"\nbaseline = 2";
+        let structure = format!("[system_in_environment]\n{diagram}\n[major_parts]\n{diagram}");
+        for (name, text) in [
+            (".kapel/project.toml", project),
+            ("plan.toml", "wave = 1"),
+            ("r.md", ""),
+            (".kapel/template/structure.toml", &structure),
+        ] {
+            std::fs::write(dir.join(name), text)?;
+        }
+        keeper.advance(&mut core, "p", &host)?;
+        keeper.advance(&mut core, "p", &host)?;
+        let updated = core
+            .events_after(0)
+            .iter()
+            .filter(|r| r.event().kind == "structure_updated");
+        assert_eq!(updated.count(), 1);
+        assert_eq!(keeper.sessions["creation-1"].outbox.len(), 1);
         Ok(())
     }
 }
