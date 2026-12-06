@@ -4,4 +4,4 @@ version = "changed lines"
 [[clauses]]
 id = "mutants"
 title = "mutants on changed lines of sensitive paths"
-elements = []
+elements = ["sec-sensitive"]

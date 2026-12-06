@@ -185,6 +185,16 @@ mod tests {
             assert_eq!((element.kind, element.class), (ElementKind::Norm, Class::Quality));
             let norm = kapel_env::norms::parse_norm(&element.text).map_err(|x| format!("{id}: {x:?}"))?;
             assert_eq!(norm.name, name);
+            let held = match name {
+                "petrovic-mutants" => Some("sec-sensitive"),
+                "wcag" => Some("ui-access"),
+                _ => None,
+            };
+            if let Some(rule) = held {
+                assert_eq!(norm.clauses[0].elements, [rule]);
+                let holder = package.elements.iter().find(|e| e.id == rule);
+                assert_eq!(holder.map(|e| e.kind), Some(ElementKind::Rule));
+            }
         }
         Ok(())
     }
