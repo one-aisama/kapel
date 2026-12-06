@@ -30,11 +30,11 @@ pub const VAGUE: &[&str] = &[
     "some of",
 ];
 
-/// Words that name code or a library when quoted in What.
-const HOW: [&str; 8] = ["fn", "struct", "impl", "crate", "tokio", "serde", "cargo", "ratatui"];
+/// Default words that name code or a library when quoted in What.
+pub const HOW_DEFAULT: &[&str] = &["fn", "struct", "impl", "crate", "tokio", "serde", "cargo", "ratatui"];
 
 /// Add the wording findings of one requirement block; `vague` is matched ignoring case.
-pub(crate) fn check(block: &Block, vague: &[&str], findings: &mut Vec<Finding>) {
+pub(crate) fn check(block: &Block, vague: &[&str], how: &[&str], findings: &mut Vec<Finding>) {
     let text = block.text.to_lowercase();
     for word in vague {
         if has_word(&text, &word.to_lowercase()) {
@@ -46,9 +46,10 @@ pub(crate) fn check(block: &Block, vague: &[&str], findings: &mut Vec<Finding>) 
     // As in the script, every piece between two neighbouring backticks counts as quoted.
     let mut quoted: Vec<&str> = block.what.as_deref().unwrap_or_default().split('`').skip(1).collect();
     quoted.pop();
-    for word in HOW {
+    for word in how {
         if quoted.iter().any(|span| has_word(span, word)) {
             let at = block.heading.clone();
+            let word = (*word).to_owned();
             findings.push(Finding::SaysHow { at, word });
         }
     }
@@ -116,11 +117,29 @@ mod tests {
 
     #[test]
     fn each_code_word_quoted_in_what_is_a_hit() {
-        for word in HOW {
+        for word in HOW_DEFAULT {
             let found = report(&format!("run `a {word}::b` now"), VAGUE);
             let line = format!("R-007: 'What' says how: '{word}' is quoted as code\n");
             assert_eq!((found.to_string(), found.exit_code()), (line, 1));
         }
+    }
+
+    #[test]
+    fn a_custom_how_word_quoted_in_what_is_a_finding() {
+        let document =
+            "### R-007 Name\n- What: run `a gradle b` now\n- Check: test\n- Source: notes\n- Origin: derived\n";
+        let found = form::check_with_lists(document, VAGUE, &["gradle"]);
+        assert_eq!(
+            found.to_string(),
+            "R-007: 'What' says how: 'gradle' is quoted as code\n"
+        );
+    }
+
+    #[test]
+    fn a_default_word_is_no_finding_when_the_list_omits_it() {
+        let document = "### R-007 Name\n- What: run `cargo b` now\n- Check: test\n- Source: notes\n- Origin: derived\n";
+        assert_eq!(form::check_with_lists(document, VAGUE, &["gradle"]).exit_code(), 0);
+        assert_eq!(form::check_with_lists(document, VAGUE, HOW_DEFAULT).exit_code(), 1);
     }
 
     #[test]
