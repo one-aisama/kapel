@@ -46,6 +46,7 @@ jobs_value = "активно {active} · в очереди {queued} · ошиб�
 main_red_head = "красная · head {head}"
 merge_queue = "Очередь слияния"
 merge_queue_value = "в ожидании {waiting} · заблокировано {blocked}"
+notes = "Заметки"
 head_live = "Активные"
 col_session = "сессия"
 col_connection = "подключение"

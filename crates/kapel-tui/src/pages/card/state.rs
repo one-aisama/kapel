@@ -73,12 +73,13 @@ fn queue_rows(merge: &MergeState) -> Vec<Row> {
     rows
 }
 
-/// The main branch of the project, the works of its structure, its jobs and its merge queue.
+/// The main branch of the project, the works of its structure, its jobs, notes and merge queue.
 fn project_rows(
     main_green: Option<bool>,
     merge: Option<&MergeState>,
     parts: &[Section],
     jobs: &[Job],
+    notes: Option<u64>,
     project: &str,
 ) -> Vec<Row> {
     let mut rows = vec![blank(), head(t("card.head_project"))];
@@ -112,6 +113,7 @@ fn project_rows(
         ("failed", failed.as_str()),
     ];
     rows.push(kv(&t("card.jobs"), fill("card.jobs_value", &values)));
+    rows.extend(notes.map(|count| kv(&t("card.notes"), count.to_string())));
     rows.extend(merge.map(queue_rows).unwrap_or_default());
     rows
 }
@@ -132,7 +134,8 @@ impl PageImpl for State {
         let parts = app.source.structure(name).parts;
         let merge = app.source.merge_state(name);
         let jobs = app.source.jobs();
-        rows.extend(project_rows(main_green, merge.as_ref(), &parts, &jobs, name));
+        let notes = app.source.project_journal(name).map(|j| j.note_count);
+        rows.extend(project_rows(main_green, merge.as_ref(), &parts, &jobs, notes, name));
         View {
             rows,
             ..View::default()
@@ -144,7 +147,9 @@ impl PageImpl for State {
 mod tests {
     use super::*;
     use crate::data::card::WaitingUnit;
+    use crate::data::journal::ProjectJournal;
     use crate::shot::sample_app;
+    use crate::source::Offline;
 
     fn rows_of(project: &str) -> Vec<Row> {
         let mut app = sample_app();
@@ -186,7 +191,7 @@ mod tests {
             let rows = rows_of(project);
             let start = rows.iter().position(|r| texts(r) == [t("card.head_project")]);
             let block = &rows[start.unwrap()..];
-            assert_eq!(block.len(), if project == "shop-bot" { 6 } else { 4 });
+            assert_eq!(block.len(), if project == "shop-bot" { 7 } else { 5 });
             assert_eq!(texts(&block[1]), [t("card.main_branch"), t(main)]);
             let values = [("active", works[0]), ("waiting", works[1])];
             let expected = fill("card.works_value", &values);
@@ -220,15 +225,57 @@ mod tests {
         };
         let red = fill("card.main_red_head", &[("head", "abc123")]);
         for main_green in [None, Some(true)] {
-            let rows = project_rows(main_green, Some(&merge), &[], &[], "p");
+            let rows = project_rows(main_green, Some(&merge), &[], &[], None, "p");
             assert_eq!(texts(&rows[2]), [t("card.main_branch"), red.clone()]);
             assert_eq!(rows.len(), 6);
         }
         merge.red_head = None;
-        let rows = project_rows(None, Some(&merge), &[], &[], "p");
+        let rows = project_rows(None, Some(&merge), &[], &[], None, "p");
         assert_eq!(texts(&rows[2])[0], t("card.works"));
         let values = [("waiting", "1"), ("blocked", "0")];
         assert_eq!(texts(&rows[4])[1], fill("card.merge_queue_value", &values));
-        assert_eq!(project_rows(None, None, &[], &[], "p").len(), 4);
+        assert_eq!(project_rows(None, None, &[], &[], None, "p").len(), 4);
+    }
+
+    /// A source that gives nothing but a journal of three notes.
+    struct Noted;
+
+    impl crate::data::card::CardSource for Noted {
+        fn project_journal(&self, _project: &str) -> Option<ProjectJournal> {
+            Some(ProjectJournal {
+                lines: Vec::new(),
+                older: false,
+                notes: Vec::new(),
+                note_count: 3,
+            })
+        }
+    }
+    impl crate::data::sessions::SessionsSource for Noted {}
+    impl crate::data::work::WorkSource for Noted {}
+    impl crate::data::notices::NoticeSource for Noted {}
+    impl crate::data::projects::ProjectsSource for Noted {}
+    impl crate::data::newproject::NewProjectSource for Noted {}
+    impl crate::data::processes::ProcessSource for Noted {}
+    impl crate::data::devices::DeviceSource for Noted {}
+    impl crate::data::harness::HarnessSource for Noted {}
+    impl crate::data::systems::SystemsSource for Noted {}
+    impl crate::data::norms::NormsSource for Noted {}
+    impl crate::data::settings::SettingsSource for Noted {}
+
+    #[test]
+    fn the_number_of_notes_is_shown_when_the_source_has_a_journal() {
+        let mut app = sample_app();
+        app.project_page("shop-bot", 0);
+        let notes_of = |app: &App| {
+            let rows = app.win().map(|w| State.view(app, w)).unwrap_or_default().rows;
+            let found = rows
+                .iter()
+                .find(|r| texts(r).first() == Some(&t("card.notes").as_str()));
+            found.map(|r| texts(r)[1].to_owned())
+        };
+        app.source = Box::new(Noted);
+        assert_eq!(notes_of(&app).as_deref(), Some("3"));
+        app.source = Box::new(Offline);
+        assert_eq!(notes_of(&app), None);
     }
 }
