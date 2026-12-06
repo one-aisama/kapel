@@ -29503,3 +29503,45 @@ files = ["crates/kapel/src/centerlaunch.rs", "crates/kapel/src/pagescreation.rs"
 size = 90
 check = "cargo test -p kapel centerlaunch pagescreation"
 what = """R-013, R-140. Call connectionstart::apply_choice where the center session of a connection is started: in crates/kapel/src/centerlaunch.rs host_center (on the request's session before start_center, with the connection argument and events) and in crates/kapel/src/pagescreation.rs center_start (on the NewSession built there, with new.connection). The owner's choice wins over the system's role model and the parts' defaults; a session the owner starts with explicit parameters (ownersession.rs) and workers keep theirs. Tests: a center start for a connection with a recorded choice gets that model and effort in its SessionRecord (centerlaunch and creation start each), one without a choice is unchanged."""
+
+# ---------- units added by a sub-center for item P-077: SC-133: the owner's no on a version and the outcome of works in the views
+
+[[unit]]
+id = "U-2658"
+item = "P-077"
+title = "Link: a version row carries the owner's no; the versions page fills it"
+deps = []
+files = ["crates/kapel-link/src/versions.rs", "crates/kapel-pages/src/versions.rs", "crates/kapel-tui/src/live/card/versions.rs"]
+size = 90
+check = "cargo test -p kapel-pages versions"
+what = """R-081, R-127. In crates/kapel-link/src/versions.rs add `pub declined: bool` to VersionRow (the owner's latest recorded word on that version is a no). In crates/kapel-pages/src/versions.rs fill it for every row from the owner words about the version (kind Version, subject project and target equal to the version number, verdict No as the latest verdict; read the words the way kapel_wire::versionanswer does) and fix the VersionRow literals of that file's tests; in crates/kapel-tui/src/live/card/versions.rs set `declined: false` in the test row. Tests: a version the owner answered no has declined true, one answered yes or not answered false, and a later yes after a no gives false."""
+
+[[unit]]
+id = "U-2659"
+item = "P-077"
+title = "TUI: the Versions section shows a version the owner said no to"
+deps = ["U-2658"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card/versions.rs", "crates/kapel-tui/src/pages/card/info.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 80
+check = "cargo test -p kapel-tui versions"
+what = """R-081, R-127. In crates/kapel-tui/src/data/card.rs add VersionState::Declined with its label key card.version_declined (the label test list in that file); in crates/kapel-tui/src/live/card/versions.rs map a row with declined true to Declined before the other states; locales/tui/card.en.toml and card.ru.toml get the key (text like "declined by the owner" and its Russian form); crates/kapel-tui/src/pages/card/info.rs draws it (dim or like Fast, not highlighted as waiting). Tests: the live mapping gives Declined for a declined row, the rows of the section show the label, the label test passes for both languages."""
+
+[[unit]]
+id = "U-2660"
+item = "P-077"
+title = "Link and pages: a finished work carries its outcome; works removed or postponed are in the journal"
+deps = ["U-2659"]
+files = ["crates/kapel-link/src/work.rs", "crates/kapel-pages/src/structure.rs", "crates/kapel-tui/src/live/card.rs"]
+size = 100
+check = "cargo test -p kapel-pages structure"
+what = """R-044, R-127. In crates/kapel-link/src/work.rs add `pub outcome: String` to FinishedWork ("merged" or "done" for units, "removed" or "postponed" for items). In crates/kapel-pages/src/structure.rs finished(): units get "merged" or "done" by the status they moved into; and every item whose latest item_outcome of the project is withdraw (removed) or defer (postponed) (the same events as held_part reads; an item whose latest outcome is later continue or override is not listed) gets an entry with unit = the item id, name = the item title (with the reason after a colon when there is one, as held_part does), at_ms = the time of that outcome event, outcome accordingly; the list stays newest first. Fix the FinishedWork literals in crates/kapel-link/src/work.rs tests and crates/kapel-tui/src/live/card.rs (set outcome "merged" in its test). Tests on a temp journal: a merged unit, a withdrawn item and a deferred item appear with the right outcomes, a deferred item that was later overridden does not."""
+
+[[unit]]
+id = "U-2661"
+item = "P-077"
+title = "TUI: the finished-works journal shows each work's outcome"
+deps = ["U-2660"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/sample/card.rs", "crates/kapel-tui/src/pages/work/finished.rs", "crates/kapel-tui/src/pages/card/structure.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 100
+check = "cargo test -p kapel-tui structure"
+what = """R-044, R-127. Add `pub outcome: String` to DoneWork in crates/kapel-tui/src/data/card.rs; crates/kapel-tui/src/live/card.rs maps it from FinishedWork.outcome (the DoneWork literal in the same file's tests too), crates/kapel-tui/src/sample/card.rs and crates/kapel-tui/src/pages/work/finished.rs tests set "merged"; crates/kapel-tui/src/pages/card/structure.rs journal_rows shows the outcome label in the state column: merged and done as now (card.work_done), removed with a new key card.work_removed, postponed with card.work_postponed (keys in locales/tui/card.en.toml and card.ru.toml). The finished-work page (pages/work/finished.rs) for a removed or postponed entry shows the outcome label as state and the merge commit line as missing without failing. Tests: journal_rows of the four outcomes show the four labels; the finished page of a postponed entry builds."""
