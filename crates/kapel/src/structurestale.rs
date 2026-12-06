@@ -24,7 +24,7 @@ pub fn stale(project: &str, events: &[Recorded]) -> Option<Stale> {
     let latest = current(project, events)?;
     let updated = events.iter().map(Recorded::event);
     let updated = updated.filter(|e| e.project == project && e.kind == STRUCTURE_UPDATED);
-    let made = updated.filter_map(|e| u32::try_from(e.data.as_ref()?.get("baseline")?.as_u64()?).ok());
+    let mut made = updated.filter_map(|e| u32::try_from(e.data.as_ref()?.get("baseline")?.as_u64()?).ok());
     let known = made.next_back().or_else(|| first_baseline(project, events))?;
     if latest <= known {
         return None;
