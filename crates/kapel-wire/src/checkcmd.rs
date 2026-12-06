@@ -58,7 +58,6 @@ fn known_word(word: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testdir::TestDir;
 
     #[test]
     fn prose_with_bad_syntax_is_refused() {
@@ -86,6 +85,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn executable_path_is_accepted_only_when_executable() -> std::io::Result<()> {
+        use crate::testdir::TestDir;
         use std::os::unix::fs::PermissionsExt;
         let dir = TestDir::new("checkcmd", "script")?;
         let script = dir.join("run.sh");
