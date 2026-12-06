@@ -31454,3 +31454,15 @@ files = ["crates/kapel-tui/src/pages/card/info.rs", "locales/tui/card.en.toml", 
 size = 80
 check = "cargo test -p kapel-tui pages::card::info"
 what = """R-148, R-149. In crates/kapel-tui/src/pages/card/info.rs add after the versions rows a section from app.source.coverage(name) (nothing when None): a head card.head_coverage; when traced a line card.untested_share with the count of untested of total and the share in percent at the right edge, then one line per untested requirement (R- number padded to three digits, state at the right edge: the neutral text card.no_test); when not traced one line card.not_traced. When gaps is not empty one line per gap: the topic (and note) at the left, card.gap at the right edge. Keys go to locales/tui/card.en.toml and card.ru.toml (Russian only in the .ru file). Fixed window size, state rightmost, as the version lines do. Test first: rows of a coverage with one untested of three and one gap; None adds nothing. """
+
+# ---------- units added by a sub-center for item P-051: main red on Windows: test checks of U-2822 are not a program there
+
+[[unit]]
+id = "U-2838"
+item = "P-051"
+title = "Composed unit tests use a check that is a program on every system"
+deps = []
+files = ["crates/kapel-wire/src/centercompose.rs", "crates/kapel-wire/src/centerreply.rs"]
+size = 4
+check = "cargo test -p kapel-wire"
+what = """R-058, R-051. The composed unit check is verified with crate::checkcmd::startable; on Windows `true` is a shell builtin and not a program on the PATH, so two tests fail there: units_get_free_ids_and_refusals_record_nothing in crates/kapel-wire/src/centercompose.rs and an_uncomposed_case_refuses_a_rework_and_takes_a_compose in crates/kapel-wire/src/centerreply.rs. Change the test data check `true` to `cargo test` in both, as the other tests of the crate do (centercutapply.rs, centeranswer.rs). Test data only: no product code changes, no cfg switches. Change nothing else."""
