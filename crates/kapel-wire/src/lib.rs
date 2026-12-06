@@ -89,6 +89,7 @@ pub mod planjournal;
 pub mod planrebuild;
 pub mod planview;
 pub mod projectlife;
+pub mod quarantinelog;
 pub mod reconcile;
 mod refusals;
 pub mod release;
