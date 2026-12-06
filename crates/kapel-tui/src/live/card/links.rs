@@ -39,6 +39,8 @@ mod tests {
             harness: "h".to_owned(),
             device: "d".to_owned(),
             login: "l".to_owned(),
+            model: String::new(),
+            effort: String::new(),
         };
         let page = Page::NewProjectChoices(NewProjectChoices {
             connections: vec![row("a"), row("b")],

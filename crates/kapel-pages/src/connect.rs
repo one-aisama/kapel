@@ -83,6 +83,8 @@ pub fn connections(events: &[Recorded]) -> Vec<ConnectionRow> {
                 harness: name.into(),
                 device: String::new(),
                 login: String::new(),
+                model: String::new(),
+                effort: String::new(),
             }
         })
         .collect()
@@ -265,6 +267,8 @@ mod tests {
             harness: "claude_code".into(),
             device: String::new(),
             login: String::new(),
+            model: String::new(),
+            effort: String::new(),
         };
         assert_eq!(connections(core.events_after(0)), std::slice::from_ref(&row));
         core.record(link_event(LinkKind::Disconnected, "claude_code"))?;

@@ -268,6 +268,8 @@ mod tests {
             harness: name.to_owned(),
             device: String::new(),
             login: String::new(),
+            model: String::new(),
+            effort: String::new(),
         }
     }
 
@@ -362,6 +364,8 @@ mod tests {
         let added = |name: &str, login: &str, device: &str| ConnectionRow {
             harness: "a".to_owned(),
             login: login.to_owned(),
+            model: String::new(),
+            effort: String::new(),
             device: device.to_owned(),
             ..row(name, true)
         };
