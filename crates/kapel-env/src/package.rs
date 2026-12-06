@@ -124,10 +124,18 @@ pub struct InstallPlan {
     pub to: Version,
     /// Set only by a restore; a normal install never goes down.
     pub allow_downgrade: bool,
+    /// Tools the project needs that are not on the machine; never blocks the plan.
+    pub tools: Vec<String>,
     needs_word: bool,
 }
 
 impl InstallPlan {
+    /// Names the tools to install; a missing tool does not make the plan an error.
+    pub fn with_tools(mut self, needed: &[String], programs: &BTreeMap<String, String>) -> Self {
+        self.tools = crate::toolneed::tools_to_install(needed, programs);
+        self
+    }
+
     /// True when the same version is installed with identical content.
     pub fn is_noop(&self) -> bool {
         self.from == Some(self.to) && self.add.is_empty() && self.replace.is_empty() && self.remove.is_empty()
@@ -192,6 +200,7 @@ pub(crate) fn plan(
         from: installed.map(|i| i.version),
         to: target.version,
         allow_downgrade,
+        tools: Vec::new(),
     })
 }
 
@@ -453,5 +462,18 @@ mod tests {
         );
         let accepted = create("  rule\n").map(|e| pkg(1, vec![e]).validate());
         assert_eq!(accepted, Ok(Ok(())));
+    }
+
+    #[test]
+    fn missing_tool_is_listed_and_plan_stays_ok() {
+        let p = pkg(1, vec![el("a", Class::Quality, "x")]);
+        let needed = vec!["git".to_string(), "rg".to_string()];
+        let mut programs = BTreeMap::from([("git".to_string(), "/usr/bin/git".to_string())]);
+        let plan = plan_install(&p, None).unwrap();
+        assert!(plan.tools.is_empty());
+        let with = plan.with_tools(&needed, &programs);
+        assert_eq!(with.tools, vec!["rg".to_string()]);
+        programs.insert("rg".to_string(), "/usr/bin/rg".to_string());
+        assert!(with.with_tools(&needed, &programs).tools.is_empty());
     }
 }
