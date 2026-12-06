@@ -106,8 +106,8 @@ mod tests {
 
     #[test]
     fn a_windows_device_gets_a_command_with_the_name_and_icacls_and_the_value_on_stdin() -> Outcome {
-        let script = format!(r#"printf '%s\n' "$@" > "$0.args"; cat > "$0.stdin""#);
-        let fixture = Fixture::new("keys-windows", &script);
+        let script = r#"printf '%s\n' "$@" > "$0.args"; cat > "$0.stdin""#;
+        let fixture = Fixture::new("keys-windows", script);
         let mut remote = fixture.remote();
         remote.os = Os::Windows;
         assert_eq!(place_keys(&remote, &[key("TOKEN_A", "s3cret-value")])?, ["TOKEN_A"]);
