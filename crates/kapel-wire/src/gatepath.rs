@@ -544,12 +544,8 @@ mod tests {
                 .collect()
         };
         for (check, red) in [(Some("off"), json!([])), (None, json!(["weakened tests"]))] {
-            let mut unit = signed_unit(
-                &format!("check-{check:?}"),
-                &signs,
-                skipped,
-                check.map(|c| ("weakening_check", c)),
-            )?;
+            let name = if check.is_some() { "check-off" } else { "check-default" };
+            let mut unit = signed_unit(name, &signs, skipped, check.map(|c| ("weakening_check", c)))?;
             assert_eq!(unit.gate(0)?.2, red);
             let off = steps(&unit).iter().filter(|d| d["exit"].is_null()).count();
             assert_eq!(off, if check == Some("off") { 2 } else { 0 });
