@@ -82,7 +82,7 @@ done
     #[test]
     fn a_batch_reviewer_gives_each_unit_its_own_verdict_and_a_dropped_one_none()
     -> Result<(), Box<dyn std::error::Error>> {
-        let answer = r"UNIT U-1\nVERDICT: pass\nsmall\nUNIT U-2\nVERDICT: fail\ncomplex\nUNIT U-3\nfine";
+        let answer = r"UNIT U-1\nVERDICT: pass\nsmall\nFINDING: a.rs | 3 | name it | test -f a.rs\nUNIT U-2\nVERDICT: fail\ncomplex\nFINDING: b.rs | 4 | split it | -\nUNIT U-3\nfine";
         for answer in [Some(answer), None] {
             let dir = TestDir::new("batchanswer", if answer.is_some() { "answered" } else { "dropped" })?;
             let repo = dir.join("repo");
@@ -143,6 +143,11 @@ done
                 fingerprints.insert(file["fingerprint"].to_string());
             }
             assert_eq!(fingerprints.len(), judged);
+            // Each unit's finding became an edit proposal of that unit alone; a dropped answer gave none.
+            let proposed = |unit: &str| first(&core, "edit_proposed", unit).map(|data| data["what"].clone());
+            let want = answer.map(|_| [Some(json!("name it")), Some(json!("split it")), None]);
+            let got = units.map(|unit| proposed(unit));
+            assert_eq!(got, want.unwrap_or([None, None, None]));
         }
         Ok(())
     }
