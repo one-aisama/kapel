@@ -28842,3 +28842,65 @@ files = ["crates/kapel-pages/src/typescover.rs", "crates/kapel-pages/src/lib.rs"
 size = 80
 check = "cargo test -p kapel-pages"
 what = """Part of R-146. On the project card (crates/kapel-pages, where the card of the project is built; find the card page of a project with its Settings or overview section) add a line per declared language (languages key of .kapel/project.toml) whose signs in the project's system have empty type_widening and no declared type_signs for its extensions: 'types not checked: <language>'. A pure fn types_not_checked(languages: &[String], signs: &[kapel_code::signsdata::LanguageSigns]) -> Vec<String> in crates/kapel-pages/src/typescover.rs (new module, add to lib.rs). The Russian text lives under locales/ the way other card texts do (follow the existing locale mechanism; English key and text, the Russian translation of the same line in the ru file). Tests: pure fn cases (rust has none, typescript has some); the card shows the line for a declared Rust language."""
+
+# ---------- units added by a sub-center for item P-063: SC-115: mutants by setting and sensitive paths, reviewer question of tests (R-154, R-147, R-157)
+
+[[unit]]
+id = "U-2596"
+item = "P-063"
+title = "The project file names the sensitive paths, recorded at the Structure step"
+deps = []
+files = ["crates/kapel-project/src/sensitive.rs", "crates/kapel-project/src/lib.rs", "crates/kapel-project/src/localproject.rs"]
+size = 80
+check = "cargo test -p kapel-project"
+what = """Part of R-154. The Structure step records the paths of authentication, cryptography and permissions (the paths the code rule sec-sensitive speaks of). Add an optional key sensitive_paths = ["src/auth/", ...] (file or folder prefixes, relative, no leading slash, no '..', not blank) to the project file reader crates/kapel-project/src/localproject.rs and a pure module crates/kapel-project/src/sensitive.rs (add to lib.rs): pub fn touches_sensitive(changed: &[String], sensitive: &[String]) -> bool (a changed path equals a sensitive path or lies under a folder prefix ending in '/'); pub fn check_paths(paths: &[String]) -> Result<(), String> naming the refused path. The Structure step (crates/kapel-project/src/structure.rs and its wire in crates/kapel/src/wire_steps.rs, follow how major parts are recorded) shows the recorded list in its notes; do not make the list required. Tests: touches_sensitive cases (folder prefix, exact file, sibling folder with the same name start is not under); check_paths refusals; the project file with the key parses."""
+
+[[unit]]
+id = "U-2597"
+item = "P-063"
+title = "The mutants setting decides which units get mutants"
+deps = ["U-2596"]
+files = ["crates/kapel/src/mutantpick.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/gatejob.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """Part of R-154 and R-157. Where the program gives the mutants of a unit to the gate (crates/kapel/src/feed.rs near parts.project.mutants, gatejob.rs mutants_exit), read the effective value of the project's setting mutants (kapel-wire declaredvalue.rs effective_settings; values none, sensitive_paths, all; default as declared) and decide: none gives no mutants step for any unit; all gives it for every unit; sensitive_paths gives it only when the changed paths of the unit (git diff names between base and commit) touch the project's sensitive_paths (kapel_project::sensitive::touches_sensitive). A unit with no mutants step records in the journal why (code_check style event or the existing note path, follow how U-2408 journals): 'mutants: none by setting' or 'mutants: no sensitive path touched'. The key of a stored gate (gatejob.rs keyed) must change with the value so a stored gate is not reused across values. Put the decision in a small pure fn in a new module crates/kapel/src/mutantpick.rs (add to lib.rs): mutants_wanted(value: &str, changed: &[String], sensitive: &[String]) -> Result<bool, String> (unknown value is an error). Tests: the pure fn for the three values and an unknown value; one wiring test for sensitive_paths where an untouched unit runs no mutants."""
+
+[[unit]]
+id = "U-2598"
+item = "P-063"
+title = "A surviving mutant is a gate finding with its line"
+deps = ["U-2597"]
+files = ["crates/kapel/src/mutantrun.rs", "crates/kapel/src/gatejob.rs", "crates/kapel/src/findingsjournal.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """Part of R-154 and R-145. Check how crates/kapel/src/mutantrun.rs and gatejob.rs (U-2408 journals surviving mutant lines) report a surviving mutant. Make each surviving mutant an output finding line in the form used by checks, 'finding: <file>:<line> | mutant survived: <short mutation text>' (kapel-gate place.rs parses these), so the gate's red step names file and line, and the findings are journaled as check_findings of the step mutants the way a red system check journals them (kapel/src/findingsjournal.rs). Do not change which mutants run. Tests: a run with one surviving mutant gives a red mutants step and a findings record naming the line; no survivors gives green and no record."""
+
+[[unit]]
+id = "U-2599"
+item = "P-063"
+title = "kapel-gate: the reviewer task carries added questions and the security rules"
+deps = []
+files = ["crates/kapel-gate/src/reviewtask.rs"]
+size = 70
+check = "cargo test -p kapel-gate"
+what = """Part of R-147. In crates/kapel-gate/src/reviewtask.rs add pub struct AddedQuestion { id: String, text: String } and pub fn build_review_task_with(unit_title, item_title, parents, questions: &[AddedQuestion], security_rules: &[(String, String)]) -> Result<String, NoParents>: the task of build_review_task, then a section 'Additional questions' listing each question as '<id>: <text>', then, when security_rules is not empty, a section 'Security rules' listing '<rule id>: <text>', and one sentence: each finding of an additional question must name a rule id or a requirement id. build_review_task stays as it is and calls the new fn with empty lists. Tests: with no added items the text equals the old text; two questions and two rules appear in order; an empty list adds no section."""
+
+[[unit]]
+id = "U-2600"
+item = "P-063"
+title = "kapel-gate: a finding of an added reviewer question must name a rule or a requirement"
+deps = ["U-2599"]
+files = ["crates/kapel-gate/src/addedfinding.rs", "crates/kapel-gate/src/lib.rs"]
+size = 60
+check = "cargo test -p kapel-gate"
+what = """Part of R-147. Add to crates/kapel-gate/src/reviewtask.rs (or a new module crates/kapel-gate/src/addedfinding.rs, add to lib.rs) pub fn check_added_findings(text: &str, known_ids: &[String]) -> Result<(), Vec<String>>: finding lines of the reviewer answer are lines starting with 'Q <question id>:' ; such a line is accepted only when it contains one of known_ids (rule ids and requirement ids) as a whole word; the Err gives the refused lines. Lines that are not added findings are ignored. Tests: accepted line with a rule id, accepted with a requirement id, refused without, refused with an id that is only part of a word, ignored ordinary text."""
+
+[[unit]]
+id = "U-2601"
+item = "P-063"
+title = "Default system: the question of boundary values and invalid inputs, switched by its setting"
+deps = ["U-2599"]
+files = ["templates/default-system/rules/question-tests.txt", "crates/kapel/src/defaultsystem.rs", "crates/kapel-sessions/src/startreview.rs", "crates/kapel-wire/src/sessionexec.rs"]
+size = 95
+check = "cargo test -p kapel-sessions -p kapel"
+what = """Part of R-147 and R-157. Content: templates/default-system/rules/question-tests.txt with the text 'Do the tests cover the boundary values and the invalid inputs of the requirement? Name the requirement and the missing case.' and a rule element id question-tests in crates/kapel/src/defaultsystem.rs (kind Rule, class Quality). Wiring: where the reviewer task is built for a unit (crates/kapel-sessions/src/startreview.rs and its caller in kapel-wire sessionexec.rs; follow the call of build_review_task), collect the added questions of the project's system: the Rule elements whose id starts with 'question-', each only when its switching setting is on; the setting of a question is the one named review_<id minus 'question-'>_question, so question-tests is switched by review_tests_question (effective value over the journal, on or off); the security rules are the Rule elements of class security with their ids (an empty list when none). Pass them to build_review_task_with. Tests: with review_tests_question on the task holds the question text; switched off it does not; the security rule texts appear."""
