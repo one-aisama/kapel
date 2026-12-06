@@ -39,6 +39,7 @@ pub struct StepKeeper {
     remote: Option<Arc<RemoteRepo>>,
     rebase: ViewRebase,
     announced: u32,
+    taken_up: bool,
     pub(crate) pause: Duration,
 }
 
@@ -57,6 +58,7 @@ impl StepKeeper {
             remote: None,
             rebase: ViewRebase::default(),
             announced: 0,
+            taken_up: false,
             pause: RETRY_PAUSE,
         }
     }
@@ -76,6 +78,9 @@ impl StepKeeper {
 
     /// Takes a returned attempt, starts a due one and sends what the idle sessions wait for; never blocks.
     pub fn advance(&mut self, core: &mut Core, project: &str, host: &Host) -> Result<(), String> {
+        if !std::mem::replace(&mut self.taken_up, true) {
+            self.take_up(core.events_after(0), project);
+        }
         if let Some(run) = self.running.take_if(|run| run.is_finished()) {
             self.returned(core, project, run)?;
         }
@@ -99,6 +104,21 @@ impl StepKeeper {
             self.rebase.advance(core, project, &self.folder, &self.env);
         }
         self.keep_structure(core, project)
+    }
+
+    /// After a core restart marks the latest creation session of an unfinished project due.
+    fn take_up(&mut self, events: &[Recorded], project: &str) {
+        if progress(project, events).next().is_none() {
+            return;
+        }
+        let created = events.iter().rev().map(|r| r.event());
+        let latest = created
+            .filter(|e| e.kind == "session_created" && e.project == project)
+            .filter_map(|e| e.data.as_ref()?.get("number")?.as_str())
+            .find(|number| number.starts_with("creation-"));
+        if let Some(number) = latest {
+            self.turn_ended(number);
+        }
     }
 
     /// Tells the creation sessions once per stale baseline and records the structure update when its file is tied to it.
@@ -260,6 +280,39 @@ mod tests {
         let events = core.events_after(0).iter();
         let items = events.filter(|r| r.event().kind == "inbox_item_added");
         assert_eq!(items.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_keeper_takes_up_the_creation_after_a_restart() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir::new("keeper-restart")?;
+        crate::remoteclone::core_git(&dir.0, &["init", "-q", "-b", "main"])?;
+        let mut core = Core::open(&dir.0.join("keeper.jsonl"))?;
+        let mut seeded = kapel_journal::read_all(&dir.0.join("journal.jsonl"))?.events;
+        core.record(seeded.remove(0).event().clone())?;
+        for (kind, data) in [
+            ("session_created", serde_json::json!({"number": "creation-1"})),
+            ("session_result", serde_json::json!({})),
+        ] {
+            let who = serde_json::json!({"role": "program", "session": "creation-1"});
+            let event = serde_json::json!({"seq": 0, "kind": kind, "project": "demo", "who": who, "data": data});
+            core.record(serde_json::from_value(event)?)?;
+        }
+        let file = dir.0.join(".kapel/template/principles.toml");
+        let text = std::fs::read_to_string(&file)?;
+        std::fs::remove_file(&file)?;
+        let host = Host::new()?;
+        let mut keeper = StepKeeper::new(dir.0.clone(), "claude".into(), Limiter::default());
+        assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::Principles));
+        std::fs::write(&file, text)?;
+        let mut keeper = StepKeeper::new(dir.0.clone(), "claude".into(), Limiter::default());
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while progress("demo", core.events_after(0)).next() == Some(Step::Principles) && std::time::Instant::now() < end
+        {
+            keeper.advance(&mut core, "demo", &host)?;
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_ne!(progress("demo", core.events_after(0)).next(), Some(Step::Principles));
         Ok(())
     }
 
