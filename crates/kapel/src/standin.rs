@@ -10,11 +10,14 @@ fn num<T: std::str::FromStr>(text: &str, n: usize) -> Result<T, String> {
         .map_err(|_| format!("line {n}: bad number '{text}'"))
 }
 
-fn line_of(input: &mut dyn BufRead) -> Option<String> {
+fn line_of(input: &mut dyn BufRead, last: &mut String) -> Option<String> {
     let mut buf = String::new();
     match input.read_line(&mut buf) {
         Ok(0) | Err(_) => None,
-        Ok(_) => Some(buf),
+        Ok(_) => {
+            last.clone_from(&buf);
+            Some(buf)
+        }
     }
 }
 
@@ -61,6 +64,7 @@ pub fn run(
     err: &mut dyn Write,
 ) -> Result<i32, String> {
     let mut rules: Option<Vec<Rule>> = None;
+    let mut last = String::new();
     for (i, raw) in script.lines().enumerate() {
         let n = i + 1;
         let line = raw.trim_end_matches('\r');
@@ -81,12 +85,14 @@ pub fn run(
         }
         match (op, a) {
             ("read", _) => {
-                if line_of(input).is_none() {
+                if line_of(input, &mut last).is_none() {
                     return Ok(0);
                 }
             }
             ("until", Some(pat)) => loop {
-                let Some(got) = line_of(input) else { return Ok(0) };
+                let Some(got) = line_of(input, &mut last) else {
+                    return Ok(0);
+                };
                 if exitpat.is_some_and(|x| got.contains(x)) {
                     return Ok(0);
                 }
@@ -94,7 +100,7 @@ pub fn run(
                     break;
                 }
             },
-            ("drain", _) => while line_of(input).is_some() {},
+            ("drain", _) => while line_of(input, &mut last).is_some() {},
             ("note-pid", _) => call
                 .append(".pids", &format!("{}\n", std::process::id()))
                 .map_err(io_err)?,
@@ -104,7 +110,9 @@ pub fn run(
                 call.append(".env", &format!("{name}={value}\n")).map_err(io_err)?;
             }
             ("read-note", Some(pat)) => loop {
-                let Some(got) = line_of(input) else { return Ok(0) };
+                let Some(got) = line_of(input, &mut last) else {
+                    return Ok(0);
+                };
                 if got.contains(pat) {
                     std::fs::write(exitpat.unwrap_or(""), got).map_err(io_err)?;
                     break;
@@ -113,16 +121,16 @@ pub fn run(
             ("serve", _) => rules = Some(Vec::new()),
             ("on" | "then", _) => return Err(format!("line {n}: '{op}' outside serve '{line}'")),
             _ => {
-                if let Some(code) = act(line, n, call, out, err)? {
+                if let Some(code) = act(line, n, call, &last, out, err)? {
                     return Ok(code);
                 }
             }
         }
     }
-    while let Some(got) = rules.as_ref().and_then(|_| line_of(input)) {
+    while let Some(got) = rules.as_ref().and_then(|_| line_of(input, &mut last)) {
         let found = rules.iter().flatten().find(|r| got.contains(&r.0));
         for (n, action) in found.map_or(&[][..], |r| &r.1) {
-            if let Some(code) = act(action, *n, call, out, err)? {
+            if let Some(code) = act(action, *n, call, &got, out, err)? {
                 return Ok(code);
             }
         }
@@ -134,7 +142,14 @@ pub fn run(
 type Rule = (String, Vec<(usize, String)>);
 
 /// Runs one action line `op<TAB>args`; returns the exit code if the action ends the run.
-fn act(line: &str, n: usize, call: &Call, out: &mut dyn Write, err: &mut dyn Write) -> Result<Option<i32>, String> {
+fn act(
+    line: &str,
+    n: usize,
+    call: &Call,
+    input: &str,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<Option<i32>, String> {
     let (op, arg) = line.split_once('\t').map_or((line, None), |(o, a)| (o, Some(a)));
     let io_err = |e: std::io::Error| format!("line {n}: {e}");
     match (op, arg) {
@@ -151,6 +166,12 @@ fn act(line: &str, n: usize, call: &Call, out: &mut dyn Write, err: &mut dyn Wri
             }
         }
         ("note-line", Some(text)) => call.append(".lines", &format!("{text}\n")).map_err(io_err)?,
+        ("save-line", Some(file)) => std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(file)
+            .and_then(|mut f| writeln!(f, "{}", input.trim_end_matches(['\r', '\n'])))
+            .map_err(io_err)?,
         ("exit", Some(code)) => return Ok(Some(num(code, n)?)),
         ("skip", _) => {}
         _ => return Err(format!("line {n}: unknown op or missing field '{line}'")),
@@ -167,8 +188,17 @@ fn add_rule(rules: &mut Vec<Rule>, line: &str, n: usize) -> Result<(), String> {
         (Some("then"), Some(_), _) if !rules.is_empty() => (None, &line[5..]),
         _ => return Err(format!("line {n}: bad rule or 'then' without 'on' '{line}'")),
     };
-    if !["print", "eprint", "sleep", "wait-file", "exit", "note-line", "skip"]
-        .contains(&action.split('\t').next().unwrap_or(""))
+    if ![
+        "print",
+        "eprint",
+        "sleep",
+        "wait-file",
+        "exit",
+        "note-line",
+        "save-line",
+        "skip",
+    ]
+    .contains(&action.split('\t').next().unwrap_or(""))
     {
         return Err(format!("line {n}: unknown rule action '{line}'"));
     }
@@ -295,6 +325,19 @@ mod tests {
         let _ = t.join();
         let _ = std::fs::remove_file(&path);
         assert_eq!((r, o.as_str()), (Ok(0), "ok\n"));
+    }
+
+    #[test]
+    fn save_line_appends_the_matched_line_in_a_rule_and_the_last_one_as_op() {
+        let path = std::env::temp_dir().join(format!("kapel-save-line-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let script = format!("serve\non\tb\tsave-line\t{}\n", path.display());
+        assert_eq!(go(&script, "a\nb1\nc\nb2\n").0, Ok(0));
+        let plain = format!("read\nsave-line\t{}\n", path.display());
+        assert_eq!(go(&plain, "last\n").0, Ok(0));
+        let saved = std::fs::read_to_string(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(saved.ok().as_deref(), Some("b1\nb2\nlast\n"));
     }
 
     #[test]
