@@ -7,6 +7,7 @@ use kapel_device::sshrun::{self, SshOutput};
 use kapel_device::{Os, linux_script, quote_sh};
 use kapel_gate::steps::{Gate, outcome_of};
 use kapel_model::RunOutcome;
+use kapel_project::localproject::launcher_unfit;
 use kapel_runs::local::Step;
 
 use crate::remoteclone::RemoteRepo;
@@ -82,7 +83,7 @@ fn prepare(remote: &RemoteRepo, folder: &str) -> bool {
 
 /// Exit code of one step on a Windows device, which has no sandbox; `None` is no result.
 fn run_windows_step(remote: &RemoteRepo, folder: &str, step: &Step) -> Option<i32> {
-    let bad = |text: &str| text.contains(['"', '%', '\n']);
+    let bad = |text: &str| launcher_unfit(text).is_some();
     if step.timeout_secs == 0 || bad(&step.run) || bad(folder) {
         return None;
     }
