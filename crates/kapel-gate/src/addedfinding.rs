@@ -12,14 +12,18 @@ fn has_whole_word(line: &str, id: &str) -> bool {
     })
 }
 
-/// Finding lines start with `Q <question id>:`; each must hold a known id as a whole word.
+/// Finding lines start with `Q <question id>:`; each body (after the first ':') must hold a known id as a whole word.
 /// Err gives the refused lines; other lines are ignored.
 pub fn check_added_findings(text: &str, known_ids: &[String]) -> Result<(), Vec<String>> {
     let refused: Vec<String> = text
         .lines()
-        .filter(|l| l.starts_with("Q ") && l.split_once(':').is_some_and(|(h, _)| h.len() > 2))
-        .filter(|l| !known_ids.iter().any(|id| !id.is_empty() && has_whole_word(l, id)))
-        .map(str::to_string)
+        .filter_map(|l| {
+            l.split_once(':')
+                .filter(|(h, _)| l.starts_with("Q ") && h.len() > 2)
+                .map(|(_, body)| (l, body))
+        })
+        .filter(|(_, body)| !known_ids.iter().any(|id| !id.is_empty() && has_whole_word(body, id)))
+        .map(|(l, _)| l.to_string())
         .collect();
     if refused.is_empty() { Ok(()) } else { Err(refused) }
 }
@@ -54,6 +58,13 @@ mod tests {
     fn refused_with_an_id_only_part_of_a_word() {
         let t = "Q tests-boundary: see R-1470 and xsec-sensitive";
         assert_eq!(check_added_findings(t, &ids()), Err(vec![t.to_string()]));
+    }
+
+    #[test]
+    fn refused_when_only_the_question_id_is_known() {
+        let t = "Q question-tests: looks weak";
+        let known = vec!["question-tests".to_string()];
+        assert_eq!(check_added_findings(t, &known), Err(vec![t.to_string()]));
     }
 
     #[test]
