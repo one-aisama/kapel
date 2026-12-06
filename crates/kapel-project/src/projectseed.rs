@@ -81,6 +81,7 @@ mod tests {
                 mutants: None,
                 sensitive_paths: Vec::new(),
                 languages: Vec::new(),
+                user_interface: false,
                 roles: Roles {
                     executor: role("sonnet", Effort::Medium),
                     reviewer: role("opus", Effort::High),
