@@ -9,10 +9,12 @@ use kapel_wire::word::words_from_events;
 use crate::host::Host;
 use crate::stepnotes::step_note;
 
-/// The number of owner words of the project in the events.
+/// The number of owner words and owner messages of the project in the events.
 pub(crate) fn owner_words(project: &str, events: &[Recorded]) -> usize {
     let words = words_from_events(events);
-    words.iter().filter(|word| word.subject.project == project).count()
+    let words = words.iter().filter(|word| word.subject.project == project).count();
+    let message = |r: &&Recorded| r.event().kind == "owner_message" && r.event().project == project;
+    words + events.iter().filter(message).count()
 }
 
 /// What is kept for one creation session.
@@ -75,6 +77,38 @@ impl Creation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn owner_words_count_the_words_and_the_messages_of_the_project() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::testdir::TestDir;
+        use kapel_core::core::Core;
+        use kapel_word::{OwnerWord, Subject, WordKind};
+        let dir = TestDir::new("kapel-stepmail", "count")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let subject = Subject {
+            project: "demo".into(),
+            target: "v1".into(),
+        };
+        let (kind, text, at_ms) = (WordKind::View, "ok".to_string(), 1);
+        let word = OwnerWord {
+            kind,
+            text,
+            subject,
+            at_ms,
+            verdict: None,
+            reason: None,
+            plan_change: None,
+        };
+        core.record(kapel_wire::word::word_event(&word))?;
+        for project in ["demo", "demo", "other"] {
+            let who = serde_json::json!({"role": "owner", "session": "creation-1"});
+            let event = serde_json::json!({"seq": 0, "kind": "owner_message", "project": project, "who": who});
+            core.record(serde_json::from_value(event)?)?;
+        }
+        assert_eq!(owner_words("demo", core.events_after(0)), 3);
+        assert_eq!(owner_words("other", core.events_after(0)), 1);
+        Ok(())
+    }
 
     #[test]
     fn each_message_is_kept_once_on_repeated_outcomes() {
