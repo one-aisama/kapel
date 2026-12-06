@@ -28976,3 +28976,52 @@ files = ["templates/default-system/checks/ui_accessibility.sh", "crates/kapel/sr
 size = 80
 check = "cargo test -p kapel"
 what = """Part of R-157. Content: templates/default-system/checks/ui_accessibility.sh, a shell script of the gate step with the scope lines '#kapel setting: ui_accessibility=check', '#kapel when: user_interface', '#kapel step: gate'; it reads the key accessibility_command of the table in .kapel/project.toml of the project (a command string; use grep and sed only) and runs it; a missing key makes it print 'finding: .kapel/project.toml | no accessibility_command declared for the user interface (WCAG 2.2)' and exit 1; the exit code of the command is the exit code. Add a CHECKS list to crates/kapel/src/defaultsystem.rs (name, include_str!) and one Check element per entry (id check-<name>, kind Check, class Quality, enabled). The value text keeps only the existing rule ui-access (no check). Tests: the package validates; the element is a Check with the scope lines parsed by read_scope; a project without user_interface gets no such check in the gate (use systemchecks as in its tests)."""
+
+# Item added by a sub-center for the center: SC-115: known red of an existing project (R-112)
+[[item]]
+id = "P-079"
+title = "Existing projects: known red, the gate looks only at new failures"
+parent = ["R-112"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-079: SC-115: known red of an existing project (R-112)
+
+[[unit]]
+id = "U-2609"
+item = "P-079"
+title = "kapel-gate: failures against a known red list"
+deps = []
+files = ["crates/kapel-gate/src/knownred.rs", "crates/kapel-gate/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-gate"
+what = """Part of R-112. New pure module crates/kapel-gate/src/knownred.rs (add to lib.rs): pub struct KnownRed (a sorted set of failing test names); fn from_names(names: &[String]) -> KnownRed; pub fn new_failures(&self, failing: &[String]) -> Vec<String> (the failing names not in the list, sorted, no repeats); pub fn fixed(&self, failing: &[String]) -> Vec<String> (the listed names that no longer fail); pub fn step_exit(&self, exit: Option<i32>, failing: &[String]) -> Option<i32>: an exit 0 stays 0; an exit that is not 0 and has at least one failing name and no new failure becomes Some(0); any new failure or no failing names parsed keeps the exit. Tests: five known and the same five failing gives green; a sixth gives red; a failing run with no names parsed stays red; fixed lists the repaired."""
+
+[[unit]]
+id = "U-2610"
+item = "P-079"
+title = "Known red is recorded in the journal and replayed"
+deps = ["U-2609"]
+files = ["crates/kapel-journal/src/event.rs", "crates/kapel-wire/src/knownredlog.rs", "crates/kapel-wire/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-journal -p kapel-wire"
+what = """Part of R-112. Add the journal event kind known_red_recorded {names: [string], commit: string} (follow how another small kind is added in crates/kapel-journal/src/event.rs) and a pure replay in a new module crates/kapel-wire/src/knownredlog.rs (add to lib.rs): fn known_red(events: &[Recorded], project: &str) -> kapel_gate::knownred::KnownRed (the latest event of the project wins); fn record_known_red(core: &mut Core, project: &str, commit: &str, names: &[String]) -> Result<(), CoreError> that refuses a project whose registered kind is not Existing (error text names the project). Tests: latest event wins; projects apart; a new project is refused."""
+
+[[unit]]
+id = "U-2611"
+item = "P-079"
+title = "The gate of an existing project judges the test steps by the known red"
+deps = ["U-2610", "U-2604"]
+files = ["crates/kapel/src/gatejob.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """Part of R-112. Where the gate steps of a unit are settled (crates/kapel/src/gatejob.rs; the step outputs are parsed for 'test-outcome: <name> | fail' lines by kapel_gate::testoutcome::parse_outcomes), for a project of kind Existing a red step whose output names failing tests uses KnownRed::step_exit with the project's known red (kapelwire knownredlog::known_red): a step with only known failures is green and the journal gets a note naming them; a new failure keeps the step red and names it. Projects of other kinds are unchanged. Tests: five known failures and the same five give a green step; a sixth gives red naming the sixth."""
+
+[[unit]]
+id = "U-2612"
+item = "P-079"
+title = "Registration of an existing project records its known red and plan items to fix it"
+deps = ["U-2610"]
+files = ["crates/kapel/src/knownredstart.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/wire_projectcli.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """Part of R-112. When an existing project is registered (where its registered event with kind Existing is made and its first gate runs; find the path from crates/kapel/src/wire_register.rs and the project creation in crates/kapel/src/wire_projectcli.rs), run the project's test command once in the gate sandbox the way the skeleton parts run (crates/kapel/src/wire_skeleton.rs run_part), parse the names of failing tests from its output with parse_outcomes, and record them with record_known_red. For each failing name make a plan item draft with parent R-112, titled 'Fix known red: <name>', by the existing path of plan changes of the center (follow how other plan items are drafted by the program; if there is none, record a plan_change draft event in the style of the existing ones). Tests: a stand-in test command that fails five named tests: the journal holds one known_red_recorded event with five names and five item drafts with parent R-112."""
