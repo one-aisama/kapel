@@ -276,6 +276,8 @@ mod tests {
                 harness: String::new(),
                 device: String::new(),
                 login: String::new(),
+                model: String::new(),
+                effort: String::new(),
             };
             let used = |model: &str, tokens| ModelTokens {
                 model: model.to_owned(),

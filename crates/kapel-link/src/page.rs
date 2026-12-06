@@ -79,6 +79,8 @@ mod tests {
                 harness: "h".to_string(),
                 device: "d".to_string(),
                 login: "l".to_string(),
+                model: String::new(),
+                effort: String::new(),
             }],
         };
         let system = SystemPage {

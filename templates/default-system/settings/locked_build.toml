@@ -1,0 +1,6 @@
+name = "locked_build"
+group = "release"
+domain = { values = ["off", "on"] }
+default = "on"
+reason = "a release builds from locked dependency versions, so the same source gives the same result"
+norm = "reproducible-build"

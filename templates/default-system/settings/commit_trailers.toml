@@ -1,0 +1,6 @@
+name = "commit_trailers"
+group = "release"
+domain = { values = ["off", "on"] }
+default = "on"
+reason = "each commit carries structured trailers, so tools and readers can tell who made it and what it belongs to"
+norm = "conventional-commits"

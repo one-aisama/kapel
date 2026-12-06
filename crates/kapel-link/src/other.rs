@@ -19,6 +19,12 @@ pub struct ConnectionRow {
     /// The owner's label of the account, never a secret; empty for an environment.
     #[serde(default)]
     pub login: String,
+    /// The owner's model of the connection; empty when not chosen (R-013).
+    #[serde(default)]
+    pub model: String,
+    /// The owner's effort of the connection; empty when not chosen (R-013).
+    #[serde(default)]
+    pub effort: String,
 }
 
 /// A connection record of a project: one harness with one login on one device (R-140).
@@ -165,6 +171,23 @@ mod tests {
                 state: "in_pool".into(),
                 ..DeviceRow::default()
             }
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_connection_row_reads_without_the_choice_and_round_trips_with_it() -> Result<(), serde_json::Error> {
+        let old: ConnectionRow =
+            serde_json::from_str(r#"{"name":"c","connected":true,"projects":[],"open_sessions":0}"#)?;
+        assert_eq!((old.model.as_str(), old.effort.as_str()), ("", ""));
+        let row = ConnectionRow {
+            model: "m".into(),
+            effort: "high".into(),
+            ..old
+        };
+        assert_eq!(
+            serde_json::from_str::<ConnectionRow>(&serde_json::to_string(&row)?)?,
+            row
         );
         Ok(())
     }

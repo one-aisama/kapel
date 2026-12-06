@@ -12,7 +12,7 @@ use kapel_merge::bisect::{BisectError, Guilty};
 use kapel_metrics::settings::Settings;
 use kapel_model::RunOutcome;
 use kapel_runs::local::{GateRun, Limiter, Step};
-use kapel_runs::run::{RunId, RunKind};
+use kapel_runs::run::{Requirements, RunId, RunKind};
 use kapel_wire::buildloop::Signal;
 use kapel_wire::fullrun::{
     FullRuns, fold, full_run_no_result, snapshot_green, snapshot_red, snapshot_taken, snapshot_unreproduced,
@@ -27,9 +27,11 @@ use crate::fullrunjob::{commit_reverts, full_steps, reused, spawn_full_run};
 use crate::gaterun;
 use crate::localos::local_os;
 use crate::mergejob::{Checked, MergeAsk, Ran, Settled, merge_sandbox};
+use crate::placer::Placer;
 use crate::redbisect::spawn_bisect;
 use crate::remoteclone::RemoteRepo;
-use crate::retryplace::{self, SplitRun, device_name, run_split_gate};
+use crate::retryfit::place_fit;
+use crate::retryplace::{SplitRun, device_name, run_split_gate};
 use crate::rollbackjob::{gave_no_result, settle_rollback, spawn_rollback};
 use crate::suite::{Suites, unrun};
 use crate::wire_guard::record_full_crashes;
@@ -76,6 +78,8 @@ pub struct FullRunner {
     swept: bool,
     /// The devices a further try of a full run, of a bisection or of a rollback gate may run on (R-064).
     pub(crate) fleet: BTreeMap<String, Arc<RemoteRepo>>,
+    /// The device pool capacity a further try is placed by (R-067).
+    pub(crate) capacity: Option<Placer>,
 }
 
 impl FullRunner {
@@ -135,7 +139,15 @@ impl FullRunner {
                 &mut self.unpublished,
             );
         }
-        self.going = Some(start(core, parts, &self.fleet, number, head, units, steps));
+        self.going = Some(start(
+            core,
+            parts,
+            (&self.fleet, self.capacity.as_ref()),
+            number,
+            head,
+            units,
+            steps,
+        ));
         Vec::new()
     }
 
@@ -221,7 +233,13 @@ impl FullRunner {
             let folder = parts.units.join(format!("bisect-{number}-{}", std::process::id()));
             let waited = Arc::new(AtomicBool::new(false));
             let tries = bisect_tries(core, &parts.project.name, number);
-            let place = retryplace::place(&self.fleet, local_os(), tries);
+            let place = place_fit(
+                &self.fleet,
+                local_os(),
+                tries,
+                self.capacity.as_ref(),
+                &Requirements::default(),
+            );
             let device = device_name(place.as_deref());
             let run = noted(gaterun::begin_bisect(core, &parts.project.name, device));
             let thread = spawn_bisect(
@@ -268,7 +286,13 @@ impl FullRunner {
         if done >= device_loss_retries(core.events_after(0), &parts.project.name) {
             return false;
         }
-        let next = retryplace::place(&self.fleet, local_os(), done + 1);
+        let next = place_fit(
+            &self.fleet,
+            local_os(),
+            done + 1,
+            self.capacity.as_ref(),
+            &Requirements::default(),
+        );
         let data = json!({"snapshot": number, "try": done + 1});
         let mut event = program_event(parts, "rollback_retried", unit, data);
         event.device = Some(device_name(next.as_deref()).to_owned());
@@ -292,7 +316,13 @@ impl FullRunner {
         change: String,
     ) {
         let tries = rollback_tries(core, &parts.project.name, number);
-        let place = retryplace::place(&self.fleet, local_os(), tries);
+        let place = place_fit(
+            &self.fleet,
+            local_os(),
+            tries,
+            self.capacity.as_ref(),
+            &Requirements::default(),
+        );
         let merged = runs.since_green.iter().map(|(merge, _)| merge.0.clone());
         let others: Vec<String> = merged.filter(|other| *other != unit).collect();
         // The plan check of the guilty unit must not judge its own revert, even when the unit is done.
@@ -350,7 +380,15 @@ impl FullRunner {
             let done = full_tries(core, &parts.project.name, &head);
             if retry(core, parts, done, json!({"snapshot": number, "head": head})) {
                 let steps = full_steps(&parts.project, &parts.plan, &units, core.events_after(0));
-                self.going = Some(start(core, parts, &self.fleet, number, head, units, steps));
+                self.going = Some(start(
+                    core,
+                    parts,
+                    (&self.fleet, self.capacity.as_ref()),
+                    number,
+                    head,
+                    units,
+                    steps,
+                ));
             } else {
                 self.no_result = Some(head);
             }
@@ -374,7 +412,7 @@ fn revert_outcome(ran: &Ran) -> RunOutcome {
 fn start(
     core: &mut Core,
     parts: &FeedParts,
-    fleet: &BTreeMap<String, Arc<RemoteRepo>>,
+    (fleet, capacity): (&BTreeMap<String, Arc<RemoteRepo>>, Option<&Placer>),
     number: u64,
     head: String,
     units: Vec<String>,
@@ -386,7 +424,7 @@ fn start(
     let (repo, folder, limiter) = (parts.repo.clone(), parts.units.join(name), parts.limiter.clone());
     let project = parts.project.name.clone();
     let run = next_run_id(core.events_after(0));
-    let remote = retryplace::place(fleet, local_os(), tries);
+    let remote = place_fit(fleet, local_os(), tries, capacity, &Requirements::default());
     let device = device_name(remote.as_deref());
     let kind = full_kind(core, &project);
     if let Err(error) = record_full_run_started_on(core, &project, run, number, kind, device) {
@@ -884,6 +922,48 @@ mod tests {
         let runs = events.filter(|e| e.kind == "run_started" || e.kind == "run_finished");
         let devices: Vec<_> = runs.filter_map(|e| e.device.as_deref()).collect();
         assert_eq!(devices, ["local", "local", "dev-a", "dev-a"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_busy_fleet_device_in_the_offer_is_skipped_by_the_first_full_run_retry() -> Outcome {
+        use crate::placer::Offer;
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+        use kapel_runs::device::DeviceView;
+        let heavy = PROJECT.replace("timeout = 60 }", "timeout = 60, heavy = true }");
+        let (_temp, parts, mut core) = merged("fullrun-busy", &heavy, "exit 124")?;
+        let fixture = Fixture::new("fullrun-busy", LOCAL_SH);
+        let busy = DeviceView {
+            name: "dev-a".to_owned(),
+            os: kapel_runs::run::Os::Linux,
+            programs: Default::default(),
+            total_memory_mb: 1024,
+            free_memory_mb: 1024,
+            free_cpu_percent: 5,
+        };
+        let placer = Placer::default();
+        placer.publish(Offer {
+            views: vec![busy],
+            min_free_cpu: 10,
+            ..Default::default()
+        });
+        let fleet = BTreeMap::from([("dev-a".to_owned(), Arc::new(fixture.remote()))]);
+        let mut runner = FullRunner {
+            fleet,
+            capacity: Some(placer),
+            ..FullRunner::default()
+        };
+        let started = |core: &Core| {
+            let events = core.events_after(0).iter().map(|r| r.event());
+            let runs = events.filter(|e| e.kind == "run_started");
+            runs.map(|e| e.device.clone()).collect::<Vec<_>>()
+        };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while started(&core).len() < 2 && Instant::now() < deadline {
+            runner.advance(&mut core, &parts);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(started(&core)[1].as_deref(), Some("local"));
         Ok(())
     }
 

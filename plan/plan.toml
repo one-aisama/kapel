@@ -28267,3 +28267,27 @@ files = ["crates/kapel-tui/src/live/card/links.rs", "crates/kapel-tui/src/live/c
 size = 90
 check = "cargo test -p kapel-tui live"
 what = """R-013, R-127. Before editing, message SC-125 (`sc125 six tui views`) that you edit crates/kapel-tui/src/live/card/links.rs and live/card.rs. In crates/kapel-tui/src/live/card.rs fn connection(row) fills Link.model and Link.effort from the row. In crates/kapel-tui/src/live/card/links.rs implement cycle_link_model and cycle_link_effort of Live (and forward them from the CardSource impl in live/card.rs): read the current value of the connection from the project's card_info links, take the next of const MODELS = [opus, sonnet, haiku] (empty or unknown current: the first) or EFFORTS = [low, medium, high, max], and send Action::SetConnectionChoice with only that value set. Not found link: Refusal::NotFound; a refused action: Invalid; a transport error: Unavailable. The page keys m and e already exist (pages/card/settings.rs): do not change them. Tests: cycling from empty sends opus; from haiku wraps to opus; effort max wraps to low; exact action values; refusals map. Rules for kapel-tui: every visible text is a key of locales/tui/<area>.ru.toml and <area>.en.toml (same keys in both); code and tests hold no Cyrillic; no unwrap/expect/panic outside tests."""
+
+# ---------- units added by a sub-center for item P-077: work page opens attempt
+
+[[unit]]
+id = "U-2541"
+item = "P-077"
+title = "Work page: Enter opens the Attempt page"
+deps = []
+files = ["crates/kapel-tui/src/pages/work.rs", "crates/kapel-tui/src/pages/work/finished.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 50
+check = "cargo test -p kapel-tui"
+what = """On the Work page (pages/work.rs; live works and finished works from pages/work/finished.rs) Enter opens Page::Attempt{project, unit: work id} (the page exists, pages/attempt.rs); add the Enter hint to the hint rows of both with a new card.* locale key (en and ru). Esc back stays. Tests: Enter on a live sample work and on a finished sample work opens the Attempt page with the unit id; the hint is shown. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+# ---------- units added by a sub-center for item P-015: review of the peer wiring found the macOS parent lookup refused for processes of other users
+
+[[unit]]
+id = "U-2542"
+item = "P-015"
+title = "macOS parent lookup without the same-user limit"
+deps = []
+files = ["crates/kapel-core/src/peer_macos.rs"]
+size = 40
+check = "cargo test -p kapel-core"
+what = """R-021. crates/kapel-core/src/peer_macos.rs: parent_of reads the parent with proc_pidinfo(pid, libc::PROC_PIDT_SHORTBSDINFO, 0, &mut libc::proc_bsdshortinfo, size) and returns pbsi_ppid; this flavor has no same-user check, so the ancestors owned by root (up to pid 1) can be read by a core that is not root; the old flavor gives a permission error for them and the walk would count every client as an agent. None when the call fails or returns fewer bytes than the struct. Keep unsafe blocks commented. Add a test under cfg(target_os = "macos"): parent_of(1) is Some(0)."""

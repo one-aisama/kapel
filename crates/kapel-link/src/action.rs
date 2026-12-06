@@ -207,6 +207,21 @@ pub enum Action {
         project: String,
         text: String,
     },
+    /// The owner postpones or overrides the plan item of a unit by their own word; `outcome` is `defer` or
+    /// `override`, `title` is the new wording of an override (R-045).
+    PlanItemOutcome {
+        project: String,
+        unit: String,
+        outcome: String,
+        reason: String,
+        title: Option<String>,
+    },
+    /// The owner's model and effort of a connection; a `None` keeps the old value (R-013, R-125).
+    SetConnectionChoice {
+        connection: String,
+        model: Option<String>,
+        effort: Option<String>,
+    },
 }
 
 #[cfg(test)]
@@ -367,6 +382,18 @@ mod tests {
             Action::ChangeView {
                 project: s(),
                 text: s(),
+            },
+            Action::PlanItemOutcome {
+                project: s(),
+                unit: s(),
+                outcome: s(),
+                reason: s(),
+                title: Some(s()),
+            },
+            Action::SetConnectionChoice {
+                connection: s(),
+                model: Some(s()),
+                effort: None,
             },
         ];
         actions.extend(replies.map(|reply| Action::Answer {
