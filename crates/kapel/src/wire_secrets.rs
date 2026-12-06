@@ -15,7 +15,7 @@ const MARKS: [&str; 10] = [
     "COOKIE",
 ];
 
-/// The (name, value) pairs to scrub: variables named like secrets and those the config lists in `secret_env`.
+/// The (name, value) pairs to scrub: variables named like secrets and those the config lists in `secret_env` or names in a `[[project_key]]` `env`.
 pub fn secrets(
     env: impl IntoIterator<Item = (String, String)>,
     config_text: &str,
@@ -31,13 +31,21 @@ pub fn secrets(
             .collect::<Result<_, _>>()?,
         Some(_) => return Err("secret_env must be a list of names".into()),
     };
+    let key_envs: Vec<&str> = match config.get("project_key") {
+        Some(toml::Value::Array(entries)) => entries
+            .iter()
+            .filter_map(|e| e.get("env").and_then(toml::Value::as_str))
+            .collect(),
+        _ => Vec::new(),
+    };
     Ok(env
         .into_iter()
         .filter(|(name, value)| {
             let upper = name.to_uppercase();
             let auto =
                 MARKS.iter().any(|m| upper.contains(m)) && value.chars().count() >= 8 && !Path::new(value).exists();
-            auto || (listed.contains(&name.as_str()) && !value.is_empty())
+            let named = listed.contains(&name.as_str()) || key_envs.contains(&name.as_str());
+            auto || (named && !value.is_empty())
         })
         .collect())
 }
@@ -68,6 +76,13 @@ mod tests {
         let env = pairs(&[("MINE", "x"), ("EMPTY", ""), ("OTHER", "y")]);
         let got = secrets(env, "other = 1\nsecret_env = [\"MINE\", \"EMPTY\"]");
         assert_eq!(got, Ok(pairs(&[("MINE", "x")])));
+    }
+
+    #[test]
+    fn project_key_variables_are_scrubbed_whatever_their_name() {
+        let env = pairs(&[("CORE_A", "x"), ("CORE_B", ""), ("OTHER", "y")]);
+        let config = "[[project_key]]\nproject = \"a\"\nname = \"K\"\nenv = \"CORE_A\"\n\n[[project_key]]\nproject = \"a\"\nname = \"L\"\nenv = \"CORE_B\"\n";
+        assert_eq!(secrets(env, config), Ok(pairs(&[("CORE_A", "x")])));
     }
 
     #[test]

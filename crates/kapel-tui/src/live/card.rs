@@ -20,24 +20,25 @@ use crate::data::card::{
 use crate::data::journal::ProjectJournal;
 
 /// A work of the link; of the statuses of a work in the tree only "in list" is waiting.
-fn work(work: kapel_link::Work) -> Work {
+fn work(work: kapel_link::Work, word: &dyn Fn(&str) -> Option<String>) -> Work {
     let state = match work.status.as_str() {
         "in_list" => WorkState::Waiting,
         _ => WorkState::Active,
     };
+    let id = work.id;
     Work {
-        id: work.id,
+        note: word(&id),
+        id,
         title: work.title,
         state,
-        note: None,
     }
 }
 
-fn section(part: Part) -> Section {
+fn section(part: Part, word: &dyn Fn(&str) -> Option<String>) -> Section {
     Section {
         title: part.name,
-        sections: part.parts.into_iter().map(section).collect(),
-        works: part.works.into_iter().map(work).collect(),
+        sections: part.parts.into_iter().map(|part| section(part, word)).collect(),
+        works: part.works.into_iter().map(|w| work(w, word)).collect(),
     }
 }
 
@@ -101,18 +102,20 @@ fn connection(row: ConnectionRow) -> Link {
 
 impl CardSource for Live {
     fn structure(&self, project: &str) -> Structure {
-        let project = project.to_owned();
-        let Some(Page::ProjectStructure(page)) = self.page(&Query::ProjectStructure { project }) else {
+        let name = project.to_owned();
+        let Some(Page::ProjectStructure(page)) = self.page(&Query::ProjectStructure { project: name }) else {
             return Structure::default();
         };
         let finished = page.finished.into_iter();
+        let word = |id: &str| self.words.get(&(project.to_owned(), id.to_owned())).cloned();
         Structure {
-            parts: page.parts.into_iter().map(section).collect(),
+            parts: page.parts.into_iter().map(|part| section(part, &word)).collect(),
             done: finished
                 .map(|work| DoneWork {
                     date: date(work.at_ms),
                     name: work.name,
                     unit: work.unit,
+                    outcome: work.outcome,
                 })
                 .collect(),
         }
@@ -147,6 +150,8 @@ impl CardSource for Live {
             tokens: token_use(info.tokens),
             links: own.map(connection).collect(),
             system: settings.system.unwrap_or_default(),
+            networked: settings.networked,
+            types_not_checked: settings.types_not_checked,
             // The link does not carry the totals of all time.
             sessions_total: None,
             jobs_total: None,
@@ -225,6 +230,10 @@ impl CardSource for Live {
         links::cycle(self, project, link, false)
     }
 
+    fn set_networked(&mut self, project: &str, value: bool) -> Result<(), Refusal> {
+        links::networked(self, project, value)
+    }
+
     fn systems_to_choose(&self) -> Vec<(String, String)> {
         let Some(Page::Systems(rows)) = self.page(&Query::Systems) else {
             return Vec::new();
@@ -269,6 +278,7 @@ mod tests {
             unit: format!("U-{name}"),
             name: name.to_owned(),
             at_ms,
+            outcome: "merged".to_owned(),
         });
         let page = Page::ProjectStructure(kapel_link::Structure {
             parts: vec![part("top", Vec::new(), vec![sub])],
@@ -284,6 +294,7 @@ mod tests {
             date: date.to_owned(),
             name: name.to_owned(),
             unit: format!("U-{name}"),
+            outcome: "merged".to_owned(),
         });
         assert_eq!(shown.done, done);
         let error = LinkError::Transport {
@@ -326,7 +337,9 @@ mod tests {
                 })),
                 Query::ProjectSettings { project } if project == "p" => Ok(Page::ProjectSettings(ProjectSettings {
                     archived: false,
+                    networked: false,
                     system: Some("s".to_owned()),
+                    types_not_checked: Vec::new(),
                     systems: Vec::new(),
                     connections: vec![row("own", "p"), row("other", "q")],
                 })),
@@ -389,5 +402,47 @@ mod tests {
         let (mut source, _) = live(Err(error.clone()), Err(error));
         assert!(source.systems_to_choose().is_empty());
         assert_eq!(source.set_project_system("p", "b"), Err(Refusal::Unavailable));
+    }
+
+    /// A stand-in link whose structure page shows the word only from its second answer on.
+    struct Changing(u32);
+
+    impl kapel_link::Link for Changing {
+        fn page(&mut self, _: &Query) -> Result<Page, LinkError> {
+            self.0 += 1;
+            let title = if self.0 > 1 { "keep" } else { "old" };
+            let work = kapel_link::Work {
+                id: "w".to_owned(),
+                title: title.to_owned(),
+                status: "running".to_owned(),
+            };
+            let part = Part {
+                name: "top".to_owned(),
+                view: false,
+                state: PartState::Idle,
+                works: vec![work],
+                parts: Vec::new(),
+            };
+            let finished = Vec::new();
+            Ok(Page::ProjectStructure(kapel_link::Structure {
+                parts: vec![part],
+                finished,
+            }))
+        }
+
+        fn act(&mut self, _: &Action) -> Result<Done, LinkError> {
+            Ok(Done { seq: None })
+        }
+    }
+
+    #[test]
+    fn the_card_read_after_the_owner_word_asks_the_link_again_and_shows_the_word() {
+        let link = crate::linkcache::LinkCache::new(Changing(0));
+        let mut source = Live::new(Box::new(link));
+        let shown = |source: &Live| source.structure("p").parts[0].works[0].clone();
+        assert_eq!(shown(&source).title, "old");
+        assert_eq!(source.set_owner_word("p", "w", "keep"), Ok(()));
+        let work = shown(&source);
+        assert_eq!((work.title.as_str(), work.note.as_deref()), ("keep", Some("keep")));
     }
 }

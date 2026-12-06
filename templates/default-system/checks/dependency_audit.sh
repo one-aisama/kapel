@@ -1,0 +1,40 @@
+#kapel setting: dependency_audit
+# Reads Cargo.lock and requirements*.txt files and refuses dependencies named in the advisory list.
+# The list is a file named by KAPEL_ADVISORY_LIST with lines package|version|severity|id (version exact or *).
+list="${KAPEL_ADVISORY_LIST:-}"
+if [ -z "$list" ]; then
+  echo 'note: dependency audit not run: no advisory list prepared'
+  exit 0
+fi
+if [ ! -r "$list" ] || [ -d "$list" ]; then
+  echo 'finding: - | advisory list unreadable'
+  exit 1
+fi
+level="${KAPEL_SETTING_DEPENDENCY_AUDIT:-high}"
+found=0
+report() {
+  echo "finding: $1:$2 | $3 $4 is in advisory $5"
+  found=1
+}
+# Prints "package version line" for each dependency of a file.
+dependencies() {
+  case "$1" in
+    *Cargo.lock)
+      awk '{sub(/\r$/, "")} /^name = /{gsub(/"/, "", $3); n=$3; l=NR} /^version = /&&n!=""{gsub(/"/, "", $3); print n, $3, l; n=""}' "$1" ;;
+    *)
+      awk -F'==' '{sub(/\r$/, "")} /^[A-Za-z0-9_.-]+==/{v=$2; sub(/[ ;#].*/, "", v); print $1, v, NR}' "$1" ;;
+  esac
+}
+while IFS= read -r -d '' file; do
+  [ -f "$file" ] || continue
+  while read -r name version line; do
+    while IFS='|' read -r pkg ver severity id || [ -n "$pkg" ]; do
+      [ "$pkg" = "$name" ] || continue
+      [ "$ver" = '*' ] || [ "$ver" = "$version" ] || continue
+      case "$level:$severity" in
+        any:*|high:high|high:critical) report "$file" "$line" "$name" "$version" "$id" ;;
+      esac
+    done < <(tr -d '\r' < "$list")
+  done < <(dependencies "$file")
+done < <(find . \( -name Cargo.lock -o -name 'requirements*.txt' \) -not -path '*/target/*' -not -path '*/.git/*' -print0 | sort -z)
+exit "$found"

@@ -369,12 +369,15 @@ exec cat > /dev/null
         assert_eq!(decision.data.as_ref().map(|d| &d["outcome"]), Some(&json!("rework")));
         assert_eq!(count(&core, "center_called"), 0);
         let events = core.events_after(0).iter().map(Recorded::event);
-        let mut before = events.take_while(|e| e.kind != "center_decision");
-        let sent = before.any(|e| {
+        let mut between = events
+            .skip_while(|e| e.data.as_ref().is_none_or(|d| d["status"] != "stuck"))
+            .take_while(|e| e.kind != "center_decision");
+        // The start message is not journaled: only the case message can follow the unit's move to stuck.
+        let sent = between.any(|e| {
             let named = e.data == Some(json!({"session": by}));
             e.kind == "subcenter_sent" && e.who.session.as_ref() == Some(&by) && named
         });
-        assert!(sent, "no subcenter_sent of {by} before the decision");
+        assert!(sent, "no subcenter_sent of {by} for the case before the decision");
         let registry = registry_of(&core);
         let entry = registry.get(&by).ok_or("not registered")?;
         assert!(entry.record.started_by.is_some(), "{by}");

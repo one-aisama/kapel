@@ -48,6 +48,8 @@ fn code_rule(id: &str, scope: RuleScope) -> CodeRule {
         id: id.into(),
         scope,
         text: "placeholder text".into(),
+        kinds: vec![],
+        min_unit_lines: 0,
     }
 }
 
@@ -135,6 +137,7 @@ impl Sample {
             self.principles_evidence(&self.principles),
             Evidence::Requirements {
                 form_check: RunOutcome::Green,
+                uncovered_topics: &[],
             },
             Evidence::ViewConfirmation {
                 project: PROJECT,

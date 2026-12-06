@@ -157,13 +157,21 @@ fn the_attempt_and_run_pages_show_the_running_test_of_a_unit_and_then_the_outcom
     let (attempt, run) = pages(&mut link, waiting).map_err(explained)?;
     let steps: Vec<_> = attempt.steps.iter().map(|s| s.state).collect();
     assert_eq!(steps, [Done, Done, Done, Current, Pending], "{attempt:#?}");
-    let shown = [("wait", TestState::Running), ("unit check", TestState::Pending)];
+    let shown = [
+        ("wait", TestState::Running),
+        ("system check secret-search-gate", TestState::Pending),
+        ("system check dependency-audit-gate", TestState::Pending),
+        ("system check dependency-age-gate", TestState::Pending),
+        ("system check static-analysis-gate", TestState::Pending),
+        ("system check locked-build-gate", TestState::Pending),
+        ("unit check", TestState::Pending),
+    ];
     assert_eq!(states(&attempt.tests), shown, "{attempt:#?}");
     assert_eq!(states(&run.tests), shown, "{run:#?}");
     assert_eq!((run.unit.as_deref(), run.state.as_str()), (Some("U-1"), "running"));
     // The same names and the same running one as the journal has.
     let entries = read_all(&journal)?.events;
-    let planned = json!({"tests": ["wait", "unit check"]});
+    let planned = json!({"tests": ["wait", "system check secret-search-gate", "system check dependency-audit-gate", "system check dependency-age-gate", "system check static-analysis-gate", "system check locked-build-gate", "unit check"]});
     assert_eq!(data(&entries, "gate_tests_planned"), [planned]);
     assert_eq!(data(&entries, "gate_test_started"), [json!({"test": "wait"})]);
 
@@ -181,14 +189,30 @@ fn the_attempt_and_run_pages_show_the_running_test_of_a_unit_and_then_the_outcom
     let before = attempt.runs.iter().rev().nth(1);
     assert_eq!(before.map(|r| &r.id), Some(&gate), "{attempt:#?}");
     assert!(attempt.steps.iter().all(|s| s.state == Done), "{attempt:#?}");
-    let passed = [("wait", TestState::Passed), ("unit check", TestState::Passed)];
+    let passed = [
+        ("wait", TestState::Passed),
+        ("system check secret-search-gate", TestState::Passed),
+        ("system check dependency-audit-gate", TestState::Passed),
+        ("system check dependency-age-gate", TestState::Passed),
+        ("system check static-analysis-gate", TestState::Passed),
+        ("system check locked-build-gate", TestState::Passed),
+        ("unit check", TestState::Passed),
+    ];
     assert_eq!(states(&attempt.tests), passed, "{attempt:#?}");
     assert_eq!(states(&run.tests), passed, "{run:#?}");
     let outcome = (run.state.as_str(), run.outcome.as_deref());
     assert_eq!(outcome, ("finished", Some("green")), "{run:#?}");
     // The same results, outcome and status as the journal has.
     let entries = read_all(&journal)?.events;
-    let results = json!([{"name": "wait", "exit": 0}, {"name": "unit check", "exit": 0}]);
+    let results = json!([
+        {"name": "wait", "exit": 0},
+        {"name": "system check secret-search-gate", "exit": 0},
+        {"name": "system check dependency-audit-gate", "exit": 0},
+        {"name": "system check dependency-age-gate", "exit": 0},
+        {"name": "system check static-analysis-gate", "exit": 0},
+        {"name": "system check locked-build-gate", "exit": 0},
+        {"name": "unit check", "exit": 0},
+    ]);
     assert_eq!(data(&entries, "gate_tests_finished"), [json!({"tests": results})]);
     let finished = entries
         .iter()

@@ -8,9 +8,14 @@ pub mod freshness;
 mod impact;
 pub mod outline;
 pub mod ready;
+pub mod recovered;
 pub mod redirect;
 pub mod releaselog;
 pub mod remark;
+pub mod testmarks;
+pub mod topics;
+pub mod trace;
+pub mod tracegate;
 pub mod view;
 pub mod wording;
 

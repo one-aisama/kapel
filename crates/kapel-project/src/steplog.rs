@@ -107,7 +107,7 @@ fn replay(project: &str, events: &[Recorded]) -> Replay {
 }
 
 /// Why a step is not recorded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecordStepError {
     NotRegistered,
     /// The template is for new projects only.
@@ -283,10 +283,10 @@ mod tests {
         let over = StepError::CoreOverLimit(CoreCheck { lines: 6, limit: 5 });
         let mut advanced = before.clone();
         assert!(!principles.passes());
-        assert_eq!(advance(&mut advanced, &principles), Err(over));
+        assert_eq!(advance(&mut advanced, &principles), Err(over.clone()));
         assert_eq!(advanced, before);
         let refused = record("p", &events, who(), &principles);
-        assert_eq!(refused, Err(RecordStepError::Step(over)));
+        assert_eq!(refused, Err(RecordStepError::Step(over.clone())));
 
         sample
             .settings

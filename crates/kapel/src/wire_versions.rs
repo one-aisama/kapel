@@ -2,17 +2,53 @@
 
 use kapel_core::core::Core;
 use kapel_journal::Recorded;
+use kapel_merge::changelog::{Entry, Group};
+use kapel_merge::growth::Kind;
 use kapel_merge::version::Version;
 use kapel_plan::PlanFile;
+use kapel_plan::{ChangeGroup, ChangeKind};
 use kapel_project::localproject::LocalProject;
 use kapel_wire::versionanswer::{Answered, answer_version as apply_answer};
-use kapel_wire::versions::{VersionsError, publish_version};
+use kapel_wire::versions::{VersionsError, publish_version_noted};
 
-/// Publishes the version of the green snapshot head `commit`; a commit that has one keeps it. A failure
-/// is printed, as the snapshot is already green (a journal fault stays set in the core). True when the
+/// The kinds and the lines of the list of changes of the `plan` units merged into the green snapshot headed at
+/// `commit`; a unit without a kind is a fix. A line without a group is Fixed for a fix and Added for other kinds.
+fn snapshot_kinds(core: &Core, plan: &PlanFile, commit: &str) -> (Vec<Kind>, Vec<Entry>) {
+    let mut green = core.events_after(0).iter().map(Recorded::event);
+    let green = green.rfind(|e| e.kind == "snapshot_green" && e.commit.as_deref() == Some(commit));
+    let units = green.and_then(|e| e.data.as_ref()?["units"].as_array());
+    let units = units.into_iter().flatten().filter_map(|unit| unit.as_str());
+    let kind = |id: &str| match plan.units.iter().find(|u| u.id == id).and_then(|u| u.kind) {
+        Some(ChangeKind::Feature) => Kind::Feature,
+        Some(ChangeKind::Breaking) => Kind::Breaking,
+        _ => Kind::Fix,
+    };
+    let units: Vec<&str> = units.collect();
+    let kinds: Vec<Kind> = units.iter().map(|id| kind(id)).collect();
+    let found = units.iter().filter_map(|id| plan.units.iter().find(|u| u.id == *id));
+    let entry = |u: &kapel_plan::Unit| {
+        let fix = !matches!(u.kind, Some(ChangeKind::Feature | ChangeKind::Breaking));
+        let group = match u.change_group {
+            Some(ChangeGroup::Added) => Group::Added,
+            Some(ChangeGroup::Changed) => Group::Changed,
+            Some(ChangeGroup::Deprecated) => Group::Deprecated,
+            Some(ChangeGroup::Removed) => Group::Removed,
+            Some(ChangeGroup::Fixed) => Group::Fixed,
+            Some(ChangeGroup::Security) => Group::Security,
+            None if fix => Group::Fixed,
+            None => Group::Added,
+        };
+        u.change.clone().map(|line| Entry { group, line })
+    };
+    (kinds, found.filter_map(entry).collect())
+}
+
+/// Publishes the version of the green snapshot head `commit` of the `plan`; a commit that has one keeps it. A
+/// failure is printed, as the snapshot is already green (a journal fault stays set in the core). True when the
 /// commit now has a version.
-pub fn published(core: &mut Core, project: &str, commit: &str) -> bool {
-    match publish_version(core, project, commit) {
+pub fn published(core: &mut Core, plan: &PlanFile, project: &str, commit: &str) -> bool {
+    let (kinds, entries) = snapshot_kinds(core, plan, commit);
+    match publish_version_noted(core, project, commit, &kinds, &entries) {
         Ok(_) | Err(VersionsError::CommitPublished { .. }) => true,
         Err(error) => {
             eprintln!("kapel: version of {commit} not published: {error}");
@@ -60,4 +96,55 @@ pub fn answer_version(
             }
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testdir::TestDir;
+    use kapel_wire::fullrun::snapshot_green;
+    use serde_json::json;
+
+    type R = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn units_with_a_change_line_give_entries_under_their_groups() -> R {
+        let dir = TestDir::new("kapel-wire-versions", "entries")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let unit = |id: &str, kind: &str, change: Option<&str>, group: &str| {
+            let mut unit = json!({"id": id, "item": "I", "title": "t", "files": [], "size": 1, "what": "w"});
+            for (key, value) in [
+                ("kind", kind),
+                ("change", change.unwrap_or("")),
+                ("change_group", group),
+            ] {
+                if !value.is_empty() {
+                    unit[key] = json!(value);
+                }
+            }
+            unit
+        };
+        let units = [
+            unit("U-1", "", Some("first"), ""),
+            unit("U-2", "feature", Some("second"), ""),
+            unit("U-3", "feature", None, ""),
+            unit("U-4", "feature", Some("fourth"), "removed"),
+        ];
+        let plan: PlanFile = serde_json::from_value(json!({"wave": 1, "unit": units}))?;
+        let ids: Vec<String> = ["U-1", "U-2", "U-3", "U-4"].map(str::to_owned).to_vec();
+        snapshot_green(&mut core, "demo", 1, "abc", &ids, false)?;
+        let (kinds, entries) = snapshot_kinds(&core, &plan, "abc");
+        let entry = |group, line: &str| Entry {
+            group,
+            line: line.to_owned(),
+        };
+        let expected = vec![
+            entry(Group::Fixed, "first"),
+            entry(Group::Added, "second"),
+            entry(Group::Removed, "fourth"),
+        ];
+        assert_eq!(entries, expected);
+        assert_eq!(kinds, vec![Kind::Fix, Kind::Feature, Kind::Feature, Kind::Feature]);
+        Ok(())
+    }
 }

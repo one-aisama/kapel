@@ -81,7 +81,7 @@ pub fn mark_norms<'a>(package: &'a Package, values: &BTreeMap<String, Value>) ->
                 .elements
                 .iter()
                 .filter(|e| clause.elements.contains(&e.id))
-                .filter(|e| !matches!(e.kind, ElementKind::Setting | ElementKind::Norm))
+                .filter(|e| !e.kind.is_declaration())
                 .partition(|e| is_on(e, values));
             clauses.push(if !on.is_empty() {
                 if on.iter().any(|e| e.kind == ElementKind::Check) {

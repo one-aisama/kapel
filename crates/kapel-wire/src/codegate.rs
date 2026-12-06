@@ -1,15 +1,25 @@
 //! The weakened-test and weakened-type checks of a unit as gate steps and journal records (R-052, R-054).
 
 use crate::base::draft_in;
+use crate::declaredvalue::{DeclaredValueError, effective_settings};
+use crate::systemword::systems_from_journal;
 use crate::unitdiff::{UnitChange, UnitDiffError};
+use kapel_code::diff::FileDiff;
+use kapel_code::signsdata::{LanguageSigns, parse_signs};
 use kapel_code::types::{TypeSign, TypeWeakening, default_signs, type_check_exit, weakened_types};
 use kapel_core::core::{Core, CoreError};
+use kapel_env::class::ElementKind;
+use kapel_env::datadecl::{TestMarkSpec, parse_test_mark};
+use kapel_env::declared::Value as Declared;
 use kapel_gate::mark::{Fingerprint, GateMark};
 use kapel_gate::review::Verdict;
 use kapel_gate::steps::{Gate, StepResult};
 use kapel_gate::weaken::{Weakening, weaken_gate};
+use kapel_journal::Recorded;
 use kapel_model::{Role, RunOutcome};
 use kapel_project::localproject::DeclaredSign;
+use kapel_project::systemuse::system_of_unit;
+use kapel_reqs::tracegate::lacking;
 use serde::Deserialize;
 use serde::de::Error as _;
 use serde_json::json;
@@ -20,6 +30,7 @@ const TESTS_STEP: &str = "weakened tests";
 const TYPES_STEP: &str = "weakened types";
 /// The journal kind of the separate review of weakened tests.
 const REVIEW_KIND: &str = "weakening_review";
+pub(crate) const TRACE_STEP: &str = "traceability";
 const PROJECT_FILE: &str = ".kapel/project.toml";
 
 /// Why the signs of the project could not be read at the base.
@@ -29,6 +40,25 @@ pub enum SignsError {
     Git(#[from] UnitDiffError),
     #[error("type_signs of .kapel/project.toml at the base: {0}")]
     Malformed(#[from] toml::de::Error),
+    #[error("the system of the unit cannot be read: {0}")]
+    System(String),
+    #[error("the signs element {0} does not parse: {1}")]
+    Element(String, kapel_code::signsdata::SignsError),
+}
+
+/// The signs of the enabled Signs elements of the system the unit was given out under, in package
+/// order; empty when the unit has no system or the system has none.
+pub fn system_languages(project: &str, unit: &str, events: &[Recorded]) -> Result<Vec<LanguageSigns>, SignsError> {
+    let Some(name) = system_of_unit(project, unit, events) else {
+        return Ok(Vec::new());
+    };
+    let store = systems_from_journal(events).map_err(|e| SignsError::System(format!("{e:?}")))?;
+    let entry = store.get(&name).ok_or_else(|| SignsError::System(name.clone()))?;
+    let signs = entry.system().package.elements.iter();
+    let signs = signs.filter(|e| e.kind == ElementKind::Signs && e.enabled);
+    signs
+        .map(|e| parse_signs(&e.text).map_err(|error| SignsError::Element(e.id.clone(), error)))
+        .collect()
 }
 
 /// The one key of the project file this check reads.
@@ -38,9 +68,10 @@ struct ProjectSigns {
     type_signs: Vec<DeclaredSign>,
 }
 
-/// The default signs, then those the project file declares as committed at `base`, so a unit cannot
-/// drop the signs it is judged by; no such file there gives the defaults alone.
-pub fn project_signs(repo: &Path, base: &str) -> Result<Vec<TypeSign>, SignsError> {
+/// The type signs of the languages (the defaults when there are none), then those the project file
+/// declares as committed at `base`, so a unit cannot drop the signs it is judged by; no such file
+/// there gives the first part alone.
+pub fn project_signs(repo: &Path, base: &str, languages: &[LanguageSigns]) -> Result<Vec<TypeSign>, SignsError> {
     if base.starts_with('-') {
         return Err(UnitDiffError::BadRevision(base.to_string()).into());
     }
@@ -55,6 +86,19 @@ pub fn project_signs(repo: &Path, base: &str) -> Result<Vec<TypeSign>, SignsErro
         Ok(output.stdout)
     };
     let mut signs = default_signs();
+    if !languages.is_empty() {
+        signs.clear();
+        for (e, p) in languages.iter().flat_map(|l| {
+            l.extensions
+                .iter()
+                .flat_map(|e| l.type_widening.iter().map(move |p| (e, p)))
+        }) {
+            signs.push(TypeSign {
+                extension: e.clone(),
+                pattern: p.clone(),
+            });
+        }
+    }
     if git(&["ls-tree", base, "--", PROJECT_FILE])?.is_empty() {
         return Ok(signs);
     }
@@ -76,13 +120,20 @@ pub fn project_signs(repo: &Path, base: &str) -> Result<Vec<TypeSign>, SignsErro
 pub struct CodeFindings {
     pub tests: Vec<Weakening>,
     pub types: Vec<TypeWeakening>,
+    /// What the traceability step found; empty until it runs (R-149).
+    pub trace: Vec<String>,
 }
 
-/// Runs both checks on the change of a unit; the types are judged by `signs`.
-pub fn find_weakenings(change: &UnitChange, signs: &[TypeSign]) -> CodeFindings {
+/// Runs both checks on the change of a unit; the tests are judged by `signs_of_languages`, the types by `signs`.
+pub fn find_weakenings(
+    change: &UnitChange,
+    signs: &[TypeSign],
+    signs_of_languages: &[kapel_code::signsdata::LanguageSigns],
+) -> CodeFindings {
     CodeFindings {
-        tests: kapel_code::testchange::weakened_tests(&change.old, &change.new),
+        tests: kapel_code::testchange::weakened_tests(&change.old, &change.new, signs_of_languages),
         types: weakened_types(&change.diff, signs),
+        trace: Vec::new(),
     }
 }
 
@@ -96,6 +147,87 @@ pub fn code_steps(findings: &CodeFindings, tests_review_marked: bool) -> Vec<Ste
             exit,
         })
         .into()
+}
+
+/// True unless the effective setting weakening_check of the project is off.
+pub fn weakening_check_on(events: &[Recorded], project: &str) -> Result<bool, DeclaredValueError> {
+    let all = effective_settings(events, project)?;
+    let own = all.iter().find(|e| e.setting.declaration.name == "weakening_check");
+    Ok(own.is_none_or(|e| e.setting.current != Declared::Text("off".into())))
+}
+
+/// The effective value of the setting req_traceability; a project without it is only reported to (R-149).
+pub fn traceability_mode(events: &[Recorded], project: &str) -> Result<String, DeclaredValueError> {
+    let all = effective_settings(events, project)?;
+    let own = all.iter().find(|e| e.setting.declaration.name == "req_traceability");
+    Ok(match own.map(|e| &e.setting.current) {
+        Some(Declared::Text(mode)) => mode.clone(),
+        _ => "report".to_string(),
+    })
+}
+
+/// The test marks of the enabled Data elements of the system the unit works under; none without a system.
+pub fn system_marks(project: &str, unit: &str, events: &[Recorded]) -> Result<Vec<TestMarkSpec>, SignsError> {
+    let Some(name) = system_of_unit(project, unit, events) else {
+        return Ok(Vec::new());
+    };
+    let store = systems_from_journal(events).map_err(|e| SignsError::System(format!("{e:?}")))?;
+    let entry = store.get(&name).ok_or_else(|| SignsError::System(name.clone()))?;
+    let data = entry.system().package.elements.iter();
+    Ok(data
+        .filter(|e| e.kind == ElementKind::Data && e.enabled)
+        .filter_map(|e| parse_test_mark(&e.text).ok())
+        .collect())
+}
+
+/// The requirements path the project file at `base` declares.
+#[derive(Deserialize)]
+struct RequirementsPath {
+    requirements: Option<String>,
+}
+
+/// The requirements document committed at `base`, at the path the project file there declares
+/// (docs/requirements.md without one); none there means nothing for a test to check.
+pub fn requirements_at(repo: &Path, base: &str) -> String {
+    let show = |path: &str| {
+        let shown = Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["show", &format!("{base}:{path}")])
+            .output();
+        shown.map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    };
+    let declared = show(PROJECT_FILE)
+        .ok()
+        .and_then(|text| toml::from_str::<RequirementsPath>(&text).ok());
+    let path = declared.and_then(|d| d.requirements);
+    show(path.as_deref().unwrap_or("docs/requirements.md")).unwrap_or_default()
+}
+
+/// The finding of every parent requirement that no added text of any mark's files names (R-149).
+pub fn trace_findings(marks: &[TestMarkSpec], document: &str, parents: &[String], diff: &[FileDiff]) -> Vec<String> {
+    let numbers: Vec<u32> = parents
+        .iter()
+        .filter_map(|p| p.strip_prefix("R-")?.parse().ok())
+        .collect();
+    let lacking = |mark: &TestMarkSpec| {
+        let files = diff.iter().filter_map(|f| {
+            let path = f.new_path.as_ref()?;
+            let (_, ext) = path.rsplit_once('.')?;
+            let text: Vec<&str> = f.added.iter().map(|l| l.text.as_str()).collect();
+            mark.extensions
+                .iter()
+                .any(|x| x == ext)
+                .then(|| (path.clone(), text.join("\n")))
+        });
+        lacking(document, &numbers, &files.collect::<Vec<_>>(), &mark.marker)
+    };
+    let per_mark: Vec<Vec<u32>> = marks.iter().map(lacking).collect();
+    let all = numbers
+        .iter()
+        .filter(|n| per_mark.iter().all(|found| found.contains(n)));
+    all.map(|n| format!("finding: requirements | R-{n:03} has no test naming it in this unit"))
+        .collect()
 }
 
 /// Appends one code_check event per step, with what its check found in the commit.
@@ -115,9 +247,21 @@ pub fn record_code_checks(
                 .iter()
                 .map(|t| format!("{}:{} {}", t.path, t.line, t.pattern))
                 .collect(),
+            TRACE_STEP => findings.trace.clone(),
             _ => Vec::new(),
         };
         let data = json!({"step": step.name, "exit": step.exit, "findings": found});
+        let mut event = draft_in(project, "code_check", Role::Program, Some(unit), data);
+        event.commit = Some(commit.to_string());
+        core.record(event)?;
+    }
+    Ok(())
+}
+
+/// Appends the code_check events of both steps that the setting weakening_check switched off.
+pub fn record_switched_off(core: &mut Core, project: &str, unit: &str, commit: &str) -> Result<(), CoreError> {
+    for step in [TESTS_STEP, TYPES_STEP] {
+        let data = json!({"step": step, "exit": null, "findings": ["switched off by setting weakening_check"]});
         let mut event = draft_in(project, "code_check", Role::Program, Some(unit), data);
         event.commit = Some(commit.to_string());
         core.record(event)?;
@@ -183,6 +327,7 @@ mod tests {
     use crate::testdir::TestDir;
     use kapel_code::codemap::SourceFile;
     use kapel_code::diff::parse_diff;
+    use kapel_code::signsdata::builtin_rust;
     use kapel_gate::review::ReviewerFacts;
     use serde_json::Value;
     use std::error::Error;
@@ -211,7 +356,7 @@ mod tests {
     fn journal(name: &str, change: &UnitChange) -> Result<Vec<Value>, Box<dyn Error>> {
         let dir = TestDir::new("codegate", name)?;
         let path = dir.join("j.jsonl");
-        let findings = find_weakenings(change, &default_signs());
+        let findings = find_weakenings(change, &default_signs(), &[builtin_rust()]);
         let steps = code_steps(&findings, false);
         record_code_checks(&mut Core::open(&path)?, "demo", "U-1", "abc", &findings, &steps)?;
         let core = Core::open(&path)?;
@@ -233,7 +378,7 @@ mod tests {
     fn deleted_and_lowered_tests_are_red_and_named_until_marked() -> Outcome {
         let old = "#[test] fn a() { assert!(x); } #[test] fn b() { assert!(n >= 90); }";
         let change = change(old, "#[test] fn b() { assert!(n >= 80); }", "")?;
-        let findings = find_weakenings(&change, &default_signs());
+        let findings = find_weakenings(&change, &default_signs(), &[builtin_rust()]);
         let red = [(TESTS_STEP, Some(1)), (TYPES_STEP, Some(0))];
         assert_eq!(exits(&code_steps(&findings, false)), red);
         let marked = [(TESTS_STEP, Some(0)), (TYPES_STEP, Some(0))];
@@ -251,7 +396,7 @@ mod tests {
     fn any_type_is_red_even_with_the_mark() -> Outcome {
         let diff = "--- a/a.ts\n+++ b/a.ts\n@@ -3 +7 @@\n-let x: number;\n+let x: any;\n";
         let change = change("", "", diff)?;
-        let steps = code_steps(&find_weakenings(&change, &default_signs()), true);
+        let steps = code_steps(&find_weakenings(&change, &default_signs(), &[builtin_rust()]), true);
         assert_eq!(exits(&steps), [(TESTS_STEP, Some(0)), (TYPES_STEP, Some(1))]);
         let types = json!({"step": TYPES_STEP, "exit": 1, "findings": ["a.ts:7 : any"]});
         assert_eq!(journal("types", &change)?.get(1), Some(&types));
@@ -262,7 +407,7 @@ mod tests {
     fn clean_change_gives_two_green_steps_in_the_journal() -> Outcome {
         let text = "#[test] fn a() { assert!(x); }";
         let change = change(text, text, "")?;
-        let steps = code_steps(&find_weakenings(&change, &default_signs()), false);
+        let steps = code_steps(&find_weakenings(&change, &default_signs(), &[builtin_rust()]), false);
         assert_eq!(exits(&steps), [(TESTS_STEP, Some(0)), (TYPES_STEP, Some(0))]);
         let green = [TESTS_STEP, TYPES_STEP].map(|step| json!({"step": step, "exit": 0, "findings": []}));
         assert_eq!(journal("clean", &change)?, green);

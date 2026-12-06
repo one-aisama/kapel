@@ -94,18 +94,34 @@ pub struct UnitChange {
 
 /// [`read_unit_diff`] with the full texts of the touched `.rs` files; a missing side is absent.
 pub fn read_unit_change(repo: &Path, base: &str, tip: &str) -> Result<UnitChange, UnitDiffError> {
+    read_unit_change_of(repo, base, tip, &["rs".to_string()])
+}
+
+/// [`read_unit_change`] with the touched files of these extensions.
+pub fn read_unit_change_of(
+    repo: &Path,
+    base: &str,
+    tip: &str,
+    extensions: &[String],
+) -> Result<UnitChange, UnitDiffError> {
     let (fork, diff) = read_unit_diff(repo, base, tip)?;
     let (mut old, mut new) = (Vec::new(), Vec::new());
     for file in &diff {
-        old.extend(rust_source(repo, &fork, file.old_path.as_deref())?);
-        new.extend(rust_source(repo, tip, file.new_path.as_deref())?);
+        old.extend(source(repo, &fork, file.old_path.as_deref(), extensions)?);
+        new.extend(source(repo, tip, file.new_path.as_deref(), extensions)?);
     }
     Ok(UnitChange { diff, old, new })
 }
 
-/// The `.rs` file at `path` as committed in `revision`; nothing for no path or another kind.
-fn rust_source(repo: &Path, revision: &str, path: Option<&str>) -> Result<Option<SourceFile>, UnitDiffError> {
-    let Some(path) = path.filter(|path| path.ends_with(".rs")) else {
+/// The file at `path` as committed in `revision`; nothing for no path or an extension not asked for.
+fn source(
+    repo: &Path,
+    revision: &str,
+    path: Option<&str>,
+    extensions: &[String],
+) -> Result<Option<SourceFile>, UnitDiffError> {
+    let asked = |path: &&str| extensions.iter().any(|e| path.ends_with(&format!(".{e}")));
+    let Some(path) = path.filter(asked) else {
         return Ok(None);
     };
     let bytes = git_bytes(repo, &["show", &format!("{revision}:{path}")])?;

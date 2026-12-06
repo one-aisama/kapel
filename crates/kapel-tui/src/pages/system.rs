@@ -13,6 +13,15 @@ use crate::theme;
 /// The names of the tabs, in their order.
 const NAMES: [&str; 3] = ["systems.tab_parts", "systems.tab_history", "systems.tab_sessions"];
 
+/// What the system does at the usage threshold: the newest change that says it, else `stop`.
+fn usage_now(system: &SystemInfo) -> &str {
+    let said = system
+        .history
+        .iter()
+        .find_map(|(_, what)| what.strip_prefix("at the usage threshold: "));
+    said.unwrap_or("stop")
+}
+
 /// The description, the projects, every part with its lines and the security lines.
 fn part_rows(system: &SystemInfo) -> Vec<Row> {
     let used = match system.used_by.as_slice() {
@@ -21,6 +30,7 @@ fn part_rows(system: &SystemInfo) -> Vec<Row> {
     };
     let description = text_cells(vec![c(&system.description)]);
     let mut rows = vec![description, blank(), kv(&t("systems.used_by"), used)];
+    rows.push(kv(&t("systems.usage_now"), usage_now(system).to_owned()));
     for (title, lines) in &system.parts {
         rows.extend([blank(), head(title)]);
         rows.extend(lines.iter().map(|line| info(vec![c(line)])));
@@ -269,7 +279,8 @@ mod tests {
         let used = format!("{}|shop-bot, kapel", t("systems.used_by"));
         let request = [t("systems.security_request"), t("systems.security_place")].join("|");
         let parts = lines(&app);
-        assert_eq!(parts[2..5], [used, String::new(), "Logic".to_owned()]);
+        let usage = format!("{}|stop", t("systems.usage_now"));
+        assert_eq!(parts[2..6], [used, usage, String::new(), "Logic".to_owned()]);
         assert_eq!(parts.last(), Some(&request));
         press(&mut app, &[KeyCode::Right]);
         assert_eq!(lines(&app)[0], t("systems.head_history"));
@@ -343,13 +354,19 @@ mod tests {
         press(app, &[KeyCode::Enter]);
     }
 
+    fn usage_line(app: &App) -> String {
+        lines(app)[3].clone()
+    }
+
     #[test]
     fn the_model_and_action_keys_change_the_history() {
         let mut app = page("Quick fixes");
         enter_text(&mut app, 'm', "reviewer fast-model");
         assert_eq!(app.toast, Some(t("systems.model_set")));
+        assert_eq!(usage_line(&app), format!("{}|stop", t("systems.usage_now")));
         enter_text(&mut app, 'u', "hand_over");
         assert_eq!(app.toast, Some(t("systems.action_set")));
+        assert_eq!(usage_line(&app), format!("{}|hand_over", t("systems.usage_now")));
         press(&mut app, &[KeyCode::Right]);
         let history = lines(&app);
         assert_eq!(history[1], "now|at the usage threshold: hand_over");

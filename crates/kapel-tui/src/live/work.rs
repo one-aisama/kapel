@@ -13,7 +13,7 @@ use crate::text::{fill, t};
 pub(super) type Answers = BTreeMap<String, Vec<String>>;
 
 /// The first question of an ask that has no chosen label yet.
-fn unanswered<'a>(questions: &'a [Ask], given: Option<&Answers>) -> Option<&'a Ask> {
+pub(super) fn unanswered<'a>(questions: &'a [Ask], given: Option<&Answers>) -> Option<&'a Ask> {
     let open = |ask: &&Ask| given.is_none_or(|given| !given.contains_key(&ask.question));
     questions.iter().find(open)
 }
@@ -124,8 +124,8 @@ impl WorkSource for Live {
                 text,
             },
         };
-        match self.act(&action) {
-            Err(Refusal::Invalid) if !open => Err(Refusal::Finished),
+        match self.act_saying(&action) {
+            Err(Refusal::Said(_)) if !open => Err(Refusal::Finished),
             done => done,
         }
     }
@@ -202,7 +202,7 @@ impl WorkSource for Live {
                 },
                 _ => return Err(Refusal::Invalid),
             };
-            return self.act(&Action::Answer { notification, reply });
+            return self.act_saying(&Action::Answer { notification, reply });
         }
         // A copy: a refused send leaves the last question open for another try.
         let mut answers = self.answers.get(&notification).cloned().unwrap_or_default();
@@ -213,7 +213,7 @@ impl WorkSource for Live {
             self.answers.insert(notification, answers);
             return Ok(());
         }
-        self.act(&Action::Answer {
+        self.act_saying(&Action::Answer {
             notification: notification.clone(),
             reply: Reply::Answers { answers },
         })?;
@@ -534,7 +534,7 @@ mod tests {
 
     #[test]
     fn a_refused_send_gives_finished_when_the_session_is_not_open() {
-        for (open, refusal) in [(false, Refusal::Finished), (true, Refusal::Invalid)] {
+        for (open, refusal) in [(false, Refusal::Finished), (true, Refusal::Said("no".to_owned()))] {
             let Page::Conversation(mut conversation) = page(0) else {
                 unreachable!()
             };
@@ -544,6 +544,46 @@ mod tests {
             let (mut source, _) = live(Ok(Page::Conversation(conversation)), refused);
             assert_eq!(source.send("1", "go"), Err(refusal));
         }
+    }
+
+    #[test]
+    fn a_refused_answer_gives_the_reason_of_the_core() {
+        let Page::Conversation(mut conversation) = page(0) else {
+            unreachable!()
+        };
+        conversation.ask = Some(OpenAsk {
+            notification: "i".to_owned(),
+            tool: "run".to_owned(),
+            line: "ls".to_owned(),
+            questions: Vec::new(),
+        });
+        let reason = "no such question".to_owned();
+        let refused = Err(LinkError::Refused { reason: reason.clone() });
+        let (mut source, _) = live(Ok(Page::Conversation(conversation)), refused);
+        assert_eq!(source.answer("1", 0), Err(Refusal::Said(reason)));
+    }
+
+    #[test]
+    fn a_refused_final_answer_gives_the_reason_and_keeps_the_question() {
+        let Page::Conversation(mut conversation) = page(0) else {
+            unreachable!()
+        };
+        conversation.ask = Some(OpenAsk {
+            notification: "i".to_owned(),
+            tool: "run".to_owned(),
+            line: "ls".to_owned(),
+            questions: vec![Ask {
+                question: "one?".to_owned(),
+                options: vec!["a".to_owned()],
+                multi: false,
+            }],
+        });
+        let reason = "no such question".to_owned();
+        let refused = Err(LinkError::Refused { reason: reason.clone() });
+        let (mut source, _) = live(Ok(Page::Conversation(conversation)), refused);
+        assert_eq!(source.answer("1", 0), Err(Refusal::Said(reason)));
+        let shown = source.conversation("1").pop();
+        assert!(matches!(shown, Some(Message::Question { text, .. }) if text == "one?"));
     }
 
     #[test]

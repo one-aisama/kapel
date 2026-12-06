@@ -1,0 +1,7 @@
+language = "typescript"
+extensions = ["ts", "tsx"]
+method = "lines"
+test_start = ["it(", "test(", "it.each", "test.each"]
+skip = [".skip(", "xit(", "xtest(", "it.todo(", "test.todo("]
+checks = ["expect(", "assert"]
+type_widening = [": any", "as any", "<any>", "any[]"]

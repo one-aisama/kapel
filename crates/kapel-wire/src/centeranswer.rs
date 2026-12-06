@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 /// Tells the center how to write the final text that [`parse_decision`] reads.
 pub const ANSWER_FORMAT: &str = r#"Your final text is your decision: the first line is `DECISION: <variant>` (only GAP, RESEARCH and END_WAVE lines may come before it), then one JSON object and nothing after it.
 
+The check of a unit, of a cut part and of an edit is one command that the program starts as it is (for example `cargo test -p parser`), never a sentence; prose belongs in what. A cut part may leave its check out to inherit the check of the cut unit.
+
 Do the unit again; the note is not blank:
 DECISION: rework
 {"note":"keep the old function and fix its bounds check"}
@@ -44,6 +46,7 @@ DECISION: edit
 {"small":true,"title":"bounds check","what":"check the index","files":["src/parse.rs"],"size":9,"check":"cargo test"}
 
 You do not make process rules. A gap in the rules found during this work is written before the DECISION line, one line each, with a title and the rule it is a gap in; it becomes a plan item, and while the item is open the existing rule holds. A gap that changes how the product is built is also asked of the owner with DECISION: ask:
+In a GAP line the rule is `R-` and three digits taken from the requirements (for example R-014), never a name or a word; a gap in no numbered rule is not written as a GAP.
 GAP: {"title":"no rule for a check that fails at random","rule":"R-014"}
 
 A research sub-session is asked for before the DECISION line, one line each, with a question that is not blank and relies_on, the id of the plan item or requirement it relies on:
@@ -74,6 +77,8 @@ pub struct Part {
     pub files: Vec<String>,
     /// Estimated added lines of code and tests.
     pub size: u32,
+    /// Blank (or left out) means the check of the cut unit (R-058).
+    #[serde(default)]
     pub check: String,
     /// What a run of the part needs, as a JSON object text (R-065).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -202,6 +207,9 @@ pub fn parse_decision(text: &str) -> Result<Decision, String> {
                 return Err("a compose needs at least 1 unit".to_string());
             }
             all_whole(&units)?;
+            if let Some(index) = units.iter().position(|u| u.check.trim().is_empty()) {
+                return Err(format!("part {index}: the check is blank"));
+            }
             Ok(Decision::Compose { units })
         }
         "DECISION: ask" => ask(object(rest)?),
@@ -253,7 +261,7 @@ fn all_whole(parts: &[Part]) -> Result<(), String> {
 }
 
 fn whole(part: &Part) -> Result<(), String> {
-    let texts = [("title", &part.title), ("what", &part.what), ("check", &part.check)];
+    let texts = [("title", &part.title), ("what", &part.what)];
     for (field, text) in texts {
         filled(field, text.clone())?;
     }
@@ -368,10 +376,9 @@ mod tests {
         assert_eq!(parse_decision(&text), Ok(Decision::Cut { reason, parts }));
         refused(&[&cut_text(" ", &[part("a", 1), part("b", 1)])], "reason is blank");
         refused(&[&cut_text("r", &[part("a", 1)])], "at least 2 parts");
-        let spoils: [(Spoil, &str); 7] = [
+        let spoils: [(Spoil, &str); 6] = [
             (|p| p.title = " ".to_string(), "title is blank"),
             (|p| p.what.clear(), "what is blank"),
-            (|p| p.check = "\t".to_string(), "check is blank"),
             (|p| p.files.clear(), "files must"),
             (|p| p.files.push(" ".to_string()), "files must"),
             (|p| p.size = 0, "size is 0"),
@@ -393,6 +400,14 @@ mod tests {
         assert_eq!(parse_decision(&text(&units)), Ok(Decision::Compose { units }));
         refused(&[&text(&[])], "at least 1 unit");
         refused(&[&text(&[part("a", 1), part("b", 0)])], "part 1: the size is 0");
+        let mut blank = part("b", 1);
+        blank.check = " ".to_string();
+        refused(&[&text(&[part("a", 1), blank])], "part 1: the check is blank");
+        let left_out = r#"{"units":[{"title":"t","what":"w","files":["a.rs"],"size":1}]}"#;
+        refused(
+            &[&format!("DECISION: compose\n{left_out}")],
+            "part 0: the check is blank",
+        );
     }
 
     #[test]
@@ -401,6 +416,20 @@ mod tests {
         assert_eq!(check_cut(&parts, 101), Ok(()));
         let got = check_cut(&parts, 100);
         assert!(matches!(&got, Err(e) if e.contains("part 1")), "{got:?}");
+    }
+
+    #[test]
+    fn the_answer_format_says_what_a_check_and_a_gap_rule_are() {
+        let keys = [
+            "is one command that the program starts as it is",
+            "never a sentence; prose belongs in what",
+            "may leave its check out to inherit the check of the cut unit",
+            "the rule is `R-` and three digits",
+            "a gap in no numbered rule is not written as a GAP",
+        ];
+        for key in keys {
+            assert!(ANSWER_FORMAT.contains(key), "{key}");
+        }
     }
 
     #[test]

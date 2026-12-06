@@ -70,6 +70,8 @@ pub struct DoneWork {
     pub date: String,
     pub name: String,
     pub unit: String,
+    /// "merged", "done", "removed" or "postponed".
+    pub outcome: String,
 }
 
 /// The structure of a project and the journal of finished works.
@@ -138,6 +140,10 @@ pub struct CardInfo {
     pub tokens: Vec<TokenUse>,
     pub links: Vec<Link>,
     pub system: String,
+    /// The owner's record that the project serves a network or stores user data (R-144).
+    pub networked: bool,
+    /// The declared languages whose types are not checked.
+    pub types_not_checked: Vec<String>,
     /// Sessions of all time, when the source knows it.
     pub sessions_total: Option<u32>,
     /// Jobs of all time, when the source knows it.
@@ -213,6 +219,8 @@ pub enum VersionState {
     /// Waits for the owner's word.
     Waits,
     Fast,
+    /// The owner said no.
+    Declined,
 }
 
 impl VersionState {
@@ -222,6 +230,7 @@ impl VersionState {
             Self::Released => "card.version_released",
             Self::Waits => "card.version_waits",
             Self::Fast => "card.version_fast",
+            Self::Declined => "card.version_declined",
         })
     }
 }
@@ -365,6 +374,11 @@ pub trait CardSource {
     fn cycle_link_effort(&mut self, _project: &str, _link: &str) -> Result<(), Refusal> {
         Err(Refusal::Unavailable)
     }
+
+    /// Records whether the project serves a network or stores user data (R-144).
+    fn set_networked(&mut self, _project: &str, _value: bool) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
 }
 
 #[cfg(test)]
@@ -430,6 +444,7 @@ mod tests {
             (VersionState::Released, "card.version_released"),
             (VersionState::Waits, "card.version_waits"),
             (VersionState::Fast, "card.version_fast"),
+            (VersionState::Declined, "card.version_declined"),
         ] {
             assert_eq!(state.label(), t(key));
             assert_ne!(state.label(), key);

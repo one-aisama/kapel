@@ -9,10 +9,15 @@ use std::thread::JoinHandle;
 
 use kapel_core::core::{Core, CoreError};
 use kapel_device::Os;
+use kapel_env::declared::Value as Setting;
 use kapel_journal::Recorded;
+use kapel_merge::growth::Kind;
+use kapel_merge::trailers::lines;
 use kapel_model::RunOutcome;
+use kapel_plan::ChangeKind;
 use kapel_runs::run::{Os as RunOs, Requirements, RunId};
 use kapel_wire::buildloop::Signal;
+use kapel_wire::declaredvalue::effective_settings;
 use kapel_wire::fullrun::fold;
 use kapel_wire::mergewindow::window_size;
 use kapel_wire::settingslog::settings_from_events;
@@ -189,6 +194,7 @@ fn start(
         base,
         prepared: Arc::clone(&prepared),
         suites: Suites::of(&parts.project, events),
+        trailers: trailers_of(parts, events, &unit),
     };
     let waited = Arc::new(AtomicBool::new(false));
     let steps = steps_of_change(parts, &unit, events, changed.as_deref());
@@ -202,6 +208,29 @@ fn start(
         prepared,
         run: None,
     }
+}
+
+/// The trailer lines of the merge commit of `unit` when the effective setting `commit_trailers`
+/// is on; `None` when it is off or the project has no system (R-151).
+fn trailers_of(parts: &FeedParts, events: &[Recorded], unit: &str) -> Option<String> {
+    let settings = effective_settings(events, &parts.project.name).ok()?;
+    let on = settings.iter().any(|e| {
+        e.setting.declaration.name == "commit_trailers"
+            && matches!(&e.setting.current, Setting::Text(text) if text == "on")
+    });
+    let entry = parts.plan.units.iter().find(|u| u.id == unit).filter(|_| on)?;
+    let parents = parts
+        .plan
+        .items
+        .iter()
+        .find(|i| i.id == entry.item)
+        .map(|i| i.parent.as_slice());
+    let kind = match entry.kind {
+        Some(ChangeKind::Feature) => Kind::Feature,
+        Some(ChangeKind::Breaking) => Kind::Breaking,
+        _ => Kind::Fix,
+    };
+    Some(lines(unit, &entry.item, parents.unwrap_or_default(), Some(kind)))
 }
 
 /// The paths `change` touches since it left `base`, or without one the main branch; `None` when
@@ -642,6 +671,82 @@ mod tests {
             running_after.push(stack.running.len());
         }
         assert_eq!(running_after, [local + 1, local]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_merge_ask_has_trailers_naming_both_requirements_unless_the_setting_is_off() -> Result<(), Box<dyn Error>> {
+        use kapel_project::card::{ProjectKind, register};
+        use kapel_project::registry::registration_event;
+        use kapel_wire::projectlife::switch_project_system;
+        let project = "name = \"demo\"\nplan = \"p\"\nrequirements = \"r\"\nmain_branch = \"main\"\nunits_folder = \"u\"\n\
+            required_systems = [\"linux\"]\nenv_version = \"1\"\n\
+            roles.executor = { model = \"a\", effort = \"medium\" }\nroles.reviewer = { model = \"b\", effort = \"high\" }";
+        let plan = "wave = 1\n[[item]]\nid = \"P-1\"\ntitle = \"t\"\nparent = [\"R-001\", \"R-002\"]\nwave = 1\n\
+            [[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"\nkind = \"feature\"";
+        let parts = FeedParts {
+            repo: PathBuf::new(),
+            units: PathBuf::new(),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        };
+        let who = |role| Who {
+            role,
+            session: Some("s1".into()),
+            env: None,
+            model: None,
+        };
+        let mut got = Vec::new();
+        for default in ["on", "off"] {
+            let temp = Temp::forked("stack-trailers", "unit.rs")?;
+            let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+            let text = format!(
+                "name = 'commit_trailers'\ngroup = 'release'\ndomain = {{ values = ['off', 'on'] }}\n\
+                 default = '{default}'\nreason = 'test'"
+            );
+            let setting = Element {
+                id: "commit_trailers".into(),
+                kind: ElementKind::Setting,
+                class: Class::Quality,
+                topic: Topic::Other,
+                enabled: true,
+                text,
+            };
+            let package = Package {
+                version: Version(1),
+                elements: vec![setting],
+                docs: vec![],
+            };
+            let web = System {
+                name: "web".into(),
+                logic: "build in steps".into(),
+                steps: vec![],
+                rules: vec![],
+                utilities: vec![],
+                hooks: vec![],
+                watchers: vec![],
+                counters: vec![],
+                plan_template: "template".into(),
+                package: package.clone(),
+            };
+            let author = Author::new(who(Role::Center)).map_err(|error| format!("{error:?}"))?;
+            let asked = Asked {
+                project: "demo",
+                actor: &Actor::Center,
+                author: &author,
+            };
+            create_system(&mut core, asked, web).map_err(|error| format!("{error:?}"))?;
+            let card = register(1, "demo", ProjectKind::New, &package).map_err(|error| format!("{error:?}"))?;
+            core.record(registration_event(&card, who(Role::Owner))?)?;
+            switch_project_system(&mut core, "demo", who(Role::Owner), "web")?;
+            got.push(trailers_of(&parts, core.events_after(0), "U-1"));
+        }
+        let on = got[0].as_deref().ok_or("no trailers")?;
+        assert!(on.contains("Unit: U-1") && on.contains("Requirements: R-001, R-002") && on.contains("Kind: feature"));
+        assert_eq!(got[1], None);
         Ok(())
     }
 }

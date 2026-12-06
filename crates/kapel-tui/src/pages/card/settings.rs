@@ -1,6 +1,7 @@
 //! The Settings tab of the project card: the project system and the connections with their settings (R-127).
 
 use crate::app::{App, Edit, EditKind};
+use crate::data::Refusal;
 use crate::data::card::{CardInfo, Limit, Link};
 use crate::draw::rows::{Align, Row, Table, blank, c, cols, cs, head, item, text};
 use crate::draw::view::View;
@@ -53,6 +54,38 @@ fn limit_rows(limits: &[Limit]) -> Vec<Row> {
     rows
 }
 
+/// The last rows of the tab: a line per language whose types are not checked, then whether the project is networked.
+fn networked_rows(card: &CardInfo) -> Vec<Row> {
+    let value = t(if card.networked {
+        "card.networked_yes"
+    } else {
+        "card.networked_no"
+    });
+    let lines = card.types_not_checked.iter();
+    let mut rows = vec![blank()];
+    rows.extend(lines.map(|language| text(fill("card.types_not_checked", &[("language", language)]))));
+    rows.push(item(vec![c(t("card.networked_row")), cs(value, theme::bright())]));
+    rows
+}
+
+/// Turns the networked record of the project over and says the new value.
+fn toggle_networked(app: &mut App, project: &str) {
+    let Some(card) = app.source.card_info(project) else {
+        return;
+    };
+    match app.source.set_networked(project, !card.networked) {
+        Ok(()) => {
+            let value = t(if card.networked {
+                "card.networked_no"
+            } else {
+                "card.networked_yes"
+            });
+            app.say(fill("card.networked_set", &[("value", &value)]));
+        }
+        Err(_) => app.say(t("card.networked_refused")),
+    }
+}
+
 /// The connection of the selected row; the system and the norms come before the connections.
 fn selected_link(app: &App, project: &str, sel: usize) -> Option<Link> {
     let links = app.source.card_info(project)?.links;
@@ -95,8 +128,9 @@ impl PageImpl for Settings {
         };
         let card = app.source.card_info(name);
         let none = || vec![text(t("card.no_info"))];
-        let mut rows = card.map_or_else(none, |card| settings_rows(&card));
+        let mut rows = card.as_ref().map_or_else(none, settings_rows);
         rows.extend(limit_rows(&app.source.limits(name)));
+        rows.extend(card.iter().flat_map(networked_rows));
         View {
             rows,
             ..View::default()
@@ -108,11 +142,17 @@ impl PageImpl for Settings {
             Page::Project(name) if win.sel == 0 => app.open(Page::SystemPicker(name.clone())),
             Page::Project(name) if win.sel == 1 => app.open(Page::Norms(name.clone())),
             Page::Project(name) => {
-                if let Some(limit) = selected_limit(app, name, win.sel) {
+                let (links, limits) = (
+                    app.source.card_info(name).map(|c| c.links.len()),
+                    app.source.limits(name).len(),
+                );
+                if links.is_some_and(|links| win.sel == 2 + links + limits) {
+                    toggle_networked(app, name);
+                } else if selected_limit(app, name, win.sel).is_some() {
                     app.edit = Some(Edit {
                         kind: EditKind::Limit,
                         label: "card.limit_entry".to_owned(),
-                        text: limit.value.to_string(),
+                        text: String::new(),
                     });
                 }
             }
@@ -133,6 +173,7 @@ impl PageImpl for Settings {
         };
         match app.source.set_limit(project, &limit.name, value, "owner") {
             Ok(()) => app.say(fill("card.limit_set", &[("name", &limit.name), ("value", text.trim())])),
+            Err(Refusal::Said(reason)) => app.say(format!("{}: {reason}", t("card.limit_refused"))),
             Err(_) => app.say(t("card.limit_refused")),
         }
     }
@@ -157,6 +198,17 @@ mod tests {
     use ratatui::crossterm::event::KeyCode;
 
     #[test]
+    fn the_tab_shows_types_not_checked_for_a_declared_rust_language() {
+        let card = sample_app().source.card_info("shop-bot").map(|card| CardInfo {
+            types_not_checked: vec!["rust".to_owned()],
+            ..card
+        });
+        let rows = card.iter().flat_map(networked_rows);
+        let line = fill("card.types_not_checked", &[("language", "rust")]);
+        assert!(rows.map(|row| row_text(&row)).any(|text| text == line));
+    }
+
+    #[test]
     fn there_are_no_branch_or_release_settings() {
         let mut app = sample_app();
         app.project_page("shop-bot", 5);
@@ -172,7 +224,7 @@ mod tests {
         assert_eq!(labels[..2], [system, t("card.norms_row")]);
         assert_eq!(labels[2..5], links);
         let lines: Vec<_> = view.rows.iter().map(row_text).collect();
-        assert_eq!(lines.len(), 6 + links.len() + 1 + 5, "{lines:?}");
+        assert_eq!(lines.len(), 6 + links.len() + 1 + 5 + 2, "{lines:?}");
     }
 
     fn lines_of(project: &str) -> Vec<String> {
@@ -199,13 +251,13 @@ mod tests {
             "rules_core_limit 200".to_owned(),
         ];
         let lines = lines_of("shop-bot");
-        assert!(lines.ends_with(&expected), "{lines:?}");
+        assert!(lines[..lines.len() - 2].ends_with(&expected), "{lines:?}");
     }
 
     #[test]
     fn without_limits_there_is_no_block() {
         let lines = lines_of("crm-sync");
-        assert_eq!(lines.last(), Some(&t("card.links_added_in_connect")), "{lines:?}");
+        assert_eq!(lines[lines.len() - 3], t("card.links_added_in_connect"), "{lines:?}");
         assert!(!lines.contains(&t("card.head_limits")), "{lines:?}");
     }
 
@@ -246,9 +298,9 @@ mod tests {
     fn enter_on_a_limit_row_sets_the_whole_number_and_shows_it_in_the_history() {
         let mut app = sample_app();
         app.project_page("shop-bot", 5);
-        press(&mut app, &[KeyCode::End, KeyCode::Up, KeyCode::Enter]);
-        assert_eq!(app.edit.as_ref().map(|e| e.text.clone()), Some("6".to_owned()));
-        press(&mut app, &[KeyCode::Backspace, KeyCode::Char('9'), KeyCode::Enter]);
+        press(&mut app, &[KeyCode::End, KeyCode::Up, KeyCode::Up, KeyCode::Enter]);
+        assert_eq!(app.edit.as_ref().map(|e| e.text.clone()), Some(String::new()));
+        press(&mut app, &[KeyCode::Char('9'), KeyCode::Enter]);
         let limit = limit_of(&app, "merge_window");
         assert_eq!(limit.as_ref().map(|l| l.value), Some(9));
         let history = limit.map(|l| l.history).unwrap_or_default();
@@ -267,6 +319,25 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_limit_shows_the_reason_of_the_core_after_the_fixed_text() {
+        let mut app = sample_app();
+        app.project_page("shop-bot", 5);
+        press(
+            &mut app,
+            &[
+                KeyCode::End,
+                KeyCode::Up,
+                KeyCode::Up,
+                KeyCode::Enter,
+                KeyCode::Char('0'),
+                KeyCode::Enter,
+            ],
+        );
+        let shown = format!("{}: a limit cannot be zero", t("card.limit_refused"));
+        assert_eq!(app.toast, Some(shown));
+    }
+
+    #[test]
     fn a_text_that_is_not_a_number_sends_nothing() {
         let mut app = sample_app();
         app.project_page("shop-bot", 5);
@@ -275,6 +346,7 @@ mod tests {
             &[
                 KeyCode::End,
                 KeyCode::Up,
+                KeyCode::Up,
                 KeyCode::Enter,
                 KeyCode::Char('x'),
                 KeyCode::Enter,
@@ -282,5 +354,29 @@ mod tests {
         );
         let before = sample_app().source.limits("shop-bot");
         assert_eq!(app.source.limits("shop-bot"), before);
+    }
+
+    fn networked_line(app: &App) -> Option<String> {
+        let view = app.win().map(|w| Settings.view(app, w))?;
+        view.rows.last().map(row_text)
+    }
+
+    #[test]
+    fn enter_on_the_networked_row_toggles_it_and_the_other_rows_keep_their_indices() {
+        let mut app = sample_app();
+        app.project_page("shop-bot", 5);
+        let no = format!("{} {}", t("card.networked_row"), t("card.networked_no"));
+        assert_eq!(networked_line(&app), Some(no));
+        press(&mut app, &[KeyCode::End, KeyCode::Enter]);
+        assert!(app.source.card_info("shop-bot").is_some_and(|i| i.networked));
+        let yes = format!("{} {}", t("card.networked_row"), t("card.networked_yes"));
+        assert_eq!(networked_line(&app), Some(yes));
+        press(&mut app, &[KeyCode::Enter]);
+        assert!(app.source.card_info("shop-bot").is_some_and(|i| !i.networked));
+        press(&mut app, &[KeyCode::Home, KeyCode::Down, KeyCode::Enter]);
+        assert_eq!(
+            app.win().map(|w| w.page.clone()),
+            Some(Page::Norms("shop-bot".to_owned()))
+        );
     }
 }

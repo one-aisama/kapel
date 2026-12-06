@@ -18,7 +18,11 @@ pub fn default_package() -> Result<Package, String> {
     let general = rules.rules().iter().map(|rule| Element {
         id: rule.id.clone(),
         kind: ElementKind::Rule,
-        class: Class::Quality,
+        class: if rule.id.starts_with("sec-") {
+            Class::Security
+        } else {
+            Class::Quality
+        },
         topic: Topic::Other,
         enabled: true,
         text: rule.text.clone(),
@@ -79,7 +83,25 @@ mod tests {
     }
 
     #[test]
-    fn the_rules_are_the_general_rules_and_the_others_settings_and_norms() -> Result<(), String> {
+    fn the_sec_rules_are_security_and_the_other_general_rules_quality() -> Result<(), String> {
+        let general = kapel_env::generalrules::general_code_rules().map_err(|e| format!("{e:?}"))?;
+        let elements = default_package()?.elements;
+        let class_of = |id: &str| elements.iter().find(|e| e.id == id).map(|e| e.class);
+        assert_eq!(class_of("sec-secrets"), Some(Class::Security));
+        for rule in general.rules() {
+            let want = if rule.id.starts_with("sec-") {
+                Class::Security
+            } else {
+                Class::Quality
+            };
+            assert_eq!(class_of(&rule.id), Some(want), "{}", rule.id);
+        }
+        assert_eq!(default_package()?.validate(), Ok(()));
+        Ok(())
+    }
+
+    #[test]
+    fn the_rules_are_the_general_rules_and_the_others_settings_checks_and_norms() -> Result<(), String> {
         let general = kapel_env::generalrules::general_code_rules().map_err(|e| format!("{e:?}"))?;
         let elements = default_package()?.elements;
         let rules = elements.iter().filter(|e| e.kind == ElementKind::Rule);
@@ -90,7 +112,10 @@ mod tests {
         assert_eq!(rules.count(), general.rules().len() + own);
         let mut others = elements.iter().filter(|e| e.kind != ElementKind::Rule);
         assert!(others.clone().count() > 0);
-        assert!(others.all(|e| matches!(e.kind, ElementKind::Setting | ElementKind::Norm)));
+        assert!(others.all(|e| matches!(
+            e.kind,
+            ElementKind::Setting | ElementKind::Check | ElementKind::Norm | ElementKind::Data | ElementKind::Signs
+        )));
         Ok(())
     }
 

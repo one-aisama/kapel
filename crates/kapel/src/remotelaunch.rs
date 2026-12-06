@@ -19,10 +19,35 @@ pub fn linux_launch(
     flags: &[String],
     config_dir: Option<&str>,
 ) -> (String, Vec<String>) {
+    linux_launch_keyed(target, folder, claude, flags, config_dir, None)
+}
+
+/// The project keys on the device: the folder that holds one file per key and the names of the keys to load (R-070).
+pub struct KeyEnv {
+    pub dir: String,
+    pub names: Vec<String>,
+}
+
+/// [`linux_launch`] that first exports each key of `keys` from its file; the script holds the names, never a value.
+pub fn linux_launch_keyed(
+    target: &SshTarget,
+    folder: &str,
+    claude: &str,
+    flags: &[String],
+    config_dir: Option<&str>,
+    keys: Option<&KeyEnv>,
+) -> (String, Vec<String>) {
+    let load: String = keys.map_or_else(String::new, |keys| {
+        let file = |name: &String| quote_sh(&format!("{}/{name}", keys.dir));
+        keys.names
+            .iter()
+            .map(|name| format!("export {name}=\"$(cat {})\" && ", file(name)))
+            .collect()
+    });
     let login = config_dir.map_or_else(String::new, |dir| {
         format!("export CLAUDE_CONFIG_DIR={} && ", quote_sh(dir))
     });
-    let mut script = format!("cd {} && {login}exec {}", quote_sh(folder), quote_sh(claude));
+    let mut script = format!("cd {} && {load}{login}exec {}", quote_sh(folder), quote_sh(claude));
     for flag in flags {
         script.push(' ');
         script.push_str(&quote_sh(flag));
@@ -64,23 +89,45 @@ pub fn login_launcher_text(
     flags: &[String],
     config_dir: Option<&str>,
 ) -> Result<String, String> {
-    let text = launcher_text(folder, claude, flags)?;
-    let Some(dir) = config_dir else {
-        return Ok(text);
-    };
-    if !cmd_safe(dir) {
-        return Err(format!("cmd cannot take this text in quotes: {dir}"));
-    }
-    let set = format!("\r\nset \"CLAUDE_CONFIG_DIR={dir}\"\r\n");
-    Ok(text.replacen("\r\n", &set, 1))
+    login_launcher_text_keyed(folder, claude, flags, config_dir, None)
 }
 
-/// Uploads `text` to `launcher_path` on the Windows device and returns the program and arguments that run it.
-pub fn windows_launch(target: &SshTarget, launcher_path: &str, text: &str) -> Result<(String, Vec<String>), String> {
-    if launcher_path.contains(['\'', '"', '%', '\r', '\n']) {
-        return Err(format!("the launcher path is not plain: {launcher_path}"));
+/// [`login_launcher_text`] that, after the cd line, reads each key of `keys` from its file into its variable (R-070).
+pub fn login_launcher_text_keyed(
+    folder: &str,
+    claude: &str,
+    flags: &[String],
+    config_dir: Option<&str>,
+    keys: Option<&KeyEnv>,
+) -> Result<String, String> {
+    let mut text = launcher_text(folder, claude, flags)?;
+    if let Some(dir) = config_dir {
+        if !cmd_safe(dir) {
+            return Err(format!("cmd cannot take this text in quotes: {dir}"));
+        }
+        let set = format!("\r\nset \"CLAUDE_CONFIG_DIR={dir}\"\r\n");
+        text = text.replacen("\r\n", &set, 1);
     }
-    let write = format!("[IO.File]::WriteAllText('{launcher_path}', [Console]::In.ReadToEnd())");
+    if let Some(keys) = keys {
+        let mut load = String::new();
+        for name in &keys.names {
+            if !cmd_safe(name) || !cmd_safe(&keys.dir) || name.contains(['=', '<', '>', '|', '&', ' ']) {
+                return Err(format!("cmd cannot take this key: {name} in {}", keys.dir));
+            }
+            load.push_str(&format!("set /p {name}=<\"{}\\{name}\"\r\n", keys.dir));
+        }
+        let cd = "|| exit /b 1\r\n";
+        text = text.replacen(cd, &format!("{cd}{load}"), 1);
+    }
+    Ok(text)
+}
+
+/// Writes `text` to `path` on the Windows device.
+pub fn windows_upload(target: &SshTarget, path: &str, text: &str) -> Result<(), String> {
+    if path.contains(['\'', '"', '%', '\r', '\n']) {
+        return Err(format!("the launcher path is not plain: {path}"));
+    }
+    let write = format!("[IO.File]::WriteAllText('{path}', [Console]::In.ReadToEnd())");
     let command = format!("powershell -NoProfile -Command \"{write}\"");
     let output = sshrun::run(target, &command, text.as_bytes(), UPLOAD_LIMIT).map_err(|error| error.to_string())?;
     if output.code != 0 {
@@ -89,6 +136,19 @@ pub fn windows_launch(target: &SshTarget, launcher_path: &str, text: &str) -> Re
             output.code, output.stderr
         ));
     }
+    Ok(())
+}
+
+/// Uploads the `(path, text)` files in order and stops at the first error.
+pub fn windows_upload_all(target: &SshTarget, files: &[(String, String)]) -> Result<(), String> {
+    files
+        .iter()
+        .try_for_each(|(path, text)| windows_upload(target, path, text))
+}
+
+/// Uploads `text` to `launcher_path` on the Windows device and returns the program and arguments that run it.
+pub fn windows_launch(target: &SshTarget, launcher_path: &str, text: &str) -> Result<(String, Vec<String>), String> {
+    windows_upload(target, launcher_path, text)?;
     let path = launcher_path.replace('/', "\\");
     Ok((target.program().to_string(), target.args(&format!("\"{path}\""))))
 }
@@ -223,6 +283,105 @@ mod tests {
         );
         assert_eq!(args.last().map(String::as_str), Some("\"C:\\Users\\b\\launch.cmd\""));
         assert!(windows_launch(&target, "C:/it's.cmd", &text).is_err());
+        Ok(())
+    }
+
+    /// A target whose stand-in ssh logs each command line to `commands.txt` and stdin to `stdin.txt`, and fails
+    /// a command that contains "bad".
+    fn logging_target(stand: &Stand) -> Result<SshTarget, Box<dyn std::error::Error>> {
+        std::fs::create_dir_all(&stand.0)?;
+        let ssh = stand.0.join("ssh");
+        let body = format!(
+            "for last; do :; done\nprintf '%s\\n' \"$last\" >> '{0}/commands.txt'\ncat >> '{0}/stdin.txt'\ncase \"$last\" in *bad*) echo no >&2; exit 3;; esac",
+            stand.0.display()
+        );
+        write_script(&ssh, &body)?;
+        let target = SshTarget::new("builder", "host.example", stand.0.join("test-key"), None)?;
+        Ok(target.with_program(&ssh.to_string_lossy()))
+    }
+
+    #[test]
+    fn two_files_arrive_with_their_text() -> Result<(), Box<dyn std::error::Error>> {
+        let stand = Stand(std::env::temp_dir().join(format!("kapel-winupload-{}", std::process::id())));
+        let target = logging_target(&stand)?;
+        let files = [
+            ("C:/a.cmd".to_string(), "one".to_string()),
+            ("C:/b.cmd".to_string(), "two".to_string()),
+        ];
+
+        windows_upload_all(&target, &files)?;
+
+        assert_eq!(std::fs::read_to_string(stand.0.join("stdin.txt"))?, "onetwo");
+        let ran = std::fs::read_to_string(stand.0.join("commands.txt"))?;
+        assert_eq!(ran.lines().count(), 2);
+        assert!(ran.contains("'C:/a.cmd'") && ran.contains("'C:/b.cmd'"), "{ran}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_first_failed_upload_stops_the_rest() -> Result<(), Box<dyn std::error::Error>> {
+        let stand = Stand(std::env::temp_dir().join(format!("kapel-winupload-stop-{}", std::process::id())));
+        let target = logging_target(&stand)?;
+        let file = |path: &str| (path.to_string(), "x".to_string());
+        let files = [file("C:/a.cmd"), file("C:/bad.cmd"), file("C:/c.cmd")];
+
+        let error = windows_upload_all(&target, &files).err().unwrap_or_default();
+
+        assert!(error.contains("failed (3): no"), "{error}");
+        let ran = std::fs::read_to_string(stand.0.join("commands.txt"))?;
+        assert_eq!(ran.lines().count(), 2);
+        assert!(!ran.contains("c.cmd"), "{ran}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_keys_are_loaded_by_name_from_files_and_no_value_is_in_the_text() -> Result<(), Box<dyn std::error::Error>> {
+        let stand = Stand(std::env::temp_dir().join(format!("kapel-remotekeys-{}", std::process::id())));
+        let keys_dir = stand.0.join("keys dir");
+        std::fs::create_dir_all(&keys_dir)?;
+        std::fs::write(keys_dir.join("PROJ_KEY"), "s3cret-value")?;
+        let ssh = stand.0.join("ssh");
+        write_script(&ssh, "for last; do :; done\nexec sh -c \"$last\"")?;
+        let claude = stand.0.join("claude");
+        write_script(&claude, "printf '%s\\n' \"$PROJ_KEY\"")?;
+        let target = SshTarget::new("builder", "host.example", stand.0.join("test-key"), None)?;
+        let target = target.with_program(&ssh.to_string_lossy());
+        let dir = keys_dir.to_string_lossy().to_string();
+        let keys = KeyEnv {
+            dir,
+            names: vec!["PROJ_KEY".to_string()],
+        };
+        let claude = claude.to_string_lossy();
+
+        let (program, args) = linux_launch_keyed(&target, "/", &claude, &[], None, Some(&keys));
+        assert!(args.iter().all(|arg| !arg.contains("s3cret-value")));
+        assert!(
+            args.last()
+                .is_some_and(|script| script.contains("export PROJ_KEY=\"$(cat '"))
+        );
+        let output = Command::new(program).args(args).output()?;
+        assert_eq!(String::from_utf8(output.stdout)?, "s3cret-value\n");
+
+        let (_, plain) = linux_launch_keyed(&target, "/", &claude, &[], None, None);
+        assert_eq!(plain, linux_launch(&target, "/", &claude, &[], None).1);
+
+        let cmd_keys = KeyEnv {
+            dir: "C:\\keys".to_string(),
+            names: vec!["PROJ_KEY".to_string()],
+        };
+        let text = login_launcher_text_keyed("C:\\w", "claude", &[], None, Some(&cmd_keys))?;
+        let expected =
+            "@echo off\r\ncd /d \"C:\\w\" || exit /b 1\r\nset /p PROJ_KEY=<\"C:\\keys\\PROJ_KEY\"\r\nclaude\r\n";
+        assert_eq!(text, expected);
+        assert_eq!(
+            login_launcher_text_keyed("C:\\w", "claude", &[], None, None),
+            login_launcher_text("C:\\w", "claude", &[], None)
+        );
+        let unsafe_keys = KeyEnv {
+            dir: "C:\\100%".to_string(),
+            names: cmd_keys.names,
+        };
+        assert!(login_launcher_text_keyed("C:\\w", "claude", &[], None, Some(&unsafe_keys)).is_err());
         Ok(())
     }
 }

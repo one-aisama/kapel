@@ -9,7 +9,7 @@ use crate::scope::Overlap;
 use crate::startset::{StartItem, check_start_set};
 use crate::stream::{NewEvent, new_event};
 use crate::workerinput::{InputError, WorkerInput, check_worker_input};
-use kapel_env::codeprompt::prompt_section;
+use kapel_env::codeprompt::prompt_section_for;
 use kapel_env::coderules::CodeRules;
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::{PlanFile, Unit};
@@ -167,7 +167,7 @@ fn prompt(unit: &Unit, rules: &CodeRules) -> String {
         unit.files.join(", "),
         unit.check
     );
-    if let Some(section) = prompt_section(rules) {
+    if let Some(section) = prompt_section_for(rules, unit.size) {
         text.push_str("\n\n");
         text.push_str(&section);
     }
@@ -267,6 +267,8 @@ end the turn with a final text whose first line is UNCLEAR: followed by the ques
             id: id.to_string(),
             scope: RuleScope::General,
             text: format!("text of {id}"),
+            kinds: vec![],
+            min_unit_lines: 0,
         };
         CodeRules::new(ids.iter().map(rule).collect()).expect("valid rules")
     }

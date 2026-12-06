@@ -557,7 +557,7 @@ mod tests {
             assert!(prompt.contains(part), "{part}: {prompt}");
         }
         let edit = r#"DECISION: edit
-{"small":true,"title":"t","what":"w","files":["a.rs"],"size":9,"check":"c"}"#;
+{"small":true,"title":"t","what":"w","files":["a.rs"],"size":9,"check":"cargo test"}"#;
         let got = handle_answer(&mut core, "web", &plan, "s-1", &other, false, false, edit);
         assert!(matches!(&got, Reply::Retry(m) if m.contains("only an edit case accepts edit")));
         let rework = "DECISION: rework\n{\"note\": \"again\"}";

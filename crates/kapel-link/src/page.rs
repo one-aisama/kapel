@@ -69,7 +69,9 @@ mod tests {
         };
         let settings = ProjectSettings {
             archived: false,
+            networked: false,
             system: Some("s".to_string()),
+            types_not_checked: Vec::new(),
             systems: vec!["s".to_string()],
             connections: vec![ConnectionRow {
                 name: "c".to_string(),

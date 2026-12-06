@@ -1,0 +1,122 @@
+//! Decides whether a unit's check is a command the core can start (R-058, R-051).
+
+#[cfg(unix)]
+use std::process::Command;
+
+/// The one place that decides what a check is: a non-blank line that `bash -n` parses, whose
+/// first word after any leading `VAR=value` assignments is a bash builtin, keyword, function or
+/// program on the PATH, or (with a slash) an existing executable file.
+pub fn startable(check: &str) -> Result<(), String> {
+    if check.trim().is_empty() {
+        return Err("A check must be a command, but this check is blank.".to_string());
+    }
+    #[cfg(unix)]
+    {
+        let parsed = Command::new("bash").arg("-n").arg("-c").arg(check).output();
+        if !parsed.is_ok_and(|out| out.status.success()) {
+            return Err(format!(
+                "The check `{check}` is not valid shell syntax: a check must be a command, and prose belongs to the text of the unit."
+            ));
+        }
+    }
+    let word = check.split_whitespace().find(|w| !is_assignment(w)).unwrap_or_default();
+    if known_word(word) {
+        return Ok(());
+    }
+    Err(format!(
+        "The first word `{word}` of the check is not a program, so a check must be a command, and prose belongs to the text of the unit."
+    ))
+}
+
+fn is_assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+#[cfg(unix)]
+fn is_executable(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn known_word(word: &str) -> bool {
+    if word.is_empty() {
+        return false;
+    }
+    if word.contains(['/', '\\']) {
+        return std::path::Path::new(word).is_file();
+    }
+    let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".exe;.cmd;.bat;.com".to_string());
+    let mut names = vec![word.to_string()];
+    names.extend(
+        pathext
+            .split(';')
+            .filter(|e| !e.is_empty())
+            .map(|e| format!("{word}{e}")),
+    );
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path).any(|dir| names.iter().any(|n| dir.join(n).is_file()))
+}
+
+#[cfg(unix)]
+fn known_word(word: &str) -> bool {
+    if word.is_empty() {
+        return false;
+    }
+    if word.contains('/') {
+        return std::fs::metadata(word).is_ok_and(|m| m.is_file() && is_executable(&m));
+    }
+    Command::new("bash")
+        .args(["-c", "type -t \"$1\"", "_", word])
+        .output()
+        .is_ok_and(|out| out.status.success() && !out.stdout.trim_ascii().is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn prose_with_bad_syntax_is_refused() {
+        let err = startable("Fix the parser so that it doesn't fail").unwrap_err();
+        assert!(err.contains("syntax"));
+    }
+
+    #[test]
+    fn prose_with_unknown_first_word_is_refused() {
+        let err = startable("Make sure the parser handles empty input").unwrap_err();
+        assert!(err.contains("`Make`") && err.contains("prose"));
+    }
+
+    #[test]
+    fn blank_is_refused() {
+        assert!(startable("  \n ").is_err());
+    }
+
+    #[test]
+    fn real_commands_are_accepted() {
+        assert!(startable("FOO=1 cargo test -p x -- y").is_ok());
+        #[cfg(unix)]
+        assert!(startable("grep -q a b || true").is_ok());
+        assert!(startable("cargo test").is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn executable_path_is_accepted_only_when_executable() -> std::io::Result<()> {
+        use crate::testdir::TestDir;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TestDir::new("checkcmd", "script")?;
+        let script = dir.join("run.sh");
+        std::fs::write(&script, "#!/bin/sh\n")?;
+        let path = script.to_string_lossy().into_owned();
+        assert!(startable(&path).is_err());
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
+        assert!(startable(&path).is_ok());
+        Ok(())
+    }
+}

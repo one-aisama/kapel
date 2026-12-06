@@ -49,6 +49,7 @@ fn done(rows: &[(&str, &str, &str)]) -> Vec<DoneWork> {
         date: date.to_owned(),
         name: name.to_owned(),
         unit: unit.to_owned(),
+        outcome: "merged".to_owned(),
     };
     rows.iter().map(work).collect()
 }
@@ -280,6 +281,9 @@ impl CardSource for Sample {
     }
 
     fn set_limit(&mut self, project: &str, name: &str, value: u64, why: &str) -> Result<(), Refusal> {
+        if value == 0 {
+            return Err(Refusal::Said("a limit cannot be zero".to_owned()));
+        }
         let rows = self.card.limits.get_mut(project).ok_or(Refusal::NotFound)?;
         let row = rows.iter_mut().find(|l| l.name == name).ok_or(Refusal::NotFound)?;
         let (who, why) = ("owner".to_owned(), why.to_owned());
@@ -315,6 +319,10 @@ impl CardSource for Sample {
 
     fn cycle_link_effort(&mut self, project: &str, link: &str) -> Result<(), Refusal> {
         self.card.info.cycle(project, link, false)
+    }
+
+    fn set_networked(&mut self, project: &str, value: bool) -> Result<(), Refusal> {
+        self.card.info.set_networked(project, value)
     }
 }
 

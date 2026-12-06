@@ -106,7 +106,9 @@ pub fn launch(program: &Path, journal: &Path, socket: &Path, projects: &[PathBuf
     // The deadline is checked after a try: `start_core` may return at or past it with a healthy core.
     while core.may_be_running() {
         if UnixStream::connect(socket).is_ok() {
-            return Ok(core.pid);
+            let pid = core.pid;
+            core.reap();
+            return Ok(pid);
         }
         if Instant::now() >= deadline {
             break;
@@ -122,7 +124,7 @@ mod tests {
     use super::*;
     use crate::testdir::TestDir;
     use kapel_core::channel::{UnixListener, owner_only};
-    use std::io::Read;
+    use std::io::BufRead;
 
     fn core_at(dir: &TestDir) -> TuiCore {
         TuiCore {
@@ -133,7 +135,7 @@ mod tests {
         }
     }
 
-    /// Takes one client within `REQUEST_WAIT`, reads its whole request, writes `reply` and closes.
+    /// Takes one client within `REQUEST_WAIT`, reads its request lines, writes `reply` and closes.
     fn answer_once(listener: &UnixListener, socket: &Path, reply: &str) -> io::Result<()> {
         listener.set_nonblocking(true)?;
         let deadline = Instant::now() + REQUEST_WAIT;
@@ -149,9 +151,39 @@ mod tests {
         stream.set_read_timeout(Some(REQUEST_WAIT))?;
         stream.set_write_timeout(Some(REQUEST_WAIT))?;
         channel::admit(&mut stream, socket)?;
-        stream.read_to_string(&mut String::new())?;
+        // The request is the hello line and one more; the client may not close its side.
+        let mut reader = BufReader::new(&stream);
+        for _ in 0..2 {
+            reader.read_line(&mut String::new())?;
+        }
         stream.write_all(reply.as_bytes())?;
         stream.shutdown(Shutdown::Write)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_core_that_has_stopped_is_not_left_defunct() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TestDir::new("kapel-tuicore", "reap")?;
+        let program = dir.join("core.sh");
+        std::fs::write(&program, "#!/bin/sh\nsleep 0.3\n")?;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))?;
+        let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
+        let _listener = UnixListener::bind(&socket)?;
+        owner_only(&socket)?;
+        let pid = launch(&program, &journal, &socket, &[], &dir.join("core.log"))?;
+        let mut core = TuiCore {
+            socket,
+            ..core_at(&dir)
+        };
+        let state = || std::fs::read_to_string(format!("/proc/{pid}/stat")).ok();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while state().is_some() && Instant::now() < deadline {
+            assert!(core.alive());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(state().is_none(), "the stopped core is still there: {:?}", state());
+        Ok(())
     }
 
     #[test]

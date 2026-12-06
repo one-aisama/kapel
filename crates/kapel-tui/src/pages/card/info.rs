@@ -298,6 +298,7 @@ mod tests {
             line("3", VersionState::Waits, None),
             line("2", VersionState::Released, Some("1")),
             line("1", VersionState::Fast, None),
+            line("0", VersionState::Declined, None),
         ];
         let rows = version_rows(&Versions {
             current_stable: None,
@@ -310,6 +311,7 @@ mod tests {
             format!("3 0123456 {}", VersionState::Waits.label()),
             format!("2 0123456 {restored} {}", VersionState::Released.label()),
             format!("1 0123456 {}", VersionState::Fast.label()),
+            format!("0 0123456 {}", VersionState::Declined.label()),
         ] {
             assert!(lines.contains(&expected), "{expected}: {lines:?}");
         }

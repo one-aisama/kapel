@@ -35,12 +35,14 @@ impl PageImpl for Notices {
                 NoticeKind::Other => "notices.kind_other",
             });
             let answers = answers(&notice);
+            let mut lines = notice.text.lines();
             let cells = vec![
                 cs(notice.source, theme::text()),
-                cs(notice.text, theme::bright()),
+                cs(lines.next().unwrap_or_default(), theme::bright()),
                 c(kind),
             ];
             rows.push(item(cells).t(&table));
+            rows.extend(lines.map(text));
             rows.push(keys(&answers));
         }
         let pairs = [
@@ -155,6 +157,30 @@ mod tests {
         press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
         let card = Page::Project("shop-bot".to_owned());
         assert_eq!(app.win().map(|w| &w.page), Some(&card));
+    }
+
+    #[test]
+    fn enter_on_a_question_of_a_session_opens_that_session() {
+        let mut sample = Sample::default();
+        sample.notices.pending.insert(
+            0,
+            Notice {
+                id: "inbox/owner-request/1/4".to_owned(),
+                source: "shop-bot".to_owned(),
+                text: "which?".to_owned(),
+                kind: NoticeKind::Question,
+                options: vec!["a".to_owned()],
+                target: Target::Session("cart".to_owned()),
+            },
+        );
+        let mut app = App::new(Box::new(sample));
+        ctrl(&mut app, 'w');
+        let rows = app.source.notices();
+        let row = rows.iter().position(|n| n.id == "inbox/owner-request/1/4");
+        assert!(row.is_some_and(|row| row > 0));
+        press(&mut app, &vec![KeyCode::Down; row.unwrap_or(0)]);
+        press(&mut app, &[KeyCode::Enter]);
+        assert_eq!(app.session, Some("cart".to_owned()));
     }
 
     #[test]

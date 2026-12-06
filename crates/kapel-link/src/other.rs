@@ -124,9 +124,12 @@ pub struct SettingRow {
 #[serde(deny_unknown_fields)]
 pub struct ProjectSettings {
     pub archived: bool,
+    pub networked: bool,
     pub system: Option<String>,
     pub systems: Vec<String>,
     pub connections: Vec<ConnectionRow>,
+    /// The declared languages whose types are not checked.
+    pub types_not_checked: Vec<String>,
 }
 
 /// What a new project can be created with.

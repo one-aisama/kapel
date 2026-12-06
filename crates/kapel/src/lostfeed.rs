@@ -69,7 +69,7 @@ fn live_sessions(events: &[Recorded], project: &str, unit: &str, device: &str) -
         .collect()
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::drive::Feed;
@@ -78,7 +78,7 @@ mod tests {
     use crate::recover::program_event;
     use crate::resume::Resume;
     use crate::sessiontask::Pin;
-    use crate::sessiontask::tests::launching;
+    use crate::sessiontask::tests::{launching, launching_script};
     use kapel_metrics::kind;
     use kapel_metrics::settings::Settings;
     use kapel_model::RunOutcome;
@@ -227,7 +227,7 @@ mod tests {
                 });
             } else {
                 // It ends after both lines of the start are read: `initialize` and the first prompt.
-                session.args = vec!["-c".into(), "read -r line; read -r line".into()];
+                session = launching_script("read\nread\n")?;
             }
             record_created_for(&mut core, &session.tag.record, "p", "U-001")?;
             host.launch(session)?;

@@ -96,11 +96,11 @@ fn record(core: &mut Core, kind: &str, data: Value) {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::host::Seen;
-    use crate::sessiontask::tests::launching;
+    use crate::sessiontask::tests::{launching, launching_script};
     use crate::systemprompt::system_prompt;
     use crate::testdir::TestDir;
     use kapel_claude::Incoming;
@@ -203,11 +203,8 @@ mod tests {
         Ok(())
     }
 
-    /// A stand-in claude that keeps each user message in the file `$0` and ends its turn.
-    const STAND_IN: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
-        printf '%s\n' "$line" >> "$0"
-        echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}'
-    ;; esac; done"#;
+    /// The result line the stand-in claude answers each user message with.
+    const DONE: &str = r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}"#;
 
     /// Waits until the host shows the end of a turn, or with `closed` the end of the session.
     fn shown(host: &Host, closed: bool) -> bool {
@@ -231,10 +228,13 @@ mod tests {
         let dir = TestDir::new("kapel-systemturn", "hosted")?;
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let host = Host::new()?;
-        let mut l = launching("sh")?;
+        let seen = dir.join("seen");
+        let script = format!(
+            "serve\non\t\"type\":\"user\"\tsave-line\t{}\nthen\tprint\t{DONE}\n",
+            seen.display()
+        );
+        let mut l = launching_script(&script)?;
         l.tag = requested(&mut core, &dir)?;
-        let seen = dir.join("seen").to_string_lossy().into_owned();
-        l.args = vec!["-c".into(), STAND_IN.into(), seen];
         let tag = l.tag.clone();
         host.launch(l)?;
         assert!(shown(&host, false));

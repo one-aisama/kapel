@@ -1,0 +1,4 @@
+kind = 'test_mark'
+language = 'rust'
+extensions = ['rs']
+marker = 'covers:'

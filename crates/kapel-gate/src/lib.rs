@@ -1,14 +1,18 @@
 //! Kapel gates: the fixed path of a unit, the same for every unit (R-050).
 
+pub mod addedfinding;
 pub mod batch;
 pub mod counter;
 pub mod fixsize;
 pub mod fmtoff;
 pub mod fork;
+pub mod knownred;
 pub mod mark;
 pub mod path;
 pub mod place;
+pub mod quarantine;
 pub mod readfacts;
+pub mod releasefiles;
 pub mod required;
 pub mod results;
 pub mod review;

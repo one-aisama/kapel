@@ -10,7 +10,8 @@ use kapel_project::template::Step;
 use crate::projectfiles::read_local;
 use crate::remoteclone::core_git;
 use crate::seedfolder::AS_KAPEL;
-use crate::wire_steps::{StepEnv, record_step, waits_for_word};
+use crate::wire_basereview::REVIEWER_FAILED;
+use crate::wire_steps::{REVIEW_FAILED, StepEnv, record_step, waits_for_word};
 
 /// The globs of the files that likely hold secrets.
 const SECRET_GLOBS: [&str; 13] = [
@@ -67,6 +68,10 @@ pub(crate) enum Attempt {
     NotWritten,
     /// Only the owner's word is missing.
     WaitsWord,
+    /// The reviewer could not give a verdict: the step may be tried again.
+    Retry(String),
+    /// The Base version review did not pass; the reasons.
+    ReviewFailed(String),
     Refused(String),
 }
 
@@ -93,6 +98,8 @@ pub(crate) fn attempt(project_dir: &Path, events: &[Recorded], step: Step, env: 
     match record_step(project_dir, events, program(), step, env) {
         Ok(event) => Attempt::Done(event),
         Err(_) if waits_for_word(project_dir, events, step).is_some() => Attempt::WaitsWord,
+        Err(error) if error.starts_with(REVIEW_FAILED) => Attempt::ReviewFailed(error),
+        Err(error) if error.contains(REVIEWER_FAILED) => Attempt::Retry(error),
         Err(error) => Attempt::Refused(error),
     }
 }
@@ -179,6 +186,41 @@ mod tests {
         journal.append(step_event("demo", Step::Requirements, program()))?;
         let result = tried(Step::ViewConfirmation)?;
         assert!(matches!(result, Attempt::WaitsWord), "{result:?}");
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_reviewer_without_a_verdict_is_retried_and_a_failed_review_is_refused() -> Outcome {
+        use std::os::unix::fs::PermissionsExt;
+        for (answer, retry) in [("maybe", true), ("VERDICT: fail", false)] {
+            let dir = project(&format!("attempt-review-{retry}"))?;
+            let path = dir.0.join("journal.jsonl");
+            let mut journal = Journal::open(&path)?;
+            for step in Step::all().into_iter().take_while(|step| *step != Step::BaseVersion) {
+                journal.append(step_event("demo", step, program()))?;
+            }
+            let script = format!(
+                "#!/bin/sh\nwhile read -r line; do\n    case \"$line\" in *'\"type\":\"user\"'*) ;; *) continue ;; esac\n    \
+                 printf '%s\\n' '{{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s\",\"model\":\"m\",\"capabilities\":[]}}'\n    \
+                 printf '%s\\n' '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"s\",\"result\":\"{answer}\"}}'\ndone\n"
+            );
+            let claude = dir.0.join("claude.sh");
+            std::fs::write(&claude, script)?;
+            std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755))?;
+            let env = StepEnv {
+                claude: claude.to_string_lossy().into_owned(),
+                limiter: Limiter::default(),
+                review_timeout: Duration::from_secs(10),
+            };
+            let result = attempt(&dir.0, &read_all(&path)?.events, Step::BaseVersion, &env);
+            assert_eq!(matches!(result, Attempt::Retry(_)), retry, "{answer}: {result:?}");
+            assert_eq!(
+                matches!(result, Attempt::ReviewFailed(_)),
+                !retry,
+                "{answer}: {result:?}"
+            );
+        }
         Ok(())
     }
 

@@ -35,6 +35,7 @@ use crate::localos::local_os;
 use crate::lostfeed;
 use crate::mergestack::MergeStack;
 use crate::mutantlist::ListAsk;
+use crate::mutantpick::MutantPick;
 use crate::mutantrun::MutantAsk;
 use crate::ownerstops::OwnerStops;
 use crate::placer::Placer;
@@ -538,6 +539,11 @@ impl Feed for LocalFeed {
         let (reviews, finished) = (&mut self.reviews, &mut self.finished);
         signals.extend(self.fast.advance(core, &self.parts, reviews, finished, &self.stopped));
         let (parts, ctx) = (&self.parts, context(&self.parts));
+        let pick = MutantPick::read(
+            core.events_after(0),
+            &parts.project.name,
+            &parts.project.sensitive_paths,
+        );
         self.reviews
             .set_mutants(parts.project.mutants.clone().map(|commands| MutantAsk {
                 list: ListAsk {
@@ -551,6 +557,7 @@ impl Feed for LocalFeed {
                 commit: String::new(),
                 commands,
                 store: PathBuf::new(),
+                pick: pick.clone(),
             }));
         let changed = self.reviews.changed(&parts.repo);
         let handed_steps = |events: &[Recorded], unit: &str| {
@@ -577,7 +584,19 @@ impl Feed for LocalFeed {
                 let findings = Some(self.findings.sender());
                 let mutants = parts.project.mutants.clone();
                 spawn_gate_telling(
-                    repo, units, unit, commit, steps, limiter, project, cancel, started, suites, findings, mutants,
+                    repo,
+                    units,
+                    unit,
+                    commit,
+                    steps,
+                    limiter,
+                    project,
+                    cancel,
+                    started,
+                    suites,
+                    findings,
+                    mutants,
+                    pick.clone(),
                 )
             },
         ));
@@ -714,12 +733,31 @@ pub(crate) fn write(core: &mut Core, event: Event) {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     #[cfg(target_os = "linux")]
     use kapel_journal::state::STATUS_KIND;
     use std::process::Command;
+
+    /// A stand-in that starts and ends its turn at the first user line.
+    const ANSWERING: &str = concat!(
+        "serve\non\t\"type\":\"user\"\tprint\t",
+        r#"{"type":"system","subtype":"init","session_id":"s","model":"m","claude_code_version":"2.0"}"#,
+        "\nthen\tprint\t",
+        r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}"#,
+        "\n"
+    );
+    /// A stand-in that asks for a permission and ends its turn.
+    const ASKING: &str = concat!(
+        "serve\non\t\"type\":\"user\"\tprint\t",
+        r#"{"type":"system","subtype":"init","session_id":"s","model":"m","claude_code_version":"2.0"}"#,
+        "\nthen\tprint\t",
+        r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}"#,
+        "\nthen\tprint\t",
+        r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}"#,
+        "\n"
+    );
 
     /// A temp folder that is removed when dropped, also when an assert fails.
     struct Dir(PathBuf);
@@ -875,6 +913,7 @@ mod tests {
         Ok(())
     }
 
+    // Linux only: the limiter is a bash script.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_busy_limiter_and_one_no_result_still_merge_the_unit_with_one_wait() -> Result<(), Box<dyn std::error::Error>> {
@@ -959,7 +998,7 @@ mod tests {
             assumed: None,
         });
         let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
-        let mut launching = crate::sessiontask::tests::launching("sh")?;
+        let mut launching = crate::sessiontask::tests::launching_script(ANSWERING)?;
         launching.pin = Some(crate::sessiontask::Pin {
             version: Some("9.9".into()),
             required: Vec::new(),
@@ -1012,7 +1051,7 @@ mod tests {
         // The first call recovers a restart: it comes before the hand-in of this run.
         feed.signals(&mut core);
         feed.reviews.handed_in("U-001", "c1", "b0");
-        let mut launching = crate::sessiontask::tests::launching("sh")?;
+        let mut launching = crate::sessiontask::tests::launching_script(ANSWERING)?;
         launching.tag.record.role = Role::Reviewer;
         launching.pin = Some(crate::sessiontask::Pin {
             version: Some("9.9".into()),
@@ -1071,7 +1110,7 @@ mod tests {
             let mut core = Core::open(&dir.0.join(format!("journal-{index}.jsonl")))?;
             // The first call recovers a restart: it comes before any session of this run exists.
             feed.signals(&mut core);
-            let mut launching = crate::sessiontask::tests::launching("sh")?;
+            let mut launching = crate::sessiontask::tests::launching_script(ANSWERING)?;
             (launching.tag.unit, launching.tag.record.role) = (String::new(), role);
             let owner = end == "session_result";
             if owner {
@@ -1113,11 +1152,6 @@ mod tests {
 
     #[test]
     fn only_a_request_its_rule_answered_is_journaled_as_answered() -> Result<(), Box<dyn std::error::Error>> {
-        const ASKING: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
-            echo '{"type":"system","subtype":"init","session_id":"s","model":"m"}'
-            echo '{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}'
-            echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}'
-        ;; esac; done"#;
         let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-answered-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;
         let project = r#"
@@ -1146,8 +1180,7 @@ mod tests {
             let mut core = Core::open(&dir.0.join(format!("journal-{answers}.jsonl")))?;
             // The first call recovers a restart: it comes before any session of this run exists.
             feed.signals(&mut core);
-            let mut launching = crate::sessiontask::tests::launching("sh")?;
-            launching.args = vec!["-c".into(), ASKING.into()];
+            let mut launching = crate::sessiontask::tests::launching_script(ASKING)?;
             if answers {
                 launching.rule = Box::new(|_| Some(kapel_claude::session::Answer::Allow));
             }
@@ -1178,10 +1211,13 @@ mod tests {
 
     #[test]
     fn lines_drained_in_one_turn_are_one_journal_batch() -> Result<(), Box<dyn std::error::Error>> {
-        const TALKING: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
-            echo '{"type":"system","subtype":"init","session_id":"s","model":"m"}'
-            echo '{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}'
-        ;; esac; done"#;
+        const TALKING: &str = concat!(
+            "serve\non\t\"type\":\"user\"\tprint\t",
+            r#"{"type":"system","subtype":"init","session_id":"s","model":"m"}"#,
+            "\nthen\tprint\t",
+            r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}"#,
+            "\n"
+        );
         let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-batch-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;
         let project = r#"
@@ -1209,8 +1245,7 @@ mod tests {
         // The first call recovers a restart: it comes before any session of this run exists.
         feed.signals(&mut core);
         let before = std::fs::read_to_string(&journal)?.lines().count();
-        let mut launching = crate::sessiontask::tests::launching("sh")?;
-        launching.args = vec!["-c".into(), TALKING.into()];
+        let launching = crate::sessiontask::tests::launching_script(TALKING)?;
         feed.parts.host.launch(launching)?;
         // The open request shows that the host has read the last line, without draining any.
         let asked = || feed.parts.host.talk("7").is_some_and(|talk| talk.ask.is_some());

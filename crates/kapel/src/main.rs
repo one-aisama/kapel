@@ -523,9 +523,9 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kapel_core::channel::{UnixListener, owner_only};
+    use kapel_core::channel::{UnixListener, admit, owner_only};
     use kapel_core::server::serve_ticking;
-    use std::io::{ErrorKind, Read};
+    use std::io::{BufRead, BufReader, ErrorKind};
     use std::time::Instant;
 
     fn args(list: &[&str]) -> Vec<String> {
@@ -881,13 +881,24 @@ mod tests {
             owner_only(&socket)?;
             listener.set_nonblocking(true)?;
             // `status` connects twice: the probe, then the request.
+            let path = socket.clone();
             let server = std::thread::spawn(move || -> std::io::Result<()> {
-                for _ in 0..2 {
+                for connection in 0..2 {
                     let mut stream = accept(&listener)?;
-                    // Everything is read first: closing on unread input can reset the connection.
-                    stream.read_to_end(&mut Vec::new())?;
+                    // Admit as the real server does; the probe sends no request line, so nothing more is read from it.
+                    let admitted = admit(&mut stream, &path);
+                    if connection == 1 {
+                        admitted?;
+                        let mut lines = BufReader::new(stream.try_clone()?);
+                        for _ in 0..2 {
+                            if lines.read_line(&mut String::new())? == 0 {
+                                break;
+                            }
+                        }
+                    }
                     // The probe is already gone, so its write may fail.
                     drop(stream.write_all(reply.as_bytes()));
+                    drop(stream.shutdown(std::net::Shutdown::Write));
                 }
                 Ok(())
             });

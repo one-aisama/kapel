@@ -1,6 +1,7 @@
 //! The launch of a center session on this device (R-014, R-091, R-005, R-016).
 
 use crate::claudeargs::claude_args;
+use crate::connectionstart::apply_choice;
 use crate::host::{Host, Launching, Tag};
 use crate::localos::local_os;
 use crate::sessionnumbers::next_name;
@@ -155,12 +156,13 @@ fn center_request(
 fn host_center(
     parts: &CenterParts,
     events: &[Recorded],
-    request: WorkerRequest,
+    mut request: WorkerRequest,
     unit: &str,
     prompt: String,
     connection: Option<String>,
 ) -> Result<SessionRecord, String> {
     let project = &parts.project;
+    apply_choice(events, connection.as_deref(), &mut request.session);
     let folder = PathBuf::from(&request.session.folder);
     let mut started =
         start_center(request, &project.name, unit, prompt).map_err(|refused| refused.error.to_string())?;
@@ -213,6 +215,7 @@ pub(crate) fn gifted_launch(
         extras.read = Settings::default_of("read_limit_lines").map(|lines| ReadGuard {
             limit_lines: usize::try_from(lines).unwrap_or(usize::MAX),
             folder: folder.to_path_buf(),
+            counter: None,
         });
     }
     let launch = started.launch_with(os, rules, extras);
@@ -243,6 +246,7 @@ mod tests {
     use kapel_project::card::{ProjectCard, ProjectKind, Registration};
     use kapel_project::projectsystem::SWITCHED;
     use kapel_project::registry::registration_event;
+    use kapel_sessions::Effort;
     use kapel_system::record::Author;
     use kapel_system::store::SystemStore;
     use std::time::{Duration, Instant};
@@ -346,6 +350,38 @@ cat > /dev/null
         let appended = seen.split_once("--append-system-prompt\n").ok_or("no system prompt")?.1;
         let (appended, _) = appended.split_once("\n--mcp-config\n").ok_or("no tool server")?;
         assert!(appended.contains("### english: language\nwrite English"), "{seen}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_center_of_a_connection_gets_its_chosen_model_and_effort() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-centerchoice-{}", std::process::id())));
+        drop(std::fs::remove_dir_all(&dir.0));
+        std::fs::create_dir_all(&dir.0)?;
+        let claude = dir.0.join("claude");
+        stand_in(&claude, "#!/bin/sh\ncat > /dev/null\n")?;
+        let parts = CenterParts {
+            repo: dir.0.join("repo"),
+            units: dir.0.join("units"),
+            project: kapel_project::localproject::parse_project(PROJECT)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?,
+            requirements: String::new(),
+            claude: claude.to_string_lossy().into_owned(),
+            host: Arc::new(Host::new()?),
+            pin: None,
+        };
+        let case = Case {
+            unit: "U-1".into(),
+            kind: CaseKind::Stuck,
+            seq: 4,
+        };
+        let mut core = kapel_core::core::Core::open(&dir.0.join("journal.jsonl"))?;
+        kapel_wire::connectionchoice::set_connection_choice(&mut core, "claude_code", Some("model-x"), Some("max"))?;
+        let events = core.events_after(0);
+        let chosen = launch_center(&parts, events, &case, Some("claude_code".into()), None)?;
+        assert_eq!((chosen.model.as_str(), chosen.effort), ("model-x", Effort::Max));
+        let other = launch_center(&parts, events, &case, None, None)?;
+        assert_eq!((other.model.as_str(), other.effort), ("model-a", Effort::Medium));
         Ok(())
     }
 

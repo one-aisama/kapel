@@ -1,6 +1,7 @@
 //! Run a Claude Code process: lines in, parsed output events on a channel.
 
 use crate::incoming::{Incoming, ParseError, parse_line};
+use std::path::Path;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::mpsc;
@@ -34,7 +35,15 @@ pub struct Process {
 impl Process {
     /// Start `program args…` (a local `claude` or an `ssh user@host /path/to/run.sh` command).
     pub fn spawn(program: &str, args: &[String]) -> Result<Self, ProcessError> {
+        Self::spawn_in(program, args, None)
+    }
+
+    /// Like `spawn`, with `cwd` as the child's working folder when given.
+    pub fn spawn_in(program: &str, args: &[String], cwd: Option<&Path>) -> Result<Self, ProcessError> {
         let mut command = Command::new(program);
+        if let Some(cwd) = cwd {
+            command.current_dir(cwd);
+        }
         // A group of its own, so that the helpers the child starts can be ended with it (R-101).
         #[cfg(unix)]
         command.process_group(0);
@@ -162,6 +171,25 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         Err("no pid file".into())
+    }
+
+    #[tokio::test]
+    async fn spawn_in_starts_the_child_in_the_given_folder() -> R {
+        let dir = std::env::temp_dir().join(format!("kapel-claude-cwd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let script = r#"printf '{"type":"echo","cwd":"%s"}\n' "$(pwd)""#;
+        let mut process = Process::spawn_in("sh", &["-c".into(), script.into()], Some(&dir))?;
+        let mut printed = None;
+        while let Some(event) = tokio::time::timeout(Duration::from_secs(5), process.recv()).await? {
+            if let Event::Line(Ok(Incoming::Other(v))) = event {
+                printed = v["cwd"].as_str().map(std::path::PathBuf::from);
+                break;
+            }
+        }
+        let printed = printed.ok_or("no cwd line")?;
+        assert_eq!(printed.canonicalize()?, dir.canonicalize()?);
+        std::fs::remove_dir(&dir)?;
+        Ok(())
     }
 
     async fn gone_within_5s(pid: Pid) -> bool {

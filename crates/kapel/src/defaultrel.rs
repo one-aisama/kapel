@@ -1,0 +1,115 @@
+//! Default system content of the release group that is not a setting or a norm (R-159).
+
+use kapel_env::class::{Class, Element, ElementKind, Topic};
+
+/// Rules: id, text.
+const RULES: &[(&str, &str)] = &[
+    (
+        "changelog-lines",
+        include_str!("../../../templates/default-system/rules/changelog-lines.txt"),
+    ),
+    (
+        "locked-build",
+        include_str!("../../../templates/default-system/rules/locked-build.txt"),
+    ),
+];
+
+/// The check of the locked build, a script with its own scope lines.
+const LOCKED_BUILD: &str = include_str!("../../../templates/default-system/checks/locked-build.sh");
+
+/// The elements of the release group beyond its settings and norms.
+pub fn elements() -> Vec<Element> {
+    let check = Element {
+        id: "locked-build-gate".to_string(),
+        kind: ElementKind::Check,
+        class: Class::Quality,
+        topic: Topic::Other,
+        enabled: true,
+        text: LOCKED_BUILD.to_string(),
+    };
+    let rules = RULES.iter().map(|(id, text)| Element {
+        id: id.to_string(),
+        kind: ElementKind::Rule,
+        class: Class::Quality,
+        topic: Topic::Other,
+        enabled: true,
+        text: text.to_string(),
+    });
+    rules.chain(std::iter::once(check)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::defaultsystem;
+    use kapel_env::checkscope::{Step, read_scope};
+    use kapel_env::declared::{Value, parse_declaration};
+
+    #[test]
+    fn the_changelog_rule_is_present_with_class_quality() -> Result<(), String> {
+        let all = defaultsystem::elements();
+        let rule = all.iter().find(|e| e.id == "changelog-lines");
+        let rule = rule.ok_or("changelog-lines is missing")?;
+        assert_eq!((rule.kind, rule.class), (ElementKind::Rule, Class::Quality));
+        assert!(rule.text.contains("change line"));
+        Ok(())
+    }
+
+    #[test]
+    fn the_locked_build_rule_and_check_have_their_kinds_and_scope() -> Result<(), String> {
+        let all = defaultsystem::elements();
+        let rule = all.iter().find(|e| e.id == "locked-build").ok_or("rule is missing")?;
+        assert_eq!((rule.kind, rule.class), (ElementKind::Rule, Class::Quality));
+        let check = all
+            .iter()
+            .find(|e| e.id == "locked-build-gate")
+            .ok_or("check is missing")?;
+        assert_eq!((check.kind, check.class), (ElementKind::Check, Class::Quality));
+        let scope = read_scope(&check.text).map_err(|x| x.to_string())?;
+        assert_eq!(scope.step, Step::Gate);
+        assert_eq!(scope.setting.as_deref(), Some("locked_build"));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cargo_project_without_a_lock_file_is_red_and_without_a_stack_green() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("kapel-locked-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        let run = || {
+            let out = std::process::Command::new("bash")
+                .arg("-c")
+                .arg(LOCKED_BUILD)
+                .current_dir(&dir)
+                .output()
+                .map_err(|x| x.to_string())?;
+            Ok::<_, String>((out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned()))
+        };
+        assert_eq!(run()?.0, Some(0));
+        std::fs::write(dir.join("Cargo.toml"), "[package]\n").map_err(|x| x.to_string())?;
+        let (code, out) = run()?;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(code, Some(1));
+        assert!(out.contains("Cargo.lock is missing"), "{out}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_five_release_settings_keep_the_defaults_of_r159() -> Result<(), String> {
+        let all = defaultsystem::elements();
+        let expected = [
+            ("version_rule", "semver"),
+            ("changelog", "on"),
+            ("commit_trailers", "on"),
+            ("release_files", "stable"),
+            ("locked_build", "on"),
+        ];
+        for (name, default) in expected {
+            let e = all.iter().find(|e| e.id == name).ok_or(format!("{name} is missing"))?;
+            let d = parse_declaration(&e.text).map_err(|x| format!("{name}: {x:?}"))?;
+            assert_eq!(d.default, Value::Text(default.into()));
+            assert_eq!(e.class, Class::Quality);
+        }
+        Ok(())
+    }
+}

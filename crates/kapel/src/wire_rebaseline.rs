@@ -5,8 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::projectfiles::load_project_or;
 use crate::reviewevents::review_events;
-use crate::wire_basereview::{review_record, review_requirements};
-use crate::wire_steps::StepEnv;
+use crate::wire_basereview::{recovered_view_word, review_record, review_requirements};
+use crate::wire_steps::{StepEnv, form_report};
 use kapel_core::core::Core;
 use kapel_gate::mark::Fingerprint;
 use kapel_gate::review::{ReviewerFacts, Verdict};
@@ -14,16 +14,17 @@ use kapel_journal::{Event, Recorded, Who};
 use kapel_project::baselinelog;
 use kapel_reqs::baseline::History;
 use kapel_reqs::doc::{self, Heading};
-use kapel_reqs::{form, view};
+use kapel_reqs::view;
 use kapel_sessions::NewEvent;
 use kapel_wire::inbox::{record_item, waiting_from_events};
 use kapel_wire::planrebuild::from_journal;
+use kapel_wire::reqtopics::uncovered_topics;
 use kapel_wire::word::words_from_events;
 use kapel_word::InboxItem;
 use sha2::{Digest, Sha256};
 
 /// Raises a Yes/No question on each waiting View record, unless one is open on its target.
-fn raise_waiting(core: &mut Core, project: &str, requirements: &str, waiting: &[u16]) -> Result<(), String> {
+pub(crate) fn raise_waiting(core: &mut Core, project: &str, requirements: &str, waiting: &[u16]) -> Result<(), String> {
     for block in doc::parse(requirements) {
         let Heading::Requirement { number, name } = &block.heading else {
             continue;
@@ -79,9 +80,17 @@ pub fn make_rebaseline(
     let files = load_project_or(project_dir, |name| from_journal(events, name)).map_err(Stop::Refused)?;
     let project = files.file.name.as_str();
     let refused = |error: String| Stop::Refused(format!("re-baseline refused: {error}"));
-    let report = form::check(&files.requirements);
+    let report = form_report(events, project, &files.repo, &files.requirements).map_err(refused)?;
     if report.exit_code() != 0 {
         return Err(refused(format!("the form check is red\n{report}")));
+    }
+    recovered_view_word(events, project, &files.repo).map_err(refused)?;
+    let uncovered =
+        uncovered_topics(events, project, &files.requirements).map_err(|error| refused(error.to_string()))?;
+    if let Some(topic) = uncovered.first() {
+        return Err(refused(format!(
+            "no requirement names the topic {topic} and no line says it is not relevant"
+        )));
     }
     let sha = format!("{:x}", Sha256::digest(&files.requirements));
     let entries = baselinelog::entries(project, events);
@@ -166,7 +175,7 @@ pub fn record_rebaseline(
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::wire_register::register_event;
     use crate::wire_steps::tests::Dir;
@@ -177,6 +186,8 @@ mod tests {
     use kapel_project::card::ProjectKind;
     use kapel_project::steplog::step_event;
     use kapel_project::template::Step;
+    use kapel_wire::word::word_event;
+    use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
 
@@ -186,7 +197,7 @@ mod tests {
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
-    fn who() -> Who {
+    pub(crate) fn who() -> Who {
         Who {
             role: kapel_model::Role::Program,
             session: Some("author".into()),
@@ -196,7 +207,7 @@ mod tests {
     }
 
     /// A stand-in claude answering every user message with `verdict`.
-    fn stand_in(dir: &Path, verdict: &str) -> Result<StepEnv, Box<dyn std::error::Error>> {
+    pub(crate) fn stand_in(dir: &Path, verdict: &str) -> Result<StepEnv, Box<dyn std::error::Error>> {
         let path = dir.join("claude.sh");
         let init = r#"{"type":"system","subtype":"init","session_id":"s","model":"m","capabilities":[]}"#;
         let result = format!(
@@ -215,7 +226,7 @@ mod tests {
     }
 
     /// Journals the base version step of "demo" with the sha of the old requirements.
-    fn based(dir: &Dir, sha: &str) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
+    pub(crate) fn based(dir: &Dir, sha: &str) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
         let path = dir.0.join("journal.jsonl");
         let data = serde_json::json!({ "step": Step::BaseVersion, "baseline": 1, "requirements_sha256": sha });
         std::fs::remove_file(&path)?;
@@ -238,7 +249,7 @@ mod tests {
         Ok(read_all(&path)?.events)
     }
 
-    fn core_of(dir: &Dir) -> Result<Core, Box<dyn std::error::Error>> {
+    pub(crate) fn core_of(dir: &Dir) -> Result<Core, Box<dyn std::error::Error>> {
         Ok(Core::open(&dir.0.join("journal.jsonl"))?)
     }
 
@@ -271,6 +282,53 @@ mod tests {
             record_rebaseline(&dir.0, &mut core, who(), "x", "y", &failed)
                 .is_err_and(|e| e.contains("ReviewNotAccepted"))
         );
+        Ok(())
+    }
+
+    /// Journals an Existing "demo" with `recovered` as its file and, when given, the owner's word on it.
+    fn existing(
+        dir: &Dir,
+        recovered: &str,
+        said: Option<Verdict>,
+    ) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
+        std::fs::write(dir.0.join(".kapel/recovered.toml"), recovered)?;
+        let path = dir.0.join("existing.jsonl");
+        let mut journal = Journal::open(&path)?;
+        let (_, event) = register_event(&[], "demo", ProjectKind::Existing, who())?.ok_or("registered")?;
+        journal.append(event)?;
+        if let Some(verdict) = said {
+            let target = format!("recovered@{:x}", Sha256::digest(recovered));
+            let subject = Subject {
+                project: "demo".into(),
+                target,
+            };
+            let word = OwnerWord::new(WordKind::View, "ok".into(), subject, 1, Some(verdict), None, None);
+            journal.append(Event {
+                seq: 2,
+                ..word_event(&word.map_err(|e| format!("{e:?}"))?)
+            })?;
+        }
+        drop(journal);
+        Ok(read_all(&path)?.events)
+    }
+
+    #[test]
+    fn an_existing_project_needs_a_sound_recovered_file_and_the_owners_word() -> Outcome {
+        let dir = Dir::new("recovered")?;
+        let sound = "[[req]]\nid = \"A\"\ntext = \"t\"\nmark = \"assumed\"\ncode = [\"a.rs:1\"]\n";
+        let bare = sound.replace("[\"a.rs:1\"]", "[]");
+        let cases = [
+            (sound, None, "no word of the owner"),
+            (sound, Some(Verdict::No), "no word of the owner"),
+            (bare.as_str(), Some(Verdict::Yes), "A: no code link"),
+        ];
+        for (file, said, text) in cases {
+            let events = existing(&dir, file, said)?;
+            let error = make_rebaseline(&dir.0, &events, who(), "w", "y", &stand_in(&dir.0, "pass")?).err();
+            assert!(matches!(&error, Some(Stop::Refused(e)) if e.contains(text)), "{text}");
+        }
+        let events = existing(&dir, sound, Some(Verdict::Yes))?;
+        assert!(recovered_view_word(&events, "demo", &dir.0).is_ok());
         Ok(())
     }
 
