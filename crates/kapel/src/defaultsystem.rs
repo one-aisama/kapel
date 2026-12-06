@@ -161,6 +161,30 @@ const NORMS: &[(&str, &str)] = &[
         "prompt-injection",
         include_str!("../../../templates/default-system/norms/prompt-injection.toml"),
     ),
+    (
+        "spdx",
+        include_str!("../../../templates/default-system/norms/spdx.toml"),
+    ),
+    (
+        "semver",
+        include_str!("../../../templates/default-system/norms/semver.toml"),
+    ),
+    (
+        "keep-a-changelog",
+        include_str!("../../../templates/default-system/norms/keep-a-changelog.toml"),
+    ),
+    (
+        "conventional-commits",
+        include_str!("../../../templates/default-system/norms/conventional-commits.toml"),
+    ),
+    (
+        "slsa-sbom",
+        include_str!("../../../templates/default-system/norms/slsa-sbom.toml"),
+    ),
+    (
+        "reproducible-build",
+        include_str!("../../../templates/default-system/norms/reproducible-build.toml"),
+    ),
 ];
 
 /// Rules: id, class, text.
@@ -333,6 +357,12 @@ mod tests {
             "personal-data",
             "owasp-llm",
             "prompt-injection",
+            "spdx",
+            "semver",
+            "keep-a-changelog",
+            "conventional-commits",
+            "slsa-sbom",
+            "reproducible-build",
         ] {
             let id = format!("norm-{name}");
             let found = package.elements.iter().find(|e| e.id == id);
