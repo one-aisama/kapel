@@ -1,10 +1,9 @@
 //! A note of a session's rule is journaled as an event of that session (R-006, R-015, R-093).
 
-use std::collections::VecDeque;
-
 use kapel_core::core::Core;
 use kapel_core::failures::core_started;
 use kapel_journal::{Event, Recorded};
+use kapel_sessions::oldestopen::requests;
 use kapel_sessions::{Note, created_event};
 use kapel_wire::inbox::{raise_question, record_withdrawal, waiting_from_events};
 use kapel_word::reason::CallReason;
@@ -71,42 +70,37 @@ fn appeal(core: &mut Core, host: &Host, tag: &Tag, project: &str, note: &Note) {
     }
 }
 
-/// The inbox items of session `number` whose own request is answered, read from the journal. A session's held
-/// requests, those its rule noted, are answered oldest first; a `permission_answered` right after a request
-/// without such a note is the rule's own answer.
+/// The inbox items of session `number` whose own request is answered, read from the journal: the item raised
+/// before the owner's request that a closed request of the shared reading holds.
 fn answered_items(events: &[Recorded], number: &str) -> Vec<String> {
     let own = format!("{REQUEST_ITEM}{number}/");
-    let target = format!("session/{number}");
-    let (mut raised, mut noted, mut ruled) = (None, None, false);
-    let (mut open, mut over) = (VecDeque::new(), Vec::new());
-    // Whether the event before is the owner's word to this session.
-    let mut worded = false;
-    for event in events.iter().map(Recorded::event) {
-        let word = event.data.as_ref().filter(|_| event.kind == "owner_word");
-        let after_word = std::mem::replace(&mut worded, word.is_some_and(|w| w["subject"]["target"] == *target));
+    // The end of a turn closes no request here: the host keeps asking until the owner answers or it closes.
+    let kept: Vec<Recorded> = events
+        .iter()
+        .filter(|recorded| {
+            !matches!(
+                recorded.event().kind.as_str(),
+                "session_result" | "owner_turn" | "session_dropped"
+            )
+        })
+        .cloned()
+        .collect();
+    let closed: Vec<usize> = requests(&kept, number)
+        .iter()
+        .filter(|request| request.closed)
+        .filter_map(|request| request.note)
+        .collect();
+    let (mut raised, mut over) = (None, Vec::new());
+    for (index, event) in kept.iter().map(Recorded::event).enumerate() {
         if event.kind == "inbox_item_added" {
             let id = event.data.as_ref().and_then(|data| data["id"].as_str());
             raised = id.filter(|id| id.starts_with(&own)).map(String::from).or(raised);
         }
-        if event.who.session.as_deref() != Some(number) {
-            continue;
-        }
-        match event.kind.as_str() {
-            "owner_request" => noted = Some(raised.take()),
-            "executor_question" => noted = Some(None),
-            "permission_request" => {
-                let held = noted.take();
-                ruled = held.is_none();
-                open.extend(held);
+        if event.kind == "owner_request" && event.who.session.as_deref() == Some(number) {
+            let item = raised.take();
+            if closed.contains(&index) {
+                over.extend(item);
             }
-            // The pages record an owner's reply a second time, right after the word; the host's record counts.
-            "permission_answered" if !after_word => {
-                let by_rule = std::mem::take(&mut ruled);
-                if !by_rule {
-                    over.extend(open.pop_front().flatten());
-                }
-            }
-            _ => {}
         }
     }
     over

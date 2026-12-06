@@ -749,6 +749,7 @@
 | `crates/kapel/src/resume.rs` | The restart state of one feed: orphaned units are given out again (R-010, R-015, R-099). |
 | `crates/kapel/src/retryfit.rs` | The device of a further try, skipping devices of the pool that are busy now (R-067, R-064). |
 | `crates/kapel/src/retryplace.rs` | Where a further try of a run goes, and its gate on another device of the same system (R-064, R-063, R-133). |
+| `crates/kapel/src/reviewevents.rs` | The journal events of a review session, so the registry lists it as closed (R-028). |
 | `crates/kapel/src/reviewjournal.rs` | What the journal says about a handed-in commit under review (R-057, R-058). |
 | `crates/kapel/src/reviews.rs` | Pending reviews: the gate and the review of a handed-in commit join into the Gated signal (R-050, R-057, R-058). |
 | `crates/kapel/src/rollbackjob.rs` | The revert of a guilty merge, made and checked in a fresh clone (R-079, R-041). |
@@ -775,6 +776,8 @@
 | `crates/kapel/src/stepoutput.rs` | One gate step run in a clone, with the end of its output (R-050, R-052). |
 | `crates/kapel/src/steprun.rs` | One attempt on a creation step, run on its own thread (R-109, R-010). |
 | `crates/kapel/src/stop.rs` | `kapel stop`: asks the running core to stop and waits until it is gone (R-116, R-010). |
+| `crates/kapel/src/structurerun.rs` | The Structure step run again after a new baseline: its event and the notice for the creation session (R-028, R-046). |
+| `crates/kapel/src/structurestale.rs` | Which requirements a new baseline changed since the structure was last made (R-028, R-046). |
 | `crates/kapel/src/subdesk.rs` | The sub-center desk: starts sub-centers from the queue of scopes, sends them their cases and stops the ended ones (R-016, R-039). |
 | `crates/kapel/src/substop.rs` | Stops the idle sub-centers once the usage reading reaches the threshold (R-016, R-039). |
 | `crates/kapel/src/subwake.rs` | The wake of a waiting sub-center before its prompt cache expires, or its end for a fresh one (R-091). |

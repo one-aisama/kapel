@@ -82,7 +82,7 @@ fn token_use(tokens: Vec<ModelTokens>) -> Vec<TokenUse> {
     tokens.into_iter().map(used).collect()
 }
 
-/// A connection by its name; the link carries no model, effort or limit use of it.
+/// A connection by its name with its model and effort; the link carries no limit use of it.
 fn connection(row: ConnectionRow) -> Link {
     let state = if row.connected {
         LinkState::Connected
@@ -92,8 +92,8 @@ fn connection(row: ConnectionRow) -> Link {
     Link {
         id: row.name.clone(),
         label: row.name,
-        model: String::new(),
-        effort: String::new(),
+        model: row.model,
+        effort: row.effort,
         state,
         limit_percent: None,
     }
@@ -215,6 +215,14 @@ impl CardSource for Live {
 
     fn set_project_links(&mut self, project: &str, links: &[String], primary: &str) -> Result<(), Refusal> {
         links::set(self, project, links, primary)
+    }
+
+    fn cycle_link_model(&mut self, project: &str, link: &str) -> Result<(), Refusal> {
+        links::cycle(self, project, link, true)
+    }
+
+    fn cycle_link_effort(&mut self, project: &str, link: &str) -> Result<(), Refusal> {
+        links::cycle(self, project, link, false)
     }
 
     fn systems_to_choose(&self) -> Vec<(String, String)> {

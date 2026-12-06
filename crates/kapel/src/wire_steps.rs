@@ -27,7 +27,11 @@ use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
 use sha2::{Digest, Sha256};
 
 /// Reads and parses a file of .kapel/template/; the error names its path.
-fn evidence_file<T>(repo: &Path, name: &str, parse: fn(&str) -> Result<T, toml::de::Error>) -> Result<T, String> {
+pub(crate) fn evidence_file<T>(
+    repo: &Path,
+    name: &str,
+    parse: fn(&str) -> Result<T, toml::de::Error>,
+) -> Result<T, String> {
     let path = repo.join(".kapel/template").join(name);
     let named = |error: String| format!("{}: {error}", path.display());
     let text = std::fs::read_to_string(&path).map_err(|error| named(error.to_string()))?;

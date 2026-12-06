@@ -4,6 +4,34 @@ use kapel_link::Action;
 
 use super::Live;
 use crate::data::Refusal;
+use crate::data::card::CardSource;
+
+const MODELS: [&str; 3] = ["opus", "sonnet", "haiku"];
+const EFFORTS: [&str; 4] = ["low", "medium", "high", "max"];
+
+/// The value after `current` in `all`; an empty or unknown current gives the first.
+fn next(all: &[&str], current: &str) -> String {
+    let at = all.iter().position(|one| *one == current);
+    let index = at.map_or(0, |at| (at + 1) % all.len());
+    all.get(index).copied().unwrap_or_default().to_owned()
+}
+
+/// Sends the next model (or effort) of the connection of the project, the other value kept.
+pub(super) fn cycle(live: &mut Live, project: &str, link: &str, model: bool) -> Result<(), Refusal> {
+    let info = live.card_info(project).ok_or(Refusal::Unavailable)?;
+    let found = info.links.into_iter().find(|one| one.id == link);
+    let found = found.ok_or(Refusal::NotFound)?;
+    let (model, effort) = if model {
+        (Some(next(&MODELS, &found.model)), None)
+    } else {
+        (None, Some(next(&EFFORTS, &found.effort)))
+    };
+    live.act(&Action::SetConnectionChoice {
+        connection: found.id,
+        model,
+        effort,
+    })
+}
 
 /// The names of the added connections, the only ones a project can list.
 pub(super) fn names(live: &Live) -> Vec<String> {
@@ -23,7 +51,12 @@ pub(super) fn set(live: &mut Live, project: &str, links: &[String], primary: &st
 
 #[cfg(test)]
 mod tests {
-    use kapel_link::{ConnectionRow, Done, LinkError, NewProjectChoices, Page};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use kapel_link::{
+        ConnectionRow, Done, Link, LinkError, NewProjectChoices, Page, ProjectInfo, ProjectSettings, Query,
+    };
 
     use super::*;
     use crate::data::card::CardSource;
@@ -68,5 +101,99 @@ mod tests {
         assert!(no.connections_to_choose().is_empty());
         let (mut off, _) = live(Err(down.clone()), Err(down));
         assert_eq!(off.set_project_links("p", &links, "b"), Err(Refusal::Unavailable));
+    }
+
+    /// A stand-in link: project "p" uses the connection "c" with the given model and effort.
+    struct Card {
+        model: &'static str,
+        effort: &'static str,
+        act: Result<Done, LinkError>,
+        sent: Rc<RefCell<Vec<Action>>>,
+    }
+
+    impl Link for Card {
+        fn page(&mut self, q: &Query) -> Result<Page, LinkError> {
+            Ok(match q {
+                Query::ProjectInfo { .. } => Page::ProjectInfo(ProjectInfo {
+                    folders: Vec::new(),
+                    repository: None,
+                    center_models: Vec::new(),
+                    tokens: Vec::new(),
+                    limit: None,
+                }),
+                _ => Page::ProjectSettings(ProjectSettings {
+                    archived: false,
+                    system: None,
+                    systems: Vec::new(),
+                    connections: vec![ConnectionRow {
+                        name: "c".to_owned(),
+                        connected: true,
+                        projects: vec!["p".to_owned()],
+                        open_sessions: 0,
+                        harness: String::new(),
+                        device: String::new(),
+                        login: String::new(),
+                        model: self.model.to_owned(),
+                        effort: self.effort.to_owned(),
+                    }],
+                }),
+            })
+        }
+
+        fn act(&mut self, a: &Action) -> Result<Done, LinkError> {
+            self.sent.borrow_mut().push(a.clone());
+            self.act.clone()
+        }
+    }
+
+    fn card(
+        model: &'static str,
+        effort: &'static str,
+        act: Result<Done, LinkError>,
+    ) -> (Live, Rc<RefCell<Vec<Action>>>) {
+        let sent = Rc::default();
+        let link = Card {
+            model,
+            effort,
+            act,
+            sent: Rc::clone(&sent),
+        };
+        (Live::new(Box::new(link)), sent)
+    }
+
+    #[test]
+    fn the_model_and_the_effort_move_to_the_next_value_and_wrap() {
+        let done = || Ok(Done { seq: None });
+        let choice = |model: Option<&str>, effort: Option<&str>| Action::SetConnectionChoice {
+            connection: "c".to_owned(),
+            model: model.map(str::to_owned),
+            effort: effort.map(str::to_owned),
+        };
+        for (current, model) in [("", "opus"), ("opus", "sonnet"), ("haiku", "opus"), ("gpt", "opus")] {
+            let (mut source, sent) = card(current, "", done());
+            assert_eq!(source.cycle_link_model("p", "c"), Ok(()));
+            assert_eq!(*sent.borrow(), [choice(Some(model), None)]);
+        }
+        for (current, effort) in [("", "low"), ("low", "medium"), ("max", "low")] {
+            let (mut source, sent) = card("", current, done());
+            assert_eq!(source.cycle_link_effort("p", "c"), Ok(()));
+            assert_eq!(*sent.borrow(), [choice(None, Some(effort))]);
+        }
+    }
+
+    #[test]
+    fn the_cycle_refusals_are_mapped() {
+        let refused = LinkError::Refused {
+            reason: "no".to_owned(),
+        };
+        let down = LinkError::Transport {
+            reason: "down".to_owned(),
+        };
+        let (mut source, sent) = card("", "", Err(refused));
+        assert_eq!(source.cycle_link_model("p", "none"), Err(Refusal::NotFound));
+        assert!(sent.borrow().is_empty());
+        assert_eq!(source.cycle_link_effort("p", "c"), Err(Refusal::Invalid));
+        let (mut off, _) = card("", "", Err(down));
+        assert_eq!(off.cycle_link_model("p", "c"), Err(Refusal::Unavailable));
     }
 }

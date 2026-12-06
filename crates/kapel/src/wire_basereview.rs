@@ -27,17 +27,8 @@ async fn result_text(session: &mut Session) -> Result<String, String> {
     Err("the reviewer exited before its answer".into())
 }
 
-/// Asks a fresh reviewer with no tool to judge `requirements`; gives (passed, reasons).
-/// No readable verdict, a permission request, an exit or a timeout is an error, never a pass.
-pub fn review_requirements(
-    claude: &str,
-    folder: &Path,
-    session: &str,
-    model: &str,
-    effort: Effort,
-    requirements: &str,
-    timeout: Duration,
-) -> Result<(bool, String), String> {
+/// The record of a review session `session`: a reviewer with default permissions in `folder`.
+pub fn review_record(folder: &Path, session: &str, model: &str, effort: Effort) -> Result<SessionRecord, String> {
     let new = NewSession {
         device: "local".into(),
         folder: folder.to_string_lossy().into_owned(),
@@ -51,7 +42,21 @@ pub fn review_requirements(
         name: "local".into(),
         package_version: "1".into(),
     };
-    let record = SessionRecord::new(new, system, session.into()).map_err(|e| e.to_string())?;
+    SessionRecord::new(new, system, session.into()).map_err(|e| e.to_string())
+}
+
+/// Asks a fresh reviewer with no tool to judge `requirements`; gives (passed, reasons).
+/// No readable verdict, a permission request, an exit or a timeout is an error, never a pass.
+pub fn review_requirements(
+    claude: &str,
+    folder: &Path,
+    session: &str,
+    model: &str,
+    effort: Effort,
+    requirements: &str,
+    timeout: Duration,
+) -> Result<(bool, String), String> {
+    let record = review_record(folder, session, model, effort)?;
     let args = claude_args(&record, claude, folder, vec!["--tools".into(), String::new()]);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
