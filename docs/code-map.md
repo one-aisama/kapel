@@ -153,13 +153,13 @@
 | `crates/kapel-merge/src/version.rs` | Version numbers and the fast channel: each green snapshot gets the next patch number. |
 | `crates/kapel-merge/src/window.rs` | Check window rule: how many items are checked at once, and how it moves. |
 | `crates/kapel-metrics/src/branch.rs` | Share of green time of the main branch, with the not-checked state (R-105). |
-| `crates/kapel-metrics/src/catalogue.rs` | Catalogue of the 20 metrics of R-105 (name, definition, source event kinds) and the metric value type. |
+| `crates/kapel-metrics/src/catalogue.rs` | Catalogue of the 21 metrics of R-105 (name, definition, source event kinds) and the metric value type. |
 | `crates/kapel-metrics/src/context.rs` | Permanent context size of agents: mean per role and the largest over all roles (R-105). |
 | `crates/kapel-metrics/src/cost.rs` | Cost of a merged unit in tokens by role, and the share of runs that did not end in a merge (R-105). |
 | `crates/kapel-metrics/src/datafield.rs` | Data fields of journal events: strings that are not blank, and the `no_data` list of fields not given. |
 | `crates/kapel-metrics/src/freshness.rs` | Code map freshness: merges and time since the latest code map build (R-105). |
 | `crates/kapel-metrics/src/helpshare.rs` | Did-not-help share of checks: the center's 'did not help' marks over a check's triggers (R-089, R-097, R-105). |
-| `crates/kapel-metrics/src/lib.rs` | Metrics computed from the journal: the catalogue of 20 metrics and the value type (R-105). |
+| `crates/kapel-metrics/src/lib.rs` | Metrics computed from the journal: the catalogue of 21 metrics and the value type (R-105). |
 | `crates/kapel-metrics/src/load.rs` | Device load: the share of a time window each device spent running agents (R-105). |
 | `crates/kapel-metrics/src/plan.rs` | Plan change reading, plan volatility, plan growth, items without a parent, owner appeals and guard triggers (R-105). |
 | `crates/kapel-metrics/src/projshare.rs` | Project share: the share of all finished runs that belongs to each project (R-105). |
