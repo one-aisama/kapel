@@ -7,6 +7,7 @@ pub mod codeprompt;
 pub mod coderules;
 pub mod counter;
 pub mod countersignal;
+pub mod datadecl;
 pub mod declared;
 pub mod declaredchange;
 pub mod devicecheck;
