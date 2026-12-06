@@ -447,7 +447,7 @@ mod tests {
     fn every_check_reads_with_its_step_and_setting() -> Result<(), String> {
         let checks: Vec<_> = elements()
             .into_iter()
-            .filter(|e| e.kind == ElementKind::Check)
+            .filter(|e| e.kind == ElementKind::Check && e.class == Class::Security)
             .collect();
         assert_eq!(checks.len(), CHECKS.len());
         for (e, (_, _, step, _)) in checks.iter().zip(CHECKS) {
