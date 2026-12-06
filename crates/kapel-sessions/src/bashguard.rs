@@ -241,10 +241,8 @@ mod tests {
                 "{word}"
             );
         }
-        assert_eq!(
-            check_command_on(Os::Linux, "cat /c/work/unit/a", &[]),
-            Err(BashRefused::Outside("/c/work/unit/a".into()))
-        );
+        let roots = [PathBuf::from("/c/work/unit")];
+        assert_eq!(check_command_on(Os::Linux, "cat /c/work/unit/a", &roots), Ok(()));
     }
 
     #[test]

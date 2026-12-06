@@ -304,7 +304,8 @@ pub(crate) fn check_steps(
             let problem = match launcher_unfit(&step.run) {
                 Some('"') => Some("holds a double quote, which the Windows launcher cannot pass"),
                 Some('%') => Some("holds a percent sign, which the Windows launcher cannot pass"),
-                Some(_) => Some("holds a newline, which the Windows launcher cannot pass"),
+                Some('\n') => Some("holds a newline, which the Windows launcher cannot pass"),
+                Some(_) => Some("holds a character which the Windows launcher cannot pass"),
                 None => None,
             };
             if let Some(problem) = problem {
