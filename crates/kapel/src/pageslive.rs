@@ -1362,6 +1362,15 @@ while read -r line; do case "$line" in *'"type":"user"'*)
             core.record(serde_json::from_value(event)?)?;
         }
         let mut live = HostLive::new(host.clone());
+        let mut backend = Backend::new(HostLive::new(host.clone()));
+        let listed = backend.page_at(&core, &kapel_link::Query::Notifications, 0);
+        let Ok(kapel_link::Page::Notifications(items)) = listed else {
+            return Err("no notifications".into());
+        };
+        let held: Vec<_> = items.iter().filter(|item| item.id == "session/7").collect();
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].questions.len(), 3);
+        assert_eq!(held[0].questions[2].options, ["Plain", "Loud"]);
         let asks = live.asks("7");
         assert_eq!(asks.len(), 3);
         let answers = asks
