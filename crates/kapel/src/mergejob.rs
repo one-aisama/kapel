@@ -406,8 +406,8 @@ pub(crate) mod tests {
     use kapel_runs::device::DeviceView;
     use std::error::Error;
     use std::fs;
-    use std::sync::atomic::Ordering;
-    use std::time::Duration;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     type Outcome = Result<(), Box<dyn Error>>;
 
@@ -417,8 +417,13 @@ pub(crate) mod tests {
 
     impl Temp {
         pub(crate) fn forked(label: &str, unit_file: &str) -> Result<Self, Box<dyn Error>> {
-            let name = format!("kapel-mergejob-{}-{label}", std::process::id());
+            static COUNTER: AtomicUsize = AtomicUsize::new(0);
+            let nanos = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+            let count = COUNTER.fetch_add(1, Ordering::SeqCst);
+            let name = format!("kapel-mergejob-{}-{count}-{nanos}-{label}", std::process::id());
             let temp = Self(std::env::temp_dir().join(name));
+            // A folder of that name left by an earlier run must not leak its repository.
+            drop(fs::remove_dir_all(&temp.0));
             fs::create_dir_all(temp.0.join("repo"))?;
             temp.git(&["init", "-q"])?;
             temp.git(&["symbolic-ref", "HEAD", "refs/heads/main"])?;
@@ -545,6 +550,22 @@ pub(crate) mod tests {
         assert_eq!(found, rows);
         let commit = temp.git(&["show", "-s", "--format=%an|%P|%s", "main"])?;
         assert_eq!(commit, format!("Kapel|{parents}|Merge U-1"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_folder_of_the_old_name_with_a_committed_start_file_does_not_break_forked() -> Outcome {
+        let old = std::env::temp_dir().join(format!("kapel-mergejob-{}-stale-old", std::process::id()));
+        drop(fs::remove_dir_all(&old));
+        fs::create_dir_all(old.join("repo"))?;
+        let stale = Temp(old);
+        stale.git(&["init", "-q"])?;
+        stale.git(&["symbolic-ref", "HEAD", "refs/heads/main"])?;
+        fs::write(stale.0.join("repo").join("start"), "refs/heads/main")?;
+        stale.git(&["add", "start"])?;
+        stale.git(&["commit", "-q", "-m", "start"])?;
+        let fresh = Temp::forked("stale-old", "unit.rs")?;
+        assert_ne!(fresh.0, stale.0);
         Ok(())
     }
 
