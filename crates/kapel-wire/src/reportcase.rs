@@ -44,7 +44,7 @@ pub fn prompt(report: &Report) -> String {
         "A report of kind {} came in. Read it; if it shows a gap in the rules or needs research, begin your final \
          text with lines `GAP: {{\"title\":\"..\",\"rule\":\"R-NNN\"}}` or `RESEARCH: {{\"question\":\"..\",\
          \"relies_on\":\"P-NNN or R-NNN\"}}`; in a GAP line the rule is `R-` and three digits taken from the \
-         requirements (for example R-014), never a name or a word; the rest of the text is not used.\n{}",
+         requirements (for example R-014), never a name or a word; a gap in no numbered rule is not written as a GAP; the rest of the text is not used.\n{}",
         report.kind, report.text
     )
 }
@@ -98,6 +98,10 @@ mod tests {
         let text = prompt(&report);
         assert!(text.contains("`R-` and three digits"), "{text}");
         assert!(text.contains("never a name or a word"), "{text}");
+        assert!(
+            text.contains("a gap in no numbered rule is not written as a GAP"),
+            "{text}"
+        );
         assert!(text.ends_with("the text"), "{text}");
     }
 }
