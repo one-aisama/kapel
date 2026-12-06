@@ -25,6 +25,9 @@ pub fn apply_compose(
         return Err(ApplyError::Refused(reason));
     }
     check_cut(units, plan.settings.cut_target_lines).map_err(ApplyError::Refused)?;
+    for (n, unit) in units.iter().enumerate() {
+        crate::checkcmd::startable(&unit.check).map_err(|why| ApplyError::Refused(format!("part {n}: {why}")))?;
+    }
     let item = case.unit.as_str();
     let view = with_cuts(plan, core.events_after(0), project);
     if !view.items.iter().any(|i| i.id == item) {
@@ -76,7 +79,7 @@ mod tests {
             what: "w".to_string(),
             files: vec!["a.rs".to_string()],
             size,
-            check: "c".to_string(),
+            check: "true".to_string(),
             needs: None,
         };
         let mut case = Case {
@@ -98,6 +101,13 @@ mod tests {
         case.unit = "P-2".to_string();
         refused(&case, 1, "item P-2 is not in the plan");
         case.unit = "P-1".to_string();
+        let mut prose = part(1);
+        prose.check = "Make sure the units work".to_string();
+        let got = apply_compose(&mut core, "web", "s-1", &plan, &case, &[part(1), prose]);
+        assert!(
+            matches!(&got, Err(ApplyError::Refused(r)) if r.starts_with("part 1: ") && r.contains("`Make`")),
+            "{got:?}"
+        );
         assert_eq!(core.events_after(0).len(), before);
         let got = apply_compose(&mut core, "web", "s-1", &plan, &case, &[part(1), part(1)]);
         assert_eq!(got, Ok(()));
