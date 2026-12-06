@@ -6,7 +6,7 @@ use super::Sample;
 use crate::data::Refusal;
 use crate::data::card::{
     CardInfo, CardSource, Document, DoneWork, Environment, Limit, LimitChange, MergeState, MergedWork, Section,
-    Structure, WaitingUnit, Work, WorkState,
+    Structure, VersionLine, VersionState, Versions, WaitingUnit, Work, WorkState,
 };
 use crate::data::journal::{ProjectEvent, ProjectJournal};
 use crate::text;
@@ -234,6 +234,23 @@ impl CardSource for Sample {
         })
     }
 
+    fn versions(&self, project: &str) -> Option<Versions> {
+        let line = |version: &str, state, commit: &str| VersionLine {
+            version: version.to_owned(),
+            state,
+            commit: Some(commit.to_owned()),
+            restored_of: None,
+        };
+        (project == "shop-bot").then(|| Versions {
+            current_stable: Some("1.2".to_owned()),
+            rows: vec![
+                line("1.4", VersionState::Fast, "c41d9a2"),
+                line("1.3", VersionState::Waits, "7be2d41"),
+                line("1.2", VersionState::Released, "a1f3c09"),
+            ],
+        })
+    }
+
     fn limits(&self, project: &str) -> Vec<Limit> {
         self.card.limits.get(project).cloned().unwrap_or_default()
     }
@@ -379,6 +396,18 @@ mod tests {
         });
         assert_eq!(shown, Some((Some("3".to_owned()), (2, 2))));
         assert_eq!(sample.environment("crm-sync"), None);
+    }
+
+    #[test]
+    fn only_shop_bot_has_sample_versions_newest_first() {
+        let sample = Sample::default();
+        let rows = sample.versions("shop-bot").map(|v| v.rows).unwrap_or_default();
+        let states: Vec<_> = rows.iter().map(|r| r.state).collect();
+        assert_eq!(
+            states,
+            [VersionState::Fast, VersionState::Waits, VersionState::Released]
+        );
+        assert_eq!(sample.versions("crm-sync"), None);
     }
 
     #[test]
