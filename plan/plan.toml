@@ -29481,3 +29481,25 @@ files = ["crates/kapel/src/standin.rs", "crates/kapel/src/sessiontask.rs"]
 size = 60
 check = "cargo test -p kapel sessiontask"
 what = """R-133. (1) In crates/kapel/src/standin.rs add the rule action and plain op `save-line<TAB>file`: appends the input line that matched the rule (for a plain op, the last line read) and a newline to the file named; one shared implementation with the other actions; test it in a serve rule. (2) In crates/kapel/src/sessiontask.rs tests add `pub(crate) fn launching_script(script: &str) -> Result<Launching, Box<dyn std::error::Error>>`: a launching like `launching("no-such-program")` whose program is the stand-in installed from `script` with the existing stand_in helper (on every system, Unix too) and whose args are empty; use it inside launching_gated, and add a short test that a launching_script with a serve rule answering the user line starts and gives the result (a copy of the first test of the module with this helper)."""
+
+# ---------- units added by a sub-center for item P-038: SC-133: a new session of a connection starts with its chosen model and effort
+
+[[unit]]
+id = "U-2656"
+item = "P-038"
+title = "A launch helper that gives a session the model and effort the owner chose for its connection"
+deps = []
+files = ["crates/kapel/src/connectionstart.rs", "crates/kapel/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel connectionstart"
+what = """R-013, R-140. New file crates/kapel/src/connectionstart.rs (module line in the module list of the kapel crate, small edit of the file that lists modules: lib.rs or main.rs, whichever holds `mod`/`pub mod` lines of the sibling files). pub(crate) fn apply_choice(events: &[Recorded], connection: Option<&str>, session: &mut kapel_sessions::NewSession): with Some(name), read kapel_wire::connectionchoice::connection_choices(events).get(name); a chosen model replaces session.model, a chosen effort (low, medium, high, max, parsed to kapel_sessions::Effort) replaces session.effort; unchosen values and a None connection change nothing; an unparsable effort word is ignored. Tests with a temp journal and the owner's choice recorded by kapel_wire::connectionchoice::set_connection_choice: model only, effort only, both, none, other connection."""
+
+[[unit]]
+id = "U-2657"
+item = "P-038"
+title = "Center launches use the connection's chosen model and effort"
+deps = ["U-2656"]
+files = ["crates/kapel/src/centerlaunch.rs", "crates/kapel/src/pagescreation.rs"]
+size = 90
+check = "cargo test -p kapel centerlaunch pagescreation"
+what = """R-013, R-140. Call connectionstart::apply_choice where the center session of a connection is started: in crates/kapel/src/centerlaunch.rs host_center (on the request's session before start_center, with the connection argument and events) and in crates/kapel/src/pagescreation.rs center_start (on the NewSession built there, with new.connection). The owner's choice wins over the system's role model and the parts' defaults; a session the owner starts with explicit parameters (ownersession.rs) and workers keep theirs. Tests: a center start for a connection with a recorded choice gets that model and effort in its SessionRecord (centerlaunch and creation start each), one without a choice is unchanged."""
