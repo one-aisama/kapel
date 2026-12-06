@@ -7,6 +7,7 @@ use kapel_core::pages::Refusal;
 use kapel_journal::Recorded;
 use kapel_link::{Done, Reply};
 use kapel_model::Role;
+use kapel_sessions::oldestopen::oldest_open;
 use kapel_sessions::openrequest::OwnerReply;
 use kapel_sessions::{Group, QUESTION_TOOL, Registry, SessionRecord, group_of};
 use kapel_wire::planrebuild::from_journal;
@@ -15,7 +16,6 @@ use kapel_word::{
     Inbox, InboxItem, InboxKind, ItemState, Origin, OwnerWord, PlanChange, Subject, Verdict, WordKind, WordRecorder,
 };
 use serde_json::Value;
-use std::collections::VecDeque;
 
 fn refused(text: impl Into<String>) -> Refusal {
     Refusal::Refused(text.into())
@@ -38,47 +38,6 @@ pub fn answer(
 
 fn panel() -> Origin {
     Origin::OwnerPanel { panel: "tui".into() }
-}
-
-/// The tool of the oldest request of session `number` that no `permission_answered` has closed. A request without
-/// a note that holds it is closed by the rule's answer right after it. An owner's reply is recorded twice, right
-/// after the word and again by the host; it closes one request.
-fn oldest_open<'a>(events: &'a [Recorded], number: &str) -> Option<&'a str> {
-    let target = format!("session/{number}");
-    let mut open = VecDeque::new();
-    let (mut noted, mut ruled, mut worded, mut owed) = (false, false, false, 0_usize);
-    for event in events.iter().map(Recorded::event) {
-        let word = event.data.as_ref().filter(|_| event.kind == "owner_word");
-        let after_word = std::mem::replace(&mut worded, word.is_some_and(|w| w["subject"]["target"] == *target));
-        if event.who.session.as_deref() != Some(number) {
-            continue;
-        }
-        match event.kind.as_str() {
-            "owner_request" | "executor_question" => noted = true,
-            "permission_request" => {
-                ruled = !std::mem::take(&mut noted);
-                let tool = event.data.as_ref().and_then(|data| data.get("tool")?.as_str());
-                open.push_back(tool.unwrap_or_default());
-            }
-            "permission_answered" if after_word => {
-                open.pop_front();
-                owed += 1;
-            }
-            "permission_answered" => {
-                if std::mem::take(&mut ruled) {
-                    open.pop_back();
-                } else if owed > 0 {
-                    owed -= 1;
-                } else {
-                    open.pop_front();
-                }
-            }
-            // The turn or the session is over: nothing of it waits any more.
-            "session_result" | "owner_turn" | "session_dropped" => open.clear(),
-            _ => {}
-        }
-    }
-    open.front().copied()
 }
 
 /// The owner's word that this reply to the session's oldest open request is, if it is one.
