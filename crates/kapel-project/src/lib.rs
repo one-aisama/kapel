@@ -17,6 +17,7 @@ pub mod projectsystem;
 pub mod registry;
 pub mod retelling;
 pub mod rulescore;
+pub mod rulesort;
 pub mod rulessource;
 #[cfg(test)]
 mod sample;
