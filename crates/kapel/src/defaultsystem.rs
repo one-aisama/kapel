@@ -44,6 +44,26 @@ const SETTINGS: &[(&str, Class, &str)] = &[
         Class::Quality,
         include_str!("../../../templates/default-system/settings/ui_accessibility.toml"),
     ),
+    (
+        "dependency_audit",
+        Class::Security,
+        include_str!("../../../templates/default-system/settings/dependency_audit.toml"),
+    ),
+    (
+        "secret_search",
+        Class::Security,
+        include_str!("../../../templates/default-system/settings/secret_search.toml"),
+    ),
+    (
+        "review_security_questions",
+        Class::Security,
+        include_str!("../../../templates/default-system/settings/review_security_questions.toml"),
+    ),
+    (
+        "static_analysis",
+        Class::Security,
+        include_str!("../../../templates/default-system/settings/static_analysis.toml"),
+    ),
 ];
 
 /// Norms: name, norm text.
@@ -162,6 +182,27 @@ mod tests {
             assert_eq!(d.default, Value::Text(default.into()));
             assert_eq!(d.norm.as_deref(), Some(norm));
             assert!(!d.reason.is_empty());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_security_settings_parse_are_security_and_carry_their_defaults() -> Result<(), String> {
+        let expected = [
+            ("dependency_audit", "high", "PW.4.4"),
+            ("secret_search", "on", "PW.5.1"),
+            ("review_security_questions", "on", "PW.7.2"),
+            ("static_analysis", "on", "PW.7.2"),
+        ];
+        for (name, default, clause) in expected {
+            let d = declared(name)?;
+            assert_eq!(d.group, "security");
+            assert_eq!(d.default, Value::Text(default.into()));
+            assert_eq!(d.norm.as_deref(), Some("nist-sp-800-218"));
+            assert_eq!(d.clause.as_deref(), Some(clause));
+            assert!(!d.reason.is_empty());
+            let class = elements().into_iter().find(|e| e.id == name).map(|e| e.class);
+            assert_eq!(class, Some(Class::Security));
         }
         Ok(())
     }

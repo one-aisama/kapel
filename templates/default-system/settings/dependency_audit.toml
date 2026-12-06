@@ -1,0 +1,7 @@
+name = "dependency_audit"
+group = "security"
+domain = { values = ["off", "high", "any"] }
+default = "high"
+reason = "known vulnerable dependencies above the chosen severity block a change, so the code does not ship with a known hole"
+norm = "nist-sp-800-218"
+clause = "PW.4.4"

@@ -1,0 +1,7 @@
+name = "review_security_questions"
+group = "security"
+domain = { values = ["off", "on"] }
+default = "on"
+reason = "the review asks security questions about each change, so risks are named before the change is accepted"
+norm = "nist-sp-800-218"
+clause = "PW.7.2"
