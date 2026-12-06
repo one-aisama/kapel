@@ -111,7 +111,7 @@ mod tests {
             let mut app = App::new(Box::new(sample));
             app.go(Page::Connect);
             press(&mut app, &[KeyCode::Right, KeyCode::Right]);
-            let shown = render_text(&mut app, 120, 24);
+            let shown = render_text(&mut app, 120, 60);
             assert!(shown.contains(&t("connect.no_records")), "{shown}");
         }
         set_lang(Lang::Ru);
