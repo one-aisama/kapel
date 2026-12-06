@@ -8,6 +8,7 @@ pub mod host;
 pub mod list;
 pub mod listdeps;
 pub mod listreg;
+pub mod listosv;
 pub mod local;
 pub mod order;
 pub mod outcome;

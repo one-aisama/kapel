@@ -447,7 +447,7 @@ mod tests {
     fn every_check_reads_with_its_step_and_setting() -> Result<(), String> {
         let checks: Vec<_> = elements()
             .into_iter()
-            .filter(|e| e.kind == ElementKind::Check)
+            .filter(|e| e.kind == ElementKind::Check && e.class == Class::Security)
             .collect();
         assert_eq!(checks.len(), CHECKS.len());
         for (e, (_, _, step, _)) in checks.iter().zip(CHECKS) {
@@ -669,7 +669,9 @@ mod tests {
         std::fs::create_dir_all(dir.join("bin")).map_err(|x| x.to_string())?;
         let script = dir.join("check.sh");
         std::fs::write(&script, CHECKS[6].3).map_err(|x| x.to_string())?;
-        std::fs::write(dir.join(file), "").map_err(|x| x.to_string())?;
+        for name in file.split(',') {
+            std::fs::write(dir.join(name), "").map_err(|x| x.to_string())?;
+        }
         if !program.is_empty() {
             let tool = dir.join(program);
             std::fs::create_dir_all(tool.parent().ok_or("no parent")?).map_err(|x| x.to_string())?;
@@ -685,12 +687,14 @@ mod tests {
             .arg(&script)
             .current_dir(&dir)
             .env("PATH", dir.join("bin"))
+            .env("KAPEL_TOOL_REPORT", dir.join("report"))
             .output()
             .map_err(|x| x.to_string())?;
+        let report = std::fs::read_to_string(dir.join("report")).unwrap_or_default();
         let _ = std::fs::remove_dir_all(&dir);
         Ok((
             out.status.code().unwrap_or(-1),
-            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stdout).into_owned() + &report,
         ))
     }
 
@@ -703,9 +707,47 @@ mod tests {
         assert_eq!(code, 1);
         assert!(out.contains("finding: src/lib.rs:7 | error: this is wrong"), "{out}");
         assert_eq!(analyse("green", "Cargo.toml", cargo, "", wrong, 0)?.0, 0);
+        let (code, out) = analyse(
+            "no-clippy",
+            "Cargo.toml",
+            cargo,
+            "",
+            "error: no such command: `clippy`",
+            101,
+        )?;
+        assert_eq!(code, 78);
+        assert!(
+            out.contains("missing-tool: cargo-clippy\n") && !out.contains("finding"),
+            "{out}"
+        );
+        let (code, out) = analyse(
+            "not-installed",
+            "Cargo.toml",
+            cargo,
+            "",
+            "error: cargo-clippy is not installed for the toolchain stable",
+            1,
+        )?;
+        assert_eq!(code, 78);
+        assert!(
+            out.contains("missing-tool: cargo-clippy\n") && !out.contains("finding"),
+            "{out}"
+        );
+        let (code, out) = analyse("mixed", "Cargo.toml,pyproject.toml", cargo, "", wrong, 101)?;
+        assert_eq!(code, 1);
+        assert!(
+            out.contains("finding: src/lib.rs:7 | error: this is wrong") && out.contains("missing-tool: bandit\n"),
+            "{out}"
+        );
+        let (code, out) = analyse("no-cargo", "Cargo.toml", "", "", "", 0)?;
+        assert_eq!((code, out.contains("missing-tool: cargo-clippy")), (78, true));
         assert_eq!(analyse("none", "notes.txt", cargo, "", wrong, 101)?, (0, String::new()));
         let (code, out) = analyse("python", "pyproject.toml", "", "", "", 0)?;
-        assert_eq!((code, out.trim()), (1, "finding: - | no analyser for python"));
+        assert_eq!(code, 78);
+        assert!(
+            out.contains("note: bandit is not installed") && out.contains("missing-tool: bandit\n"),
+            "{out}"
+        );
         let template = "-q -r . -f custom --msg-template finding: {relpath}:{line} | {test_id} {msg}";
         let bandit = analyse(
             "bandit",
@@ -721,7 +763,11 @@ mod tests {
             0
         );
         let (code, out) = analyse("ts-missing", "package.json", "", "", "", 0)?;
-        assert_eq!((code, out.trim()), (1, "finding: - | no analyser for typescript"));
+        assert_eq!(code, 78);
+        assert!(
+            out.contains("missing-tool: eslint\n") && !out.contains("finding"),
+            "{out}"
+        );
         let eslint = "node_modules/.bin/eslint";
         let (code, out) = analyse(
             "ts",

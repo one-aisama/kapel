@@ -11,7 +11,7 @@ use crate::projectfiles::read_local;
 use crate::remoteclone::core_git;
 use crate::seedfolder::AS_KAPEL;
 use crate::wire_basereview::REVIEWER_FAILED;
-use crate::wire_steps::{StepEnv, record_step, waits_for_word};
+use crate::wire_steps::{REVIEW_FAILED, StepEnv, record_step, waits_for_word};
 
 /// The globs of the files that likely hold secrets.
 const SECRET_GLOBS: [&str; 13] = [
@@ -70,6 +70,8 @@ pub(crate) enum Attempt {
     WaitsWord,
     /// The reviewer could not give a verdict: the step may be tried again.
     Retry(String),
+    /// The Base version review did not pass; the reasons.
+    ReviewFailed(String),
     Refused(String),
 }
 
@@ -96,6 +98,7 @@ pub(crate) fn attempt(project_dir: &Path, events: &[Recorded], step: Step, env: 
     match record_step(project_dir, events, program(), step, env) {
         Ok(event) => Attempt::Done(event),
         Err(_) if waits_for_word(project_dir, events, step).is_some() => Attempt::WaitsWord,
+        Err(error) if error.starts_with(REVIEW_FAILED) => Attempt::ReviewFailed(error),
         Err(error) if error.contains(REVIEWER_FAILED) => Attempt::Retry(error),
         Err(error) => Attempt::Refused(error),
     }
@@ -212,7 +215,11 @@ mod tests {
             };
             let result = attempt(&dir.0, &read_all(&path)?.events, Step::BaseVersion, &env);
             assert_eq!(matches!(result, Attempt::Retry(_)), retry, "{answer}: {result:?}");
-            assert_eq!(matches!(result, Attempt::Refused(_)), !retry, "{answer}: {result:?}");
+            assert_eq!(
+                matches!(result, Attempt::ReviewFailed(_)),
+                !retry,
+                "{answer}: {result:?}"
+            );
         }
         Ok(())
     }

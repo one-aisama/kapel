@@ -4,8 +4,15 @@ use crate::claudeargs::claude_args;
 use kapel_claude::incoming::Incoming;
 use kapel_claude::session::{Answer, Session};
 use kapel_gate::reviewtask::parse_verdict;
+use kapel_journal::Recorded;
 use kapel_model::Role;
+use kapel_project::card::ProjectKind;
+use kapel_project::registry::registry;
+use kapel_reqs::recovered::{check, parse};
 use kapel_sessions::{Effort, NewSession, Permissions, SessionRecord, SystemRef};
+use kapel_wire::word::words_from_events;
+use kapel_word::{Verdict, WordKind};
+use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,6 +20,35 @@ use std::time::Duration;
 
 /// What every error of the reviewer run starts with: the reviewer failed, not the requirements.
 pub const REVIEWER_FAILED: &str = "the reviewer could not give a verdict: ";
+
+/// For a project of kind Existing: the recovered requirements file must be sound and the owner must have
+/// said a view word on it that is not No; other projects pass (R-111).
+pub fn recovered_view_word(events: &[Recorded], project: &str, repo: &Path) -> Result<(), String> {
+    let existing = registry(events)
+        .iter()
+        .any(|found| found.card.name == project && found.card.kind == ProjectKind::Existing);
+    if !existing {
+        return Ok(());
+    }
+    let text = std::fs::read_to_string(repo.join(".kapel/recovered.toml"))
+        .map_err(|error| format!("the recovered requirements .kapel/recovered.toml: {error}"))?;
+    let problems = check(&parse(&text)?);
+    if !problems.is_empty() {
+        return Err(format!(
+            "the recovered requirements have problems: {}",
+            problems.join("; ")
+        ));
+    }
+    let target = format!("recovered@{:x}", Sha256::digest(&text));
+    let said = words_from_events(events)
+        .into_iter()
+        .rev()
+        .find(|word| word.kind == WordKind::View && word.subject.project == project && word.subject.target == target);
+    match said {
+        Some(word) if word.verdict != Some(Verdict::No) => Ok(()),
+        _ => Err(format!("no word of the owner on the recovered view {target}")),
+    }
+}
 
 /// Reads the turn lines of `session` until its result; gives the text of the result.
 async fn result_text(session: &mut Session) -> Result<String, String> {

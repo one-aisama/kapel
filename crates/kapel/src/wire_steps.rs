@@ -5,12 +5,14 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::asvsgaps::{gaps, level_of, links};
+use crate::basereviewrounds::failed_rounds;
 use crate::projectfiles::load_project_or;
 use crate::wire_basereview::review_requirements;
 use crate::wire_skeleton::{run_skeleton, signed_languages};
 use kapel_env::class::{Class, ElementKind};
 use kapel_env::declared::Value;
 use kapel_journal::{Event, Recorded, Who};
+use kapel_metrics::settings::Settings;
 use kapel_model::outcome::RunOutcome;
 use kapel_project::description::Description;
 use kapel_project::projectsystem::current_system;
@@ -103,6 +105,9 @@ pub(crate) fn security_level_note(project: &str, events: &[Recorded]) -> String 
     note
 }
 
+/// The start of the error of a Base version step refused only because the review did not pass.
+pub const REVIEW_FAILED: &str = "the review did not pass: ";
+
 /// What the steps run besides reading files.
 pub struct StepEnv {
     /// The claude program of the project review.
@@ -189,28 +194,40 @@ pub fn record_step(
             if report.exit_code() != 0 {
                 return Err(refused(format!("the form check is red\n{report}")));
             }
+            crate::wire_basereview::recovered_view_word(events, project, &files.repo).map_err(refused)?;
             let role = &files.file.roles.reviewer;
             let requirements = &files.requirements;
-            let (review_passed, review) = review_requirements(
-                &env.claude,
-                &files.repo,
-                &crate::sessionnumbers::next_name("review", events),
-                &role.model,
-                role.effort,
-                requirements,
-                env.review_timeout,
-            )?;
+            let digest = format!("{:x}", Sha256::digest(requirements));
+            let target = format!("base-version/{digest}");
+            let accepted = |w: &OwnerWord| w.subject.project == project && w.subject.target == target;
+            let (review_passed, review) = if words_from_events(events)
+                .iter()
+                .any(|w| accepted(w) && w.verdict == Some(Verdict::Yes))
+            {
+                let failed = failed_rounds(events, project);
+                (true, format!("accepted by the owner after {failed} failed rounds"))
+            } else {
+                review_requirements(
+                    &env.claude,
+                    &files.repo,
+                    &crate::sessionnumbers::next_name("review", events),
+                    &role.model,
+                    role.effort,
+                    requirements,
+                    env.review_timeout,
+                )?
+            };
             // The template makes the first baseline.
             let evidence = Evidence::BaseVersion {
                 number: 1,
                 review_passed,
             };
-            let mut event = record(evidence).map_err(|error| format!("{error}: {review}"))?;
+            let mut event = record(evidence).map_err(|error| {
+                let marker = if review_passed { "" } else { REVIEW_FAILED };
+                format!("{marker}{error}: {review}")
+            })?;
             if let Some(data) = event.data.as_mut().and_then(serde_json::Value::as_object_mut) {
-                data.insert(
-                    "requirements_sha256".into(),
-                    format!("{:x}", Sha256::digest(requirements)).into(),
-                );
+                data.insert("requirements_sha256".into(), digest.into());
                 data.insert("review".into(), review.into());
             }
             Ok(event)
@@ -309,6 +326,30 @@ pub fn waits_for_word(project_dir: &Path, events: &[Recorded], step: Step) -> Op
             }
             let recommended = &stack.options.get(stack.recommended)?.name;
             Some((target.into(), format!("{}: {recommended}", stack.context)))
+        }
+        Step::BaseVersion => {
+            let rounds = "base_review_rounds";
+            let settings = settings_from_events(events, project).ok();
+            let limit = settings
+                .and_then(|s| s.get(rounds))
+                .or_else(|| Settings::default_of(rounds));
+            let failed = failed_rounds(events, project);
+            if failed == 0 || u64::try_from(failed).ok() < limit {
+                return None;
+            }
+            let target = format!("base-version/{:x}", Sha256::digest(&files.requirements));
+            let accepted = |w: &&OwnerWord| w.subject.project == project && w.subject.target == target;
+            if said.iter().filter(accepted).any(|w| w.verdict == Some(Verdict::Yes)) {
+                return None;
+            }
+            let last = events.iter().map(Recorded::event).rev();
+            let mut last = last.filter(|e| e.project == project && e.kind == "base_review_failed");
+            let reasons = last.find_map(|e| e.data.as_ref()?["review"].as_str().map(str::to_string));
+            let title = format!(
+                "The Base version review failed {failed} rounds: accept the base version as it is? {}",
+                reasons.unwrap_or_default()
+            );
+            Some((target, title))
         }
         _ => None,
     }
@@ -965,6 +1006,39 @@ done
             let error = record_step(&dir.0, &dir.events()?, who(), Step::BaseVersion, &env).err();
             assert!(error.as_ref().is_some_and(|e| e.contains(expected)), "{error:?}");
             assert!(!dir.0.join("started").exists());
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_owner_yes_on_the_current_requirements_accepts_the_base_version_without_a_review() -> Outcome {
+        let digest = "fd39e1151c2df2ba608a2627664f185c769d37fd436fd44c38f91b1be607b1c7";
+        // The target of the yes, the requirements text, and whether the step is recorded.
+        let cases = [
+            (format!("base-version/{digest}"), FILES[2].1, true),
+            (
+                format!("base-version/{digest}"),
+                "### R-001 Add\n- What: a task is added twice\n- Check: test: add\n- Source: notes\n- Origin: derived\n",
+                false,
+            ),
+            ("base-version/other".to_string(), FILES[2].1, false),
+        ];
+        for (index, (target, requirements, accepted)) in cases.into_iter().enumerate() {
+            let mut dir = Dir::new(&format!("base-yes-{index}"))?;
+            walk(&mut dir, Step::BaseVersion)?;
+            say(&mut dir, WordKind::Version, target, Verdict::Yes)?;
+            std::fs::write(dir.0.join(FILES[2].0), requirements)?;
+            // A reviewer that fails when run: only the owner's word can pass the step.
+            let env = stand_in(&dir, "fail")?;
+            let result = record_step(&dir.0, &dir.events()?, who(), Step::BaseVersion, &env);
+            assert_eq!(dir.0.join("started").exists(), !accepted);
+            assert_eq!(result.is_ok(), accepted, "{result:?}");
+            if let Ok(event) = result {
+                let data = event.data.ok_or("no data")?;
+                assert_eq!(data["review"], "accepted by the owner after 0 failed rounds");
+                assert_eq!(data["requirements_sha256"], digest);
+            }
         }
         Ok(())
     }

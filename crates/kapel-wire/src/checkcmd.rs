@@ -1,5 +1,6 @@
 //! Decides whether a unit's check is a command the core can start (R-058, R-051).
 
+#[cfg(unix)]
 use std::process::Command;
 
 /// The one place that decides what a check is: a non-blank line that `bash -n` parses, whose
@@ -9,11 +10,14 @@ pub fn startable(check: &str) -> Result<(), String> {
     if check.trim().is_empty() {
         return Err("A check must be a command, but this check is blank.".to_string());
     }
-    let parsed = Command::new("bash").arg("-n").arg("-c").arg(check).output();
-    if !parsed.is_ok_and(|out| out.status.success()) {
-        return Err(format!(
-            "The check `{check}` is not valid shell syntax: a check must be a command, and prose belongs to the text of the unit."
-        ));
+    #[cfg(unix)]
+    {
+        let parsed = Command::new("bash").arg("-n").arg("-c").arg(check).output();
+        if !parsed.is_ok_and(|out| out.status.success()) {
+            return Err(format!(
+                "The check `{check}` is not valid shell syntax: a check must be a command, and prose belongs to the text of the unit."
+            ));
+        }
     }
     let word = check.split_whitespace().find(|w| !is_assignment(w)).unwrap_or_default();
     if known_word(word) {
@@ -38,10 +42,26 @@ fn is_executable(meta: &std::fs::Metadata) -> bool {
 }
 
 #[cfg(not(unix))]
-fn is_executable(_meta: &std::fs::Metadata) -> bool {
-    true
+fn known_word(word: &str) -> bool {
+    if word.is_empty() {
+        return false;
+    }
+    if word.contains(['/', '\\']) {
+        return std::path::Path::new(word).is_file();
+    }
+    let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".exe;.cmd;.bat;.com".to_string());
+    let mut names = vec![word.to_string()];
+    names.extend(
+        pathext
+            .split(';')
+            .filter(|e| !e.is_empty())
+            .map(|e| format!("{word}{e}")),
+    );
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path).any(|dir| names.iter().any(|n| dir.join(n).is_file()))
 }
 
+#[cfg(unix)]
 fn known_word(word: &str) -> bool {
     if word.is_empty() {
         return false;
@@ -59,6 +79,7 @@ fn known_word(word: &str) -> bool {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn prose_with_bad_syntax_is_refused() {
         let err = startable("Fix the parser so that it doesn't fail").unwrap_err();
@@ -79,7 +100,9 @@ mod tests {
     #[test]
     fn real_commands_are_accepted() {
         assert!(startable("FOO=1 cargo test -p x -- y").is_ok());
+        #[cfg(unix)]
         assert!(startable("grep -q a b || true").is_ok());
+        assert!(startable("cargo test").is_ok());
     }
 
     #[cfg(unix)]

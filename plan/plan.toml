@@ -30362,7 +30362,7 @@ what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in do
 id = "U-2737"
 item = "P-051"
 title = "The limiter's own error text of a step that did not start is kept"
-deps = ["U-2736"]
+deps = ["U-2777"]
 files = ["crates/kapel-runs/src/local.rs"]
 size = 80
 check = "cargo test -p kapel-runs"
@@ -30771,3 +30771,83 @@ files = ["crates/kapel/src/serve.rs", "crates/kapel/src/drive.rs", "crates/kapel
 size = 90
 check = "cargo test -p kapel -- serve drive"
 what = """R-060, R-142. In crates/kapel/src/serve.rs add the struct Newcomers: ticked by serve_loop_serving (crates/kapel/src/drive.rs) it calls apply_requests and, when the count of project_registered events grows, calls journaled_drivers and adds the new drivers; journaled_drivers takes a Builder function argument (main.rs passes local_driver) so a test can build a stand-in driver. Test with a stand-in core: after a register command the loop has a driver for the folder. Draft: the dropped unit's code is on branch unit/U-2748 (`git show unit/U-2748:<path>`); take only this part."""
+
+# ---------- cut of U-2736 by the center: the unit's own change makes a test of another file red (fullrunner.rs fakes a red step with a limiter script that never starts the step); the fix of that test belongs to the same unit. U-2736 dropped; its draft is on unit/U-2736.
+
+[[unit]]
+id = "U-2777"
+item = "P-051"
+title = "A step that did not start gives no result"
+deps = []
+files = ["crates/kapel-runs/src/local.rs", "crates/kapel/src/fullrunner.rs"]
+size = 50
+check = "cargo test -p kapel-runs"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. In crates/kapel-runs/src/local.rs, function exit_of (the Linux path): a step that goes through a non-empty limiter prefix creates a start marker file in the gate folder as the first thing its bash script does (a constant name such as `.kapel-step-started`; the step's own Step.run text stays unchanged, the marker command is added only when the command line is built). The runner removes the marker before each such step. When the process has ended and the marker is missing, the limiter or the sandbox failed before the step: exit_of returns None whatever the exit code (not Some(code), not a crash, not busy). A step that did start keeps today's handling (busy code, 124, signals, 126/127). A step without a prefix is unchanged. Tests (Linux only, like the neighbours): a prefix script that exits 1 without running the command gives None; a step `exit 1` through a working prefix gives Some(1); the busy-code tests still pass. The test of the first case must fail before the change. Also fix the test the_run_list_sees_the_run_of_a_revert_start_and_leave in crates/kapel/src/fullrunner.rs: its limiter script exits with a code without running the step, which is now no result; make the script create the start marker first (`: > .kapel-step-started`) so the step counts as started and red. Draft: the dropped unit's code is on branch unit/U-2736 (`git show unit/U-2736:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-051: main red on Windows: the command check needs bash, which the Windows check machine cannot run
+
+[[unit]]
+id = "U-2778"
+item = "P-051"
+title = "Command check without bash on non-Unix: first word looked up on the PATH"
+deps = []
+files = ["crates/kapel-wire/src/checkcmd.rs"]
+size = 60
+check = "cargo test -p kapel-wire checkcmd"
+what = """In crates/kapel-wire/src/checkcmd.rs, startable() runs `bash -n` and `bash -c 'type -t'`; on the Windows check these fail, so every check is refused as bad syntax (nine kapel-wire tests red: checkcmd real_commands_are_accepted, prose_with_unknown_first_word_is_refused, and six centercutapply tests and one subcentercase test that pass `cargo test` as a check). Fix: keep the current bash logic under cfg(unix) unchanged. Under cfg(not(unix)) skip the bash syntax step and decide only by the first word after leading VAR=value assignments: a word with a slash or backslash must be an existing file; any other word must be found as a file in one of the PATH folders, trying the bare name and each extension of PATHEXT (default .exe;.cmd;.bat;.com); otherwise return the same 'first word ... is not a program ... prose' error that names the word. Keep the blank check refusal for both. Tests: put prose_with_bad_syntax_is_refused and the `grep -q a b || true` assertion of real_commands_are_accepted under cfg(unix) (no grep or bash syntax on Windows); `FOO=1 cargo test -p x -- y` and `cargo test` stay accepted on every system; `Make sure the parser handles empty input` stays refused on every system. Change nothing else."""
+
+# ---------- cut of U-2723 by the center: SC-117: over size (about 210 lines), cut into the wire part and the part in the kapel crate. U-2723 dropped; its draft is on unit/U-2723.
+
+[[unit]]
+id = "U-2779"
+item = "P-066"
+title = "kapel-wire: run the release checks of a version and keep the files they name"
+deps = ["U-2720", "U-2721", "U-2722", "U-2716"]
+files = ["crates/kapel-wire/src/releaserun.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/skeletonchecks.rs", "crates/kapel-wire/src/versions.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """R-152. New module crates/kapel-wire/src/releaserun.rs (register in lib.rs) with run_release(events, project, version, run, read) -> Result<Option<Kept>, String>: none when releasekeepwire::wanted is false for the stable channel and no check runs; otherwise the release-step checks of the project's system (skeletonchecks::step_checks with Step::Release) run through the injected run closure in the commit of the version, a check that is not green refuses the release with its output, the files named by kapel_gate::releasefiles::files are read through the injected read closure and kept with kapel_merge::releasekeep::keep with a build record (commit of the version, environment package version of the system, the check scripts). Make visible what the module needs from skeletonchecks.rs and versions.rs (commit_of). Tests: a release check that prints a file line gives a kept file with the right hash; the setting off runs nothing and keeps nothing; a red check refuses. Draft: the dropped unit's code is on branch unit/U-2723 (`git show unit/U-2723:crates/kapel-wire/src/releaserun.rs`); take only this part."""
+
+[[unit]]
+id = "U-2780"
+item = "P-066"
+title = "kapel: a release to the stable channel runs the release checks and records the kept files"
+deps = ["U-2779"]
+files = ["crates/kapel/src/wire_versions.rs", "crates/kapel/src/wire_rollback.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/tests/local_run.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-152. In crates/kapel/src/wire_versions.rs, where the owner's answer releases a version to stable (answer_version and what it calls), call kapel_wire::releaserun::run_release with a run closure that runs a release check in the commit of the version (the way the skeleton checks are run in crates/kapel/src/wire_skeleton.rs) and a read closure that reads a file of that checkout; when it gives Kept, record it with kapel_wire::releasekeepwire::record; a refusal stops the release and is returned as the owner's sentence. Update the callers and tests that the changed signatures reach (wire_rollback.rs, wire_steps.rs, tests/local_run.rs). Test: a release check that prints a file line keeps the file with its hash on release; the setting off keeps nothing. Draft: the dropped unit's code is on branch unit/U-2723 (`git show unit/U-2723:crates/kapel/src/wire_versions.rs`); take only this part."""
+
+# ---------- units added by a sub-center for item P-051: Windows check of main is red: a test gives the check word test, a bash builtin that is no program on Windows
+
+[[unit]]
+id = "U-2781"
+item = "P-051"
+title = "Small edit unit test: the check is a real program on every system"
+deps = []
+files = ["crates/kapel-wire/src/centerplan.rs"]
+size = 3
+check = "cargo test -p kapel-wire -- a_small_edit_unit_is_in_the_view_once_and_is_given_out"
+what = """In crates/kapel-wire/src/centerplan.rs the test a_small_edit_unit_is_in_the_view_once_and_is_given_out builds a Mark with check "test". The check start rule (checkcmd::startable) accepts it on Unix, where test is a shell builtin, but refuses it on Windows (the first word is not a program). Change that check to "cargo test", which is a program on every system. Change nothing else."""
+
+# ---------- cut of U-2780 by the center: SC-117: over size (199 lines, 110 of them the end-to-end test), cut into the code and the test. U-2780 dropped; its draft is on unit/U-2780.
+
+[[unit]]
+id = "U-2782"
+item = "P-066"
+title = "kapel: a release to the stable channel runs the release checks and records the kept files"
+deps = ["U-2779"]
+files = ["crates/kapel/src/wire_versions.rs", "crates/kapel/src/wire_rollback.rs", "crates/kapel/tests/local_run.rs", "crates/kapel/tests/pageslive.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-152. In crates/kapel/src/wire_versions.rs, where the owner's answer releases a version to stable (answer_version), call kapel_wire::releaserun::run_release through a new function kept_release: it clones the commit of the version, runs the release checks in the clone (the way the skeleton checks run in crates/kapel/src/wire_skeleton.rs), reads the named files from the clone, and records the result with kapel_wire::releasekeepwire::record; a refusal stops the release and is returned as the owner's sentence. answer_version takes the repository folder as a new argument; update every caller (wire_rollback.rs, tests/local_run.rs, pageslive.rs). No end-to-end test in this part: keep it to the code and the changed signatures. Draft: the dropped unit's code is on branch unit/U-2780 (`git show unit/U-2780:<path>`); take only this part."""
+
+[[unit]]
+id = "U-2783"
+item = "P-066"
+title = "kapel: test that a release keeps the files of its release checks"
+deps = ["U-2782"]
+files = ["crates/kapel/tests/release_files.rs"]
+size = 95
+check = "cargo test -p kapel --test release_files"
+what = """R-152. A test in crates/kapel/tests (a new file release_files.rs) of kept_release / answer_version: a project whose system holds a release check that prints a file line keeps the file with its hash on release to stable; with the setting release_files off nothing is kept. Keep the fixture small: build the system and package with the public functions of the kapel and kapel-wire crates. Draft: the dropped unit's test is on branch unit/U-2780 (`git show unit/U-2780:<path>`); take only the test."""
