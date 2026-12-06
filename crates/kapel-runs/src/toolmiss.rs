@@ -3,7 +3,7 @@
 use std::path::Path;
 
 /// Exit code of a check that could not run because a tool is missing.
-pub const TOOL_MISSING_EXIT: i32 = 78;
+pub const TOOL_MISSING_EXIT: i32 = 69;
 /// Environment variable naming the report file a check writes.
 pub const REPORT_VAR: &str = "KAPEL_TOOL_REPORT";
 
@@ -49,8 +49,13 @@ mod tests {
 
     #[test]
     fn constants() {
-        assert_eq!(TOOL_MISSING_EXIT, 78);
+        assert_eq!(TOOL_MISSING_EXIT, 69);
         assert_eq!(REPORT_VAR, "KAPEL_TOOL_REPORT");
+    }
+
+    #[test]
+    fn differs_from_limiter_busy_code() {
+        assert_ne!(TOOL_MISSING_EXIT, crate::local::Limiter::default().busy_code);
     }
 
     #[test]
