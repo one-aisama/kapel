@@ -56,6 +56,17 @@ pub fn build_review_task_with(
     Ok(task)
 }
 
+/// The line that limits a reviewer to the rules picked for the unit; no ids give no line.
+pub fn rules_line(ids: &[&str]) -> String {
+    if ids.is_empty() {
+        return String::new();
+    }
+    format!(
+        "Rules that apply to this unit: {}; any other rule is not to be demanded.\n",
+        ids.join(", ")
+    )
+}
+
 /// Text appended to a review task: the range under review and the answer format.
 pub fn answer_section(base: &str, commit: &str) -> String {
     format!(
@@ -161,6 +172,16 @@ mod tests {
         for text in texts {
             assert_eq!(parse_verdict(text), None, "{text:?}");
         }
+    }
+
+    #[test]
+    fn rules_line_lists_only_the_picked_ids() {
+        let line = rules_line(&["a", "b"]);
+        assert_eq!(
+            line,
+            "Rules that apply to this unit: a, b; any other rule is not to be demanded.\n"
+        );
+        assert_eq!(rules_line(&[]), "");
     }
 
     #[test]
