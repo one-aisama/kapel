@@ -30486,7 +30486,7 @@ what = """R-142, R-060, R-125. kapel register sends its request to the running c
 id = "U-2749"
 item = "P-083"
 title = "Device connect works while a core runs"
-deps = ["U-2748"]
+deps = ["U-2776"]
 files = ["crates/kapel/src/main.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/wire_register.rs"]
 size = 80
 check = "cargo test -p kapel -- wire_register serve"
@@ -30749,3 +30749,25 @@ files = ["crates/kapel/src/pageslive.rs"]
 size = 100
 check = "cargo test -p kapel pageslive"
 what = """R-133. Continue the conversion in crates/kapel/src/pageslive.rs: the tests that still carry #[cfg(unix)] only because of shell stand-ins (not the ones using Fixture / LOCAL_SH ssh stand-ins, and not Unix-only by nature) move to the cross-platform stand-in (sessiontask::tests::launching_script(script) or standin::install(folder, name, script); ops in crates/kapel/src/standin.rs) and lose the #[cfg(unix)]. Verify with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel pageslive`; never connect to the Windows machine yourself."""
+
+# ---------- cut of U-2748 by the center: over size (170 lines): the register command side and the serve loop side. U-2748 dropped; its draft is on unit/U-2748.
+
+[[unit]]
+id = "U-2775"
+item = "P-083"
+title = "Register asks the running core to record the project"
+deps = ["U-2695"]
+files = ["crates/kapel/src/wire_register.rs", "crates/kapel/src/wire_projectcli.rs"]
+size = 90
+check = "cargo test -p kapel -- wire_register wire_projectcli"
+what = """R-142, R-060. kapel register first tries the running core's socket: ask_core in crates/kapel/src/wire_register.rs sends an owner command register_project, and apply_requests (same file) records the registration with the core's own journal handle through register_in (the logic that sat in wire_projectcli.rs; it also records the project's local folder, which journaled_folders needs); without a core register works as today. crates/kapel/src/wire_projectcli.rs register asks the core first. Tests: register_in on a temp journal records project_registered once with its folder; apply_requests applies a queued register_project once; the old test that expected a refusal from a running core is rewritten. Draft: the dropped unit's code is on branch unit/U-2748 (`git show unit/U-2748:<path>`); take only this part."""
+
+[[unit]]
+id = "U-2776"
+item = "P-083"
+title = "The running core serves a project registered while it runs"
+deps = ["U-2775"]
+files = ["crates/kapel/src/serve.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/main.rs"]
+size = 90
+check = "cargo test -p kapel -- serve drive"
+what = """R-060, R-142. In crates/kapel/src/serve.rs add the struct Newcomers: ticked by serve_loop_serving (crates/kapel/src/drive.rs) it calls apply_requests and, when the count of project_registered events grows, calls journaled_drivers and adds the new drivers; journaled_drivers takes a Builder function argument (main.rs passes local_driver) so a test can build a stand-in driver. Test with a stand-in core: after a register command the loop has a driver for the folder. Draft: the dropped unit's code is on branch unit/U-2748 (`git show unit/U-2748:<path>`); take only this part."""
