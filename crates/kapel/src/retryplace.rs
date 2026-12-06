@@ -250,6 +250,66 @@ mod tests {
     }
 
     #[test]
+    fn a_gate_with_no_result_retried_on_a_device_ends_with_the_mutants_step_only_with_mutants()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::mutantlist::ListAsk;
+        use kapel_project::fastchecks::Mutants;
+        let step = Step {
+            name: "s".into(),
+            run: "true".into(),
+            heavy: false,
+            timeout_secs: 60,
+        };
+        // The first try loses its connection; the retry runs on a device that answers.
+        let (lost, fixture) = (
+            Fixture::new("retrylost", "exit 255"),
+            Fixture::new("retryagain", LOCAL_SH),
+        );
+        let (base, repo) = (fixture.commit(), fixture.0.join("repo"));
+        std::fs::write(repo.join("x"), "one\n")?;
+        let identity = ["-c", "user.name=t", "-c", "user.email=t@localhost"];
+        let commit = ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "two"];
+        core_git(&repo, &["add", "x"])?;
+        core_git(&repo, &[&identity[..], &commit[..]].concat())?;
+        let commit = String::from_utf8(core_git(&repo, &["rev-parse", "HEAD"])?)?
+            .trim()
+            .to_owned();
+        let ask = MutantAsk {
+            list: ListAsk {
+                project: "demo".into(),
+                limiter: Limiter::default(),
+                timeout: 30,
+            },
+            repo: repo.clone(),
+            folder: fixture.0.join("mutants-clone"),
+            base,
+            commit: commit.clone(),
+            commands: Mutants {
+                coverage: "printf 'x:1\\n'".into(),
+                candidates: "printf 'x:1:y\\n'".into(),
+                run: "false".into(),
+                timeout: 30,
+            },
+            store: fixture.0.join("U-1.mutants.json"),
+        };
+        let tries = [
+            (&lost, Some(ask.clone()), RunOutcome::NoResult, 1),
+            (&fixture, None, RunOutcome::Green, 1),
+        ]
+        .into_iter()
+        .chain([(&fixture, Some(ask), RunOutcome::Green, 2)]);
+        for (device, mutants, outcome, steps) in tries {
+            let (remote, repo) = (Arc::new(device.remote()), device.0.join("repo"));
+            let (unit, commit, run) = ("U-1".into(), commit.clone(), vec![step.clone()]);
+            let done = spawn_retry_gate(remote, repo, unit, commit, run, Arc::default(), mutants)
+                .join()
+                .map_err(|_| "the gate thread failed")?;
+            assert_eq!((done.gate.outcome(), done.gate.steps.len()), (outcome, steps));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_flag_set_during_the_first_step_keeps_the_second_from_starting() -> Result<(), Box<dyn std::error::Error>> {
         // The stand-in holds the first step until the test lets it go, and notes a second one.
         let ssh = format!(
