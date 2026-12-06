@@ -47,6 +47,9 @@ pub fn apply_mark(
         if ours().any(|e| closes(&e.kind) && e.cause == Some(seq)) {
             return Err(refused("already closed"));
         }
+        if !mark.check.trim().is_empty() {
+            crate::checkcmd::startable(&mark.check).map_err(|why| refused(&why))?;
+        }
         let settings = settings_from_events(core.events_after(0), project);
         let settings = settings.map_err(|e| ApplyError::Failed(e.to_string()))?;
         let mut limits = SmallEditLimits::default();
@@ -128,11 +131,11 @@ mod tests {
     fn a_big_edit_two_files_no_check_or_no_mark_go_to_the_project_once() -> R {
         let unmarked = Mark {
             small: false,
-            ..mark(1, &["a.rs"], "c")
+            ..mark(1, &["a.rs"], "cargo test")
         };
         let rows = [
-            ("lines", mark(31, &["a.rs"], "c"), "more lines"),
-            ("files", mark(30, &["a.rs", "b.rs"], "c"), "one file"),
+            ("lines", mark(31, &["a.rs"], "cargo test"), "more lines"),
+            ("files", mark(30, &["a.rs", "b.rs"], "cargo test"), "one file"),
             ("check", mark(30, &["a.rs"], " "), "no check"),
             ("mark", unmarked, "not marked"),
         ];
@@ -157,14 +160,14 @@ mod tests {
     #[test]
     fn thirty_lines_one_file_and_a_check_make_a_unit_once() -> R {
         let (_dir, mut core, plan) = journal("unit")?;
-        let thirty = mark(30, &["a.rs"], "c");
+        let thirty = mark(30, &["a.rs"], "cargo test");
         let got = apply_mark(&mut core, "web", "s-1", &plan, "U-1-F1", &thirty);
         assert_eq!(got, Ok(ForkDecision::RunningAtOnce));
         let new: Vec<_> = core.events_after(0).iter().skip(2).map(Recorded::event).collect();
         let kinds: Vec<&str> = new.iter().map(|e| e.kind.as_str()).collect();
         assert_eq!(kinds, ["edit_unit_added", "plan_change", "center_decision"]);
         let unit = json!({"id": "U-1-F1", "item": "P", "title": "t", "what": "w", "files": ["a.rs"],
-            "size": 30, "check": "c"});
+            "size": 30, "check": "cargo test"});
         assert_eq!(new[0].data, Some(unit));
         let change = new[1].data.clone().ok_or("no data")?;
         assert_eq!(change["change"], json!("added"));
@@ -181,6 +184,19 @@ mod tests {
     }
 
     #[test]
+    fn a_prose_check_is_refused_and_the_proposal_stays_open_but_a_command_makes_the_unit() -> R {
+        let (_dir, mut core, plan) = journal("prose")?;
+        let prose = mark(9, &["a.rs"], "the tests pass");
+        let got = apply_mark(&mut core, "web", "s-1", &plan, "U-1-F1", &prose);
+        assert!(matches!(&got, Err(ApplyError::Refused(r)) if r.starts_with("proposal U-1-F1:")));
+        assert_eq!(core.events_after(0).len(), 2);
+        let command = mark(9, &["a.rs"], "cargo test -p x");
+        let got = apply_mark(&mut core, "web", "s-1", &plan, "U-1-F1", &command);
+        assert_eq!(got, Ok(ForkDecision::RunningAtOnce));
+        Ok(())
+    }
+
+    #[test]
     fn a_given_up_proposal_is_closed_for_the_fork() -> R {
         let (dir, mut core, plan) = journal("gave-up")?;
         let open = open_cases(core.events_after(0), "web", &plan);
@@ -189,7 +205,14 @@ mod tests {
         drop(core);
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let before = core.events_after(0).len();
-        let got = apply_mark(&mut core, "web", "s-1", &plan, "U-1-F1", &mark(30, &["a.rs"], "c"));
+        let got = apply_mark(
+            &mut core,
+            "web",
+            "s-1",
+            &plan,
+            "U-1-F1",
+            &mark(30, &["a.rs"], "cargo test"),
+        );
         assert!(matches!(&got, Err(ApplyError::Refused(r)) if r.contains("already")));
         assert_eq!(core.events_after(0).len(), before);
         Ok(())
@@ -200,9 +223,23 @@ mod tests {
         let (_dir, mut core, plan) = journal("small")?;
         let mut settings = Settings::default();
         change_setting(&mut core, &mut settings, "web", "small_edit_lines", 31, "owner", "w", 1)?;
-        let got = apply_mark(&mut core, "web", "s-1", &plan, "U-1-F1", &mark(31, &["a.rs"], "c"));
+        let got = apply_mark(
+            &mut core,
+            "web",
+            "s-1",
+            &plan,
+            "U-1-F1",
+            &mark(31, &["a.rs"], "cargo test"),
+        );
         assert_eq!(got, Ok(ForkDecision::RunningAtOnce));
-        let unknown = apply_mark(&mut core, "web", "s-1", &plan, "U-1-F9", &mark(1, &["a.rs"], "c"));
+        let unknown = apply_mark(
+            &mut core,
+            "web",
+            "s-1",
+            &plan,
+            "U-1-F9",
+            &mark(1, &["a.rs"], "cargo test"),
+        );
         assert!(matches!(&unknown, Err(ApplyError::Refused(r)) if r.contains("no such")));
         Ok(())
     }
