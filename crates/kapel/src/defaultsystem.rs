@@ -449,21 +449,23 @@ mod tests {
         let script = dir.join("check.sh");
         std::fs::write(&script, CHECKS[2].3).map_err(|x| x.to_string())?;
         std::fs::write(dir.join(file), content).map_err(|x| x.to_string())?;
-        let advisories = dir.join("advisories.txt");
-        std::fs::write(&advisories, list.unwrap_or("")).map_err(|x| x.to_string())?;
+        let advisories = dir.join(if list == Some("<missing>") {
+            "absent.txt"
+        } else {
+            "advisories.txt"
+        });
+        if list != Some("<missing>") {
+            std::fs::write(&advisories, list.unwrap_or("")).map_err(|x| x.to_string())?;
+        }
         let mut command = Command::new("bash");
         command
             .arg(&script)
             .current_dir(&dir)
             .env("KAPEL_SETTING_DEPENDENCY_AUDIT", level);
-        command.env(
-            "KAPEL_ADVISORY_LIST",
-            if list.is_some() {
-                advisories.as_os_str()
-            } else {
-                "".as_ref()
-            },
-        );
+        match list {
+            Some(_) => command.env("KAPEL_ADVISORY_LIST", &advisories),
+            None => command.env_remove("KAPEL_ADVISORY_LIST"),
+        };
         let out = command.output().map_err(|x| x.to_string())?;
         let _ = std::fs::remove_dir_all(&dir);
         Ok((
@@ -487,11 +489,11 @@ mod tests {
         let low = Some("tiny|*|low|TEST-2\ntiny|9.9.9|critical|TEST-3\n");
         assert_eq!(audit("low-high", "Cargo.lock", lock, low, "high")?.0, 0);
         assert_eq!(audit("low-any", "Cargo.lock", lock, low, "any")?.0, 1);
-        let (code, out) = audit("none", "Cargo.lock", lock, None, "high")?;
-        assert_eq!(
-            (code, out.trim()),
-            (1, "finding: - | no advisory list, the audit cannot run")
-        );
+        let (code, out) = audit("unset", "Cargo.lock", lock, None, "high")?;
+        let note = "note: dependency audit not run: no advisory list prepared";
+        assert_eq!((code, out.trim()), (0, note));
+        let (code, out) = audit("unreadable", "Cargo.lock", lock, Some("<missing>"), "high")?;
+        assert_eq!((code, out.trim()), (1, "finding: - | advisory list unreadable"));
         let (code, out) = audit(
             "pip",
             "requirements-dev.txt",

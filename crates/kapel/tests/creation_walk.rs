@@ -82,7 +82,6 @@ fn a_served_core_walks_a_new_project_from_its_first_step_to_a_building_unit() ->
     serve.args(["serve", "--journal", "j.jsonl", "--socket", "s.sock"]);
     serve.current_dir(&dir).env("PATH", path).env("HOME", &dir);
     serve.env("XDG_CONFIG_HOME", &dir).env("XDG_DATA_HOME", &dir);
-    serve.env("KAPEL_ADVISORY_LIST", "/dev/null");
     serve.stdout(Stdio::null());
     serve.stderr(std::fs::File::create(dir.join("core.log"))?);
     served.0 = Some(serve.spawn()?);

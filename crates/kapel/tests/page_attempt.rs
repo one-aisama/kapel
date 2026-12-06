@@ -137,7 +137,6 @@ fn the_attempt_and_run_pages_show_the_running_test_of_a_unit_and_then_the_outcom
         .arg(&repo)
         .env("PATH", format!("{}:{path}", dir.join("bin").display()))
         .env("HOME", &dir)
-        .env("KAPEL_ADVISORY_LIST", "/dev/null")
         .env("XDG_CONFIG_HOME", &dir)
         .env("XDG_DATA_HOME", dir.join("data"))
         .stdout(Stdio::null())

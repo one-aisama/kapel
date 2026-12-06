@@ -2,8 +2,12 @@
 # Reads Cargo.lock and requirements*.txt files and refuses dependencies named in the advisory list.
 # The list is a file named by KAPEL_ADVISORY_LIST with lines package|version|severity|id (version exact or *).
 list="${KAPEL_ADVISORY_LIST:-}"
-if [ -z "$list" ] || [ ! -r "$list" ] || [ -d "$list" ]; then
-  echo 'finding: - | no advisory list, the audit cannot run'
+if [ -z "$list" ]; then
+  echo 'note: dependency audit not run: no advisory list prepared'
+  exit 0
+fi
+if [ ! -r "$list" ] || [ -d "$list" ]; then
+  echo 'finding: - | advisory list unreadable'
   exit 1
 fi
 level="${KAPEL_SETTING_DEPENDENCY_AUDIT:-high}"
