@@ -9,8 +9,14 @@ use std::thread::JoinHandle;
 
 use kapel_device::Os;
 use kapel_gate::steps::Gate;
+use kapel_gate::steps::StepResult;
+use kapel_model::RunOutcome as Outcome;
 use kapel_runs::local::{GateRun, Limiter, Step};
 use kapel_runs::sandbox::Sandbox;
+use kapel_wire::unitclone::create_unit_folder;
+
+use crate::gatejob::mutants_step;
+use crate::mutantrun::MutantAsk;
 
 use crate::limiterwait::wait_while_busy;
 use crate::remoteclone::RemoteRepo;
@@ -38,7 +44,8 @@ pub fn place(fleet: &BTreeMap<String, Arc<RemoteRepo>>, local: Os, attempt: u64)
 
 /// Runs the plain gate steps of `commit` on `remote`, a device of the local system, in a thread.
 /// See [`system_gate`]; the remote gate reports no crashed steps, prepare output or busy
-/// limiter. Once `cancel` is set no further step starts.
+/// limiter. Once `cancel` is set no further step starts. A green gate of a project with
+/// `mutants` gets the `mutants` step run here, in a clone of the commit; a survivor is red (R-056).
 pub fn spawn_retry_gate(
     remote: Arc<RemoteRepo>,
     repo: PathBuf,
@@ -46,6 +53,7 @@ pub fn spawn_retry_gate(
     commit: String,
     steps: Vec<Step>,
     cancel: Arc<AtomicBool>,
+    mutants: Option<MutantAsk>,
 ) -> JoinHandle<GateRun> {
     // The steps are those of the local system, so on Windows all of them are meant for it.
     let windows = remote.os == Os::Windows;
@@ -54,9 +62,26 @@ pub fn spawn_retry_gate(
         let gate = catch_unwind(AssertUnwindSafe(|| {
             system_gate(&remote, &repo, &unit, &commit, &steps, &cancel)
         }));
+        // A panicked gate leaves no steps, which is no result.
+        let mut gate = gate.unwrap_or_else(|_| Gate::planned(Vec::<String>::new()));
+        if let Some(ask) = mutants.filter(|_| gate.outcome() == Outcome::Green) {
+            let made = create_unit_folder(&ask.repo, &ask.folder, &unit, &commit);
+            let step = made.map_or_else(
+                |error| {
+                    eprintln!("kapel: no mutants for unit {unit:?}: {error}");
+                    StepResult {
+                        name: "mutants".to_owned(),
+                        exit: None,
+                    }
+                },
+                |()| mutants_step(&ask, &cancel),
+            );
+            gate.steps.push(step);
+            // A failed removal must not change the result of the gate.
+            drop(std::fs::remove_dir_all(&ask.folder));
+        }
         GateRun {
-            // A panicked gate leaves no steps, which is no result.
-            gate: gate.unwrap_or_else(|_| Gate::planned(Vec::<String>::new())),
+            gate,
             prepare_output: None,
             crashed: Vec::new(),
             limiter_busy: false,
@@ -95,7 +120,7 @@ pub(crate) fn run_split_gate(
         }
         let (remote, repo) = (Arc::clone(remote), job.repo.to_path_buf());
         let (unit, commit) = (job.unit.to_owned(), job.commit.to_owned());
-        let thread = spawn_retry_gate(remote, repo, unit, commit, parts.clone(), Arc::default());
+        let thread = spawn_retry_gate(remote, repo, unit, commit, parts.clone(), Arc::default(), None);
         thread.join().unwrap_or_else(|_| unrun(&parts, false))
     };
     wait_while_busy(run, std::thread::sleep, waited)
@@ -105,6 +130,7 @@ pub(crate) fn run_split_gate(
 #[cfg(target_os = "linux")]
 mod tests {
     use super::*;
+    use crate::remoteclone::core_git;
     use crate::remoteclone::tests::{Fixture, LOCAL_SH};
     use kapel_device::DeviceId;
     use kapel_model::RunOutcome;
@@ -156,11 +182,69 @@ mod tests {
                 commit,
                 vec![step],
                 Arc::default(),
+                None,
             );
             let done = thread.join().map_err(|_| "the gate thread failed")?;
             assert_eq!(done.gate.outcome(), expected, "{ssh} {run}");
             assert_eq!(done.gate.steps.len(), 1);
             assert!(done.crashed.is_empty() && done.prepare_output.is_none() && !done.limiter_busy);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_green_retry_gate_runs_the_mutants_here_and_a_survivor_makes_it_red() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use crate::mutantlist::ListAsk;
+        use kapel_project::fastchecks::Mutants;
+        let cases = [("true", "true", 1), ("true", "false", 0), ("false", "true", -1)];
+        for (number, (step, mutant, want)) in cases.into_iter().enumerate() {
+            let fixture = Fixture::new(&format!("retrymutants-{number}"), LOCAL_SH);
+            let (base, repo) = (fixture.commit(), fixture.0.join("repo"));
+            // The tip adds the covered line 1 of `x` to the base.
+            std::fs::write(repo.join("x"), "one\n")?;
+            let identity = ["-c", "user.name=t", "-c", "user.email=t@localhost"];
+            let commit = ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "two"];
+            core_git(&repo, &["add", "x"])?;
+            core_git(&repo, &[&identity[..], &commit[..]].concat())?;
+            let commit = String::from_utf8(core_git(&repo, &["rev-parse", "HEAD"])?)?
+                .trim()
+                .to_owned();
+            let commands = Mutants {
+                coverage: "printf 'x:1\\n'".into(),
+                candidates: "printf 'x:1:y\\n'".into(),
+                run: mutant.into(),
+                timeout: 30,
+            };
+            let ask = MutantAsk {
+                list: ListAsk {
+                    project: "demo".into(),
+                    limiter: Limiter::default(),
+                    timeout: 30,
+                },
+                repo: repo.clone(),
+                folder: fixture.0.join("mutants-clone"),
+                base,
+                commit: commit.clone(),
+                commands,
+                store: fixture.0.join("U-1.mutants.json"),
+            };
+            let run = Step {
+                name: "s".into(),
+                run: step.into(),
+                heavy: false,
+                timeout_secs: 60,
+            };
+            let remote = Arc::new(fixture.remote());
+            let thread = spawn_retry_gate(remote, repo, "U-1".into(), commit, vec![run], Arc::default(), Some(ask));
+            let done = thread.join().map_err(|_| "the gate thread failed")?;
+            let names: Vec<_> = done.gate.steps.iter().map(|one| one.name.as_str()).collect();
+            // A red gate runs no mutants; a survivor is red.
+            let expected: &[&str] = if want < 0 { &["s"] } else { &["s", "mutants"] };
+            assert_eq!(names, expected, "{step} {mutant}");
+            let outcome = if want == 0 { RunOutcome::Green } else { RunOutcome::Red };
+            assert_eq!(done.gate.outcome(), outcome, "{step} {mutant}");
+            assert!(!fixture.0.join("mutants-clone").exists());
         }
         Ok(())
     }
@@ -181,7 +265,7 @@ mod tests {
         });
         let cancel = Arc::new(AtomicBool::new(false));
         let remote = Arc::new(fixture.remote());
-        let thread = spawn_retry_gate(remote, repo, "U-1".into(), commit, steps.to_vec(), cancel.clone());
+        let thread = spawn_retry_gate(remote, repo, "U-1".into(), commit, steps.to_vec(), cancel.clone(), None);
         while !fixture.0.join("ssh.first").exists() {
             assert!(!thread.is_finished(), "the first step never started");
             std::thread::sleep(std::time::Duration::from_millis(20));
