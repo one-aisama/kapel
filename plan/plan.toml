@@ -31344,3 +31344,15 @@ files = ["crates/kapel-runs/src/winstep.rs", "crates/kapel-runs/src/local.rs"]
 size = 70
 check = "cargo test -p kapel-runs"
 what = """R-058. winstep::exit_of takes unstarted: &mut Vec<Unstarted> (local::Unstarted) and pushes {step name, text} whenever the step did not start: heavy step behind a limiter (text says the limiter cannot wrap a Windows step), a command of several lines, no Windows gate settings, sandbox refusal of a path, cargo home that cannot be made, and run_step's Err(Some(why)). A cancel, a time out or a started step without result pushes nothing. In local.rs exit_of only pass `unstarted` at the cfg!(windows) branch (smallest possible edit, other units change that file). The journal then reports `step did not start: <text>` by the existing findingsjournal path. Test first, running on Linux against winstep::exit_of: heavy step with a limiter and a sandbox without Windows settings each give None and one Unstarted with a non-empty text; a cancelled call gives none."""
+
+# ---------- units added by a sub-center for item P-017: R-133: the last kapel-claude tests that are Unix-only only because of a shell stand-in move to the crate's own cross-platform stand-in (examples/fake_claude.rs); no new test-support crate is needed
+
+[[unit]]
+id = "U-2828"
+item = "P-017"
+title = "kapel-claude shell stand-in tests run on every system"
+deps = []
+files = ["crates/kapel-claude/examples/fake_claude.rs", "crates/kapel-claude/tests/process.rs", "crates/kapel-claude/tests/session.rs", "crates/kapel-claude/src/process.rs", "crates/kapel-claude/src/session.rs"]
+size = 90
+check = "cargo test -p kapel-claude"
+what = """R-133. crates/kapel-claude/examples/fake_claude.rs is the crate's cross-platform stand-in used by tests/ (see tests/common/mod.rs fake_claude()). Move the three tests that are Unix-only only because they use `sh`: from src/process.rs tests `spawn_in_starts_the_child_in_the_given_folder` goes to tests/process.rs (add a fake_claude mode that prints one JSON line {"type":"echo","cwd":...} with its working folder; build the JSON with serde_json so backslashes are escaped); from src/session.rs tests the mcp_message test goes to tests/session.rs (add a mode doing what the SERVING script does: read a line, print the control_request, read a line, print {"type":"echo","got":<that line>}), and `start_in_a_missing_folder_is_an_error` goes there too with the stand-in as the program. The process group tests (with_helper) and the busy program file test stay in src as Unix-only by nature: say why in a one-line comment. Every moved test keeps its time limits and closes its child. Verify with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel-claude`; never connect to the Windows machine yourself."""
