@@ -36,6 +36,7 @@ use kapel_wire::systemword::systems_from_journal;
 use kapel_wire::word::words_from_events;
 use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
 use sha2::{Digest, Sha256};
+use toml_edit::{Array, DocumentMut, Item};
 
 /// Reads and parses a file of .kapel/template/; the error names its path.
 pub(crate) fn evidence_file<T>(
@@ -106,6 +107,32 @@ pub(crate) fn security_level_note(project: &str, events: &[Recorded]) -> String 
     note
 }
 
+/// Writes the kinds of the description into the project file, where the code rules of the project read them.
+fn keep_kinds(repo: &Path, kinds: &[String]) -> Result<(), String> {
+    let path = repo.join(".kapel/project.toml");
+    let named = |error: String| format!("{}: {error}", path.display());
+    let text = std::fs::read_to_string(&path).map_err(|error| named(error.to_string()))?;
+    let mut document = text.parse::<DocumentMut>().map_err(|error| named(error.to_string()))?;
+    let kept = document.get("kinds").and_then(Item::as_array);
+    let kept = kept.map(|array| array.iter().filter_map(|value| value.as_str()).collect::<Vec<_>>());
+    if kept.unwrap_or_default() == kinds {
+        return Ok(());
+    }
+    let mut array = kinds.iter().map(String::as_str).collect::<Array>();
+    match document.get_mut("kinds") {
+        Some(item) => {
+            if let Some(old) = item.as_value() {
+                *array.decor_mut() = old.decor().clone();
+            }
+            *item = toml_edit::value(array);
+        }
+        None => {
+            document.insert("kinds", toml_edit::value(array));
+        }
+    }
+    std::fs::write(&path, document.to_string()).map_err(|error| named(error.to_string()))
+}
+
 /// The start of the error of a Base version step refused only because the review did not pass.
 pub const REVIEW_FAILED: &str = "the review did not pass: ";
 
@@ -149,7 +176,9 @@ pub(crate) fn record_step_journaled(
     match step {
         Step::Description => {
             let description = evidence_file(&files.repo, "description.toml", toml::from_str::<Description>)?;
-            record(Evidence::Description(&description))
+            let event = record(Evidence::Description(&description))?;
+            keep_kinds(&files.repo, &description.kinds)?;
+            Ok(event)
         }
         Step::Principles => {
             let parse = toml::from_str::<BTreeMap<String, Vec<String>>>;
@@ -372,12 +401,13 @@ pub fn waits_for_word(project_dir: &Path, events: &[Recorded], step: Step) -> Op
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::projectfiles::read_local;
     use crate::wire_register::register_event;
     use kapel_core::core::Core;
     use kapel_journal::{Journal, read_all};
     use kapel_plan::parse_plan;
     use kapel_project::card::ProjectKind;
-    use kapel_project::steplog::{progress, step_event};
+    use kapel_project::steplog::{progress, rules_core, step_event};
     use kapel_wire::planjournal::record_plan_file;
     use kapel_wire::word::word_event;
     use std::path::PathBuf;
@@ -502,6 +532,42 @@ decision = { owner = { option = 0 } }"#,
             dir.1.append(event)?;
         }
         assert_eq!(progress("demo", &dir.events()?).next(), Some(Step::Requirements));
+        Ok(())
+    }
+
+    #[test]
+    fn the_kinds_of_the_description_reach_the_project_file_and_the_rules_core() -> Outcome {
+        let mut dir = Dir::new("kinds-ui")?;
+        std::fs::write(dir.0.join(FILES[3].0), format!("{}\nkinds = ['ui']", FILES[3].1))?;
+        for step in [Step::Description, Step::Principles] {
+            let event = record_step(&dir.0, &dir.events()?, who(), step, &env("claude"))?;
+            dir.1.append(event)?;
+        }
+        assert_eq!(read_local(&dir.0)?.1.kinds, ["ui"]);
+        let core = rules_core("demo", &dir.events()?).unwrap_or_default();
+        assert!(core.contains("### ui-states"), "{core}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_description_step_keeps_the_comments_and_the_key_order_of_the_project_file() -> Outcome {
+        let plain = format!("# the owner's note\n{}\n", FILES[0].1);
+        let marked = plain.replace("env_version", "kinds = ['api'] # picked\nenv_version");
+        let changed = marked.replace("['api']", "[\"ui\"]");
+        let added = format!("{plain}kinds = [\"ui\"]\n");
+        let cases = [
+            (&plain, "", &plain),
+            (&plain, "kinds = ['ui']", &added),
+            (&marked, "kinds = ['ui']", &changed),
+            (&marked, "kinds = ['api']", &marked),
+        ];
+        for (index, (written, extra, expected)) in cases.into_iter().enumerate() {
+            let dir = Dir::new(&format!("keep-{index}"))?;
+            std::fs::write(dir.0.join(FILES[0].0), written)?;
+            std::fs::write(dir.0.join(FILES[3].0), format!("{}\n{extra}", FILES[3].1))?;
+            record_step(&dir.0, &dir.events()?, who(), Step::Description, &env("claude"))?;
+            assert_eq!(&std::fs::read_to_string(dir.0.join(FILES[0].0))?, expected);
+        }
         Ok(())
     }
 

@@ -155,6 +155,10 @@ pub trait Live: Send {
     fn local_project(&mut self, _project: &str) -> Option<LocalProject> {
         None
     }
+    /// The requirements text and the (path, text) files of the main branch (R-148, R-149).
+    fn main_texts(&mut self, _project: &str) -> Option<(String, Vec<(String, String)>)> {
+        None
+    }
     /// The repository of the project.
     fn repository(&mut self, _project: &str) -> Option<String> {
         None

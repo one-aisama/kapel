@@ -27,6 +27,7 @@ use crate::prepare::Prepare;
 use crate::sandbox::{BuildDir, Sandbox};
 use crate::store::ProjectStore;
 use crate::storeuse::StoreLock;
+use crate::toolmiss::{REPORT_VAR, TOOL_MISSING_EXIT, read_report};
 use crate::winstep;
 
 /// File that a step through a limiter creates first; without it the step never started.
@@ -126,6 +127,9 @@ pub fn run_gate(folder: &Path, steps: &[Step], limiter: &Limiter) -> Gate {
 /// With [`Prepare::Lists`], the advisory and registry lists of the folder's dependencies are
 /// then fetched outside the sandbox, and `KAPEL_ADVISORY_LIST` and `KAPEL_REGISTRY_LIST` name
 /// those that could be made. A list that could not be made changes no result by itself.
+///
+/// With a build folder, `KAPEL_TOOL_REPORT` names the report file of each step. A
+/// step that exits with [`TOOL_MISSING_EXIT`] has no result.
 pub fn run_gate_in(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox: &Sandbox) -> Gate {
     run_gate_report(folder, steps, limiter, sandbox).gate
 }
@@ -143,6 +147,8 @@ pub struct GateRun {
     /// Steps that did not start, with the end of the stderr of the limiter, or why the sandbox or
     /// a prepare left the gate without a result (R-058).
     pub unstarted: Vec<Unstarted>,
+    /// The tools that the steps reported as missing: sorted and unique.
+    pub missing_tools: Vec<String>,
 }
 
 /// A step that did not start, with what the limiter or a prepare said.
@@ -197,6 +203,7 @@ pub fn run_gate_telling(
         crashed: Vec::new(),
         limiter_busy: false,
         unstarted: Vec::new(),
+        missing_tools: Vec::new(),
     };
     if steps.is_empty() {
         return run;
@@ -228,7 +235,11 @@ pub fn run_gate_telling(
         if let Some(started) = started.filter(|_| step.timeout_secs != 0 && !is_set(cancel)) {
             drop(started.send(step.name.clone()));
         }
-        result.exit = exit_of(folder, step, limiter, &listed, cancel, (crashed, busy, unstarted));
+        let (told, report) = with_report(&listed);
+        result.exit = exit_of(folder, step, limiter, &told, cancel, (crashed, busy, unstarted));
+        if let Some(report) = report {
+            run.missing_tools.extend(taken_report(&report));
+        }
         if result.exit != Some(0) {
             break;
         }
@@ -236,6 +247,8 @@ pub fn run_gate_telling(
     if let Some(lists) = lists {
         remove_lists(&lists);
     }
+    run.missing_tools.sort();
+    run.missing_tools.dedup();
     mark_build(sandbox, store);
     run
 }
@@ -269,6 +282,33 @@ fn with_lists(
         }
     }
     (listed, Some(dest))
+}
+
+/// `sandbox` for one step, with the path of its report file in the build folder, and that path.
+/// Only the step makes the file, so the build folder stays as it was.
+fn with_report(sandbox: &Sandbox) -> (Sandbox, Option<PathBuf>) {
+    // One name per call: gates of one project can run at the same time.
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    let name = format!("kapel-report.{}.{call}", std::process::id());
+    let mut told = sandbox.clone();
+    let report = sandbox.build.as_ref().map(|build| build.path.join(name));
+    if let Some(path) = report.as_ref().and_then(|path| path.to_str()) {
+        // An earlier step could have made it.
+        drop(fs::remove_file(path));
+        told.vars.insert(REPORT_VAR.to_owned(), path.to_owned());
+    }
+    (told, report)
+}
+
+/// The names in `report`, which is then removed.
+fn taken_report(report: &Path) -> Vec<String> {
+    // The step could have put a link or a pipe there.
+    let plain = fs::symlink_metadata(report).is_ok_and(|found| found.is_file());
+    let names = if plain { read_report(report) } else { Vec::new() };
+    // No later step reads a report that is left over.
+    drop(fs::remove_file(report));
+    names
 }
 
 /// Removes the folder of this gate and `kapel-lists`, if no other gate has one in it.
@@ -451,7 +491,8 @@ fn exit_of(
         });
     }
     // 124 is the code of a timeout; 128+N means killed by signal N, also reported by bwrap.
-    (!matches!(code, 124 | 129..=192) && !busy).then_some(code)
+    // A check without its tool says nothing about the commit.
+    (!matches!(code, 124 | TOOL_MISSING_EXIT | 129..=192) && !busy).then_some(code)
 }
 
 /// Why no step may start; the default is no result.
@@ -1567,6 +1608,27 @@ mod tests {
         sandbox.prepare.clear();
         let none = r#"test -z "${KAPEL_REGISTRY_LIST+set}${KAPEL_ADVISORY_LIST+set}""#;
         assert_eq!(exit(&sandbox, none), Some(0));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_missing_tool_is_no_result_and_is_named() -> std::io::Result<()> {
+        let (folder, out) = (Folder::new("tool")?, Folder::new("tool-out")?);
+        let sandbox = Sandbox {
+            build: Some(BuildDir {
+                var: "SAMPLE_BUILD".to_owned(),
+                path: out.0.clone(),
+            }),
+            prepare: Vec::new(),
+            ..Sandbox::default()
+        };
+        let run = format!(r#"echo 'missing-tool: sample' > "$KAPEL_TOOL_REPORT"; exit {TOOL_MISSING_EXIT}"#);
+        let got = run_gate_report(&folder.0, &[step(&run, false)], &Limiter::default(), &sandbox);
+        assert_eq!(got.gate.steps[0].exit, None);
+        assert_eq!(got.missing_tools, ["sample"]);
+        assert!(got.crashed.is_empty());
+        assert_eq!(std::fs::read_dir(&out.0)?.count(), 0);
         Ok(())
     }
 

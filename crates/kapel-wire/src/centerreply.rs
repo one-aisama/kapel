@@ -462,7 +462,7 @@ mod tests {
         let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, text);
         assert!(matches!(&got, Reply::Retry(m) if m.contains("only compose or ask")));
         let text = r#"DECISION: compose
-{"units":[{"title":"t","what":"w","files":["a.rs"],"size":1,"check":"true"}]}"#;
+{"units":[{"title":"t","what":"w","files":["a.rs"],"size":1,"check":"cargo test"}]}"#;
         let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, text);
         assert_eq!(got, Reply::Done(Vec::new()));
         Ok(())
