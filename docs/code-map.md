@@ -15,6 +15,7 @@
 | `crates/kapel-code/src/diff.rs` | Added and removed lines of a unified diff as printed by `git diff` (R-052, R-056). |
 | `crates/kapel-code/src/judgments.rs` | Mutant judgments stored by fingerprint, so a mutant is not repeated on a tip (R-056). |
 | `crates/kapel-code/src/lib.rs` | Crate kapel-code: Kapel's code tools as pure logic. |
+| `crates/kapel-code/src/linesigns.rs` | Recorded signs of the tests of a language without attribute syntax, found by line patterns (R-146). |
 | `crates/kapel-code/src/mapfs.rs` | Stale code map check and rebuild on disk (R-092). |
 | `crates/kapel-code/src/mask.rs` | Blanks comments and literals of Rust source, so later scans see only code (R-054). |
 | `crates/kapel-code/src/mutants.rs` | Selects mutants only on changed lines covered by tests, at most one per line (R-056). |
@@ -235,6 +236,7 @@
 | `crates/kapel-project/src/rulescore.rs` | The rules core of a new project, built from its principles and the general code rules, and its limit (R-109). |
 | `crates/kapel-project/src/rulessource.rs` | Which set of code rules a rules core was built from, as the journal keeps it (R-095). |
 | `crates/kapel-project/src/sample.rs` | A sound sample project "p" that passes every template step, for tests (R-109). |
+| `crates/kapel-project/src/sensitive.rs` | The sensitive paths of a project: which changed files touch them and which names are refused. |
 | `crates/kapel-project/src/skeleton.rs` | The skeleton check before the first unit: build, linter and tests run green (R-110). |
 | `crates/kapel-project/src/skeletongate.rs` | Gate steps derived from the text of skeleton.toml, merged with the owner's steps (R-110). |
 | `crates/kapel-project/src/stack.rs` | The stack choice record, its problems and the chosen stack (R-029). |
@@ -423,6 +425,7 @@
 | `crates/kapel-tui/src/pages/connect.rs` | Connect page: the page dispatches by tab to devices and harnesses (R-120). |
 | `crates/kapel-tui/src/pages/connect/devices.rs` | The Devices tab of the connect page: the devices and the row to connect one (R-120, R-122). |
 | `crates/kapel-tui/src/pages/connect/harnesses.rs` | The IDE tab of the connect page: the harness connections and the row to add one (R-120, R-122). |
+| `crates/kapel-tui/src/pages/connect/records.rs` | The Records tab of the connect page: the connection records of each project, the primary one marked (R-140). |
 | `crates/kapel-tui/src/pages/device.rs` | The device page: the details of a device and the jobs on it (R-120, R-122). |
 | `crates/kapel-tui/src/pages/device_new.rs` | The new device form and the check of the device it describes (R-125). |
 | `crates/kapel-tui/src/pages/folders.rs` | The folder browser of the new project: the folders of the target device (R-142). |
@@ -576,6 +579,8 @@
 | `crates/kapel-wire/src/refusals.rs` | Journal record of a unit rejected by the give-out check, with the conditions named (R-037). |
 | `crates/kapel-wire/src/release.rs` | A version moving to stable is recorded in the journal (R-042). |
 | `crates/kapel-wire/src/reportcase.rs` | The oldest report the center has not read, the task made of it and the record that it was read (R-016, R-091). |
+| `crates/kapel-wire/src/reqtopics.rs` | The topics of the project's system that the requirements text does not cover yet (R-148). |
+| `crates/kapel-wire/src/reqwording.rs` | The wording lists of the project's system chosen by the requirements language and the stack (R-146). |
 | `crates/kapel-wire/src/research.rs` | Researches the center asks for: asked, started and reported (R-016). |
 | `crates/kapel-wire/src/reviewcounter.rs` | The counter of the project's wave review loop, rebuilt from the journal (R-048). |
 | `crates/kapel-wire/src/reviewfacts.rs` | The reviewer facts of a unit's commit, taken only from the journal, make the review verdict (R-057). |
@@ -716,6 +721,7 @@
 | `crates/kapel/src/mergejob.rs` | The merge of a queued unit, prepared and checked in its own thread (R-041, R-076, R-077). |
 | `crates/kapel/src/mergestack.rs` | The running merges of one project, in queue order: the first one is next to move main (R-074, R-041). |
 | `crates/kapel/src/mutantlist.rs` | The list commands of the mutants, run in a clone, and the mutants selected from their lines (R-056). |
+| `crates/kapel/src/mutantpick.rs` | The project's setting `mutants` decides which units get mutants at the gate (R-154). |
 | `crates/kapel/src/mutantrun.rs` | The mutants of a commit run in a clone, their judgments kept by fingerprint (R-056, R-055). |
 | `crates/kapel/src/mutantstore.rs` | The judgment store of the mutants as a JSON file, loaded and replaced whole (R-056, R-055). |
 | `crates/kapel/src/newcomer.rs` | The hook of `kapel serve` that has a new project of this device served without a restart (R-142, R-004). |
@@ -748,6 +754,7 @@
 | `crates/kapel/src/remoteenv.rs` | The environment package of a project on an ssh device, kept in a bare repository there (R-083, R-037, R-061). |
 | `crates/kapel/src/remotefeed.rs` | Reads the hand-in of an executor, from the local unit folder or from a remote one (R-058, R-005). |
 | `crates/kapel/src/remotefile.rs` | A file written to and removed from an ssh device (R-005, R-061). |
+| `crates/kapel/src/remotefiles.rs` | The files of a remote device read over ssh, for the narrow code tools and the read guard (R-093, R-005). |
 | `crates/kapel/src/remotehandin.rs` | Reads the tip of a remote unit folder in the judge repository (R-058, R-077, R-015). |
 | `crates/kapel/src/remoteharness.rs` | The harness of a remote device: workers are sessions that run over ssh (R-005, R-013, R-057). |
 | `crates/kapel/src/remotelaunch.rs` | The command line of a remote Claude Code session on Linux and Windows, over ssh (R-005, R-013, R-057, R-133). |

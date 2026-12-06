@@ -145,7 +145,7 @@ pub(crate) fn journal(core: &mut Core, host: &Host, tag: &Tag, project: &str, no
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::drive::Feed;
@@ -162,10 +162,13 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    const ASKING: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
-        echo '{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Unknown","input":{}}}'
-        echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}'
-    ;; esac; done"#;
+    const ASKING: &str = concat!(
+        "serve\non\t\"type\":\"user\"\tprint\t",
+        r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Unknown","input":{}}}"#,
+        "\nthen\tprint\t",
+        r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}"#,
+        "\n"
+    );
 
     const PROJECT: &str = r#"
         name = "demo"
@@ -195,8 +198,7 @@ mod tests {
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         // The first call recovers a restart: it comes before any session of this run exists.
         feed.signals(&mut core);
-        let mut launching = crate::sessiontask::tests::launching("sh")?;
-        launching.args = vec!["-c".into(), ASKING.into()];
+        let mut launching = crate::sessiontask::tests::launching_script(ASKING)?;
         // A center with no desk: the end of its turn starts no second turn.
         launching.tag.record.role = Role::Center;
         let extras = SessionExtras::default();
@@ -243,12 +245,11 @@ mod tests {
             });
             let mut core = Core::open(&dir.join(format!("{case}.jsonl")))?;
             feed.signals(&mut core);
-            let mut launching = crate::sessiontask::tests::launching("sh")?;
-            let script = ASKING.replace("Unknown", tool);
-            launching.args = vec![
-                "-c".into(),
-                script.replace(r#""input":{}"#, &format!(r#""input":{input}"#)),
-            ];
+            let mut launching = crate::sessiontask::tests::launching_script(
+                &ASKING
+                    .replace("Unknown", tool)
+                    .replace(r#""input":{}"#, &format!(r#""input":{input}"#)),
+            )?;
             // A center with no desk: the end of its turn starts no second turn.
             launching.tag.record.role = Role::Center;
             let security = PermRule {
@@ -290,12 +291,13 @@ mod tests {
     }
 
     /// Asks to use a tool and then asks a question; echoes each answer it gets.
-    const BEHIND: &str = r#"while read -r line; do case "$line" in
-        *'"type":"user"'*)
-            echo '{"type":"control_request","request_id":"t1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}'
-            echo '{"type":"control_request","request_id":"q2","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"a?"}]}}}' ;;
-        *'"type":"control_response"'*) printf '{"type":"echo","got":%s}\n' "$line" ;;
-    esac; done"#;
+    const BEHIND: &str = concat!(
+        "serve\non\t\"type\":\"user\"\tprint\t",
+        r#"{"type":"control_request","request_id":"t1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}"#,
+        "\nthen\tprint\t",
+        r#"{"type":"control_request","request_id":"q2","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"a?"}]}}}"#,
+        "\n"
+    );
 
     /// Polls the host until `count` of its events pass `wanted`; their lines as text.
     fn lines(host: &Host, count: usize, wanted: fn(&Incoming) -> bool) -> Vec<String> {
@@ -319,8 +321,12 @@ mod tests {
         let dir = TestDir::new("sessionnotes", "behind")?;
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let host = Host::new()?;
-        let mut launching = crate::sessiontask::tests::launching("sh")?;
-        launching.args = vec!["-c".into(), BEHIND.into()];
+        let seen = dir.join("seen");
+        let echo = format!(
+            "{BEHIND}on\t\"type\":\"control_response\"\tsave-line\t{}\nthen\tprint\t{{\"type\":\"echo\"}}\n",
+            seen.display()
+        );
+        let launching = crate::sessiontask::tests::launching_script(&echo)?;
         host.launch(launching)?;
         let asked = lines(&host, 2, |line| matches!(line, Incoming::CanUseTool { .. }));
         assert_eq!(asked.len(), 2);
@@ -332,10 +338,10 @@ mod tests {
         withdraw_requests(&mut core, &host, "demo");
         let echoed = lines(&host, 2, |line| matches!(line, Incoming::Other(_)));
         assert_eq!(echoed.len(), 2);
-        assert!(
-            echoed[1].contains("q2") && echoed[1].contains("take blue"),
-            "{echoed:?}"
-        );
+        // The stand-in saved each answer it got before it echoed.
+        let got = std::fs::read_to_string(&seen)?;
+        let got: Vec<_> = got.lines().collect();
+        assert!(got[1].contains("q2") && got[1].contains("take blue"), "{got:?}");
         assert!(core.events_after(start).is_empty());
         deny_question(&host, "7", "q2", "too late".into());
         withdraw_requests(&mut core, &host, "demo");
@@ -352,10 +358,16 @@ mod tests {
         Ok(())
     }
 
-    /// Asks one question on each user message, each under its own request id.
-    const AGAIN: &str = r#"n=0; while read -r line; do case "$line" in *'"type":"user"'*) n=$((n+1))
-        echo '{"type":"control_request","request_id":"q'$n'","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"a?"}]}}}'
-    ;; esac; done"#;
+    /// Asks one question on each user message, each under its own request id: by the text it carries.
+    const AGAIN: &str = concat!(
+        "serve\non\tsecond\tprint\t",
+        r#"{"type":"control_request","request_id":"q2","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"a?"}]}}}"#,
+        "\non\tthird\tprint\t",
+        r#"{"type":"control_request","request_id":"q3","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"a?"}]}}}"#,
+        "\non\t\"type\":\"user\"\tprint\t",
+        r#"{"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"a?"}]}}}"#,
+        "\n"
+    );
 
     #[test]
     fn an_answer_to_a_gone_question_is_journaled_and_never_reaches_a_later_one()
@@ -363,15 +375,14 @@ mod tests {
         let dir = TestDir::new("sessionnotes", "bound")?;
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         let host = Host::new()?;
-        let mut launching = crate::sessiontask::tests::launching("sh")?;
-        launching.args = vec!["-c".into(), AGAIN.into()];
+        let launching = crate::sessiontask::tests::launching_script(AGAIN)?;
         host.launch(launching)?;
         let asks = |line: &Incoming| matches!(line, Incoming::CanUseTool { .. });
         assert_eq!(lines(&host, 1, asks).len(), 1);
         let start = core.events_after(0).last().map_or(0, |recorded| recorded.event().seq);
         // The center's answer to the first question comes after the owner's one and a second question.
         host.answer("7", OwnerReply::Text("red".into()))?;
-        host.send("7", "again");
+        host.send("7", "second");
         assert_eq!(lines(&host, 1, asks).len(), 1);
         deny_question(&host, "7", "q1", "late".into());
         withdraw_requests(&mut core, &host, "demo");
@@ -380,7 +391,7 @@ mod tests {
         // The answer to the second one is kept, but the owner is first and a third question follows.
         deny_question(&host, "7", "q2", "kept".into());
         host.answer("7", OwnerReply::Text("red".into()))?;
-        host.send("7", "again");
+        host.send("7", "third");
         assert_eq!(lines(&host, 1, asks).len(), 1);
         withdraw_requests(&mut core, &host, "demo");
         assert_eq!(host.asks("7").len(), 1);
@@ -415,8 +426,7 @@ mod tests {
         });
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         feed.signals(&mut core);
-        let mut launching = crate::sessiontask::tests::launching("sh")?;
-        launching.args = vec!["-c".into(), BEHIND.into()];
+        let mut launching = crate::sessiontask::tests::launching_script(BEHIND)?;
         launching.tag.record.role = Role::Center;
         let record = launching.tag.record.clone();
         let security = PermRule {

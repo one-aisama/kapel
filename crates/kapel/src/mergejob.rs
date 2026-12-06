@@ -447,7 +447,11 @@ pub(crate) mod tests {
                 .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
                 .args(args)
                 .output()?;
-            assert!(output.status.success(), "git {args:?}");
+            assert!(
+                output.status.success(),
+                "git {args:?} {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
             Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
         }
 

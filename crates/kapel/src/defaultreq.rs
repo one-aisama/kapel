@@ -3,10 +3,29 @@
 use kapel_env::class::{Class, Element, ElementKind, Topic};
 
 /// Data files: id, text.
-const DATA: &[(&str, &str)] = &[(
-    "data-topics-requirements",
-    include_str!("../../../templates/default-system/data/topics-requirements.toml"),
-)];
+const DATA: &[(&str, &str)] = &[
+    (
+        "data-topics-requirements",
+        include_str!("../../../templates/default-system/data/topics-requirements.toml"),
+    ),
+    (
+        "data-wording-en",
+        include_str!("../../../templates/default-system/data/wording-en.toml"),
+    ),
+    (
+        "data-wording-en-rust",
+        include_str!("../../../templates/default-system/data/wording-en-rust.toml"),
+    ),
+    (
+        "data-wording-en-typescript",
+        include_str!("../../../templates/default-system/data/wording-en-typescript.toml"),
+    ),
+    (
+        "data-wording-en-python",
+        include_str!("../../../templates/default-system/data/wording-en-python.toml"),
+    ),
+    ("data-wording-ru", include_str!("../../../locales/wording/ru.toml")),
+];
 
 /// The Data elements of the requirements group.
 pub fn elements() -> Vec<Element> {
@@ -25,7 +44,7 @@ pub fn elements() -> Vec<Element> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kapel_env::datadecl::parse_topics;
+    use kapel_env::datadecl::{parse_topics, parse_wording};
     use kapel_env::declared::{Value, parse_declaration};
 
     #[test]
@@ -52,6 +71,50 @@ mod tests {
         let e = all.iter().find(|e| e.id == "req_characteristics").ok_or("no setting")?;
         let d = parse_declaration(&e.text).map_err(|x| format!("{x:?}"))?;
         assert_eq!(d.default, Value::Text("on".into()));
+        Ok(())
+    }
+
+    #[test]
+    fn the_wording_elements_parse_with_their_stacks() -> Result<(), String> {
+        let all = elements();
+        for (id, stack) in [
+            ("data-wording-en", None),
+            ("data-wording-en-rust", Some("rust")),
+            ("data-wording-en-typescript", Some("typescript")),
+            ("data-wording-en-python", Some("python")),
+        ] {
+            let e = all.iter().find(|e| e.id == id).ok_or(id)?;
+            let spec = parse_wording(&e.text).map_err(|x| format!("{x:?}"))?;
+            assert_eq!((spec.language.as_str(), spec.stack.as_deref()), ("english", stack));
+            assert!(stack.is_none() || spec.how.len() >= 8);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_english_lists_equal_the_built_in_lists() -> Result<(), String> {
+        let all = elements();
+        let e = all.iter().find(|e| e.id == "data-wording-en").ok_or("no element")?;
+        let spec = parse_wording(&e.text).map_err(|x| format!("{x:?}"))?;
+        assert_eq!(spec.vague, kapel_reqs::wording::VAGUE);
+        assert_eq!(spec.how, kapel_reqs::wording::HOW_DEFAULT);
+        Ok(())
+    }
+
+    #[test]
+    fn the_russian_lists_parse_and_english_stays_the_default_language() -> Result<(), String> {
+        let all = elements();
+        let e = all.iter().find(|e| e.id == "data-wording-ru").ok_or("no element")?;
+        let spec = parse_wording(&e.text).map_err(|x| format!("{x:?}"))?;
+        assert_eq!(spec.language, "russian");
+        assert!(spec.vague.len() >= 20 && spec.how.len() >= 5);
+        let setting = crate::defaultsystem::elements();
+        let s = setting
+            .iter()
+            .find(|e| e.id == "req_wording_language")
+            .ok_or("no setting")?;
+        let d = parse_declaration(&s.text).map_err(|x| format!("{x:?}"))?;
+        assert_eq!(d.default, Value::Words(vec!["english".into()]));
         Ok(())
     }
 }

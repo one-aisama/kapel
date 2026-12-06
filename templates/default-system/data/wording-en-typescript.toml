@@ -1,0 +1,15 @@
+kind = 'wording'
+language = 'english'
+stack = 'typescript'
+how = [
+    'interface',
+    'enum',
+    'async',
+    'npm',
+    'webpack',
+    'react',
+    'express',
+    'lodash',
+    'jest',
+    'eslint',
+]

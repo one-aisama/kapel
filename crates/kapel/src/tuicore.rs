@@ -122,7 +122,7 @@ mod tests {
     use super::*;
     use crate::testdir::TestDir;
     use kapel_core::channel::{UnixListener, owner_only};
-    use std::io::Read;
+    use std::io::BufRead;
 
     fn core_at(dir: &TestDir) -> TuiCore {
         TuiCore {
@@ -133,7 +133,7 @@ mod tests {
         }
     }
 
-    /// Takes one client within `REQUEST_WAIT`, reads its whole request, writes `reply` and closes.
+    /// Takes one client within `REQUEST_WAIT`, reads its request lines, writes `reply` and closes.
     fn answer_once(listener: &UnixListener, socket: &Path, reply: &str) -> io::Result<()> {
         listener.set_nonblocking(true)?;
         let deadline = Instant::now() + REQUEST_WAIT;
@@ -149,7 +149,11 @@ mod tests {
         stream.set_read_timeout(Some(REQUEST_WAIT))?;
         stream.set_write_timeout(Some(REQUEST_WAIT))?;
         channel::admit(&mut stream, socket)?;
-        stream.read_to_string(&mut String::new())?;
+        // The request is the hello line and one more; the client may not close its side.
+        let mut reader = BufReader::new(&stream);
+        for _ in 0..2 {
+            reader.read_line(&mut String::new())?;
+        }
         stream.write_all(reply.as_bytes())?;
         stream.shutdown(Shutdown::Write)
     }

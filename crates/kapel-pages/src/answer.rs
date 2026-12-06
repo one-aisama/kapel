@@ -9,7 +9,7 @@ use kapel_link::{Done, Reply};
 use kapel_model::Role;
 use kapel_sessions::oldestopen::oldest_open;
 use kapel_sessions::openrequest::OwnerReply;
-use kapel_sessions::{Group, QUESTION_TOOL, Registry, SessionRecord, group_of};
+use kapel_sessions::{Group, QUESTION_TOOL, Registry, SessionRecord, SessionState, group_of};
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::systemwaits;
 use kapel_word::{
@@ -93,8 +93,11 @@ fn answer_session(
     let registry = Registry::from_events(events);
     // The reply goes to the oldest open request, so that one has to be the owner's.
     let oldest = oldest_open(events, number);
+    // A request still open means the session waits, whatever state the registry holds: a session of
+    // several turns is back from `Finished` by a new init, which the state machine does not take.
     let entry = registry.get(number).filter(|entry| {
-        oldest.is_some_and(|tool| group_of(entry.state, entry.record.role, Some(tool)) == Group::NeedsOwner)
+        let state = Some(SessionState::WaitingPermission);
+        oldest.is_some_and(|tool| group_of(state, entry.record.role, Some(tool)) == Group::NeedsOwner)
     });
     let entry = entry.ok_or_else(|| refused(format!("session {number} does not wait for the owner")))?;
     let (record, project) = (entry.record.clone(), entry.project.clone());
@@ -392,6 +395,31 @@ mod tests {
         let said = OwnerReply::Text("Blue".into());
         let word = session_word(core.events_after(0), &record, "p", &said, 9);
         assert_eq!(word.map_err(|e| format!("{e:?}"))?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_question_of_a_later_turn_is_answered_after_an_earlier_turn_finished() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-turns-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut host = Host::default();
+        let own = json!({"role": "center"});
+        put(&mut core, Some("1"), "session_created", own.clone())?;
+        put(&mut core, Some("1"), "session_init", own.clone())?;
+        put(&mut core, Some("1"), "session_result", json!({"is_error": false}))?;
+        put(&mut core, Some("1"), "session_init", own)?;
+        put(&mut core, Some("1"), "owner_request", json!({"class": "question"}))?;
+        put(
+            &mut core,
+            Some("1"),
+            "permission_request",
+            json!({"tool": QUESTION_TOOL}),
+        )?;
+        let answers = [("Which?".to_string(), vec!["Any".to_string()])].into();
+        let reply = Reply::Answers { answers };
+        answer(&mut core, &mut host, "session/1", &reply, 3).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(host.got.len(), 1);
         Ok(())
     }
 

@@ -97,6 +97,19 @@ pub fn for_extension<'a>(all: &'a [LanguageSigns], ext: &str) -> Option<&'a Lang
     all.iter().find(|s| s.extensions.iter().any(|e| e == ext))
 }
 
+/// The signs of Rust, used until the system gives signs.
+pub fn builtin_rust() -> LanguageSigns {
+    LanguageSigns {
+        language: "rust".into(),
+        extensions: vec!["rs".into()],
+        method: Method::RustAttributes,
+        test_start: Vec::new(),
+        skip: Vec::new(),
+        checks: Vec::new(),
+        type_widening: Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
