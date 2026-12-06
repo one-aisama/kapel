@@ -1326,6 +1326,55 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn the_gatejob_key_keeps_a_gate_stored_without_mutants_from_being_reused() -> R {
+        use crate::mutantlist::ListAsk;
+        let mut temp = Temp::new("mutant-key")?;
+        temp.hand_in()?;
+        temp.write(
+            "session_created",
+            "reviewer",
+            json!({"number": "2", "role": "reviewer"}),
+        )?;
+        let ask = |run: &str| MutantAsk {
+            list: ListAsk {
+                project: "p".into(),
+                limiter: Default::default(),
+                timeout: 30,
+            },
+            repo: PathBuf::new(),
+            folder: PathBuf::new(),
+            base: String::new(),
+            commit: String::new(),
+            commands: kapel_project::fastchecks::Mutants {
+                coverage: "c".into(),
+                candidates: "d".into(),
+                run: run.into(),
+                timeout: 30,
+            },
+            store: PathBuf::new(),
+        };
+        let mut spawned = 0;
+        let mut spawn = |_: &[Recorded], _: &str, _: &str, _: Arc<AtomicBool>, _| {
+            spawned += 1;
+            std::thread::spawn(green_run)
+        };
+        for mutants in [None, Some(ask("a")), Some(ask("a"))] {
+            let mut reviews = handed_in();
+            reviews.set_mutants(mutants);
+            reviews.answer(&mut temp.1, &ctx(), "U-1", "2", Some("VERDICT: pass\nfine"));
+            let mut signals = Vec::new();
+            while signals.is_empty() {
+                let commands = &|_: &_, _: &_| vec![("test".into(), "run test".into())];
+                signals = reviews.advance_reusing(&mut temp.1, &ctx(), commands, &|_, _, _| Vec::new(), &mut spawn);
+                std::thread::yield_now();
+            }
+        }
+        drop(spawn);
+        assert_eq!(spawned, 2);
+        Ok(())
+    }
+
     /// U-1 handed in under two required systems with no device for the second, answered by reviewer 2.
     fn two_systems(label: &str, answer: &str) -> Result<(Temp, Reviews), Box<dyn Error>> {
         let (mut temp, mut reviews) = (Temp::new(label)?, handed_in());
