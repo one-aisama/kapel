@@ -15,6 +15,7 @@ pub mod coreremove;
 pub mod deadruns;
 #[cfg(test)]
 mod defaultcheck;
+mod defaultreq;
 pub mod defaultsystem;
 pub mod detach;
 pub mod devbeat;
