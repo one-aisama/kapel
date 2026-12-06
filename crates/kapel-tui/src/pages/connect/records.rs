@@ -193,6 +193,7 @@ mod tests {
     fn a_project_without_a_listing_does_not_shift_the_selection() {
         let mut sample = crate::sample::Sample::default();
         sample.projects.add_creating("aaa-fresh", "Standard build");
+        sample.projects.projects.rotate_right(1);
         let mut app = App::new(Box::new(sample));
         app.go(Page::Connect);
         press(
