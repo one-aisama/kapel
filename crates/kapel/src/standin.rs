@@ -60,6 +60,7 @@ pub fn run(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<i32, String> {
+    let mut rules: Option<Vec<Rule>> = None;
     for (i, raw) in script.lines().enumerate() {
         let n = i + 1;
         let line = raw.trim_end_matches('\r');
@@ -71,12 +72,14 @@ pub fn run(
         let a = f.next();
         let exitpat = f.next();
         let io_err = |e: std::io::Error| format!("line {n}: {e}");
-        match (op, a) {
-            ("print", _) | ("eprint", _) => {
-                let w: &mut dyn Write = if op == "print" { &mut *out } else { &mut *err };
-                let text = line.split_once('\t').map_or("", |p| p.1);
-                writeln!(w, "{text}").and_then(|()| w.flush()).map_err(io_err)?;
+        if let Some(rs) = rules.as_mut() {
+            if !matches!(op, "on" | "then") {
+                return Err(format!("line {n}: only 'on' and 'then' after serve '{line}'"));
             }
+            add_rule(rs, line, n)?;
+            continue;
+        }
+        match (op, a) {
             ("read", _) => {
                 if line_of(input).is_none() {
                     return Ok(0);
@@ -92,17 +95,10 @@ pub fn run(
                 }
             },
             ("drain", _) => while line_of(input).is_some() {},
-            ("sleep", Some(ms)) => std::thread::sleep(Duration::from_millis(num(ms, n)?)),
-            ("wait-file", Some(path)) => {
-                while !Path::new(path).exists() {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-            }
             ("note-pid", _) => call
                 .append(".pids", &format!("{}\n", std::process::id()))
                 .map_err(io_err)?,
             ("note-args", _) => call.note_args().map_err(io_err)?,
-            ("note-line", Some(text)) => call.append(".lines", &format!("{text}\n")).map_err(io_err)?,
             ("note-env", Some(name)) => {
                 let value = std::env::var(name).unwrap_or_default();
                 call.append(".env", &format!("{name}={value}\n")).map_err(io_err)?;
@@ -114,11 +110,73 @@ pub fn run(
                     break;
                 }
             },
-            ("exit", Some(code)) => return num(code, n),
-            _ => return Err(format!("line {n}: unknown op or missing field '{line}'")),
+            ("serve", _) => rules = Some(Vec::new()),
+            ("on" | "then", _) => return Err(format!("line {n}: '{op}' outside serve '{line}'")),
+            _ => {
+                if let Some(code) = act(line, n, call, out, err)? {
+                    return Ok(code);
+                }
+            }
+        }
+    }
+    while let Some(got) = rules.as_ref().and_then(|_| line_of(input)) {
+        let found = rules.iter().flatten().find(|r| got.contains(&r.0));
+        for (n, action) in found.map_or(&[][..], |r| &r.1) {
+            if let Some(code) = act(action, *n, call, out, err)? {
+                return Ok(code);
+            }
         }
     }
     Ok(0)
+}
+
+/// A rule of `serve`: the pattern and its actions with their script line numbers.
+type Rule = (String, Vec<(usize, String)>);
+
+/// Runs one action line `op<TAB>args`; returns the exit code if the action ends the run.
+fn act(line: &str, n: usize, call: &Call, out: &mut dyn Write, err: &mut dyn Write) -> Result<Option<i32>, String> {
+    let (op, arg) = line.split_once('\t').map_or((line, None), |(o, a)| (o, Some(a)));
+    let io_err = |e: std::io::Error| format!("line {n}: {e}");
+    match (op, arg) {
+        ("print" | "eprint", _) => {
+            let w: &mut dyn Write = if op == "print" { out } else { err };
+            writeln!(w, "{}", arg.unwrap_or(""))
+                .and_then(|()| w.flush())
+                .map_err(io_err)?;
+        }
+        ("sleep", Some(ms)) => std::thread::sleep(Duration::from_millis(num(ms, n)?)),
+        ("wait-file", Some(path)) => {
+            while !Path::new(path).exists() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        ("note-line", Some(text)) => call.append(".lines", &format!("{text}\n")).map_err(io_err)?,
+        ("exit", Some(code)) => return Ok(Some(num(code, n)?)),
+        ("skip", _) => {}
+        _ => return Err(format!("line {n}: unknown op or missing field '{line}'")),
+    }
+    Ok(None)
+}
+
+/// Adds the `on` or `then` line to the rules of `serve`.
+fn add_rule(rules: &mut Vec<Rule>, line: &str, n: usize) -> Result<(), String> {
+    let mut f = line.splitn(3, '\t');
+    let (op, pat, action) = (f.next(), f.next(), f.next());
+    let (new, action) = match (op, pat, action) {
+        (Some("on"), Some(pat), Some(action)) => (Some(pat), action),
+        (Some("then"), Some(_), _) if !rules.is_empty() => (None, &line[5..]),
+        _ => return Err(format!("line {n}: bad rule or 'then' without 'on' '{line}'")),
+    };
+    if !["print", "eprint", "sleep", "wait-file", "exit", "note-line", "skip"]
+        .contains(&action.split('\t').next().unwrap_or(""))
+    {
+        return Err(format!("line {n}: unknown rule action '{line}'"));
+    }
+    match new {
+        Some(pat) => rules.push((pat.to_string(), vec![(n, action.to_string())])),
+        None => rules.last_mut().map_or((), |r| r.1.push((n, action.to_string()))),
+    }
+    Ok(())
 }
 
 /// Makes the stand-in program available as `folder/name` with `script` beside it; returns its path.
@@ -206,6 +264,56 @@ mod tests {
         let _ = t.join();
         let _ = std::fs::remove_file(&path);
         assert_eq!((r, o.as_str()), (Ok(0), "ok\n"));
+    }
+
+    #[test]
+    fn serve_answers_rules_and_ignores_the_rest() {
+        let script = "note-line\tstart\nserve\non\tping\tprint\tpong\non\tbye\teprint\tciao\n";
+        let (r, o, e, _) = go(script, "ping\nzzz\nbye\nping x\n");
+        assert_eq!((r, o.as_str(), e.as_str()), (Ok(0), "pong\npong\n", "ciao\n"));
+    }
+
+    #[test]
+    fn serve_first_match_wins_and_then_runs_in_order() {
+        let script = "serve\non\tab\tskip\non\ta\tprint\tbroad\nthen\tprint\tmore\non\tb\tprint\tb\n";
+        let (r, o, ..) = go(script, "ab\na\nb\n");
+        assert_eq!((r, o.as_str()), (Ok(0), "broad\nmore\nb\n"));
+    }
+
+    #[test]
+    fn serve_wait_file_blocks_until_other_thread() {
+        let path = std::env::temp_dir().join(format!("kapel-serve-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let p = path.clone();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            let _ = std::fs::write(p, "x");
+        });
+        let script = format!("serve\non\tgo\twait-file\t{}\nthen\tprint\tok\n", path.display());
+        let (r, o, ..) = go(&script, "go\n");
+        let _ = t.join();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!((r, o.as_str()), (Ok(0), "ok\n"));
+    }
+
+    #[test]
+    fn serve_exit_ends_run_with_code() {
+        let (r, o, _, rest) = go("serve\non\tq\texit\t4\non\tx\tprint\tx\n", "x\nq\nx\n");
+        assert_eq!((r, o.as_str(), rest.as_str()), (Ok(4), "x\n", "x\n"));
+    }
+
+    #[test]
+    fn serve_errors_name_the_line() {
+        for (script, line) in [
+            ("serve\nprint\ta\n", "line 2"),
+            ("on\tx\tprint\ta\n", "line 1"),
+            ("then\tprint\ta\n", "line 1"),
+            ("serve\nthen\tprint\ta\n", "line 2"),
+            ("serve\non\tx\tfly\n", "line 2"),
+            ("serve\non\tx\n", "line 2"),
+        ] {
+            assert!(go(script, "").0.is_err_and(|m| m.contains(line)), "{script}");
+        }
     }
 
     fn note_call(dir: &Path, script: &str, input: &str) -> Call {
