@@ -4,12 +4,16 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
+use crate::asvsgaps::{gaps, level_of, links};
 use crate::projectfiles::load_project_or;
 use crate::wire_basereview::review_requirements;
 use crate::wire_skeleton::{run_skeleton, signed_languages};
+use kapel_env::class::{Class, ElementKind};
+use kapel_env::declared::Value;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::outcome::RunOutcome;
 use kapel_project::description::Description;
+use kapel_project::projectsystem::current_system;
 use kapel_project::retelling::Retelling;
 use kapel_project::skeletongate::derive_gate;
 use kapel_project::stack::StackRecord;
@@ -19,11 +23,13 @@ use kapel_project::structure::Structure;
 use kapel_project::template::Step;
 use kapel_reqs::form;
 use kapel_runs::local::Limiter;
+use kapel_wire::declaredvalue::effective_settings;
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::reqtopics::uncovered_topics;
 use kapel_wire::reqwording;
 use kapel_wire::settingslog::settings_from_events;
 use kapel_wire::skeletonchecks::skeleton_checks;
+use kapel_wire::systemword::systems_from_journal;
 use kapel_wire::word::words_from_events;
 use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
 use sha2::{Digest, Sha256};
@@ -61,6 +67,40 @@ pub(crate) fn form_report(
         }
         None => form::check(requirements),
     })
+}
+
+/// The application security level in force for the project (R-158) and a line `gap: <rule id>` for each
+/// security rule of its system that no requirement of the level is linked to; empty without a system.
+pub(crate) fn security_level_note(project: &str, events: &[Recorded]) -> String {
+    let Ok(settings) = effective_settings(events, project) else {
+        return String::new();
+    };
+    let level = settings.iter().find(|e| e.setting.declaration.name == "asvs_level");
+    let level = match level.map(|e| &e.setting.current) {
+        Some(Value::Text(text)) => text.as_str(),
+        _ => "none",
+    };
+    let mut note = format!("\napplication security level: {level}\n");
+    let name = current_system(project, events).unwrap_or_default();
+    let store = systems_from_journal(events).ok();
+    let elements = store
+        .as_ref()
+        .and_then(|store| store.get(&name))
+        .map(|e| &e.system().package.elements);
+    let is_security = |e: &&kapel_env::class::Element| e.kind == ElementKind::Rule && e.class == Class::Security;
+    let rules: Vec<String> = elements
+        .into_iter()
+        .flatten()
+        .filter(is_security)
+        .map(|e| e.id.clone())
+        .collect();
+    for rule in level_of(level)
+        .map(|l| gaps(l, &rules, &links().unwrap_or_default()))
+        .unwrap_or_default()
+    {
+        note.push_str(&format!("gap: {rule}\n"));
+    }
+    note
 }
 
 /// What the steps run besides reading files.
