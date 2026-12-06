@@ -2,17 +2,34 @@
 
 use kapel_core::core::Core;
 use kapel_journal::Recorded;
+use kapel_merge::growth::Kind;
 use kapel_merge::version::Version;
+use kapel_plan::ChangeKind;
 use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
 use kapel_wire::versionanswer::{Answered, answer_version as apply_answer};
 use kapel_wire::versions::{VersionsError, publish_version};
 
-/// Publishes the version of the green snapshot head `commit`; a commit that has one keeps it. A failure
-/// is printed, as the snapshot is already green (a journal fault stays set in the core). True when the
+/// The kinds of the `plan` units merged into the green snapshot headed at `commit`; a unit without a kind is a fix.
+fn snapshot_kinds(core: &Core, plan: &PlanFile, commit: &str) -> Vec<Kind> {
+    let mut green = core.events_after(0).iter().map(Recorded::event);
+    let green = green.rfind(|e| e.kind == "snapshot_green" && e.commit.as_deref() == Some(commit));
+    let units = green.and_then(|e| e.data.as_ref()?["units"].as_array());
+    let units = units.into_iter().flatten().filter_map(|unit| unit.as_str());
+    let kind = |id: &str| match plan.units.iter().find(|u| u.id == id).and_then(|u| u.kind) {
+        Some(ChangeKind::Feature) => Kind::Feature,
+        Some(ChangeKind::Breaking) => Kind::Breaking,
+        _ => Kind::Fix,
+    };
+    units.map(kind).collect()
+}
+
+/// Publishes the version of the green snapshot head `commit` of the `plan`; a commit that has one keeps it. A
+/// failure is printed, as the snapshot is already green (a journal fault stays set in the core). True when the
 /// commit now has a version.
-pub fn published(core: &mut Core, project: &str, commit: &str) -> bool {
-    match publish_version(core, project, commit) {
+pub fn published(core: &mut Core, plan: &PlanFile, project: &str, commit: &str) -> bool {
+    let kinds = snapshot_kinds(core, plan, commit);
+    match publish_version(core, project, commit, &kinds) {
         Ok(_) | Err(VersionsError::CommitPublished { .. }) => true,
         Err(error) => {
             eprintln!("kapel: version of {commit} not published: {error}");

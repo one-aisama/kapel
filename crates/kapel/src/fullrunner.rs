@@ -96,7 +96,7 @@ impl FullRunner {
             && let Some(commit) = unversioned_green(core.events_after(0), &parts.project.name)
             && self.unpublished.as_ref() != Some(&commit)
         {
-            publish(core, &parts.project.name, &commit, &mut self.unpublished);
+            publish(core, &parts.plan, &parts.project.name, &commit, &mut self.unpublished);
         }
         if let Some(mut going) = self.going.take() {
             // Asked before the flag is read: a finished thread has set it, if it ever does.
@@ -129,15 +129,7 @@ impl FullRunner {
             return Vec::new();
         };
         if reuse {
-            return green(
-                core,
-                &parts.project.name,
-                number,
-                &head,
-                units,
-                true,
-                &mut self.unpublished,
-            );
+            return green(core, parts, number, &head, units, true, &mut self.unpublished);
         }
         self.going = Some(start(
             core,
@@ -370,7 +362,7 @@ impl FullRunner {
             eprintln!("kapel: an event is not recorded: {error}");
         }
         let written = match outcome {
-            RunOutcome::Green => return green(core, project, number, &head, units, false, &mut self.unpublished),
+            RunOutcome::Green => return green(core, parts, number, &head, units, false, &mut self.unpublished),
             RunOutcome::Red => snapshot_red(core, project, number, &head, &units),
             RunOutcome::NoResult => full_run_no_result(core, project, number, &head, &units),
         };
@@ -587,18 +579,18 @@ fn retry(core: &mut Core, parts: &FeedParts, done: u64, mut data: serde_json::Va
 /// Marks the snapshot green and publishes the version of its head; each of its units then gets its green full run.
 fn green(
     core: &mut Core,
-    project: &str,
+    parts: &FeedParts,
     number: u64,
     head: &str,
     units: Vec<String>,
     reused: bool,
     unpublished: &mut Option<String>,
 ) -> Vec<Signal> {
-    if let Err(error) = snapshot_green(core, project, number, head, &units, reused) {
+    if let Err(error) = snapshot_green(core, &parts.project.name, number, head, &units, reused) {
         eprintln!("kapel: an event is not recorded: {error}");
         return Vec::new();
     }
-    publish(core, project, head, unpublished);
+    publish(core, &parts.plan, &parts.project.name, head, unpublished);
     units
         .into_iter()
         .map(|unit| Signal::FullRun { unit, green: true })
@@ -606,8 +598,14 @@ fn green(
 }
 
 /// Publishes the version of `commit`; a refusal that leaves no journal fault is kept in `unpublished`.
-fn publish(core: &mut Core, project: &str, commit: &str, unpublished: &mut Option<String>) {
-    if !published(core, project, commit) && core.journal_fault().is_none() {
+fn publish(
+    core: &mut Core,
+    plan: &kapel_plan::PlanFile,
+    project: &str,
+    commit: &str,
+    unpublished: &mut Option<String>,
+) {
+    if !published(core, plan, project, commit) && core.journal_fault().is_none() {
         *unpublished = Some(commit.to_owned());
     }
 }

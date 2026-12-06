@@ -1,10 +1,13 @@
 //! A green snapshot gets a version number, and a restored one returns to stable (R-080, R-082).
 
 use crate::base::draft_in;
+use crate::declaredvalue::effective_settings;
 use crate::inbox::record_item;
 use crate::release::{ReplayError, replay_releases};
 use kapel_core::core::{Core, CoreError};
+use kapel_env::declared::Value as Setting;
 use kapel_journal::{Event, Recorded};
+use kapel_merge::growth::{Kind, Rule};
 use kapel_merge::version::{Channels, Version, VersionError, VersionRecord};
 use kapel_model::Role;
 use kapel_word::{InboxError, InboxItem, InboxKind};
@@ -107,9 +110,20 @@ pub fn channels_from_journal(events: &[Recorded], project: &str) -> Result<Chann
     Ok(channels)
 }
 
-/// Gives the green snapshot of `commit` the next version, and asks the owner about its release.
+/// The growth rule of the effective setting `version_rule`; a project without one keeps the patch part only.
+fn rule_of(events: &[Recorded], project: &str) -> Rule {
+    let found = effective_settings(events, project).unwrap_or_default().into_iter();
+    let rule = found.map(|e| e.setting).find(|s| s.declaration.name == "version_rule");
+    match rule.map(|s| s.current) {
+        Some(Setting::Text(text)) if text == "semver" => Rule::ByKind,
+        _ => Rule::PatchOnly,
+    }
+}
+
+/// Gives the green snapshot of `commit` the next version, grown by the setting `version_rule` and the `kinds`
+/// of the units in the snapshot, and asks the owner about its release.
 /// The publish event and the waiting item are written together; a refusal records nothing.
-pub fn publish_version(core: &mut Core, project: &str, commit: &str) -> Result<Version, VersionsError> {
+pub fn publish_version(core: &mut Core, project: &str, commit: &str, kinds: &[Kind]) -> Result<Version, VersionsError> {
     let events = core.events_after(0);
     let mut channels = channels_from_journal(events, project)?;
     let holds = |e: &Event| read_record(e.data.as_ref()).is_some_and(|(_, held)| held == commit);
@@ -120,7 +134,7 @@ pub fn publish_version(core: &mut Core, project: &str, commit: &str) -> Result<V
     let highest = channels.versions.iter().map(|r| r.snapshot).max();
     let snapshot = highest.unwrap_or(0).checked_add(1);
     let snapshot = snapshot.ok_or(VersionsError::SnapshotsExhausted)?;
-    let version = channels.publish_green(snapshot)?;
+    let version = channels.publish_green_by(snapshot, rule_of(events, project), kinds)?;
     let data = json!({"version": version.to_string(), "snapshot": snapshot, "commit": commit});
     let mut event = draft_in(project, PUBLISHED, Role::Program, None, data);
     event.commit = Some(commit.to_string());
@@ -220,9 +234,19 @@ pub fn restore_version(core: &mut Core, project: &str, bad: Version, of: Version
 mod tests {
     use super::*;
     use crate::inbox::waiting_from_events;
+    use crate::newprojectrecord::fixtures::{package, system};
+    use crate::projectlife::switch_project_system;
     use crate::release::release_version;
+    use crate::systemword::{Asked, create_system};
     use crate::testdir::TestDir;
     use crate::word::record_word;
+    use kapel_env::change::Actor;
+    use kapel_env::class::Element;
+    use kapel_env::class::{Class, ElementKind};
+    use kapel_journal::Who;
+    use kapel_project::card::{ProjectKind, register};
+    use kapel_project::registry::registration_event;
+    use kapel_system::record::Author;
     use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
 
     type R = Result<(), Box<dyn std::error::Error>>;
@@ -231,8 +255,8 @@ mod tests {
     fn two_publishes_are_in_the_fast_channel_after_reopen_with_two_waiting_items() -> R {
         let dir = TestDir::new("versions", "two")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
-        let first = publish_version(&mut core, "p", "aaa")?;
-        let second = publish_version(&mut core, "p", "bbb")?;
+        let first = publish_version(&mut core, "p", "aaa", &[])?;
+        let second = publish_version(&mut core, "p", "bbb", &[])?;
         assert_eq!(
             (first.to_string(), second.to_string()),
             ("0.1.0".into(), "0.1.1".into())
@@ -261,12 +285,59 @@ mod tests {
     }
 
     #[test]
+    fn a_feature_unit_raises_the_minor_part_under_semver_and_the_patch_part_under_patch_only() -> R {
+        for (rule, grown) in [("semver", "0.2.0"), ("patch_only", "0.1.1")] {
+            let dir = TestDir::new("versions", rule)?;
+            let mut core = Core::open(&dir.join("j.jsonl"))?;
+            let who = Who {
+                role: Role::Owner,
+                session: Some("s1".into()),
+                env: None,
+                model: None,
+            };
+            let center = Who {
+                role: Role::Center,
+                ..who.clone()
+            };
+            let author = Author::new(center).map_err(|e| format!("{e:?}"))?;
+            let asked = Asked {
+                project: "p",
+                actor: &Actor::Center,
+                author: &author,
+            };
+            let text = format!(
+                "name = 'version_rule'\ngroup = 'release'\ndomain = {{ values = ['patch_only', 'semver'] }}\n\
+                 default = '{rule}'\nreason = 'test'"
+            );
+            let element = Element {
+                id: "version_rule".into(),
+                kind: ElementKind::Setting,
+                class: Class::Quality,
+                text,
+                ..package().elements.remove(0)
+            };
+            let mut web = system();
+            web.package.elements.push(element);
+            create_system(&mut core, asked, web).map_err(|e| format!("{e:?}"))?;
+            let card = register(1, "p", ProjectKind::New, &package()).map_err(|e| format!("{e:?}"))?;
+            core.record(registration_event(&card, who.clone())?)?;
+            switch_project_system(&mut core, "p", who, "web")?;
+            publish_version(&mut core, "p", "aaa", &[])?;
+            let version = publish_version(&mut core, "p", "bbb", &[Kind::Fix, Kind::Feature])?;
+            assert_eq!(version.to_string(), grown);
+            let record = published(core.events_after(0), "p").last().ok_or("no event")?;
+            assert_eq!(record.data.as_ref().and_then(|d| d["version"].as_str()), Some(grown));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn the_same_commit_twice_records_nothing() -> R {
         let dir = TestDir::new("versions", "same")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
-        publish_version(&mut core, "p", "aaa")?;
+        publish_version(&mut core, "p", "aaa", &[])?;
         let events = core.events_after(0).len();
-        let again = publish_version(&mut core, "p", "aaa");
+        let again = publish_version(&mut core, "p", "aaa", &[]);
         assert!(matches!(again, Err(VersionsError::CommitPublished { commit }) if commit == "aaa"));
         assert_eq!(core.events_after(0).len(), events);
         Ok(())
@@ -298,8 +369,8 @@ mod tests {
     fn a_restore_takes_the_bad_version_out_of_stable_until_a_new_yes_and_the_notice_waits() -> R {
         let dir = TestDir::new("versions", "restore")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
-        let first = publish_version(&mut core, "p", "aaa")?;
-        let bad = publish_version(&mut core, "p", "bbb")?;
+        let first = publish_version(&mut core, "p", "aaa", &[])?;
+        let bad = publish_version(&mut core, "p", "bbb", &[])?;
         for v in [first, bad] {
             say_yes_and_release(&mut core, v)?;
         }
