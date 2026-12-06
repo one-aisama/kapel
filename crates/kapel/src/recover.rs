@@ -293,6 +293,29 @@ mod tests {
     }
 
     #[test]
+    fn a_hand_in_of_an_earlier_run_leaves_the_unit_orphaned() -> R {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-recover-earlier-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let unit = "[[unit]]\nid='U-1'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n";
+        let plan = kapel_plan::parse_plan(&format!("wave = 1\n{unit}")).map_err(|e| format!("{e:?}"))?;
+        let mut status = program_event("p", "status", Some("U-1"));
+        status.data = Some(json!({"status": "running"}));
+        core.record(status)?;
+        record_run_queued(&mut core, "p", RunId(1), "U-1")?;
+        record_run_started(&mut core, "p", RunId(1), "U-1", "d")?;
+        let mut handed = program_event("p", "result_handed_in", Some("U-1"));
+        handed.data = Some(json!({"unit": "U-1", "commit": "c1"}));
+        core.record(handed)?;
+        record_run_finished(&mut core, "p", RunId(1), "U-1", Some("d"), RunOutcome::Green)?;
+        record_run_queued(&mut core, "p", RunId(2), "U-1")?;
+        record_run_started(&mut core, "p", RunId(2), "U-1", "d")?;
+        recover(&mut core, "p", &plan)?;
+        assert_eq!(to_give_out(core.events_after(0), "p", &plan), ["U-1"]);
+        Ok(())
+    }
+
+    #[test]
     fn a_restart_closes_the_open_full_run_of_the_project_once() -> R {
         let dir = Dir(std::env::temp_dir().join(format!("kapel-recover-full-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;

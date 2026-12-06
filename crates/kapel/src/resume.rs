@@ -7,7 +7,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use kapel_core::core::Core;
-use kapel_journal::Recorded;
+use kapel_journal::{Recorded, State};
+use kapel_model::UnitStatus;
 use kapel_plan::{PlanFile, UsageReading};
 use kapel_wire::buildloop::Signal;
 
@@ -49,8 +50,10 @@ impl Resume {
             }
             self.recovered = true;
             let events = core.events_after(0);
+            let state = State::from_events(events);
             let units = plan.units.iter().map(|u| u.id.clone());
             self.handed = units
+                .filter(|unit| state.status_in(project, unit) == Some(UnitStatus::Running))
                 .filter_map(|unit| handed_in(events, project, &unit).map(|commit| (unit, commit)))
                 .collect();
         }
@@ -136,11 +139,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kapel-resume-handed-{}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
         std::fs::write(dir.join("U-1.base"), "b0")?;
-        let units =
-            ["U-1", "U-2"].map(|id| format!("[[unit]]\nid='{id}'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n"));
+        std::fs::write(dir.join("U-3.base"), "b0")?;
+        let units = ["U-1", "U-2", "U-3"]
+            .map(|id| format!("[[unit]]\nid='{id}'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n"));
         let plan = kapel_plan::parse_plan(&format!("wave = 1\n{}", units.concat())).map_err(|e| format!("{e:?}"))?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
-        for (run, unit) in [(1, "U-1"), (2, "U-2")] {
+        for (run, unit) in [(1, "U-1"), (2, "U-2"), (3, "U-3")] {
             let mut status = crate::recover::program_event("p", STATUS_KIND, Some(unit));
             status.data = Some(json!({"status": "running"}));
             core.record(status)?;
@@ -150,6 +154,13 @@ mod tests {
         let mut handed = crate::recover::program_event("p", "result_handed_in", Some("U-1"));
         handed.data = Some(json!({"unit": "U-1", "commit": "c1"}));
         core.record(handed)?;
+        // U-3 is handed in too, then withdrawn during its review.
+        let mut handed = crate::recover::program_event("p", "result_handed_in", Some("U-3"));
+        handed.data = Some(json!({"unit": "U-3", "commit": "c3"}));
+        core.record(handed)?;
+        let mut dropped = crate::recover::program_event("p", STATUS_KIND, Some("U-3"));
+        dropped.data = Some(json!({"status": "dropped"}));
+        core.record(dropped)?;
         let (mut resume, mut reviews) = (Resume::default(), Reviews::default());
         let signals = resume.signals(&mut core, "p", &plan);
         assert_eq!(signals, [Signal::Rework { unit: "U-2".into() }]);
