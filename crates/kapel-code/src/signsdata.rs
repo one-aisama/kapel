@@ -13,6 +13,7 @@ pub enum Method {
 
 /// The signs of one language; the engine names no language itself.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LanguageSigns {
     pub language: String,
     pub extensions: Vec<String>,
@@ -128,6 +129,8 @@ mod tests {
         let checks = FULL.replace("[\"assert \"]", "[]");
         assert_eq!(parse_signs(&checks), Err(SignsError::MissingForLines("checks")));
         assert!(matches!(parse_signs("language = ["), Err(SignsError::Toml(_))));
+        let typo = format!("{FULL}skips = [\"x\"]\n");
+        assert!(matches!(parse_signs(&typo), Err(SignsError::Toml(_))));
     }
 
     #[test]
