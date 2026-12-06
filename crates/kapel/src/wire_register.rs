@@ -101,7 +101,7 @@ mod tests {
     }
 
     #[test]
-    fn the_rules_are_the_general_rules_and_the_others_settings_and_norms() -> Result<(), String> {
+    fn the_rules_are_the_general_rules_and_the_others_settings_checks_and_norms() -> Result<(), String> {
         let general = kapel_env::generalrules::general_code_rules().map_err(|e| format!("{e:?}"))?;
         let elements = default_package()?.elements;
         let rules = elements.iter().filter(|e| e.kind == ElementKind::Rule);
@@ -112,7 +112,10 @@ mod tests {
         assert_eq!(rules.count(), general.rules().len() + own);
         let mut others = elements.iter().filter(|e| e.kind != ElementKind::Rule);
         assert!(others.clone().count() > 0);
-        assert!(others.all(|e| matches!(e.kind, ElementKind::Setting | ElementKind::Norm | ElementKind::Data)));
+        assert!(others.all(|e| matches!(
+            e.kind,
+            ElementKind::Setting | ElementKind::Check | ElementKind::Norm | ElementKind::Data
+        )));
         Ok(())
     }
 
