@@ -1,6 +1,6 @@
 //! The live connections and systems: the harness links and the systems of the client link (R-136, R-137).
 
-use kapel_link::{Action, ConnectionRow, NewProjectChoices, Page, Query, SystemPage, SystemRow};
+use kapel_link::{Action, ConnectionRecordRow, ConnectionRow, NewProjectChoices, Page, Query, SystemPage, SystemRow};
 
 use super::Live;
 use crate::data::Refusal;
@@ -85,6 +85,15 @@ impl HarnessSource for Live {
             of_connection(link, row)
         }));
         links
+    }
+
+    fn connection_records(&self, project: &str) -> Vec<ConnectionRecordRow> {
+        match self.page(&Query::ConnectionRecords {
+            project: project.to_owned(),
+        }) {
+            Some(Page::ConnectionRecords(rows)) => rows,
+            _ => Vec::new(),
+        }
     }
 
     /// The link lists every environment that can be connected.
