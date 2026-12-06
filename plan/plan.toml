@@ -28469,3 +28469,105 @@ files = ["crates/kapel-tui/src/pages/system.rs", "crates/kapel-tui/src/keys.rs"]
 size = 90
 check = "cargo test -p kapel-tui system"
 what = """A setting on the system page (or the settings page, where the other system settings are) sends Action::SetUsageAction {system, action} with stop or hand_over and shows the current value (R-039). Follow how SetRoleModel is wired in the window."""
+
+# ---------- units added by a sub-center for item P-056: SC-119: review notes and loose ends of the last reports
+
+[[unit]]
+id = "U-2560"
+item = "P-056"
+title = "An owner ssh job checks again that the project is still served"
+deps = []
+files = ["crates/kapel/src/pageslive.rs"]
+size = 80
+check = "cargo test -p kapel --lib pageslive"
+what = """In crates/kapel/src/pageslive.rs the end of an owner ssh job (session_job, continuation_job) does not check again that the project is still served after the wait. Refuse at the end when it is no longer served, with a test (R-004). Check first against main."""
+
+[[unit]]
+id = "U-2561"
+item = "P-056"
+title = "The successor of a broken-off view retelling gets a hand-over text"
+deps = []
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 80
+check = "cargo test -p kapel --lib centerdesk"
+what = """In crates/kapel/src/centerdesk.rs the successor of a broken-off view retelling (retell) gets no hand-over text; its prompt is built again from the view request. Give it the hand-over text like a case or wave successor, with a test (R-101). Check first against main."""
+
+[[unit]]
+id = "U-2562"
+item = "P-056"
+title = "The test of a stuck unit pins subcenter_sent to the case message"
+deps = []
+files = ["crates/kapel/src/subdesk.rs"]
+size = 40
+check = "cargo test -p kapel --lib subdesk"
+what = """In crates/kapel/src/subdesk.rs the test a_stuck_unit_of_a_subcenters_item_is_reworked_by_the_subcenter would also pass if only the first message were journaled; pin the check to the case message (R-101). Test-only."""
+
+[[unit]]
+id = "U-2563"
+item = "P-056"
+title = "An owner message to a waiting sub-center ends its waiting state"
+deps = []
+files = ["crates/kapel-wire/src/silence.rs"]
+size = 80
+check = "cargo test -p kapel-wire silence"
+what = """In crates/kapel-wire/src/silence.rs an owner message to a waiting sub-center records no subcenter_sent, so a sub-center that hangs on it is not broken off until the desk sends something. Count the owner's message as movement that ends the waiting state, with a test (R-101, R-125). Check first against main."""
+
+[[unit]]
+id = "U-2564"
+item = "P-056"
+title = "The connection record count shares the open-session count"
+deps = []
+files = ["crates/kapel-pages/src/connect.rs", "crates/kapel-pages/src/create.rs"]
+size = 60
+check = "cargo test -p kapel-pages connect"
+what = """crates/kapel-pages/src/connect.rs connection_records repeats the open-session count of create.rs connected_records; share one function and keep the tests (R-140)."""
+
+[[unit]]
+id = "U-2565"
+item = "P-056"
+title = "A second --settings value is not added next to one that is not a JSON object"
+deps = []
+files = ["crates/kapel-sessions/src/keptrules.rs"]
+size = 80
+check = "cargo test -p kapel-sessions keptrules"
+what = """crates/kapel-sessions/src/keptrules.rs leaves an existing --settings value that is not a JSON object alone and adds a second --settings. Decide by reading the code: refuse the launch with a clear error, or merge; pick the safer one, document it in the doc comment and test it (R-004). Check first against main."""
+
+[[unit]]
+id = "U-2566"
+item = "P-056"
+title = "Test: replacing a type with any is red (R-052)"
+deps = []
+files = ["crates/kapel/tests/type_signs.rs"]
+size = 50
+check = "cargo test -p kapel --test type_signs"
+what = """Verify which code covers R-052 'replacing a type with any is red' (a test crates/kapel/tests/type_signs.rs exists; read it and the weakening check). If a test of exactly this case is missing, add it; if it exists, change nothing and say so in the hand-in."""
+
+[[unit]]
+id = "U-2567"
+item = "P-056"
+title = "Test: FINDING lines of a batch reviewer answer become edit proposals per unit"
+deps = []
+files = ["crates/kapel/src/batchanswer.rs"]
+size = 60
+check = "cargo test -p kapel --lib batchanswer"
+what = """Verify that FINDING lines in a batch reviewer's answer become edit proposals per unit (crates/kapel/src/batchanswer.rs rebuilds each unit's answer from kapel-gate batch.rs; R-057, R-051). If no test covers it, add one with two units and a finding for each; if one exists, change nothing and say so in the hand-in."""
+
+[[unit]]
+id = "U-2568"
+item = "P-056"
+title = "The stand-in of the kapel main tests answers on the request lines"
+deps = []
+files = ["crates/kapel/src/main.rs"]
+size = 60
+check = "cargo test -p kapel --bin kapel"
+what = """The test stand-in in crates/kapel/src/main.rs (read_to_end, about line 814) waits for the end of the client's stream; on Windows that end once did not arrive within 30 s (the stop tests' stand-in had the same cause). Make it answer after the request lines and shut down the write side, like the real server; no assertion loosened. Check first against main."""
+
+[[unit]]
+id = "U-2569"
+item = "P-056"
+title = "The stand-in of the tui core tests answers on the request lines"
+deps = []
+files = ["crates/kapel/src/tuicore.rs"]
+size = 60
+check = "cargo test -p kapel --lib tuicore"
+what = """The test stand-in in crates/kapel/src/tuicore.rs (read_to_string, about line 137, after admit) waits for the end of the client's stream; same cause as the stop and main stand-ins. Answer after the request lines and shut down the write side; no assertion loosened. Check first against main."""
