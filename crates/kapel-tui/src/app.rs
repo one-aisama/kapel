@@ -21,6 +21,8 @@ pub enum EditKind {
     Remark,
     NewFolder,
     Limit,
+    RoleModel,
+    UsageAction,
 }
 
 /// A text entry in progress: what it edits, the key of its label and the text.

@@ -1,6 +1,6 @@
 //! The system page: parts, history and sessions of a system; its change, copy and archive (R-120, R-122).
 
-use crate::app::App;
+use crate::app::{App, Edit, EditKind};
 use crate::data::Refusal;
 use crate::data::sessions::{SessionInfo, SessionState};
 use crate::data::systems::SystemInfo;
@@ -120,6 +120,49 @@ fn archive(app: &mut App, system: &SystemInfo) {
     }
 }
 
+/// The roles whose model the owner can change.
+const ROLES: [&str; 5] = ["center", "sub_center", "executor", "reviewer", "runner"];
+
+/// Starts an empty text entry under the label with this key.
+fn ask(app: &mut App, kind: EditKind, label: &str) {
+    let label = label.to_owned();
+    app.edit = Some(Edit {
+        kind,
+        label,
+        text: String::new(),
+    });
+}
+
+/// Sets the model of a role from the text "role model" and says the result.
+fn set_model(app: &mut App, system: &str, text: &str) {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let [role, model] = words[..] else {
+        app.say(t("systems.model_words"));
+        return;
+    };
+    if !ROLES.contains(&role) {
+        app.say(t("systems.model_role"));
+        return;
+    }
+    match app.source.set_role_model(system, role, model, "owner") {
+        Ok(()) => app.say(t("systems.model_set")),
+        Err(_) => app.say(t("systems.model_refused")),
+    }
+}
+
+/// Sets the usage action from the text and says the result.
+fn set_action(app: &mut App, system: &str, text: &str) {
+    let action = text.trim();
+    if !["stop", "hand_over"].contains(&action) {
+        app.say(t("systems.action_invalid"));
+        return;
+    }
+    match app.source.set_usage_action(system, action) {
+        Ok(()) => app.say(t("systems.action_set")),
+        Err(_) => app.say(t("systems.action_refused")),
+    }
+}
+
 /// The page.
 pub struct System;
 
@@ -150,7 +193,9 @@ impl PageImpl for System {
         };
         let (change, copy) = (t("systems.hint_change"), t("systems.hint_copy"));
         let archive = t("systems.hint_archive");
+        let (model, usage) = (t("systems.hint_model"), t("systems.hint_usage"));
         pairs.extend([("e", &*change), ("k", &*copy), ("a", &*archive)]);
+        pairs.extend([("m", &*model), ("u", &*usage)]);
         pairs.extend([("←→", &*tabs), ("Esc", &*back)]);
         View {
             tabs: NAMES.map(t).to_vec(),
@@ -179,6 +224,19 @@ impl PageImpl for System {
             'e' => change(app, &system.name),
             'k' => copy(app, &system.name),
             'a' => archive(app, &system),
+            'm' => ask(app, EditKind::RoleModel, "systems.model_entry"),
+            'u' => ask(app, EditKind::UsageAction, "systems.action_entry"),
+            _ => {}
+        }
+    }
+
+    fn commit_edit(&self, app: &mut App, win: &Win, kind: EditKind, text: &str) {
+        let Some(system) = system_of(app, win) else {
+            return;
+        };
+        match kind {
+            EditKind::RoleModel => set_model(app, &system.name, text),
+            EditKind::UsageAction => set_action(app, &system.name, text),
             _ => {}
         }
     }
@@ -274,5 +332,42 @@ mod tests {
         press(&mut app, &[KeyCode::Char('e')]);
         assert!(app.stack.is_empty());
         assert_eq!(app.cur_session().map(|s| s.place), Some(Place::System));
+    }
+
+    /// Types the text into the open entry and commits it.
+    fn enter_text(app: &mut App, key: char, text: &str) {
+        press(app, &[KeyCode::Char(key)]);
+        for ch in text.chars() {
+            press(app, &[KeyCode::Char(ch)]);
+        }
+        press(app, &[KeyCode::Enter]);
+    }
+
+    #[test]
+    fn the_model_and_action_keys_change_the_history() {
+        let mut app = page("Quick fixes");
+        enter_text(&mut app, 'm', "reviewer fast-model");
+        assert_eq!(app.toast, Some(t("systems.model_set")));
+        enter_text(&mut app, 'u', "hand_over");
+        assert_eq!(app.toast, Some(t("systems.action_set")));
+        press(&mut app, &[KeyCode::Right]);
+        let history = lines(&app);
+        assert_eq!(history[1], "now|at the usage threshold: hand_over");
+        assert_eq!(history[2], "now|the model of reviewer set to fast-model: owner");
+    }
+
+    #[test]
+    fn invalid_entries_send_nothing() {
+        let mut app = page("Quick fixes");
+        let before = app.source.systems()[1].history.len();
+        for (key, text, said) in [
+            ('m', "reviewer", "systems.model_words"),
+            ('m', "boss fast-model", "systems.model_role"),
+            ('u', "explode", "systems.action_invalid"),
+        ] {
+            enter_text(&mut app, key, text);
+            assert_eq!(app.toast, Some(t(said)));
+        }
+        assert_eq!(app.source.systems()[1].history.len(), before);
     }
 }
