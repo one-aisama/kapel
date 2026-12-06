@@ -1,0 +1,4 @@
+kind = 'test_mark'
+language = 'typescript'
+extensions = ['ts', 'tsx', 'js', 'jsx']
+marker = 'covers:'
