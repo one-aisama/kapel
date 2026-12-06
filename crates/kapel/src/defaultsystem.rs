@@ -406,6 +406,12 @@ mod tests {
         assert_eq!(code, 1);
         assert!(out.contains("finding: a.txt:2 | possible secret"), "{out}");
         assert!(!out.contains(value));
+        let header = ["-----BEGIN", " OPENSSH", " PRIVATE KEY-----\n"].concat();
+        assert_eq!(search("openssh", &header)?.0, 1);
+        assert_eq!(
+            search("lower", "akiaabcdefghijklmnop GHP_abcdefghijklmnopqrstu\n")?.0,
+            0
+        );
         let (code, out) = search("clean", "nothing here\n")?;
         assert_eq!((code, out.as_str()), (0, ""));
         let (code, _) = search("allowed", &format!("key = {value} # kapel-allow-secret\n"))?;
