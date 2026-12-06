@@ -392,7 +392,7 @@ pub(crate) async fn run(
     emit(Seen::Closed(error));
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::testdir::TestDir;
@@ -404,12 +404,51 @@ pub(crate) mod tests {
     /// The upper limit of a wait for a session event; generous for a loaded machine.
     const LIMIT: Duration = Duration::from_secs(120);
 
-    const STAND_IN: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
+    /// The shell stand-in that Unix tests of other modules build on.
+    const SHELL_STAND_IN: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
         echo '{"type":"system","subtype":"init","session_id":"s","model":"m","claude_code_version":"2.0","capabilities":["a"]}'
         echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}'
     ;; esac; done"#;
 
-    pub(crate) fn launching(program: &str) -> Result<Launching, kapel_sessions::SessionError> {
+    const INIT: &str = r#"{"type":"system","subtype":"init","session_id":"s","model":"m","claude_code_version":"2.0","capabilities":["a"]}"#;
+
+    fn result(text: &str) -> String {
+        format!(r#"{{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"{text}"}}"#)
+    }
+
+    /// Installs the stand-in claude with `script` into a new folder; returns its path.
+    fn stand_in(script: &str) -> std::io::Result<std::path::PathBuf> {
+        static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let count = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let folder = std::env::temp_dir().join(format!("kapel-sessiontask-{}-{count}", std::process::id()));
+        std::fs::create_dir_all(&folder)?;
+        crate::standin::install(&folder, "claude", script)
+    }
+
+    /// A stand-in that answers each user message once the file `gate` is there.
+    pub(crate) fn launching_gated(gate: &std::path::Path) -> Result<Launching, Box<dyn std::error::Error>> {
+        let wait = format!("wait-file\t{}", gate.display());
+        let script = format!(
+            "serve\non\tmore\t{wait}\nthen\tprint\t{}\non\t\"type\":\"user\"\t{wait}\nthen\tprint\t{}\n",
+            result("heard"),
+            result("done")
+        );
+        let mut l = launching("no-such-program")?;
+        l.program = stand_in(&script)?.to_string_lossy().into_owned();
+        Ok(l)
+    }
+
+    pub(crate) fn launching(program: &str) -> Result<Launching, Box<dyn std::error::Error>> {
+        let script = format!(
+            "serve\non\t\"type\":\"user\"\tprint\t{INIT}\nthen\tprint\t{}\n",
+            result("done")
+        );
+        // Other test modules replace the arguments with a shell script: on Unix `sh` stays a shell.
+        let (program, args) = match program {
+            "sh" if cfg!(unix) => ("sh".into(), vec!["-c".into(), SHELL_STAND_IN.into()]),
+            "sh" => (stand_in(&script)?.to_string_lossy().into_owned(), Vec::new()),
+            other => (other.into(), Vec::new()),
+        };
         let new = NewSession {
             device: "device-a".into(),
             folder: "folder".into(),
@@ -428,8 +467,8 @@ pub(crate) mod tests {
                 record: SessionRecord::new(new, system, "7".into())?,
                 unit: "U-001".into(),
             },
-            program: program.into(),
-            args: vec!["-c".into(), STAND_IN.into()],
+            program,
+            args,
             hooks: Vec::new(),
             rule: Box::new(|_| None),
             prompt: "go".into(),
@@ -509,13 +548,6 @@ pub(crate) mod tests {
         Ok(())
     }
 
-    /// A stand-in that answers each user message once the file `$0` is there.
-    const GATED: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
-        while [ ! -e "$0" ]; do sleep 0.01; done
-        case "$line" in *more*) text=heard ;; *) text=done ;; esac
-        echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"'$text'"}'
-    ;; esac; done"#;
-
     fn say(session: &Hosted) -> Result<Result<(), String>, Box<dyn std::error::Error>> {
         let (reply, answer) = mpsc::channel();
         session.commands.send(Command::Say("more".into(), reply))?;
@@ -527,10 +559,9 @@ pub(crate) mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("kapel-sessiontask", "said")?;
         let gate = dir.join("gate");
-        let mut l = launching("sh")?;
+        let mut l = launching_gated(&gate)?;
         l.tag.record.number = "owner-7".into();
         l.tag.unit = String::new();
-        l.args = vec!["-c".into(), GATED.into(), gate.to_string_lossy().into_owned()];
         let session = hosted(l)?;
         session.reply.recv_timeout(LIMIT)??;
         say(&session)??;
