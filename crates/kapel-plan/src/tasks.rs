@@ -113,6 +113,9 @@ mod tests {
             contract: None,
             size_limit: None,
             needs: None,
+            kind: None,
+            change: None,
+            change_group: None,
         }
     }
 

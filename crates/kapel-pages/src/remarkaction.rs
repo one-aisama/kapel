@@ -121,7 +121,7 @@ mod tests {
         let registration = json!({"seq": 0, "kind": "project_registered", "project": "p",
             "who": {"role": "program"}, "data": data});
         core.record(serde_json::from_value(registration)?)?;
-        let version = publish_version(&mut core, "p", "aaa")?.to_string();
+        let version = publish_version(&mut core, "p", "aaa", &[])?.to_string();
         let plan = parse_plan("wave=2\n").map_err(|e| format!("{e:?}"))?;
         let before = core.events_after(0).len();
         for (project, version, text) in [

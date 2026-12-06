@@ -199,7 +199,7 @@ mod tests {
     use kapel_plan::MoveProof;
     use kapel_runs::device::DeviceView;
     use kapel_runs::run::{Os, RunId};
-    use kapel_sessions::startreview::{BatchReview, start_batch_reviewer};
+    use kapel_sessions::startreview::{Additions, BatchReview, start_batch_reviewer};
     use kapel_wire::linestart::{LineStart, start_line, start_waiting};
     use kapel_wire::sessionexec::SessionExecutor;
     use kapel_wire::status::record_move_in;
@@ -434,7 +434,8 @@ mod tests {
             base: "b0",
             commit: "c1",
         };
-        let started = start_batch_reviewer(request, "demo", &plan, &[review]).map_err(|refused| refused.error)?;
+        let started = start_batch_reviewer(request, "demo", &plan, &[review], &Additions::default())
+            .map_err(|refused| refused.error)?;
         harness.launch(&started)?;
         assert_eq!(seen(&fixture)?, repo.to_string_lossy());
         Ok(())

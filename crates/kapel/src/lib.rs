@@ -15,6 +15,7 @@ pub mod coreremove;
 pub mod deadruns;
 #[cfg(test)]
 mod defaultcheck;
+mod defaultrel;
 mod defaultreq;
 pub mod defaultsystem;
 pub mod detach;
@@ -56,6 +57,7 @@ pub mod host;
 pub mod hostprep;
 pub mod journaled;
 pub mod journalgate;
+pub mod keyplace;
 pub mod limiterwait;
 mod linebatch;
 pub mod linewait;

@@ -187,8 +187,8 @@ mod tests {
     fn a_recorded_item_shows_up_with_a_free_id_taken_in_its_project_only() -> R {
         let dir = TestDir::new("owneritems", "recorded")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
-        let ours = publish_version(&mut core, "kapel", "aaa")?;
-        let theirs = publish_version(&mut core, "other", "bbb")?;
+        let ours = publish_version(&mut core, "kapel", "aaa", &[])?;
+        let theirs = publish_version(&mut core, "other", "bbb", &[])?;
         add(&mut core, "other", theirs)?;
         let first = add(&mut core, "kapel", ours)?;
         let second = add(&mut core, "kapel", ours)?;

@@ -233,7 +233,9 @@ mod tests {
     use kapel_project::localproject::parse_project;
 
     fn load(extra: &str, rules: &str) -> Result<LoadedRules, String> {
-        let dir = std::env::temp_dir().join(format!("kapel-wire-rules-{}-{}", std::process::id(), extra.len()));
+        static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("kapel-wire-rules-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         std::fs::write(dir.join("own.json"), rules).map_err(|e| e.to_string())?;
         let text = format!(
@@ -243,7 +245,9 @@ mod tests {
              [roles.reviewer]\nmodel = \"m\"\neffort = \"high\"\n"
         );
         let file = parse_project(&text).map_err(|e| format!("{e:?}"))?;
-        load_rules(&dir, &file)
+        let loaded = load_rules(&dir, &file);
+        let _ = std::fs::remove_dir_all(&dir);
+        loaded
     }
 
     fn own(loaded: &LoadedRules) -> Option<&CodeRule> {

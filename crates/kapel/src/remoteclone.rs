@@ -121,6 +121,8 @@ pub(crate) mod tests {
     use super::*;
     use kapel_device::{DeviceId, Kind, SshTarget};
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     /// A temp folder with a stand-in ssh.
     pub(crate) struct Fixture(pub(crate) PathBuf);
@@ -128,7 +130,13 @@ pub(crate) mod tests {
     impl Fixture {
         /// `script` is the body of the stand-in ssh.
         pub(crate) fn new(name: &str, script: &str) -> Self {
-            let folder = std::env::temp_dir().join(format!("kapel-remoteclone-{}-{name}", std::process::id()));
+            static COUNTER: AtomicUsize = AtomicUsize::new(0);
+            let count = COUNTER.fetch_add(1, Ordering::SeqCst);
+            let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+            let folder = std::env::temp_dir().join(format!(
+                "kapel-remoteclone-{}-{count}-{nanos}-{name}",
+                std::process::id()
+            ));
             // A stale folder of a killed run with the same process number.
             drop(std::fs::remove_dir_all(&folder));
             std::fs::create_dir_all(folder.join("repo")).unwrap();

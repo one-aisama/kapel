@@ -52,7 +52,7 @@ pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
                     _ => NotificationKind::Other,
                 },
                 title: item.title,
-                session: None,
+                session: held_session(&item.id, &item.kind),
                 options: if item.kind == "plan_item_change" {
                     vec!["Yes".into(), "No".into()]
                 } else {
@@ -100,6 +100,14 @@ pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
     }
     fold_held_questions(&mut items, events);
     items
+}
+
+/// The number of the session that asked, for an inbox item of a project question held for it (R-125).
+fn held_session(id: &str, kind: &str) -> Option<String> {
+    let asked = matches!(kind, "center_question" | "view_question");
+    let rest = id.strip_prefix(HELD_ITEM.trim_start_matches("inbox/"))?;
+    let number = rest.split('/').next().filter(|n| !n.is_empty())?;
+    asked.then(|| number.to_owned())
 }
 
 /// An inbox item of a held request whose session is not marked as needing the owner (it finished a turn and went on)
@@ -226,6 +234,7 @@ mod tests {
             put(&mut core, "p", None, "inbox_item_added", item)?;
         }
         let items = notifications(core.events_after(0), 0);
+        assert_eq!(items[0].session.as_deref(), Some("9"));
         let got: Vec<_> = items
             .iter()
             .map(|n| (n.id.as_str(), n.kind.clone(), n.title.as_str()))

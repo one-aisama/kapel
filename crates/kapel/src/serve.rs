@@ -433,9 +433,12 @@ fn build_hosted(
     let rules = loaded.rules;
     let read_limit = settings.get("read_limit_lines");
     let cards = crate::devcard::cards_from_events(core.events_after(0), &name);
+    let project_keys =
+        crate::projectkeys::keys_of(&config_text, &name).map_err(named("the project keys of the local config"))?;
     let harness = LocalHarness::new(parts, next)
         .with_read_limit(read_limit)
-        .with_device_cards(&cards);
+        .with_device_cards(&cards)
+        .with_project_keys(project_keys);
     let card_versions = harness.card_versions();
     // The package of a pinned device is the desk's to check, off the turn: no install over ssh here (R-010).
     let env_check = match &remote {
@@ -620,6 +623,20 @@ what = "w"
         build_with(&mut core, options, None, Some(stand.remote()))?;
         let events = core.events_after(0).iter();
         assert_eq!(events.filter(|r| r.event().kind == "list_setting_changed").count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_bad_project_key_entry_fails_the_build_with_the_entry_named() -> Outcome {
+        let (dir, repo) = sample("badkey")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let options = ServeOptions {
+            project: repo,
+            config_text: "[[project_key]]\nproject = 'demo'\nname = 'bad'\nenv = 'X'\n".into(),
+            claude: "claude".into(),
+        };
+        let error = build_driver(&mut core, options).err().ok_or("the build succeeded")?;
+        assert!(error.contains("project_key entry 1"), "{error}");
         Ok(())
     }
 

@@ -50,6 +50,11 @@ const SETTINGS: &[(&str, Class, &str)] = &[
         include_str!("../../../templates/default-system/settings/dependency_audit.toml"),
     ),
     (
+        "new_dependency_min_age_days",
+        Class::Security,
+        include_str!("../../../templates/default-system/settings/new_dependency_min_age_days.toml"),
+    ),
+    (
         "secret_search",
         Class::Security,
         include_str!("../../../templates/default-system/settings/secret_search.toml"),
@@ -225,6 +230,21 @@ const RULES: &[(&str, Class, &str)] = &[
         Class::Quality,
         include_str!("../../../templates/default-system/rules/performance-requirement-sample.txt"),
     ),
+    (
+        "question-tests",
+        Class::Quality,
+        include_str!("../../../templates/default-system/rules/question-tests.txt"),
+    ),
+    (
+        "question-security-rule",
+        Class::Quality,
+        include_str!("../../../templates/default-system/rules/question-security-rule.txt"),
+    ),
+    (
+        "question-security-behaviour",
+        Class::Quality,
+        include_str!("../../../templates/default-system/rules/question-security-behaviour.txt"),
+    ),
 ];
 
 /// Checks: id, class, step, body. A check that runs at two steps has two entries sharing one file.
@@ -252,6 +272,24 @@ const CHECKS: &[(&str, Class, &str, &str)] = &[
         Class::Security,
         "gate",
         include_str!("../../../templates/default-system/checks/dependency_audit.sh"),
+    ),
+    (
+        "dependency-age-skeleton",
+        Class::Security,
+        "skeleton",
+        include_str!("../../../templates/default-system/checks/dependency_age.sh"),
+    ),
+    (
+        "dependency-age-gate",
+        Class::Security,
+        "gate",
+        include_str!("../../../templates/default-system/checks/dependency_age.sh"),
+    ),
+    (
+        "static-analysis-gate",
+        Class::Security,
+        "gate",
+        include_str!("../../../templates/default-system/checks/static_analysis.sh"),
     ),
 ];
 
@@ -306,6 +344,7 @@ pub fn elements() -> Vec<Element> {
         .chain(norms)
         .chain(rules)
         .chain(crate::defaultreq::elements())
+        .chain(crate::defaultrel::elements())
         .collect()
 }
 
@@ -392,6 +431,19 @@ mod tests {
     }
 
     #[test]
+    fn the_minimum_age_of_a_new_dependency_is_a_number_of_days() -> Result<(), String> {
+        let d = declared("new_dependency_min_age_days")?;
+        assert_eq!((d.group.as_str(), d.default), ("security", Value::Number(7.0)));
+        assert!(d.norm.is_none() && !d.reason.is_empty());
+        let class = elements()
+            .into_iter()
+            .find(|e| e.id == "new_dependency_min_age_days")
+            .map(|e| e.class);
+        assert_eq!(class, Some(Class::Security));
+        Ok(())
+    }
+
+    #[test]
     fn every_check_reads_with_its_step_and_setting() -> Result<(), String> {
         let checks: Vec<_> = elements()
             .into_iter()
@@ -408,6 +460,8 @@ mod tests {
             assert_eq!(scope.step, want, "{}", e.id);
             let setting = if e.id.starts_with("secret") {
                 "secret_search"
+            } else if e.id.starts_with("static") {
+                "static_analysis"
             } else {
                 "dependency_audit"
             };
@@ -531,6 +585,154 @@ mod tests {
         let crlf = "flask==2.0.1\r\n";
         let list = Some("flask|2.0.1|critical|TEST-4\n");
         assert_eq!(audit("crlf", "requirements.txt", crlf, list, "high")?.0, 1);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    fn age(name: &str, list: Option<&str>, days: Option<&str>) -> Result<(i32, String), String> {
+        use std::process::Command;
+        let dir = std::env::temp_dir().join(format!("kapel-age-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        let script = dir.join("check.sh");
+        std::fs::write(&script, CHECKS[4].3).map_err(|x| x.to_string())?;
+        let lock = "[[package]]\nname = \"old\"\nversion = \"1.0.0\"\nsource = \"registry+x\"\n\n[[package]]\nname = \"fresh\"\nversion = \"2.0.0\"\nsource = \"registry+x\"\n\n[[package]]\nname = \"gone\"\nversion = \"3.0.0\"\nsource = \"registry+x\"\n\n[[package]]\nname = \"mine\"\nversion = \"0.1.0\"\n";
+        std::fs::write(dir.join("Cargo.lock"), lock).map_err(|x| x.to_string())?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|x| x.to_string())?
+            .as_secs();
+        let registry = dir.join("registry.txt");
+        let text = format!("old|1.0.0|{}\nfresh|2.0.0|{}\n", now - 90 * 86400, now - 3 * 86400);
+        std::fs::write(&registry, text).map_err(|x| x.to_string())?;
+        let mut command = Command::new("bash");
+        command.arg(&script).current_dir(&dir);
+        match list {
+            Some("<missing>") => command.env("KAPEL_REGISTRY_LIST", dir.join("none")),
+            Some(_) => command.env("KAPEL_REGISTRY_LIST", &registry),
+            None => command.env_remove("KAPEL_REGISTRY_LIST"),
+        };
+        match days {
+            Some(d) => command.env("KAPEL_SETTING_NEW_DEPENDENCY_MIN_AGE_DAYS", d),
+            None => command.env_remove("KAPEL_SETTING_NEW_DEPENDENCY_MIN_AGE_DAYS"),
+        };
+        let out = command.output().map_err(|x| x.to_string())?;
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok((
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+        ))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_dependency_age_refuses_missing_and_too_new_packages() -> Result<(), String> {
+        let (code, out) = age("default", Some("x"), None)?;
+        assert_eq!(code, 1);
+        assert!(!out.contains("old 1.0.0") && !out.contains("mine"), "{out}");
+        assert!(
+            out.contains("finding: ./Cargo.lock:7 | fresh 2.0.0 is newer than 7 days"),
+            "{out}"
+        );
+        assert!(
+            out.contains("finding: ./Cargo.lock:12 | gone 3.0.0 is not in the registry list"),
+            "{out}"
+        );
+        let (code, out) = age("short", Some("x"), Some("2"))?;
+        assert_eq!(code, 1);
+        assert!(!out.contains("fresh") && out.contains("gone"), "{out}");
+        let (code, out) = age("long", Some("x"), Some("100"))?;
+        assert_eq!(code, 1);
+        assert!(out.contains("old 1.0.0 is newer than 100 days"), "{out}");
+        let (code, out) = age("fraction", Some("x"), Some("1.5"))?;
+        assert_eq!(code, 1);
+        assert!(out.contains("finding: - | the age limit 1.5 is not"), "{out}");
+        let (code, out) = age("nolist", None, None)?;
+        let note = "note: dependency age not checked: no registry list prepared";
+        assert_eq!((code, out.trim()), (0, note));
+        let (code, out) = age("unreadable", Some("<missing>"), None)?;
+        assert_eq!((code, out.trim()), (1, "finding: - | registry list unreadable"));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    fn analyse(
+        name: &str,
+        file: &str,
+        program: &str,
+        args: &str,
+        line: &str,
+        exit: i32,
+    ) -> Result<(i32, String), String> {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+        let dir = std::env::temp_dir().join(format!("kapel-static-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(dir.join("bin")).map_err(|x| x.to_string())?;
+        let script = dir.join("check.sh");
+        std::fs::write(&script, CHECKS[6].3).map_err(|x| x.to_string())?;
+        std::fs::write(dir.join(file), "").map_err(|x| x.to_string())?;
+        if !program.is_empty() {
+            let tool = dir.join(program);
+            std::fs::create_dir_all(tool.parent().ok_or("no parent")?).map_err(|x| x.to_string())?;
+            std::fs::write(
+                &tool,
+                format!("#!/bin/sh\n[ -z '{args}' ] || [ \"$*\" = '{args}' ] || exit 2\necho '{line}'\nexit {exit}\n"),
+            )
+            .map_err(|x| x.to_string())?;
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).map_err(|x| x.to_string())?;
+        }
+        std::os::unix::fs::symlink("/usr/bin/sed", dir.join("bin/sed")).map_err(|x| x.to_string())?;
+        let out = Command::new("/bin/bash")
+            .arg(&script)
+            .current_dir(&dir)
+            .env("PATH", dir.join("bin"))
+            .output()
+            .map_err(|x| x.to_string())?;
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok((
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+        ))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_static_analysis_runs_the_analyser_of_each_stack() -> Result<(), String> {
+        let cargo = "bin/cargo";
+        let wrong = "src/lib.rs:7:5: error: this is wrong";
+        let (code, out) = analyse("red", "Cargo.toml", cargo, "", wrong, 101)?;
+        assert_eq!(code, 1);
+        assert!(out.contains("finding: src/lib.rs:7 | error: this is wrong"), "{out}");
+        assert_eq!(analyse("green", "Cargo.toml", cargo, "", wrong, 0)?.0, 0);
+        assert_eq!(analyse("none", "notes.txt", cargo, "", wrong, 101)?, (0, String::new()));
+        let (code, out) = analyse("python", "pyproject.toml", "", "", "", 0)?;
+        assert_eq!((code, out.trim()), (1, "finding: - | no analyser for python"));
+        let template = "-q -r . -f custom --msg-template finding: {relpath}:{line} | {test_id} {msg}";
+        let bandit = analyse(
+            "bandit",
+            "requirements.txt",
+            "bin/bandit",
+            template,
+            "finding: a.py:3 | B101 assert used",
+            1,
+        )?;
+        assert_eq!(bandit, (1, "finding: a.py:3 | B101 assert used\n".to_string()));
+        assert_eq!(
+            analyse("bandit-green", "requirements.txt", "bin/bandit", template, "", 0)?.0,
+            0
+        );
+        let (code, out) = analyse("ts-missing", "package.json", "", "", "", 0)?;
+        assert_eq!((code, out.trim()), (1, "finding: - | no analyser for typescript"));
+        let eslint = "node_modules/.bin/eslint";
+        let (code, out) = analyse(
+            "ts",
+            "package.json",
+            eslint,
+            ". -f unix",
+            "src/a.ts:4:2: Unexpected any [Error/no-explicit-any]",
+            1,
+        )?;
+        assert_eq!((code, out.trim()), (1, "finding: src/a.ts:4 | Unexpected any"));
+        assert_eq!(analyse("ts-green", "package.json", eslint, ". -f unix", "", 0)?.0, 0);
         Ok(())
     }
 
@@ -711,6 +913,38 @@ mod tests {
         let new = file("@pytest.mark.skip\ndef test_a():\n    assert 1\n");
         let found = kapel_code::testchange::weakened_tests(&old, &new, &parsed);
         assert_eq!(found, [kapel_gate::weaken::Weakening::Skipped("t.py::a".into())]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_security_questions_are_quality_rules_with_their_texts() -> Result<(), String> {
+        let all = elements();
+        for (id, start) in [
+            (
+                "question-security-rule",
+                "Does the change break one of the security rules",
+            ),
+            ("question-security-behaviour", "Does the change hold behaviour"),
+        ] {
+            let rule = all.iter().find(|e| e.id == id).ok_or("question is missing")?;
+            assert_eq!((rule.kind, rule.class), (ElementKind::Rule, Class::Quality));
+            assert!(rule.text.starts_with(start));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_tests_question_is_a_quality_rule_with_its_text() -> Result<(), String> {
+        let all = elements();
+        let rule = all
+            .iter()
+            .find(|e| e.id == "question-tests")
+            .ok_or("question-tests is missing")?;
+        assert_eq!((rule.kind, rule.class), (ElementKind::Rule, Class::Quality));
+        assert!(
+            rule.text
+                .starts_with("Do the tests cover the boundary values and the invalid inputs")
+        );
         Ok(())
     }
 }

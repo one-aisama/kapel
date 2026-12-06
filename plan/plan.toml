@@ -29102,7 +29102,7 @@ what = """R-147, R-158. In crates/kapel/src/wire_register.rs default_package giv
 id = "U-2620"
 item = "P-064"
 title = "Default system: the two reviewer questions on security, switched by one setting"
-deps = ["U-2618", "U-2619", "U-2601"]
+deps = ["U-2618", "U-2619", "U-2735"]
 files = ["templates/default-system/rules/question-security-rule.txt", "templates/default-system/rules/question-security-behaviour.txt", "crates/kapel/src/defaultsystem.rs", "crates/kapel-sessions/src/startreview.rs"]
 size = 85
 check = "cargo test -p kapel-sessions -p kapel"
@@ -29928,7 +29928,7 @@ what = """R-142, R-060, R-125. Defect S4: kapel register and kapel device connec
 id = "U-2697"
 item = "P-083"
 title = "Window: add an existing project (link action and core side)"
-deps = ["U-2696"]
+deps = ["U-2749"]
 files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel/src/pagescreation.rs"]
 size = 100
 check = "cargo test -p kapel-link action && cargo test -p kapel pagescreation"
@@ -30275,3 +30275,231 @@ files = ["crates/kapel/src/stepmail.rs", "crates/kapel/src/stepkeeper.rs"]
 size = 60
 check = "cargo test -p kapel -- stepmail stepkeeper"
 what = """R-109, R-010. Defect S1: owner_words (crates/kapel/src/stepmail.rs) must count, besides the owner words of the project, the events of kind owner_message of that project, so the keeper starts an attempt on a refused step when the count grew (stepkeeper.rs advance compares it to session.words). Tests: a keeper test where a refused step is retried after an owner_message, and an owner_words unit test (one word, two messages of this project, one message of another project). Draft: the dropped unit's code is on branch unit/U-2681 (`git show unit/U-2681:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-063: main red on Windows: test directory name holds quote characters
+
+[[unit]]
+id = "U-2730"
+item = "P-063"
+title = "weakening_check gate test: unit name without quote characters"
+deps = []
+files = ["crates/kapel-wire/src/gatepath.rs"]
+size = 10
+check = "cargo test -p kapel-wire"
+what = """In crates/kapel-wire/src/gatepath.rs the test weakening_check_off_runs_no_weakening_step_and_the_journal_says_why names its unit with format!("check-{check:?}"), which gives check-Some("off"); the name becomes a directory and Windows refuses quote characters in a file name (InvalidFilename). Build the name from plain words instead: check-off when the check is Some("off"), check-default when it is None. Change nothing else."""
+
+# ---------- units added by a sub-center for item P-025: Windows check of main red: wire_rules tests share one temp folder
+
+[[unit]]
+id = "U-2731"
+item = "P-025"
+title = "Each wire_rules test loads its rules from a folder of its own"
+deps = []
+files = ["crates/kapel/src/wire_rules.rs"]
+size = 20
+check = "cargo test -p kapel wire_rules"
+what = """In the tests of crates/kapel/src/wire_rules.rs the helper load builds its temp folder name from the process id and the length of the extra text only, so a_file_rule_without_kinds_loads_as_before and the_loaded_set_picks_by_the_project_kinds (both with an empty extra) write and read the same own.json at the same time; the Windows check of main failed on it (left (false, 0), right (true, 0)). Make the folder unique per call (a static atomic counter in the name next to the process id) and remove the folder at the end of load. No behaviour change outside tests. The test must stay as it is; verify by running the module's tests several times."""
+
+# ---------- units added by a sub-center for item P-081: SC-115: kinds of an existing project from its analysis (center request, R-111)
+
+[[unit]]
+id = "U-2732"
+item = "P-081"
+title = "The analysis of an existing project sets its kinds, each marked confirmed or assumed"
+deps = ["U-2629"]
+files = ["crates/kapel-reqs/src/kindsfound.rs", "crates/kapel-reqs/src/lib.rs"]
+size = 85
+check = "cargo test -p kapel-reqs"
+what = """Part of R-111, asked by the center: code rules apply by project kinds (key kinds in the project file: ui, database, api, web; empty means none of those rules). New pure module crates/kapel-reqs/src/kindsfound.rs (add to lib.rs): pub struct KindFinding { kind: String, mark: kapel_reqs::recovered::Mark, evidence: Vec<String> } ; pub fn check(findings: &[KindFinding]) -> Vec<String> naming problems: a kind outside ui, database, api, web; a repeated kind; a Confirmed or Assumed finding with no evidence path (relative, no '..'); a Gap mark (a kind is either found or not listed). pub fn parse(text: &str) -> Result<Vec<KindFinding>, String> from TOML (array of tables 'kind' with name, mark, evidence) read from .kapel/kinds-found.toml written by the analysis session; pub fn kinds_to_set(findings: &[KindFinding]) -> Vec<String> (sorted names of Confirmed ones only; Assumed ones are listed on the card for the owner's confirmation, not set). Tests: valid file; each problem; Assumed not set; empty file gives no kinds."""
+
+# ---------- units added by a sub-center for item P-082: SC-135: the description step sets the project kinds
+
+[[unit]]
+id = "U-2733"
+item = "P-082"
+title = "Steps: the description step sets the kinds of the project that pick its code rules"
+deps = ["U-2710"]
+files = ["crates/kapel-project/src/description.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/stepnotes.rs"]
+size = 100
+check = "cargo test -p kapel-project -- description"
+what = """R-023, R-109. Code rules apply by project kinds (key kinds in the project file, crates/kapel-project/src/localproject.rs: ui, database, api, web; empty means none). The new-project steps must set them: add to the Description struct (crates/kapel-project/src/description.rs) the field kinds: Vec<String> with #[serde(default)] (an old description file still parses), checked against the known kind names (an unknown name is a Problem the step reports); when the Description step passes (crates/kapel/src/wire_steps.rs, and the principles step if the rules core is built from kinds there: read how rulescore.rs and the Principles step use the project kinds) the project file keeps those kinds so the rules core built for the project holds the ui rules for a ui project and none for a small tool; the step note told to the creation agent (crates/kapel/src/stepnotes.rs) says to name the kinds in description.toml and that the owner sees them (also show them in the retelling or the step event data so the owner can see them in the journal). Tests, failing before: a description with kinds = ['ui'] passes the step and the project's kinds are ['ui'], the rules core of such a project holds the ui rules; a description with no kinds leaves none; an unknown kind is refused with its name; the step note mentions kinds."""
+
+# ---------- cut of U-2601 by the center: 212 added lines, over the size limit. U-2601 dropped; its draft is on unit/U-2601.
+
+[[unit]]
+id = "U-2734"
+item = "P-063"
+title = "Default system: the tests question as a rule element and the collection of added questions"
+deps = ["U-2599"]
+files = ["templates/default-system/rules/question-tests.txt", "crates/kapel/src/defaultsystem.rs", "crates/kapel-wire/src/sessionexec.rs"]
+size = 100
+check = "cargo test -p kapel -p kapel-wire"
+what = """Part of R-147 and R-157. From the draft take the content and the pure collection: templates/default-system/rules/question-tests.txt, the rule element question-tests in crates/kapel/src/defaultsystem.rs (kind Rule, class Quality) with its test, and the part of the draft in crates/kapel-wire/src/sessionexec.rs or a new small module that builds the Additions (added questions switched by the setting review_<name>_question, security rules) from the system's elements and the effective settings, without the starting of sessions yet. Tests: question on gives its text; off gives none; security rule texts appear."""
+
+[[unit]]
+id = "U-2735"
+item = "P-063"
+title = "The reviewer sessions get the added questions in their task"
+deps = ["U-2734"]
+files = ["crates/kapel-sessions/src/startreview.rs", "crates/kapel-wire/src/sessionexec.rs", "crates/kapel/src/fleetharness.rs", "crates/kapel/src/remoteharness.rs"]
+size = 100
+check = "cargo test -p kapel-sessions -p kapel-wire -p kapel"
+what = """Part of R-147. From the draft take the wiring: crates/kapel-sessions/src/startreview.rs start_review and start_batch_reviewer take the Additions and pass them to build_review_task_with; SessionExecutor start_review and start_batch compute the additions and refuse through self.refusal on error; the callers in crates/kapel/src/fleetharness.rs and crates/kapel/src/remoteharness.rs and the sessions test. Test: the task of a started reviewer holds the question when the setting is on and not when off."""
+
+# ---------- units added by a sub-center for item P-051: product faults of the second live check: P1 and P3
+
+[[unit]]
+id = "U-2736"
+item = "P-051"
+title = "A step that did not start gives no result"
+deps = []
+files = ["crates/kapel-runs/src/local.rs"]
+size = 80
+check = "cargo test -p kapel-runs"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. In crates/kapel-runs/src/local.rs, function exit_of (the Linux path): a step that goes through a non-empty limiter prefix creates a start marker file in the gate folder as the first thing its bash script does (a constant name such as `.kapel-step-started`; the step's own Step.run text stays unchanged, the marker command is added only when the command line is built). The runner removes the marker before each such step. When the process has ended and the marker is missing, the limiter or the sandbox failed before the step: exit_of returns None whatever the exit code (not Some(code), not a crash, not busy). A step that did start keeps today's handling (busy code, 124, signals, 126/127). A step without a prefix is unchanged. Tests (Linux only, like the neighbours): a prefix script that exits 1 without running the command gives None; a step `exit 1` through a working prefix gives Some(1); the busy-code tests still pass. The test of the first case must fail before the change."""
+
+[[unit]]
+id = "U-2737"
+item = "P-051"
+title = "The limiter's own error text of a step that did not start is kept"
+deps = ["U-2736"]
+files = ["crates/kapel-runs/src/local.rs"]
+size = 80
+check = "cargo test -p kapel-runs"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. In crates/kapel-runs/src/local.rs: GateRun gets a field `unstarted: Vec<Unstarted>` with `pub struct Unstarted { pub step: String, pub text: String }` (Debug, Clone, PartialEq, Eq). For a step through a non-empty prefix the stderr of the prefixed command goes to a file in the gate folder (removed before each such step; a constant name) instead of null (status_in sets stderr to null today: give it a way to keep a given stderr). When exit_of finds that the step did not start (the marker of the unit before this one is missing), the last 2000 bytes of that file (lossy UTF-8) are pushed to `unstarted` with the step name; a step that started never adds one. Every place that builds a GateRun gets `unstarted: Vec::new()` (the compiler names them; the Windows path adds none). Tests: a prefix script that prints `limiter: no scope` to stderr and exits 1 gives one Unstarted with that text and exit None; a started step gives an empty list."""
+
+[[unit]]
+id = "U-2738"
+item = "P-051"
+title = "The journal holds the end of a step that did not start"
+deps = ["U-2737"]
+files = ["crates/kapel/src/findingsjournal.rs", "crates/kapel/src/gatejob.rs"]
+size = 70
+check = "cargo test -p kapel findingsjournal"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. In crates/kapel/src/findingsjournal.rs, tell_ends takes the run's `unstarted: &[Unstarted]` (from kapel_runs::local) as a further argument: for each step of the gate with exit None that is in `unstarted`, it sends Told::Ended with exit None and tail `step did not start: ` followed by the text of the Unstarted (so gate_step_output is journaled with the marker and the limiter's own error text) instead of skipping the missing output file silently; other missing-file cases stay skipped. Hook-in last: crates/kapel/src/gatejob.rs passes run.unstarted at the call of tell_ends (about line 178). Tests: tell_ends with an Unstarted journals one gate_step_output holding the marker and the text and exit null; a real gate run with a limiter prefix that fails before the step gives gate outcome NoResult (not Red) and that journal event, through run_gate_report and the journal feed as the neighbouring tests do. The second test must fail before the change."""
+
+[[unit]]
+id = "U-2739"
+item = "P-051"
+title = "Setting edit_units_per_unit"
+deps = ["U-2738"]
+files = ["crates/kapel-metrics/src/settings.rs"]
+size = 20
+check = "cargo test -p kapel-metrics"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. In crates/kapel-metrics/src/settings.rs add the built-in default ('edit_units_per_unit', 3) with a comment: the most edit units one original unit gets from its reviews (the rest of the findings go to the project's notes). Update every test or list that enumerates the defaults or the declared settings (the compiler and the tests name them). Test: Settings::default().get('edit_units_per_unit') is Some(3)."""
+
+[[unit]]
+id = "U-2740"
+item = "P-051"
+title = "Findings of an edit unit's review go to the project's notes"
+deps = ["U-2739"]
+files = ["crates/kapel-wire/src/findings.rs"]
+size = 70
+check = "cargo test -p kapel-wire findings"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. In crates/kapel-wire/src/findings.rs, record_findings: when `unit` is itself an edit unit that came from a review finding (the journal holds an `edit_unit_added` event of the project whose unit is `unit`), each FINDING line of its review is recorded as a journal event of kind `project_note` (unit = the unit, commit set, data {id: '<unit>-N', source: 'review', origin_unit, origin_commit, file, lines, what, check}) and never as `edit_proposed`, so no edit unit or center case comes from it. Once per commit as today. Tests on a real journal: findings of a review of an original unit still give edit_proposed; findings of a review of the unit U-1-F1 (after edit_unit_added for it) give project_note events and no edit_proposed, and a second call for the same commit adds nothing. The second test must fail before the change."""
+
+[[unit]]
+id = "U-2741"
+item = "P-051"
+title = "At most edit_units_per_unit proposals per original unit, the rest go to the notes"
+deps = ["U-2740"]
+files = ["crates/kapel-wire/src/findings.rs"]
+size = 90
+check = "cargo test -p kapel-wire findings"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. In crates/kapel-wire/src/findings.rs, record_findings: read the setting edit_units_per_unit of the project with settings_from_events (crates/kapel-wire/src/settingslog.rs; default 3 when absent). A unit may have at most that many `edit_proposed` events over the whole journal; the finding lines beyond it are recorded as `project_note` events (same data shape as the notes of the unit before this one) and, once per original unit, ONE inbox item is raised for the owner with record_item (kind InboxKind::CenterQuestion, which the notifications window shows as Seen; id `edit-notes-<unit>`, title `Review findings of <unit> went to the project's notes: the limit of edit units is reached`, subject the unit, no waits_unit); a later call does not raise it again. Tests: with the setting 2 and a review of 4 findings, two edit_proposed, two project_note and exactly one inbox_item_added; a second review of the same unit with one more finding adds a project_note and no second inbox item; a project that changed the setting to 1 gets one proposal. The first test must fail before the change."""
+
+[[unit]]
+id = "U-2742"
+item = "P-051"
+title = "End-to-end test: findings on findings end"
+deps = ["U-2741"]
+files = ["crates/kapel/tests/edit_converge.rs"]
+size = 95
+check = "cargo test -p kapel --test edit_converge"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. New integration test file crates/kapel/tests/edit_converge.rs, built on the pattern of crates/kapel/tests/edit_fork.rs and line_slow.rs (stand-in claude and the real build loop). It replays the loop of the live check: a unit whose reviewer answers with FINDING lines every time, including for every edit unit it made, and a center that turns each proposal into an edit unit. It runs the loop until it is idle and shows that it ends: the number of units made from the original is at most edit_units_per_unit (default 3), no edit_proposed has an origin_unit that is itself an edit unit, the later findings are project_note events, and exactly one inbox item about the notes was raised. Keep the stand-in short; if the existing helpers of edit_fork.rs can be shared, reuse them without changing that file."""
+
+# ---------- units added by a sub-center for item P-051: product faults of the second live check: P2 and the GAP form
+
+[[unit]]
+id = "U-2743"
+item = "P-051"
+title = "Command check: is the unit's check a command the core can start"
+deps = []
+files = ["crates/kapel-wire/src/checkcmd.rs", "crates/kapel-wire/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-wire checkcmd"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. New module crates/kapel-wire/src/checkcmd.rs (pub mod in lib.rs): `pub fn startable(check: &str) -> Result<(), String>`. Refuses a blank check; refuses a check that bash cannot parse (run `bash -n -c <check>`, with the check passed as an argument, never through a shell string); then takes the first word of the check after any leading VAR=value assignments and accepts it only if bash knows it as a builtin, keyword, function or file found on the PATH (`bash -c 'type -t "$1"' _ <word>` prints a non-empty kind), or, for a word with a slash, an existing executable file. The Err text is one English sentence that names the word and says that a check must be a command and that prose belongs to the text of the unit. Tests: `cargo test -p kapel-wire` and `cargo test` pass; `Fix the parser so that it doesn't fail` is refused (syntax); `Make sure the parser handles empty input` is refused (first word not a program); blank is refused; `FOO=1 cargo test -p x -- y` and `grep -q a b || true` and `./run.sh` (when the file is made executable in a temp folder) are accepted. Note the form in a doc comment: it is the one place that decides what a check is."""
+
+[[unit]]
+id = "U-2744"
+item = "P-051"
+title = "A cut part without its own command inherits the check; a prose check is refused"
+deps = ["U-2743"]
+files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centercutapply.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. crates/kapel-wire/src/centeranswer.rs: a part's `check` may be blank in the center's answer (change `whole` so the blank check is no longer an error; the field keeps its type, with serde default so it may be left out). crates/kapel-wire/src/centercutapply.rs apply_cut: before anything is recorded, a blank part check becomes the check of the cut unit (`old.check` of the plan view); then every part's check goes through kapel_wire::checkcmd::startable and the first refusal is returned as ApplyError::Refused(`part N: <why>`), so the reason goes back to the center; a unit with a blank check whose part has none is refused too. The parts that are recorded in the center_decision data and used by the plan view are the resolved ones. Tests: a cut whose second part has a blank check gives parts that hold the cut unit's check in the decision data and in with_cuts; a cut with a prose check is refused and records nothing; the existing cut tests pass (their checks must be real commands: fix the test data if it holds placeholder words, e.g. `cargo test`). The prose test must fail before the change."""
+
+[[unit]]
+id = "U-2745"
+item = "P-051"
+title = "An edit unit is made only with a check that is a command"
+deps = ["U-2744"]
+files = ["crates/kapel-wire/src/editfork.rs"]
+size = 50
+check = "cargo test -p kapel-wire editfork"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. crates/kapel-wire/src/editfork.rs apply_mark: when the mark's check is not blank and kapel_wire::checkcmd::startable refuses it, return ApplyError::Refused(`proposal <id>: <why>`) before anything is recorded (no closing center_decision, so the center may answer again); a blank check goes to the project as today. Fix the existing test data of the module if it holds a check that is not a command (use `cargo test`). Tests: a mark with a prose check and small, one file, 9 lines is refused and the proposal stays open; the same mark with `cargo test -p x` makes the unit. The first test must fail before the change."""
+
+[[unit]]
+id = "U-2746"
+item = "P-051"
+title = "The center is told that a check is a command and how a GAP rule is written"
+deps = ["U-2745"]
+files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/reportcase.rs"]
+size = 40
+check = "cargo test -p kapel-wire"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. crates/kapel-wire/src/centeranswer.rs ANSWER_FORMAT: say plainly (a) the check of a unit, of a cut part and of an edit is one command that the program starts as it is (for example `cargo test -p parser`), never a sentence; prose belongs in `what`; (b) a cut part may leave its check out to inherit the check of the cut unit; (c) in a GAP line the rule is `R-` and three digits taken from the requirements (for example R-014), never a name or a word; a gap in no numbered rule is not written as a GAP. Also add the sentence (c) to the sub-center report prompt in crates/kapel-wire/src/reportcase.rs (the text that shows the GAP form, about line 45). Tests: ANSWER_FORMAT contains the three statements (assert on short key phrases); the report case prompt contains the R-NNN sentence; the existing prompt tests pass."""
+
+[[unit]]
+id = "U-2747"
+item = "P-051"
+title = "End-to-end test: a prose check is refused and the loop ends"
+deps = ["U-2746"]
+files = ["crates/kapel/tests/check_command.rs"]
+size = 80
+check = "cargo test -p kapel --test check_command"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. New integration test file crates/kapel/tests/check_command.rs, on the pattern of crates/kapel/tests/edit_fork.rs (stand-in claude, real loop). It replays the first part of the live check: the stand-in center answers a case with an edit whose check is a sentence, then with a cut whose parts hold prose checks; the program refuses each with the reason (center_decision_refused in the journal naming that a check must be a command), and when the center answers with a real command the unit is made; a cut part with a blank check holds the cut unit's check. Assert that no unit holding a prose check ever appears in the plan view and that the number of units made is the small count the answers allow."""
+
+# ---------- cut of U-2696 by the center: over size (about 250 lines): register half and device connect half. U-2696 dropped; its draft is on unit/U-2696.
+
+[[unit]]
+id = "U-2748"
+item = "P-083"
+title = "Register works while a core runs and the running core serves the new project"
+deps = ["U-2695"]
+files = ["crates/kapel/src/wire_register.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/wire_projectcli.rs"]
+size = 100
+check = "cargo test -p kapel -- wire_register serve"
+what = """R-142, R-060, R-125. kapel register sends its request to the running core over its socket as an owner command (register_project); the core records the registration with its own journal handle, including the project's local folder (journaled_folders needs it); without a core it works as today. The running core serves the newly registered local project without a restart: serve_loop_serving (crates/kapel/src/drive.rs) ticks a small Newcomers struct (crates/kapel/src/serve.rs) that applies such commands and, when the count of project_registered events grows, calls journaled_drivers and adds the new drivers. Tests: register against a stand-in core records project_registered once and the loop has a driver for the folder; the old test that expected a refusal from a running core is rewritten. Draft: the dropped unit's code is on branch unit/U-2696 (`git show unit/U-2696:<path>`); take only this part."""
+
+[[unit]]
+id = "U-2749"
+item = "P-083"
+title = "Device connect works while a core runs"
+deps = ["U-2748"]
+files = ["crates/kapel/src/main.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/wire_register.rs"]
+size = 80
+check = "cargo test -p kapel -- wire_register serve"
+what = """R-142, R-125. kapel device connect sends its request to the running core as an owner command (connect_device) that the core's Newcomers tick applies with its own journal handle and records device_added; without a core it works as today (connect_in holds the logic that sat in main.rs). Test: against a stand-in core device connect records device_added, with an ssh stand-in. Draft: the dropped unit's code is on branch unit/U-2696 (`git show unit/U-2696:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-051: main is red on Windows: checkcmd.rs uses Unix-only permission APIs
+
+[[unit]]
+id = "U-2750"
+item = "P-051"
+title = "Command check builds on Windows: Unix permission bits only under cfg(unix)"
+deps = []
+files = ["crates/kapel-wire/src/checkcmd.rs"]
+size = 30
+check = "cargo test -p kapel-wire checkcmd"
+what = """crates/kapel-wire/src/checkcmd.rs fails to compile on Windows: `use std::os::unix::fs::PermissionsExt`, `permissions().mode()` in known_word and `Permissions::from_mode` in the test. Fix: remove the top-level PermissionsExt import; put the executable-bit test in a small helper `is_executable(meta: &std::fs::Metadata) -> bool` with two cfg variants: under cfg(unix) it uses PermissionsExt (import inside that variant) and checks `mode() & 0o111 != 0`; under cfg(not(unix)) it returns true for a file (Windows has no executable bit). known_word uses `m.is_file() && is_executable(&m)`. In the tests, mark executable_path_is_accepted_only_when_executable with #[cfg(unix)] and import PermissionsExt inside it (or inside a cfg(unix) block). Behaviour on Unix is unchanged; the existing tests pass."""

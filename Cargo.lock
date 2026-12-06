@@ -668,6 +668,9 @@ name = "kapel-merge"
 version = "0.1.0"
 dependencies = [
  "kapel-model",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

@@ -80,7 +80,7 @@ fn a_remark_and_a_declined_version_put_items_into_the_plan() -> R {
     assert!(sh.status()?.success());
     let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
     let (repo, log) = (dir.join("repo"), dir.join("core.log"));
-    let version = publish_version(&mut Core::open(&journal)?, "sample", "aaa")?;
+    let version = publish_version(&mut Core::open(&journal)?, "sample", "aaa", &[])?;
     let number = version.to_string();
 
     let mut path = dir.join("bin").into_os_string();

@@ -11,20 +11,23 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+/// What every error of the reviewer run starts with: the reviewer failed, not the requirements.
+pub const REVIEWER_FAILED: &str = "the reviewer could not give a verdict: ";
+
 /// Reads the turn lines of `session` until its result; gives the text of the result.
 async fn result_text(session: &mut Session) -> Result<String, String> {
     while let Some(line) = session.next().await {
-        match line.map_err(|e| e.to_string())? {
+        match line.map_err(|e| format!("{REVIEWER_FAILED}{e}"))? {
             Incoming::Result {
                 is_error: true,
                 subtype,
                 ..
-            } => return Err(format!("the review ended with {subtype}")),
+            } => return Err(format!("{REVIEWER_FAILED}the review ended with {subtype}")),
             Incoming::Result { text, .. } => return Ok(text),
             _ => {}
         }
     }
-    Err("the reviewer exited before its answer".into())
+    Err(format!("{REVIEWER_FAILED}the reviewer exited before its answer"))
 }
 
 /// The record of a review session `session`: a reviewer with default permissions in `folder`.
@@ -61,7 +64,7 @@ pub fn review_requirements(
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(|e| format!("the review runtime: {e}"))?;
+        .map_err(|e| format!("{REVIEWER_FAILED}the review runtime: {e}"))?;
     let refused = Arc::new(AtomicBool::new(false));
     let flag = refused.clone();
     let rule = Box::new(move |request: &Incoming| match request {
@@ -74,27 +77,33 @@ pub fn review_requirements(
     let text = runtime.block_on(async {
         let mut session = Session::start("sh", &args, &[], &[], rule)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("{REVIEWER_FAILED}{e}"))?;
         let ask = format!(
-            "Review these project requirements as a strict reviewer: are they clear, complete, consistent and testable?\n\
+            "Review these project requirements.\n\
              {}\n\
-             Answer with the first line exactly 'VERDICT: pass' or 'VERDICT: fail', then the reasons.\n\n{requirements}",
+             Judge the requirements as written. Point only at an unclear, contradictory or untestable statement, or at something that is more complex than needed now. \
+             Never ask for new features, new cases, new limits or more detail than the requirements need. \
+             Raise a point only when a builder could not build the requirement as it stands.\n\
+             Answer with the first line exactly 'VERDICT: pass' or 'VERDICT: fail', then the reasons (at most five, each naming its requirement id).\n\n{requirements}",
             kapel_reqs::assignment::review_conditions()
         );
         let run = async {
-            session.send_user_message(&ask).await.map_err(|e| e.to_string())?;
+            session
+                .send_user_message(&ask)
+                .await
+                .map_err(|e| format!("{REVIEWER_FAILED}{e}"))?;
             result_text(&mut session).await
         };
         let text = tokio::time::timeout(timeout, run)
             .await
-            .unwrap_or_else(|_| Err("the review timed out".into()));
+            .unwrap_or_else(|_| Err(format!("{REVIEWER_FAILED}the review timed out")));
         drop(session.close().await);
         text
     })?;
     if refused.load(Ordering::Relaxed) {
-        return Err("the reviewer asked for a tool".into());
+        return Err(format!("{REVIEWER_FAILED}the reviewer asked for a tool"));
     }
-    parse_verdict(&text).ok_or_else(|| "the answer has no verdict on its first line".into())
+    parse_verdict(&text).ok_or_else(|| format!("{REVIEWER_FAILED}the answer has no verdict on its first line"))
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -143,6 +152,13 @@ done
         let seen = seen?;
         assert!(seen.contains("Is it more complex than needed now?"), "{seen}");
         assert!(seen.contains("Do not touch style."), "{seen}");
+        assert!(
+            seen.contains(
+                "Never ask for new features, new cases, new limits or more detail than the requirements need."
+            ),
+            "{seen}"
+        );
+        assert!(!seen.to_lowercase().contains("strict"), "{seen}");
         Ok(())
     }
 
@@ -168,8 +184,8 @@ done
             Duration::from_millis(300),
         );
         drop(std::fs::remove_dir_all(&dir));
-        assert!(unreadable.is_err_and(|e| e.contains("no verdict")));
-        assert!(silent.is_err_and(|e| e.contains("timed out")));
+        assert!(unreadable.is_err_and(|e| e.starts_with(REVIEWER_FAILED) && e.contains("no verdict")));
+        assert!(silent.is_err_and(|e| e.starts_with(REVIEWER_FAILED) && e.contains("timed out")));
         Ok(())
     }
 }
