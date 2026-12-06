@@ -47,6 +47,8 @@ fn connected_records(events: &[Recorded]) -> Vec<ConnectionRow> {
             harness: c.harness.clone(),
             device: c.device.clone(),
             login: c.login.clone(),
+            model: String::new(),
+            effort: String::new(),
         }
     });
     row.collect()

@@ -67,6 +67,8 @@ fn settings_connections(events: &[Recorded], project: &str) -> Vec<ConnectionRow
                 harness: of(|c| &c.harness),
                 device: of(|c| &c.device),
                 login: of(|c| &c.login),
+                model: String::new(),
+                effort: String::new(),
             }
         })
     };
@@ -496,6 +498,9 @@ impl<L: Live> Pages for Backend<L> {
                 remarkaction::remark(core, &plan, project, version.as_deref(), text)
             }
             Action::ChangeView { project, text } => viewaction::change(core, project, text),
+            Action::PlanItemOutcome { .. } | Action::SetConnectionChoice { .. } => {
+                Err(Refusal::Unavailable("not served yet".to_string()))
+            }
         }
     }
 }
