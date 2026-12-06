@@ -74,8 +74,9 @@ fn env_refusal(error: EnvLifeError) -> Refusal {
     }
 }
 
-/// Connects the environment.
-pub fn connect_env(core: &mut Core, name: &str) -> Result<Done, Refusal> {
+/// Connects the environment after the live side checked the local device again.
+pub fn connect_env(core: &mut Core, live: &mut impl Live, name: &str) -> Result<Done, Refusal> {
+    live.recheck_local(core);
     connect_environment(core, name).map_err(env_refusal)?;
     Ok(done(core, "environment_connected", None))
 }
@@ -167,7 +168,7 @@ mod tests {
             model: None,
         };
         core.record(registration_event(&reg, owner)?)?;
-        let first = connect_env(&mut core, "claude_code").map_err(|e| format!("{e:?}"))?;
+        let first = connect_env(&mut core, &mut Cards(vec![]), "claude_code").map_err(|e| format!("{e:?}"))?;
         assert!(first.seq.is_some());
         let refused = disconnect_env(&mut core, "claude_code");
         assert!(
