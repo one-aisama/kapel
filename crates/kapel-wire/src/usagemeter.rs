@@ -55,7 +55,11 @@ pub fn default_login_percent(events: &[Recorded], runs_default: impl Fn(&str) ->
         let Some(data) = event.data.as_ref().filter(|_| event.kind == "rate_limit") else {
             continue;
         };
-        if data["connection"].as_str().is_none_or(&runs_default) {
+        let counts = match data["connection"].as_str() {
+            Some(connection) => runs_default(connection),
+            None => event.device.as_deref().is_none_or(|device| device == "local"),
+        };
+        if counts {
             latest.insert(data["kind"].as_str(), (at, data));
         }
     }
@@ -178,6 +182,24 @@ mod tests {
         later.push(hand_over());
         let freest = journaled("freest", later)?;
         assert_eq!(project_percent(&freest, "p", 99, None), Some(20));
+        Ok(())
+    }
+
+    fn unnamed(percent: u32, device: Option<&str>) -> Event {
+        let data = json!({"kind": "five_hour", "status": "allowed", "resets_at": 100, "percent": percent});
+        let mut event = draft_in("kapel", "rate_limit", Role::Program, None, data);
+        event.device = device.map(str::to_string);
+        event
+    }
+
+    #[test]
+    fn the_default_login_ignores_readings_of_other_devices() -> R {
+        let remote = journaled("default-remote", vec![unnamed(99, Some("laptop"))])?;
+        assert_eq!(default_login_percent(&remote, |_| false, 99), None);
+        let both = journaled("default-both", vec![unnamed(34, None), unnamed(99, Some("laptop"))])?;
+        assert_eq!(default_login_percent(&both, |_| false, 99), Some(34));
+        let local = journaled("default-local", vec![unnamed(34, Some("local"))])?;
+        assert_eq!(default_login_percent(&local, |_| false, 99), Some(34));
         Ok(())
     }
 
