@@ -30503,3 +30503,135 @@ files = ["crates/kapel-wire/src/checkcmd.rs"]
 size = 30
 check = "cargo test -p kapel-wire checkcmd"
 what = """crates/kapel-wire/src/checkcmd.rs fails to compile on Windows: `use std::os::unix::fs::PermissionsExt`, `permissions().mode()` in known_word and `Permissions::from_mode` in the test. Fix: remove the top-level PermissionsExt import; put the executable-bit test in a small helper `is_executable(meta: &std::fs::Metadata) -> bool` with two cfg variants: under cfg(unix) it uses PermissionsExt (import inside that variant) and checks `mode() & 0o111 != 0`; under cfg(not(unix)) it returns true for a file (Windows has no executable bit). known_word uses `m.is_file() && is_executable(&m)`. In the tests, mark executable_path_is_accepted_only_when_executable with #[cfg(unix)] and import PermissionsExt inside it (or inside a cfg(unix) block). Behaviour on Unix is unchanged; the existing tests pass."""
+
+# ---------- units added by a sub-center for item P-064: SC-137: gate security checks get real advisory and registry lists; a missing check tool gives no result, not red
+
+[[unit]]
+id = "U-2751"
+item = "P-064"
+title = "Gate lists: dependencies read from Cargo.lock and requirements text"
+deps = []
+files = ["crates/kapel-runs/src/listdeps.rs", "crates/kapel-runs/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-runs listdeps"
+what = """New module crates/kapel-runs/src/listdeps.rs (add `pub mod listdeps;` to lib.rs). Pure functions, no I/O: `Eco` enum (Cargo, PyPi), `Dep {eco, name, version}`, `cargo_lock_deps(text)` (only packages whose source starts with registry+), `requirements_deps(text)` (lines name==version, same reading as templates/default-system/checks/dependency_audit.sh), `all_deps(folder_files)` that merges and dedups. Tests with sample texts, including a git source and a comment line."""
+
+[[unit]]
+id = "U-2752"
+item = "P-064"
+title = "Gate lists: advisory request and reply of the OSV service"
+deps = ["U-2751"]
+files = ["crates/kapel-runs/src/listosv.rs", "crates/kapel-runs/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-runs listosv"
+what = """New module crates/kapel-runs/src/listosv.rs (mod line in lib.rs). Pure: `osv_query_body(&[Dep]) -> String` (the batch query JSON of the OSV service: package name, ecosystem crates.io or PyPI, version), `osv_ids(reply_text, count) -> Option<Vec<Vec<String>>>` (vulnerability ids per query), `osv_severity(vuln_json) -> String` (lowercase critical|high|medium|low from the database_specific severity; absent means "high", a decision: a vulnerability with no stated severity must not slip under the high level), `advisory_lines(deps, ids, severities) -> String` in the format package|version|severity|id. Tests with sample JSON. Uses serde_json."""
+
+[[unit]]
+id = "U-2753"
+item = "P-064"
+title = "Gate lists: registry address and publish time per dependency"
+deps = ["U-2751"]
+files = ["crates/kapel-runs/src/listreg.rs", "crates/kapel-runs/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-runs listreg"
+what = """New module crates/kapel-runs/src/listreg.rs (mod line in lib.rs). Pure: `registry_url(&Dep) -> String` (crates.io API page of the crate, PyPI JSON page of the project), `published_secs(&Dep, body) -> Option<u64>` (the publish time of that exact version as seconds since 1970; hand-written parser of an ISO 8601 time with fraction and offset, no new crate), `registry_line(&Dep, secs) -> String` in the format package|version|published read by templates/default-system/checks/dependency_age.sh. A version absent from the reply gives None (the check then finds it missing). Tests with sample JSON."""
+
+[[unit]]
+id = "U-2754"
+item = "P-064"
+title = "Gate lists: fetch both list files outside the sandbox"
+deps = ["U-2752", "U-2753"]
+files = ["crates/kapel-runs/src/listfetch.rs", "crates/kapel-runs/src/lib.rs", "crates/kapel-runs/src/prepare.rs"]
+size = 100
+check = "cargo test -p kapel-runs listfetch"
+what = """New module crates/kapel-runs/src/listfetch.rs (mod line in lib.rs). `fetch_lists(folder, dest, host, secs, fetch) -> Lists {advisory: Option<PathBuf>, registry: Option<PathBuf>}`: reads the Cargo.lock and requirements*.txt files of the folder (regular files only, no links), builds the requests with listdeps/listosv/listreg, gets the pages through the injected `fetch: &dyn Fn(Request) -> Option<String>` (Request = GET or POST with body), writes the two files into `dest` and returns their paths; a list is None when no dependency exists or a fetch failed (never invented data). Also `curl_fetch(host, deadline)` returning the real fetcher: runs the curl program outside the sandbox with a cleared environment, https only, no project code, a time limit, as `isolated` in prepare.rs does (reuse or make `isolated` pub(crate)). Tests use a fake fetcher only; no network in tests."""
+
+[[unit]]
+id = "U-2755"
+item = "P-064"
+title = "Gate prepare step fetches the lists and the checks read them"
+deps = ["U-2754"]
+files = ["crates/kapel-runs/src/local.rs", "crates/kapel-runs/src/prepare.rs", "crates/kapel-runs/src/sandbox.rs"]
+size = 90
+check = "cargo test -p kapel-runs local"
+what = """Hook-in. In crates/kapel-runs/src/local.rs run_gate_telling, after `prepared` succeeded and only when the sandbox has the new `Prepare::Lists` entry (add the variant to prepare.rs; `Prepare::run` of it does nothing and gives Some(0); add it to the Default of Sandbox next to CargoFetch; the prepared() loop skips it), call listfetch::fetch_lists outside the sandbox into a `kapel-lists` folder inside the sandbox build folder (or the store when no build folder), and put KAPEL_ADVISORY_LIST and KAPEL_REGISTRY_LIST (only the lists that exist) into a clone of the sandbox vars before the steps run. A failed fetch leaves the variables unset: the scripts then print their note as today. Tests: a step prints the variable (fake fetcher through a test hook, no network); steps of a sandbox without Prepare::Lists see none. Existing tests that use Sandbox::default() with a Cargo.lock must not reach the network: pass prepare: vec![] there or make the real fetcher skip in test builds."""
+
+[[unit]]
+id = "U-2756"
+item = "P-064"
+title = "Missing check tool: exit code and report file reading"
+deps = []
+files = ["crates/kapel-runs/src/toolmiss.rs", "crates/kapel-runs/src/lib.rs"]
+size = 55
+check = "cargo test -p kapel-runs toolmiss"
+what = """New module crates/kapel-runs/src/toolmiss.rs (mod line in lib.rs). Constants `TOOL_MISSING_EXIT: i32 = 78` and `REPORT_VAR = "KAPEL_TOOL_REPORT"`, and `read_report(path) -> Vec<String>`: reads lines of the form `missing-tool: <name>`, keeps names of letters, digits, dash, underscore and dot only (at most 64 chars, at most 16 names), sorted and unique; a missing or unreadable file gives an empty list. Tests."""
+
+[[unit]]
+id = "U-2757"
+item = "P-064"
+title = "Static analysis check: a missing analyser gives no result"
+deps = ["U-2756"]
+files = ["templates/default-system/checks/static_analysis.sh", "crates/kapel/src/defaultsystem.rs"]
+size = 70
+check = "cargo test -p kapel defaultsystem"
+what = """In templates/default-system/checks/static_analysis.sh the function no_analyser must not make the check red: it appends `missing-tool: <tool>` (bandit for python, eslint for typescript, cargo-clippy for rust when the cargo clippy command is absent) to the file named by KAPEL_TOOL_REPORT when that variable is set, prints a note line naming the tool, and the script ends with exit code 78 when a tool was missing and no finding was made (findings still exit 1). Update the tests in crates/kapel/src/defaultsystem.rs that expect red for a missing analyser: they now expect exit 78 and the report line; add a test that a present analyser with a finding still gives exit 1."""
+
+[[unit]]
+id = "U-2758"
+item = "P-064"
+title = "Gate run: exit 78 is no result and the missing tools are told"
+deps = ["U-2755", "U-2756"]
+files = ["crates/kapel-runs/src/local.rs", "crates/kapel/src/fastverdict.rs", "crates/kapel/src/gatetests.rs", "crates/kapel/src/wire_weakening.rs", "crates/kapel/src/retryplace.rs"]
+size = 90
+check = "cargo test -p kapel-runs local"
+what = """Hook-in in crates/kapel-runs/src/local.rs (after the lists hook-in unit): in exit_of, code TOOL_MISSING_EXIT gives None (no result, not a crash); each step gets KAPEL_TOOL_REPORT set to a file in the gate's private folder (same place as the lists), read with toolmiss::read_report after the step; add `pub missing_tools: Vec<String>` to GateRun (update every GateRun literal in crates, they are few) filled with the names. Test: a step that writes the report line and exits 78 gives no result and the name."""
+
+[[unit]]
+id = "U-2759"
+item = "P-064"
+title = "Tools to install: pure list and note from a device card's programs"
+deps = []
+files = ["crates/kapel-env/src/toolneed.rs", "crates/kapel-env/src/lib.rs"]
+size = 50
+check = "cargo test -p kapel-env toolneed"
+what = """New module crates/kapel-env/src/toolneed.rs (mod line in lib.rs). `tools_to_install(needed: &[String], programs: &BTreeMap<String,String>) -> Vec<String>` (the needed names the card does not list, sorted, unique) and `install_note(tools) -> Option<String>` (one English line `install: a, b` or None). Pure. Tests."""
+
+[[unit]]
+id = "U-2760"
+item = "P-064"
+title = "Environment package install plan names the tools to install"
+deps = ["U-2759"]
+files = ["crates/kapel-env/src/package.rs"]
+size = 50
+check = "cargo test -p kapel-env package"
+what = """In crates/kapel-env/src/package.rs add `pub tools: Vec<String>` to InstallPlan (empty from plan_install) and `with_tools(self, needed: &[String], programs: &BTreeMap<String,String>) -> Self` that fills it with toolneed::tools_to_install. The plan stays installable: a missing tool never makes the plan an error (R-083 stays: only the package version blocks). Test: plan with a missing tool still Ok and lists it; with none, empty. Update literals of InstallPlan if any."""
+
+[[unit]]
+id = "U-2761"
+item = "P-064"
+title = "Device check: a missing tool is a non-blocking event naming the tool"
+deps = ["U-2759"]
+files = ["crates/kapel-env/src/devicecheck.rs"]
+size = 45
+check = "cargo test -p kapel-env devicecheck"
+what = """In crates/kapel-env/src/devicecheck.rs add `tool_event(device, missing: &[String]) -> Option<EnvEvent>` (kind "tool_missing", data {"tools": [...]}, None for an empty list). check_device and Gate are unchanged: a missing tool never withholds work. Tests: event content; check_device still Allowed with the right version."""
+
+[[unit]]
+id = "U-2762"
+item = "P-064"
+title = "Missing tools of a gate run: one journal event and one owner notification"
+deps = ["U-2758", "U-2760"]
+files = ["crates/kapel/src/wire_toolmiss.rs", "crates/kapel/src/suite.rs", "crates/kapel/src/fullrunner.rs"]
+size = 95
+check = "cargo test -p kapel wire_toolmiss"
+what = """New file crates/kapel/src/wire_toolmiss.rs (mod line in main/lib as the other wire_ files do): `record_missing_tools(core, project, tools: &[String])` writes a journal event of kind tool_missing per tool (data: the tool and the install note from kapel_env::toolneed) and raises ONE owner notification per project and tool (look how crates/kapel/src/wire_guard.rs record_full_crashes and the inbox items of crates/kapel/src/host.rs do it); a tool already told for the project is not told again (read the journal for it). Call it where the gate runs of crates/kapel/src/suite.rs and fullrunner.rs read the GateRun (a small hook-in). Test: two runs missing the same tool give one event and one notification."""
+
+[[unit]]
+id = "U-2763"
+item = "P-064"
+title = "Device card page names the tool to install"
+deps = ["U-2758", "U-2761"]
+files = ["crates/kapel/src/devcard.rs"]
+size = 60
+check = "cargo test -p kapel devcard"
+what = """Where crates/kapel/src/devcard.rs builds the device card shown to the owner, add the line from kapel_env::toolneed::install_note for the tools the journal's tool_missing events name that this device's programs lack, so the card says what to install. Test with a card and one such event; a card with all tools shows no line."""
