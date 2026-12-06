@@ -22,6 +22,9 @@ use crate::store::ProjectStore;
 use crate::storeuse::StoreLock;
 use crate::winstep;
 
+/// File that a step through a limiter creates first; without it the step never started.
+const STARTED_MARKER: &str = ".kapel-step-started";
+
 /// Exit code by which the limiter says it is busy, unless the config names another.
 const DEFAULT_BUSY_CODE: i32 = 78;
 
@@ -276,10 +279,18 @@ fn exit_of(
     if cancel.is_some() {
         command.arg("--foreground");
     }
+    let marker = folder.join(STARTED_MARKER);
+    let script = if prefix.is_empty() {
+        step.run.clone()
+    } else {
+        // A leftover marker would say that a step that did not start did start.
+        drop(fs::remove_file(&marker));
+        format!(": > {STARTED_MARKER}\n{}", step.run)
+    };
     command
         .args(["-k", "5", &step.timeout_secs.to_string()])
         .args(&wrap)
-        .args(["bash", "-c", &step.run]);
+        .args(["bash", "-c", &script]);
     let status = status_in(folder, &mut command, cancel);
     // What a cancelled step ended with says nothing about it.
     if is_set(cancel) {
@@ -288,6 +299,10 @@ fn exit_of(
     let code = status?.code()?;
     let busy = !prefix.is_empty() && code == limiter.busy_code;
     *limiter_busy |= busy;
+    // The limiter or the sandbox failed before the step: whatever the code, no result.
+    if !prefix.is_empty() && !marker.exists() {
+        return None;
+    }
     // 126 and 127 are a script that cannot be executed or found; they stay red.
     if !busy && matches!(code, 126 | 127 | 129..=192) {
         crashed.push(Crashed {
@@ -699,6 +714,27 @@ mod tests {
         assert!(!report(step("exit 42", false)).limiter_busy);
         let light = [step("exit 42", false)];
         assert_eq!(exits(&folder, &light, &limiter), [Some(42)]);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_step_that_did_not_start_gives_no_result() -> std::io::Result<()> {
+        let folder = Folder::new("unstarted")?;
+        std::fs::write(folder.0.join("fail.sh"), "exit 1\n")?;
+        let failing = Limiter {
+            prefix: vec!["bash".to_owned(), "fail.sh".to_owned()],
+            ..Limiter::default()
+        };
+        let run = run_gate_report(&folder.0, &[step("true", true)], &failing, &Sandbox::default());
+        assert_eq!((run.gate.steps[0].exit, run.crashed), (None, Vec::new()));
+        let working = Limiter {
+            prefix: ["bash", "-c", r#""$@"; exit $?"#, "limiter"]
+                .map(str::to_owned)
+                .to_vec(),
+            ..Limiter::default()
+        };
+        assert_eq!(exits(&folder, &[step("exit 1", true)], &working), [Some(1)]);
         Ok(())
     }
 
