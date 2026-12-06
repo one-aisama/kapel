@@ -403,6 +403,32 @@ impl Live for HostLive {
         read_local(self.folder(project)?).ok().map(|(_, file)| file)
     }
 
+    fn main_texts(&mut self, project: &str) -> Option<(String, Vec<(String, String)>)> {
+        let (repo, file) = read_local(self.folder(project)?).ok()?;
+        let requirements = std::fs::read_to_string(repo.join(&file.requirements)).ok()?;
+        let mut git = std::process::Command::new("git");
+        let listed = git.args(["ls-files", "-z"]).current_dir(&repo).output().ok()?;
+        if !listed.status.success() {
+            return None;
+        }
+        let mut files = Vec::new();
+        for path in listed.stdout.split(|byte| *byte == 0).filter(|path| !path.is_empty()) {
+            let Ok(path) = std::str::from_utf8(path) else {
+                continue;
+            };
+            let full = repo.join(path);
+            // A link could lead out of the checkout and a submodule is a folder: neither is a text of it.
+            let found = std::fs::symlink_metadata(&full).ok()?;
+            if !found.is_file() || found.len() >= 200 * 1024 {
+                continue;
+            }
+            if let Ok(text) = String::from_utf8(std::fs::read(&full).ok()?) {
+                files.push((path.to_string(), text));
+            }
+        }
+        Some((requirements, files))
+    }
+
     fn repository(&mut self, project: &str) -> Option<String> {
         self.folder(project).and_then(pagesdocs::repository)
     }
@@ -842,6 +868,29 @@ mod tests {
             ..new
         };
         assert_eq!(live.folder_fit(&far), Ok(()));
+        Ok(())
+    }
+
+    #[test]
+    fn main_texts_gives_the_requirements_and_the_tracked_text_files() -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, repo) = sample("pagesmaintexts")?;
+        let marked = "// R-001\n#[test]\nfn one() {}\n";
+        std::fs::write(repo.join("test.rs"), marked)?;
+        std::fs::write(repo.join("binary"), [0xff, 0xfe])?;
+        std::fs::write(repo.join("large"), "a".repeat(200 * 1024))?;
+        let git = std::process::Command::new("git")
+            .args(["add", "requirements.md", "test.rs", "binary", "large"])
+            .current_dir(&repo)
+            .status()?;
+        assert!(git.success());
+        let served = Some(("other".to_string(), repo));
+        let host = Arc::new(Host::new()?);
+        let mut live = HostLive::new(host.clone()).with_further(host, served, None);
+        let (requirements, files) = live.main_texts("other").ok_or("no texts")?;
+        assert_eq!(requirements, "### R-001 One\n");
+        let expected = [("requirements.md", "### R-001 One\n"), ("test.rs", marked)];
+        assert_eq!(files, expected.map(|(path, text)| (path.to_string(), text.to_string())));
+        assert_eq!(live.main_texts("unknown"), None);
         Ok(())
     }
 
