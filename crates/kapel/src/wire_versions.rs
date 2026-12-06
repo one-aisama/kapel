@@ -2,16 +2,18 @@
 
 use kapel_core::core::Core;
 use kapel_journal::Recorded;
+use kapel_merge::changelog::{Entry, Group};
 use kapel_merge::growth::Kind;
 use kapel_merge::version::Version;
-use kapel_plan::ChangeKind;
 use kapel_plan::PlanFile;
+use kapel_plan::{ChangeGroup, ChangeKind};
 use kapel_project::localproject::LocalProject;
 use kapel_wire::versionanswer::{Answered, answer_version as apply_answer};
-use kapel_wire::versions::{VersionsError, publish_version};
+use kapel_wire::versions::{VersionsError, publish_version_noted};
 
-/// The kinds of the `plan` units merged into the green snapshot headed at `commit`; a unit without a kind is a fix.
-fn snapshot_kinds(core: &Core, plan: &PlanFile, commit: &str) -> Vec<Kind> {
+/// The kinds and the lines of the list of changes of the `plan` units merged into the green snapshot headed at
+/// `commit`; a unit without a kind is a fix. A line without a group is Fixed for a fix and Added for other kinds.
+fn snapshot_kinds(core: &Core, plan: &PlanFile, commit: &str) -> (Vec<Kind>, Vec<Entry>) {
     let mut green = core.events_after(0).iter().map(Recorded::event);
     let green = green.rfind(|e| e.kind == "snapshot_green" && e.commit.as_deref() == Some(commit));
     let units = green.and_then(|e| e.data.as_ref()?["units"].as_array());
@@ -21,15 +23,32 @@ fn snapshot_kinds(core: &Core, plan: &PlanFile, commit: &str) -> Vec<Kind> {
         Some(ChangeKind::Breaking) => Kind::Breaking,
         _ => Kind::Fix,
     };
-    units.map(kind).collect()
+    let units: Vec<&str> = units.collect();
+    let kinds: Vec<Kind> = units.iter().map(|id| kind(id)).collect();
+    let found = units.iter().filter_map(|id| plan.units.iter().find(|u| u.id == *id));
+    let entry = |u: &kapel_plan::Unit| {
+        let fix = !matches!(u.kind, Some(ChangeKind::Feature | ChangeKind::Breaking));
+        let group = match u.change_group {
+            Some(ChangeGroup::Added) => Group::Added,
+            Some(ChangeGroup::Changed) => Group::Changed,
+            Some(ChangeGroup::Deprecated) => Group::Deprecated,
+            Some(ChangeGroup::Removed) => Group::Removed,
+            Some(ChangeGroup::Fixed) => Group::Fixed,
+            Some(ChangeGroup::Security) => Group::Security,
+            None if fix => Group::Fixed,
+            None => Group::Added,
+        };
+        u.change.clone().map(|line| Entry { group, line })
+    };
+    (kinds, found.filter_map(|u| entry(u)).collect())
 }
 
 /// Publishes the version of the green snapshot head `commit` of the `plan`; a commit that has one keeps it. A
 /// failure is printed, as the snapshot is already green (a journal fault stays set in the core). True when the
 /// commit now has a version.
 pub fn published(core: &mut Core, plan: &PlanFile, project: &str, commit: &str) -> bool {
-    let kinds = snapshot_kinds(core, plan, commit);
-    match publish_version(core, project, commit, &kinds) {
+    let (kinds, entries) = snapshot_kinds(core, plan, commit);
+    match publish_version_noted(core, project, commit, &kinds, &entries) {
         Ok(_) | Err(VersionsError::CommitPublished { .. }) => true,
         Err(error) => {
             eprintln!("kapel: version of {commit} not published: {error}");
