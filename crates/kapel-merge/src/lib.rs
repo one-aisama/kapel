@@ -1,6 +1,7 @@
 //! Kapel merge queue, snapshots and versions.
 
 pub mod bisect;
+pub mod changelog;
 pub mod directwrite;
 pub mod growth;
 pub mod mapcheck;
