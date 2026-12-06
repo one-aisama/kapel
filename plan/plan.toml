@@ -29025,3 +29025,115 @@ files = ["crates/kapel/src/knownredstart.rs", "crates/kapel/src/lib.rs", "crates
 size = 95
 check = "cargo test -p kapel"
 what = """Part of R-112. When an existing project is registered (where its registered event with kind Existing is made and its first gate runs; find the path from crates/kapel/src/wire_register.rs and the project creation in crates/kapel/src/wire_projectcli.rs), run the project's test command once in the gate sandbox the way the skeleton parts run (crates/kapel/src/wire_skeleton.rs run_part), parse the names of failing tests from its output with parse_outcomes, and record them with record_known_red. For each failing name make a plan item draft with parent R-112, titled 'Fix known red: <name>', by the existing path of plan changes of the center (follow how other plan items are drafted by the program; if there is none, record a plan_change draft event in the style of the existing ones). Tests: a stand-in test command that fails five named tests: the journal holds one known_red_recorded event with five names and five item drafts with parent R-112."""
+
+# ---------- units added by a sub-center for item P-064: SC-116: security norms of the default system (R-145, R-147, R-158)
+
+[[unit]]
+id = "U-2613"
+item = "P-064"
+title = "kapel-wire: a check script of a system learns the values of the settings"
+deps = []
+files = ["crates/kapel-wire/src/settingenv.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/systemchecks.rs", "crates/kapel-wire/src/skeletonchecks.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """R-144, R-145, R-158. A check script must learn the value of the settings of its system (dependency_audit has levels, not only on and off). New module crates/kapel-wire/src/settingenv.rs (add to lib.rs): pub fn export_block(values: &[(String, String)]) -> String gives one line 'export KAPEL_SETTING_<NAME>=<value>' per pair (name upper-cased, every character that is not a letter, digit or underscore becomes underscore; a value is written only when it is made of letters, digits, '_', '.', ',' and '-', else the pair is skipped); pub fn with_exports(script: &str, block: &str) -> String inserts the block after the leading block of comment and blank lines (the part kapel_env::checkscope::read_scope reads), so the '#!' and '#kapel' lines stay first. In crates/kapel-wire/src/systemchecks.rs add pub(crate) fn effective_values(elements, project, events) -> Result<Vec<(String, String)>, DeclaredValueError> (same rule as switched_off: an override counts while it fits the declaration; a text value as it is, a number as its plain decimal text, words joined by a comma) and let switched_off use it. system_checks and skeleton_checks (skeletonchecks.rs) give each SystemCheck the script with_exports(script, export_block(values)). Tests: export_block name mangling and a skipped unsafe value; with_exports keeps the first lines first; a system whose setting dependency_audit has default high gives a gate check script holding 'export KAPEL_SETTING_DEPENDENCY_AUDIT=high', and an override to any changes it; a number setting is written."""
+
+[[unit]]
+id = "U-2614"
+item = "P-064"
+title = "Default system: checks as elements, and the search for secrets in the files of the change"
+deps = []
+files = ["crates/kapel/src/defaultsystem.rs", "templates/default-system/checks/secret_search.sh"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-145, R-158, R-102. Checks of the default system are content. In crates/kapel/src/defaultsystem.rs add const CHECKS: &[(&str, Class, &str, &str)] = (id, class, step, body) and let elements() add after the settings one Check element per entry: id as given, the class, enabled, text = "#!/bin/bash\n#kapel step: <step>\n" followed by the body, which is a file of templates/default-system/checks/ read with include_str!. A check that runs at two steps has two entries sharing one file. First check: file templates/default-system/checks/secret_search.sh (it starts with the line '#kapel setting: secret_search'); entries 'secret-search-skeleton' (step skeleton) and 'secret-search-gate' (step gate), class Security, after PW.5.1 and the rule sec-secrets. The script runs in the folder of the checked tree: it goes through the files listed by 'git ls-files' (skip files over 1 MB and files git treats as binary) and a line is a finding when it matches a private key header ('-----BEGIN' followed by ' PRIVATE KEY'; write the two parts apart in the script so that the script does not find itself), a cloud access key id (AKIA and 16 upper-case letters or digits), a token prefix (ghp_ or sk- and 20 or more word characters) or the assignment of a quoted literal of 12 or more characters to a name that holds password, secret, token or api_key (any case); a line that holds the text kapel-allow-secret is skipped. For each finding it prints one line 'finding: <file>:<line> | possible secret (<pattern name>)' and NEVER the line or the value; exit 1 when there is a finding, else 0. Tests: every check element of the default system reads with read_scope (step and setting as intended); on unix, in a temp git repo, a file with a line holding a test secret gives exit 1, the output names the file and the line and does not hold the secret value, a clean file gives exit 0, an allowed line passes; the registered package validates."""
+
+[[unit]]
+id = "U-2615"
+item = "P-064"
+title = "Default system: the audit of dependencies against an advisory list, in the skeleton and the gate"
+deps = ["U-2613", "U-2614"]
+files = ["crates/kapel/src/defaultsystem.rs", "templates/default-system/checks/dependency_audit.sh"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-145, R-158. Check script templates/default-system/checks/dependency_audit.sh (starts with '#kapel setting: dependency_audit'), entries 'dependency-audit-skeleton' and 'dependency-audit-gate' in CHECKS of crates/kapel/src/defaultsystem.rs, class Security, after PW.4.4 and RV.1.2. A gate step has no network, so the advisory data is prepared outside it: the script reads the file named by the variable KAPEL_ADVISORY_LIST, lines 'package|version|severity|id' (version exact, or * for all; severity low, medium, high or critical). Level is the variable KAPEL_SETTING_DEPENDENCY_AUDIT (set by the engine, see the exports of settings): high refuses advisories of severity high and critical, any refuses all. Dependencies are read from Cargo.lock (name and version of each [[package]]) and from lines 'name==version' of requirements*.txt files. For each dependency that has a refused advisory print 'finding: <lock file>:<line> | <package> <version> is in advisory <id>'; exit 1 when any, else 0. When the variable is empty or its file cannot be read the script prints 'finding: - | no advisory list, the audit cannot run' and exits 1 (a missing audit is never green, R-053). Tests (unix): a lock file with a package that has a test advisory of severity high gives exit 1 naming the package; the same advisory of severity low is green at level high and red at level any; no advisory list is red; a requirements file case; the scope of both entries reads."""
+
+[[unit]]
+id = "U-2616"
+item = "P-064"
+title = "Default system: a new dependency must exist in its registry and not be too new"
+deps = ["U-2615"]
+files = ["crates/kapel/src/defaultsystem.rs", "templates/default-system/checks/dependency_age.sh", "templates/default-system/settings/new_dependency_min_age_days.toml"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-145, R-158 (own conclusion, no source). Check script templates/default-system/checks/dependency_age.sh (starts with '#kapel setting: dependency_audit', so the same setting switches it off), entries 'dependency-age-skeleton' and 'dependency-age-gate' in CHECKS of crates/kapel/src/defaultsystem.rs, class Security. New setting file templates/default-system/settings/new_dependency_min_age_days.toml (group security, domain number, default 7, reason: a very new release may be a hijacked or mistaken one, so it waits some days; no norm line) listed in SETTINGS of defaultsystem.rs with class Security; extend the test of the security settings. The registry data is prepared outside the gate (no network): the script reads the file named by KAPEL_REGISTRY_LIST, lines 'package|version|published' with the publication time in seconds since 1970; the limit is KAPEL_SETTING_NEW_DEPENDENCY_MIN_AGE_DAYS (set by the engine). Dependencies as in dependency_audit.sh (Cargo.lock, requirements*.txt). A dependency missing from the list gives 'finding: <lock file>:<line> | <package> <version> is not in the registry list'; one published less than the limit ago gives '... | <package> <version> is newer than <n> days'; exit 1 when any; an unreadable or unset list is a finding '- | no registry list' with exit 1. Tests (unix): missing package, too new, old enough, limit changed by the variable, no list."""
+
+[[unit]]
+id = "U-2617"
+item = "P-064"
+title = "Default system: static security analysis at the gate, Rust and the choice of the stack"
+deps = ["U-2616"]
+files = ["crates/kapel/src/defaultsystem.rs", "templates/default-system/checks/static_analysis.sh"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-145, R-158. Check script templates/default-system/checks/static_analysis.sh (starts with '#kapel setting: static_analysis'), entry 'static-analysis-gate' (step gate, class Security) in CHECKS of defaultsystem.rs, after PW.7.2. The script finds the stacks by files in the checked folder: Cargo.toml, pyproject.toml or a file named requirements.txt, package.json; none of them is exit 0. For Rust it runs 'cargo clippy --locked --offline --all-targets -- -D clippy::correctness -D clippy::suspicious' and turns each 'file:line' of its short-form output (use --message-format short) into 'finding: <file>:<line> | <text>'; exit 1 when clippy fails. For the other two stacks the script calls a function that this unit leaves as: print 'finding: - | no analyser for <stack>' and exit 1 (the next unit fills it). Tests (unix, a stand-in cargo program first in PATH that prints a short-form line and exits 101, and one that exits 0): red with the finding line, green, no stack is green, a Python project gives the no-analyser finding; the scope reads."""
+
+[[unit]]
+id = "U-2618"
+item = "P-064"
+title = "Default system: static security analysis for Python and TypeScript"
+deps = ["U-2617"]
+files = ["crates/kapel/src/defaultsystem.rs", "templates/default-system/checks/static_analysis.sh"]
+size = 85
+check = "cargo test -p kapel"
+what = """R-158. In templates/default-system/checks/static_analysis.sh fill the two stack functions. Python: run 'bandit -q -r . -f custom --msg-template "finding: {relpath}:{line} | {test_id} {msg}"' and keep its exit code (bandit exits 1 when it finds issues); when bandit is not found print 'finding: - | no analyser for python' and exit 1. TypeScript: run node_modules/.bin/eslint . -f unix (the project's own eslint) and turn each line 'file:line:col: text [rule]' into 'finding: file:line | text'; when the program is missing, 'finding: - | no analyser for typescript', exit 1. A stack without finding lines but with a non-zero exit still exits non-zero. Tests (unix, stand-in programs on PATH or in node_modules/.bin): the lines are turned into findings; missing analyser is red naming the stack; green when the analyser exits 0."""
+
+[[unit]]
+id = "U-2619"
+item = "P-064"
+title = "Default system: the code rules whose id starts with sec- are of class security"
+deps = []
+files = ["crates/kapel/src/wire_register.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """R-147, R-158. In crates/kapel/src/wire_register.rs default_package gives the 40 general rules class Quality; give each whose id starts with 'sec-' class Security (the reviewer task carries the texts of the rules of class security, R-147). Do not change the others. Tests: the sec- rules (read them from the package, do not list them by hand beyond one example sec-secrets) are Security, every other general rule is Quality, and the package still validates."""
+
+[[unit]]
+id = "U-2620"
+item = "P-064"
+title = "Default system: the two reviewer questions on security, switched by one setting"
+deps = ["U-2618", "U-2619", "U-2601"]
+files = ["templates/default-system/rules/question-security-rule.txt", "templates/default-system/rules/question-security-behaviour.txt", "crates/kapel/src/defaultsystem.rs", "crates/kapel-sessions/src/startreview.rs"]
+size = 85
+check = "cargo test -p kapel-sessions -p kapel"
+what = """R-147, R-158. Content: templates/default-system/rules/question-security-rule.txt ('Does the change break one of the security rules listed? Name the rule id and the file.') and question-security-behaviour.txt ('Does the change hold behaviour the task does not name? Name the file and the behaviour.'); in RULES of crates/kapel/src/defaultsystem.rs two Rule elements 'question-security-rule' and 'question-security-behaviour', class Quality (so they are not counted as security rules). Wiring: U-2601 maps a question 'question-<x>' to the setting review_<x>_question; read what it did (crates/kapel-sessions/src/startreview.rs, kapel-wire sessionexec.rs) and add the case that a question whose id starts with 'question-security-' is switched by the setting review_security_questions; the other mapping stays. Tests: with review_security_questions on the reviewer task holds both questions and the texts of the security rules; switched off, neither question is there and the security rules stay; the tests question of U-2601 is unaffected."""
+
+[[unit]]
+id = "U-2621"
+item = "P-064"
+title = "Default system: the application security level and the rules not yet linked to it, as a pure function"
+deps = []
+files = ["crates/kapel/src/asvsgaps.rs", "crates/kapel/src/lib.rs", "templates/default-system/asvs-links.toml"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-158. New module crates/kapel/src/asvsgaps.rs (add to lib.rs) and data file templates/default-system/asvs-links.toml with an empty list 'links = []' and a header comment: the mapping of the security rules to the requirements of the chosen level is separate work and is not done (the standard text is not read). pub struct Link { rule: String, level: u8 }; pub fn level_of(value: &str) -> Option<u8> (none gives None, 1 to 3 give the number, anything else None); pub fn links() -> Result<Vec<Link>, String> reads the data file with include_str!; pub fn gaps(level: u8, security_rules: &[String], links: &[Link]) -> Vec<String> gives each security rule id that has no link with a level up to the chosen one, in the given order. Tests: level_of cases; with the shipped empty list every security rule is a gap; a link at level 1 closes the rule at levels 1 to 3 and not a link at level 2 for level 1; the data file parses."""
+
+[[unit]]
+id = "U-2622"
+item = "P-064"
+title = "The Principles step tells the session the security level and its gaps"
+deps = ["U-2618", "U-2621"]
+files = ["crates/kapel/src/stepnotes.rs", "crates/kapel/src/wire_steps.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """R-158. At the Principles step the session is told which application security level holds for the project and which security rules are not linked to it. Where the step text is built (crates/kapel/src/stepnotes.rs, the Principles evidence text; the settings of the project are read in crates/kapel/src/wire_steps.rs with kapel_wire::declaredvalue::effective_settings) add a section: the effective value of the setting asvs_level (when it is none: 'application security level: none'), and for a level the lines 'gap: <rule id>' from kapel::asvsgaps::gaps for the Rule elements of class security of the project's system. A project that declared the networked fact and chose nothing gets level 1 through the default of the setting (check with a test, do not change the declaration). Tests: a project with the fact networked gets 'application security level: 1' and a gap line for sec-secrets; one without the fact gets 'none' and no gap line; an override to 2 is shown."""
+
+[[unit]]
+id = "U-2623"
+item = "P-064"
+title = "Test: the security settings are changed only by the owner and the card shows the reason"
+deps = []
+files = ["crates/kapel/tests/security_settings.rs"]
+size = 70
+check = "cargo test -p kapel --test security_settings"
+what = """R-158, R-088. Test only (no product code change unless a test shows a fault; then fix it small). New integration test crates/kapel/tests/security_settings.rs: a project registered with the default system; the center asking to switch secret_search to off is refused (find the actor and the refusal in kapel-wire declaredlog.rs / kapel-env declaredchange.rs, kind SecurityBan); the owner doing it with a recorded word passes; the effective value is then off with the reason recorded (kapel-wire declaredvalue.rs effective_settings and the Norms page data in kapel-pages). Also: the center may change a setting of class quality (for instance mutants) with a reason."""
