@@ -13,11 +13,9 @@ pub struct UntestedPage {
 /// Build the page from the requirement to test table; the share is rounded down.
 pub fn page(table: &Table) -> UntestedPage {
     let (missing, total) = table.share();
-    let share_percent = if total == 0 {
-        0
-    } else {
-        u32::try_from(missing * 100 / total).unwrap_or(100)
-    };
+    let share_percent = (missing * 100)
+        .checked_div(total)
+        .map_or(0, |share| u32::try_from(share).unwrap_or(100));
     UntestedPage {
         untested: table.untested.clone(),
         total,
