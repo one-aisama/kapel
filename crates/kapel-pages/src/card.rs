@@ -237,4 +237,11 @@ mod tests {
         assert_eq!(info.limit, Some(limit));
         Ok(())
     }
+
+    #[test]
+    fn the_card_shows_types_not_checked_for_a_declared_rust_language() {
+        let signs = [kapel_code::signsdata::builtin_rust()];
+        let lines = crate::typescover::types_not_checked(&["rust".to_owned()], &signs);
+        assert_eq!(lines, vec!["types not checked: rust".to_owned()]);
+    }
 }
