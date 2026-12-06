@@ -29928,7 +29928,7 @@ what = """R-142, R-060, R-125. Defect S4: kapel register and kapel device connec
 id = "U-2697"
 item = "P-083"
 title = "Window: add an existing project (link action and core side)"
-deps = ["U-2696"]
+deps = ["U-2749"]
 files = ["crates/kapel-link/src/action.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel/src/pagescreation.rs"]
 size = 100
 check = "cargo test -p kapel-link action && cargo test -p kapel pagescreation"
@@ -30469,3 +30469,25 @@ files = ["crates/kapel/tests/check_command.rs"]
 size = 80
 check = "cargo test -p kapel --test check_command"
 what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. New integration test file crates/kapel/tests/check_command.rs, on the pattern of crates/kapel/tests/edit_fork.rs (stand-in claude, real loop). It replays the first part of the live check: the stand-in center answers a case with an edit whose check is a sentence, then with a cut whose parts hold prose checks; the program refuses each with the reason (center_decision_refused in the journal naming that a check must be a command), and when the center answers with a real command the unit is made; a cut part with a blank check holds the cut unit's check. Assert that no unit holding a prose check ever appears in the plan view and that the number of units made is the small count the answers allow."""
+
+# ---------- cut of U-2696 by the center: over size (about 250 lines): register half and device connect half. U-2696 dropped; its draft is on unit/U-2696.
+
+[[unit]]
+id = "U-2748"
+item = "P-083"
+title = "Register works while a core runs and the running core serves the new project"
+deps = ["U-2695"]
+files = ["crates/kapel/src/wire_register.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/wire_projectcli.rs"]
+size = 100
+check = "cargo test -p kapel -- wire_register serve"
+what = """R-142, R-060, R-125. kapel register sends its request to the running core over its socket as an owner command (register_project); the core records the registration with its own journal handle, including the project's local folder (journaled_folders needs it); without a core it works as today. The running core serves the newly registered local project without a restart: serve_loop_serving (crates/kapel/src/drive.rs) ticks a small Newcomers struct (crates/kapel/src/serve.rs) that applies such commands and, when the count of project_registered events grows, calls journaled_drivers and adds the new drivers. Tests: register against a stand-in core records project_registered once and the loop has a driver for the folder; the old test that expected a refusal from a running core is rewritten. Draft: the dropped unit's code is on branch unit/U-2696 (`git show unit/U-2696:<path>`); take only this part."""
+
+[[unit]]
+id = "U-2749"
+item = "P-083"
+title = "Device connect works while a core runs"
+deps = ["U-2748"]
+files = ["crates/kapel/src/main.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/wire_register.rs"]
+size = 80
+check = "cargo test -p kapel -- wire_register serve"
+what = """R-142, R-125. kapel device connect sends its request to the running core as an owner command (connect_device) that the core's Newcomers tick applies with its own journal handle and records device_added; without a core it works as today (connect_in holds the logic that sat in main.rs). Test: against a stand-in core device connect records device_added, with an ssh stand-in. Draft: the dropped unit's code is on branch unit/U-2696 (`git show unit/U-2696:<path>`); take only this part."""
