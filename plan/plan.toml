@@ -28119,3 +28119,45 @@ files = ["crates/kapel-reqs/src/assignment.rs", "crates/kapel/src/wire_baserevie
 size = 70
 check = "cargo test -p kapel --lib wire_basereview"
 what = """In the reqs crate assignment.rs: add pub fn review_conditions() -> String holding the lines REVIEW_QUESTION, 'Do not touch style.' and 'You have no write permission.', and use it inside assignment() (its output text stays the same, its tests stay green). In the kapel crate wire_basereview.rs: the ASK text of review_requirements gets these conditions from kapel_reqs::assignment::review_conditions() (keep the first-line VERDICT instruction). Test with the stand-in claude: the stand-in writes the user message it received into a file; the test asserts it contains the question 'Is it more complex than needed now?' and 'Do not touch style.'."""
+
+# ---------- units added by a sub-center for item P-017: R-133: cross-platform stand-in claude so that Unix-only tests run on Windows
+
+[[unit]]
+id = "U-2527"
+item = "P-017"
+title = "Stand-in claude: script interpreter module"
+deps = []
+files = ["crates/kapel/src/standin.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel standin"
+what = """R-133. New module crates/kapel/src/standin.rs (add `pub mod standin;` to lib.rs): a small cross-platform interpreter that plays a stand-in claude from a script of answers, replacing shell scripts in tests. Script text: one op per line, fields separated by a tab character; empty lines ignored. Ops: `print<TAB>text` (text and newline to stdout, flushed), `eprint<TAB>text` (same to stderr), `read` (read one stdin line; end of input ends the run with code 0), `until<TAB>pat[<TAB>exitpat]` (read lines until one contains pat; a line containing exitpat first ends the run with code 0; end of input ends the run with code 0), `drain` (read stdin to its end), `sleep<TAB>millis`, `wait-file<TAB>path` (poll every 10 ms until the path exists), `exit<TAB>code`. pub fn run(script: &str, input: &mut dyn BufRead, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> returns the exit code (0 when the script ends); an unknown op or a bad number is Err naming the line. After the last op the program must still behave like `cat > /dev/null` was NOT run: ending means ending (scripts that need to keep reading use `drain`). Tests on in-memory input and output: print and eprint, until stops at the matching line and leaves the next lines unread, exitpat ends the run before the print after it, read at end of input ends with 0, exit code is returned, unknown op is an error, wait-file with a file made by another thread. No unsafe, no unwrap or expect outside tests (follow the crate's lint rules)."""
+
+[[unit]]
+id = "U-2528"
+item = "P-017"
+title = "Stand-in claude: program and installer for tests"
+deps = ["U-2527"]
+files = ["crates/kapel/src/bin/standin_claude.rs", "crates/kapel/src/standin.rs"]
+size = 90
+check = "cargo test -p kapel standin"
+what = """R-133. Add the program crates/kapel/src/bin/standin_claude.rs (found by cargo as a bin of the package kapel; no Cargo.toml edit unless cargo needs it): reads the file next to its own executable named like the executable with the extension replaced by `script` (current_exe path with_extension("script")), runs kapel::standin::run with real stdin, stdout and stderr, exits with the code; a missing script file or an Err prints the message to stderr and exits 2. In crates/kapel/src/standin.rs add pub fn install(folder: &Path, name: &str, script: &str) -> std::io::Result<PathBuf>: finds the program `standin_claude` (with the system's executable suffix) in the folder one level above the folder of std::env::current_exe() (a test program lives in target/<profile>/deps, the bin in target/<profile>), makes it available as folder/name (+ the executable suffix) by a HARD LINK first (a copy written by this process can be busy on Linux when another thread starts a program) and a copy only when the link fails, writes folder/<name>.script, returns the path of the program (with the suffix, so Windows finds it). Tests: install a script `print<TAB>hello` then `exit<TAB>3`, run the returned path with std::process::Command, expect stdout `hello` and exit code 3; a script that reads with `until` gets lines sent to its stdin; run the same through a path given without the suffix is not required. These tests run on Linux and Windows (no cfg(unix)). Before finishing, from the worktree run the Windows check script (wincheck.sh, in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000) with `test -p kapel`; it must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through that script."""
+
+[[unit]]
+id = "U-2529"
+item = "P-017"
+title = "Stand-in claude: more ops for noting the call"
+deps = ["U-2528"]
+files = ["crates/kapel/src/standin.rs", "crates/kapel/src/bin/standin_claude.rs"]
+size = 90
+check = "cargo test -p kapel standin"
+what = """R-133. In crates/kapel/src/standin.rs add ops that the shell stand-ins of the tests use to note their call, needing the program path, working folder and arguments: change run to take a struct `Call { exe: PathBuf, args: Vec<String>, cwd: PathBuf }` (the program passes the real ones). Ops: `note-pid` (append this process id and a newline to <exe>.pids, the exe path with `.pids` appended to the whole file name), `note-args` (write the working folder line, then one line per argument, to <exe>.part and rename it to <exe>.seen: the reader never sees a half file), `note-line<TAB>text` (append text and newline to <exe>.lines), `note-env<TAB>NAME` (append the line NAME=value or NAME= when unset to <exe>.env), `read-note<TAB>pat<TAB>file` (read stdin lines until one contains pat, then write that line to the file named; end of input ends the run with 0). Update the bin and the tests of the module to the new signature. Tests for each op on a temp folder, run on Linux and Windows. Before finishing, from the worktree run the Windows check script (wincheck.sh, in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000) with `test -p kapel`; it must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through that script."""
+
+[[unit]]
+id = "U-2530"
+item = "P-017"
+title = "researchdesk tests run on Windows with the stand-in claude"
+deps = ["U-2529"]
+files = ["crates/kapel/src/researchdesk.rs"]
+size = 50
+check = "cargo test -p kapel researchdesk"
+what = """R-133. In crates/kapel/src/researchdesk.rs remove #[cfg(unix)] from the two tests a_started_research_stays_open_under_a_recorded_standing_center and a_feed_answers_one_research_and_reports_one_that_ended_silent and make their stand-in claude with kapel::standin::install (folder of the test dir, name claude; pass the returned path where the tests passed the claude path): the first one's script is just `drain`; the second one's script prints the init json line (`{"type":"system","subtype":"init","session_id":"s","model":"m"}`), then `until` with pat `"type":"user"` and exitpat `quiet`, then prints the result json line (`{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"blue"}`), then `drain`. The asserts stay exactly as they are (never weaken a test). If a test is still Unix-only for another reason than the stand-in, keep its cfg and say why in a comment. Before finishing, from the worktree run the Windows check script (wincheck.sh, in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000) with `test -p kapel`; it must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through that script."""
