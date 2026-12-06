@@ -1,0 +1,142 @@
+//! Sorting of the old text rules of a registered existing project and the plan items for checks and guards (R-114).
+
+use std::io::ErrorKind;
+use std::path::Path;
+
+use crate::projectfiles::load_project;
+use kapel_core::core::Core;
+use kapel_model::Role;
+use kapel_project::rulesort::{OldRule, Place, sort_all};
+use kapel_wire::plan::plan_change_event;
+use kapel_wire::rulesortlog::record_sorting;
+use kapel_wire::settingslog::settings_from_events;
+use serde::Deserialize;
+use serde_json::json;
+
+const RULES: &str = ".kapel/old-rules.toml";
+
+/// The fields of [`OldRule`] as the analysis session writes them.
+#[derive(Deserialize)]
+#[serde(remote = "OldRule", deny_unknown_fields)]
+struct OldRuleFields {
+    id: String,
+    text: String,
+    no_exceptions: bool,
+    checkable_after_fact: bool,
+    judgment: bool,
+    outdated: bool,
+    owner_view: bool,
+}
+
+#[derive(Deserialize)]
+struct Row(#[serde(with = "OldRuleFields")] OldRule);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OldRules {
+    rule: Vec<Row>,
+}
+
+/// [`record_rules`] as the text told after a registration; the project stays registered when sorting fails.
+pub(crate) fn tell_sorting(core: &mut Core, folder: &Path) -> String {
+    record_rules(core, folder).unwrap_or_else(|e| format!("no rule sorting: {e}"))
+}
+
+/// Sorts the old rules of the project of `folder`, records their places and drafts one plan item with parent
+/// R-114 for each check and guard.
+fn record_rules(core: &mut Core, folder: &Path) -> Result<String, String> {
+    let files = load_project(folder)?;
+    let text = match std::fs::read_to_string(files.repo.join(RULES)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(format!("no rules sorted: no file {RULES}")),
+        Err(e) => return Err(format!("{RULES}: {e}")),
+    };
+    let rows: OldRules = toml::from_str(&text).map_err(|e| format!("{RULES}: {e}"))?;
+    let rules: Vec<OldRule> = rows.rule.into_iter().map(|row| row.0).collect();
+    let name = &files.file.name;
+    let settings = settings_from_events(core.events_after(0), name).map_err(|e| e.to_string())?;
+    let limit = settings.get("rules_core_limit").ok_or("no setting rules_core_limit")?;
+    let sorted = sort_all(&rules, usize::try_from(limit).map_err(|e| e.to_string())?);
+    record_sorting(core, name, &sorted).map_err(|e| format!("{e:?}"))?;
+    for (rule, place) in &sorted {
+        let made = match place {
+            Place::Check => "check",
+            Place::Guard => "guard",
+            Place::Core | Place::Skill | Place::Outdated { .. } => continue,
+        };
+        let id = format!("old-rule-{}", core.next_seq().map_err(|e| format!("{e:?}"))?);
+        let parent = ["R-114".to_owned()];
+        let mut event = plan_change_event(name, "added", &id, &parent, Role::Program);
+        if let Some(data) = &mut event.data {
+            data["title"] = json!(format!("Make a {made} of the rule {rule}"));
+            data["wave"] = json!(files.plan.wave);
+            data["view"] = json!(false);
+        }
+        core.record(event).map_err(|e| format!("{e:?}"))?;
+    }
+    Ok(format!("rules sorted: {}", sorted.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire_projectcli::register;
+    use crate::wire_steps::tests::Dir;
+    use kapel_journal::read_all;
+    use kapel_project::card::ProjectKind;
+
+    type Outcome = Result<(), Box<dyn std::error::Error>>;
+
+    /// Registers the project of `dir` as existing; gives the told text and the data of the events of a kind.
+    fn registered(dir: &Dir) -> Result<(String, impl Fn(&str) -> Vec<serde_json::Value>), Box<dyn std::error::Error>> {
+        let (journal, socket) = (dir.0.join("j.jsonl"), dir.0.join("s.sock"));
+        let told = register(&journal, &socket, &dir.0, ProjectKind::Existing)?;
+        let events = read_all(&journal)?.events;
+        let data = move |kind: &str| {
+            let of_kind = events.iter().map(|r| r.event()).filter(|e| e.kind == kind);
+            of_kind.filter_map(|e| e.data.clone()).collect()
+        };
+        Ok((told, data))
+    }
+
+    #[test]
+    fn three_checkable_of_ten_rules_give_three_item_drafts() -> Outcome {
+        let dir = Dir::new("rule-sort-start")?;
+        let rules: String = (0..10)
+            .map(|n| {
+                format!(
+                    "[[rule]]\nid = \"r{n}\"\ntext = \"one line\"\nno_exceptions = false\n\
+                     checkable_after_fact = {}\njudgment = {}\noutdated = false\nowner_view = false\n",
+                    n < 3,
+                    n >= 3
+                )
+            })
+            .collect();
+        std::fs::write(dir.0.join(RULES), rules)?;
+        let (told, data) = registered(&dir)?;
+        assert!(told.ends_with("rules sorted: 10"), "{told}");
+        let sorted = data("rule_sorted");
+        assert_eq!(sorted.len(), 10);
+        let rest = sorted.iter().skip(3);
+        assert!(rest.map(|d| &d["place"]).all(|p| p == "Core" || p == "Skill"));
+        let drafts = data("plan_change");
+        assert_eq!(drafts.len(), 3);
+        for (n, draft) in drafts.iter().enumerate() {
+            assert_eq!(draft["parent"], json!(["R-114"]));
+            assert_eq!(draft["title"], format!("Make a check of the rule r{n}"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_file_records_nothing_and_says_so() -> Outcome {
+        let dir = Dir::new("rule-sort-missing")?;
+        let (told, data) = registered(&dir)?;
+        assert!(
+            told.ends_with("no rules sorted: no file .kapel/old-rules.toml"),
+            "{told}"
+        );
+        assert!(data("rule_sorted").is_empty() && data("plan_change").is_empty());
+        Ok(())
+    }
+}

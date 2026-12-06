@@ -6,6 +6,7 @@ use std::time::Duration;
 use crate::knownredstart::tell_start;
 use crate::localconfig::local_config_text;
 use crate::projectfiles::load_project_or;
+use crate::rulesortstart::tell_sorting;
 use crate::wire_rebaseline::record_rebaseline;
 use crate::wire_register::{ask_core, register_in};
 use crate::wire_secrets::secrets;
@@ -62,7 +63,7 @@ pub fn on_stopped_core(
 }
 
 /// Registers the project of `project` as a new card; a repeat is an error. A running core is asked to do it.
-/// An existing project also gets its known red recorded (R-112) on a stopped core.
+/// An existing project also gets its known red recorded (R-112) and its old rules sorted (R-114) on a stopped core.
 pub fn register(journal: &Path, socket: &Path, project: &Path, kind: ProjectKind) -> Result<String, String> {
     let folder = std::fs::canonicalize(project).map_err(|e| format!("{}: {e}", project.display()))?;
     let text = folder
@@ -76,7 +77,8 @@ pub fn register(journal: &Path, socket: &Path, project: &Path, kind: ProjectKind
                 return Ok(card);
             }
             let limiter = step_env().map(|env| env.limiter);
-            Ok(format!("{card}; {}", tell_start(core, project, limiter)))
+            let red = tell_start(core, project, limiter);
+            Ok(format!("{card}; {red}; {}", tell_sorting(core, project)))
         })
     })
 }
