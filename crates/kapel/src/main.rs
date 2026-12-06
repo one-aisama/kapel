@@ -8,7 +8,7 @@ use kapel::drive::{Driver, TURN, serve_loop_serving};
 use kapel::localconfig::local_config_text;
 use kapel::localdevices::{connect_device, list_devices};
 use kapel::projectfiles::load_project_or;
-use kapel::serve::{journaled_drivers, local_drivers, serving_pages};
+use kapel::serve::{journaled_drivers, local_driver, local_drivers, serving_pages};
 use kapel::serving::Serving;
 use kapel::stop::stop;
 use kapel::tuicore::{TuiCore, launch};
@@ -287,7 +287,7 @@ fn serve_core(
     let unpinned = build.is_none();
     let local = unpinned.then(|| kapel::localready::LocalWatch::new("claude".to_string(), config.clone()));
     let drivers = build.map(|build| build(&mut core)).transpose()?.unwrap_or_default();
-    let restored = journaled_drivers(&mut core, &drivers);
+    let restored = journaled_drivers(&mut core, &drivers, local_driver);
     let serving = Serving::default();
     // The pages know the restored projects from the start; the loop takes their drivers from the handle.
     let pages = serving_pages(
