@@ -28750,3 +28750,798 @@ files = ["crates/kapel/src/wire_secrets.rs"]
 size = 50
 check = "cargo test -p kapel wire_secrets"
 what = """R-070, R-102. In wire_secrets.rs `secrets` also returns the (name, value) of every variable that a `[[project_key]]` entry of the config names in `env`, so the journal and the core log scrub it even when its name carries no secret mark. Tests: a variable named in a project key entry is scrubbed whatever its name; a variable not named stays as before; an empty value is not scrubbed."""
+
+# ---------- units added by a sub-center for item P-063: SC-115: signs of tests and types per language as system data (R-146, R-157)
+
+[[unit]]
+id = "U-2587"
+item = "P-063"
+title = "kapel-env: element kind Signs, a data element the gate reads and agents never get"
+deps = []
+files = ["crates/kapel-env/src/class.rs", "crates/kapel-env/src/package.rs", "crates/kapel-env/src/normmark.rs", "crates/kapel-wire/src/systemgift.rs", "crates/kapel-pages/src/norms.rs", "crates/kapel-system/src/feed/claude_code.rs"]
+size = 70
+check = "cargo test -p kapel-env -p kapel-wire -p kapel-pages -p kapel-system"
+what = """Part of R-146: signs of a language are data of the system. Add ElementKind::Signs in crates/kapel-env/src/class.rs (doc: a declaration of the signs of tests and types of one language, TOML text, never run, never given to agents). Add a method ElementKind::is_declaration() that is true for Setting, Norm and Signs, and use it instead of the matches!(.., Setting | Norm) tests at every place that treats settings and norms as not runnable and not a rule (find them with grep for ElementKind::Setting; at least kapel-env normmark.rs, kapel-wire systemgift.rs, kapel-pages norms.rs, kapel-system feed/claude_code.rs). A Signs element validates in the package like a Setting: non-blank text. Tests: serde round trip of the new kind; a package with a Signs element validates; the system gift of an element of kind Signs gives no check and no rule."""
+
+[[unit]]
+id = "U-2588"
+item = "P-063"
+title = "kapel-code: the signs of one language read from TOML text"
+deps = []
+files = ["crates/kapel-code/src/signsdata.rs", "crates/kapel-code/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-code"
+what = """Part of R-146. New module crates/kapel-code/src/signsdata.rs (add to lib.rs): pub struct LanguageSigns { language: String, extensions: Vec<String>, method: Method, test_start: Vec<String>, skip: Vec<String>, checks: Vec<String>, type_widening: Vec<String> } with Method {RustAttributes, Lines} (TOML values rust_attributes and lines; default lines). pub fn parse_signs(text: &str) -> Result<LanguageSigns, SignsError> via toml and serde. Refusals: blank language; no extension; a blank pattern in any list; method lines with an empty test_start or empty checks. type_widening may be empty: that means the language has no type signs ('types not checked'). pub fn types_checked(&self) -> bool. pub fn for_extension(all: &[LanguageSigns], ext: &str) -> Option<&LanguageSigns>. Engine names no language. Tests: a full text parses; each refusal; for_extension; empty type_widening gives types_checked false."""
+
+[[unit]]
+id = "U-2589"
+item = "P-063"
+title = "kapel-code: test signs of a language that has no attribute syntax, by line patterns"
+deps = ["U-2588"]
+files = ["crates/kapel-code/src/linesigns.rs", "crates/kapel-code/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-code"
+what = """Part of R-146. New module crates/kapel-code/src/linesigns.rs (add to lib.rs): pub fn add_line_signs(signs: &mut kapel_gate::weaken::TestSigns, path: &str, source: &str, language: &LanguageSigns) that fills TestSigns the way crates/kapel-code/src/testsigns.rs does for Rust: a test starts at a line whose trimmed text starts with a test_start pattern; its key is '<path>::<name>' where name is the text after the matched pattern up to the first character that is not a letter, digit, underscore, quote, space or dash (trim quotes and spaces); the body is the lines up to the next test start or the end of the file; checks = the number of occurrences of the checks patterns in the body; the test is skipped (signs.skipped gets the key) when a skip pattern occurs in the body or in the up to two lines before the test start line; same key twice sums checks. No thresholds. Use only the data of the given LanguageSigns. Tests with data written in the test for a Python-like and a TypeScript-like language: checks counted, skip on the line before and inside, two tests with bodies separated, no test lines gives empty signs."""
+
+[[unit]]
+id = "U-2590"
+item = "P-063"
+title = "kapel-code: weakened tests of a change judged by the signs of each file's language"
+deps = ["U-2589"]
+files = ["crates/kapel-code/src/testchange.rs", "crates/kapel-code/src/signsdata.rs", "crates/kapel-wire/src/codegate.rs", "crates/kapel-wire/src/gatepath.rs", "crates/kapel/src/wire_weakening.rs"]
+size = 80
+check = "cargo test -p kapel-code -p kapel-wire -p kapel"
+what = """Part of R-146. In crates/kapel-code/src/testchange.rs make weakened_tests take the list of signs: weakened_tests(old, new, signs: &[LanguageSigns]). For each file, pick the LanguageSigns by file extension (signsdata::for_extension); method RustAttributes uses testsigns::add_signs, method Lines uses linesigns::add_line_signs; a file whose extension has no signs is ignored. Update the callers: crates/kapel-wire/src/codegate.rs find_weakenings gets a new parameter signs_of_languages: &[LanguageSigns] (the type signs parameter stays); callers gatepath.rs and crates/kapel/src/wire_weakening.rs pass for now a builtin list made by a new fn kapel_code::signsdata::builtin_rust() -> LanguageSigns (language rust, extension rs, method RustAttributes), so behaviour does not change until the system gives signs. Tests: existing ones pass; a Lines-method language file with a deleted test and with an added skip mark gives both findings; a file of an unknown extension gives none."""
+
+[[unit]]
+id = "U-2591"
+item = "P-063"
+title = "Default system content: signs of Rust, TypeScript and Python"
+deps = ["U-2587", "U-2590"]
+files = ["templates/default-system/signs/rust.toml", "templates/default-system/signs/typescript.toml", "templates/default-system/signs/python.toml", "crates/kapel/src/defaultsystem.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """Part of R-157 and R-146; the engine names no language, the content does. Add templates/default-system/signs/rust.toml (language rust, extensions [rs], method rust_attributes, type_widening [] with a comment that Rust types are not widened this way, so the card says types not checked), typescript.toml (extensions ts, tsx; method lines; test_start [it(, test(, it.each, test.each]; skip [.skip(, xit(, xtest(, it.todo(, test.todo(]; checks [expect(, assert]; type_widening [': any', 'as any', '<any>', 'any[]']) and python.toml (extension py; test_start ['def test_', 'async def test_']; skip ['@pytest.mark.skip', '@unittest.skip', 'pytest.skip(', 'self.skipTest(', '@pytest.mark.xfail']; checks ['assert ', 'self.assert', 'pytest.raises']; type_widening ['Any', ': object', '# type: ignore']). In crates/kapel/src/defaultsystem.rs add a SIGNS list (name, text via include_str!) and make elements() add one element per entry: id signs-<name>, kind Signs, class Quality, enabled. Test: all three parse with kapel_code::signsdata::parse_signs; the default package validates; a Python source that adds a skip mark to a test is found as a skipped test by testchange::weakened_tests with the parsed python signs (R-157 check). Keep default_package's version number logic as it is, raising it by one if the code does that for changed content."""
+
+[[unit]]
+id = "U-2592"
+item = "P-063"
+title = "kapel-wire: the unit gate judges tests and types by the signs of the project's system"
+deps = ["U-2591"]
+files = ["crates/kapel-wire/src/gatepath.rs", "crates/kapel-wire/src/codegate.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Part of R-146. The gate path (crates/kapel-wire/src/gatepath.rs settle_unit_gate, codegate.rs) reads the elements of kind Signs of the project's system package (the package of the project's system at the unit's env_version; reuse the way the gate path or systemchecks.rs already reads the system's checks), parses each with kapel_code::signsdata::parse_signs, and passes them to find_weakenings; the type signs are built from every language's type_widening patterns with the language's extensions (a TypeSign per extension and pattern) plus the declared ones of .kapel/project.toml as now. When the system has no Signs elements the builtin Rust signs and the TypeScript default signs stay (as today), so a custom system without signs works as before. A Signs element that does not parse is a gate error that names the element id. Remove nothing else. Tests: a system with python signs and a unit that adds a skip mark to a python test gives a red weakened tests step; a system with no Signs elements behaves as before; a broken Signs element names its id."""
+
+[[unit]]
+id = "U-2593"
+item = "P-063"
+title = "weakening_check setting switches the weakened tests and types steps"
+deps = ["U-2592"]
+files = ["crates/kapel-wire/src/gatepath.rs", "crates/kapel-wire/src/codegate.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """Part of R-157 and R-144. In the gate path, read the effective value of the setting weakening_check of the project (kapel-wire declaredvalue.rs effective_settings over the journal events; value on or off; the default is on). With off both steps weakened tests and weakened types are not run: no step result for them and one code_check event per step with exit null and a finding line 'switched off by setting weakening_check'. With on nothing changes. Security-class settings are unaffected; this one is class quality. Tests: off gives no red from a weakening and the journal says why; on gives red; a setting never changed gives on."""
+
+[[unit]]
+id = "U-2594"
+item = "P-063"
+title = "Skeleton step refuses a stack language without test signs"
+deps = ["U-2591"]
+files = ["crates/kapel-project/src/signcover.rs", "crates/kapel-project/src/lib.rs", "crates/kapel-project/src/localproject.rs", "crates/kapel/src/wire_skeleton.rs"]
+size = 90
+check = "cargo test -p kapel-project -p kapel"
+what = """Part of R-146. The project file .kapel/project.toml may declare languages = ["python", ...] (names as in the language field of the signs of the system). Add the field to the project file reader (crates/kapel-project/src/localproject.rs, optional, default empty) and a pure fn in a new module crates/kapel-project/src/signcover.rs: missing_test_signs(languages: &[String], signed: &[String]) -> Vec<String> (declared languages with no signs, sorted, case-insensitive compare). In crates/kapel/src/wire_skeleton.rs after the parts run, the Skeleton step does not pass while a declared language has no Signs element in the project's system: the failure names the language (the way failed_checks ids are given with the skeleton; follow the existing refusal path). Tests: signcover unit tests; a skeleton with a declared language that the system has no signs for is refused naming it; with signs it passes."""
+
+[[unit]]
+id = "U-2595"
+item = "P-063"
+title = "Project card says 'types not checked' for a language without type signs"
+deps = ["U-2594"]
+files = ["crates/kapel-pages/src/typescover.rs", "crates/kapel-pages/src/lib.rs", "crates/kapel-pages/src/card.rs", "locales/tui/card.ru.toml", "locales/tui/card.en.toml"]
+size = 80
+check = "cargo test -p kapel-pages"
+what = """Part of R-146. On the project card (crates/kapel-pages, where the card of the project is built; find the card page of a project with its Settings or overview section) add a line per declared language (languages key of .kapel/project.toml) whose signs in the project's system have empty type_widening and no declared type_signs for its extensions: 'types not checked: <language>'. A pure fn types_not_checked(languages: &[String], signs: &[kapel_code::signsdata::LanguageSigns]) -> Vec<String> in crates/kapel-pages/src/typescover.rs (new module, add to lib.rs). The Russian text lives under locales/ the way other card texts do (follow the existing locale mechanism; English key and text, the Russian translation of the same line in the ru file). Tests: pure fn cases (rust has none, typescript has some); the card shows the line for a declared Rust language."""
+
+# ---------- units added by a sub-center for item P-063: SC-115: mutants by setting and sensitive paths, reviewer question of tests (R-154, R-147, R-157)
+
+[[unit]]
+id = "U-2596"
+item = "P-063"
+title = "The project file names the sensitive paths, recorded at the Structure step"
+deps = []
+files = ["crates/kapel-project/src/sensitive.rs", "crates/kapel-project/src/lib.rs", "crates/kapel-project/src/localproject.rs"]
+size = 80
+check = "cargo test -p kapel-project"
+what = """Part of R-154. The Structure step records the paths of authentication, cryptography and permissions (the paths the code rule sec-sensitive speaks of). Add an optional key sensitive_paths = ["src/auth/", ...] (file or folder prefixes, relative, no leading slash, no '..', not blank) to the project file reader crates/kapel-project/src/localproject.rs and a pure module crates/kapel-project/src/sensitive.rs (add to lib.rs): pub fn touches_sensitive(changed: &[String], sensitive: &[String]) -> bool (a changed path equals a sensitive path or lies under a folder prefix ending in '/'); pub fn check_paths(paths: &[String]) -> Result<(), String> naming the refused path. The Structure step (crates/kapel-project/src/structure.rs and its wire in crates/kapel/src/wire_steps.rs, follow how major parts are recorded) shows the recorded list in its notes; do not make the list required. Tests: touches_sensitive cases (folder prefix, exact file, sibling folder with the same name start is not under); check_paths refusals; the project file with the key parses."""
+
+[[unit]]
+id = "U-2597"
+item = "P-063"
+title = "The mutants setting decides which units get mutants"
+deps = ["U-2596"]
+files = ["crates/kapel/src/mutantpick.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/gatejob.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """Part of R-154 and R-157. Where the program gives the mutants of a unit to the gate (crates/kapel/src/feed.rs near parts.project.mutants, gatejob.rs mutants_exit), read the effective value of the project's setting mutants (kapel-wire declaredvalue.rs effective_settings; values none, sensitive_paths, all; default as declared) and decide: none gives no mutants step for any unit; all gives it for every unit; sensitive_paths gives it only when the changed paths of the unit (git diff names between base and commit) touch the project's sensitive_paths (kapel_project::sensitive::touches_sensitive). A unit with no mutants step records in the journal why (code_check style event or the existing note path, follow how U-2408 journals): 'mutants: none by setting' or 'mutants: no sensitive path touched'. The key of a stored gate (gatejob.rs keyed) must change with the value so a stored gate is not reused across values. Put the decision in a small pure fn in a new module crates/kapel/src/mutantpick.rs (add to lib.rs): mutants_wanted(value: &str, changed: &[String], sensitive: &[String]) -> Result<bool, String> (unknown value is an error). Tests: the pure fn for the three values and an unknown value; one wiring test for sensitive_paths where an untouched unit runs no mutants."""
+
+[[unit]]
+id = "U-2598"
+item = "P-063"
+title = "A surviving mutant is a gate finding with its line"
+deps = ["U-2597"]
+files = ["crates/kapel/src/mutantrun.rs", "crates/kapel/src/gatejob.rs", "crates/kapel/src/findingsjournal.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """Part of R-154 and R-145. Check how crates/kapel/src/mutantrun.rs and gatejob.rs (U-2408 journals surviving mutant lines) report a surviving mutant. Make each surviving mutant an output finding line in the form used by checks, 'finding: <file>:<line> | mutant survived: <short mutation text>' (kapel-gate place.rs parses these), so the gate's red step names file and line, and the findings are journaled as check_findings of the step mutants the way a red system check journals them (kapel/src/findingsjournal.rs). Do not change which mutants run. Tests: a run with one surviving mutant gives a red mutants step and a findings record naming the line; no survivors gives green and no record."""
+
+[[unit]]
+id = "U-2599"
+item = "P-063"
+title = "kapel-gate: the reviewer task carries added questions and the security rules"
+deps = []
+files = ["crates/kapel-gate/src/reviewtask.rs"]
+size = 70
+check = "cargo test -p kapel-gate"
+what = """Part of R-147. In crates/kapel-gate/src/reviewtask.rs add pub struct AddedQuestion { id: String, text: String } and pub fn build_review_task_with(unit_title, item_title, parents, questions: &[AddedQuestion], security_rules: &[(String, String)]) -> Result<String, NoParents>: the task of build_review_task, then a section 'Additional questions' listing each question as '<id>: <text>', then, when security_rules is not empty, a section 'Security rules' listing '<rule id>: <text>', and one sentence: each finding of an additional question must name a rule id or a requirement id. build_review_task stays as it is and calls the new fn with empty lists. Tests: with no added items the text equals the old text; two questions and two rules appear in order; an empty list adds no section."""
+
+[[unit]]
+id = "U-2600"
+item = "P-063"
+title = "kapel-gate: a finding of an added reviewer question must name a rule or a requirement"
+deps = ["U-2599"]
+files = ["crates/kapel-gate/src/addedfinding.rs", "crates/kapel-gate/src/lib.rs"]
+size = 60
+check = "cargo test -p kapel-gate"
+what = """Part of R-147. Add to crates/kapel-gate/src/reviewtask.rs (or a new module crates/kapel-gate/src/addedfinding.rs, add to lib.rs) pub fn check_added_findings(text: &str, known_ids: &[String]) -> Result<(), Vec<String>>: finding lines of the reviewer answer are lines starting with 'Q <question id>:' ; such a line is accepted only when it contains one of known_ids (rule ids and requirement ids) as a whole word; the Err gives the refused lines. Lines that are not added findings are ignored. Tests: accepted line with a rule id, accepted with a requirement id, refused without, refused with an id that is only part of a word, ignored ordinary text."""
+
+[[unit]]
+id = "U-2601"
+item = "P-063"
+title = "Default system: the question of boundary values and invalid inputs, switched by its setting"
+deps = ["U-2599"]
+files = ["templates/default-system/rules/question-tests.txt", "crates/kapel/src/defaultsystem.rs", "crates/kapel-sessions/src/startreview.rs", "crates/kapel-wire/src/sessionexec.rs"]
+size = 95
+check = "cargo test -p kapel-sessions -p kapel"
+what = """Part of R-147 and R-157. Content: templates/default-system/rules/question-tests.txt with the text 'Do the tests cover the boundary values and the invalid inputs of the requirement? Name the requirement and the missing case.' and a rule element id question-tests in crates/kapel/src/defaultsystem.rs (kind Rule, class Quality). Wiring: where the reviewer task is built for a unit (crates/kapel-sessions/src/startreview.rs and its caller in kapel-wire sessionexec.rs; follow the call of build_review_task), collect the added questions of the project's system: the Rule elements whose id starts with 'question-', each only when its switching setting is on; the setting of a question is the one named review_<id minus 'question-'>_question, so question-tests is switched by review_tests_question (effective value over the journal, on or off); the security rules are the Rule elements of class security with their ids (an empty list when none). Pass them to build_review_task_with. Tests: with review_tests_question on the task holds the question text; switched off it does not; the security rule texts appear."""
+
+# ---------- units added by a sub-center for item P-063: SC-115: quarantine of unstable tests and the accessibility check (R-150, R-157)
+
+[[unit]]
+id = "U-2602"
+item = "P-063"
+title = "kapel-gate: unstable tests found by two outcomes on the same input, and the quarantine rule"
+deps = []
+files = ["crates/kapel-gate/src/quarantine.rs", "crates/kapel-gate/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-gate"
+what = """Part of R-150. New module crates/kapel-gate/src/quarantine.rs (add to lib.rs), pure. pub struct Observed (a map: test name and input key to the set of outcomes, outcome is pass or fail); fn observe(&mut self, test: &str, input: &str, pass: bool) -> bool (true when the test now has both outcomes on this input); pub fn unstable(&self) -> Vec<String> (sorted names). pub struct Quarantine (test name to plan item id); pub fn put(&mut self, test: &str, item: &str, known_items: &[String], on: bool) -> Result<(), QuarantineError>: refused when on is false (QuarantineError::Off, 'quarantine is off: no test leaves the gate'), when the item id is blank or not among known_items (QuarantineError::NoItem), or when the test name is blank; pub fn out_of_gate(&self) -> Vec<String>; pub fn count(&self) -> usize; fn release(&mut self, test: &str). Tests: both outcomes on one input is unstable; same outcome twice is not; two outcomes on different inputs is not; put refused without an item, with an unknown item, with quarantine off; the count."""
+
+[[unit]]
+id = "U-2603"
+item = "P-063"
+title = "Journal events for unstable and quarantined tests and their replay"
+deps = ["U-2602"]
+files = ["crates/kapel-journal/src/event.rs", "crates/kapel-wire/src/quarantinelog.rs", "crates/kapel-wire/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-journal -p kapel-wire"
+what = """Part of R-150. Add two event kinds in the journal the way other kinds are added (crates/kapel-journal/src/event.rs and the place that lists kinds; follow one existing small kind such as the declared_setting_changed one): test_outcome {test, input, pass: bool} (an outcome of one test on one input; input is the commit fingerprint) and test_quarantined {test, item, on: bool} (on true puts the test out of the gate with its plan item, on false releases it). A pure replay in a new module crates/kapel-wire/src/quarantinelog.rs (add to lib.rs): fn replay(events: &[Recorded], project: &str) -> (kapel_gate::quarantine::Observed, kapel_gate::quarantine::Quarantine) folding the events of one project. fn record_quarantine(core: &mut Core, project: &str, test: &str, item: &str, known_items: &[String], setting_on: bool) -> Result<(), ...> that checks with Quarantine::put on the replayed state first and records test_quarantined only when accepted; the setting value is given by the caller. Tests: replay of outcome events gives the unstable test; a quarantine without an item records nothing; with setting off records nothing; replay keeps projects apart."""
+
+[[unit]]
+id = "U-2604"
+item = "P-063"
+title = "Test outcome lines of a suite are recorded and the quarantined tests are given to the gate steps"
+deps = ["U-2603"]
+files = ["crates/kapel-gate/src/testoutcome.rs", "crates/kapel-gate/src/lib.rs", "crates/kapel/src/gatejob.rs"]
+size = 95
+check = "cargo test -p kapel-gate -p kapel"
+what = """Part of R-150. A gate step of the suites may print lines 'test-outcome: <name> | pass' or '| fail' (parse them in a new pure module crates/kapel-gate/src/testoutcome.rs, add to lib.rs: parse_outcomes(output: &str) -> Vec<(String, bool)>, ignoring other lines; a name with a blank part is ignored). In the program (crates/kapel/src/gatejob.rs, where the step outputs are read for findings; follow how finding lines are read) record a test_outcome event per parsed line with the commit as input, and when the setting flaky_quarantine is on write the names of the quarantined tests of the project, one per line, into a file in the gate clone and give its path to every step in the environment variable KAPEL_QUARANTINED (a test runner of the project skips them; the engine does not know runners). With the setting off the variable is not given and no test leaves the gate. Tests: parse_outcomes cases; a step with a quarantined test gets the variable and a file with its name; setting off gives none."""
+
+[[unit]]
+id = "U-2605"
+item = "P-063"
+title = "Metric: tests out of the gate, shown on the project page"
+deps = ["U-2603"]
+files = ["crates/kapel-metrics/src/catalogue.rs", "crates/kapel-metrics/src/load.rs", "crates/kapel-pages/src/metrics.rs"]
+size = 80
+check = "cargo test -p kapel-metrics -p kapel-pages"
+what = """Part of R-150 and R-153. Add the metric tests_out_of_gate to the catalogue (crates/kapel-metrics/src/catalogue.rs: name, definition 'the number of tests that left the gate by quarantine and are not released', source event kind test_quarantined; follow an existing count metric and its load code in crates/kapel-metrics/src/load.rs) and show it in the metrics page crates/kapel-pages/src/metrics.rs with its definition. The catalogue says it has 20 metrics in its header and tests: update the count wherever it is asserted. Tests: a journal with two quarantined tests and one released gives 1 with its definition; no events give 0."""
+
+[[unit]]
+id = "U-2606"
+item = "P-063"
+title = "A check's setting may name a value: it runs only when the setting has it"
+deps = []
+files = ["crates/kapel-env/src/checkscope.rs", "crates/kapel-wire/src/systemchecks.rs"]
+size = 80
+check = "cargo test -p kapel-env -p kapel-wire"
+what = """Part of R-145 and R-157. In crates/kapel-env/src/checkscope.rs the scope line '#kapel setting: <name>' may also be written '#kapel setting: <name>=<value>' (no spaces around '='): CheckScope gets a field setting_value: Option<String>; a blank name or blank value is a ScopeProblem. In crates/kapel-wire/src/systemchecks.rs a check with a setting_value stays in the gate only when the effective value of the setting equals it; a check with only a name keeps the old rule (off or none switches it off). Tests: scope parse of both forms and of the blank cases; a check with ui_accessibility=check is in the gate when the value is check and out when it is text or off."""
+
+[[unit]]
+id = "U-2607"
+item = "P-063"
+title = "A check applies only to a project whose file says it has the key set"
+deps = ["U-2606"]
+files = ["crates/kapel-env/src/checkscope.rs", "crates/kapel-wire/src/systemchecks.rs", "crates/kapel-wire/src/projectflag.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-project/src/localproject.rs"]
+size = 90
+check = "cargo test -p kapel-env -p kapel-wire -p kapel-project"
+what = """Part of R-157. In crates/kapel-env/src/checkscope.rs add the scope line '#kapel when: <key>' (CheckScope field when_key: Option<String>, a blank key is a ScopeProblem, repeated line is RepeatedKey). The project file .kapel/project.toml gets an optional boolean key user_interface (crates/kapel-project/src/localproject.rs, default false). In crates/kapel-wire/src/systemchecks.rs the check stays in the gate only when the project file at the base has the named boolean key true: read it with a small fn project_flag(repo: &Path, base: &str, key: &str) -> bool in a new module crates/kapel-wire/src/projectflag.rs (add to lib.rs; git show of the file at base, no file is false, only user_interface and keys read from the same table, any boolean key). Tests: scope parse; a check with 'when: user_interface' is out for a project without the key and in for a project with it true."""
+
+[[unit]]
+id = "U-2608"
+item = "P-063"
+title = "Default system: the accessibility check and its rule, for a project with a user interface"
+deps = ["U-2606", "U-2607"]
+files = ["templates/default-system/checks/ui_accessibility.sh", "crates/kapel/src/defaultsystem.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """Part of R-157. Content: templates/default-system/checks/ui_accessibility.sh, a shell script of the gate step with the scope lines '#kapel setting: ui_accessibility=check', '#kapel when: user_interface', '#kapel step: gate'; it reads the key accessibility_command of the table in .kapel/project.toml of the project (a command string; use grep and sed only) and runs it; a missing key makes it print 'finding: .kapel/project.toml | no accessibility_command declared for the user interface (WCAG 2.2)' and exit 1; the exit code of the command is the exit code. Add a CHECKS list to crates/kapel/src/defaultsystem.rs (name, include_str!) and one Check element per entry (id check-<name>, kind Check, class Quality, enabled). The value text keeps only the existing rule ui-access (no check). Tests: the package validates; the element is a Check with the scope lines parsed by read_scope; a project without user_interface gets no such check in the gate (use systemchecks as in its tests)."""
+
+# Item added by a sub-center for the center: SC-115: known red of an existing project (R-112)
+[[item]]
+id = "P-079"
+title = "Existing projects: known red, the gate looks only at new failures"
+parent = ["R-112"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-079: SC-115: known red of an existing project (R-112)
+
+[[unit]]
+id = "U-2609"
+item = "P-079"
+title = "kapel-gate: failures against a known red list"
+deps = []
+files = ["crates/kapel-gate/src/knownred.rs", "crates/kapel-gate/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-gate"
+what = """Part of R-112. New pure module crates/kapel-gate/src/knownred.rs (add to lib.rs): pub struct KnownRed (a sorted set of failing test names); fn from_names(names: &[String]) -> KnownRed; pub fn new_failures(&self, failing: &[String]) -> Vec<String> (the failing names not in the list, sorted, no repeats); pub fn fixed(&self, failing: &[String]) -> Vec<String> (the listed names that no longer fail); pub fn step_exit(&self, exit: Option<i32>, failing: &[String]) -> Option<i32>: an exit 0 stays 0; an exit that is not 0 and has at least one failing name and no new failure becomes Some(0); any new failure or no failing names parsed keeps the exit. Tests: five known and the same five failing gives green; a sixth gives red; a failing run with no names parsed stays red; fixed lists the repaired."""
+
+[[unit]]
+id = "U-2610"
+item = "P-079"
+title = "Known red is recorded in the journal and replayed"
+deps = ["U-2609"]
+files = ["crates/kapel-journal/src/event.rs", "crates/kapel-wire/src/knownredlog.rs", "crates/kapel-wire/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-journal -p kapel-wire"
+what = """Part of R-112. Add the journal event kind known_red_recorded {names: [string], commit: string} (follow how another small kind is added in crates/kapel-journal/src/event.rs) and a pure replay in a new module crates/kapel-wire/src/knownredlog.rs (add to lib.rs): fn known_red(events: &[Recorded], project: &str) -> kapel_gate::knownred::KnownRed (the latest event of the project wins); fn record_known_red(core: &mut Core, project: &str, commit: &str, names: &[String]) -> Result<(), CoreError> that refuses a project whose registered kind is not Existing (error text names the project). Tests: latest event wins; projects apart; a new project is refused."""
+
+[[unit]]
+id = "U-2611"
+item = "P-079"
+title = "The gate of an existing project judges the test steps by the known red"
+deps = ["U-2610", "U-2604"]
+files = ["crates/kapel/src/gatejob.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """Part of R-112. Where the gate steps of a unit are settled (crates/kapel/src/gatejob.rs; the step outputs are parsed for 'test-outcome: <name> | fail' lines by kapel_gate::testoutcome::parse_outcomes), for a project of kind Existing a red step whose output names failing tests uses KnownRed::step_exit with the project's known red (kapelwire knownredlog::known_red): a step with only known failures is green and the journal gets a note naming them; a new failure keeps the step red and names it. Projects of other kinds are unchanged. Tests: five known failures and the same five give a green step; a sixth gives red naming the sixth."""
+
+[[unit]]
+id = "U-2612"
+item = "P-079"
+title = "Registration of an existing project records its known red and plan items to fix it"
+deps = ["U-2610"]
+files = ["crates/kapel/src/knownredstart.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/wire_projectcli.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """Part of R-112. When an existing project is registered (where its registered event with kind Existing is made and its first gate runs; find the path from crates/kapel/src/wire_register.rs and the project creation in crates/kapel/src/wire_projectcli.rs), run the project's test command once in the gate sandbox the way the skeleton parts run (crates/kapel/src/wire_skeleton.rs run_part), parse the names of failing tests from its output with parse_outcomes, and record them with record_known_red. For each failing name make a plan item draft with parent R-112, titled 'Fix known red: <name>', by the existing path of plan changes of the center (follow how other plan items are drafted by the program; if there is none, record a plan_change draft event in the style of the existing ones). Tests: a stand-in test command that fails five named tests: the journal holds one known_red_recorded event with five names and five item drafts with parent R-112."""
+
+# ---------- units added by a sub-center for item P-064: SC-116: security norms of the default system (R-145, R-147, R-158)
+
+[[unit]]
+id = "U-2613"
+item = "P-064"
+title = "kapel-wire: a check script of a system learns the values of the settings"
+deps = []
+files = ["crates/kapel-wire/src/settingenv.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/systemchecks.rs", "crates/kapel-wire/src/skeletonchecks.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """R-144, R-145, R-158. A check script must learn the value of the settings of its system (dependency_audit has levels, not only on and off). New module crates/kapel-wire/src/settingenv.rs (add to lib.rs): pub fn export_block(values: &[(String, String)]) -> String gives one line 'export KAPEL_SETTING_<NAME>=<value>' per pair (name upper-cased, every character that is not a letter, digit or underscore becomes underscore; a value is written only when it is made of letters, digits, '_', '.', ',' and '-', else the pair is skipped); pub fn with_exports(script: &str, block: &str) -> String inserts the block after the leading block of comment and blank lines (the part kapel_env::checkscope::read_scope reads), so the '#!' and '#kapel' lines stay first. In crates/kapel-wire/src/systemchecks.rs add pub(crate) fn effective_values(elements, project, events) -> Result<Vec<(String, String)>, DeclaredValueError> (same rule as switched_off: an override counts while it fits the declaration; a text value as it is, a number as its plain decimal text, words joined by a comma) and let switched_off use it. system_checks and skeleton_checks (skeletonchecks.rs) give each SystemCheck the script with_exports(script, export_block(values)). Tests: export_block name mangling and a skipped unsafe value; with_exports keeps the first lines first; a system whose setting dependency_audit has default high gives a gate check script holding 'export KAPEL_SETTING_DEPENDENCY_AUDIT=high', and an override to any changes it; a number setting is written."""
+
+[[unit]]
+id = "U-2614"
+item = "P-064"
+title = "Default system: checks as elements, and the search for secrets in the files of the change"
+deps = []
+files = ["crates/kapel/src/defaultsystem.rs", "templates/default-system/checks/secret_search.sh"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-145, R-158, R-102. Checks of the default system are content. In crates/kapel/src/defaultsystem.rs add const CHECKS: &[(&str, Class, &str, &str)] = (id, class, step, body) and let elements() add after the settings one Check element per entry: id as given, the class, enabled, text = "#!/bin/bash\n#kapel step: <step>\n" followed by the body, which is a file of templates/default-system/checks/ read with include_str!. A check that runs at two steps has two entries sharing one file. First check: file templates/default-system/checks/secret_search.sh (it starts with the line '#kapel setting: secret_search'); entries 'secret-search-skeleton' (step skeleton) and 'secret-search-gate' (step gate), class Security, after PW.5.1 and the rule sec-secrets. The script runs in the folder of the checked tree: it goes through the files listed by 'git ls-files' (skip files over 1 MB and files git treats as binary) and a line is a finding when it matches a private key header ('-----BEGIN' followed by ' PRIVATE KEY'; write the two parts apart in the script so that the script does not find itself), a cloud access key id (AKIA and 16 upper-case letters or digits), a token prefix (ghp_ or sk- and 20 or more word characters) or the assignment of a quoted literal of 12 or more characters to a name that holds password, secret, token or api_key (any case); a line that holds the text kapel-allow-secret is skipped. For each finding it prints one line 'finding: <file>:<line> | possible secret (<pattern name>)' and NEVER the line or the value; exit 1 when there is a finding, else 0. Tests: every check element of the default system reads with read_scope (step and setting as intended); on unix, in a temp git repo, a file with a line holding a test secret gives exit 1, the output names the file and the line and does not hold the secret value, a clean file gives exit 0, an allowed line passes; the registered package validates."""
+
+[[unit]]
+id = "U-2615"
+item = "P-064"
+title = "Default system: the audit of dependencies against an advisory list, in the skeleton and the gate"
+deps = ["U-2613", "U-2614"]
+files = ["crates/kapel/src/defaultsystem.rs", "templates/default-system/checks/dependency_audit.sh"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-145, R-158. Check script templates/default-system/checks/dependency_audit.sh (starts with '#kapel setting: dependency_audit'), entries 'dependency-audit-skeleton' and 'dependency-audit-gate' in CHECKS of crates/kapel/src/defaultsystem.rs, class Security, after PW.4.4 and RV.1.2. A gate step has no network, so the advisory data is prepared outside it: the script reads the file named by the variable KAPEL_ADVISORY_LIST, lines 'package|version|severity|id' (version exact, or * for all; severity low, medium, high or critical). Level is the variable KAPEL_SETTING_DEPENDENCY_AUDIT (set by the engine, see the exports of settings): high refuses advisories of severity high and critical, any refuses all. Dependencies are read from Cargo.lock (name and version of each [[package]]) and from lines 'name==version' of requirements*.txt files. For each dependency that has a refused advisory print 'finding: <lock file>:<line> | <package> <version> is in advisory <id>'; exit 1 when any, else 0. When the variable is empty or its file cannot be read the script prints 'finding: - | no advisory list, the audit cannot run' and exits 1 (a missing audit is never green, R-053). Tests (unix): a lock file with a package that has a test advisory of severity high gives exit 1 naming the package; the same advisory of severity low is green at level high and red at level any; no advisory list is red; a requirements file case; the scope of both entries reads."""
+
+[[unit]]
+id = "U-2616"
+item = "P-064"
+title = "Default system: a new dependency must exist in its registry and not be too new"
+deps = ["U-2615"]
+files = ["crates/kapel/src/defaultsystem.rs", "templates/default-system/checks/dependency_age.sh", "templates/default-system/settings/new_dependency_min_age_days.toml"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-145, R-158 (own conclusion, no source). Check script templates/default-system/checks/dependency_age.sh (starts with '#kapel setting: dependency_audit', so the same setting switches it off), entries 'dependency-age-skeleton' and 'dependency-age-gate' in CHECKS of crates/kapel/src/defaultsystem.rs, class Security. New setting file templates/default-system/settings/new_dependency_min_age_days.toml (group security, domain number, default 7, reason: a very new release may be a hijacked or mistaken one, so it waits some days; no norm line) listed in SETTINGS of defaultsystem.rs with class Security; extend the test of the security settings. The registry data is prepared outside the gate (no network): the script reads the file named by KAPEL_REGISTRY_LIST, lines 'package|version|published' with the publication time in seconds since 1970; the limit is KAPEL_SETTING_NEW_DEPENDENCY_MIN_AGE_DAYS (set by the engine). Dependencies as in dependency_audit.sh (Cargo.lock, requirements*.txt). A dependency missing from the list gives 'finding: <lock file>:<line> | <package> <version> is not in the registry list'; one published less than the limit ago gives '... | <package> <version> is newer than <n> days'; exit 1 when any; an unreadable or unset list is a finding '- | no registry list' with exit 1. Tests (unix): missing package, too new, old enough, limit changed by the variable, no list."""
+
+[[unit]]
+id = "U-2617"
+item = "P-064"
+title = "Default system: static security analysis at the gate, Rust and the choice of the stack"
+deps = ["U-2616"]
+files = ["crates/kapel/src/defaultsystem.rs", "templates/default-system/checks/static_analysis.sh"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-145, R-158. Check script templates/default-system/checks/static_analysis.sh (starts with '#kapel setting: static_analysis'), entry 'static-analysis-gate' (step gate, class Security) in CHECKS of defaultsystem.rs, after PW.7.2. The script finds the stacks by files in the checked folder: Cargo.toml, pyproject.toml or a file named requirements.txt, package.json; none of them is exit 0. For Rust it runs 'cargo clippy --locked --offline --all-targets -- -D clippy::correctness -D clippy::suspicious' and turns each 'file:line' of its short-form output (use --message-format short) into 'finding: <file>:<line> | <text>'; exit 1 when clippy fails. For the other two stacks the script calls a function that this unit leaves as: print 'finding: - | no analyser for <stack>' and exit 1 (the next unit fills it). Tests (unix, a stand-in cargo program first in PATH that prints a short-form line and exits 101, and one that exits 0): red with the finding line, green, no stack is green, a Python project gives the no-analyser finding; the scope reads."""
+
+[[unit]]
+id = "U-2618"
+item = "P-064"
+title = "Default system: static security analysis for Python and TypeScript"
+deps = ["U-2617"]
+files = ["crates/kapel/src/defaultsystem.rs", "templates/default-system/checks/static_analysis.sh"]
+size = 85
+check = "cargo test -p kapel"
+what = """R-158. In templates/default-system/checks/static_analysis.sh fill the two stack functions. Python: run 'bandit -q -r . -f custom --msg-template "finding: {relpath}:{line} | {test_id} {msg}"' and keep its exit code (bandit exits 1 when it finds issues); when bandit is not found print 'finding: - | no analyser for python' and exit 1. TypeScript: run node_modules/.bin/eslint . -f unix (the project's own eslint) and turn each line 'file:line:col: text [rule]' into 'finding: file:line | text'; when the program is missing, 'finding: - | no analyser for typescript', exit 1. A stack without finding lines but with a non-zero exit still exits non-zero. Tests (unix, stand-in programs on PATH or in node_modules/.bin): the lines are turned into findings; missing analyser is red naming the stack; green when the analyser exits 0."""
+
+[[unit]]
+id = "U-2619"
+item = "P-064"
+title = "Default system: the code rules whose id starts with sec- are of class security"
+deps = []
+files = ["crates/kapel/src/wire_register.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """R-147, R-158. In crates/kapel/src/wire_register.rs default_package gives the 40 general rules class Quality; give each whose id starts with 'sec-' class Security (the reviewer task carries the texts of the rules of class security, R-147). Do not change the others. Tests: the sec- rules (read them from the package, do not list them by hand beyond one example sec-secrets) are Security, every other general rule is Quality, and the package still validates."""
+
+[[unit]]
+id = "U-2620"
+item = "P-064"
+title = "Default system: the two reviewer questions on security, switched by one setting"
+deps = ["U-2618", "U-2619", "U-2601"]
+files = ["templates/default-system/rules/question-security-rule.txt", "templates/default-system/rules/question-security-behaviour.txt", "crates/kapel/src/defaultsystem.rs", "crates/kapel-sessions/src/startreview.rs"]
+size = 85
+check = "cargo test -p kapel-sessions -p kapel"
+what = """R-147, R-158. Content: templates/default-system/rules/question-security-rule.txt ('Does the change break one of the security rules listed? Name the rule id and the file.') and question-security-behaviour.txt ('Does the change hold behaviour the task does not name? Name the file and the behaviour.'); in RULES of crates/kapel/src/defaultsystem.rs two Rule elements 'question-security-rule' and 'question-security-behaviour', class Quality (so they are not counted as security rules). Wiring: U-2601 maps a question 'question-<x>' to the setting review_<x>_question; read what it did (crates/kapel-sessions/src/startreview.rs, kapel-wire sessionexec.rs) and add the case that a question whose id starts with 'question-security-' is switched by the setting review_security_questions; the other mapping stays. Tests: with review_security_questions on the reviewer task holds both questions and the texts of the security rules; switched off, neither question is there and the security rules stay; the tests question of U-2601 is unaffected."""
+
+[[unit]]
+id = "U-2621"
+item = "P-064"
+title = "Default system: the application security level and the rules not yet linked to it, as a pure function"
+deps = []
+files = ["crates/kapel/src/asvsgaps.rs", "crates/kapel/src/lib.rs", "templates/default-system/asvs-links.toml"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-158. New module crates/kapel/src/asvsgaps.rs (add to lib.rs) and data file templates/default-system/asvs-links.toml with an empty list 'links = []' and a header comment: the mapping of the security rules to the requirements of the chosen level is separate work and is not done (the standard text is not read). pub struct Link { rule: String, level: u8 }; pub fn level_of(value: &str) -> Option<u8> (none gives None, 1 to 3 give the number, anything else None); pub fn links() -> Result<Vec<Link>, String> reads the data file with include_str!; pub fn gaps(level: u8, security_rules: &[String], links: &[Link]) -> Vec<String> gives each security rule id that has no link with a level up to the chosen one, in the given order. Tests: level_of cases; with the shipped empty list every security rule is a gap; a link at level 1 closes the rule at levels 1 to 3 and not a link at level 2 for level 1; the data file parses."""
+
+[[unit]]
+id = "U-2622"
+item = "P-064"
+title = "The Principles step tells the session the security level and its gaps"
+deps = ["U-2618", "U-2621"]
+files = ["crates/kapel/src/stepnotes.rs", "crates/kapel/src/wire_steps.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """R-158. At the Principles step the session is told which application security level holds for the project and which security rules are not linked to it. Where the step text is built (crates/kapel/src/stepnotes.rs, the Principles evidence text; the settings of the project are read in crates/kapel/src/wire_steps.rs with kapel_wire::declaredvalue::effective_settings) add a section: the effective value of the setting asvs_level (when it is none: 'application security level: none'), and for a level the lines 'gap: <rule id>' from kapel::asvsgaps::gaps for the Rule elements of class security of the project's system. A project that declared the networked fact and chose nothing gets level 1 through the default of the setting (check with a test, do not change the declaration). Tests: a project with the fact networked gets 'application security level: 1' and a gap line for sec-secrets; one without the fact gets 'none' and no gap line; an override to 2 is shown."""
+
+[[unit]]
+id = "U-2623"
+item = "P-064"
+title = "Test: the security settings are changed only by the owner and the card shows the reason"
+deps = []
+files = ["crates/kapel/tests/security_settings.rs"]
+size = 70
+check = "cargo test -p kapel --test security_settings"
+what = """R-158, R-088. Test only (no product code change unless a test shows a fault; then fix it small). New integration test crates/kapel/tests/security_settings.rs: a project registered with the default system; the center asking to switch secret_search to off is refused (find the actor and the refusal in kapel-wire declaredlog.rs / kapel-env declaredchange.rs, kind SecurityBan); the owner doing it with a recorded word passes; the effective value is then off with the reason recorded (kapel-wire declaredvalue.rs effective_settings and the Norms page data in kapel-pages). Also: the center may change a setting of class quality (for instance mutants) with a reason."""
+
+# Item added by a sub-center for the center: SC-115: laying out the rules of an existing project (R-114)
+[[item]]
+id = "P-080"
+title = "Existing projects: old text rules sorted into checks, guards, core or skill"
+parent = ["R-114", "R-085"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-080: SC-115: laying out the rules of an existing project (R-114)
+
+[[unit]]
+id = "U-2624"
+item = "P-080"
+title = "kapel-project: the sorting of an old text rule by its marks"
+deps = []
+files = ["crates/kapel-project/src/rulesort.rs", "crates/kapel-project/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-project"
+what = """Part of R-114 by the measure of R-085. New pure module crates/kapel-project/src/rulesort.rs (add to lib.rs): pub struct OldRule { id: String, text: String, no_exceptions: bool, checkable_after_fact: bool, judgment: bool, outdated: bool, owner_view: bool } (the marks are given by the analysis of the project, not guessed here); pub enum Place { Guard, Check, Core, Skill, Outdated { removable_without_word: bool } }; pub fn sort_rule(rule: &OldRule, core_lines_used: usize, core_limit: usize) -> Place: outdated gives Outdated with removable_without_word = !owner_view and never removes anything itself; otherwise no_exceptions gives Guard, then checkable_after_fact gives Check, then judgment gives Core while the core has room for the text lines (core_lines_used plus its lines at most core_limit) and Skill when it does not; a rule with no mark at all gives Core under the same room rule. pub fn sort_all(rules: &[OldRule], core_limit: usize) -> Vec<(String, Place)> in input order, core room counted over the rules placed in Core so far. Tests: ten rules of which three are checkable give three Check; a full core sends judgment rules to Skill; an outdated rule with the owner view is Outdated with removable_without_word false."""
+
+[[unit]]
+id = "U-2625"
+item = "P-080"
+title = "The sorting of old rules is recorded; an outdated rule with the owner's view needs the owner's word"
+deps = ["U-2624"]
+files = ["crates/kapel-journal/src/event.rs", "crates/kapel-wire/src/rulesortlog.rs", "crates/kapel-wire/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-journal -p kapel-wire"
+what = """Part of R-114. Add the journal event kind rule_sorted {rule: string, place: string, text_hash: string} (follow a small existing kind in crates/kapel-journal/src/event.rs) and in a new module crates/kapel-wire/src/rulesortlog.rs (add to lib.rs): fn record_sorting(core: &mut Core, project: &str, sorted: &[(String, Place)]) -> Result<(), CoreError> that records one event per rule; fn remove_outdated(core: &mut Core, project: &str, rule: &str, place: &Place, word: Option<&OwnerWord>) -> Result<(), RemoveError>: an Outdated place with removable_without_word true passes; with false it passes only with an owner word of the kind used for owner decisions about the project (reuse the existing WordKind that records a retold view or decision; subject target the rule id) whose verdict is not No; otherwise the refusal names the rule. Removing records rule_removed {rule}. Tests: a rule with the owner view is not removed without a word and is removed with one; one without the view is removed."""
+
+[[unit]]
+id = "U-2626"
+item = "P-080"
+title = "Registration of an existing project sorts its rules and gives plan items for checks and guards"
+deps = ["U-2625", "U-2612"]
+files = ["crates/kapel/src/rulesortstart.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/wire_projectcli.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """Part of R-114. When an existing project is registered (the same path the known red of the project is started from: crates/kapel/src/knownredstart.rs or wire_projectcli.rs), read its text rules from a file .kapel/old-rules.toml of the project repository written by the analysis session (array of tables 'rule' with the fields of OldRule; a missing file sorts nothing and notes that), sort them with sort_all using the limit of the rules core from the settings (R-085, crates/kapel-metrics/src/settings.rs), record the sorting with record_sorting, and for each rule placed in Check or Guard draft a plan item 'Make a <check|guard> of the rule <id>' with parent R-114 by the same path as the known red items (follow it). Core and Skill placements are only recorded. Tests: a file of 10 rules of which 3 are checkable: 10 rule_sorted events, 3 item drafts with parent R-114, the rest placed in core or skill; a missing file records nothing and says so."""
+
+# Item added by a sub-center for the center: SC-115: existing project by analysis (R-111)
+[[item]]
+id = "P-081"
+title = "Existing projects: analysis by script, safety-net tests, recovered requirements, the owner's confirmation"
+parent = ["R-111"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-081: SC-115: existing project by analysis (R-111)
+
+[[unit]]
+id = "U-2627"
+item = "P-081"
+title = "kapel-code: hot spots from the history of a repository"
+deps = []
+files = ["crates/kapel-code/src/hotspots.rs", "crates/kapel-code/src/lib.rs"]
+size = 85
+check = "cargo test -p kapel-code"
+what = """Part of R-111. New pure module crates/kapel-code/src/hotspots.rs (add to lib.rs): pub struct HotSpot { path: String, changes: u32 }; pub fn from_log(log: &str, top: usize) -> Vec<HotSpot>: the text is the output of 'git log --name-only --pretty=format:' (one file path per line, blank lines between commits); count the changes per path, rank by count descending then path, keep the first top, paths with a leading or trailing blank are ignored. pub fn read_log(repo: &Path) -> Result<String, String> that runs git log with those arguments in the repository (std::process::Command, refuse a repo path starting with '-'). No code is changed by this. Tests: from_log counts and ranks; ties by path; top cuts; empty log gives none; read_log on a temp repository with two commits touching one file twice."""
+
+[[unit]]
+id = "U-2628"
+item = "P-081"
+title = "The hot spots of an existing project are recorded and shown on its card"
+deps = ["U-2627", "U-2612"]
+files = ["crates/kapel-journal/src/event.rs", "crates/kapel/src/hotspotsstart.rs", "crates/kapel/src/lib.rs", "crates/kapel-pages/src/card.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 95
+check = "cargo test -p kapel-journal -p kapel -p kapel-pages"
+what = """Part of R-111. Add the journal event kind hot_spots_found {spots: [{path, changes}], commit} (follow a small kind in crates/kapel-journal/src/event.rs). In the registration path of an existing project (the one that records known red: crates/kapel/src/knownredstart.rs; if it does not exist yet when you work, add the call in crates/kapel/src/wire_projectcli.rs where the registered event of kind Existing is made) read the log with kapel_code::hotspots::read_log and from_log (top 20) and record the event. On the project card (crates/kapel-pages/src/card.rs, the Information tab; locale texts under locales/tui/card.en.toml and card.ru.toml, the Russian line translated) show 'Hot spots' with the paths and counts. Tests: a temp repository with history gives an event with the ranked list; the card lists them; a new project has none."""
+
+[[unit]]
+id = "U-2629"
+item = "P-081"
+title = "kapel-reqs: a recovered requirement carries one of three marks and a link to the code"
+deps = []
+files = ["crates/kapel-reqs/src/recovered.rs", "crates/kapel-reqs/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-reqs"
+what = """Part of R-111. New pure module crates/kapel-reqs/src/recovered.rs (add to lib.rs): pub enum Mark { Confirmed, Assumed, Gap }; pub struct Recovered { id: String, text: String, mark: Mark, code: Vec<String> } (code links like 'path:line' or 'path'); pub fn check(items: &[Recovered]) -> Vec<String> naming each problem: blank text; a Confirmed or Assumed item with no code link; a code link that is blank or absolute or has '..'; a repeated id. pub fn parse(text: &str) -> Result<Vec<Recovered>, String> from TOML (array of tables 'req' with id, text, mark as confirmed, assumed or gap, code list); an unknown mark is an error naming the id. pub fn counts(items: &[Recovered]) -> (usize, usize, usize). Tests: a valid file; each problem; an unknown mark."""
+
+[[unit]]
+id = "U-2630"
+item = "P-081"
+title = "A code change of an existing project waits for a safety-net test at its hot spot"
+deps = ["U-2628"]
+files = ["crates/kapel-wire/src/safetynet.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/giveout.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """Part of R-111. Pure module crates/kapel-wire/src/safetynet.rs (add to lib.rs): pub fn spots_without_net(unit_files: &[String], spots: &[String], covered: &[String]) -> Vec<String>: the hot spots (paths or folder prefixes ending in '/') that the unit's files touch and that are not in covered. A unit that is itself a safety-net test unit (its title starts with 'Safety net:') is never held. Wire it in the loop's give-out where U-552 holds the units of a new project before a ready skeleton (crates/kapel-wire or crates/kapel give-out code; find it by the text of that unit): for a project of kind Existing a unit that touches an uncovered hot spot of the latest hot_spots_found event is not given out; the reason is recorded like the skeleton hold, naming the spot. A spot is covered when a unit titled 'Safety net: <path>' with that path is done. Tests: pure cases; a unit on a hot spot is held until its safety net unit is done; a unit elsewhere is given out."""
+
+[[unit]]
+id = "U-2631"
+item = "P-081"
+title = "The base version of an existing project needs the owner's word on the recovered view"
+deps = ["U-2629"]
+files = ["crates/kapel/src/wire_basereview.rs", "crates/kapel/src/wire_rebaseline.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """Part of R-111. Where the base version of the requirements is made (the baseline step: crates/kapel/src/wire_basereview.rs and crates/kapel/src/wire_rebaseline.rs; find the first baseline_made event), for a project of kind Existing refuse it unless the journal holds an owner word on the recovered view of this project (reuse the WordKind that the view retelling confirmation records; subject target the project's recovered requirements) whose verdict is not No, and refuse it while kapel_reqs::recovered::check of the project's recovered requirements file (.kapel/recovered.toml, parsed by recovered::parse) lists problems. The refusal text names the missing word or the problem. New projects are unchanged. Tests: an existing project without the word is refused; with the word and a valid file it passes; a requirement with the mark assumed and no code link is refused naming its id."""
+
+# ---------- units added by a sub-center for item P-065: SC-117: requirements norms (R-148, R-146, R-149, R-156)
+
+[[unit]]
+id = "U-2632"
+item = "P-065"
+title = "kapel-env: element kind Data, a data element the engine reads and agents never get"
+deps = ["U-2587"]
+files = ["crates/kapel-env/src/class.rs"]
+size = 40
+check = "cargo test -p kapel-env -p kapel-wire -p kapel-pages -p kapel-system"
+what = """Part of R-148, R-146, R-149: lists of topics, wording and test marks are data of the system. Add ElementKind::Data in crates/kapel-env/src/class.rs (doc: a TOML data element of the system that the engine reads, never run, never given to agents); make ElementKind::is_declaration() true for it too, so every place that treats Setting, Norm and Signs as not runnable and not a rule treats Data the same way. Tests: serde round trip of the kind; is_declaration is true for Data; a package with a Data element validates."""
+
+[[unit]]
+id = "U-2633"
+item = "P-065"
+title = "kapel-env: read the data kind and the list of topics of a Data element"
+deps = ["U-2632"]
+files = ["crates/kapel-env/src/datadecl.rs", "crates/kapel-env/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-env"
+what = """New module crates/kapel-env/src/datadecl.rs (register in lib.rs). A Data element text is TOML with a key kind: topics, wording or test_mark. Add pub fn data_kind(text) -> Result<String, DataError> and pub fn parse_topics(text) -> Result<Vec<TopicSpec>, DataError>, TopicSpec {name: String, aliases: Vec<String>}, from tables [[topic]] with name and optional aliases. Refuse: no kind, a kind that is not the asked one, a blank or duplicate topic name (compare lower case). Own error enum DataError with readable messages. Tests for each refusal and one good text."""
+
+[[unit]]
+id = "U-2634"
+item = "P-065"
+title = "kapel-env: wording lists and test marks read from Data elements"
+deps = ["U-2633"]
+files = ["crates/kapel-env/src/datadecl.rs"]
+size = 80
+check = "cargo test -p kapel-env"
+what = """In crates/kapel-env/src/datadecl.rs add pub fn parse_wording(text) -> Result<WordingSpec, DataError>, WordingSpec {language: String, stack: Option<String>, vague: Vec<String>, how: Vec<String>}, kind wording; and pub fn parse_test_mark(text) -> Result<TestMarkSpec, DataError>, TestMarkSpec {language: String, extensions: Vec<String>, marker: String}, kind test_mark (extensions written without a dot; marker non blank; at least one extension). Lower-case the language and stack names. Tests for good texts and the refusals (blank marker, no extension, wrong kind)."""
+
+[[unit]]
+id = "U-2635"
+item = "P-065"
+title = "kapel-reqs: topics the requirements cover, found in a requirements file"
+deps = []
+files = ["crates/kapel-reqs/src/topics.rs", "crates/kapel-reqs/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-reqs"
+what = """R-148 engine part. New module crates/kapel-reqs/src/topics.rs (register in lib.rs). pub struct Topic {name: String, aliases: Vec<String>}; pub enum Coverage {Named(Vec<u32>) /* numbers of requirements that name the topic */, NotRelevant(String) /* reason */, Missing}; pub fn coverage(document: &str, topics: &[Topic]) -> Vec<(String, Coverage)>. A requirement names a topic when its heading or its What text holds the topic name or an alias as a whole word, ignoring case (reuse the block parser crates/kapel-reqs/src/doc.rs). A line outside the requirement blocks, in the form 'Not relevant: <topic name>: <reason>' with a non blank reason, marks the topic not relevant; a blank reason does not count. Also pub fn missing(document, topics) -> Vec<String> giving the topics with Missing. Tests: the three cases of the Check text of R-148 (neither requirement nor line is Missing; with the line it is NotRelevant; with a requirement naming it it is Named), alias, blank reason."""
+
+[[unit]]
+id = "U-2636"
+item = "P-065"
+title = "kapel-project: the Requirements step passes only when every topic is covered"
+deps = []
+files = ["crates/kapel-project/src/stepcheck.rs", "crates/kapel-project/src/sample.rs", "crates/kapel/src/wire_steps.rs"]
+size = 60
+check = "cargo test -p kapel-project -p kapel"
+what = """R-148. In crates/kapel-project/src/stepcheck.rs add to Evidence::Requirements a field uncovered_topics: &'a [String]; the evidence passes only when form_check is green and uncovered_topics is empty; the refusal text names the first uncovered topic. Update every caller and test that builds Evidence::Requirements (crates/kapel-project/src/sample.rs, crates/kapel/src/wire_steps.rs) passing an empty slice for now. Tests: a requirements evidence with one uncovered topic does not pass and its refusal names the topic; with none it passes as before."""
+
+[[unit]]
+id = "U-2637"
+item = "P-065"
+title = "kapel-wire: the topics of the project's system and the setting req_characteristics"
+deps = ["U-2633", "U-2635"]
+files = ["crates/kapel-wire/src/reqtopics.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-148. New module crates/kapel-wire/src/reqtopics.rs (register in lib.rs). pub fn uncovered_topics(events: &[Recorded], project: &str, requirements: &str) -> Result<Vec<String>, ReqTopicsError>: when the effective value of the setting req_characteristics (crates/kapel-wire/src/declaredvalue.rs effective_settings) is off or the project has no system, give nothing; otherwise take the Data elements of kind topics of the project's current system (use the enabled elements as declaredvalue.rs does, parse with kapel_env::datadecl::parse_topics), and give kapel_reqs::topics::missing over the requirements text. Error: the declaration cannot be read. Tests with a journal built as the tests of declaredvalue.rs do: setting on and a topic missing gives it; setting off gives nothing; no system gives nothing."""
+
+[[unit]]
+id = "U-2638"
+item = "P-065"
+title = "kapel: the Requirements step is checked against the topics of the project's system"
+deps = ["U-2636", "U-2637"]
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_rebaseline.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-148. In crates/kapel/src/wire_steps.rs, where Evidence::Requirements is built (and where the same requirements check runs again, wire_rebaseline.rs), pass kapel_wire::reqtopics::uncovered_topics for the project instead of the empty slice; a failure to read it counts as a refusal with its text. Test: a project whose system holds a topics element and whose requirements file names no topic does not pass the Requirements step and the refusal names the topic; adding a 'Not relevant: <topic>: <reason>' line makes it pass."""
+
+[[unit]]
+id = "U-2639"
+item = "P-065"
+title = "kapel: default system content of the requirements group: the nine characteristics as topics"
+deps = ["U-2633"]
+files = ["templates/default-system/data/topics-requirements.toml", "crates/kapel/src/defaultreq.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/defaultsystem.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-156, R-148. New file templates/default-system/data/topics-requirements.toml: kind = 'topics' and a [[topic]] for each of the nine characteristics of ISO/IEC 25010:2023 (functional suitability, performance efficiency, compatibility, interaction capability, reliability, security, maintainability, flexibility, safety), with a short alias list where the plain word helps (for example 'speed' for performance efficiency). New module crates/kapel/src/defaultreq.rs (register in lib.rs) with pub fn elements() -> Vec<Element> giving Data elements (id 'data-topics-requirements', kind Data, class quality, enabled) from the files under templates/default-system/data via include_str. Chain it into defaultsystem::elements() with one line. Tests: the element parses with kapel_env::datadecl::parse_topics to nine topics; the setting req_characteristics is on by default."""
+
+[[unit]]
+id = "U-2640"
+item = "P-065"
+title = "kapel-reqs: the form check takes the list of words that say how"
+deps = []
+files = ["crates/kapel-reqs/src/wording.rs", "crates/kapel-reqs/src/form.rs"]
+size = 60
+check = "cargo test -p kapel-reqs"
+what = """R-146 engine part. In crates/kapel-reqs/src/wording.rs the words that say how are a fixed array HOW. Add pub fn check_with_lists(document: &str, vague: &[&str], how: &[&str]) -> Report in form.rs (check_with keeps working by passing the built-in HOW list, exported as pub const HOW_DEFAULT) and thread the list through wording::check. Tests: a custom how word quoted in What is a finding; a word of the default list is not a finding when the list given omits it; the existing tests stay green."""
+
+[[unit]]
+id = "U-2641"
+item = "P-065"
+title = "kapel-wire: the wording lists of the project's system chosen by language and stack"
+deps = ["U-2634", "U-2640"]
+files = ["crates/kapel-wire/src/reqwording.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-146. New module crates/kapel-wire/src/reqwording.rs (register in lib.rs). pub struct Lists {vague: Vec<String>, how: Vec<String>}; pub fn lists(events: &[Recorded], project: &str, stacks: &[String]) -> Result<Option<Lists>, ReqWordingError>: from the Data elements of kind wording of the project's current system (parse_wording), take those whose language equals the effective value of the setting req_wording_language (a words value; the first word) and whose stack is none or one of stacks (compare lower case); give the union of their lists. None when the project has no system or no list matches (the caller then keeps the built-in lists). Tests: a language list alone; a stack list added for a project of that stack and left out for another; a second language not mixed in; no system gives None."""
+
+[[unit]]
+id = "U-2642"
+item = "P-065"
+title = "kapel: the requirements form check uses the lists of the project's system"
+deps = ["U-2641", "U-2638"]
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_rebaseline.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-146. In crates/kapel/src/wire_steps.rs and wire_rebaseline.rs, where kapel_reqs::form::check runs on the project's requirements, use kapel_wire::reqwording::lists (stacks from the project's recorded stack record) with form::check_with_lists when it gives a list, else the built-in check. Test: a project whose system declares the vague word 'snappy' has a requirements file with it refused with the finding naming the word; a project without such a list is unchanged."""
+
+[[unit]]
+id = "U-2643"
+item = "P-065"
+title = "kapel: default system content: English lists of vague words and of words that say how, by stack"
+deps = ["U-2639", "U-2634", "U-2640"]
+files = ["templates/default-system/data/wording-en.toml", "templates/default-system/data/wording-en-rust.toml", "templates/default-system/data/wording-en-typescript.toml", "templates/default-system/data/wording-en-python.toml", "crates/kapel/src/defaultreq.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-156, R-146. Files under templates/default-system/data: wording-en.toml (kind wording, language english, no stack; vague = the list kapel_reqs::wording::VAGUE, how = the list HOW_DEFAULT), and wording-en-rust.toml, wording-en-typescript.toml, wording-en-python.toml (stack set; how words naming the common crates, packages and keywords of that stack that must not stand in a What line; at least eight each). Register them in crates/kapel/src/defaultreq.rs as Data elements (ids data-wording-en and data-wording-en-<stack>). Tests: every element parses with parse_wording; the English list equals the built-in vague list; each stack file has its stack name."""
+
+[[unit]]
+id = "U-2644"
+item = "P-065"
+title = "kapel: default system content: Russian lists of vague words and of words that say how"
+deps = ["U-2643"]
+files = ["locales/wording/ru.toml", "crates/kapel/src/defaultreq.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-156, R-146. The Russian word lists live under locales/ only. New file locales/wording/ru.toml: kind wording, language russian, vague = the Russian counterparts of the English vague list (at least twenty phrases), how = Russian terms that name code (at least five). Register it in crates/kapel/src/defaultreq.rs as the Data element data-wording-ru (include_str of the locales file). Tests: it parses with parse_wording; language is russian; the setting req_wording_language still defaults to english."""
+
+[[unit]]
+id = "U-2645"
+item = "P-065"
+title = "kapel-reqs: requirement marks found in test source text"
+deps = []
+files = ["crates/kapel-reqs/src/testmarks.rs", "crates/kapel-reqs/src/lib.rs"]
+size = 60
+check = "cargo test -p kapel-reqs"
+what = """R-149 engine part. New module crates/kapel-reqs/src/testmarks.rs (register in lib.rs). pub fn marked(source: &str, marker: &str) -> Vec<(u32, u32)>: every pair (line number from 1, requirement number) where a line holds the marker followed by one or more requirement numbers written R-<digits>, separated by commas or spaces (for example '// covers: R-012, R-013'); only numbers that follow the marker on the same line count. Tests: two numbers on one line; two lines; a number before the marker is ignored; no marker gives nothing."""
+
+[[unit]]
+id = "U-2646"
+item = "P-065"
+title = "kapel-reqs: the requirement to test table and the share of requirements no test names"
+deps = ["U-2645"]
+files = ["crates/kapel-reqs/src/trace.rs", "crates/kapel-reqs/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-reqs"
+what = """R-149. New module crates/kapel-reqs/src/trace.rs (register in lib.rs). pub struct Table {rows: Vec<(u32, Vec<String>)> /* requirement number to test file paths that name it */, untested: Vec<u32>}; pub fn build(document: &str, sources: &[(String, String)], marker: &str) -> Table, using doc::parse for the requirement numbers and testmarks::marked on each (path, text); a requirement whose Check field is not a test is left out of the table. pub fn share(&self) -> (usize, usize) giving (untested, total). Test: the Check text of R-149: 3 requirements and tests naming two of them gives two rows with their tests, the third untested, share (1, 3)."""
+
+[[unit]]
+id = "U-2647"
+item = "P-065"
+title = "kapel-reqs: a unit linked to a requirement checked by a test must add a test naming it"
+deps = ["U-2645"]
+files = ["crates/kapel-reqs/src/tracegate.rs", "crates/kapel-reqs/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-reqs"
+what = """R-149 gate part. New module crates/kapel-reqs/src/tracegate.rs (register in lib.rs). pub fn lacking(document: &str, parents: &[u32], added: &[(String, String)], marker: &str) -> Vec<u32>: of the parent requirements of the unit's plan item whose Check field says test, those that no added or changed file in added (path, added text) names with the marker. Tests: parent with test Check and no mark in the added text is lacking; with the mark is not; a parent whose Check is not a test is never lacking; no parents gives nothing."""
+
+[[unit]]
+id = "U-2648"
+item = "P-065"
+title = "kapel-wire: the unit gate applies the setting req_traceability"
+deps = ["U-2647", "U-2593"]
+files = ["crates/kapel-wire/src/gatepath.rs", "crates/kapel-wire/src/codegate.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-149. In crates/kapel-wire (the module that composes the unit gate steps, gatepath.rs; read how the weakened tests step is composed there) add a step 'traceability' that, per the effective value of the setting req_traceability (off: no step; report: the step runs and its findings are journaled as findings but the unit stays green; gate: the step is red) takes the unit's plan item parents, the changed files with their added text and the test mark of the project's system (Data kind test_mark, by file extension) and gives kapel_reqs::tracegate::lacking as findings 'finding: requirements | R-<n> has no test naming it in this unit'. No mark data in the system means no step. Tests: gate value red for a unit with a lacking parent and green with the mark added; report value green with the finding; off value no step."""
+
+[[unit]]
+id = "U-2649"
+item = "P-065"
+title = "kapel-wire: the table requirement to tests of the main branch of a project"
+deps = ["U-2646", "U-2634"]
+files = ["crates/kapel-wire/src/reqtrace.rs", "crates/kapel-wire/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-149. New module crates/kapel-wire/src/reqtrace.rs (register in lib.rs). pub fn table_of(events, project, requirements: &str, files: &[(String, String)]) -> Result<Option<Table>, ReqTraceError>: with the test mark elements of the project's current system (parse_test_mark), keep from files (path, text) those whose extension is in a mark's extensions and build kapel_reqs::trace::build with that mark's marker (several marks: build with each and join: a requirement counts as tested when any table names it). None when the setting req_traceability is off or the system has no mark data. Tests: the three requirements case through the journal; off gives None."""
+
+[[unit]]
+id = "U-2650"
+item = "P-065"
+title = "kapel-pages: the untested requirements of the baseline shown for the project"
+deps = ["U-2646"]
+files = ["crates/kapel-pages/src/untested.rs", "crates/kapel-pages/src/lib.rs"]
+size = 50
+check = "cargo test -p kapel-pages"
+what = """R-149. New module crates/kapel-pages/src/untested.rs (register in lib.rs): pub struct UntestedPage {untested: Vec<u32>, total: usize, share_percent: u32} and pub fn page(table: &kapel_reqs::trace::Table) -> UntestedPage (share rounded down; zero total gives zero). Put the data only; no terminal drawing. Tests: the 1 of 3 case gives 33 percent and the number of the untested requirement."""
+
+[[unit]]
+id = "U-2651"
+item = "P-065"
+title = "kapel: default system content: the test mark of Rust, TypeScript and Python"
+deps = ["U-2644", "U-2634"]
+files = ["templates/default-system/data/testmark-rust.toml", "templates/default-system/data/testmark-typescript.toml", "templates/default-system/data/testmark-python.toml", "crates/kapel/src/defaultreq.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-156, R-149. Files under templates/default-system/data: testmark-rust.toml (kind test_mark, language rust, extensions rs, marker 'covers:'), testmark-typescript.toml (ts, tsx, js, jsx), testmark-python.toml (py); the marker is written after the comment sign, for example '// covers: R-012'. Register them in crates/kapel/src/defaultreq.rs as Data elements data-testmark-<language>. Tests: each parses with parse_test_mark; the setting req_traceability keeps gate for a new project and report for an existing one."""
+
+# ---------- units added by a sub-center for item P-062: SC-133: a newer shipped default system reaches an existing journal
+
+[[unit]]
+id = "U-2652"
+item = "P-062"
+title = "Wire: bring a recorded default system to the shipped content, by the program, with history"
+deps = []
+files = ["crates/kapel-wire/src/systemupdate.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/systemauthored.rs"]
+size = 100
+check = "cargo test -p kapel-wire systemupdate"
+what = """R-155, R-012, R-021. New module crates/kapel-wire/src/systemupdate.rs (module line in lib.rs). pub enum Update { Unchanged, Applied, OwnerChanged, NeedsWord } and pub fn update_to_shipped(core: &mut Core, shipped: &System) -> Result<Update, String>. The stored system is kapel_wire::systemword::systems_from_journal(...).get(&shipped.name); a missing or archived one gives Unchanged. OwnerChanged: some event of kind system_changed with data.system equal to the name whose who.role is not Program (then nothing is recorded). Otherwise steps = kapel_system::authored::steps(stored, shipped) (an error becomes Err(text)); no steps gives Unchanged. Apply each step with the same calls as the private take of systemauthored.rs (make take and word_needed pub(crate) there, a small edit), project KAPEL_WIDE, Actor::Center, an author whose Who has role Program and session Some(format!("shipped-{}", shipped.version().0)), why "the shipped default system is newer", all inside one core.batch so a failure records nothing; a step refused only for lack of the owner's word (word_needed gives Some) makes the whole call record nothing and return NeedsWord; any other refusal is Err. Applied otherwise. Tests on a temp journal: a stored system equal to shipped except one non-security element text and one element missing gives Applied, the stored content then equals shipped content apart from the package version, the history has a revision made by the program, a second call gives Unchanged; a system_changed by the owner role gives OwnerChanged with the journal unchanged; a changed text of a security-class element gives NeedsWord with the journal unchanged."""
+
+[[unit]]
+id = "U-2653"
+item = "P-062"
+title = "Wire: offer the shipped default system in Notifications when it cannot be applied by the program"
+deps = ["U-2652"]
+files = ["crates/kapel-wire/src/systemupdate.rs"]
+size = 90
+check = "cargo test -p kapel-wire systemupdate"
+what = """R-155, R-021, R-088. In crates/kapel-wire/src/systemupdate.rs add pub fn update_or_offer(core: &mut Core, shipped: &System) -> Result<Update, String>: it calls update_to_shipped; on OwnerChanged or NeedsWord it offers the shipped system once per shipped package version: item number format!("shipped-{}", shipped.version().0), id format!("{}{number}", systemwaits::ITEM_PREFIX); when no event of kind inbox_item_added holds that id in its data (an answered or dropped offer is never raised again), call systemwaits::wait_for_word(core, &number, &shipped.name, &serde_json::to_string(shipped)?, reason) with reason "the shipped default system is newer than the one recorded" for NeedsWord (the update touches the security class) or "the shipped default system is newer than your changed system" for OwnerChanged. A yes of the owner then applies it through the existing waiting-change path (systemwaits::answered, which rewrites the stored system to the shipped text; for OwnerChanged this replaces the owner's changes of the steps, which the item title says). Tests: NeedsWord and OwnerChanged each leave one waiting item (kapel_wire::inbox::waiting_from_events), a second call leaves still one, an answered offer (use systemwaits::answered after a recorded owner yes as the tests of systemwaits do, or record an inbox answer) is not raised again, a plain Applied or Unchanged records no item."""
+
+[[unit]]
+id = "U-2654"
+item = "P-062"
+title = "Start: a recorded default system follows the shipped one at every core start"
+deps = ["U-2653"]
+files = ["crates/kapel/src/firststart.rs"]
+size = 80
+check = "cargo test -p kapel firststart"
+what = """R-155, R-108. In crates/kapel/src/firststart.rs move the construction of the shipped System (name DEFAULT_SYSTEM, logic, plan_template, package: default_package()?) into a private fn shipped_system() -> Result<System, String> used by prepare. When the store already holds DEFAULT_SYSTEM: if it is archived return Ok, else call kapel_wire::systemupdate::update_or_offer(core, &shipped_system()?) and map its Err into the prepare error; a program refusal must not stop the start, so print the text with eprintln! and still return Ok. Tests next to the existing ones: a journal whose default system was recorded from an older package (created from shipped_system() with one element removed or one element text changed, through shipped::created) is brought to the shipped content by prepare, the history holds a revision of role program; a second prepare records nothing more; with a system_changed of the owner role in the journal, prepare records one waiting item (waiting_from_events) and a second prepare no second one."""
+
+# ---------- units added by a sub-center for item P-017: R-133: shared helpers for moving the shell stand-ins of the session tests
+
+[[unit]]
+id = "U-2655"
+item = "P-017"
+title = "Stand-in: save-line action and a launching helper that takes a script"
+deps = []
+files = ["crates/kapel/src/standin.rs", "crates/kapel/src/sessiontask.rs"]
+size = 60
+check = "cargo test -p kapel sessiontask"
+what = """R-133. (1) In crates/kapel/src/standin.rs add the rule action and plain op `save-line<TAB>file`: appends the input line that matched the rule (for a plain op, the last line read) and a newline to the file named; one shared implementation with the other actions; test it in a serve rule. (2) In crates/kapel/src/sessiontask.rs tests add `pub(crate) fn launching_script(script: &str) -> Result<Launching, Box<dyn std::error::Error>>`: a launching like `launching("no-such-program")` whose program is the stand-in installed from `script` with the existing stand_in helper (on every system, Unix too) and whose args are empty; use it inside launching_gated, and add a short test that a launching_script with a serve rule answering the user line starts and gives the result (a copy of the first test of the module with this helper)."""
+
+# ---------- units added by a sub-center for item P-038: SC-133: a new session of a connection starts with its chosen model and effort
+
+[[unit]]
+id = "U-2656"
+item = "P-038"
+title = "A launch helper that gives a session the model and effort the owner chose for its connection"
+deps = []
+files = ["crates/kapel/src/connectionstart.rs", "crates/kapel/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel connectionstart"
+what = """R-013, R-140. New file crates/kapel/src/connectionstart.rs (module line in the module list of the kapel crate, small edit of the file that lists modules: lib.rs or main.rs, whichever holds `mod`/`pub mod` lines of the sibling files). pub(crate) fn apply_choice(events: &[Recorded], connection: Option<&str>, session: &mut kapel_sessions::NewSession): with Some(name), read kapel_wire::connectionchoice::connection_choices(events).get(name); a chosen model replaces session.model, a chosen effort (low, medium, high, max, parsed to kapel_sessions::Effort) replaces session.effort; unchosen values and a None connection change nothing; an unparsable effort word is ignored. Tests with a temp journal and the owner's choice recorded by kapel_wire::connectionchoice::set_connection_choice: model only, effort only, both, none, other connection."""
+
+[[unit]]
+id = "U-2657"
+item = "P-038"
+title = "Center launches use the connection's chosen model and effort"
+deps = ["U-2656"]
+files = ["crates/kapel/src/centerlaunch.rs", "crates/kapel/src/pagescreation.rs"]
+size = 90
+check = "cargo test -p kapel centerlaunch pagescreation"
+what = """R-013, R-140. Call connectionstart::apply_choice where the center session of a connection is started: in crates/kapel/src/centerlaunch.rs host_center (on the request's session before start_center, with the connection argument and events) and in crates/kapel/src/pagescreation.rs center_start (on the NewSession built there, with new.connection). The owner's choice wins over the system's role model and the parts' defaults; a session the owner starts with explicit parameters (ownersession.rs) and workers keep theirs. Tests: a center start for a connection with a recorded choice gets that model and effort in its SessionRecord (centerlaunch and creation start each), one without a choice is unchanged."""
+
+# ---------- units added by a sub-center for item P-077: SC-133: the owner's no on a version and the outcome of works in the views
+
+[[unit]]
+id = "U-2658"
+item = "P-077"
+title = "Link: a version row carries the owner's no; the versions page fills it"
+deps = []
+files = ["crates/kapel-link/src/versions.rs", "crates/kapel-pages/src/versions.rs", "crates/kapel-tui/src/live/card/versions.rs"]
+size = 90
+check = "cargo test -p kapel-pages versions"
+what = """R-081, R-127. In crates/kapel-link/src/versions.rs add `pub declined: bool` to VersionRow (the owner's latest recorded word on that version is a no). In crates/kapel-pages/src/versions.rs fill it for every row from the owner words about the version (kind Version, subject project and target equal to the version number, verdict No as the latest verdict; read the words the way kapel_wire::versionanswer does) and fix the VersionRow literals of that file's tests; in crates/kapel-tui/src/live/card/versions.rs set `declined: false` in the test row. Tests: a version the owner answered no has declined true, one answered yes or not answered false, and a later yes after a no gives false."""
+
+[[unit]]
+id = "U-2659"
+item = "P-077"
+title = "TUI: the Versions section shows a version the owner said no to"
+deps = ["U-2658"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card/versions.rs", "crates/kapel-tui/src/pages/card/info.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 80
+check = "cargo test -p kapel-tui versions"
+what = """R-081, R-127. In crates/kapel-tui/src/data/card.rs add VersionState::Declined with its label key card.version_declined (the label test list in that file); in crates/kapel-tui/src/live/card/versions.rs map a row with declined true to Declined before the other states; locales/tui/card.en.toml and card.ru.toml get the key (text like "declined by the owner" and its Russian form); crates/kapel-tui/src/pages/card/info.rs draws it (dim or like Fast, not highlighted as waiting). Tests: the live mapping gives Declined for a declined row, the rows of the section show the label, the label test passes for both languages."""
+
+[[unit]]
+id = "U-2660"
+item = "P-077"
+title = "Link and pages: a finished work carries its outcome; works removed or postponed are in the journal"
+deps = ["U-2659"]
+files = ["crates/kapel-link/src/work.rs", "crates/kapel-pages/src/structure.rs", "crates/kapel-tui/src/live/card.rs"]
+size = 100
+check = "cargo test -p kapel-pages structure"
+what = """R-044, R-127. In crates/kapel-link/src/work.rs add `pub outcome: String` to FinishedWork ("merged" or "done" for units, "removed" or "postponed" for items). In crates/kapel-pages/src/structure.rs finished(): units get "merged" or "done" by the status they moved into; and every item whose latest item_outcome of the project is withdraw (removed) or defer (postponed) (the same events as held_part reads; an item whose latest outcome is later continue or override is not listed) gets an entry with unit = the item id, name = the item title (with the reason after a colon when there is one, as held_part does), at_ms = the time of that outcome event, outcome accordingly; the list stays newest first. Fix the FinishedWork literals in crates/kapel-link/src/work.rs tests and crates/kapel-tui/src/live/card.rs (set outcome "merged" in its test). Tests on a temp journal: a merged unit, a withdrawn item and a deferred item appear with the right outcomes, a deferred item that was later overridden does not."""
+
+[[unit]]
+id = "U-2661"
+item = "P-077"
+title = "TUI: the finished-works journal shows each work's outcome"
+deps = ["U-2660"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/sample/card.rs", "crates/kapel-tui/src/pages/work/finished.rs", "crates/kapel-tui/src/pages/card/structure.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 100
+check = "cargo test -p kapel-tui structure"
+what = """R-044, R-127. Add `pub outcome: String` to DoneWork in crates/kapel-tui/src/data/card.rs; crates/kapel-tui/src/live/card.rs maps it from FinishedWork.outcome (the DoneWork literal in the same file's tests too), crates/kapel-tui/src/sample/card.rs and crates/kapel-tui/src/pages/work/finished.rs tests set "merged"; crates/kapel-tui/src/pages/card/structure.rs journal_rows shows the outcome label in the state column: merged and done as now (card.work_done), removed with a new key card.work_removed, postponed with card.work_postponed (keys in locales/tui/card.en.toml and card.ru.toml). The finished-work page (pages/work/finished.rs) for a removed or postponed entry shows the outcome label as state and the merge commit line as missing without failing. Tests: journal_rows of the four outcomes show the four labels; the finished page of a postponed entry builds."""
