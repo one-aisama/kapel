@@ -29102,7 +29102,7 @@ what = """R-147, R-158. In crates/kapel/src/wire_register.rs default_package giv
 id = "U-2620"
 item = "P-064"
 title = "Default system: the two reviewer questions on security, switched by one setting"
-deps = ["U-2618", "U-2619", "U-2601"]
+deps = ["U-2618", "U-2619", "U-2735"]
 files = ["templates/default-system/rules/question-security-rule.txt", "templates/default-system/rules/question-security-behaviour.txt", "crates/kapel/src/defaultsystem.rs", "crates/kapel-sessions/src/startreview.rs"]
 size = 85
 check = "cargo test -p kapel-sessions -p kapel"
@@ -30323,3 +30323,25 @@ files = ["crates/kapel-project/src/description.rs", "crates/kapel/src/wire_steps
 size = 100
 check = "cargo test -p kapel-project -- description"
 what = """R-023, R-109. Code rules apply by project kinds (key kinds in the project file, crates/kapel-project/src/localproject.rs: ui, database, api, web; empty means none). The new-project steps must set them: add to the Description struct (crates/kapel-project/src/description.rs) the field kinds: Vec<String> with #[serde(default)] (an old description file still parses), checked against the known kind names (an unknown name is a Problem the step reports); when the Description step passes (crates/kapel/src/wire_steps.rs, and the principles step if the rules core is built from kinds there: read how rulescore.rs and the Principles step use the project kinds) the project file keeps those kinds so the rules core built for the project holds the ui rules for a ui project and none for a small tool; the step note told to the creation agent (crates/kapel/src/stepnotes.rs) says to name the kinds in description.toml and that the owner sees them (also show them in the retelling or the step event data so the owner can see them in the journal). Tests, failing before: a description with kinds = ['ui'] passes the step and the project's kinds are ['ui'], the rules core of such a project holds the ui rules; a description with no kinds leaves none; an unknown kind is refused with its name; the step note mentions kinds."""
+
+# ---------- cut of U-2601 by the center: 212 added lines, over the size limit. U-2601 dropped; its draft is on unit/U-2601.
+
+[[unit]]
+id = "U-2734"
+item = "P-063"
+title = "Default system: the tests question as a rule element and the collection of added questions"
+deps = ["U-2599"]
+files = ["templates/default-system/rules/question-tests.txt", "crates/kapel/src/defaultsystem.rs", "crates/kapel-wire/src/sessionexec.rs"]
+size = 100
+check = "cargo test -p kapel -p kapel-wire"
+what = """Part of R-147 and R-157. From the draft take the content and the pure collection: templates/default-system/rules/question-tests.txt, the rule element question-tests in crates/kapel/src/defaultsystem.rs (kind Rule, class Quality) with its test, and the part of the draft in crates/kapel-wire/src/sessionexec.rs or a new small module that builds the Additions (added questions switched by the setting review_<name>_question, security rules) from the system's elements and the effective settings, without the starting of sessions yet. Tests: question on gives its text; off gives none; security rule texts appear."""
+
+[[unit]]
+id = "U-2735"
+item = "P-063"
+title = "The reviewer sessions get the added questions in their task"
+deps = ["U-2734"]
+files = ["crates/kapel-sessions/src/startreview.rs", "crates/kapel-wire/src/sessionexec.rs", "crates/kapel/src/fleetharness.rs", "crates/kapel/src/remoteharness.rs"]
+size = 100
+check = "cargo test -p kapel-sessions -p kapel-wire -p kapel"
+what = """Part of R-147. From the draft take the wiring: crates/kapel-sessions/src/startreview.rs start_review and start_batch_reviewer take the Additions and pass them to build_review_task_with; SessionExecutor start_review and start_batch compute the additions and refuse through self.refusal on error; the callers in crates/kapel/src/fleetharness.rs and crates/kapel/src/remoteharness.rs and the sessions test. Test: the task of a started reviewer holds the question when the setting is on and not when off."""
