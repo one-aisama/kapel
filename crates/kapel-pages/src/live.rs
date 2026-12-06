@@ -6,6 +6,7 @@ use kapel_core::pages::Refusal;
 use kapel_journal::Recorded;
 use kapel_link::{Ask, Document, Folders, Machine, NewProject};
 use kapel_plan::PlanFile;
+use kapel_project::localproject::LocalProject;
 use kapel_runs::list::RunList;
 use kapel_sessions::SessionRecord;
 
@@ -137,6 +138,10 @@ pub trait Live: Send {
     }
     /// All kept entries of the conversation of a session, with its present state (R-125).
     fn conversation(&mut self, _session: &str) -> Option<kapel_link::Conversation> {
+        None
+    }
+    /// The project as written in .kapel/project.toml; `None` when it cannot be read.
+    fn local_project(&mut self, _project: &str) -> Option<LocalProject> {
         None
     }
     /// The repository of the project.

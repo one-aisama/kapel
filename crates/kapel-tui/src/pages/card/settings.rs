@@ -54,17 +54,18 @@ fn limit_rows(limits: &[Limit]) -> Vec<Row> {
     rows
 }
 
-/// The last row of the tab: whether the project is networked, yes or no.
+/// The last rows of the tab: a line per language whose types are not checked, then whether the project is networked.
 fn networked_rows(card: &CardInfo) -> Vec<Row> {
     let value = t(if card.networked {
         "card.networked_yes"
     } else {
         "card.networked_no"
     });
-    vec![
-        blank(),
-        item(vec![c(t("card.networked_row")), cs(value, theme::bright())]),
-    ]
+    let lines = card.types_not_checked.iter();
+    let mut rows = vec![blank()];
+    rows.extend(lines.map(|language| text(fill("card.types_not_checked", &[("language", language)]))));
+    rows.push(item(vec![c(t("card.networked_row")), cs(value, theme::bright())]));
+    rows
 }
 
 /// Turns the networked record of the project over and says the new value.
@@ -195,6 +196,17 @@ mod tests {
     use crate::draw::rows::row_text;
     use crate::shot::{press, sample_app};
     use ratatui::crossterm::event::KeyCode;
+
+    #[test]
+    fn the_tab_shows_types_not_checked_for_a_declared_rust_language() {
+        let card = sample_app().source.card_info("shop-bot").map(|card| CardInfo {
+            types_not_checked: vec!["rust".to_owned()],
+            ..card
+        });
+        let rows = card.iter().flat_map(networked_rows);
+        let line = fill("card.types_not_checked", &[("language", "rust")]);
+        assert!(rows.map(|row| row_text(&row)).any(|text| text == line));
+    }
 
     #[test]
     fn there_are_no_branch_or_release_settings() {
