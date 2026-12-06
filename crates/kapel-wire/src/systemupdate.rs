@@ -134,9 +134,9 @@ mod tests {
     }
 
     fn with_security(version: u32, text: &str, enabled: bool, other: &str) -> Value {
-        let mut value = file(version, &[("s", text), ("q", other)]);
-        value["package"]["elements"][0]["class"] = json!("security");
-        value["package"]["elements"][0]["enabled"] = json!(enabled);
+        let mut value = file(version, &[("q", other), ("s", text)]);
+        value["package"]["elements"][1]["class"] = json!("security");
+        value["package"]["elements"][1]["enabled"] = json!(enabled);
         value
     }
 
