@@ -56,7 +56,7 @@ pub struct WordingSpec {
     pub how: Vec<String>,
 }
 
-/// The mark that tells a test of one language, with its file extensions.
+/// The mark that tells a test of one language, with its file extensions (no dot).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestMarkSpec {
     pub language: String,
