@@ -149,7 +149,7 @@ impl StepKeeper {
                 raise_item(core, &self.folder, step)?;
                 session.waits(step);
             }
-            Some(Attempt::Refused(text)) => {
+            Some(Attempt::Retry(text) | Attempt::Refused(text)) => {
                 session.refused(step, tip, words, text, project, core.events_after(0));
             }
         }
