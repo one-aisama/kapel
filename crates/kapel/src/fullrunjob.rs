@@ -159,6 +159,7 @@ pub fn spawn_full_run(
             prepare_output: None,
             crashed: Vec::new(),
             limiter_busy: false,
+            unstarted: Vec::new(),
         };
         if let Err(error) = create_unit_folder(&repo, &folder, "full-run", &head) {
             eprintln!("kapel: no full run for {head:?}: {error}");

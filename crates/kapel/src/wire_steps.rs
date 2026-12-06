@@ -7,7 +7,7 @@ use std::time::Duration;
 use crate::asvsgaps::{gaps, level_of, links};
 use crate::basereviewrounds::failed_rounds;
 use crate::projectfiles::load_project_or;
-use crate::wire_basereview::review_requirements;
+use crate::wire_basereview::review_journaled;
 use crate::wire_skeleton::{run_skeleton, signed_languages};
 use kapel_env::class::{Class, ElementKind};
 use kapel_env::declared::Value;
@@ -25,6 +25,7 @@ use kapel_project::structure::Structure;
 use kapel_project::template::Step;
 use kapel_reqs::form;
 use kapel_runs::local::Limiter;
+use kapel_sessions::NewEvent;
 use kapel_wire::declaredvalue::effective_settings;
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::reqtopics::uncovered_topics;
@@ -127,6 +128,18 @@ pub fn record_step(
     step: Step,
     env: &StepEnv,
 ) -> Result<Event, String> {
+    record_step_journaled(project_dir, events, who, step, env, &mut Vec::new())
+}
+
+/// Like `record_step`; the events of a review session the step ran are pushed onto `journal` for the caller to record.
+pub(crate) fn record_step_journaled(
+    project_dir: &Path,
+    events: &[Recorded],
+    who: Who,
+    step: Step,
+    env: &StepEnv,
+    journal: &mut Vec<NewEvent>,
+) -> Result<Event, String> {
     let files = load_project_or(project_dir, |name| from_journal(events, name))?;
     let project = files.file.name.as_str();
     let record = |evidence: Evidence| {
@@ -207,14 +220,15 @@ pub fn record_step(
                 let failed = failed_rounds(events, project);
                 (true, format!("accepted by the owner after {failed} failed rounds"))
             } else {
-                review_requirements(
+                review_journaled(
                     &env.claude,
                     &files.repo,
                     &crate::sessionnumbers::next_name("review", events),
-                    &role.model,
-                    role.effort,
+                    project,
+                    (&role.model, role.effort),
                     requirements,
                     env.review_timeout,
+                    journal,
                 )?
             };
             // The template makes the first baseline.

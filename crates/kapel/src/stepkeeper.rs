@@ -185,6 +185,16 @@ impl StepKeeper {
     fn returned(&mut self, core: &mut Core, project: &str, run: Running) -> Result<(), String> {
         let (number, step, words) = (run.number.clone(), run.step, run.words);
         let (tip, outcome) = run.join()?;
+        let outcome = match outcome {
+            Some(Attempt::Reviewed(journal, inner)) => {
+                for event in journal {
+                    let seq = core.next_seq().map_err(|e| format!("{e:?}"))?;
+                    core.append(event.into_event(seq)).map_err(|e| format!("{e:?}"))?;
+                }
+                Some(*inner)
+            }
+            other => other,
+        };
         let session = self.sessions.entry(number.clone()).or_default();
         match outcome {
             Some(Attempt::Done(event)) if progress(project, core.events_after(0)).next() == Some(step) => {
@@ -195,7 +205,7 @@ impl StepKeeper {
                     self.start(core.events_after(0), project, number);
                 }
             }
-            Some(Attempt::Done(_)) | None => {}
+            Some(Attempt::Done(_) | Attempt::Reviewed(..)) | None => {}
             Some(Attempt::NotWritten) => session.not_written(project, core.events_after(0), step),
             Some(Attempt::WaitsWord) => {
                 raise_item(core, &self.folder, step)?;
@@ -395,6 +405,18 @@ mod tests {
         assert_eq!(progress("demo", core.events_after(0)).next(), Some(Step::Stack));
         let told = keeper.sessions["creation-1"].told.len();
         assert_eq!(told, 1);
+        // Two attempts, two review sessions: the second got a new number.
+        let registry = Registry::from_events(core.events_after(0));
+        let reviews = registry.list();
+        assert_eq!(reviews.len(), 2);
+        assert!(reviews.iter().all(|entry| entry.record.role == Role::Reviewer));
+        let states: Vec<_> = reviews.iter().map(|entry| entry.state).collect();
+        assert!(
+            states.contains(&Some(kapel_sessions::SessionState::Error))
+                && states.contains(&Some(kapel_sessions::SessionState::Finished))
+        );
+        let created = |e: &&Recorded| e.event().kind == "session_created" && e.event().project == "demo";
+        assert_eq!(core.events_after(0).iter().filter(created).count(), 2);
         Ok(())
     }
 

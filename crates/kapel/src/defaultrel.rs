@@ -17,6 +17,12 @@ const RULES: &[(&str, &str)] = &[
 /// The check of the locked build, a script with its own scope lines.
 const LOCKED_BUILD: &str = include_str!("../../../templates/default-system/checks/locked-build.sh");
 
+/// Checks of the release step: id, text.
+const CHECKS: &[(&str, &str)] = &[(
+    "release-sbom",
+    include_str!("../../../templates/default-system/checks/release-sbom.sh"),
+)];
+
 /// The elements of the release group beyond its settings and norms.
 pub fn elements() -> Vec<Element> {
     let check = Element {
@@ -27,15 +33,20 @@ pub fn elements() -> Vec<Element> {
         enabled: true,
         text: LOCKED_BUILD.to_string(),
     };
-    let rules = RULES.iter().map(|(id, text)| Element {
-        id: id.to_string(),
-        kind: ElementKind::Rule,
-        class: Class::Quality,
-        topic: Topic::Other,
-        enabled: true,
-        text: text.to_string(),
-    });
-    rules.chain(std::iter::once(check)).collect()
+    let rules = RULES.iter().map(|(id, text)| (id, ElementKind::Rule, text));
+    let checks = CHECKS.iter().map(|(id, text)| (id, ElementKind::Check, text));
+    rules
+        .chain(checks)
+        .map(|(id, kind, text)| Element {
+            id: id.to_string(),
+            kind,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled: true,
+            text: text.to_string(),
+        })
+        .chain(std::iter::once(check))
+        .collect()
 }
 
 #[cfg(test)]
@@ -68,6 +79,46 @@ mod tests {
         let scope = read_scope(&check.text).map_err(|x| x.to_string())?;
         assert_eq!(scope.step, Step::Gate);
         assert_eq!(scope.setting.as_deref(), Some("locked_build"));
+        Ok(())
+    }
+
+    #[test]
+    fn the_sbom_element_is_a_release_check_switched_by_release_files() -> Result<(), String> {
+        let all = defaultsystem::elements();
+        let e = all.iter().find(|e| e.id == "release-sbom");
+        let e = e.ok_or("release-sbom is missing")?;
+        assert_eq!(e.kind, ElementKind::Check);
+        let scope = read_scope(&e.text).map_err(|x| x.to_string())?;
+        assert_eq!(scope.step, Step::Release);
+        assert_eq!(scope.setting.as_deref(), Some("release_files"));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_sbom_script_lists_the_locked_packages_and_refuses_a_folder_without_lock() -> Result<(), String> {
+        use std::process::Command;
+        let dir = std::env::temp_dir().join(format!("kapel-sbom-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        let run = || {
+            Command::new("bash")
+                .arg("-c")
+                .arg(CHECKS[0].1)
+                .current_dir(&dir)
+                .output()
+        };
+        let missing = run().map_err(|x| x.to_string())?;
+        assert_eq!(missing.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&missing.stdout).contains("no lock file"));
+        let lock = "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"serde\"\nversion = \"1.0.200\"\n";
+        std::fs::write(dir.join("Cargo.lock"), lock).map_err(|x| x.to_string())?;
+        let out = run().map_err(|x| x.to_string())?;
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "file: sbom.json");
+        let bom = std::fs::read_to_string(dir.join("sbom.json")).map_err(|x| x.to_string())?;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(bom.contains("\"bomFormat\": \"CycloneDX\"") && bom.contains("\"specVersion\": \"1.5\""));
+        assert!(bom.contains("\"name\": \"serde\", \"version\": \"1.0.200\""), "{bom}");
+        assert!(bom.contains("\"name\": \"app\""), "{bom}");
         Ok(())
     }
 

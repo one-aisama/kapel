@@ -672,6 +672,7 @@ mod tests {
             prepare_output: None,
             crashed: Vec::new(),
             limiter_busy: false,
+            unstarted: Vec::new(),
         }
     }
 
@@ -771,6 +772,7 @@ mod tests {
                     prepare_output,
                     crashed: Vec::new(),
                     limiter_busy: false,
+                    unstarted: Vec::new(),
                 })
             };
             while reviews.pending["U-1"].gate.is_none() {
@@ -923,6 +925,7 @@ mod tests {
                     exit: -9,
                 }],
                 limiter_busy: false,
+                unstarted: Vec::new(),
             })
         };
         while reviews.pending["U-1"].gate.is_none() {

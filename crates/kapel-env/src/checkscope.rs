@@ -21,6 +21,8 @@ pub struct CheckScope {
     pub setting: Option<String>,
     /// The value the setting must have for the check to run; none means any value but off or none.
     pub setting_value: Option<String>,
+    /// The boolean key of the project file that must be true for the check to run.
+    pub when_key: Option<String>,
 }
 
 impl CheckScope {
@@ -86,7 +88,7 @@ pub fn read_scope(script: &str) -> Result<CheckScope, ScopeError> {
         };
         let (key, value) = rest.split_once(':').unwrap_or((rest, ""));
         let (key, value) = (key.trim(), value.trim());
-        if !["step", "paths", "setting"].contains(&key) {
+        if !["step", "paths", "setting", "when"].contains(&key) {
             return Err(fail(ScopeProblem::UnknownKey));
         }
         if seen.contains(&key) {
@@ -114,6 +116,7 @@ pub fn read_scope(script: &str) -> Result<CheckScope, ScopeError> {
                     scope.paths.push(entry.to_string());
                 }
             }
+            "when" => scope.when_key = Some(value.to_string()),
             _ => {
                 let (name, wanted) = match value.split_once('=') {
                     Some((name, wanted)) => (name, Some(wanted)),
@@ -186,8 +189,18 @@ mod tests {
             paths: vec!["src".to_string(), "a.toml".to_string()],
             setting: Some("strict".to_string()),
             setting_value: None,
+            when_key: None,
         };
         assert_eq!(read_scope(script), Ok(expected));
+    }
+
+    #[test]
+    fn a_when_line_names_the_key_of_the_project_file() {
+        let scope = read_scope("#kapel when: user_interface\ntrue");
+        assert_eq!(
+            scope.map(|scope| scope.when_key),
+            Ok(Some("user_interface".to_string()))
+        );
     }
 
     #[test]
@@ -201,7 +214,8 @@ mod tests {
     #[test]
     fn bad_lines_are_errors_that_name_the_line() {
         for (line, problem) in [
-            ("#kapel when: gate", ScopeProblem::UnknownKey),
+            ("#kapel mode: gate", ScopeProblem::UnknownKey),
+            ("#kapel when:  ", ScopeProblem::EmptyValue),
             ("#kapel step: merge", ScopeProblem::UnknownStep),
             ("#kapel setting: b", ScopeProblem::RepeatedKey),
             ("#kapel step:  ", ScopeProblem::EmptyValue),

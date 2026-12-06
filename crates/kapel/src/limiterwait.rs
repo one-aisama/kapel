@@ -119,6 +119,7 @@ mod tests {
             prepare_output: None,
             crashed: Vec::new(),
             limiter_busy: false,
+            unstarted: Vec::new(),
         };
         assert_eq!(report.gate.outcome(), RunOutcome::NoResult);
         assert!(!is_busy(&report));
