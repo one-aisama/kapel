@@ -1,7 +1,7 @@
 //! The harness of a local run: workers are sessions of the session host on this device (R-005, R-013).
 
 use crate::cardversions::CardVersions;
-use crate::claudeargs::claude_args;
+use crate::claudeargs::claude_flags;
 use crate::devcheck::run_within;
 use crate::devprobe::probe_this_device;
 use crate::host::{Host, Launching, Tag};
@@ -381,13 +381,13 @@ impl LocalHarness {
             .map_err(|e| e.to_string())?;
         let flags = gift_args(&gift, &plan, launch.args).map_err(|e| e.to_string())?;
         parts.host.launch(Launching {
-            folder: None,
+            folder: Some(folder.to_path_buf()),
             tag: Tag {
                 record: record.clone(),
                 unit,
             },
-            program: "sh".into(),
-            args: claude_args(record, &parts.claude, folder, flags),
+            program: parts.claude.clone(),
+            args: claude_flags(record, flags),
             hooks: launch.hooks,
             rule: guard_main(parts.project.main_branch.clone(), launch.rule),
             prompt: started.prompt.clone(),
@@ -589,6 +589,20 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
             PathBuf::from(session.folder),
             dir.0.join("units").join(format!("sub-{}", got.number))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_launch_starts_the_claude_program_itself_so_a_missing_one_is_refused() -> Outcome {
+        let dir = temp("missing");
+        let mut harness = harness(&dir, &dir.0.join("no-such-claude").to_string_lossy())?;
+        let request = harness.request(Role::Executor, "U-1")?;
+        let statuses = HashMap::from([("U-1".to_string(), kapel_model::UnitStatus::Running)]);
+        let rules = kapel_env::coderules::CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = &harness.parts.plan;
+        let started = kapel_sessions::start_executor(request, "demo", "U-1", plan, &statuses, &rules, None)
+            .map_err(|refused| refused.error)?;
+        assert!(harness.launch(&started).is_err());
         Ok(())
     }
 

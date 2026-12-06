@@ -1,6 +1,6 @@
 //! The project review of the requirements by a reviewer with no tools (R-028, R-109, R-057).
 
-use crate::claudeargs::claude_args;
+use crate::claudeargs::claude_flags;
 use kapel_claude::incoming::Incoming;
 use kapel_claude::session::{Answer, Session};
 use kapel_gate::reviewtask::parse_verdict;
@@ -96,7 +96,7 @@ pub fn review_requirements(
     timeout: Duration,
 ) -> Result<(bool, String), String> {
     let record = review_record(folder, session, model, effort)?;
-    let args = claude_args(&record, claude, folder, vec!["--tools".into(), String::new()]);
+    let args = claude_flags(&record, vec!["--tools".into(), String::new()]);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -111,7 +111,7 @@ pub fn review_requirements(
         _ => None,
     });
     let text = runtime.block_on(async {
-        let mut session = Session::start("sh", &args, &[], &[], rule)
+        let mut session = Session::start_in(claude, &args, &[], &[], rule, Some(folder))
             .await
             .map_err(|e| format!("{REVIEWER_FAILED}{e}"))?;
         let ask = format!(
