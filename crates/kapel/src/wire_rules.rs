@@ -84,7 +84,9 @@ pub fn load_rules(repo: &Path, file: &LocalProject) -> Result<LoadedRules, Strin
             });
         }
     }
-    let rules = CodeRules::new(rules).map_err(|e| format!("the code rules: {e:?}"))?;
+    let rules = CodeRules::new(rules)
+        .map_err(|e| format!("the code rules: {e:?}"))?
+        .with_kinds(file.kinds.clone());
     Ok(LoadedRules {
         rules,
         places,
@@ -267,6 +269,14 @@ mod tests {
         let found = own(&loaded).ok_or("rule missing")?;
         assert_eq!((found.kinds.is_empty(), found.min_unit_lines), (true, 0));
         assert!(loaded.kinds.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn the_loaded_set_picks_by_the_project_kinds() -> Result<(), String> {
+        let rule = r#"[{"id":"own-rule","scope":"general","text":"t","kinds":["ui"]}]"#;
+        let picks = |extra: &str| load(extra, rule).map(|l| l.rules.picked(40).iter().any(|r| r.id == "own-rule"));
+        assert_eq!((picks("")?, picks("kinds = [\"ui\"]\n")?), (false, true));
         Ok(())
     }
 }

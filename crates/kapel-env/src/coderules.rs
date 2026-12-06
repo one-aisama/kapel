@@ -45,6 +45,7 @@ pub enum CodeRuleError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeRules {
     rules: Vec<CodeRule>,
+    kinds: Vec<String>,
 }
 
 impl CodeRules {
@@ -66,7 +67,7 @@ impl CodeRules {
                 return Err(CodeRuleError::DuplicateId(rule.id.clone()));
             }
         }
-        Ok(CodeRules { rules })
+        Ok(CodeRules { rules, kinds: vec![] })
     }
 
     /// The rules, in the given order.
@@ -82,11 +83,24 @@ impl CodeRules {
         self.rules.iter().filter(applies).collect()
     }
 
+    /// The same set, for a project of the given kinds.
+    pub fn with_kinds(mut self, kinds: Vec<String>) -> CodeRules {
+        self.kinds = kinds;
+        self
+    }
+
+    /// The rules picked for a unit of `unit_lines` lines in the project of this set's kinds.
+    pub fn picked(&self, unit_lines: u32) -> Vec<&CodeRule> {
+        let kinds: Vec<&str> = self.kinds.iter().map(String::as_str).collect();
+        self.applicable(&kinds, unit_lines)
+    }
+
     /// The rules a new project starts with: exactly the general ones, unchanged.
     pub fn for_new_project(&self) -> CodeRules {
         let general = self.rules.iter().filter(|r| r.scope == RuleScope::General);
         CodeRules {
             rules: general.cloned().collect(),
+            kinds: vec![],
         }
     }
 }

@@ -11,7 +11,7 @@ use crate::subcenterhandoff::{center_number, handover};
 use crate::subcenterlines::{line_owner, review_owner};
 use crate::systemgift::{started_version, system_gift};
 use crate::unitdiff::UnitDiffError;
-use kapel_env::codeprompt::prompt_section;
+use kapel_env::codeprompt::prompt_section_for;
 use kapel_env::coderules::CodeRules;
 use kapel_gate::reviewtask::ParentText;
 use kapel_journal::{Recorded, State};
@@ -283,7 +283,11 @@ impl<H: Harness> SessionExecutor<H> {
     ) -> Result<SessionRecord, Rejected> {
         on_connection(&mut started.record, &self.project, events);
         started.prompt.push_str(extra);
-        if let Some(section) = prompt_section(&self.rules) {
+        let size = unit.and_then(|id| self.plan.units.iter().find(|u| u.id == id));
+        let lines = size.map_or(u32::MAX, |u| u.size);
+        let ids: Vec<&str> = self.rules.picked(lines).iter().map(|r| r.id.as_str()).collect();
+        started.prompt.push_str(&kapel_gate::reviewtask::rules_line(&ids));
+        if let Some(section) = prompt_section_for(&self.rules, lines) {
             let ask = "For each rule above that the change violates, add a line `VIOLATED: <rule id> | <place>` after the verdict line.";
             started.prompt.push_str(&format!("\n{section}\n\n{ask}\n"));
         }
