@@ -198,6 +198,7 @@
 | `crates/kapel-pages/src/systempage.rs` | The page of one system: its parts, package versions and life, folded from the journal (R-084, R-136). |
 | `crates/kapel-pages/src/tree.rs` | The sessions of each project: the tree of active ones and the journal of finished ones (R-126, R-139). |
 | `crates/kapel-pages/src/tuisettings.rs` | The TUI's own settings: the page rows and the owner's change, journaled (R-120, R-106). |
+| `crates/kapel-pages/src/untested.rs` | The requirements of the baseline that no test names, with their share (R-149). |
 | `crates/kapel-pages/src/usageaction.rs` | The owner's choice of what a system does at the usage threshold (R-039). |
 | `crates/kapel-pages/src/versions.rs` | The versions page of a project: its fast and stable channels, folded from the journal (R-080, R-081, R-082). |
 | `crates/kapel-pages/src/viewaction.rs` | The owner's changed view: the request is recorded verbatim, a confirmed retelling parks the affected units (R-046). |

@@ -36,6 +36,7 @@ pub mod systemactions;
 pub mod systempage;
 pub mod tree;
 pub mod tuisettings;
+pub mod untested;
 pub mod usageaction;
 pub mod versions;
 pub mod viewaction;
