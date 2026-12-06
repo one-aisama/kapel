@@ -2,7 +2,7 @@
 
 use crate::app::App;
 use crate::draw::rows::{Align, Kind, Row, Table, c, cols, cs, item, matches, row_text, text_cells};
-use crate::draw::view::View;
+use crate::draw::view::{View, hints};
 use crate::pages::{Page, PageImpl, Win};
 use crate::text::{fill, t};
 use crate::theme;
@@ -98,6 +98,14 @@ impl PageImpl for Records {
         rows.retain(|row| matches(&win.query, &row_text(row)));
         View {
             rows,
+            hints: hints(&[
+                ("↑↓", &t("connect.hint_select")),
+                ("Enter", &t("card.hint_toggle")),
+                ("p", &t("card.hint_primary")),
+                ("a", &t("connect.hint_add")),
+                ("/", &t("connect.hint_search")),
+                ("Esc", &t("connect.hint_close")),
+            ]),
             ..View::default()
         }
     }
@@ -219,5 +227,17 @@ mod tests {
             assert!(shown.contains(&t("connect.no_records")), "{shown}");
         }
         set_lang(Lang::Ru);
+    }
+
+    #[test]
+    fn the_hints_name_the_keys_of_the_tab_and_not_open() {
+        let mut app = App::new(Box::new(crate::sample::Sample::default()));
+        app.go(Page::Connect);
+        press(&mut app, &[KeyCode::Right, KeyCode::Right]);
+        let shown = render_text(&mut app, 120, 60);
+        for key in ["card.hint_toggle", "card.hint_primary", "connect.hint_add"] {
+            assert!(shown.contains(&t(key)), "{key}: {shown}");
+        }
+        assert!(!shown.contains(&t("connect.hint_open")), "{shown}");
     }
 }
