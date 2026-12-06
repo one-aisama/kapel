@@ -30983,7 +30983,7 @@ what = """New module crates/kapel-runs/src/listfetch.rs (mod line in lib.rs). `f
 id = "U-2795"
 item = "P-064"
 title = "Gate lists: the real fetcher runs curl outside the sandbox"
-deps = ["U-2794"]
+deps = ["U-2801"]
 files = ["crates/kapel-runs/src/listfetch.rs", "crates/kapel-runs/src/prepare.rs"]
 size = 70
 check = "cargo test -p kapel-runs listfetch"
@@ -31032,3 +31032,25 @@ files = ["crates/kapel-wire/src/metricsreport.rs", "crates/kapel-pages/src/metri
 size = 80
 check = "cargo test -p kapel-wire -p kapel-pages"
 what = """Part of R-150 and R-153. In crates/kapel-wire/src/metricsreport.rs report() returns one row per MetricId::ALL entry, so add the row for TestsOutOfGate at the end (NoData for an empty journal); in crates/kapel-pages/src/metrics.rs show it with its definition, without the page-side append the draft used (it is on branch unit/U-2605). Fix the tests of metricsreport that count rows. Tests: the row exists, shows the definition, empty journal gives no data."""
+
+# ---------- cut of U-2794 by the center: 158 lines, over the limit of 150. U-2794 dropped; its draft is on unit/U-2794.
+
+[[unit]]
+id = "U-2800"
+item = "P-064"
+title = "Gate lists: collect dependency files safely"
+deps = ["U-2752", "U-2753"]
+files = ["crates/kapel-runs/src/listcollect.rs", "crates/kapel-runs/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-runs listcollect"
+what = """New module crates/kapel-runs/src/listcollect.rs (mod line in lib.rs): `collect(folder) -> Vec<(PathBuf, String)>` of the Cargo.lock and requirements*.txt files under the folder (skip target and .git): an entry is read ONLY after symlink_metadata shows a regular file with a wanted name and a size of at most 4 MiB; links and other entries are never opened (never read first and test later). Tests: a symlink to a FIFO and a symlink with a wanted name are never opened (the test must not hang), a big file is skipped. Draft: the dropped unit's code is on branch unit/U-2794 (`git show unit/U-2794:crates/kapel-runs/src/listfetch.rs`); take only this part (the collecting function and its tests)."""
+
+[[unit]]
+id = "U-2801"
+item = "P-064"
+title = "Gate lists: compose the list files from fetched pages"
+deps = ["U-2800"]
+files = ["crates/kapel-runs/src/listfetch.rs", "crates/kapel-runs/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-runs listfetch"
+what = """New module crates/kapel-runs/src/listfetch.rs (mod line in lib.rs): `Request` (GET or POST with body), `Lists {advisory, registry: Option<PathBuf>}`, `fetch_lists(folder, dest, fetch: &dyn Fn(Request) -> Option<String>) -> Lists` that uses listcollect::collect, listdeps, listosv and listreg, and writes the two list files into `dest`; a list is None when no dependency exists or a fetch failed (never invented data). Tests with a fake fetcher only, no network. Draft: the dropped unit's code is on branch unit/U-2794 (`git show unit/U-2794:crates/kapel-runs/src/listfetch.rs`); take only this part (without the collecting function)."""
