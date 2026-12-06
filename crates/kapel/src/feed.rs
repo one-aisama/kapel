@@ -34,6 +34,8 @@ use crate::linebatch::LineBatch;
 use crate::localos::local_os;
 use crate::lostfeed;
 use crate::mergestack::MergeStack;
+use crate::mutantlist::ListAsk;
+use crate::mutantrun::MutantAsk;
 use crate::ownerstops::OwnerStops;
 use crate::planguard::refusal;
 use crate::remoteclone::RemoteRepo;
@@ -518,6 +520,20 @@ impl Feed for LocalFeed {
         let (reviews, finished) = (&mut self.reviews, &mut self.finished);
         signals.extend(self.fast.advance(core, &self.parts, reviews, finished, &self.stopped));
         let (parts, ctx) = (&self.parts, context(&self.parts));
+        self.reviews
+            .set_mutants(parts.project.mutants.clone().map(|commands| MutantAsk {
+                list: ListAsk {
+                    project: parts.project.name.clone(),
+                    limiter: parts.limiter.clone(),
+                    timeout: commands.timeout,
+                },
+                repo: parts.repo.clone(),
+                folder: parts.units.clone(),
+                base: String::new(),
+                commit: String::new(),
+                commands,
+                store: PathBuf::new(),
+            }));
         let changed = self.reviews.changed(&parts.repo);
         let handed_steps = |events: &[Recorded], unit: &str| {
             let changed = changed.get(unit).map(Vec::as_slice);

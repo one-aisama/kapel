@@ -31,6 +31,7 @@ use crate::gatecache::{self, GateInput};
 use crate::gaterun;
 use crate::gatetests;
 use crate::limiterwait::{SlotDesk, is_busy};
+use crate::mutantrun::MutantAsk;
 use crate::othersystems::OtherSystems;
 use crate::remoteclone::RemoteRepo;
 use crate::retryplace::{self, LOCAL_DEVICE, device_name};
@@ -108,6 +109,9 @@ pub struct Reviews {
     others: OtherSystems,
     /// The devices a further try of a unit gate may run on.
     fleet: Fleet,
+    /// The mutants of a gate retried on another device, with the units folder as `folder`; none
+    /// when the project has no `[mutants]`.
+    mutants: Option<MutantAsk>,
     /// The runs of replaced gates that are not ended yet.
     replaced: Vec<RunId>,
     /// Whether the gate runs left open by the previous process were ended.
@@ -119,6 +123,11 @@ impl Reviews {
     pub fn set_fleet(&mut self, fleet: Fleet) {
         self.fleet = fleet.clone();
         self.others = OtherSystems::new(fleet);
+    }
+
+    /// Sets the mutants a green gate retried on another device runs here (R-056).
+    pub fn set_mutants(&mut self, mutants: Option<MutantAsk>) {
+        self.mutants = mutants;
     }
 
     pub fn handed_in(&mut self, unit: &str, commit: &str, base: &str) {
@@ -257,7 +266,7 @@ impl Reviews {
                 ctx,
                 &unit,
                 commands,
-                (&mut self.others, &self.fleet, steps),
+                (&mut self.others, (&self.fleet, &self.mutants), steps),
                 spawn,
             ) {
                 Ok(Some(signal)) => {
@@ -310,7 +319,7 @@ impl Pending {
         events: &[Recorded],
         ctx: &ReviewCtx,
         unit: &str,
-        (fleet, steps): (&Fleet, &SystemSteps<'_>),
+        (fleet, mutants, steps): (&Fleet, &Option<MutantAsk>, &SystemSteps<'_>),
         spawn: &mut SpawnGate<'_>,
     ) -> Result<(), String> {
         let tries = events.iter().map(Recorded::event).filter(|e| {
@@ -338,6 +347,13 @@ impl Pending {
             commit,
             steps,
             self.cancel.clone(),
+            mutants.as_ref().map(|ask| MutantAsk {
+                base: self.base.clone(),
+                commit: self.commit.clone(),
+                folder: ask.folder.join(format!("gate-{unit}-mutants")),
+                store: ask.folder.join(format!("{unit}.mutants.json")),
+                ..ask.clone()
+            }),
         ));
         self.started = None;
         Ok(())
@@ -350,7 +366,7 @@ impl Pending {
         ctx: &ReviewCtx,
         unit: &str,
         commands: &GateCommands<'_>,
-        (others, fleet, steps): (&mut OtherSystems, &Fleet, &SystemSteps<'_>),
+        (others, (fleet, mutants), steps): (&mut OtherSystems, (&Fleet, &Option<MutantAsk>), &SystemSteps<'_>),
         spawn: &mut SpawnGate<'_>,
     ) -> Result<Option<Signal>, String> {
         if !accepted_hand_in(core.events_after(0), ctx.project, unit, &self.commit)? {
@@ -367,7 +383,7 @@ impl Pending {
                     let find = |input: &GateInput| input.find(events, ctx.project, &self.commit);
                     self.gate = self.input.as_ref().and_then(find);
                     if self.gate.is_none() {
-                        self.launch(events, ctx, unit, (fleet, steps), spawn)?;
+                        self.launch(events, ctx, unit, (fleet, mutants, steps), spawn)?;
                         self.run = noted(gaterun::begin(core, ctx.project, unit, &self.device));
                         gatetests::planned(core, ctx, unit, &self.commit, &names);
                     }

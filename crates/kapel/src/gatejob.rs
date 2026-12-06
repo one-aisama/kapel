@@ -196,6 +196,14 @@ pub(crate) fn spawn_gate_telling(
     })
 }
 
+/// The `mutants` step of `ask` in its clone, which the caller made and removes (R-056).
+pub(crate) fn mutants_step(ask: &MutantAsk, cancel: &AtomicBool) -> StepResult {
+    StepResult {
+        name: "mutants".to_owned(),
+        exit: mutants_exit(ask, cancel),
+    }
+}
+
 /// The exit of the `mutants` step; what survived or failed is told on standard error.
 fn mutants_exit(ask: &MutantAsk, cancel: &AtomicBool) -> Option<i32> {
     let judged = run_in_clone(ask, cancel);
