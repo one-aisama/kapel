@@ -28454,7 +28454,7 @@ what = """In crates/kapel-tui/src/pages/connect/ add the rows of Query::Connecti
 id = "U-2558"
 item = "P-056"
 title = "The owner changes the listing and the primary connection of a project in the window"
-deps = ["U-2557"]
+deps = ["U-2705"]
 files = ["crates/kapel-tui/src/pages/connect/records.rs", "crates/kapel-tui/src/keys.rs"]
 size = 90
 check = "cargo test -p kapel-tui connect"
@@ -28869,7 +28869,7 @@ what = """Part of R-154 and R-157. Where the program gives the mutants of a unit
 id = "U-2598"
 item = "P-063"
 title = "A surviving mutant is a gate finding with its line"
-deps = ["U-2597"]
+deps = ["U-2708"]
 files = ["crates/kapel/src/mutantrun.rs", "crates/kapel/src/gatejob.rs", "crates/kapel/src/findingsjournal.rs"]
 size = 70
 check = "cargo test -p kapel"
@@ -29977,3 +29977,105 @@ files = ["crates/kapel/src/centerlaunch.rs", "crates/kapel/src/pagescreation.rs"
 size = 90
 check = "cargo test -p kapel -- centerlaunch pagescreation"
 what = """R-013, R-140. Call connectionstart::apply_choice where the center session of a connection is started: in crates/kapel/src/centerlaunch.rs host_center (on the request's session before start_center, with the connection argument and events) and in crates/kapel/src/pagescreation.rs center_start (on the NewSession built there, with new.connection). The owner's choice wins over the system's role model and the parts' defaults; a session the owner starts with explicit parameters (ownersession.rs) and workers keep theirs. Tests: a center start for a connection with a recorded choice gets that model and effort in its SessionRecord (centerlaunch and creation start each), one without a choice is unchanged."""
+
+# ---------- cut of U-2554 by the center: SC-131: over size (172 against 150). U-2554 dropped; its draft is on unit/U-2554.
+
+[[unit]]
+id = "U-2702"
+item = "P-076"
+title = "View change without the owner's yes through the journal"
+deps = ["U-2553"]
+files = ["crates/kapel/tests/view_rebaseline.rs"]
+size = 100
+check = "cargo test -p kapel --test view_rebaseline"
+what = """New integration test file crates/kapel/tests/view_rebaseline.rs (Linux only, stand-in claude as in tests/rebaseline.rs): the shared helpers (project folder and journal with the template steps up to the base version, a StepKeeper over it, a drive loop that advances until a condition holds, an event counter) and the case with no owner yes: a view request and retelling are recorded, changed requirements, the keeper advanced: no baseline_made and exactly one inbox item. Keep the helpers in the shape the second part adds a test to."""
+
+[[unit]]
+id = "U-2703"
+item = "P-076"
+title = "Confirmed view change to new structure through the journal"
+deps = ["U-2702"]
+files = ["crates/kapel/tests/view_rebaseline.rs"]
+size = 70
+check = "cargo test -p kapel --test view_rebaseline"
+what = """Add to crates/kapel/tests/view_rebaseline.rs the test a_confirmed_view_makes_baseline_two_and_the_structure_follows_it: view request, retelling naming R-001 and the owner's yes recorded, apply_view applied, requirements file changed, keeper advanced until baseline_made appears with why "view change view-1" and the review session is in the journal; the creation session gets the notice naming R-001; structure.toml tied to baseline 2 gives structure_updated and structurestale::stale gives none. Use the helpers of the first part."""
+
+# ---------- cut of U-2557 by the center: over size (about 170 lines) and two review findings. U-2557 dropped; its draft is on unit/U-2557.
+
+[[unit]]
+id = "U-2704"
+item = "P-056"
+title = "The Connections page of the window draws the connection records of a project"
+deps = []
+files = ["crates/kapel-tui/src/pages/connect/records.rs", "crates/kapel-tui/src/pages/connect.rs", "locales/tui/connect.en.toml", "locales/tui/connect.ru.toml"]
+size = 95
+check = "cargo test -p kapel-tui connect"
+what = """In crates/kapel-tui/src/pages/connect/ add the page of Query::ConnectionRecords {project} (Page::ConnectionRecords): one row per record with the primary one marked, wired into the Connections view and its locale texts (R-140). A project without a listing shows the full short line (connect.no_records) as its own text row where it is not cut: the table column caps text at about 11 characters, which turns the Russian line into its opposite meaning; add a check on the drawn output (render_text) that the full line is visible in both locales. Live data comes from the query as the other pages do. Draft: the dropped unit's code is on branch unit/U-2557 (git show unit/U-2557:<path>); take only this part, no sample-data change."""
+
+[[unit]]
+id = "U-2705"
+item = "P-056"
+title = "The sample data of the window takes the connection records from the project listing"
+deps = ["U-2704"]
+files = ["crates/kapel-tui/src/sample/harness.rs"]
+size = 80
+check = "cargo test -p kapel-tui sample"
+what = """In crates/kapel-tui/src/sample/harness.rs connection_records builds records from the static harness links in row order and calls the first one primary. Take the order and the primary (index 0) from the sample's own project listing (card_info(project).links, the data set_project_links and create_project write) and fill harness, login, device and connected from the HarnessLink with the same id. A project created in the sample shows its listing; changing the primary in the card picker changes the Records page. Update the test: the primary of shop-bot is the one the card names; add a check that set_project_links changes what the page shows (R-140). Draft: the dropped unit's code is on branch unit/U-2557; take only this part."""
+
+# ---------- units added by a sub-center for item P-017: R-133: systemturn fails on Windows
+
+[[unit]]
+id = "U-2706"
+item = "P-017"
+title = "systemturn test passes on Windows"
+deps = []
+files = ["crates/kapel/src/systemturn.rs", "crates/kapel/src/standin.rs"]
+size = 50
+check = "cargo test -p kapel --lib systemturn"
+what = """R-133. On Windows the test a_missing_file_is_sent_back_to_the_session_and_the_second_turn_end_closes_it in crates/kapel/src/systemturn.rs fails at its second `shown(&host, false)` (the result of the second turn, after the nudge, never shows; the first turn works; Linux passes). Find the cause with the Windows check script (add temporary debugging output if needed and remove it) and fix it: it may be in the stand-in (crates/kapel/src/standin.rs: the save-line action, the serve loop, line ends), in the test helper, or in how the host sends the nudge on Windows; fix the real cause and say which it was in a comment of the commit. If the cause is product code outside these files, still fix it with the smallest change. Never weaken the test. From the worktree run the Windows check script (wincheck.sh, in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000) with `test -p kapel --lib <module name>`; every test of the module must pass on Windows; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through that script. If a test is Unix-only for a reason other than the stand-in, put #[cfg(unix)] on that single test with a comment saying why; never weaken an assert."""
+
+# ---------- cut of U-2597 by the center: 188 added lines, over the size limit. U-2597 dropped; its draft is on unit/U-2597.
+
+[[unit]]
+id = "U-2707"
+item = "P-063"
+title = "kapel: the mutants setting as a pure decision and its reader"
+deps = ["U-2596"]
+files = ["crates/kapel/src/mutantpick.rs", "crates/kapel/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel mutantpick"
+what = """Part of R-154 and R-157. Take from the draft only crates/kapel/src/mutantpick.rs (and its line in lib.rs): mutants_wanted(value, changed, sensitive) -> Result<bool, String> for the values none, sensitive_paths, all (unknown value is an error), MutantPick::read from the effective setting mutants (fallback all when the system declares none) and MutantPick::skipped giving the journal reason text. Tests of the pure fn for the three values and an unknown value."""
+
+[[unit]]
+id = "U-2708"
+item = "P-063"
+title = "The gate runs the mutants step only when the setting says so"
+deps = ["U-2707"]
+files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/mutantrun.rs", "crates/kapel/src/retryplace.rs", "crates/kapel/src/reviews.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Part of R-154. Take from the draft the wiring: crates/kapel/src/gatejob.rs decides per unit after a green gate (changed paths from base to commit, MutantPick), journals the skip reason as a check_findings note for the check mutants and skips the step; keyed takes the setting value so a stored gate is not reused across values; crates/kapel/src/feed.rs reads the setting; the small edits of mutantrun.rs, retryplace.rs and reviews.rs the draft needed. Test: with sensitive_paths an untouched unit runs no mutants."""
+
+# ---------- units added by a sub-center for item P-017: R-133: sessionnotes on Windows
+
+[[unit]]
+id = "U-2709"
+item = "P-017"
+title = "sessionnotes tests run on Windows"
+deps = []
+files = ["crates/kapel/src/sessionnotes.rs"]
+size = 70
+check = "cargo test -p kapel --lib sessionnotes"
+what = """R-133. In crates/kapel/src/sessionnotes.rs change the test module gate #[cfg(all(test, unix))] to #[cfg(test)]; its shell texts (the ASKING stand-in and the launching args overrides) become launching_script scripts of crate::standin (serve rules; print, wait-file, save-line ops) with the same lines printed in the same order; launching("sh") elsewhere already works on Windows. Keep every assert. From the worktree run the Windows check script (wincheck.sh, in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000) with `test -p kapel --lib <module name>`; every test of the module must pass on Windows; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through that script. If a test is Unix-only for a reason other than the stand-in, put #[cfg(unix)] on that single test with a comment saying why; never weaken an assert."""
+
+# ---------- units added by a sub-center for item P-082: SC-135: the Base version review session is journaled
+
+[[unit]]
+id = "U-2710"
+item = "P-082"
+title = "Steps: the Base version review session is journaled like other sessions"
+deps = ["U-2688"]
+files = ["crates/kapel/src/wire_basereview.rs", "crates/kapel/src/stepattempt.rs", "crates/kapel/src/stepkeeper.rs", "crates/kapel/src/wire_steps.rs"]
+size = 100
+check = "cargo test -p kapel wire_basereview stepkeeper"
+what = """R-027, R-109. The review session of the Base version step (crates/kapel/src/wire_basereview.rs review_requirements, called from record_step in wire_steps.rs; its name comes from sessionnumbers::next_name with the prefix review) is run with a session record (review_record) but nothing is written to the journal, so the owner, the center and a live check cannot see it. Record it the way other sessions are recorded (find how a creation or review session of a unit is recorded: kapel_wire::session record functions such as session_created and the ended/finished record; search crates/kapel-wire/src/session*.rs and reviewjournal.rs) : session_created with the reviewer role, model, effort and the folder before the run starts, and its end after the result (also on a timeout or error), by the project of the step, with who role reviewer. The record must make next_name give a new number the next time. Because the review runs on the step thread without the core, return what is needed to record it from the attempt (a small struct with the record and the end state carried in Attempt or in the Event batch) and let the keeper record it in returned(). Test, failing before: after one attempt on the Base version step with a stand-in claude the journal holds a session_created and an end event of the review session for the project, and a second attempt gets the next review number."""

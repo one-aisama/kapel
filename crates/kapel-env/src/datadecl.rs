@@ -13,6 +13,10 @@ pub enum DataError {
     WrongKind { asked: String, found: String },
     BlankTopic,
     DuplicateTopic(String),
+    BlankLanguage,
+    BlankMarker,
+    NoExtension,
+    BadExtension(String),
 }
 
 impl fmt::Display for DataError {
@@ -25,6 +29,10 @@ impl fmt::Display for DataError {
             }
             Self::BlankTopic => write!(f, "a topic has a blank name"),
             Self::DuplicateTopic(name) => write!(f, "the topic \"{name}\" is listed twice"),
+            Self::BlankLanguage => write!(f, "the language name is blank"),
+            Self::BlankMarker => write!(f, "the test marker is blank"),
+            Self::NoExtension => write!(f, "no file extension is listed"),
+            Self::BadExtension(e) => write!(f, "the extension \"{e}\" must be written without a dot"),
         }
     }
 }
@@ -39,15 +47,55 @@ pub struct TopicSpec {
     pub aliases: Vec<String>,
 }
 
+/// A wording list: vague words and words that say how, for one language and stack.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WordingSpec {
+    pub language: String,
+    pub stack: Option<String>,
+    pub vague: Vec<String>,
+    pub how: Vec<String>,
+}
+
+/// The mark that tells a test of one language, with its file extensions (no dot).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestMarkSpec {
+    pub language: String,
+    pub extensions: Vec<String>,
+    pub marker: String,
+}
+
 #[derive(Deserialize)]
 struct Data {
     kind: Option<String>,
     #[serde(default)]
     topic: Vec<TopicSpec>,
+    #[serde(default)]
+    language: String,
+    stack: Option<String>,
+    #[serde(default)]
+    vague: Vec<String>,
+    #[serde(default)]
+    how: Vec<String>,
+    #[serde(default)]
+    extensions: Vec<String>,
+    #[serde(default)]
+    marker: String,
 }
 
 fn read(text: &str) -> Result<Data, DataError> {
     toml::from_str(text).map_err(|e| DataError::Syntax(e.to_string()))
+}
+
+fn read_kind(text: &str, asked: &str) -> Result<Data, DataError> {
+    let data = read(text)?;
+    let found = data.kind.clone().ok_or(DataError::NoKind)?;
+    if found != asked {
+        return Err(DataError::WrongKind {
+            asked: asked.to_string(),
+            found,
+        });
+    }
+    Ok(data)
 }
 
 /// The value of the key kind.
@@ -57,14 +105,7 @@ pub fn data_kind(text: &str) -> Result<String, DataError> {
 
 /// The topics of a Data element of kind topics.
 pub fn parse_topics(text: &str) -> Result<Vec<TopicSpec>, DataError> {
-    let data = read(text)?;
-    let found = data.kind.ok_or(DataError::NoKind)?;
-    if found != "topics" {
-        return Err(DataError::WrongKind {
-            asked: "topics".to_string(),
-            found,
-        });
-    }
+    let data = read_kind(text, "topics")?;
     let mut seen = BTreeSet::new();
     for topic in &data.topic {
         let name = topic.name.trim().to_lowercase();
@@ -76,6 +117,47 @@ pub fn parse_topics(text: &str) -> Result<Vec<TopicSpec>, DataError> {
         }
     }
     Ok(data.topic)
+}
+
+/// The wording lists of a Data element of kind wording.
+pub fn parse_wording(text: &str) -> Result<WordingSpec, DataError> {
+    let data = read_kind(text, "wording")?;
+    let language = data.language.trim().to_lowercase();
+    if language.is_empty() {
+        return Err(DataError::BlankLanguage);
+    }
+    let stack = data.stack.map(|s| s.trim().to_lowercase());
+    Ok(WordingSpec {
+        language,
+        stack,
+        vague: data.vague,
+        how: data.how,
+    })
+}
+
+/// The test mark and file extensions of a Data element of kind test_mark.
+pub fn parse_test_mark(text: &str) -> Result<TestMarkSpec, DataError> {
+    let data = read_kind(text, "test_mark")?;
+    let language = data.language.trim().to_lowercase();
+    if language.is_empty() {
+        return Err(DataError::BlankLanguage);
+    }
+    if data.marker.trim().is_empty() {
+        return Err(DataError::BlankMarker);
+    }
+    if data.extensions.is_empty() {
+        return Err(DataError::NoExtension);
+    }
+    for ext in &data.extensions {
+        if ext.trim().is_empty() || ext.starts_with('.') {
+            return Err(DataError::BadExtension(ext.clone()));
+        }
+    }
+    Ok(TestMarkSpec {
+        language,
+        extensions: data.extensions,
+        marker: data.marker,
+    })
 }
 
 #[cfg(test)]
@@ -116,5 +198,40 @@ mod tests {
         let err = parse_topics(dup);
         assert_eq!(err, Err(DataError::DuplicateTopic("speed".to_string())));
         assert!(err.unwrap_err().to_string().contains("twice"));
+    }
+
+    #[test]
+    fn wording_lowercases_names() {
+        let text =
+            "kind = \"wording\"\nlanguage = \"English\"\nstack = \"Rust\"\nvague = [\"fast\"]\nhow = [\"serde\"]\n";
+        let spec = parse_wording(text).unwrap_or_else(|e| unreachable!("{e}"));
+        assert_eq!(spec.language, "english");
+        assert_eq!(spec.stack, Some("rust".to_string()));
+        assert_eq!(spec.vague, vec!["fast".to_string()]);
+        assert_eq!(spec.how, vec!["serde".to_string()]);
+        let plain = parse_wording("kind = \"wording\"\nlanguage = \"ru\"\n");
+        assert_eq!(plain.map(|w| w.stack), Ok(None));
+        let wrong = parse_wording("kind = \"topics\"\nlanguage = \"ru\"\n");
+        assert!(matches!(wrong, Err(DataError::WrongKind { .. })));
+        let blank = parse_wording("kind = \"wording\"\nlanguage = \" \"\n");
+        assert_eq!(blank, Err(DataError::BlankLanguage));
+    }
+
+    #[test]
+    fn test_mark_good_and_refused() {
+        let head = "kind = \"test_mark\"\nlanguage = \"Rust\"\n";
+        let good = format!("{head}extensions = [\"rs\"]\nmarker = \"#[test]\"\n");
+        let spec = parse_test_mark(&good).unwrap_or_else(|e| unreachable!("{e}"));
+        assert_eq!(spec.language, "rust");
+        assert_eq!(spec.extensions, vec!["rs".to_string()]);
+        assert_eq!(spec.marker, "#[test]");
+        let blank = format!("{head}extensions = [\"rs\"]\nmarker = \"  \"\n");
+        assert_eq!(parse_test_mark(&blank), Err(DataError::BlankMarker));
+        let none = format!("{head}extensions = []\nmarker = \"x\"\n");
+        assert_eq!(parse_test_mark(&none), Err(DataError::NoExtension));
+        let dot = format!("{head}extensions = [\".rs\"]\nmarker = \"x\"\n");
+        assert_eq!(parse_test_mark(&dot), Err(DataError::BadExtension(".rs".into())));
+        let wrong = parse_test_mark("kind = \"wording\"");
+        assert!(matches!(wrong, Err(DataError::WrongKind { .. })));
     }
 }

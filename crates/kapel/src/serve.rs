@@ -350,6 +350,7 @@ fn build_hosted(
         requirements,
         units,
     } = files;
+    crate::gatekeep::clean_kept_gates(&units, std::time::SystemTime::now());
     // Every project has a center: without its own setting it takes the executor's (R-014, R-018).
     let center = file
         .roles

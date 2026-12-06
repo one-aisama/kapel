@@ -2,9 +2,10 @@
 
 use super::Sample;
 use crate::data::Refusal;
-use crate::data::card::LinkState;
+use crate::data::card::{CardSource, LinkState};
 use crate::data::harness::{HarnessLink, HarnessSource};
 use crate::text::t;
+use kapel_link::ConnectionRecordRow;
 
 /// Id, harness, account, model, state, version, devices, projects.
 type Row = (
@@ -136,6 +137,25 @@ impl HarnessSource for Sample {
         self.harness.links.clone()
     }
 
+    /// The project's own listing in its order, the first one primary; a listed id with no harness link is left out.
+    fn connection_records(&self, project: &str) -> Vec<ConnectionRecordRow> {
+        let listed = self.card_info(project).map(|info| info.links).unwrap_or_default();
+        let found = listed
+            .iter()
+            .enumerate()
+            .filter_map(|(at, item)| self.harness.links.iter().find(|l| l.id == item.id).map(|l| (at, l)));
+        let records = found.map(|(at, l)| ConnectionRecordRow {
+            name: l.id.clone(),
+            harness: l.harness.clone(),
+            login: l.account.clone(),
+            device: l.home_device().unwrap_or_default().to_owned(),
+            connected: l.state == LinkState::Connected,
+            primary: at == 0,
+            open_sessions: 0,
+        });
+        records.collect()
+    }
+
     fn harness_kinds(&self) -> Vec<String> {
         owned(&KINDS)
     }
@@ -240,5 +260,25 @@ mod tests {
         assert!(sample.capabilities("codex-1").iter().all(|(_, on)| !on));
         assert_eq!(sample.disconnect("codex-1"), Err(Refusal::Already));
         assert_eq!(sample.disconnect("unknown"), Err(Refusal::NotFound));
+    }
+
+    #[test]
+    fn the_records_follow_the_listing_of_the_project() {
+        let mut sample = Sample::default();
+        let records = |sample: &Sample, project| -> Vec<_> {
+            let rows = sample.connection_records(project);
+            rows.into_iter().map(|r| (r.name, r.primary)).collect()
+        };
+        let before = records(&sample, "shop-bot");
+        let want = [("claude-3", true), ("claude-1", false), ("claude-2", false)];
+        assert_eq!(before, want.map(|(n, p)| (n.to_owned(), p)));
+        let order = ["claude-2", "claude-3"].map(str::to_owned);
+        assert_eq!(sample.set_project_links("shop-bot", &order, "claude-2"), Ok(()));
+        let after = records(&sample, "shop-bot");
+        assert_eq!(
+            after,
+            vec![("claude-2".to_owned(), true), ("claude-3".to_owned(), false)]
+        );
+        assert!(sample.connection_records("none").is_empty());
     }
 }

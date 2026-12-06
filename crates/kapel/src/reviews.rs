@@ -30,7 +30,7 @@ use kapel_wire::systemgate::required_systems;
 use crate::gatecache::{self, GateInput};
 use crate::gaterun;
 use crate::gatetests;
-use crate::limiterwait::{SlotDesk, is_busy};
+use crate::limiterwait::{FIRST_WAIT_SECS, SlotDesk, is_busy};
 use crate::mutantrun::MutantAsk;
 use crate::othersystems::OtherSystems;
 use crate::placer::Placer;
@@ -41,9 +41,6 @@ use crate::reviewjournal::accepted_hand_in;
 use crate::touched;
 use crate::verdictfile;
 use crate::wire_weakening::{Next, next, second_reviewer};
-
-/// Seconds after a busy limiter before the gate is started again; also the threshold of the wait.
-const RETRY_SECS: u64 = 5;
 
 /// The ssh devices, by id.
 type Fleet = BTreeMap<String, Arc<RemoteRepo>>;
@@ -401,22 +398,27 @@ impl Pending {
                     self.version = crate::wire_guard::package_version(ctx.project, unit, core.events_after(0));
                     let events = core.events_after(0);
                     let (names, commands): (Vec<_>, Vec<_>) = commands(events, unit).into_iter().unzip();
-                    let commands = crate::gatejob::keyed(commands, mutants.as_ref().map(|ask| &ask.commands));
+                    let commands =
+                        crate::gatejob::keyed(commands, mutants.as_ref().map(|ask| (&ask.commands, &ask.pick)));
                     self.input = GateInput::of(ctx.project, ctx.env_version, unit, events, commands);
                     let find = |input: &GateInput| input.find(events, ctx.project, &self.commit);
                     self.gate = self.input.as_ref().and_then(find);
                     if self.gate.is_none() {
                         self.launch(events, ctx, unit, (fleet, mutants, steps), spawn)?;
-                        self.run = noted(gaterun::begin(core, ctx.project, unit, &self.device));
+                        if self.run.is_none() {
+                            self.run = noted(gaterun::begin(core, ctx.project, unit, &self.device));
+                        }
                         gatetests::planned(core, ctx, unit, &self.commit, &names);
                     }
                 }
                 Some(thread) if thread.is_finished() => {
                     let joined = thread.join();
                     self.journal_started(core, ctx, unit);
-                    let ended = joined.as_ref().ok().filter(|run| !is_busy(run));
-                    let outcome = ended.map_or(RunOutcome::NoResult, |run| run.gate.outcome());
-                    self.end_run(core, ctx.project, outcome);
+                    // A busy limiter keeps the run open: the next try is the same run.
+                    if !joined.as_ref().is_ok_and(is_busy) {
+                        let outcome = joined.as_ref().map_or(RunOutcome::NoResult, |run| run.gate.outcome());
+                        self.end_run(core, ctx.project, outcome);
+                    }
                     let Ok(run) = joined else {
                         gatetests::panicked(core, ctx, unit, &self.commit);
                         return Err("the gate thread panicked".to_owned());
@@ -548,7 +550,7 @@ impl Pending {
         }
         // Run numbers start at 1; 0 stands for a unit without a journaled run.
         let run = run.unwrap_or(RunId(0));
-        let desk = self.wait.get_or_insert_with(|| SlotDesk::new(RETRY_SECS));
+        let desk = self.wait.get_or_insert_with(|| SlotDesk::new(FIRST_WAIT_SECS));
         desk.free(run);
         desk.busy(run, now_secs());
     }
@@ -983,6 +985,56 @@ mod tests {
     }
 
     #[test]
+    fn five_busy_attempts_are_one_run_one_wait_and_growing_pauses() -> R {
+        let (mut temp, mut reviews) = (Temp::new("busy-five")?, handed_in());
+        temp.hand_in()?;
+        let reviewer = json!({"number": "2", "role": "reviewer"});
+        temp.write("session_created", "reviewer", reviewer)?;
+        reviews.answer(&mut temp.1, &ctx(), "U-1", "2", Some("VERDICT: pass\nfine"));
+        let mut spawned = 0;
+        let mut spawn = |_: &[Recorded], _: &str, _: &str, _: Arc<AtomicBool>| {
+            spawned += 1;
+            let limiter_busy = spawned <= 5;
+            std::thread::spawn(move || GateRun {
+                limiter_busy,
+                ..green_run()
+            })
+        };
+        let mut pauses = Vec::new();
+        for _ in 0..5 {
+            reviews.advance(&mut temp.1, &ctx(), &mut spawn);
+            while reviews.pending["U-1"].thread.is_some() {
+                reviews.advance(&mut temp.1, &ctx(), &mut spawn);
+                std::thread::yield_now();
+            }
+            let desk = reviews.pending.get_mut("U-1").and_then(|review| review.wait.as_mut());
+            let desk = desk.ok_or("no wait")?;
+            pauses.push(desk.threshold_secs);
+            // Move the start of the wait into the past.
+            desk.free(RunId(1));
+            desk.busy(RunId(1), 0);
+            desk.threshold_secs = pauses[pauses.len() - 1];
+        }
+        let mut signals = Vec::new();
+        while signals.is_empty() {
+            signals = reviews.advance(&mut temp.1, &ctx(), &mut spawn);
+            std::thread::yield_now();
+        }
+        assert_eq!(pauses, [10, 20, 40, 60, 60]);
+        let events: Vec<_> = temp.1.events_after(0).iter().map(Recorded::event).collect();
+        let count = |kind: &str| events.iter().filter(|e| e.kind == kind).count();
+        assert_eq!(
+            (count("run_queued"), count("run_waits"), count("run_finished")),
+            (1, 1, 1)
+        );
+        assert_eq!(
+            events.iter().find(|e| e.kind == "run_finished").and_then(|e| e.outcome),
+            Some(RunOutcome::Green)
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_gate_without_a_result_is_started_again_up_to_the_limit() -> R {
         for (label, lost, starts) in [("lost-once", 1, 2), ("lost-always", usize::MAX, 3)] {
             let (mut temp, mut reviews) = (Temp::new(label)?, handed_in());
@@ -1402,6 +1454,7 @@ mod tests {
                 timeout: 30,
             },
             store: PathBuf::new(),
+            pick: Default::default(),
         };
         let mut spawned = 0;
         let mut spawn = |_: &[Recorded], _: &str, _: &str, _: Arc<AtomicBool>, _| {

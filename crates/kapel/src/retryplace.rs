@@ -64,7 +64,11 @@ pub fn spawn_retry_gate(
         }));
         // A panicked gate leaves no steps, which is no result.
         let mut gate = gate.unwrap_or_else(|_| Gate::planned(Vec::<String>::new()));
-        if let Some(ask) = mutants.filter(|_| gate.outcome() == Outcome::Green) {
+        let wanted = |ask: &MutantAsk| {
+            let changed = crate::touched::changed(&ask.repo, &ask.base, &ask.commit);
+            ask.pick.skipped(changed.as_deref()).is_none()
+        };
+        if let Some(ask) = mutants.filter(|_| gate.outcome() == Outcome::Green).filter(wanted) {
             let made = create_unit_folder(&ask.repo, &ask.folder, &unit, &commit);
             let step = made.map_or_else(
                 |error| {
@@ -228,6 +232,7 @@ mod tests {
                 commit: commit.clone(),
                 commands,
                 store: fixture.0.join("U-1.mutants.json"),
+                pick: Default::default(),
             };
             let run = Step {
                 name: "s".into(),
@@ -300,6 +305,7 @@ mod tests {
                     timeout: 30,
                 },
                 store: PathBuf::new(),
+                pick: Default::default(),
             }));
             reviews.handed_in("U-1", &tip, &base);
             let ctx = ReviewCtx {

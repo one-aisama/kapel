@@ -17,9 +17,10 @@ use kapel_runs::sandbox::Sandbox;
 use kapel_wire::systemchecks::{SystemCheck, SystemChecksError};
 use kapel_wire::unitclone::create_unit_folder;
 
-use crate::findingsjournal::{self, CheckFindings};
+use crate::findingsjournal::{self, CheckFindings, Told};
 use crate::mutantlist::BUSY;
 use crate::mutantlist::ListAsk;
+use crate::mutantpick::MutantPick;
 use crate::mutantrun::{MutantAsk, gate_exit, run_in_clone};
 use crate::suite::{Suites, unrun};
 use crate::unitdirs::base_of;
@@ -107,7 +108,19 @@ pub fn spawn_gate(
 ) -> JoinHandle<GateRun> {
     let suites = Suites::default();
     spawn_gate_telling(
-        repo, units, unit, commit, steps, limiter, project, cancel, None, suites, None, None,
+        repo,
+        units,
+        unit,
+        commit,
+        steps,
+        limiter,
+        project,
+        cancel,
+        None,
+        suites,
+        None,
+        None,
+        MutantPick::default(),
     )
 }
 
@@ -116,7 +129,8 @@ pub fn spawn_gate(
 /// `suites` among the steps runs in parts, and their times are kept in `units` (R-071). The
 /// findings of a red system check are sent to `findings` (R-145). A limiter too busy to run a
 /// list command gives a busy report with no step run, as a busy step does (R-072). With
-/// `mutants`, a green gate gets one more step that runs them in the same clone (R-056).
+/// `mutants`, a green gate gets one more step that runs them in the same clone (R-056), unless
+/// `pick` says the unit gets none; the reason is then a note of the check `mutants` (R-154).
 #[allow(clippy::too_many_arguments, reason = "each is one input of the gate thread")]
 pub(crate) fn spawn_gate_telling(
     repo: PathBuf,
@@ -129,8 +143,9 @@ pub(crate) fn spawn_gate_telling(
     cancel: Arc<AtomicBool>,
     started: Option<Sender<String>>,
     suites: Suites,
-    findings: Option<Sender<CheckFindings>>,
+    findings: Option<Sender<Told>>,
     mutants: Option<Mutants>,
+    pick: MutantPick,
 ) -> JoinHandle<GateRun> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     std::thread::spawn(move || {
@@ -160,9 +175,26 @@ pub(crate) fn spawn_gate_telling(
         suites.keep_times(&folder, &units);
         if let Some(to) = &findings {
             let of = (unit.as_str(), commit.as_str());
+            findingsjournal::tell_ends(to, of, &folder, &run.gate);
             findingsjournal::tell(to, of, &folder, &run.gate, &limiter, &sandbox);
         }
-        if let Some(commands) = mutants.filter(|_| run.gate.outcome() == RunOutcome::Green) {
+        let green = run.gate.outcome() == RunOutcome::Green;
+        let changed = base_of(&units, &unit).and_then(|base| crate::touched::changed(&repo, &base, &commit));
+        let why = pick.skipped(changed.as_deref()).filter(|_| green && mutants.is_some());
+        if let Some(why) = why {
+            // A feed that is gone journals nothing any more.
+            if let Some(to) = &findings {
+                drop(to.send(Told::Findings(CheckFindings {
+                    unit: unit.clone(),
+                    commit: commit.clone(),
+                    check: "mutants".to_owned(),
+                    findings: vec![Finding {
+                        place: Place::Unknown,
+                        text: why,
+                    }],
+                })));
+            }
+        } else if let Some(commands) = mutants.filter(|_| green) {
             let name = "mutants".to_owned();
             if let Some(started) = started {
                 drop(started.send(name.clone()));
@@ -183,6 +215,7 @@ pub(crate) fn spawn_gate_telling(
                         commands,
                         // Beside the unit folders, outside every agent's write root.
                         store: units.join(format!("{unit}.mutants.json")),
+                        pick,
                     },
                     &cancel,
                     findings.as_ref().map(|to| (to, unit.as_str())),
@@ -195,18 +228,21 @@ pub(crate) fn spawn_gate_telling(
             run.limiter_busy |= busy;
             run.gate.steps.push(StepResult { name, exit });
         }
-        // A failed removal must not change the result of the gate.
-        drop(std::fs::remove_dir_all(&folder));
+        // A red gate keeps its folder, so the cause stays to be read; a failed removal must not
+        // change the result of the gate.
+        if run.limiter_busy || run.gate.outcome() != RunOutcome::Red {
+            drop(std::fs::remove_dir_all(&folder));
+        }
         run
     })
 }
 
-/// `commands` with the `[mutants]` commands: a stored gate is reused only with the same ones (R-056).
-pub(crate) fn keyed(mut commands: Vec<String>, mutants: Option<&Mutants>) -> Vec<String> {
-    if let Some(m) = mutants {
+/// `commands` with the `[mutants]` commands and the setting: a stored gate is reused only with the same ones (R-056).
+pub(crate) fn keyed(mut commands: Vec<String>, mutants: Option<(&Mutants, &MutantPick)>) -> Vec<String> {
+    if let Some((m, pick)) = mutants {
         commands.push(format!(
-            "mutants {} | {} | {} | {}",
-            m.coverage, m.candidates, m.run, m.timeout
+            "mutants {} | {} | {} | {} | {} {:?}",
+            m.coverage, m.candidates, m.run, m.timeout, pick.value, pick.sensitive
         ));
     }
     commands
@@ -223,11 +259,7 @@ pub(crate) fn mutants_step(ask: &MutantAsk, cancel: &AtomicBool) -> StepResult {
 /// The exit of the `mutants` step and whether the limiter was too busy to run it (R-072); what
 /// survived or failed is told on standard error, and the survivors also go to `told`, the sender
 /// of the findings and the unit, as the findings of a check `mutants` for the journal.
-fn mutants_exit(
-    ask: &MutantAsk,
-    cancel: &AtomicBool,
-    told: Option<(&Sender<CheckFindings>, &str)>,
-) -> (Option<i32>, bool) {
+fn mutants_exit(ask: &MutantAsk, cancel: &AtomicBool, told: Option<(&Sender<Told>, &str)>) -> (Option<i32>, bool) {
     let judged = run_in_clone(ask, cancel);
     match &judged {
         Err(error) => eprintln!("kapel: no result for the mutants of {}: {error}", ask.commit),
@@ -242,12 +274,12 @@ fn mutants_exit(
                     text: "a mutant of this line survived".to_owned(),
                 };
                 // A feed that is gone journals nothing any more.
-                drop(to.send(CheckFindings {
+                drop(to.send(Told::Findings(CheckFindings {
                     unit: unit.to_owned(),
                     commit: ask.commit.clone(),
                     check: "mutants".to_owned(),
                     findings: run.survivors.iter().map(place).collect(),
-                }));
+                })));
             }
         }
         Ok(_) => {}
@@ -443,6 +475,18 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn a_red_gate_keeps_its_gate_folder() -> std::io::Result<()> {
+        let temp = Temp::new("red")?;
+        let commit = temp.git(&["rev-parse", "HEAD"])?;
+        let steps = vec![step("no b", "test -f b.txt", false, 30)];
+        let outcome = temp.gate_of(&commit, steps).map(|gate| gate.outcome());
+        assert!(matches!(outcome, Ok(RunOutcome::Red)), "{outcome:?}");
+        assert_eq!(std::fs::read_dir(temp.0.join("units"))?.count(), 1);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn a_gate_with_unknown_system_checks_is_not_green() -> std::io::Result<()> {
         let temp = Temp::new("system")?;
         let commit = temp.git(&["rev-parse", "HEAD"])?;
@@ -494,11 +538,70 @@ mod tests {
                 Suites::default(),
                 None,
                 Some(mutants),
+                MutantPick::default(),
             );
             let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
             let got: Vec<_> = gate.steps.iter().map(|one| (one.name.as_str(), one.exit)).collect();
             assert_eq!(got, want);
         }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn with_sensitive_paths_an_untouched_unit_runs_no_mutants_and_a_touched_one_does()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new("untouched")?;
+        let base = temp.git(&["rev-parse", "HEAD"])?;
+        std::fs::write(temp.0.join("repo/x"), "one\n")?;
+        temp.git(&["add", "x"])?;
+        temp.git(&["commit", "-q", "-m", "x"])?;
+        let commit = temp.git(&["rev-parse", "HEAD"])?;
+        let units = temp.0.join("units");
+        std::fs::create_dir_all(&units)?;
+        std::fs::write(units.join("U-1.base"), base)?;
+        let (to, from) = std::sync::mpsc::channel();
+        for (sensitive, want) in [("src/auth/", vec!["check"]), ("x", vec!["check", "mutants"])] {
+            let mutants = Mutants {
+                coverage: "echo x:1".to_owned(),
+                candidates: "echo x:1:c".to_owned(),
+                run: "true".to_owned(),
+                timeout: 30,
+            };
+            let pick = MutantPick {
+                value: "sensitive_paths".to_owned(),
+                sensitive: vec![sensitive.to_owned()],
+            };
+            let (repo, steps) = (temp.0.join("repo"), vec![step("check", "true", false, 30)]);
+            let (unit, commit) = ("U-1".to_owned(), commit.clone());
+            let args = (Limiter::default(), "demo".to_owned(), Arc::default());
+            let thread = spawn_gate_telling(
+                repo,
+                units.clone(),
+                unit,
+                commit,
+                steps,
+                args.0,
+                args.1,
+                args.2,
+                None,
+                Suites::default(),
+                Some(to.clone()),
+                Some(mutants),
+                pick,
+            );
+            let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
+            let names: Vec<_> = gate.steps.iter().map(|one| one.name.as_str()).collect();
+            assert_eq!(names, want, "{sensitive}");
+        }
+        let notes: Vec<_> = from
+            .try_iter()
+            .filter_map(|told| match told {
+                Told::Findings(found) => found.findings.into_iter().next().map(|one| one.text),
+                Told::Ended(_) => None,
+            })
+            .collect();
+        assert_eq!(notes[0], "mutants: no sensitive path touched");
         Ok(())
     }
 
@@ -535,11 +638,18 @@ mod tests {
                 Suites::default(),
                 Some(to.clone()),
                 Some(mutants),
+                MutantPick::default(),
             );
             thread.join().map_err(|_| "the gate thread panicked")?;
         }
         // Only the first run has a survivor: the second finds the judgment kept and says it again.
-        let told: Vec<CheckFindings> = from.try_iter().collect();
+        let told: Vec<CheckFindings> = from
+            .try_iter()
+            .filter_map(|told| match told {
+                Told::Findings(found) => Some(found),
+                Told::Ended(_) => None,
+            })
+            .collect();
         assert!(!told.is_empty());
         let one = &told[0];
         assert_eq!(
@@ -565,7 +675,8 @@ mod tests {
             run: run.to_owned(),
             timeout: 30,
         };
-        let key = |mutants: Option<&Mutants>| keyed(vec!["cargo test".to_owned()], mutants);
+        let all = MutantPick::default();
+        let key = |mutants: Option<&Mutants>| keyed(vec!["cargo test".to_owned()], mutants.map(|m| (m, &all)));
         let (none, one, other) = (key(None), key(Some(&declared("a"))), key(Some(&declared("b"))));
         assert_eq!(none, vec!["cargo test".to_owned()]);
         assert!(none != one && one != other && one == key(Some(&declared("a"))));
@@ -617,6 +728,7 @@ mod tests {
                 Suites::of(&project, &[]),
                 None,
                 None,
+                MutantPick::default(),
             );
             let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
             assert_eq!(gate.outcome(), want);
@@ -626,7 +738,9 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&log)?.lines().count(), 3);
             let times = std::fs::read_to_string(units.join("suite.times"))?;
             assert!(times.contains("a.txt 1\n"), "{times}");
-            assert_eq!(std::fs::read_dir(&units)?.count(), 1);
+            // The times file, and the gate folder of a red gate.
+            let kept = 1 + usize::from(want == RunOutcome::Red);
+            assert_eq!(std::fs::read_dir(&units)?.count(), kept);
         }
         Ok(())
     }
@@ -671,6 +785,7 @@ mod tests {
             Suites::default(),
             None,
             Some(mutants),
+            MutantPick::default(),
         );
         let run = thread.join().map_err(|_| "the gate thread panicked")?;
         assert!(run.limiter_busy);
@@ -708,6 +823,7 @@ mod tests {
                 Suites::of(&project, &[]),
                 None,
                 None,
+                MutantPick::default(),
             );
             let run = thread.join().map_err(|_| "the gate thread panicked")?;
             assert_eq!(run.limiter_busy, busy);
