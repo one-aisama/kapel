@@ -21,7 +21,7 @@ pub fn card_line(events: &[Recorded], project: &str) -> Option<&'static str> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{card_line, kept_of};
     use kapel_core::core::Core;
     use kapel_env::change::Actor;
@@ -33,8 +33,8 @@ mod tests {
     use kapel_wire::systemword::{Asked, create_system};
     use serde_json::json;
 
-    fn project(default: &str) -> Result<Core, Box<dyn std::error::Error>> {
-        let dir = std::env::temp_dir().join(format!("kapel-pages-keep-{default}-{}", std::process::id()));
+    pub(crate) fn project(tag: &str, default: &str) -> Result<Core, Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("kapel-pages-{tag}-{default}-{}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let text = format!(
@@ -73,7 +73,7 @@ mod tests {
     #[test]
     fn a_kept_file_shows_path_hash_and_build_commit_and_off_shows_the_card_line()
     -> Result<(), Box<dyn std::error::Error>> {
-        let mut core = project("stable")?;
+        let mut core = project("keep", "stable")?;
         let build = BuildRecord {
             commit: "abc".into(),
             env_version: 3,
@@ -91,7 +91,7 @@ mod tests {
         assert_eq!(kept.build.commit, "abc");
         assert_eq!(kept_of(core.events_after(0), "p", "1.0.1"), None);
         assert_eq!(card_line(core.events_after(0), "p"), None);
-        let off = project("off")?;
+        let off = project("keep", "off")?;
         assert_eq!(card_line(off.events_after(0), "p"), Some("release files: off"));
         assert_eq!(kept_of(off.events_after(0), "p", "1.0.0"), None);
         Ok(())
