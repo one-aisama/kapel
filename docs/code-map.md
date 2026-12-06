@@ -141,6 +141,7 @@
 | `crates/kapel-merge/src/protection.rs` | Required server protection and agent sandbox rule of the main branch, their weaknesses and gaps (R-077). |
 | `crates/kapel-merge/src/queue.rs` | Merge queue logic: admission of a checked change stack on the fresh main branch. |
 | `crates/kapel-merge/src/snapshot.rs` | Snapshots of merged units and the one-full-run-per-snapshot state machine. |
+| `crates/kapel-merge/src/trailers.rs` | Trailer lines of a merge commit, as Conventional Commits 1.0.0 footers. |
 | `crates/kapel-merge/src/version.rs` | Version numbers and the fast channel: each green snapshot gets the next patch number. |
 | `crates/kapel-merge/src/window.rs` | Check window rule: how many items are checked at once, and how it moves. |
 | `crates/kapel-metrics/src/branch.rs` | Share of green time of the main branch, with the not-checked state (R-105). |
