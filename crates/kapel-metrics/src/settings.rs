@@ -37,6 +37,8 @@ pub const DEFAULTS: &[(&str, u64)] = &[
     ("usage_stop_percent", 99),
     // Seconds added after the usage window resets before agents wake (placeholder, refinable by metrics).
     ("wake_margin_secs", 300),
+    // Failed reviews of the Base version after which the owner may accept it (R-106, R-028).
+    ("base_review_rounds", 4),
     // Longest rules core in lines (R-085).
     ("rules_core_limit", 200),
     // Days a project build folder may stay unused before the program removes it (placeholder, refinable by metrics).
@@ -331,6 +333,7 @@ mod tests {
         }
         assert_eq!(s.get("nope"), None);
         assert_eq!(Settings::default_of("merge_window"), Some(4));
+        assert_eq!(Settings::default_of("base_review_rounds"), Some(4));
     }
 
     #[test]
