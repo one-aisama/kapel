@@ -8,5 +8,8 @@ pub mod failures;
 pub mod handler;
 pub mod pages;
 pub mod peer;
+#[cfg(windows)]
+#[allow(unsafe_code, reason = "Win32 peer lookup, R-021")]
+pub mod peer_windows;
 pub mod protocol;
 pub mod server;
