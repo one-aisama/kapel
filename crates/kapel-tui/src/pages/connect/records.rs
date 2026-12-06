@@ -1,9 +1,9 @@
 //! The Records tab of the connect page: the connection records of each project, the primary one marked (R-140).
 
 use crate::app::App;
-use crate::draw::rows::{Align, Row, Table, c, cols, cs, item, matches, row_text, text_cells};
+use crate::draw::rows::{Align, Kind, Row, Table, c, cols, cs, item, matches, row_text, text_cells};
 use crate::draw::view::View;
-use crate::pages::{PageImpl, Win};
+use crate::pages::{Page, PageImpl, Win};
 use crate::text::{fill, t};
 use crate::theme;
 use kapel_link::ConnectionRecordRow;
@@ -51,15 +51,15 @@ fn selected(app: &App, win: &Win) -> Option<(String, Vec<String>, usize)> {
         let records = app.source.connection_records(&project.name);
         let rows = rows_of(&project.name, &records);
         let names: Vec<String> = records.iter().map(|r| r.name.clone()).collect();
-        for (at, _) in rows
+        let shown = rows
             .iter()
             .enumerate()
-            .filter(|(_, row)| matches(&win.query, &row_text(row)))
-        {
-            if left == 0 && at < names.len() {
+            .filter(|(_, row)| row.kind == Kind::Item && matches(&win.query, &row_text(row)));
+        for (at, _) in shown {
+            if left == 0 {
                 return Some((project.name, names, at));
             }
-            left = left.saturating_sub(1);
+            left -= 1;
         }
     }
     None
@@ -110,22 +110,17 @@ impl PageImpl for Records {
         }
     }
 
-    /// `p` makes the selected connection primary; `a` adds the first connection the project does not list.
+    /// `p` makes the selected connection primary; `a` opens the picker of the project's connections.
     fn action(&self, app: &mut App, win: &Win, key: char) {
         let Some((project, mut names, at)) = selected(app, win) else {
             return;
         };
         match key {
             'p' => names.swap(0, at),
-            'a' => match app
-                .source
-                .connections_to_choose()
-                .into_iter()
-                .find(|n| !names.contains(n))
-            {
-                Some(name) => names.push(name),
-                None => return,
-            },
+            'a' => {
+                app.open(Page::LinkPick(project));
+                return;
+            }
             _ => return,
         }
         send(app, &project, &names);
@@ -135,7 +130,6 @@ impl PageImpl for Records {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pages::Page;
     use crate::shot::{press, render_text};
     use crate::text::{Lang, set_lang};
     use ratatui::crossterm::event::KeyCode;
@@ -170,7 +164,7 @@ mod tests {
     }
 
     #[test]
-    fn p_makes_primary_enter_drops_and_a_adds_a_connection() {
+    fn p_makes_primary_enter_drops_and_a_opens_the_picker() {
         let mut app = App::new(Box::new(crate::sample::Sample::default()));
         app.go(Page::Connect);
         press(
@@ -181,7 +175,23 @@ mod tests {
         press(&mut app, &[KeyCode::Enter]);
         assert_eq!(listed(&app), ["claude-1", "claude-2"]);
         press(&mut app, &[KeyCode::Char('a')]);
-        assert_eq!(listed(&app), ["claude-1", "claude-2", "claude-3"]);
+        assert_eq!(
+            app.win().map(|w| w.page.clone()),
+            Some(Page::LinkPick("shop-bot".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_project_without_a_listing_does_not_shift_the_selection() {
+        let mut sample = crate::sample::Sample::default();
+        sample.projects.add_creating("aaa-fresh", "Standard build");
+        let mut app = App::new(Box::new(sample));
+        app.go(Page::Connect);
+        press(
+            &mut app,
+            &[KeyCode::Right, KeyCode::Right, KeyCode::Down, KeyCode::Char('p')],
+        );
+        assert_eq!(listed(&app), ["claude-1", "claude-3", "claude-2"]);
     }
 
     #[test]
