@@ -604,6 +604,7 @@ dependencies = [
  "kapel-journal",
  "kapel-link",
  "kapel-model",
+ "libc",
  "rustix",
  "serde",
  "serde_json",
