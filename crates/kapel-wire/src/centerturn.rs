@@ -30,7 +30,7 @@ pub enum CenterTurn {
 }
 
 /// The center the program only recorded as `main-<project>[-<n>]`: nothing was launched, so no session event ever.
-fn is_placeholder(entry: &Entry, project: &str) -> bool {
+pub(crate) fn is_placeholder(entry: &Entry, project: &str) -> bool {
     let rest = entry.record.number.strip_prefix("main-");
     let suffix = rest.and_then(|rest| rest.strip_prefix(project));
     let numbered = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
