@@ -37,12 +37,11 @@ pub fn clean_kept_gates(units: &Path, now: SystemTime) {
 mod tests {
     use super::*;
 
-    fn folder(units: &Path, name: &str, age_hours: u64, now: SystemTime) {
+    fn folder(units: &Path, name: &str, age_hours: u64, now: SystemTime) -> std::io::Result<()> {
         let dir = units.join(name);
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("file"), "x").unwrap();
-        let then = now - Duration::from_secs(age_hours * 3600);
-        fs::File::open(&dir).unwrap().set_modified(then).unwrap();
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join("file"), "x")?;
+        fs::File::open(&dir)?.set_modified(now - Duration::from_secs(age_hours * 3600))
     }
 
     #[test]
@@ -50,10 +49,10 @@ mod tests {
         let units = std::env::temp_dir().join(format!("kapel-gatekeep-{}", std::process::id()));
         let _ = fs::remove_dir_all(&units);
         let now = SystemTime::now();
-        folder(&units, "gate-old", 25, now);
-        folder(&units, "gate-young", 23, now);
-        folder(&units, "U-1-old", 48, now);
-        folder(&units, "target", 48, now);
+        folder(&units, "gate-old", 25, now).unwrap();
+        folder(&units, "gate-young", 23, now).unwrap();
+        folder(&units, "U-1-old", 48, now).unwrap();
+        folder(&units, "target", 48, now).unwrap();
         std::os::unix::fs::symlink(units.join("target"), units.join("gate-link")).unwrap();
         clean_kept_gates(&units, now);
         assert!(!units.join("gate-old").exists());
