@@ -192,4 +192,16 @@ mod tests {
         assert!(!is_agent_client(&accepted));
         Ok(())
     }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn the_parent_of_the_test_process_is_not_an_agent_of_it() {
+        #[cfg(target_os = "macos")]
+        use crate::peer_macos::parent_of;
+        #[cfg(windows)]
+        use crate::peer_windows::parent_of;
+        let own = std::process::id();
+        let parent = parent_of(own);
+        assert!(parent.is_some_and(|parent| !is_agent(parent, own, parent_of, |_| Some(Vec::new()))));
+    }
 }
