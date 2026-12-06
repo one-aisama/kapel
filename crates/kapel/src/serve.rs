@@ -508,7 +508,15 @@ fn register_existing(core: &mut Core, name: &str) -> Result<(), String> {
     };
     if let Some((_, event)) = register_event(core.events_after(0), name, ProjectKind::Existing, who.clone())? {
         core.record(event).map_err(named("the record of the registration"))?;
-        record_default_system(core, name, who).map_err(named("the record of the default system"))?;
+        record_default_system(
+            core,
+            name,
+            Who {
+                role: Role::Owner,
+                ..who
+            },
+        )
+        .map_err(named("the record of the default system"))?;
     }
     Ok(())
 }
