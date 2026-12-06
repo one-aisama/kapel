@@ -1021,8 +1021,13 @@ unclear = []
         Ok(())
     }
 
-    // Not by nature: on Windows the project folder is read as a verbatim path, which git cannot clone (projectfiles).
-    #[cfg_attr(windows, ignore = "git cannot clone the verbatim project path")]
+    // Not by nature, a product defect: projectfiles::canonical gives a verbatim path on Windows, and
+    // kapel_wire::unitclone::clone_and_checkout hands it to `ext::git upload-pack`, so no unit of a served project
+    // can start there. No plan unit tracks it yet; remove this ignore in the unit that fixes it.
+    #[cfg_attr(
+        windows,
+        ignore = "product defect, no unit yet: git cannot clone the verbatim project path"
+    )]
     #[test]
     fn a_new_project_is_read_anew_after_its_last_step_and_its_unit_is_given_out() -> Outcome {
         let dir = Dir(std::env::temp_dir().join(format!("kapel-serve-reload-{}", std::process::id())));
