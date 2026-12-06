@@ -401,7 +401,10 @@ fn build_hosted(
     let pin = local_pin(&config_text, probed)?;
     let ssh_devices = parse_ssh_devices(&config_text).map_err(named("the ssh devices of the local config"))?;
     let name = file.name.clone();
-    register_existing(core, &name)?;
+    if register_existing(core, &name)? {
+        let told = crate::knownredstart::tell_start(core, &project, Ok(limiter.clone()));
+        eprintln!("kapel serve: {name}: {told}");
+    }
     local_device_added(core).map_err(named("the record of the local device"))?;
     let mut settings = settings_from_events(core.events_after(0), &name).map_err(named("the journal's settings"))?;
     if settings.get_list(LIST) != Some(file.required_systems.as_slice()) {
@@ -551,7 +554,7 @@ fn read_project(core: &Core, project: &Path) -> Result<(ProjectFiles, bool), Str
 }
 
 /// A served folder already has a repository, a plan and requirements; a new project is registered before it is served.
-fn register_existing(core: &mut Core, name: &str) -> Result<(), String> {
+fn register_existing(core: &mut Core, name: &str) -> Result<bool, String> {
     let who = Who {
         role: Role::Program,
         session: None,
@@ -569,8 +572,9 @@ fn register_existing(core: &mut Core, name: &str) -> Result<(), String> {
             },
         )
         .map_err(named("the record of the default system"))?;
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
 }
 
 /// Puts the file or step in front of an error.
