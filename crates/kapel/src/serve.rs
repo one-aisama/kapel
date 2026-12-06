@@ -234,12 +234,14 @@ pub fn journaled_drivers(core: &mut Core, served: &[Driver], build: Builder) -> 
     drivers
 }
 
-/// What a running core takes up after its start: the `register` requests of the owner, and the drivers of the
-/// projects they add (R-142, R-060).
+/// What a running core takes up after its start: the `register` and `device connect` requests of the owner, and the
+/// drivers of the projects they add (R-142, R-060).
 pub struct Newcomers {
     build: Builder,
     handled: u64,
     projects: usize,
+    /// The local config text a connection uses; `None` reads that of this machine.
+    config: Option<String>,
 }
 
 impl Newcomers {
@@ -250,13 +252,14 @@ impl Newcomers {
             build: local_driver,
             handled: events.last().map_or(0, |r| r.event().seq),
             projects: registered(events),
+            config: None,
         }
     }
 
     /// Does the requests that came in; when the journal holds more projects than before, the drivers of those no
     /// driver of `served` serves.
     pub fn tick(&mut self, core: &mut Core, served: &[Driver]) -> Vec<Driver> {
-        crate::wire_register::apply_requests(core, &mut self.handled);
+        crate::wire_register::apply_requests(core, &mut self.handled, self.config.as_deref());
         let count = registered(core.events_after(0));
         if count == std::mem::replace(&mut self.projects, count) {
             return Vec::new();
@@ -1104,9 +1107,14 @@ cat > /dev/null
         Ok(())
     }
 
-    /// A stand-in core on `dir` whose loop ticks like the served one: `register` runs against it, then it gives the
-    /// folders its drivers serve.
-    fn registered_against_core(dir: &Dir, repo: &Path) -> Outcome<(Vec<PathBuf>, usize)> {
+    /// Runs `command` against a stand-in core on `dir` whose loop ticks like the served one, waits until the journal
+    /// holds an event of `kind` and `want` folders are served; gives those folders and the count of such events.
+    fn against_core(
+        dir: &Dir,
+        config: &str,
+        (kind, want): (&str, usize),
+        command: impl FnOnce(&Path, &Path) -> Option<Result<String, String>>,
+    ) -> Outcome<(Vec<PathBuf>, usize)> {
         use std::sync::{Arc, Mutex, atomic::AtomicBool, atomic::Ordering};
         let (journal, socket) = (dir.0.join("journal.jsonl"), dir.0.join("core.sock"));
         let core = Core::open(&journal)?;
@@ -1114,6 +1122,7 @@ cat > /dev/null
         let folders: Arc<Mutex<Vec<PathBuf>>> = Arc::default();
         let (flag, seen, path) = (stop.clone(), folders.clone(), socket.clone());
         let mut newcomers = Newcomers::new(&core);
+        newcomers.config = Some(config.to_owned());
         newcomers.build = |core, project, _| {
             let options = ServeOptions {
                 project: project.clone(),
@@ -1135,28 +1144,64 @@ cat > /dev/null
         while !socket.exists() && Instant::now() < deadline {
             std::thread::sleep(every);
         }
-        let said = crate::wire_projectcli::register(&journal, &socket, repo, ProjectKind::New);
-        while folders.lock().map_or(0, |f| f.len()) == 0 && Instant::now() < deadline {
+        let said = command(&journal, &socket);
+        let count = || {
+            let all = kapel_journal::read_all(&journal).map(|all| all.events);
+            all.map_or(0, |events| events.iter().filter(|r| r.event().kind == kind).count())
+        };
+        let served = || folders.lock().map_or(0, |f| f.len());
+        while (count() == 0 || served() < want) && Instant::now() < deadline {
             std::thread::sleep(every);
         }
         stop.store(true, Ordering::Relaxed);
         server.join().map_err(|_| "the core panicked")??;
-        assert_eq!(said?, "sent to the running core, which records it");
-        let all = kapel_journal::read_all(&journal)?;
-        let count = all
-            .events
-            .iter()
-            .filter(|r| r.event().kind == "project_registered")
-            .count();
+        assert_eq!(said.ok_or("no core")??, "sent to the running core, which records it");
         let served = folders.lock().map_err(|e| e.to_string())?.clone();
-        Ok((served, count))
+        Ok((served, count()))
     }
 
     #[test]
     fn a_register_against_a_running_core_is_recorded_once_and_the_project_is_served() -> Outcome {
         let (dir, repo) = sample("late-register")?;
-        let (served, count) = registered_against_core(&dir, &repo)?;
+        let (served, count) = against_core(&dir, "", ("project_registered", 1), |journal, socket| {
+            Some(crate::wire_projectcli::register(
+                journal,
+                socket,
+                &repo,
+                ProjectKind::New,
+            ))
+        })?;
         assert_eq!((served, count), (vec![std::fs::canonicalize(&repo)?], 1));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_device_connect_against_a_running_core_records_device_added() -> Outcome {
+        let (dir, repo) = sample("late-device")?;
+        let ssh = dir.0.join("ssh");
+        let script = r#"#!/bin/sh
+for last; do :; done
+case "$last" in
+*os_version*) echo os=linux; echo os_version=6.1;;
+*MemTotal*) echo memory_mib=8192;;
+*nproc*) echo cores=4; echo cpu_model=cpu-x;;
+*claude_version*) echo 'claude_version=2.1.0 (Claude Code)';;
+*program:*) name=${last#*program:}; echo "program:${name%%=*}=1.0";;
+esac
+"#;
+        std::fs::write(&ssh, script)?;
+        std::fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        let config = format!(
+            "[[ssh_device]]\nid = 'dev-a'\nuser = 'user'\naddress = 'host'\nkey = '/k'\nssh = '{}'\n\
+             root = '/work'\nprojects = ['demo']\nenv_version = '0.1'\nkind = 'cloud'\n",
+            ssh.display()
+        );
+        let args = serde_json::json!({"id": "dev-a", "folder": std::fs::canonicalize(&repo)?});
+        let (served, count) = against_core(&dir, &config, ("device_added", 0), |_, socket| {
+            crate::wire_register::ask_core(socket, "connect_device", &args)
+        })?;
+        assert_eq!((served.len(), count), (0, 1));
         Ok(())
     }
 }
