@@ -52,6 +52,7 @@ pub mod journaled;
 pub mod journalgate;
 pub mod limiterwait;
 mod linebatch;
+pub mod linewait;
 pub mod localconfig;
 pub mod localdevices;
 mod localos;
