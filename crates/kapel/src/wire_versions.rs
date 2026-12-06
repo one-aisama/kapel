@@ -40,7 +40,7 @@ fn snapshot_kinds(core: &Core, plan: &PlanFile, commit: &str) -> (Vec<Kind>, Vec
         };
         u.change.clone().map(|line| Entry { group, line })
     };
-    (kinds, found.filter_map(|u| entry(u)).collect())
+    (kinds, found.filter_map(entry).collect())
 }
 
 /// Publishes the version of the green snapshot head `commit` of the `plan`; a commit that has one keeps it. A
