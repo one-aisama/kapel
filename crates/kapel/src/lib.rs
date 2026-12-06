@@ -110,6 +110,7 @@ pub mod researchdesk;
 pub mod resume;
 pub mod retryfit;
 pub mod retryplace;
+pub mod reviewevents;
 mod reviewjournal;
 pub mod reviews;
 pub mod rollbackjob;
