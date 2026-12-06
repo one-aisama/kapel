@@ -29769,7 +29769,7 @@ what = """R-109, R-010. Defect S1: in the live check an owner message (kind owne
 id = "U-2682"
 item = "P-082"
 title = "Steps: a failed reviewer run is told apart from a review that failed the requirements"
-deps = ["U-2681"]
+deps = ["U-2729"]
 files = ["crates/kapel/src/wire_basereview.rs", "crates/kapel/src/stepattempt.rs", "crates/kapel/src/stepkeeper.rs"]
 size = 80
 check = "cargo test -p kapel wire_basereview stepattempt"
@@ -30263,3 +30263,15 @@ files = ["crates/kapel/src/mergejob.rs", "crates/kapel/src/remoteclone.rs"]
 size = 60
 check = "cargo test -p kapel fullrunner"
 what = """The test fullrunner::tests::a_limiter_busy_twice_gives_a_green_full_run_and_one_wait_event (and two neighbours: a_bisection_that_waits_for_a_busy_limiter_gives_one_wait_event, a_second_red_of_the_same_head_that_does_not_reproduce_keeps_the_queue_stopped) fails now and then in stored gates with a panic at the git helper of crates/kapel/src/mergejob.rs tests: git commit -q -m start fails with an empty stderr. Cause found by reading the code: Temp::forked names its folder kapel-mergejob-<process id>-<label> in the shared temp folder and does not clear it, so a folder left by an earlier process with the same process number (a killed run, or a gate sandbox with its own process numbers) already holds the start file with the same content, and git says nothing to commit on stdout. Fix the product of the test helper, not the tests: the folder name also carries a counter of the process and the current time in nanoseconds, any existing folder of that name is removed before it is created, and the same is done for any other test temp helper in crates/kapel/src that names a folder by process number and label alone and is used by the full runner tests (check remoteclone Fixture). Add a test that fails before the change: a folder of the old name with a committed start file does not break forked. Prove with 100 repeated runs of the three named tests (a shell loop under the run limiter, each run must pass) and report the count in the unit notes."""
+
+# ---------- cut of U-2681 by the center: the check of the unit was not runnable (cargo takes one filter before the separator); code is done on the draft branch. U-2681 dropped; its draft is on unit/U-2681.
+
+[[unit]]
+id = "U-2729"
+item = "P-082"
+title = "Steps: an owner message to the creation session counts as a change for a refused step"
+deps = []
+files = ["crates/kapel/src/stepmail.rs", "crates/kapel/src/stepkeeper.rs"]
+size = 60
+check = "cargo test -p kapel -- stepmail stepkeeper"
+what = """R-109, R-010. Defect S1: owner_words (crates/kapel/src/stepmail.rs) must count, besides the owner words of the project, the events of kind owner_message of that project, so the keeper starts an attempt on a refused step when the count grew (stepkeeper.rs advance compares it to session.words). Tests: a keeper test where a refused step is retried after an owner_message, and an owner_words unit test (one word, two messages of this project, one message of another project). Draft: the dropped unit's code is on branch unit/U-2681 (`git show unit/U-2681:<path>`); take only this part."""
