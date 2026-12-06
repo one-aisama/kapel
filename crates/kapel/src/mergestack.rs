@@ -8,9 +8,10 @@ use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 
 use kapel_core::core::{Core, CoreError};
+use kapel_device::Os;
 use kapel_journal::Recorded;
 use kapel_model::RunOutcome;
-use kapel_runs::run::RunId;
+use kapel_runs::run::{Os as RunOs, Requirements, RunId};
 use kapel_wire::buildloop::Signal;
 use kapel_wire::fullrun::fold;
 use kapel_wire::mergewindow::window_size;
@@ -21,9 +22,11 @@ use crate::feed::{FeedParts, program_event, steps_of_change, write};
 use crate::gaterun;
 use crate::localos::local_os;
 use crate::mergejob::{Checked, MergeAsk, Ran, Settled, retries, settle_on, spawn_merge_flagged};
+use crate::placer::Placer;
 use crate::queued::next_queued;
 use crate::remoteclone::{RemoteRepo, core_git};
-use crate::retryplace::{self, device_name};
+use crate::retryfit::place_fit;
+use crate::retryplace::device_name;
 use crate::suite::Suites;
 use crate::touched;
 
@@ -58,6 +61,8 @@ pub(crate) struct MergeStack {
     pub(crate) running: VecDeque<Running>,
     /// The devices a further try of a merge gate may run on (R-064).
     pub(crate) fleet: BTreeMap<String, Arc<RemoteRepo>>,
+    /// The device pool capacity a further try is placed by (R-067).
+    pub(crate) capacity: Option<Placer>,
     /// Whether the merge gate runs left open by the previous process are ended.
     swept: bool,
 }
@@ -135,7 +140,16 @@ impl MergeStack {
             };
             taken.insert(unit.clone());
             let tries = retries(events, name, &unit);
-            let place = retryplace::place(&self.fleet, local_os(), tries);
+            let os = match local_os() {
+                Os::Linux => RunOs::Linux,
+                Os::Windows => RunOs::Windows,
+                Os::Macos => RunOs::Macos,
+            };
+            let needs = Requirements {
+                os: Some(os),
+                ..Requirements::default()
+            };
+            let place = place_fit(&self.fleet, local_os(), tries, self.capacity.as_ref(), &needs);
             let device = device_name(place.as_deref()).to_owned();
             let mut running = start(parts, events, (unit, change), below.flatten(), place);
             running.run = noted(gaterun::begin_merge(core, name, &running.unit, &device));
@@ -459,6 +473,79 @@ mod tests {
         let events = core.events_after(0).iter().map(Recorded::event);
         let outcomes: Vec<_> = events.filter_map(|e| e.outcome).collect();
         assert_eq!(outcomes, [RunOutcome::NoResult; 3]);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_busy_fleet_device_in_the_offer_gets_the_first_retry_of_a_merge_on_this_device() -> Result<(), Box<dyn Error>> {
+        use crate::placer::Offer;
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+        use kapel_runs::device::DeviceView;
+        let temp = Temp::forked("stack-capacity", "unit.rs")?;
+        let fixture = Fixture::new("stack-capacity", LOCAL_SH);
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            gate = [{ name = "a", run = "test -f unit.rs && test -f shared", timeout = 60, heavy = true }]
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let plan =
+            "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"";
+        let parts = FeedParts {
+            repo: temp.0.join("repo"),
+            units: temp.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            // Every heavy run ends like a timeout, which is no result, so the merge is tried again.
+            limiter: serde_json::from_value(json!({"limiter": ["bash", "-c", "exit 124"]}))?,
+            assumed: None,
+        };
+        let busy = DeviceView {
+            name: "dev-a".to_owned(),
+            os: RunOs::Linux,
+            programs: Default::default(),
+            total_memory_mb: 1024,
+            free_memory_mb: 1024,
+            free_cpu_percent: 5,
+        };
+        let placer = Placer::default();
+        placer.publish(Offer {
+            views: vec![busy],
+            min_free_cpu: 10,
+            ..Default::default()
+        });
+        let fleet = BTreeMap::from([("dev-a".to_owned(), Arc::new(fixture.remote()))]);
+        let mut stack = MergeStack {
+            fleet,
+            capacity: Some(placer),
+            ..MergeStack::default()
+        };
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let handed = json!({"commit": temp.git(&["rev-parse", "unit/U-1"])?});
+        write(&mut core, program_event(&parts, "result_handed_in", "U-1", handed));
+        let entered = json!({"status": UnitStatus::InMergeQueue});
+        write(&mut core, program_event(&parts, STATUS_KIND, "U-1", entered));
+        let (mut held, deadline) = (HashSet::new(), Instant::now() + Duration::from_secs(60));
+        let started = |core: &Core| {
+            let events = core.events_after(0).iter().map(Recorded::event);
+            events
+                .filter(|e| e.kind == "run_started")
+                .map(|e| e.device.clone())
+                .collect::<Vec<_>>()
+        };
+        while started(&core).len() < 2 && Instant::now() < deadline {
+            stack.step(&mut core, &parts, &mut held);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(started(&core)[1].as_deref(), Some("local"));
         Ok(())
     }
 }

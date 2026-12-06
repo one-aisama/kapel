@@ -37,6 +37,7 @@ use crate::mergestack::MergeStack;
 use crate::mutantlist::ListAsk;
 use crate::mutantrun::MutantAsk;
 use crate::ownerstops::OwnerStops;
+use crate::placer::Placer;
 use crate::planguard::refusal;
 use crate::remoteclone::RemoteRepo;
 use crate::remotefeed::{read_unit, source};
@@ -146,6 +147,12 @@ impl LocalFeed {
         self.stack.fleet = fleet.clone();
         self.full.fleet = fleet.clone();
         self.fleet = fleet;
+        self
+    }
+
+    /// Gives the merge stack the device pool capacity its further tries are placed by (R-067).
+    pub fn with_capacity(mut self, placer: Placer) -> Self {
+        self.stack.capacity = Some(placer);
         self
     }
 
