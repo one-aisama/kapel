@@ -306,18 +306,14 @@ mod tests {
         Ok(())
     }
 
+    // Unix only: the center launch runs the program through `sh -c "cd .. && exec .."` (claude_args), which Windows lacks.
     #[cfg(unix)]
     #[test]
     fn a_started_research_stays_open_under_a_recorded_standing_center() -> R {
         let dir = TestDir::new("researchdesk", "start")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         ask(&mut core)?;
-        let claude = dir.join("claude");
-        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
-        let mut sh = std::process::Command::new("sh");
-        sh.args(["-c", write, "sh", "#!/bin/sh\ncat > /dev/null\n"])
-            .arg(&claude);
-        assert!(sh.status()?.success());
+        let claude = crate::standin::install(&dir, "claude", "drain\n")?;
         let mut desk = ResearchDesk::default();
         desk.advance(
             &mut core,
@@ -336,6 +332,7 @@ mod tests {
         Ok(())
     }
 
+    // Unix only: the center launch runs the program through `sh -c "cd .. && exec .."` (claude_args), which Windows lacks.
     #[cfg(unix)]
     #[test]
     fn a_feed_answers_one_research_and_reports_one_that_ended_silent() -> R {
@@ -352,13 +349,10 @@ mod tests {
         };
         let both = [ask("colour?"), ask("quiet?")];
         kapel_wire::research::record_asked(&mut core, "demo", "s-1", &plan, &both).map_err(|e| format!("{e:?}"))?;
-        let claude = dir.join("claude");
-        let script = "#!/bin/sh\necho '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s\",\"model\":\"m\"}'\n\
-            while read -r line; do case \"$line\" in *quiet*) exit 0;; *'\"type\":\"user\"'*) break;; esac; done\n\
-            echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"s\",\"result\":\"blue\"}'\n\
-            cat > /dev/null\n";
-        std::fs::write(&claude, script)?;
-        std::fs::set_permissions(&claude, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        let init = r#"{"type":"system","subtype":"init","session_id":"s","model":"m"}"#;
+        let result = r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"blue"}"#;
+        let script = format!("print\t{init}\nuntil\t\"type\":\"user\"\tquiet\nprint\t{result}\ndrain\n");
+        let claude = crate::standin::install(&dir, "claude", &script)?;
         let center = parts(&dir, &claude.to_string_lossy())?;
         let feed_parts = FeedParts {
             repo: center.repo.clone(),
