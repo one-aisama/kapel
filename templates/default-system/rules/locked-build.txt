@@ -1,0 +1,1 @@
+Dependencies are pinned by a committed lock file, and the build runs in the strict mode that refuses to change it: a build that would change the lock file fails instead of rewriting it.
