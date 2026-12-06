@@ -9,11 +9,13 @@ use serde_json::{Value, json};
 
 use crate::toolserver::{ToolSet, ToolSpec};
 
-const EXTENSIONS: [&str; 12] = [
+/// The extensions of the source files that are listed.
+pub const EXTENSIONS: [&str; 12] = [
     "rs", "py", "js", "ts", "tsx", "go", "java", "c", "h", "cpp", "md", "toml",
 ];
 const MAX_BYTES: u64 = 1024 * 1024;
-const MAX_FILES: usize = 5000;
+/// The most source files one listing holds.
+pub const MAX_FILES: usize = 5000;
 const MAX_HITS: usize = 50;
 
 /// Where the code tools read from: one file by relative path, and the listing of source files.
