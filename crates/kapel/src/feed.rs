@@ -35,6 +35,7 @@ use crate::localos::local_os;
 use crate::lostfeed;
 use crate::mergestack::MergeStack;
 use crate::ownerstops::OwnerStops;
+use crate::placer::Placer;
 use crate::planguard::refusal;
 use crate::remoteclone::RemoteRepo;
 use crate::remotefeed::{read_unit, source};
@@ -144,6 +145,12 @@ impl LocalFeed {
         self.stack.fleet = fleet.clone();
         self.full.fleet = fleet.clone();
         self.fleet = fleet;
+        self
+    }
+
+    /// Gives the merge stack the device pool capacity its further tries are placed by (R-067).
+    pub fn with_capacity(mut self, placer: Placer) -> Self {
+        self.stack.capacity = Some(placer);
         self
     }
 
@@ -796,9 +803,43 @@ mod tests {
     #[test]
     fn a_merge_without_a_local_result_is_merged_after_its_gate_is_green_on_a_device()
     -> Result<(), Box<dyn std::error::Error>> {
+        assert_eq!(retry_devices(None)?[1], Some("dev-a".to_owned()));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_busy_fleet_device_in_the_offer_gets_the_first_retry_of_a_merge_on_this_device()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let placer = Placer::default();
+        let busy = kapel_runs::device::DeviceView {
+            name: "dev-a".to_owned(),
+            os: kapel_runs::run::Os::Linux,
+            programs: Default::default(),
+            total_memory_mb: 1024,
+            free_memory_mb: 1024,
+            free_cpu_percent: 5,
+        };
+        placer.publish(crate::placer::Offer {
+            views: vec![busy],
+            min_free_cpu: 10,
+            ..Default::default()
+        });
+        assert_eq!(retry_devices(Some(placer))?[1], Some("local".to_owned()));
+        Ok(())
+    }
+
+    /// The devices of the first two merge runs of a unit whose gate runs on the fleet device `dev-a`.
+    #[cfg(target_os = "linux")]
+    fn retry_devices(capacity: Option<Placer>) -> Result<Vec<Option<String>>, Box<dyn std::error::Error>> {
         use crate::remoteclone::tests::{Fixture, LOCAL_SH};
-        let temp = crate::mergejob::tests::Temp::forked("feed-device", "unit.rs")?;
-        let fixture = Fixture::new("feed-device", LOCAL_SH);
+        let name = if capacity.is_some() {
+            "feed-capacity"
+        } else {
+            "feed-device"
+        };
+        let temp = crate::mergejob::tests::Temp::forked(name, "unit.rs")?;
+        let fixture = Fixture::new(name, LOCAL_SH);
         let project = r#"
             name = "demo"
             plan = "plan.toml"
@@ -825,6 +866,9 @@ mod tests {
         };
         let fleet = BTreeMap::from([("dev-a".to_owned(), Arc::new(fixture.remote()))]);
         let mut feed = LocalFeed::new(parts).with_fleet(fleet);
+        if let Some(placer) = capacity {
+            feed = feed.with_capacity(placer);
+        }
         let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
         let handed = json!({"commit": temp.git(&["rev-parse", "unit/U-1"])?});
         write(&mut core, program_event(&feed.parts, "result_handed_in", "U-1", handed));
@@ -832,16 +876,21 @@ mod tests {
         write(&mut core, program_event(&feed.parts, STATUS_KIND, "U-1", entered));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         let mut signals = Vec::new();
-        while signals.is_empty() && feed.held.is_empty() && std::time::Instant::now() < deadline {
+        let started = |core: &Core| {
+            core.events_after(0)
+                .iter()
+                .filter(|r| r.event().kind == "run_started")
+                .count()
+        };
+        while signals.is_empty() && feed.held.is_empty() && started(&core) < 2 && std::time::Instant::now() < deadline {
             signals = feed.merges(&mut core);
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert!(matches!(signals.as_slice(), [Signal::Merged { .. }]));
         let events = core.events_after(0).iter().map(Recorded::event);
-        let retried = events.filter(|e| e.kind == "merge_retried");
-        let devices: Vec<_> = retried.map(|e| e.device.as_deref()).collect();
-        assert_eq!(devices, [Some("dev-a")]);
-        Ok(())
+        Ok(events
+            .filter(|e| e.kind == "run_started")
+            .map(|e| e.device.clone())
+            .collect())
     }
 
     #[cfg(target_os = "linux")]

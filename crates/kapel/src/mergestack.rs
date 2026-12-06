@@ -8,9 +8,10 @@ use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 
 use kapel_core::core::{Core, CoreError};
+use kapel_device::Os;
 use kapel_journal::Recorded;
 use kapel_model::RunOutcome;
-use kapel_runs::run::RunId;
+use kapel_runs::run::{Os as RunOs, Requirements, RunId};
 use kapel_wire::buildloop::Signal;
 use kapel_wire::fullrun::fold;
 use kapel_wire::mergewindow::window_size;
@@ -21,9 +22,11 @@ use crate::feed::{FeedParts, program_event, steps_of_change, write};
 use crate::gaterun;
 use crate::localos::local_os;
 use crate::mergejob::{Checked, MergeAsk, Ran, Settled, retries, settle_on, spawn_merge_flagged};
+use crate::placer::Placer;
 use crate::queued::next_queued;
 use crate::remoteclone::{RemoteRepo, core_git};
-use crate::retryplace::{self, device_name};
+use crate::retryfit::place_fit;
+use crate::retryplace::device_name;
 use crate::suite::Suites;
 use crate::touched;
 
@@ -58,6 +61,8 @@ pub(crate) struct MergeStack {
     pub(crate) running: VecDeque<Running>,
     /// The devices a further try of a merge gate may run on (R-064).
     pub(crate) fleet: BTreeMap<String, Arc<RemoteRepo>>,
+    /// The device pool capacity a further try is placed by (R-067).
+    pub(crate) capacity: Option<Placer>,
     /// Whether the merge gate runs left open by the previous process are ended.
     swept: bool,
 }
@@ -135,7 +140,16 @@ impl MergeStack {
             };
             taken.insert(unit.clone());
             let tries = retries(events, name, &unit);
-            let place = retryplace::place(&self.fleet, local_os(), tries);
+            let os = match local_os() {
+                Os::Linux => RunOs::Linux,
+                Os::Windows => RunOs::Windows,
+                Os::Macos => RunOs::Macos,
+            };
+            let needs = Requirements {
+                os: Some(os),
+                ..Requirements::default()
+            };
+            let place = place_fit(&self.fleet, local_os(), tries, self.capacity.as_ref(), &needs);
             let device = device_name(place.as_deref()).to_owned();
             let mut running = start(parts, events, (unit, change), below.flatten(), place);
             running.run = noted(gaterun::begin_merge(core, name, &running.unit, &device));
