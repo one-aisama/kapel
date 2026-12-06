@@ -131,6 +131,7 @@ impl LocalHarness {
         self
     }
 
+    #[allow(dead_code, reason = "the run environment reads the keys in the next unit")]
     pub(crate) fn project_keys(&self) -> &[KeySpec] {
         &self.project_keys
     }
