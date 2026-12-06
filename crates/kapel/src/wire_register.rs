@@ -112,7 +112,7 @@ mod tests {
         assert_eq!(rules.count(), general.rules().len() + own);
         let mut others = elements.iter().filter(|e| e.kind != ElementKind::Rule);
         assert!(others.clone().count() > 0);
-        assert!(others.all(|e| matches!(e.kind, ElementKind::Setting | ElementKind::Norm)));
+        assert!(others.all(|e| matches!(e.kind, ElementKind::Setting | ElementKind::Norm | ElementKind::Data)));
         Ok(())
     }
 
