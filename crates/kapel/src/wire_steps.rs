@@ -120,6 +120,7 @@ pub fn record_step(
             let (review_passed, review) = review_requirements(
                 &env.claude,
                 &files.repo,
+                &crate::sessionnumbers::next_name("review", events),
                 &role.model,
                 role.effort,
                 requirements,
