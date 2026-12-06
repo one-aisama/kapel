@@ -1,0 +1,21 @@
+name = "owasp-asvs"
+version = "5.0.0"
+level = "asvs_level"
+
+[[clauses]]
+id = "level-1"
+title = "rules linked to the level are listed, gaps stay open"
+elements = []
+min_level = 1
+
+[[clauses]]
+id = "level-2"
+title = "rules linked to the level are listed, gaps stay open"
+elements = []
+min_level = 2
+
+[[clauses]]
+id = "level-3"
+title = "rules linked to the level are listed, gaps stay open"
+elements = []
+min_level = 3

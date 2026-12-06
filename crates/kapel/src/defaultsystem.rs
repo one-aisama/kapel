@@ -111,6 +111,14 @@ const NORMS: &[(&str, &str)] = &[
         "wcag",
         include_str!("../../../templates/default-system/norms/wcag.toml"),
     ),
+    (
+        "nist-sp-800-218",
+        include_str!("../../../templates/default-system/norms/nist-sp-800-218.toml"),
+    ),
+    (
+        "owasp-asvs",
+        include_str!("../../../templates/default-system/norms/owasp-asvs.toml"),
+    ),
 ];
 
 /// Rules: id, class, text.
@@ -254,6 +262,8 @@ mod tests {
             "se-at-google",
             "iso-iec-29119-4",
             "wcag",
+            "nist-sp-800-218",
+            "owasp-asvs",
         ] {
             let id = format!("norm-{name}");
             let found = package.elements.iter().find(|e| e.id == id);
@@ -264,10 +274,16 @@ mod tests {
             let held = match name {
                 "petrovic-mutants" => Some("sec-sensitive"),
                 "wcag" => Some("ui-access"),
+                "nist-sp-800-218" => Some("sec-secrets"),
                 _ => None,
             };
+            if name == "owasp-asvs" {
+                assert_eq!(norm.level.as_deref(), Some("asvs_level"));
+                let levels: Vec<_> = norm.clauses.iter().map(|c| c.min_level).collect();
+                assert_eq!(levels, [Some(1), Some(2), Some(3)]);
+            }
             if let Some(rule) = held {
-                assert_eq!(norm.clauses[0].elements, [rule]);
+                assert!(norm.clauses.iter().any(|c| c.elements == [rule]));
                 let holder = package.elements.iter().find(|e| e.id == rule);
                 assert_eq!(holder.map(|e| e.kind), Some(ElementKind::Rule));
             }
