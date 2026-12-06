@@ -572,6 +572,7 @@ decision = { owner = { option = 0 } }"#,
     }
 
     /// A folder at the skeleton step with the committed skeleton and the project switched to a system of `elements`.
+    #[cfg(target_os = "linux")]
     fn skeleton_dir(tag: &str, elements: Vec<kapel_env::class::Element>) -> Result<(Dir, Vec<Recorded>), String> {
         use crate::wire_skeleton::tests::commit_skeleton;
         use kapel_core::core::Core;
