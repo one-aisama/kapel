@@ -270,6 +270,12 @@ const CHECKS: &[(&str, Class, &str, &str)] = &[
         "gate",
         include_str!("../../../templates/default-system/checks/dependency_age.sh"),
     ),
+    (
+        "static-analysis-gate",
+        Class::Security,
+        "gate",
+        include_str!("../../../templates/default-system/checks/static_analysis.sh"),
+    ),
 ];
 
 /// Signs of a language: name, text.
@@ -438,6 +444,8 @@ mod tests {
             assert_eq!(scope.step, want, "{}", e.id);
             let setting = if e.id.starts_with("secret") {
                 "secret_search"
+            } else if e.id.starts_with("static") {
+                "static_analysis"
             } else {
                 "dependency_audit"
             };
@@ -627,6 +635,50 @@ mod tests {
         assert_eq!((code, out.trim()), (0, note));
         let (code, out) = age("unreadable", Some("<missing>"), None)?;
         assert_eq!((code, out.trim()), (1, "finding: - | registry list unreadable"));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    fn analyse(name: &str, file: &str, cargo_exit: i32) -> Result<(i32, String), String> {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+        let dir = std::env::temp_dir().join(format!("kapel-static-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(dir.join("bin")).map_err(|x| x.to_string())?;
+        let script = dir.join("check.sh");
+        std::fs::write(&script, CHECKS[6].3).map_err(|x| x.to_string())?;
+        std::fs::write(dir.join(file), "").map_err(|x| x.to_string())?;
+        let cargo = dir.join("bin/cargo");
+        let body = format!("#!/bin/sh\necho 'src/lib.rs:7:5: error: this is wrong'\nexit {cargo_exit}\n");
+        std::fs::write(&cargo, body).map_err(|x| x.to_string())?;
+        std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).map_err(|x| x.to_string())?;
+        let path = format!(
+            "{}:{}",
+            dir.join("bin").display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let out = Command::new("bash")
+            .arg(&script)
+            .current_dir(&dir)
+            .env("PATH", path)
+            .output()
+            .map_err(|x| x.to_string())?;
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok((
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+        ))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_static_analysis_runs_the_analyser_of_each_stack() -> Result<(), String> {
+        let (code, out) = analyse("red", "Cargo.toml", 101)?;
+        assert_eq!(code, 1);
+        assert!(out.contains("finding: src/lib.rs:7 | error: this is wrong"), "{out}");
+        assert_eq!(analyse("green", "Cargo.toml", 0)?.0, 0);
+        assert_eq!(analyse("none", "notes.txt", 101)?, (0, String::new()));
+        let (code, out) = analyse("python", "pyproject.toml", 0)?;
+        assert_eq!((code, out.trim()), (1, "finding: - | no analyser for python"));
         Ok(())
     }
 
