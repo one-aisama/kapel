@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::localconfig::local_config_text;
-use crate::projectfiles::{load_project, load_project_or};
+use crate::projectfiles::load_project_or;
 use crate::wire_rebaseline::record_rebaseline;
-use crate::wire_register::{record_default_system, register_event};
+use crate::wire_register::{ask_core, register_in};
 use crate::wire_secrets::secrets;
 use crate::wire_steps::{StepEnv, record_step, waits_for_word};
 use kapel_core::channel::UnixStream;
@@ -60,20 +60,12 @@ pub fn on_stopped_core(
     result.and_then(|text| stopped.map(|()| text))
 }
 
-/// Registers the project of `project` as a new card; a repeat is an error.
+/// Registers the project of `project` as a new card; a repeat is an error. A running core is asked to do it.
 pub fn register(journal: &Path, socket: &Path, project: &Path, kind: ProjectKind) -> Result<String, String> {
-    let name = load_project(project)?.file.name;
-    on_stopped_core(journal, socket, |core| {
-        let (registration, event) = register_event(core.events_after(0), &name, kind, who(Role::Owner))?
-            .ok_or_else(|| format!("{name} is already registered"))?;
-        core.record(event).map_err(|e| format!("{e:?}"))?;
-        record_default_system(core, &name, who(Role::Owner))?;
-        let card = registration.card;
-        Ok(format!(
-            "project {} {}: {:?}, package version {}",
-            card.number, card.name, card.kind, card.package.0
-        ))
-    })
+    let folder = std::fs::canonicalize(project).map_err(|e| format!("{}: {e}", project.display()))?;
+    let args = serde_json::json!({"folder": folder, "kind": kind});
+    ask_core(socket, "register_project", &args)
+        .unwrap_or_else(|| on_stopped_core(journal, socket, |core| register_in(core, project, kind)))
 }
 
 /// Records the template step `step_name` of the project; returns the step done and the next one.
@@ -311,12 +303,12 @@ mod tests {
     }
 
     #[test]
-    fn a_running_core_is_refused_and_the_journal_is_untouched() -> Outcome {
+    fn a_running_core_is_asked_to_register_and_a_step_is_refused() -> Outcome {
         let dir = Dir::new("cli-running")?;
         let (journal, socket) = (dir.0.join("j.jsonl"), dir.0.join("s.sock"));
         let _listener = UnixListener::bind(&socket)?;
-        let refused = register(&journal, &socket, &dir.0, ProjectKind::New);
-        assert!(refused.is_err_and(|e| e.contains("a core answers")));
+        // The listener never answers: register asks the core and gets no answer, and writes no journal.
+        assert!(register(&journal, &socket, &dir.0, ProjectKind::New).is_err());
         let refused = step(&journal, &socket, &dir.0, "description", &env());
         assert!(refused.is_err_and(|e| e.contains("a core answers")));
         assert!(!journal.exists());
