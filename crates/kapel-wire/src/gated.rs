@@ -101,6 +101,7 @@ mod tests {
     use crate::giveout::GiveOutInputs;
     use crate::linestart::open_run;
     use crate::pick::LoopContext;
+    use crate::settingslog::change_setting;
     use crate::status::record_move_in;
     use crate::systemgate::RequiredSettingError;
     use crate::testdir::TestDir;
@@ -420,6 +421,17 @@ mod tests {
         let mut settings = Settings::default();
         settings.change_list("required_systems", &["linux".to_string()], "owner", "start", 1)?;
         let mut run = GatedLoop::new("findings", settings)?;
+        let mut limit = Settings::default();
+        change_setting(
+            &mut run.core,
+            &mut limit,
+            "demo",
+            "edit_units_per_unit",
+            4,
+            "owner",
+            "four",
+            1,
+        )?;
         run.send(Signal::Next).map_err(|e| format!("{e:?}"))?;
         let review = [
             "small enough",
