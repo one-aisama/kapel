@@ -10,6 +10,7 @@ use kapel_project::fastchecks::Mutants;
 use kapel_wire::unitclone::create_unit_folder;
 
 use crate::mutantlist::{ListAsk, exit_of, sandbox, selected};
+use crate::mutantpick::MutantPick;
 use crate::mutantstore::{load, save};
 
 /// The mutants to run: those of `commit` since `base`.
@@ -25,6 +26,8 @@ pub struct MutantAsk {
     pub commands: Mutants,
     /// The judgment store file.
     pub store: PathBuf,
+    /// The setting that decides whether the unit gets mutants.
+    pub pick: MutantPick,
 }
 
 /// What a run of the mutants answers.
@@ -133,6 +136,7 @@ mod tests {
                 timeout: 30,
             },
             store: dir.join("judgments.json"),
+            pick: Default::default(),
             repo,
         })
     }
