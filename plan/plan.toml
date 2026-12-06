@@ -28279,3 +28279,15 @@ files = ["crates/kapel-tui/src/pages/work.rs", "crates/kapel-tui/src/pages/work/
 size = 50
 check = "cargo test -p kapel-tui"
 what = """On the Work page (pages/work.rs; live works and finished works from pages/work/finished.rs) Enter opens Page::Attempt{project, unit: work id} (the page exists, pages/attempt.rs); add the Enter hint to the hint rows of both with a new card.* locale key (en and ru). Esc back stays. Tests: Enter on a live sample work and on a finished sample work opens the Attempt page with the unit id; the hint is shown. Keep the template layout rules: fixed window size, state or value at the right edge, neutral names, texts in locales/tui (both ru and en files, same keys). Add TUI tests (draw rows with the sample source and with a stub). Read docs/code-map.md and the neighbouring files for the pattern; touch only the listed files."""
+
+# ---------- units added by a sub-center for item P-015: review of the peer wiring found the macOS parent lookup refused for processes of other users
+
+[[unit]]
+id = "U-2542"
+item = "P-015"
+title = "macOS parent lookup without the same-user limit"
+deps = []
+files = ["crates/kapel-core/src/peer_macos.rs"]
+size = 40
+check = "cargo test -p kapel-core"
+what = """R-021. crates/kapel-core/src/peer_macos.rs: parent_of reads the parent with proc_pidinfo(pid, libc::PROC_PIDT_SHORTBSDINFO, 0, &mut libc::proc_bsdshortinfo, size) and returns pbsi_ppid; this flavor has no same-user check, so the ancestors owned by root (up to pid 1) can be read by a core that is not root; the old flavor gives a permission error for them and the walk would count every client as an agent. None when the call fails or returns fewer bytes than the struct. Keep unsafe blocks commented. Add a test under cfg(target_os = "macos"): parent_of(1) is Some(0)."""
