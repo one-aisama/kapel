@@ -196,8 +196,11 @@ pub(crate) fn spawn_gate_telling(
             run.limiter_busy |= busy;
             run.gate.steps.push(StepResult { name, exit });
         }
-        // A failed removal must not change the result of the gate.
-        drop(std::fs::remove_dir_all(&folder));
+        // A red gate keeps its folder, so the cause stays to be read; a failed removal must not
+        // change the result of the gate.
+        if run.limiter_busy || run.gate.outcome() != RunOutcome::Red {
+            drop(std::fs::remove_dir_all(&folder));
+        }
         run
     })
 }
@@ -440,6 +443,18 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn a_red_gate_keeps_its_gate_folder() -> std::io::Result<()> {
+        let temp = Temp::new("red")?;
+        let commit = temp.git(&["rev-parse", "HEAD"])?;
+        let steps = vec![step("no b", "test -f b.txt", false, 30)];
+        let outcome = temp.gate_of(&commit, steps).map(|gate| gate.outcome());
+        assert!(matches!(outcome, Ok(RunOutcome::Red)), "{outcome:?}");
+        assert_eq!(std::fs::read_dir(temp.0.join("units"))?.count(), 1);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn a_gate_with_unknown_system_checks_is_not_green() -> std::io::Result<()> {
         let temp = Temp::new("system")?;
         let commit = temp.git(&["rev-parse", "HEAD"])?;
@@ -629,7 +644,9 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&log)?.lines().count(), 3);
             let times = std::fs::read_to_string(units.join("suite.times"))?;
             assert!(times.contains("a.txt 1\n"), "{times}");
-            assert_eq!(std::fs::read_dir(&units)?.count(), 1);
+            // The times file, and the gate folder of a red gate.
+            let kept = 1 + usize::from(want == RunOutcome::Red);
+            assert_eq!(std::fs::read_dir(&units)?.count(), kept);
         }
         Ok(())
     }
