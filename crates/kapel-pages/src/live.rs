@@ -43,6 +43,8 @@ pub trait Live: Send {
     fn create_folder_job(&mut self, _device: &str, _path: &str) -> Option<Job<Result<(), Refusal>>> {
         None
     }
+    /// Looks at the local device again, so programs installed since the start are seen.
+    fn recheck_local(&mut self, _core: &mut Core) {}
     /// Told after the login folder of a connection is recorded, so a running host can learn it.
     fn connection_dir_set(&mut self, _connection: &str, _dir: &str) {}
     /// Refuses a project whose folder cannot be seeded; asked before anything is recorded.

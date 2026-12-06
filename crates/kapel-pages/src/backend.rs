@@ -400,7 +400,7 @@ impl<L: Live> Pages for Backend<L> {
             Action::WithdrawDevice { device } => deviceactions::withdraw(core, &mut self.list, live, device),
             Action::ReconnectDevice { device } => deviceactions::reconnect(core, live, device, now_ms()),
             Action::SetDevicePlaces { device, places } => deviceactions::places(core, device, *places),
-            Action::ConnectEnvironment { name } => deviceactions::connect_env(core, name),
+            Action::ConnectEnvironment { name } => deviceactions::connect_env(core, live, name),
             Action::DisconnectEnvironment { name } => deviceactions::disconnect_env(core, name),
             Action::AddConnection {
                 name,
@@ -1086,6 +1086,29 @@ mod tests {
             assert_eq!(backend.live.0.load(Ordering::SeqCst), jobs);
         }
         assert!(Backend::new(NoLive).act_later(&mut core, &create("/new")).is_none());
+        Ok(())
+    }
+
+    /// Counts the rechecks of the local device.
+    #[derive(Default)]
+    struct Rechecks(usize);
+
+    impl Live for Rechecks {
+        fn recheck_local(&mut self, _core: &mut Core) {
+            self.0 += 1;
+        }
+    }
+
+    #[test]
+    fn each_connect_of_an_environment_rechecks_the_local_device_once_even_when_refused() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-recheck-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut backend = Backend::new(Rechecks::default());
+        for (name, calls) in [("claude_code", 1), ("no_such_environment", 2)] {
+            let done = backend.act(&mut core, &Action::ConnectEnvironment { name: name.into() });
+            assert_eq!(backend.live.0, calls, "{done:?}");
+        }
         Ok(())
     }
 
