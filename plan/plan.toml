@@ -30635,3 +30635,75 @@ files = ["crates/kapel/src/devcard.rs"]
 size = 60
 check = "cargo test -p kapel devcard"
 what = """Where crates/kapel/src/devcard.rs builds the device card shown to the owner, add the line from kapel_env::toolneed::install_note for the tools the journal's tool_missing events name that this device's programs lack, so the card says what to install. Test with a card and one such event; a card with all tools shows no line."""
+
+# ---------- units added by a sub-center for item P-017: R-133: the local claude is started by working directory, not by a shell, so that the core runs on Windows
+
+[[unit]]
+id = "U-2764"
+item = "P-017"
+title = "Process and session start in a given folder"
+deps = []
+files = ["crates/kapel-claude/src/process.rs", "crates/kapel-claude/src/session.rs"]
+size = 70
+check = "cargo test -p kapel-claude"
+what = """R-133. In crates/kapel-claude/src/process.rs add `pub fn spawn_in(program: &str, args: &[String], cwd: Option<&Path>) -> Result<Self, ProcessError>`: the body of today's `spawn` with `command.current_dir(cwd)` when Some; `spawn(program, args)` becomes `spawn_in(program, args, None)`. In crates/kapel-claude/src/session.rs add `pub async fn start_in(program, args, hooks, required, rule, cwd: Option<&Path>)` doing what `start` does but through `Process::spawn_in`; `start` calls it with None. Test in process.rs tests (a Unix test is enough here): spawn_in with `sh -c pwd` and a temp folder as cwd prints that folder (compare canonicalized paths); and one in session.rs tests that start_in with a missing folder is an error."""
+
+[[unit]]
+id = "U-2765"
+item = "P-017"
+title = "Launching carries the working folder of the session"
+deps = ["U-2764"]
+files = ["crates/kapel/src/sessiontask.rs", "crates/kapel/src/harness.rs", "crates/kapel/src/ownersession.rs", "crates/kapel/src/systemsession.rs", "crates/kapel/src/centerlaunch.rs", "crates/kapel/src/remoteharness.rs", "crates/kapel/src/pagescreationssh.rs", "crates/kapel/src/pagescreation.rs", "crates/kapel/tests/page_archive.rs", "crates/kapel/tests/owner_answer.rs", "crates/kapel/tests/view_rebaseline.rs"]
+size = 70
+check = "cargo test -p kapel sessiontask"
+what = """R-133. In crates/kapel/src/sessiontask.rs add the field `pub folder: Option<PathBuf>` to `Launching` (doc: the working directory of the program; None keeps the current one) and make `start` call `Session::start_in(&l.program, &l.args, &l.hooks, &[], l.rule, l.folder.as_deref())`. Every place that builds a `Launching` gets `folder: None` for now: crates/kapel/src/{harness,ownersession,systemsession,centerlaunch,remoteharness,pagescreationssh,pagescreation}.rs and crates/kapel/tests/{page_archive,owner_answer,view_rebaseline}.rs (the test helper in sessiontask.rs too). Test in sessiontask tests (runs on every system): a stand-in launched through launching_script with an `serve` rule whose action is note-args (see standin.rs: the first line of the noted file is the working folder) and `folder: Some(temp folder)`: after start, the noted first line equals the temp folder (canonicalize both)."""
+
+[[unit]]
+id = "U-2766"
+item = "P-017"
+title = "harness, center launch and base review start claude by folder"
+deps = ["U-2765"]
+files = ["crates/kapel/src/harness.rs", "crates/kapel/src/centerlaunch.rs", "crates/kapel/src/wire_basereview.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-133. In crates/kapel/src/harness.rs, centerlaunch.rs and wire_basereview.rs stop using `claude_args` (the `sh -c 'cd .. && exec ..'` wrapper): use `claudeargs::claude_flags(record, extra)` and start the program `parts.claude` with `folder: Some(folder)` instead of program "sh"; wire_basereview.rs uses `Session::start_in(claude, &flags, &[], &[], rule, Some(folder))`. Same flags as before. Adapt the tests of these callers that assumed the shell (the stand-in from standin::install works as `parts.claude`). Failing-first test: a harness or centerlaunch test checks `Launching.program` equals the claude path and `folder` equals the unit folder."""
+
+[[unit]]
+id = "U-2767"
+item = "P-017"
+title = "owner, system and creation sessions start claude by folder"
+deps = ["U-2766"]
+files = ["crates/kapel/src/claudeargs.rs", "crates/kapel/src/ownersession.rs", "crates/kapel/src/systemsession.rs", "crates/kapel/src/pagescreation.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-133. In crates/kapel/src/ownersession.rs (local branch only; the far branch stays), systemsession.rs and pagescreation.rs stop using `claude_args`: use `claude_flags`, `program: <claude>`, `folder: Some(..)`. Then remove `claude_args` from crates/kapel/src/claudeargs.rs and rewrite its test `the_whole_list_enters_the_folder_and_ends_with_the_extra_words` to `claude_flags` without the first five words (it fails before the change). Adapt the tests of these callers that assumed the shell. Failing-first test: a systemsession or ownersession test checks program equals the claude path and folder equals the session folder."""
+
+[[unit]]
+id = "U-2768"
+item = "P-017"
+title = "serve --project runs on Windows"
+deps = ["U-2767"]
+files = ["crates/kapel/src/serve.rs"]
+size = 60
+check = "cargo test -p kapel serve"
+what = """R-133. In crates/kapel/src/serve.rs `local_driver` remove the `if cfg!(windows)` refusal. Sessions, journal, client link and pages must work there; the unit gate stays `no result` on Windows (do NOT build a sandbox, do not change crates/kapel-winsandbox). Find by running the Windows check script (wincheck.sh, in the same folder as the kcargo.sh you build with; full path; Bash timeout 600000; exit 78 = busy, run again; never connect to the Windows machine yourself) with `test -p kapel serve` what else in the local_driver path (check_local_device, with_local_desk, Sandbox default, paths) fails on Windows and fix only that, minimally. Test: local_driver on a missing project path returns an error whose text does not say `refused` on any system (it fails before the change on Windows)."""
+
+[[unit]]
+id = "U-2769"
+item = "P-017"
+title = "serve tests on the cross-platform stand-in"
+deps = ["U-2768"]
+files = ["crates/kapel/src/serve.rs"]
+size = 90
+check = "cargo test -p kapel serve"
+what = """R-133. crates/kapel/src/serve.rs tests module is cfg(all(test, unix)) only because of shell stand-ins: replace them by the stand-in (crates/kapel/src/standin.rs: install(folder, name, script) -> path, scripts of print, serve rules, note-*), gate the module with cfg(test), keep a single test Unix-only only if it is by nature (signals, process groups) and say why in a comment. Verify with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel serve`. Never connect to the Windows machine yourself."""
+
+[[unit]]
+id = "U-2770"
+item = "P-017"
+title = "pagescreation tests on the cross-platform stand-in"
+deps = ["U-2769"]
+files = ["crates/kapel/src/pagescreation.rs"]
+size = 90
+check = "cargo test -p kapel pagescreation"
+what = """R-133. crates/kapel/src/pagescreation.rs tests module is cfg(all(test, unix)) only because of shell stand-ins: replace them by the stand-in (standin::install, launching_script of sessiontask tests), gate with cfg(test); a test that is Unix-only by nature stays cfg(unix) with a comment why. Verify with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel pagescreation`. Never connect to the Windows machine yourself."""
