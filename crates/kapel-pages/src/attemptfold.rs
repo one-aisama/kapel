@@ -14,6 +14,8 @@ pub struct Attempt {
     handed_in: bool,
     gate_open: bool,
     reviewed: bool,
+    /// The fast checks: `None` before any event, `Some(true)` after a green verdict.
+    fast: Option<bool>,
 }
 
 impl Attempt {
@@ -28,7 +30,11 @@ impl Attempt {
         match event.kind.as_str() {
             "result_handed_in" => (self.handed_in, self.reviewed) = (true, false),
             // A rejected result goes back to editing until it is handed in again.
-            "review_verdict" if field("accepted") == Some(&Value::Bool(false)) => self.handed_in = false,
+            "review_verdict" if field("accepted") == Some(&Value::Bool(false)) => {
+                (self.handed_in, self.fast) = (false, None);
+            }
+            "after_edit_check" => self.fast = Some(false),
+            "fast_checks" => self.fast = Some(field("outcome") == Some(&Value::from("green"))),
             "review_verdict" => self.reviewed = true,
             "gate_result" => self.gate_open = false,
             "gate_tests_planned" => {
@@ -63,7 +69,11 @@ impl Attempt {
         let current = match status {
             Some(UnitStatus::Merged | UnitStatus::Done) => ATTEMPT_PATH.len(),
             Some(UnitStatus::InMergeQueue) => AttemptStep::MergeQueue.index(),
-            _ if !self.handed_in => AttemptStep::Edit.index(),
+            _ if !self.handed_in => match self.fast {
+                None => AttemptStep::Edit.index(),
+                Some(false) => AttemptStep::FastChecks.index(),
+                Some(true) => AttemptStep::Review.index(),
+            },
             _ if self.gate_open => AttemptStep::Gate.index(),
             _ if !self.reviewed => AttemptStep::Review.index(),
             _ => AttemptStep::MergeQueue.index(),
@@ -135,6 +145,28 @@ mod tests {
         assert_eq!(after("status", json!({}), Some(UnitStatus::Merged))?.0, [Done; 5]);
         let again = after("run_queued", json!({}), None)?;
         assert_eq!(again, (edit.to_vec(), vec![], None));
+        Ok(())
+    }
+
+    #[test]
+    fn the_fast_checks_step_follows_its_events() -> Result<(), serde_json::Error> {
+        let mut attempt = Attempt::default();
+        let mut after = |kind: &str, data: Value| {
+            let event = json!({"seq": 0, "kind": kind, "project": "p", "who": {"role": "program"}, "data": data});
+            attempt.apply(&serde_json::from_value(event)?);
+            Ok::<_, serde_json::Error>(attempt.steps(None).iter().map(|s| s.state).collect::<Vec<_>>())
+        };
+        assert_eq!(after("run_queued", json!({}))?[..2], [Current, Pending]);
+        let lint = after("after_edit_check", json!({"step": "lint", "exit": 0}))?;
+        assert_eq!(lint[..3], [Done, Current, Pending]);
+        let red = after("fast_checks", json!({"commit": "c", "outcome": "red", "steps": []}))?;
+        assert_eq!(red[..3], [Done, Current, Pending]);
+        let green = after("fast_checks", json!({"commit": "c", "outcome": "green", "steps": []}))?;
+        assert_eq!(green[..3], [Done, Done, Current]);
+        assert_eq!(
+            after("review_verdict", json!({"accepted": false}))?[..2],
+            [Current, Pending]
+        );
         Ok(())
     }
 }
