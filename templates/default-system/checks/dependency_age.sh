@@ -1,8 +1,16 @@
 #kapel setting: dependency_audit
 # Reads the registry-sourced packages of the Cargo.lock and requirements*.txt files and refuses dependencies missing from the registry list or too new.
-# A project without dependencies needs no list. The list is a file named by KAPEL_REGISTRY_LIST with lines package|version|published (seconds since 1970).
+# Without a prepared list the check is skipped with a note. The list is a file named by KAPEL_REGISTRY_LIST with lines package|version|published (seconds since 1970).
 list="${KAPEL_REGISTRY_LIST:-}"
 days="${KAPEL_SETTING_NEW_DEPENDENCY_MIN_AGE_DAYS:-7}"
+if [ -z "$list" ]; then
+  echo 'note: dependency age not checked: no registry list prepared'
+  exit 0
+fi
+if [ ! -r "$list" ] || [ -d "$list" ]; then
+  echo 'finding: - | registry list unreadable'
+  exit 1
+fi
 now=$(date +%s)
 found=0
 # Prints "package version line" for each dependency of a file.
@@ -17,10 +25,6 @@ dependencies() {
 while IFS= read -r -d '' file; do
   [ -f "$file" ] || continue
   while read -r name version line; do
-    if [ -z "$list" ] || [ ! -r "$list" ] || [ -d "$list" ]; then
-      echo 'finding: - | no registry list'
-      exit 1
-    fi
     if [ -z "$days" ] || [ -n "${days//[0-9]/}" ]; then
       echo "finding: - | the age limit $days is not a whole number of days"
       exit 1

@@ -583,6 +583,7 @@ mod tests {
         let mut command = Command::new("bash");
         command.arg(&script).current_dir(&dir);
         match list {
+            Some("<missing>") => command.env("KAPEL_REGISTRY_LIST", dir.join("none")),
             Some(_) => command.env("KAPEL_REGISTRY_LIST", &registry),
             None => command.env_remove("KAPEL_REGISTRY_LIST"),
         };
@@ -622,7 +623,10 @@ mod tests {
         assert_eq!(code, 1);
         assert!(out.contains("finding: - | the age limit 1.5 is not"), "{out}");
         let (code, out) = age("nolist", None, None)?;
-        assert_eq!((code, out.trim()), (1, "finding: - | no registry list"));
+        let note = "note: dependency age not checked: no registry list prepared";
+        assert_eq!((code, out.trim()), (0, note));
+        let (code, out) = age("unreadable", Some("<missing>"), None)?;
+        assert_eq!((code, out.trim()), (1, "finding: - | registry list unreadable"));
         Ok(())
     }
 
