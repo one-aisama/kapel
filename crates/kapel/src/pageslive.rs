@@ -317,6 +317,10 @@ impl HostLive {
 }
 
 impl Live for HostLive {
+    fn connection_dir_set(&mut self, connection: &str, dir: &str) {
+        self.host.set_connection_dir(connection, dir);
+    }
+
     fn folder_fit(&mut self, new: &NewProject) -> Result<(), Refusal> {
         if new.device != "local" {
             return Ok(());

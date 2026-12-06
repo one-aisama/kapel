@@ -38,12 +38,13 @@ use kapel_pages::live::NoLive;
 use kapel_project::card::{ProjectKind, Registration};
 use kapel_project::registry::registry;
 use kapel_project::steplog::progress;
+use kapel_wire::connectionlife::connection_dirs as journal_dirs;
 use kapel_wire::envlife::record_first_connections;
 use kapel_wire::giveout::GiveOutInputs;
 use kapel_wire::planjournal::record_plan_file;
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::settingslog::{change_list_setting, settings_from_events};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -374,7 +375,8 @@ fn build_hosted(
         Some(host) => host,
         None => {
             let kept = core.path().with_file_name("transcripts");
-            Arc::new(Host::with_transcript_folder(kept)?.with_connection_dirs(connection_dirs(&config_text)?))
+            let dirs = login_dirs(core.events_after(0), &config_text)?;
+            Arc::new(Host::with_transcript_folder(kept)?.with_connection_dirs(dirs))
         }
     };
     let known_requirements = known_requirements(&requirements);
@@ -523,6 +525,13 @@ fn register_existing(core: &mut Core, name: &str) -> Result<(), String> {
 /// Puts the file or step in front of an error.
 fn named<E: Display>(what: impl Display) -> impl FnOnce(E) -> String {
     move |error| format!("{what}: {error}")
+}
+
+/// The login folders the host starts with: those of the journal, overridden by the table of the local config.
+fn login_dirs(events: &[kapel_journal::Recorded], config_text: &str) -> Result<HashMap<String, String>, String> {
+    let mut dirs = journal_dirs(events);
+    dirs.extend(connection_dirs(config_text)?);
+    Ok(dirs)
 }
 
 #[cfg(all(test, unix))]
@@ -1006,6 +1015,27 @@ cat > /dev/null
                 1
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_journal_dirs_are_used_and_the_config_table_wins() -> Outcome {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-serve-logins-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        for name in ["a", "b"] {
+            let connection = kapel_system::connection::Connection {
+                name: name.into(),
+                harness: "claude_code".into(),
+                login: format!("work-{name}"),
+                device: "d1".into(),
+            };
+            kapel_wire::connectionlife::add_connection(&mut core, &connection)?;
+            kapel_wire::connectionlife::set_connection_dir(&mut core, name, &format!("/journal/{name}"))?;
+        }
+        let dirs = login_dirs(core.events_after(0), "[connection_dirs]\nb = \"/config/b\"")?;
+        assert_eq!(dirs["a"], "/journal/a");
+        assert_eq!(dirs["b"], "/config/b");
         Ok(())
     }
 }
