@@ -1,7 +1,10 @@
 //! Replaces the JSON and prompt arguments of a Windows session by files for a cmd launcher.
 
+/// The new arguments and the (path, text) files to write.
+type FileArgs = (Vec<String>, Vec<(String, String)>);
+
 /// Returns the arguments with file paths in place of the texts, and the (path, text) files to write.
-pub fn file_args(args: &[String], dir: &str, tag: &str) -> Result<(Vec<String>, Vec<(String, String)>), String> {
+pub fn file_args(args: &[String], dir: &str, tag: &str) -> Result<FileArgs, String> {
     if dir.contains(['"', '%', '\r', '\n']) || dir.ends_with('\\') || tag.contains(['"', '%', '\r', '\n', '/', '\\']) {
         return Err("unsafe directory or tag for a Windows launcher".to_string());
     }
