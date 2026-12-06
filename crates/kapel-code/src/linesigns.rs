@@ -18,12 +18,16 @@ pub fn add_line_signs(signs: &mut TestSigns, path: &str, source: &str, language:
     for (i, (at, name)) in starts.iter().enumerate() {
         let end = starts.get(i + 1).map_or(lines.len(), |next| next.0);
         let body = lines[*at..end].join("\n");
+        let own_end = starts
+            .get(i + 1)
+            .map_or(end, |next| next.0.saturating_sub(2).max(at + 1));
+        let own = lines[*at..own_end].join("\n");
         let before = lines[at.saturating_sub(2)..*at].join("\n");
         let key = format!("{path}::{name}");
         let checks = u32::try_from(count(&body, &language.checks)).unwrap_or(u32::MAX);
         let sum = signs.checks.entry(key.clone()).or_default();
         *sum = sum.saturating_add(checks);
-        if count(&body, &language.skip) + count(&before, &language.skip) > 0 {
+        if count(&own, &language.skip) + count(&before, &language.skip) > 0 {
             signs.skipped.insert(key);
         }
     }
@@ -84,6 +88,15 @@ mod tests {
         add_line_signs(&mut signs, "t.py", src, &python());
         let skipped: Vec<_> = signs.skipped.iter().cloned().collect();
         assert_eq!(skipped, ["t.py::a", "t.py::b"]);
+    }
+
+    #[test]
+    fn decorator_skip_belongs_only_to_the_next_test() {
+        let mut signs = TestSigns::default();
+        let src = "def test_a():\n    assert 1\n\n@pytest.mark.skip\ndef test_b():\n    assert 1\n";
+        add_line_signs(&mut signs, "t.py", src, &python());
+        let skipped: Vec<_> = signs.skipped.iter().cloned().collect();
+        assert_eq!(skipped, ["t.py::b"]);
     }
 
     #[test]
