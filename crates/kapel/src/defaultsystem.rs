@@ -194,6 +194,10 @@ const NORMS: &[(&str, &str)] = &[
         "opentelemetry",
         include_str!("../../../templates/default-system/norms/opentelemetry.toml"),
     ),
+    (
+        "dora",
+        include_str!("../../../templates/default-system/norms/dora.toml"),
+    ),
 ];
 
 /// Rules: id, class, text.
@@ -389,6 +393,7 @@ mod tests {
             "slsa-sbom",
             "reproducible-build",
             "opentelemetry",
+            "dora",
         ] {
             let id = format!("norm-{name}");
             let found = package.elements.iter().find(|e| e.id == id);
@@ -413,6 +418,22 @@ mod tests {
                 let holder = package.elements.iter().find(|e| e.id == rule);
                 assert_eq!(holder.map(|e| e.kind), Some(ElementKind::Rule));
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_dora_norm_has_five_clauses_each_naming_a_metric_or_a_difference() -> Result<(), String> {
+        let package = crate::wire_register::default_package()?;
+        let found = package.elements.iter().find(|e| e.id == "norm-dora");
+        let element = found.ok_or("norm-dora is missing")?;
+        let norm = kapel_env::norms::parse_norm(&element.text).map_err(|x| format!("{x:?}"))?;
+        assert_eq!(norm.version, "five metrics");
+        assert_eq!(norm.clauses.len(), 5);
+        for clause in &norm.clauses {
+            let t = &clause.title;
+            assert!(t.contains("Kapel") || t.contains("differs"), "{t}");
+            assert!(clause.elements.is_empty());
         }
         Ok(())
     }
