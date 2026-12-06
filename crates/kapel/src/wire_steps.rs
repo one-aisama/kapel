@@ -87,8 +87,11 @@ pub fn record_step(
             } else {
                 RunOutcome::Red
             };
-            record(Evidence::Requirements { form_check })
-                .map_err(|error| format!("{error} ({} requirements)\n{report}", report.requirements))
+            record(Evidence::Requirements {
+                form_check,
+                uncovered_topics: &[],
+            })
+            .map_err(|error| format!("{error} ({} requirements)\n{report}", report.requirements))
         }
         // The owner's words come from the journal only: the agent writes the project folder.
         Step::ViewConfirmation => {

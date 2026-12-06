@@ -135,6 +135,7 @@ impl Sample {
             self.principles_evidence(&self.principles),
             Evidence::Requirements {
                 form_check: RunOutcome::Green,
+                uncovered_topics: &[],
             },
             Evidence::ViewConfirmation {
                 project: PROJECT,

@@ -27,6 +27,8 @@ pub enum Evidence<'a> {
     /// The outcome of the requirements form check (R-025).
     Requirements {
         form_check: RunOutcome,
+        /// The topics of the project's system that no requirement names and no "not relevant" line covers (R-148).
+        uncovered_topics: &'a [String],
     },
     ViewConfirmation {
         project: &'a str,
@@ -74,7 +76,10 @@ impl Evidence<'_> {
         match *self {
             Self::Description(description) => description.problems().is_empty(),
             Self::Principles { principles, .. } => has_principle(principles) && self.core_refusal().is_none(),
-            Self::Requirements { form_check } => form_check == RunOutcome::Green,
+            Self::Requirements {
+                form_check,
+                uncovered_topics,
+            } => form_check == RunOutcome::Green && uncovered_topics.is_empty(),
             Self::ViewConfirmation {
                 project,
                 retelling,
@@ -87,6 +92,16 @@ impl Evidence<'_> {
             Self::Skeleton(skeleton) => skeleton.ready(),
             Self::BaseVersion { number, review_passed } => number > 0 && review_passed,
             Self::Plan { items } => items > 0,
+        }
+    }
+
+    /// The text that names the first uncovered topic of Requirements evidence, if there is one (R-148).
+    pub fn topic_refusal(&self) -> Option<String> {
+        match *self {
+            Self::Requirements { uncovered_topics, .. } => uncovered_topics
+                .first()
+                .map(|topic| format!("the requirements do not cover the topic \"{topic}\"")),
+            _ => None,
         }
     }
 
@@ -171,8 +186,26 @@ mod tests {
     fn requirements_need_a_green_form_check() {
         for form_check in [RunOutcome::Green, RunOutcome::Red, RunOutcome::NoResult] {
             let passes = form_check == RunOutcome::Green;
-            check(Evidence::Requirements { form_check }, Step::Requirements, passes);
+            let evidence = Evidence::Requirements {
+                form_check,
+                uncovered_topics: &[],
+            };
+            check(evidence, Step::Requirements, passes);
         }
+    }
+
+    #[test]
+    fn requirements_with_an_uncovered_topic_are_refused_naming_it() {
+        let topics = ["security".to_string(), "usability".to_string()];
+        let evidence = |uncovered_topics| Evidence::Requirements {
+            form_check: RunOutcome::Green,
+            uncovered_topics,
+        };
+        check(evidence(&topics[..1]), Step::Requirements, false);
+        let refusal = evidence(&topics).topic_refusal();
+        assert!(refusal.is_some_and(|text| text.contains("security") && !text.contains("usability")));
+        assert_eq!(evidence(&[]).topic_refusal(), None);
+        check(evidence(&[]), Step::Requirements, true);
     }
 
     #[test]
