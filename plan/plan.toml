@@ -29010,7 +29010,7 @@ what = """Part of R-112. Add the journal event kind known_red_recorded {names: [
 id = "U-2611"
 item = "P-079"
 title = "The gate of an existing project judges the test steps by the known red"
-deps = ["U-2610", "U-2604"]
+deps = ["U-2610", "U-2797"]
 files = ["crates/kapel/src/gatejob.rs"]
 size = 70
 check = "cargo test -p kapel"
@@ -30988,3 +30988,25 @@ files = ["crates/kapel-runs/src/listfetch.rs", "crates/kapel-runs/src/prepare.rs
 size = 70
 check = "cargo test -p kapel-runs listfetch"
 what = """In crates/kapel-runs/src/listfetch.rs add `curl_fetch(host, deadline) -> impl Fn(Request) -> Option<String>`: runs the curl program outside the sandbox with a cleared environment, https only, `--globoff` (a package name from a lock file must never expand into many requests), a time limit and size limit, no project code; reuse or make `isolated` of prepare.rs pub(crate). Tests: the built argument list contains --globoff and only https; no network in tests. Draft: the dropped unit's code is on branch unit/U-2754 (`git show unit/U-2754:crates/kapel-runs/src/listfetch.rs`); take only this part."""
+
+# ---------- cut of U-2604 by the center: 216 added lines, over the size limit. U-2604 dropped; its draft is on unit/U-2604.
+
+[[unit]]
+id = "U-2796"
+item = "P-063"
+title = "Test outcome lines of a suite are parsed and journaled"
+deps = ["U-2603"]
+files = ["crates/kapel-gate/src/testoutcome.rs", "crates/kapel-gate/src/lib.rs", "crates/kapel/src/findingsjournal.rs"]
+size = 100
+check = "cargo test -p kapel-gate -p kapel findingsjournal"
+what = """Part of R-150. From the draft take: crates/kapel-gate/src/testoutcome.rs (parse_outcomes(output) -> Vec<(String, bool)> for lines 'test-outcome: <name> | pass' or '| fail', other lines and blank-part names ignored) with its tests and its line in lib.rs, and in crates/kapel/src/findingsjournal.rs the Told::Outcome variant and tell_outcomes that read the kept step output and record a test_outcome event per line with the commit as input, with the findingsjournal test of the draft. Nothing about quarantined names yet."""
+
+[[unit]]
+id = "U-2797"
+item = "P-063"
+title = "The quarantined test names are given to the gate steps"
+deps = ["U-2796"]
+files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/feed.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Part of R-150. From the draft take the rest: crates/kapel/src/gatejob.rs spawn_gate_telling gets quarantined: Option<Vec<String>>; when Some, the names go one per line into a file in the gate clone and its path goes to every step as KAPEL_QUARANTINED; quarantined() returns None when the setting flaky_quarantine is not on, so the variable is not given; crates/kapel/src/feed.rs passes the value; the gatejob tests of the draft (on gives the file and the variable, off gives none; the setting override test)."""
