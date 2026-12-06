@@ -18,6 +18,8 @@ const POLL: Duration = Duration::from_millis(50);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Prepare {
     CargoFetch,
+    /// The advisory and registry lists; the gate fetches them itself, after the other prepares.
+    Lists,
 }
 
 impl Prepare {
@@ -33,6 +35,9 @@ impl Prepare {
     }
 
     fn start(self, folder: &Path, host: &Host, secs: u64, log: Option<&Path>) -> Option<i32> {
+        if self == Self::Lists {
+            return Some(0);
+        }
         if !cfg!(any(target_os = "linux", windows)) || !folder.is_absolute() || secs == 0 {
             return None;
         }
@@ -43,6 +48,7 @@ impl Prepare {
         };
         match self {
             Self::CargoFetch => cargo_fetch(folder, host, deadline, log),
+            Self::Lists => Some(0),
         }
     }
 }
