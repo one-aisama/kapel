@@ -311,7 +311,7 @@ fn exit_of(
     let stderr = if prefix.is_empty() {
         None
     } else {
-        File::create(&errors).ok()
+        fs::OpenOptions::new().write(true).create_new(true).open(&errors).ok()
     };
     let status = status_in(folder, &mut command, cancel, stderr);
     // What a cancelled step ended with says nothing about it.
@@ -323,7 +323,13 @@ fn exit_of(
     *limiter_busy |= busy;
     // The limiter or the sandbox failed before the step: whatever the code, no result.
     if !prefix.is_empty() && !marker.exists() {
-        let text = tail(&errors, UNSTARTED_TEXT_BYTES).unwrap_or_default();
+        // A step that did start could have put a link in place of the file.
+        let plain = fs::symlink_metadata(&errors).is_ok_and(|found| found.is_file());
+        let text = if plain {
+            tail(&errors, UNSTARTED_TEXT_BYTES).unwrap_or_default()
+        } else {
+            String::new()
+        };
         unstarted.push(Unstarted {
             step: step.name.clone(),
             text,
@@ -796,6 +802,29 @@ mod tests {
         };
         let run = run_gate_report(&folder.0, &[step("exit 1", true)], &working, &Sandbox::default());
         assert_eq!((run.gate.steps[0].exit, run.unstarted), (Some(1), Vec::new()));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_linked_limiter_text_is_not_read() -> std::io::Result<()> {
+        let folder = Folder::new("limiter-link")?;
+        let outside = Folder::new("limiter-link-outside")?;
+        std::fs::write(outside.0.join("secret"), "secret text\n")?;
+        let working = Limiter {
+            prefix: ["bash", "-c", r#""$@"; exit $?"#, "limiter"]
+                .map(str::to_owned)
+                .to_vec(),
+            ..Limiter::default()
+        };
+        let secret = outside.0.join("secret");
+        let run = format!(
+            "rm {STARTED_MARKER} {LIMITER_STDERR}; ln -s {} {LIMITER_STDERR}",
+            secret.display()
+        );
+        let run = run_gate_report(&folder.0, &[step(&run, true)], &working, &Sandbox::default());
+        assert_eq!(run.unstarted.len(), 1);
+        assert!(!run.unstarted[0].text.contains("secret"));
         Ok(())
     }
 
