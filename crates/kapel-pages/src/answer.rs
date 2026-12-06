@@ -176,6 +176,8 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
     // is a yes or a no, not an option.
     let view = asked_view(events, &item).map(str::to_string);
     let system_waits = id.starts_with(systemwaits::ITEM_PREFIX);
+    // The Base version item at the review round limit reuses View: raise_item makes it a ViewQuestion,
+    // which records a View word on its target, so no new WordKind is needed.
     let confirms = id.starts_with("step/") || system_waits || view.is_some();
     if confirms {
         item.options.clear();

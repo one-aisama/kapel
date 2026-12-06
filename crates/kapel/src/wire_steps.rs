@@ -5,12 +5,14 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::asvsgaps::{gaps, level_of, links};
+use crate::basereviewrounds::failed_rounds;
 use crate::projectfiles::load_project_or;
 use crate::wire_basereview::review_requirements;
 use crate::wire_skeleton::{run_skeleton, signed_languages};
 use kapel_env::class::{Class, ElementKind};
 use kapel_env::declared::Value;
 use kapel_journal::{Event, Recorded, Who};
+use kapel_metrics::settings::Settings;
 use kapel_model::outcome::RunOutcome;
 use kapel_project::description::Description;
 use kapel_project::projectsystem::current_system;
@@ -315,6 +317,30 @@ pub fn waits_for_word(project_dir: &Path, events: &[Recorded], step: Step) -> Op
             }
             let recommended = &stack.options.get(stack.recommended)?.name;
             Some((target.into(), format!("{}: {recommended}", stack.context)))
+        }
+        Step::BaseVersion => {
+            let rounds = "base_review_rounds";
+            let settings = settings_from_events(events, project).ok();
+            let limit = settings
+                .and_then(|s| s.get(rounds))
+                .or_else(|| Settings::default_of(rounds));
+            let failed = failed_rounds(events, project);
+            if failed == 0 || u64::try_from(failed).ok() < limit {
+                return None;
+            }
+            let target = format!("base-version/{:x}", Sha256::digest(&files.requirements));
+            let accepted = |w: &&OwnerWord| w.subject.project == project && w.subject.target == target;
+            if said.iter().filter(accepted).any(|w| w.verdict == Some(Verdict::Yes)) {
+                return None;
+            }
+            let last = events.iter().map(Recorded::event).rev();
+            let mut last = last.filter(|e| e.project == project && e.kind == "base_review_failed");
+            let reasons = last.find_map(|e| e.data.as_ref()?["review"].as_str().map(str::to_string));
+            let title = format!(
+                "The Base version review failed {failed} rounds: accept the base version as it is? {}",
+                reasons.unwrap_or_default()
+            );
+            Some((target, title))
         }
         _ => None,
     }
