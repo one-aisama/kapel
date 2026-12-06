@@ -28085,3 +28085,25 @@ files = ["crates/kapel-tui/src/pages/system.rs", "crates/kapel-tui/src/app.rs", 
 size = 95
 check = "cargo test -p kapel-tui"
 what = """Wiring rule: the real path (kapel tui / kapel serve / the core) must call the new code; never a constant instead of a check; tests use the link stand-in or the core with the stand-in claude. R-013, R-039: on the system page (pages/system.rs) key 'm' opens the text entry (new EditKind::RoleModel in app.rs, texts in locales/tui systems ru and en) for 'role model' (two words, role one of center, sub_center, executor, reviewer, runner); committing calls set_role_model with the reason 'owner' and says the result; wrong word count or role says so and sends nothing. Key 'u' opens an entry for the usage action (stop or hand_over) and calls set_usage_action. Add both keys to the hint line. Tests through the sample app: the sample history shows the change; invalid input sends nothing."""
+
+# ---------- units added by a sub-center for item P-057: center decision: a refused counter action opens its own center case
+
+[[unit]]
+id = "U-2524"
+item = "P-057"
+title = "A counter signal with a refused action is a center case (R-090)"
+deps = ["U-2517"]
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerfacts.rs"]
+size = 95
+check = "cargo test -p kapel-wire centercase"
+what = """Today a counter_reached event whose result starts with 'refused' only rides in the next center prompt (centerfacts.rs counter_part). Add CaseKind::CounterRefused in crates/kapel-wire/src/centercase.rs: open_cases lists one case per counter_reached event of the project whose data.result begins with 'refused', not yet handled by a center_decision or center_gave_up with cause = its seq; the case's unit field holds the counter id. The case prompt (centerfacts.rs) states the refusal text as a fact. Test: a refused signal opens exactly one case, a signal with result done opens none, a handled one is closed. Keep exhaustive matches on CaseKind compiling with the smallest arms; the way the center answers it is the next unit."""
+
+[[unit]]
+id = "U-2525"
+item = "P-057"
+title = "The center answers a refused counter case (R-090)"
+deps = ["U-2524"]
+files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centerapply.rs"]
+size = 90
+check = "cargo test -p kapel-wire centerapply"
+what = """Give the CounterRefused case (previous unit) its answer: the center's DECISION closes it with a center_decision event whose cause is the case seq, through the existing answer path (centeranswer.rs / centerapply.rs), so the case does not reopen. Hook into centerdesk.rs only as far as the existing case flow needs. End-to-end test with the stand-in claude: a refused counter signal launches a center session, its answer is recorded, and no second session is launched for it."""
