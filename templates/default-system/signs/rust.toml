@@ -1,0 +1,5 @@
+language = "rust"
+extensions = ["rs"]
+method = "rust_attributes"
+# Rust types are not widened this way, so the project card says "types not checked".
+type_widening = []
