@@ -9,6 +9,7 @@ use kapel_system::record::Author;
 use kapel_system::system::System;
 
 use crate::systemauthored::{NotApplied, take, word_needed};
+use crate::systemwaits::{ITEM_PREFIX, wait_for_word};
 use crate::systemword::{Asked, systems_from_journal};
 
 /// The session prefix that marks a change made by the program.
@@ -74,11 +75,37 @@ pub fn update_to_shipped(core: &mut Core, shipped: &System) -> Result<Update, St
     }
 }
 
+/// Like `update_to_shipped`, but a system the program cannot update is offered to the owner as a waiting item,
+/// once per shipped package version: an answered or dropped offer is never raised again (R-155, R-021, R-088).
+pub fn update_or_offer(core: &mut Core, shipped: &System) -> Result<Update, String> {
+    let update = update_to_shipped(core, shipped)?;
+    let reason = match update {
+        Update::NeedsWord => "the shipped default system is newer than the one recorded",
+        Update::OwnerChanged => "the shipped default system is newer than your changed system",
+        Update::Unchanged | Update::Applied => return Ok(update),
+    };
+    let number = format!("shipped-{}", shipped.version().0);
+    let id = format!("{ITEM_PREFIX}{number}");
+    let offered = core.events_after(0).iter().map(|r| r.event()).any(|event| {
+        let held = event.data.as_ref().and_then(|data| data["id"].as_str());
+        event.kind == "inbox_item_added" && held == Some(id.as_str())
+    });
+    if !offered {
+        let text = serde_json::to_string(shipped).map_err(|e| e.to_string())?;
+        wait_for_word(core, &number, &shipped.name, &text, reason)?;
+    }
+    Ok(update)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inbox::waiting_from_events;
     use crate::systemauthored::apply_authored;
+    use crate::systemwaits::answered;
     use crate::testdir::TestDir;
+    use crate::word::word_event;
+    use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
     use serde_json::{Value, json};
 
     type R = Result<(), Box<dyn std::error::Error>>;
@@ -169,6 +196,91 @@ mod tests {
         assert_eq!(update_to_shipped(&mut core, &shipped)?, Update::NeedsWord);
         assert_eq!(core.events_after(0), before);
         assert_eq!(std::fs::read(&path)?, bytes);
+        Ok(())
+    }
+
+    fn offers(core: &Core) -> usize {
+        core.events_after(0)
+            .iter()
+            .filter(|r| r.event().kind == "inbox_item_added")
+            .count()
+    }
+
+    #[test]
+    fn a_security_update_is_offered_once() -> R {
+        let dir = TestDir::new("systemupdate", "offer")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        apply_authored(
+            &mut core,
+            "system-1",
+            None,
+            &with_security(1, "old", true, "same").to_string(),
+        )?;
+        let shipped: System = serde_json::from_value(with_security(2, "new", true, "same"))?;
+        assert_eq!(update_or_offer(&mut core, &shipped)?, Update::NeedsWord);
+        assert_eq!(update_or_offer(&mut core, &shipped)?, Update::NeedsWord);
+        let waiting = waiting_from_events(core.events_after(0));
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].id, "system-word/shipped-2");
+        Ok(())
+    }
+
+    #[test]
+    fn a_changed_system_is_offered_once() -> R {
+        let dir = TestDir::new("systemupdate", "offerowner")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        apply_authored(&mut core, "system-1", None, &file(1, &[("a", "old")]).to_string())?;
+        let mine = file(1, &[("a", "mine")]).to_string();
+        apply_authored(&mut core, "system-2", Some("default"), &mine)?;
+        let shipped: System = serde_json::from_value(file(2, &[("a", "new")]))?;
+        assert_eq!(update_or_offer(&mut core, &shipped)?, Update::OwnerChanged);
+        assert_eq!(update_or_offer(&mut core, &shipped)?, Update::OwnerChanged);
+        assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_dropped_offer_is_not_raised_again() -> R {
+        let dir = TestDir::new("systemupdate", "dropped")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        apply_authored(
+            &mut core,
+            "system-1",
+            None,
+            &with_security(1, "old", true, "same").to_string(),
+        )?;
+        let shipped: System = serde_json::from_value(with_security(2, "new", true, "same"))?;
+        update_or_offer(&mut core, &shipped)?;
+        let subject = Subject {
+            project: "kapel".into(),
+            target: "default".into(),
+        };
+        let kind = WordKind::SecurityBan;
+        let word = OwnerWord {
+            kind,
+            text: "no".into(),
+            subject,
+            at_ms: 7,
+            verdict: Some(Verdict::No),
+            reason: None,
+            plan_change: None,
+        };
+        core.record(word_event(&word))?;
+        answered(&mut core, "system-word/shipped-2")?;
+        assert_eq!(update_or_offer(&mut core, &shipped)?, Update::NeedsWord);
+        assert_eq!(offers(&core), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn an_applied_or_unchanged_update_records_no_item() -> R {
+        let dir = TestDir::new("systemupdate", "noitem")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        apply_authored(&mut core, "system-1", None, &file(1, &[("a", "old")]).to_string())?;
+        let shipped: System = serde_json::from_value(file(2, &[("a", "new")]))?;
+        assert_eq!(update_or_offer(&mut core, &shipped)?, Update::Applied);
+        assert_eq!(update_or_offer(&mut core, &shipped)?, Update::Unchanged);
+        assert_eq!(offers(&core), 0);
         Ok(())
     }
 }
