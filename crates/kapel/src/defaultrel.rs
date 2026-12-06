@@ -100,9 +100,13 @@ mod tests {
         use std::process::Command;
         let dir = std::env::temp_dir().join(format!("kapel-sbom-{}", std::process::id()));
         std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
-        let script = dir.join("check.sh");
-        std::fs::write(&script, CHECKS[0].1).map_err(|x| x.to_string())?;
-        let run = || Command::new("bash").arg(&script).current_dir(&dir).output();
+        let run = || {
+            Command::new("bash")
+                .arg("-c")
+                .arg(CHECKS[0].1)
+                .current_dir(&dir)
+                .output()
+        };
         let missing = run().map_err(|x| x.to_string())?;
         assert_eq!(missing.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&missing.stdout).contains("no lock file"));
