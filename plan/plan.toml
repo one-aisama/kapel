@@ -29965,3 +29965,15 @@ files = ["crates/kapel-wire/src/systemupdate.rs"]
 size = 50
 check = "cargo test -p kapel-wire systemupdate"
 what = """R-021, R-155. In crates/kapel-wire/src/systemupdate.rs add the test (and any code still missing) that a changed text of a security-class element of the shipped system gives Update::NeedsWord with the journal bytes unchanged, and that a security element whose enabled flag differs does the same; non-security changes in the same update are not recorded either (all or nothing). If the first part already returns NeedsWord, this part is the tests only plus any fix they show."""
+
+# ---------- cut of U-2657 by the center: the check of the unit was not runnable (cargo takes one filter before the separator); code is done on the draft branch. U-2657 dropped; its draft is on unit/U-2657.
+
+[[unit]]
+id = "U-2701"
+item = "P-038"
+title = "Center launches use the connection's chosen model and effort"
+deps = ["U-2656"]
+files = ["crates/kapel/src/centerlaunch.rs", "crates/kapel/src/pagescreation.rs"]
+size = 90
+check = "cargo test -p kapel -- centerlaunch pagescreation"
+what = """R-013, R-140. Call connectionstart::apply_choice where the center session of a connection is started: in crates/kapel/src/centerlaunch.rs host_center (on the request's session before start_center, with the connection argument and events) and in crates/kapel/src/pagescreation.rs center_start (on the NewSession built there, with new.connection). The owner's choice wins over the system's role model and the parts' defaults; a session the owner starts with explicit parameters (ownersession.rs) and workers keep theirs. Tests: a center start for a connection with a recorded choice gets that model and effort in its SessionRecord (centerlaunch and creation start each), one without a choice is unchanged."""
