@@ -167,6 +167,7 @@ mod viewdesk;
 pub mod viewpending;
 pub mod viewrebase;
 pub mod wavekeeper;
+pub mod winfiles;
 pub mod wingate;
 pub mod wire_basereview;
 pub mod wire_devices;
