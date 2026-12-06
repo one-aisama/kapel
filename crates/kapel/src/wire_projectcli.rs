@@ -63,7 +63,10 @@ pub fn on_stopped_core(
 /// Registers the project of `project` as a new card; a repeat is an error. A running core is asked to do it.
 pub fn register(journal: &Path, socket: &Path, project: &Path, kind: ProjectKind) -> Result<String, String> {
     let folder = std::fs::canonicalize(project).map_err(|e| format!("{}: {e}", project.display()))?;
-    let args = serde_json::json!({"folder": folder, "kind": kind});
+    let text = folder
+        .to_str()
+        .ok_or_else(|| format!("{}: not a UTF-8 path", folder.display()))?;
+    let args = serde_json::json!({"folder": text, "kind": kind});
     ask_core(socket, "register_project", &args)
         .unwrap_or_else(|| on_stopped_core(journal, socket, |core| register_in(core, project, kind)))
 }
@@ -185,6 +188,7 @@ mod tests {
     use kapel_project::retelling::Retelling;
     use kapel_runs::local::Limiter;
     use kapel_wire::planjournal::record_plan_file;
+    use std::io::{BufRead, Write};
     use std::time::Duration;
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
@@ -306,9 +310,27 @@ mod tests {
     fn a_running_core_is_asked_to_register_and_a_step_is_refused() -> Outcome {
         let dir = Dir::new("cli-running")?;
         let (journal, socket) = (dir.0.join("j.jsonl"), dir.0.join("s.sock"));
-        let _listener = UnixListener::bind(&socket)?;
-        // The listener never answers: register asks the core and gets no answer, and writes no journal.
-        assert!(register(&journal, &socket, &dir.0, ProjectKind::New).is_err());
+        let listener = UnixListener::bind(&socket)?;
+        // The first connection is the probe of ask_core; the second carries the hello line and the command.
+        let core = std::thread::spawn(move || -> std::io::Result<String> {
+            drop(listener.accept()?);
+            let mut stream = listener.accept()?.0;
+            let mut lines = std::io::BufReader::new(stream.try_clone()?).lines();
+            lines.next().transpose()?;
+            let command = lines.next().transpose()?.unwrap_or_default();
+            writeln!(
+                stream,
+                "{{\"type\":\"hello\",\"version\":1}}\n{{\"type\":\"ack\",\"seq\":1}}"
+            )?;
+            Ok(command)
+        });
+        let answer = register(&journal, &socket, &dir.0, ProjectKind::New);
+        assert_eq!(answer, Ok("sent to the running core, which records it".into()));
+        let sent: serde_json::Value = serde_json::from_str(&core.join().map_err(|_| "listener panicked")??)?;
+        let folder = std::fs::canonicalize(&dir.0)?;
+        assert_eq!(sent["command"], "register_project");
+        assert_eq!(sent["args"]["folder"], folder.to_str().unwrap_or_default());
+        assert_eq!(sent["args"]["kind"], "new");
         let refused = step(&journal, &socket, &dir.0, "description", &env());
         assert!(refused.is_err_and(|e| e.contains("a core answers")));
         assert!(!journal.exists());
