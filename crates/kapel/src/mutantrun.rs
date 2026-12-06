@@ -179,6 +179,21 @@ mod tests {
     }
 
     #[test]
+    fn a_busy_limiter_gives_the_busy_error_and_no_result() -> Result<(), String> {
+        let dir = TestDir::new("kapel-mutantrun", "busy").map_err(|error| error.to_string())?;
+        let mut ask = ask(&dir)?;
+        ask.list.limiter = Limiter {
+            prefix: ["sh", "-c", "exit 78", "limiter"].map(str::to_owned).to_vec(),
+            busy_code: 78,
+            ..Limiter::default()
+        };
+        let busy = run_mutants(&ask);
+        assert_eq!(busy, Err(crate::mutantlist::BUSY.to_owned()));
+        assert_eq!(gate_exit(&busy), None);
+        Ok(())
+    }
+
+    #[test]
     fn a_run_without_survivors_is_green() {
         assert_eq!(gate_exit(&answer(2, &[])), Some(0));
     }

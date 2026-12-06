@@ -16,6 +16,7 @@ use kapel_wire::systemchecks::{SystemCheck, SystemChecksError};
 use kapel_wire::unitclone::create_unit_folder;
 
 use crate::findingsjournal::{self, CheckFindings};
+use crate::mutantlist::BUSY;
 use crate::mutantlist::ListAsk;
 use crate::mutantrun::{MutantAsk, gate_exit, run_in_clone};
 use crate::suite::{Suites, unrun};
@@ -169,7 +170,7 @@ pub(crate) fn spawn_gate_telling(
                 limiter,
                 timeout: commands.timeout,
             };
-            let exit = match base_of(&units, &unit) {
+            let (exit, busy) = match base_of(&units, &unit) {
                 Some(base) => mutants_exit(
                     &MutantAsk {
                         list,
@@ -185,9 +186,10 @@ pub(crate) fn spawn_gate_telling(
                 ),
                 None => {
                     eprintln!("kapel: no mutants for unit {unit:?}: it has no base");
-                    None
+                    (None, false)
                 }
             };
+            run.limiter_busy |= busy;
             run.gate.steps.push(StepResult { name, exit });
         }
         // A failed removal must not change the result of the gate.
@@ -211,12 +213,13 @@ pub(crate) fn keyed(mut commands: Vec<String>, mutants: Option<&Mutants>) -> Vec
 pub(crate) fn mutants_step(ask: &MutantAsk, cancel: &AtomicBool) -> StepResult {
     StepResult {
         name: "mutants".to_owned(),
-        exit: mutants_exit(ask, cancel),
+        exit: mutants_exit(ask, cancel).0,
     }
 }
 
-/// The exit of the `mutants` step; what survived or failed is told on standard error.
-fn mutants_exit(ask: &MutantAsk, cancel: &AtomicBool) -> Option<i32> {
+/// The exit of the `mutants` step and whether the limiter was too busy to run it (R-072); what
+/// survived or failed is told on standard error.
+fn mutants_exit(ask: &MutantAsk, cancel: &AtomicBool) -> (Option<i32>, bool) {
     let judged = run_in_clone(ask, cancel);
     match &judged {
         Err(error) => eprintln!("kapel: no result for the mutants of {}: {error}", ask.commit),
@@ -225,7 +228,8 @@ fn mutants_exit(ask: &MutantAsk, cancel: &AtomicBool) -> Option<i32> {
         }
         Ok(_) => {}
     }
-    gate_exit(&judged)
+    let busy = judged.as_ref().is_err_and(|error| error == BUSY);
+    (gate_exit(&judged), busy)
 }
 
 #[cfg(test)]
@@ -545,6 +549,55 @@ mod tests {
             assert!(times.contains("a.txt 1\n"), "{times}");
             assert_eq!(std::fs::read_dir(&units)?.count(), 1);
         }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_busy_limiter_at_a_mutant_command_is_a_busy_report() -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new("busymutants")?;
+        let base = temp.git(&["rev-parse", "HEAD"])?;
+        std::fs::write(temp.0.join("repo/x"), "one\n")?;
+        temp.git(&["add", "x"])?;
+        temp.git(&["commit", "-q", "-m", "x"])?;
+        let units = temp.0.join("units");
+        std::fs::create_dir_all(&units)?;
+        std::fs::write(units.join("U-1.base"), base)?;
+        // The limiter lets the check step through and is busy for every later command.
+        let script = format!(
+            "n=$(cat '{0}' 2>/dev/null | wc -l); echo call >> '{0}'; [ $n -ge 1 ] && exit 78; exec \"$@\"",
+            temp.0.join("calls").display()
+        );
+        let limiter = Limiter {
+            prefix: ["sh", "-c", &script, "limiter"].map(str::to_owned).to_vec(),
+            busy_code: 78,
+            ..Limiter::default()
+        };
+        let mutants = Mutants {
+            coverage: "echo x:1".to_owned(),
+            candidates: "echo x:1:c".to_owned(),
+            run: "true".to_owned(),
+            timeout: 30,
+        };
+        let thread = spawn_gate_telling(
+            temp.0.join("repo"),
+            units,
+            "U-1".to_owned(),
+            temp.git(&["rev-parse", "HEAD"])?,
+            vec![step("check", "true", false, 30)],
+            limiter,
+            "demo".to_owned(),
+            Arc::default(),
+            None,
+            Suites::default(),
+            None,
+            Some(mutants),
+        );
+        let run = thread.join().map_err(|_| "the gate thread panicked")?;
+        assert!(run.limiter_busy);
+        assert_eq!(run.gate.outcome(), RunOutcome::NoResult);
+        let got: Vec<_> = run.gate.steps.iter().map(|one| (one.name.as_str(), one.exit)).collect();
+        assert_eq!(got, [("check", Some(0)), ("mutants", None)]);
         Ok(())
     }
 
