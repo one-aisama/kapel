@@ -1,6 +1,6 @@
 //! The check of this device at a start without a project: offers its connection or says what is missing (R-062, R-140).
 
-use crate::devcheck::check_local_device;
+use crate::devcheck::{LocalCheck, check_local_device};
 use kapel_core::core::{Core, CoreError};
 use kapel_device::DeviceId;
 use kapel_device::probecard::missing_for_sessions;
@@ -11,6 +11,8 @@ use kapel_wire::device::device_event;
 use kapel_wire::inbox::{record_item, record_withdrawal, waiting_from_events};
 use kapel_word::{InboxItem, InboxKind};
 use serde_json::{Value, json};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::{Duration, Instant};
 
 /// The id of the inbox item that names the commands this device lacks (R-017).
 const ITEM: &str = "local-programs-missing";
@@ -18,9 +20,89 @@ const ITEM: &str = "local-programs-missing";
 /// Checks this device with the command `claude` and records what follows; what the journal already says is not
 /// repeated.
 pub fn check(core: &mut Core, claude: &str, config_text: &str) -> Result<(), String> {
-    let found = check_local_device(claude, "kapel", "1", config_text)?;
+    apply(core, &check_local_device(claude, "kapel", "1", config_text)?)
+}
+
+/// Records what a check of the local device found.
+fn apply(core: &mut Core, found: &LocalCheck) -> Result<(), String> {
     let missing = missing_for_sessions(&found.card);
     record(core, &found.card.id, &missing).map_err(|e| format!("the record of the local device check: {e}"))
+}
+
+/// How often a rejected local device is checked again (R-062).
+const RECHECK_EVERY: Duration = Duration::from_secs(60);
+
+/// The cadence of the new checks: asks for one once the interval has passed since the last ask.
+pub struct Cadence {
+    every: Duration,
+    last: Option<Instant>,
+}
+
+impl Cadence {
+    pub fn new(every: Duration) -> Cadence {
+        Cadence { every, last: None }
+    }
+
+    /// True when a check is due at `now`; the first call only starts the interval, the start check came before it.
+    pub fn due(&mut self, now: Instant) -> bool {
+        let last = *self.last.get_or_insert(now);
+        let due = now.saturating_duration_since(last) >= self.every;
+        if due {
+            self.last = Some(now);
+        }
+        due
+    }
+}
+
+/// Whether the latest outcome of the local device in the journal is `device_rejected`.
+pub fn rejected(core: &Core) -> bool {
+    let mut events = core.events_after(0).iter().map(|r| r.event());
+    let last = events.rfind(|e| {
+        e.device.as_deref() == Some("local") && matches!(e.kind.as_str(), "device_confirmed" | "device_rejected")
+    });
+    last.is_some_and(|e| e.kind == "device_rejected")
+}
+
+/// The serve loop's watch over a rejected local device: the probe runs on its own thread, the turn records it.
+pub struct LocalWatch {
+    claude: String,
+    config: String,
+    cadence: Cadence,
+    running: Option<Receiver<Result<LocalCheck, String>>>,
+}
+
+impl LocalWatch {
+    pub fn new(claude: String, config: String) -> LocalWatch {
+        LocalWatch {
+            claude,
+            config,
+            cadence: Cadence::new(RECHECK_EVERY),
+            running: None,
+        }
+    }
+
+    /// One turn: records a finished probe, or starts one when the device is rejected and a check is due.
+    pub fn tick(&mut self, core: &mut Core) {
+        if let Some(running) = &self.running {
+            match running.try_recv() {
+                Ok(found) => {
+                    self.running = None;
+                    if let Err(error) = found.and_then(|found| apply(core, &found)) {
+                        eprintln!("kapel serve: the local device is not checked: {error}");
+                    }
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => self.running = None,
+            }
+            return;
+        }
+        if rejected(core) && self.cadence.due(Instant::now()) {
+            let (claude, config) = (self.claude.clone(), self.config.clone());
+            let (send, receive) = channel();
+            std::thread::spawn(move || send.send(check_local_device(&claude, "kapel", "1", &config)));
+            self.running = Some(receive);
+        }
+    }
 }
 
 /// The outcome, the inbox item and the first connection that follow from the missing commands.
@@ -150,6 +232,38 @@ mod tests {
         live.recheck_local(&mut core);
         assert_eq!(data_of(&core, "device_confirmed"), [Some(json!({}))]);
         assert!(waiting_from_events(core.events_after(0)).is_empty());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod cadence_tests {
+    use super::*;
+    use crate::testdir::TestDir;
+
+    #[test]
+    fn a_check_is_due_only_after_the_interval() {
+        let mut cadence = Cadence::new(Duration::from_secs(60));
+        let start = Instant::now();
+        assert!(!cadence.due(start));
+        assert!(!cadence.due(start + Duration::from_secs(59)));
+        assert!(cadence.due(start + Duration::from_secs(60)));
+        assert!(!cadence.due(start + Duration::from_secs(61)));
+    }
+
+    #[test]
+    fn only_a_rejected_latest_outcome_asks_for_a_check() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-localready", "cadence")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let id = DeviceId::new("local").map_err(|e| e.to_string())?;
+        assert!(!rejected(&core));
+        core.record(device_event("device_rejected", &id, json!({})))?;
+        assert!(rejected(&core));
+        core.record(device_event("device_confirmed", &id, json!({})))?;
+        assert!(!rejected(&core));
+        let mut watch = LocalWatch::new("claude".to_string(), String::new());
+        watch.tick(&mut core);
+        assert!(watch.running.is_none());
         Ok(())
     }
 }

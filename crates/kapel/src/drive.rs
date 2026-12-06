@@ -6,6 +6,7 @@ use crate::devdesk::{DeviceDesk, Verdict};
 use crate::devload::MeasuredLoads;
 use crate::host::Host;
 use crate::journalgate::JournalGate;
+use crate::localready::LocalWatch;
 use crate::ownerstops::OwnerStops;
 use crate::pagescreation::CreationParts;
 use crate::placer::Placer;
@@ -49,7 +50,7 @@ pub fn serve_loop(
     drivers: impl IntoIterator<Item = Driver>,
     pages: Box<dyn Pages>,
 ) -> io::Result<()> {
-    serve_loop_serving(core, socket, stop, every, drivers, pages, Serving::default())
+    serve_loop_serving(core, socket, stop, every, drivers, pages, Serving::default(), None)
 }
 
 /// [`serve_loop`] that also drains `serving` at every tick: the drivers added there are turned with the others,
@@ -62,11 +63,15 @@ pub fn serve_loop_serving(
     drivers: impl IntoIterator<Item = Driver>,
     pages: Box<dyn Pages>,
     serving: Serving,
+    mut local: Option<LocalWatch>,
 ) -> io::Result<()> {
     let mut drivers: Vec<Driver> = drivers.into_iter().collect();
     let mut watch = HealthWatch::default();
     let tick = move |core: &mut Core| {
         health_tick(core, &mut watch, !drivers.is_empty());
+        if let Some(local) = &mut local {
+            local.tick(core);
+        }
         serving.drain(&mut drivers);
         for driver in &mut drivers {
             report(&driver.turn(core));
@@ -1283,8 +1288,9 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let (socket, flag, handle) = (dir.join("core.sock"), stop.clone(), serving.clone());
         let every = Duration::from_millis(10);
-        let server =
-            std::thread::spawn(move || serve_loop_serving(core, &socket, flag, every, None, Box::new(NoPages), handle));
+        let server = std::thread::spawn(move || {
+            serve_loop_serving(core, &socket, flag, every, None, Box::new(NoPages), handle, None)
+        });
         let deadline = Instant::now() + Duration::from_secs(10);
         let waits = |done: &mut dyn FnMut() -> bool| {
             while !done() && !server.is_finished() && Instant::now() < deadline {
