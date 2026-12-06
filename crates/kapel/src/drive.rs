@@ -66,7 +66,7 @@ pub fn serve_loop_serving(
     let mut drivers: Vec<Driver> = drivers.into_iter().collect();
     let mut watch = HealthWatch::default();
     let tick = move |core: &mut Core| {
-        health_tick(core, &mut watch);
+        health_tick(core, &mut watch, !drivers.is_empty());
         serving.drain(&mut drivers);
         for driver in &mut drivers {
             report(&driver.turn(core));
