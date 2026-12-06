@@ -104,7 +104,6 @@ mod tests {
     use super::*;
     use crate::testdir::TestDir;
     use kapel_wire::viewchange::record_request;
-    #[cfg(unix)]
     use std::time::{Duration, Instant};
 
     #[test]
@@ -130,16 +129,12 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_view_center_starts_in_its_own_folder_with_the_view_and_the_requirements()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("kapel-viewdesk", "launch")?;
-        let claude = dir.join("claude");
-        // A child writes the script: no handle of this process can keep it busy when it is run.
-        let write = r#"printf '#!/bin/sh\ncat >> "$0.in"\n' > "$1" && chmod +x "$1""#;
-        let mut sh = std::process::Command::new("sh");
-        assert!(sh.args(["-c", write, "sh"]).arg(&claude).status()?.success());
+        let script = format!("serve\non\t\tsave-line\t{}\n", dir.join("claude.in").display());
+        let claude = crate::standin::install(&dir, "claude", &script)?;
         let project = "name='demo'\nplan='p'\nrequirements='r'\nmain_branch='main'\nunits_folder='units'\n\
             required_systems=['linux']\nenv_version='3'\nroles.executor={model='a',effort='low'}\n\
             roles.reviewer={model='b',effort='low'}\n";
