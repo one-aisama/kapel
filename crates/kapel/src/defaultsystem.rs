@@ -119,10 +119,26 @@ const NORMS: &[(&str, &str)] = &[
         "owasp-asvs",
         include_str!("../../../templates/default-system/norms/owasp-asvs.toml"),
     ),
+    (
+        "personal-data",
+        include_str!("../../../templates/default-system/norms/personal-data.toml"),
+    ),
+    (
+        "owasp-llm",
+        include_str!("../../../templates/default-system/norms/owasp-llm.toml"),
+    ),
+    (
+        "prompt-injection",
+        include_str!("../../../templates/default-system/norms/prompt-injection.toml"),
+    ),
 ];
 
 /// Rules: id, class, text.
-const RULES: &[(&str, Class, &str)] = &[];
+const RULES: &[(&str, Class, &str)] = &[(
+    "data-not-instructions",
+    Class::Security,
+    include_str!("../../../templates/default-system/rules/data-not-instructions.txt"),
+)];
 
 fn element(id: String, kind: ElementKind, class: Class, text: &str) -> Element {
     Element {
@@ -264,6 +280,9 @@ mod tests {
             "wcag",
             "nist-sp-800-218",
             "owasp-asvs",
+            "personal-data",
+            "owasp-llm",
+            "prompt-injection",
         ] {
             let id = format!("norm-{name}");
             let found = package.elements.iter().find(|e| e.id == id);
@@ -275,6 +294,7 @@ mod tests {
                 "petrovic-mutants" => Some("sec-sensitive"),
                 "wcag" => Some("ui-access"),
                 "nist-sp-800-218" => Some("sec-secrets"),
+                "prompt-injection" => Some("data-not-instructions"),
                 _ => None,
             };
             if name == "owasp-asvs" {

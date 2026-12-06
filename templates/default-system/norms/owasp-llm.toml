@@ -1,0 +1,7 @@
+name = "owasp-llm"
+version = "list for model applications"
+
+[[clauses]]
+id = "model-products"
+title = "products that call models"
+elements = []
