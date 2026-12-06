@@ -102,16 +102,30 @@ impl FileSource for RemoteFiles {
 
     fn sources(&self) -> Result<(Vec<SourceFile>, bool), String> {
         let patterns: Vec<String> = EXTENSIONS.iter().map(|extension| format!("*.{extension}")).collect();
-        let head = ["-C", &self.folder, "grep", "-I", "-n", "--untracked", "-e", "", "--"];
+        let head = [
+            "-C",
+            &self.folder,
+            "grep",
+            "-I",
+            "-n",
+            "-z",
+            "--untracked",
+            "-e",
+            "",
+            "--",
+        ];
         let args: Vec<&str> = head.into_iter().chain(patterns.iter().map(String::as_str)).collect();
         let output = self.remote.git(&args, &[], b"")?;
+        if output.code == 1 && output.stdout.is_empty() {
+            return Ok((Vec::new(), false));
+        }
         if output.code != 0 {
             return Err(format!("git grep failed on the device with exit code {}", output.code));
         }
         let mut texts: BTreeMap<&str, String> = BTreeMap::new();
         let stdout = String::from_utf8_lossy(&output.stdout);
         for line in stdout.lines() {
-            let mut parts = line.splitn(3, ':');
+            let mut parts = line.splitn(3, '\0');
             if let (Some(path), Some(_number), Some(text)) = (parts.next(), parts.next(), parts.next()) {
                 let file = texts.entry(path).or_default();
                 file.push_str(text);
@@ -154,7 +168,10 @@ mod tests {
 
     #[test]
     fn the_listing_rebuilds_files_in_line_order_and_a_cap_or_failure_is_reported() {
-        let list = Fixture::new("list-a", r"printf 'a.rs:1:fn a() {}\nb.md:1:# b\na.rs:2:  x: 1\n'");
+        let list = Fixture::new(
+            "list-a",
+            r"printf 'a.rs\000001\000fn a() {}\nb.md\0001\000# b\na.rs\0002\000  x: 1\n'",
+        );
         let (listed, cut) = RemoteFiles::new(Arc::new(list.remote()), "/w".to_string())
             .sources()
             .unwrap();
@@ -163,18 +180,33 @@ mod tests {
         assert!(!cut);
         let many = Fixture::new(
             "list-b",
-            r#"i=0; while [ $i -le 5000 ]; do echo "f$i.rs:1:x"; i=$((i+1)); done"#,
+            r#"i=0; while [ $i -le 5000 ]; do printf "f$i.rs\\0001\\000x\\n"; i=$((i+1)); done"#,
         );
         let (listed, cut) = RemoteFiles::new(Arc::new(many.remote()), "/w".to_string())
             .sources()
             .unwrap();
         assert_eq!((listed.len(), cut), (5000, true));
-        let bad = Fixture::new("list-c", "echo 'secret text' >&2; echo 'a.rs:1:secret'; exit 3");
+        let bad = Fixture::new("list-c", "echo 'secret text' >&2; echo 'a.rs'; exit 3");
         let error = RemoteFiles::new(Arc::new(bad.remote()), "/w".to_string())
             .sources()
             .err()
             .unwrap_or_default();
         assert!(error.contains("exit code 3") && !error.contains("secret"), "{error}");
+    }
+
+    #[test]
+    fn an_empty_match_is_an_empty_listing_and_odd_paths_stay_unchanged() {
+        let none = Fixture::new("list-d", "exit 1");
+        let (listed, cut) = RemoteFiles::new(Arc::new(none.remote()), "/w".to_string())
+            .sources()
+            .unwrap();
+        assert!(listed.is_empty() && !cut);
+        let odd = Fixture::new("list-e", r"printf 'a:b.rs\0001\000x\ndocs/pl\303\241n.md\0001\000y\n'");
+        let (listed, _) = RemoteFiles::new(Arc::new(odd.remote()), "/w".to_string())
+            .sources()
+            .unwrap();
+        let paths: Vec<&str> = listed.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["a:b.rs", "docs/plán.md"]);
     }
 
     #[test]
