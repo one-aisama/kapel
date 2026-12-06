@@ -53,6 +53,10 @@ pub struct MergeAsk {
 }
 
 /// What the thread found; `old` is the commit the merge started from.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one value per merge run, nearly always the large one"
+)]
 pub enum Checked {
     Conflict {
         old: String,
