@@ -103,6 +103,9 @@ pub(crate) fn security_level_note(project: &str, events: &[Recorded]) -> String 
     note
 }
 
+/// The start of the error of a Base version step refused only because the review did not pass.
+pub const REVIEW_FAILED: &str = "the review did not pass: ";
+
 /// What the steps run besides reading files.
 pub struct StepEnv {
     /// The claude program of the project review.
@@ -205,7 +208,10 @@ pub fn record_step(
                 number: 1,
                 review_passed,
             };
-            let mut event = record(evidence).map_err(|error| format!("{error}: {review}"))?;
+            let mut event = record(evidence).map_err(|error| {
+                let marker = if review_passed { "" } else { REVIEW_FAILED };
+                format!("{marker}{error}: {review}")
+            })?;
             if let Some(data) = event.data.as_mut().and_then(serde_json::Value::as_object_mut) {
                 data.insert(
                     "requirements_sha256".into(),

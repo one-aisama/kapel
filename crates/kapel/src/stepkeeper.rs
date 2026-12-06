@@ -6,11 +6,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use kapel_core::core::Core;
-use kapel_journal::{Recorded, Who};
+use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
 use kapel_project::steplog::progress;
 use kapel_runs::local::Limiter;
 use kapel_sessions::Registry;
+use sha2::{Digest, Sha256};
 
 use crate::host::Host;
 use crate::remoteclone::RemoteRepo;
@@ -136,6 +137,41 @@ impl StepKeeper {
         self.running = Some(run);
     }
 
+    /// Journals a failed Base version review as one round.
+    fn record_failed_review(
+        folder: &std::path::Path,
+        core: &mut Core,
+        project: &str,
+        review: &str,
+    ) -> Result<(), String> {
+        let (repo, file) = crate::projectfiles::read_local(folder)?;
+        let text = std::fs::read(repo.join(file.requirements)).map_err(|error| error.to_string())?;
+        let who = Who {
+            role: Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        };
+        let data =
+            serde_json::json!({ "requirements_sha256": format!("{:x}", Sha256::digest(text)), "review": review });
+        let event = Event {
+            seq: 0,
+            kind: "base_review_failed".into(),
+            project: project.into(),
+            who,
+            unit: None,
+            attempt: None,
+            run: None,
+            device: None,
+            commit: None,
+            package_version: None,
+            outcome: None,
+            cause: None,
+            data: Some(data),
+        };
+        core.record(event).map(drop).map_err(|error| format!("{error:?}"))
+    }
+
     /// Applies what a finished attempt gave.
     fn returned(&mut self, core: &mut Core, project: &str, run: Running) -> Result<(), String> {
         let (number, step, words) = (run.number.clone(), run.step, run.words);
@@ -157,6 +193,10 @@ impl StepKeeper {
                 session.waits(step);
             }
             Some(Attempt::Retry(text)) => session.retry(text, project, core.events_after(0), self.pause),
+            Some(Attempt::ReviewFailed(text)) => {
+                Self::record_failed_review(&self.folder, core, project, &text)?;
+                session.refused(step, tip, words, text, project, core.events_after(0));
+            }
             Some(Attempt::Refused(text)) => {
                 session.refused(step, tip, words, text, project, core.events_after(0));
             }
@@ -346,6 +386,37 @@ mod tests {
         assert_eq!(progress("demo", core.events_after(0)).next(), Some(Step::Stack));
         let told = keeper.sessions["creation-1"].told.len();
         assert_eq!(told, 1);
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn each_failed_review_on_changed_requirements_is_journaled_as_a_round() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::basereviewrounds::failed_rounds;
+        use crate::wire_rebaseline::tests::{based, stand_in};
+        let dir = Dir::new("keeper-rounds")?;
+        crate::remoteclone::core_git(&dir.0, &["init", "-q", "-b", "main"])?;
+        let mut events = based(&dir, "old")?;
+        events.pop();
+        let mut core = Core::open(&dir.0.join("keeper.jsonl"))?;
+        for recorded in events {
+            core.record(recorded.event().clone())?;
+        }
+        let claude = stand_in(&dir.0, "fail")?.claude;
+        let host = Host::new()?;
+        let mut keeper = StepKeeper::new(dir.0.clone(), claude, Limiter::default());
+        let file = dir.0.join("requirements.md");
+        for round in 1..=2 {
+            assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::BaseVersion));
+            assert_eq!(failed_rounds(core.events_after(0), "demo"), round);
+            let text = std::fs::read_to_string(&file)?;
+            std::fs::write(&file, format!("{text}\n"))?;
+        }
+        let kinds = core
+            .events_after(0)
+            .iter()
+            .filter(|e| e.event().kind == "base_review_failed");
+        assert_eq!(kinds.count(), 2);
         Ok(())
     }
 
