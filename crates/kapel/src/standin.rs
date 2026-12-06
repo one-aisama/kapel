@@ -148,7 +148,8 @@ mod tests {
     }
 
     fn fresh_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("kapel-standin-{tag}-{}", std::process::id()));
+        let base = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
+        let dir = base.join(format!("kapel-standin-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::create_dir_all(&dir);
         dir
