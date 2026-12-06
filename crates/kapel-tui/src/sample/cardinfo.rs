@@ -51,6 +51,7 @@ impl Default for State {
             ],
             system: "Standard build".to_owned(),
             networked: false,
+            types_not_checked: Vec::new(),
             sessions_total: Some(12),
             jobs_total: Some(40),
         };

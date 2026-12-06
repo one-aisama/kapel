@@ -397,6 +397,10 @@ impl Live for HostLive {
         self.folder(project).map(pagesdocs::documents).unwrap_or_default()
     }
 
+    fn local_project(&mut self, project: &str) -> Option<kapel_project::localproject::LocalProject> {
+        read_local(self.folder(project)?).ok().map(|(_, file)| file)
+    }
+
     fn repository(&mut self, project: &str) -> Option<String> {
         self.folder(project).and_then(pagesdocs::repository)
     }
