@@ -4,7 +4,7 @@
 use std::process::Command;
 
 /// The one place that decides what a check is: a non-blank line that `bash -n` parses, whose
-/// first word after any leading `VAR=value` assignments is a bash builtin, keyword, function or
+/// first command word (after leading `VAR=value` assignments and `(`, `{`, `!`) is a bash builtin, keyword, function or
 /// program on the PATH, or (with a slash) an existing executable file.
 pub fn startable(check: &str) -> Result<(), String> {
     if check.trim().is_empty() {
@@ -19,13 +19,51 @@ pub fn startable(check: &str) -> Result<(), String> {
             ));
         }
     }
-    let word = check.split_whitespace().find(|w| !is_assignment(w)).unwrap_or_default();
+    let word = first_word(check);
     if known_word(word) {
         return Ok(());
     }
     Err(format!(
         "The first word `{word}` of the check is not a program, so a check must be a command, and prose belongs to the text of the unit."
     ))
+}
+
+fn first_word(check: &str) -> &str {
+    let mut rest = check;
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_whitespace() || "({!".contains(c));
+        let (word, tail) = rest.split_at(word_end(rest));
+        if !is_assignment(word) {
+            return word;
+        }
+        rest = tail.trim_start_matches(|c: char| c.is_whitespace() || ";&|)".contains(c));
+    }
+}
+
+/// Where the word at the start of `text` ends: quotes, escapes, `$(..)` and `=(..)` stay inside.
+fn word_end(text: &str) -> usize {
+    let mut quote = None;
+    let mut depth = 0usize;
+    let mut previous = ' ';
+    let mut chars = text.char_indices();
+    while let Some((at, c)) = chars.next() {
+        match (quote, c) {
+            (Some('\''), '\'') => quote = None,
+            (Some('\''), _) => {}
+            (_, '\\') => {
+                chars.next();
+            }
+            (Some(open), _) if c == open => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'' | '`') => quote = Some(c),
+            (None, '(') if depth > 0 || matches!(previous, '$' | '=') => depth += 1,
+            (None, ')') if depth > 0 => depth -= 1,
+            (None, _) if depth == 0 && (c.is_whitespace() || ";&|()<>".contains(c)) => return at,
+            (None, _) => {}
+        }
+        previous = c;
+    }
+    text.len()
 }
 
 fn is_assignment(word: &str) -> bool {
@@ -103,6 +141,18 @@ mod tests {
         #[cfg(unix)]
         assert!(startable("grep -q a b || true").is_ok());
         assert!(startable("cargo test").is_ok());
+    }
+
+    #[test]
+    fn quoted_assignment_is_skipped() {
+        assert!(startable("RUSTFLAGS=\"-D warnings\" cargo test").is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn subshell_and_joined_operator_are_accepted() {
+        assert!(startable("(cd x && cargo test)").is_ok());
+        assert!(startable("true&&cargo test").is_ok());
     }
 
     #[cfg(unix)]
