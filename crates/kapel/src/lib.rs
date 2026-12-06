@@ -67,6 +67,7 @@ pub mod lostline;
 pub mod mergejob;
 mod mergestack;
 pub mod mutantlist;
+pub mod mutantpick;
 pub mod mutantrun;
 pub mod mutantstore;
 mod newcomer;
