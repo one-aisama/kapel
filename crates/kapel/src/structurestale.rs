@@ -25,17 +25,17 @@ pub fn stale(project: &str, events: &[Recorded]) -> Option<Stale> {
     let updated = events.iter().map(Recorded::event);
     let updated = updated.filter(|e| e.project == project && e.kind == STRUCTURE_UPDATED);
     let made = updated.filter_map(|e| u32::try_from(e.data.as_ref()?.get("baseline")?.as_u64()?).ok());
-    let known = made.last().or_else(|| first_baseline(project, events))?;
+    let known = made.next_back().or_else(|| first_baseline(project, events))?;
     if latest <= known {
         return None;
     }
     let prefix = view_why("");
     let mut requirements = BTreeSet::new();
     for entry in entries(project, events).into_iter().filter(|e| e.number > known) {
-        if let Some(id) = entry.why.strip_prefix(&prefix) {
-            if let Some(record) = view_record(events, project, id) {
-                requirements.extend(record.requirements());
-            }
+        if let Some(id) = entry.why.strip_prefix(&prefix)
+            && let Some(record) = view_record(events, project, id)
+        {
+            requirements.extend(record.requirements());
         }
     }
     Some(Stale {
