@@ -10,6 +10,7 @@ pub mod mark;
 pub mod path;
 pub mod place;
 pub mod readfacts;
+pub mod releasefiles;
 pub mod required;
 pub mod results;
 pub mod review;
