@@ -3,6 +3,7 @@
 #[macro_use]
 mod logline;
 
+pub mod asvsgaps;
 mod batchanswer;
 pub mod cardversions;
 pub mod centerdesk;
