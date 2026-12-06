@@ -312,7 +312,7 @@ mod tests {
         let (journal, socket) = (dir.0.join("j.jsonl"), dir.0.join("s.sock"));
         let listener = UnixListener::bind(&socket)?;
         // The first connection is the probe of ask_core; the second carries the hello line and the command.
-        let core = std::thread::spawn(move || -> std::io::Result<String> {
+        let core = std::thread::spawn(move || -> std::io::Result<(String, UnixListener)> {
             drop(listener.accept()?);
             let mut stream = listener.accept()?.0;
             let mut lines = std::io::BufReader::new(stream.try_clone()?).lines();
@@ -322,11 +322,12 @@ mod tests {
                 stream,
                 "{{\"type\":\"hello\",\"version\":1}}\n{{\"type\":\"ack\",\"seq\":1}}"
             )?;
-            Ok(command)
+            Ok((command, listener))
         });
         let answer = register(&journal, &socket, &dir.0, ProjectKind::New);
         assert_eq!(answer, Ok("sent to the running core, which records it".into()));
-        let sent: serde_json::Value = serde_json::from_str(&core.join().map_err(|_| "listener panicked")??)?;
+        let (command, _listener) = core.join().map_err(|_| "listener panicked")??;
+        let sent: serde_json::Value = serde_json::from_str(&command)?;
         let folder = std::fs::canonicalize(&dir.0)?;
         assert_eq!(sent["command"], "register_project");
         assert_eq!(sent["args"]["folder"], folder.to_str().unwrap_or_default());
