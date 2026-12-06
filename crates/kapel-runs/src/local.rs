@@ -234,8 +234,7 @@ pub fn run_gate_telling(
         }
     }
     if let Some(lists) = lists {
-        // Lists that are left over do no harm: no later gate reads them.
-        drop(fs::remove_dir_all(lists));
+        remove_lists(&lists);
     }
     mark_build(sandbox, store);
     run
@@ -256,6 +255,10 @@ fn with_lists(
         return (listed, None);
     };
     let lists = lists_of(folder, &dest, &sandbox.host, cancel);
+    // No list, no folder: the build folder stays as it was.
+    if lists.advisory.is_none() && lists.registry.is_none() {
+        remove_lists(&dest);
+    }
     let named = [
         ("KAPEL_ADVISORY_LIST", lists.advisory),
         ("KAPEL_REGISTRY_LIST", lists.registry),
@@ -266,6 +269,15 @@ fn with_lists(
         }
     }
     (listed, Some(dest))
+}
+
+/// Removes the folder of this gate and `kapel-lists`, if no other gate has one in it.
+fn remove_lists(dest: &Path) {
+    // Lists that are left over do no harm: no later gate reads them.
+    drop(fs::remove_dir_all(dest));
+    if let Some(parent) = dest.parent() {
+        drop(fs::remove_dir(parent));
+    }
 }
 
 /// A folder of this gate's own under `kapel-lists` in `root`. Earlier steps could write to
