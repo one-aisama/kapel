@@ -73,6 +73,7 @@ mod tests {
                 required_systems: vec!["linux".into()],
                 env_version: "1".into(),
                 code_rules: Vec::new(),
+                kinds: Vec::new(),
                 rules_core_limit: None,
                 type_signs: Vec::new(),
                 gate: Vec::new(),
