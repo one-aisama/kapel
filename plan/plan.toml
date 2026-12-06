@@ -28904,3 +28904,75 @@ files = ["templates/default-system/rules/question-tests.txt", "crates/kapel/src/
 size = 95
 check = "cargo test -p kapel-sessions -p kapel"
 what = """Part of R-147 and R-157. Content: templates/default-system/rules/question-tests.txt with the text 'Do the tests cover the boundary values and the invalid inputs of the requirement? Name the requirement and the missing case.' and a rule element id question-tests in crates/kapel/src/defaultsystem.rs (kind Rule, class Quality). Wiring: where the reviewer task is built for a unit (crates/kapel-sessions/src/startreview.rs and its caller in kapel-wire sessionexec.rs; follow the call of build_review_task), collect the added questions of the project's system: the Rule elements whose id starts with 'question-', each only when its switching setting is on; the setting of a question is the one named review_<id minus 'question-'>_question, so question-tests is switched by review_tests_question (effective value over the journal, on or off); the security rules are the Rule elements of class security with their ids (an empty list when none). Pass them to build_review_task_with. Tests: with review_tests_question on the task holds the question text; switched off it does not; the security rule texts appear."""
+
+# ---------- units added by a sub-center for item P-063: SC-115: quarantine of unstable tests and the accessibility check (R-150, R-157)
+
+[[unit]]
+id = "U-2602"
+item = "P-063"
+title = "kapel-gate: unstable tests found by two outcomes on the same input, and the quarantine rule"
+deps = []
+files = ["crates/kapel-gate/src/quarantine.rs", "crates/kapel-gate/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-gate"
+what = """Part of R-150. New module crates/kapel-gate/src/quarantine.rs (add to lib.rs), pure. pub struct Observed (a map: test name and input key to the set of outcomes, outcome is pass or fail); fn observe(&mut self, test: &str, input: &str, pass: bool) -> bool (true when the test now has both outcomes on this input); pub fn unstable(&self) -> Vec<String> (sorted names). pub struct Quarantine (test name to plan item id); pub fn put(&mut self, test: &str, item: &str, known_items: &[String], on: bool) -> Result<(), QuarantineError>: refused when on is false (QuarantineError::Off, 'quarantine is off: no test leaves the gate'), when the item id is blank or not among known_items (QuarantineError::NoItem), or when the test name is blank; pub fn out_of_gate(&self) -> Vec<String>; pub fn count(&self) -> usize; fn release(&mut self, test: &str). Tests: both outcomes on one input is unstable; same outcome twice is not; two outcomes on different inputs is not; put refused without an item, with an unknown item, with quarantine off; the count."""
+
+[[unit]]
+id = "U-2603"
+item = "P-063"
+title = "Journal events for unstable and quarantined tests and their replay"
+deps = ["U-2602"]
+files = ["crates/kapel-journal/src/event.rs", "crates/kapel-wire/src/quarantinelog.rs", "crates/kapel-wire/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel-journal -p kapel-wire"
+what = """Part of R-150. Add two event kinds in the journal the way other kinds are added (crates/kapel-journal/src/event.rs and the place that lists kinds; follow one existing small kind such as the declared_setting_changed one): test_outcome {test, input, pass: bool} (an outcome of one test on one input; input is the commit fingerprint) and test_quarantined {test, item, on: bool} (on true puts the test out of the gate with its plan item, on false releases it). A pure replay in a new module crates/kapel-wire/src/quarantinelog.rs (add to lib.rs): fn replay(events: &[Recorded], project: &str) -> (kapel_gate::quarantine::Observed, kapel_gate::quarantine::Quarantine) folding the events of one project. fn record_quarantine(core: &mut Core, project: &str, test: &str, item: &str, known_items: &[String], setting_on: bool) -> Result<(), ...> that checks with Quarantine::put on the replayed state first and records test_quarantined only when accepted; the setting value is given by the caller. Tests: replay of outcome events gives the unstable test; a quarantine without an item records nothing; with setting off records nothing; replay keeps projects apart."""
+
+[[unit]]
+id = "U-2604"
+item = "P-063"
+title = "Test outcome lines of a suite are recorded and the quarantined tests are given to the gate steps"
+deps = ["U-2603"]
+files = ["crates/kapel-gate/src/testoutcome.rs", "crates/kapel-gate/src/lib.rs", "crates/kapel/src/gatejob.rs"]
+size = 95
+check = "cargo test -p kapel-gate -p kapel"
+what = """Part of R-150. A gate step of the suites may print lines 'test-outcome: <name> | pass' or '| fail' (parse them in a new pure module crates/kapel-gate/src/testoutcome.rs, add to lib.rs: parse_outcomes(output: &str) -> Vec<(String, bool)>, ignoring other lines; a name with a blank part is ignored). In the program (crates/kapel/src/gatejob.rs, where the step outputs are read for findings; follow how finding lines are read) record a test_outcome event per parsed line with the commit as input, and when the setting flaky_quarantine is on write the names of the quarantined tests of the project, one per line, into a file in the gate clone and give its path to every step in the environment variable KAPEL_QUARANTINED (a test runner of the project skips them; the engine does not know runners). With the setting off the variable is not given and no test leaves the gate. Tests: parse_outcomes cases; a step with a quarantined test gets the variable and a file with its name; setting off gives none."""
+
+[[unit]]
+id = "U-2605"
+item = "P-063"
+title = "Metric: tests out of the gate, shown on the project page"
+deps = ["U-2603"]
+files = ["crates/kapel-metrics/src/catalogue.rs", "crates/kapel-metrics/src/load.rs", "crates/kapel-pages/src/metrics.rs"]
+size = 80
+check = "cargo test -p kapel-metrics -p kapel-pages"
+what = """Part of R-150 and R-153. Add the metric tests_out_of_gate to the catalogue (crates/kapel-metrics/src/catalogue.rs: name, definition 'the number of tests that left the gate by quarantine and are not released', source event kind test_quarantined; follow an existing count metric and its load code in crates/kapel-metrics/src/load.rs) and show it in the metrics page crates/kapel-pages/src/metrics.rs with its definition. The catalogue says it has 20 metrics in its header and tests: update the count wherever it is asserted. Tests: a journal with two quarantined tests and one released gives 1 with its definition; no events give 0."""
+
+[[unit]]
+id = "U-2606"
+item = "P-063"
+title = "A check's setting may name a value: it runs only when the setting has it"
+deps = []
+files = ["crates/kapel-env/src/checkscope.rs", "crates/kapel-wire/src/systemchecks.rs"]
+size = 80
+check = "cargo test -p kapel-env -p kapel-wire"
+what = """Part of R-145 and R-157. In crates/kapel-env/src/checkscope.rs the scope line '#kapel setting: <name>' may also be written '#kapel setting: <name>=<value>' (no spaces around '='): CheckScope gets a field setting_value: Option<String>; a blank name or blank value is a ScopeProblem. In crates/kapel-wire/src/systemchecks.rs a check with a setting_value stays in the gate only when the effective value of the setting equals it; a check with only a name keeps the old rule (off or none switches it off). Tests: scope parse of both forms and of the blank cases; a check with ui_accessibility=check is in the gate when the value is check and out when it is text or off."""
+
+[[unit]]
+id = "U-2607"
+item = "P-063"
+title = "A check applies only to a project whose file says it has the key set"
+deps = ["U-2606"]
+files = ["crates/kapel-env/src/checkscope.rs", "crates/kapel-wire/src/systemchecks.rs", "crates/kapel-wire/src/projectflag.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-project/src/localproject.rs"]
+size = 90
+check = "cargo test -p kapel-env -p kapel-wire -p kapel-project"
+what = """Part of R-157. In crates/kapel-env/src/checkscope.rs add the scope line '#kapel when: <key>' (CheckScope field when_key: Option<String>, a blank key is a ScopeProblem, repeated line is RepeatedKey). The project file .kapel/project.toml gets an optional boolean key user_interface (crates/kapel-project/src/localproject.rs, default false). In crates/kapel-wire/src/systemchecks.rs the check stays in the gate only when the project file at the base has the named boolean key true: read it with a small fn project_flag(repo: &Path, base: &str, key: &str) -> bool in a new module crates/kapel-wire/src/projectflag.rs (add to lib.rs; git show of the file at base, no file is false, only user_interface and keys read from the same table, any boolean key). Tests: scope parse; a check with 'when: user_interface' is out for a project without the key and in for a project with it true."""
+
+[[unit]]
+id = "U-2608"
+item = "P-063"
+title = "Default system: the accessibility check and its rule, for a project with a user interface"
+deps = ["U-2606", "U-2607"]
+files = ["templates/default-system/checks/ui_accessibility.sh", "crates/kapel/src/defaultsystem.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """Part of R-157. Content: templates/default-system/checks/ui_accessibility.sh, a shell script of the gate step with the scope lines '#kapel setting: ui_accessibility=check', '#kapel when: user_interface', '#kapel step: gate'; it reads the key accessibility_command of the table in .kapel/project.toml of the project (a command string; use grep and sed only) and runs it; a missing key makes it print 'finding: .kapel/project.toml | no accessibility_command declared for the user interface (WCAG 2.2)' and exit 1; the exit code of the command is the exit code. Add a CHECKS list to crates/kapel/src/defaultsystem.rs (name, include_str!) and one Check element per entry (id check-<name>, kind Check, class Quality, enabled). The value text keeps only the existing rule ui-access (no check). Tests: the package validates; the element is a Check with the scope lines parsed by read_scope; a project without user_interface gets no such check in the gate (use systemchecks as in its tests)."""
