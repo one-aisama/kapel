@@ -32,7 +32,7 @@ rust_stack() {
   local out
   out=$(cargo clippy --locked --offline --all-targets --message-format short -- -D clippy::correctness -D clippy::suspicious 2>&1)
   local code=$?
-  if [ "$code" -eq 127 ] || [[ "$out" == *"no such command"* ]]; then
+  if [ "$code" -eq 127 ] || [[ "$out" == *"no such command"* ]] || [[ "$out" == *"is not installed for the toolchain"* ]]; then
     no_analyser cargo-clippy
     return
   fi

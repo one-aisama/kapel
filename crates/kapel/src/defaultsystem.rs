@@ -669,7 +669,9 @@ mod tests {
         std::fs::create_dir_all(dir.join("bin")).map_err(|x| x.to_string())?;
         let script = dir.join("check.sh");
         std::fs::write(&script, CHECKS[6].3).map_err(|x| x.to_string())?;
-        std::fs::write(dir.join(file), "").map_err(|x| x.to_string())?;
+        for name in file.split(',') {
+            std::fs::write(dir.join(name), "").map_err(|x| x.to_string())?;
+        }
         if !program.is_empty() {
             let tool = dir.join(program);
             std::fs::create_dir_all(tool.parent().ok_or("no parent")?).map_err(|x| x.to_string())?;
@@ -716,6 +718,25 @@ mod tests {
         assert_eq!(code, 78);
         assert!(
             out.contains("missing-tool: cargo-clippy\n") && !out.contains("finding"),
+            "{out}"
+        );
+        let (code, out) = analyse(
+            "not-installed",
+            "Cargo.toml",
+            cargo,
+            "",
+            "error: cargo-clippy is not installed for the toolchain stable",
+            1,
+        )?;
+        assert_eq!(code, 78);
+        assert!(
+            out.contains("missing-tool: cargo-clippy\n") && !out.contains("finding"),
+            "{out}"
+        );
+        let (code, out) = analyse("mixed", "Cargo.toml,pyproject.toml", cargo, "", wrong, 101)?;
+        assert_eq!(code, 1);
+        assert!(
+            out.contains("finding: src/lib.rs:7 | error: this is wrong") && out.contains("missing-tool: bandit\n"),
             "{out}"
         );
         let (code, out) = analyse("no-cargo", "Cargo.toml", "", "", "", 0)?;
