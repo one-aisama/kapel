@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::projectfiles::load_project_or;
 use crate::reviewevents::review_events;
 use crate::wire_basereview::{review_record, review_requirements};
-use crate::wire_steps::StepEnv;
+use crate::wire_steps::{StepEnv, form_report};
 use kapel_core::core::Core;
 use kapel_gate::mark::Fingerprint;
 use kapel_gate::review::{ReviewerFacts, Verdict};
@@ -14,7 +14,7 @@ use kapel_journal::{Event, Recorded, Who};
 use kapel_project::baselinelog;
 use kapel_reqs::baseline::History;
 use kapel_reqs::doc::{self, Heading};
-use kapel_reqs::{form, view};
+use kapel_reqs::view;
 use kapel_sessions::NewEvent;
 use kapel_wire::inbox::{record_item, waiting_from_events};
 use kapel_wire::planrebuild::from_journal;
@@ -80,7 +80,7 @@ pub fn make_rebaseline(
     let files = load_project_or(project_dir, |name| from_journal(events, name)).map_err(Stop::Refused)?;
     let project = files.file.name.as_str();
     let refused = |error: String| Stop::Refused(format!("re-baseline refused: {error}"));
-    let report = form::check(&files.requirements);
+    let report = form_report(events, project, &files.repo, &files.requirements).map_err(refused)?;
     if report.exit_code() != 0 {
         return Err(refused(format!("the form check is red\n{report}")));
     }
