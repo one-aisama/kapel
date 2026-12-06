@@ -189,6 +189,7 @@ fn start(
         base,
         prepared: Arc::clone(&prepared),
         suites: Suites::of(&parts.project, events),
+        trailers: None,
     };
     let waited = Arc::new(AtomicBool::new(false));
     let steps = steps_of_change(parts, &unit, events, changed.as_deref());
