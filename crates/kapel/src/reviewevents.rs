@@ -3,7 +3,7 @@
 use kapel_sessions::{NewEvent, SessionRecord, created_event};
 use serde_json::json;
 
-/// The events of a finished review: the session created, its start, its result and its end.
+/// The events of a finished review: the session created, its start, and its result, which closes it.
 pub fn review_events(project: &str, record: &SessionRecord, passed: bool, text: &str) -> Vec<NewEvent> {
     let created = created_event(record, project);
     let later = |kind: &str, data| NewEvent {
@@ -14,12 +14,11 @@ pub fn review_events(project: &str, record: &SessionRecord, passed: bool, text: 
     let data = json!({"session": record.number, "is_error": false});
     vec![
         created.clone(),
-        later("session_init", data.clone()),
+        later("session_init", data),
         later(
             "session_result",
             json!({"session": record.number, "is_error": false, "passed": passed, "result": text}),
         ),
-        later("session_dropped", data),
     ]
 }
 
@@ -46,6 +45,7 @@ mod tests {
         assert_eq!(entry.record.role, Role::Reviewer);
         assert_eq!(entry.state, Some(SessionState::Finished));
         assert_eq!(registry.list().len(), 1);
+        assert!(registry.anomalies().is_empty());
         Ok(())
     }
 }
