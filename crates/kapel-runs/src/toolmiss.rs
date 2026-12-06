@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-/// Exit code of a check that could not run because a tool is missing.
+/// Exit code of a check that could not run because a tool is missing; not the limiter busy code.
 pub const TOOL_MISSING_EXIT: i32 = 69;
 /// Environment variable naming the report file a check writes.
 pub const REPORT_VAR: &str = "KAPEL_TOOL_REPORT";
