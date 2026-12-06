@@ -46,7 +46,7 @@ fn holds(at: usize, resets_at: Option<u64>, start: Option<usize>, now_secs: u64)
 }
 
 /// The used percent of the default login of this device at `now_secs`, from the readings of any project
-/// that name no connection or one for which `runs_default` is true: the largest of the latest readings of
+/// that name no connection and run on this device, or name one for which `runs_default` is true: the largest of the latest readings of
 /// each kind that still hold, a rejection being 100; `None` without one.
 pub fn default_login_percent(events: &[Recorded], runs_default: impl Fn(&str) -> bool, now_secs: u64) -> Option<u32> {
     let start = events.iter().rposition(|r| r.event().kind == "core_started");
