@@ -163,6 +163,7 @@ pub mod usage;
 pub mod verdictfile;
 mod viewdesk;
 pub mod viewpending;
+pub mod viewrebase;
 pub mod wavekeeper;
 pub mod wingate;
 pub mod wire_basereview;
