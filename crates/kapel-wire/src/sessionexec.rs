@@ -4,7 +4,9 @@ use crate::buildloop::SubcenterAsk;
 use crate::centerapply::rework_note;
 use crate::linestart::{Executor, ExecutorStart, Rejected};
 use crate::rolemodel::system_role_models;
+use crate::runestimate::unit_run_kind;
 use crate::sessionconn::on_connection;
+use crate::settingslog::settings_from_events;
 use crate::subcenterhandoff::{center_number, handover};
 use crate::subcenterlines::{line_owner, review_owner};
 use crate::systemgift::{started_version, system_gift};
@@ -13,6 +15,7 @@ use kapel_env::codeprompt::prompt_section;
 use kapel_env::coderules::CodeRules;
 use kapel_gate::reviewtask::ParentText;
 use kapel_journal::{Recorded, State};
+use kapel_metrics::settings::Settings;
 use kapel_model::Role;
 use kapel_plan::PlanFile;
 use kapel_project::projectsystem::current_system;
@@ -332,7 +335,7 @@ impl<H: Harness> SessionExecutor<H> {
 }
 
 impl<H: Harness> Executor for SessionExecutor<H> {
-    fn needs(&self, unit: &str) -> Result<(RunKind, Requirements), String> {
+    fn needs(&self, unit: &str, events: &[Recorded]) -> Result<(RunKind, Requirements), String> {
         let planned = self.plan.units.iter().find(|u| u.id == unit);
         let needs = match planned.and_then(|u| u.needs.as_deref()) {
             Some(text) => Requirements::from_json(text).map_err(|refused| match refused {
@@ -346,12 +349,21 @@ impl<H: Harness> Executor for SessionExecutor<H> {
             .units
             .iter()
             .any(|u| u.id != unit && u.deps.iter().any(|d| d == unit));
-        let kind = if holds { RunKind::HoldsOtherWork } else { RunKind::Short };
+        let kind = if holds {
+            RunKind::HoldsOtherWork
+        } else {
+            let limit = settings_from_events(events, &self.project)
+                .ok()
+                .and_then(|settings| settings.get("short_run_seconds"))
+                .or_else(|| Settings::default_of("short_run_seconds"))
+                .unwrap_or_default();
+            unit_run_kind(events, &self.project, limit)
+        };
         Ok((kind, needs))
     }
 
     fn must_wait(&mut self, unit: &str) -> bool {
-        let needs = self.needs(unit);
+        let needs = self.needs(unit, &[]);
         needs.is_ok_and(|(_, needs)| self.harness.must_wait(unit, &needs))
     }
 
@@ -459,6 +471,8 @@ pub(crate) mod tests {
     use crate::handin::accept_hand_in;
     use crate::linestart::{LineStart, start_line};
     use crate::pick::LoopContext;
+    use crate::runevents::{record_run_finished, record_run_started};
+    use crate::settingslog::change_setting;
     use crate::status::record_move_in;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
@@ -467,7 +481,7 @@ pub(crate) mod tests {
     use kapel_gate::reviewtask::{answer_section, build_review_task};
     use kapel_journal::Who;
     use kapel_metrics::settings::Settings;
-    use kapel_model::UnitStatus;
+    use kapel_model::{RunOutcome, UnitStatus};
     use kapel_plan::{MoveProof, parse_plan};
     use kapel_project::card::{ProjectKind, register};
     use kapel_project::registry::registration_event;
@@ -750,7 +764,7 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         let held = r#"unit = [{ id = "U-002", item = "P-001", title = "Two", deps = ["U-001"], files = [], size = 10, what = "two" }, "#;
         let holding = PLAN.replace("unit = [", held);
         for (name, plan, kind, os) in [
-            ("os", needing, "short", json!("windows")),
+            ("os", needing, "long", json!("windows")),
             ("holds", holding, "holds_other_work", json!(null)),
         ] {
             let (result, events) = started_under(name, &plan)?;
@@ -760,6 +774,32 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
             let needs = json!({"os": os, "programs": [], "min_memory_mb": 0, "device": null});
             assert_eq!(queued.data, Some(json!({"kind": kind, "needs": needs})));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_run_after_a_long_finished_one_is_queued_as_long() -> R {
+        let dir = TestDir::new("sessionexec", "estimate")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let harness = StandIn {
+            folder: dir.to_string_lossy().into_owned(),
+            number: "S-1".into(),
+            launched: Vec::new(),
+            write_roots: 0,
+            gifts: Vec::new(),
+        };
+        let executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
+        record_run_started(&mut core, "p", RunId(1), "U-000", "a")?;
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        record_run_finished(&mut core, "p", RunId(1), "U-000", Some("a"), RunOutcome::Green)?;
+        let (kind, _) = executor.needs("U-001", core.events_after(0))?;
+        assert_eq!(kind, RunKind::Short);
+        let mut settings = Settings::default();
+        change_setting(&mut core, &mut settings, "p", "short_run_seconds", 0, "owner", "w", 1)?;
+        let (kind, _) = executor.needs("U-001", core.events_after(0))?;
+        assert_eq!(kind, RunKind::Long);
         Ok(())
     }
 
