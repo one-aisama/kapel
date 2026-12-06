@@ -22,6 +22,7 @@ pub mod centerreports;
 mod centerrotation_tests;
 pub mod centerturn;
 pub mod centerwithdraw;
+pub mod checkcmd;
 pub mod codegate;
 pub mod connectionchoice;
 pub mod connectionlife;

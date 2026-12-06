@@ -519,6 +519,7 @@
 | `crates/kapel-wire/src/centerrotation_tests.rs` | Test of the central session hand-over when a connection reaches its limit (R-141). |
 | `crates/kapel-wire/src/centerturn.rs` | Whose turn the central session is: keep it, start the next one on a free connection, or wait (R-141). |
 | `crates/kapel-wire/src/centerwithdraw.rs` | The center withdraws a unit; an item with the owner's view needs the owner's word (R-045, R-047, R-044). |
+| `crates/kapel-wire/src/checkcmd.rs` | Decides whether a unit's check is a command the core can start (R-058, R-051). |
 | `crates/kapel-wire/src/codegate.rs` | The weakened-test and weakened-type checks of a unit as gate steps and journal records (R-052, R-054). |
 | `crates/kapel-wire/src/connectionchoice.rs` | The owner's model and effort of a connection, recorded and folded (R-013, R-140). |
 | `crates/kapel-wire/src/connectionlife.rs` | Connections and the connections of a project, recorded in the journal (R-140, R-099). |
