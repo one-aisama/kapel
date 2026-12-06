@@ -50,6 +50,11 @@ const SETTINGS: &[(&str, Class, &str)] = &[
         include_str!("../../../templates/default-system/settings/dependency_audit.toml"),
     ),
     (
+        "new_dependency_min_age_days",
+        Class::Security,
+        include_str!("../../../templates/default-system/settings/new_dependency_min_age_days.toml"),
+    ),
+    (
         "secret_search",
         Class::Security,
         include_str!("../../../templates/default-system/settings/secret_search.toml"),
@@ -253,6 +258,18 @@ const CHECKS: &[(&str, Class, &str, &str)] = &[
         "gate",
         include_str!("../../../templates/default-system/checks/dependency_audit.sh"),
     ),
+    (
+        "dependency-age-skeleton",
+        Class::Security,
+        "skeleton",
+        include_str!("../../../templates/default-system/checks/dependency_age.sh"),
+    ),
+    (
+        "dependency-age-gate",
+        Class::Security,
+        "gate",
+        include_str!("../../../templates/default-system/checks/dependency_age.sh"),
+    ),
 ];
 
 /// Signs of a language: name, text.
@@ -388,6 +405,19 @@ mod tests {
             let class = elements().into_iter().find(|e| e.id == name).map(|e| e.class);
             assert_eq!(class, Some(Class::Security));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_minimum_age_of_a_new_dependency_is_a_number_of_days() -> Result<(), String> {
+        let d = declared("new_dependency_min_age_days")?;
+        assert_eq!((d.group.as_str(), d.default), ("security", Value::Number(7.0)));
+        assert!(d.norm.is_none() && !d.reason.is_empty());
+        let class = elements()
+            .into_iter()
+            .find(|e| e.id == "new_dependency_min_age_days")
+            .map(|e| e.class);
+        assert_eq!(class, Some(Class::Security));
         Ok(())
     }
 
@@ -531,6 +561,72 @@ mod tests {
         let crlf = "flask==2.0.1\r\n";
         let list = Some("flask|2.0.1|critical|TEST-4\n");
         assert_eq!(audit("crlf", "requirements.txt", crlf, list, "high")?.0, 1);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    fn age(name: &str, list: Option<&str>, days: Option<&str>) -> Result<(i32, String), String> {
+        use std::process::Command;
+        let dir = std::env::temp_dir().join(format!("kapel-age-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        let script = dir.join("check.sh");
+        std::fs::write(&script, CHECKS[4].3).map_err(|x| x.to_string())?;
+        let lock = "[[package]]\nname = \"old\"\nversion = \"1.0.0\"\nsource = \"registry+x\"\n\n[[package]]\nname = \"fresh\"\nversion = \"2.0.0\"\nsource = \"registry+x\"\n\n[[package]]\nname = \"gone\"\nversion = \"3.0.0\"\nsource = \"registry+x\"\n\n[[package]]\nname = \"mine\"\nversion = \"0.1.0\"\n";
+        std::fs::write(dir.join("Cargo.lock"), lock).map_err(|x| x.to_string())?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|x| x.to_string())?
+            .as_secs();
+        let registry = dir.join("registry.txt");
+        let text = format!("old|1.0.0|{}\nfresh|2.0.0|{}\n", now - 90 * 86400, now - 3 * 86400);
+        std::fs::write(&registry, text).map_err(|x| x.to_string())?;
+        let mut command = Command::new("bash");
+        command.arg(&script).current_dir(&dir);
+        match list {
+            Some("<missing>") => command.env("KAPEL_REGISTRY_LIST", dir.join("none")),
+            Some(_) => command.env("KAPEL_REGISTRY_LIST", &registry),
+            None => command.env_remove("KAPEL_REGISTRY_LIST"),
+        };
+        match days {
+            Some(d) => command.env("KAPEL_SETTING_NEW_DEPENDENCY_MIN_AGE_DAYS", d),
+            None => command.env_remove("KAPEL_SETTING_NEW_DEPENDENCY_MIN_AGE_DAYS"),
+        };
+        let out = command.output().map_err(|x| x.to_string())?;
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok((
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+        ))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_dependency_age_refuses_missing_and_too_new_packages() -> Result<(), String> {
+        let (code, out) = age("default", Some("x"), None)?;
+        assert_eq!(code, 1);
+        assert!(!out.contains("old 1.0.0") && !out.contains("mine"), "{out}");
+        assert!(
+            out.contains("finding: ./Cargo.lock:7 | fresh 2.0.0 is newer than 7 days"),
+            "{out}"
+        );
+        assert!(
+            out.contains("finding: ./Cargo.lock:12 | gone 3.0.0 is not in the registry list"),
+            "{out}"
+        );
+        let (code, out) = age("short", Some("x"), Some("2"))?;
+        assert_eq!(code, 1);
+        assert!(!out.contains("fresh") && out.contains("gone"), "{out}");
+        let (code, out) = age("long", Some("x"), Some("100"))?;
+        assert_eq!(code, 1);
+        assert!(out.contains("old 1.0.0 is newer than 100 days"), "{out}");
+        let (code, out) = age("fraction", Some("x"), Some("1.5"))?;
+        assert_eq!(code, 1);
+        assert!(out.contains("finding: - | the age limit 1.5 is not"), "{out}");
+        let (code, out) = age("nolist", None, None)?;
+        let note = "note: dependency age not checked: no registry list prepared";
+        assert_eq!((code, out.trim()), (0, note));
+        let (code, out) = age("unreadable", Some("<missing>"), None)?;
+        assert_eq!((code, out.trim()), (1, "finding: - | registry list unreadable"));
         Ok(())
     }
 
