@@ -680,7 +680,7 @@ mod tests {
         "on\t\"type\":\"user\"\tprint\t{\"type\":\"control_request\",\"request_id\":\"q1\",",
         "\"request\":{\"subtype\":\"can_use_tool\",\"tool_name\":\"AskUserQuestion\",\"input\":{\"questions\":",
         "[{\"question\":\"a?\",\"options\":[{\"label\":\"Blue\"},{\"label\":\"Red\"}],\"multiSelect\":true}]}}}\n",
-        "on\t\"type\":\"control_response\"\tprint\t{\"type\":\"echo\",\"got\":1}\n",
+        "on\t\"answers\":{\"a?\":\"Blue\"}\tprint\t{\"type\":\"echo\",\"got\":\"Blue\"}\n",
     );
 
     /// Polls the host until it has shown `count` events.
@@ -716,7 +716,7 @@ mod tests {
         let seen = polled(&host, 2);
         assert!(matches!(
             seen.as_slice(),
-            [Seen::Answered, Seen::Line(Incoming::Other(_))]
+            [Seen::Answered, Seen::Line(Incoming::Other(echo))] if echo.to_string().contains("Blue")
         ));
         live.close_sessions(&["7".into()]);
         assert!(matches!(polled(&host, 1).as_slice(), [Seen::Closed(None)]));
@@ -781,8 +781,6 @@ mod tests {
         Ok(())
     }
 
-    // Unix-only: runs git in a Unix-only sample folder.
-    #[cfg(unix)]
     #[test]
     fn a_folder_inside_another_repository_is_refused_and_nothing_is_recorded() -> Result<(), Box<dyn std::error::Error>>
     {
