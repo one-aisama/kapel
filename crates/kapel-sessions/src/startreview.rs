@@ -1,9 +1,16 @@
 //! Reviewer start: the review task and the range under review are the starting prompt (R-005, R-057, R-058).
 
 use crate::start::{Refused, StartError, Started, WorkerRequest, admit, refused};
-use kapel_gate::reviewtask::{ParentText, answer_section, build_review_task};
+use kapel_gate::reviewtask::{AddedQuestion, ParentText, answer_section, build_review_task_with};
 use kapel_model::Role;
 use kapel_plan::PlanFile;
+
+/// What the project's system adds to the reviewer's task: questions and security rules (R-147).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Additions {
+    pub questions: Vec<AddedQuestion>,
+    pub security_rules: Vec<(String, String)>,
+}
 
 /// The start of a reviewer of the range `base..commit` of a unit. It gets no write root, so every guarded write is refused.
 pub fn start_reviewer(
@@ -15,8 +22,29 @@ pub fn start_reviewer(
     base: &str,
     commit: &str,
 ) -> Result<Started, Box<Refused>> {
+    start_reviewer_with(
+        req,
+        project,
+        unit_id,
+        plan,
+        parents,
+        (base, commit),
+        &Additions::default(),
+    )
+}
+
+/// `start_reviewer` whose task also holds the added questions and security rules (R-147).
+pub fn start_reviewer_with(
+    req: WorkerRequest,
+    project: &str,
+    unit_id: &str,
+    plan: &PlanFile,
+    parents: &[ParentText],
+    (base, commit): (&str, &str),
+    added: &Additions,
+) -> Result<Started, Box<Refused>> {
     let record = admit(req, Role::Reviewer, project, unit_id)?;
-    match review_task(plan, unit_id, parents) {
+    match review_task(plan, unit_id, parents, added) {
         Ok(task) => Ok(Started {
             prompt: task + &answer_section(base, commit),
             write_roots: Vec::new(),
@@ -47,6 +75,7 @@ pub fn start_batch_reviewer(
     project: &str,
     plan: &PlanFile,
     units: &[BatchReview<'_>],
+    added: &Additions,
 ) -> Result<Started, Box<Refused>> {
     let first = units.first().map_or("", |u| u.unit_id);
     let record = admit(req, Role::Reviewer, project, first)?;
@@ -55,7 +84,7 @@ pub fn start_batch_reviewer(
     }
     let mut prompt = String::new();
     for u in units {
-        match review_task(plan, u.unit_id, u.parents) {
+        match review_task(plan, u.unit_id, u.parents, added) {
             Ok(task) => prompt.push_str(&format!(
                 "## UNIT {}\n{task}The change under review is the commit range `{}..{}`.\n\n",
                 u.unit_id, u.base, u.commit
@@ -72,14 +101,26 @@ pub fn start_batch_reviewer(
 }
 
 /// The review task of a planned unit; `parents` must be its item's parent list, in the same order.
-fn review_task(plan: &PlanFile, unit_id: &str, parents: &[ParentText]) -> Result<String, StartError> {
+fn review_task(
+    plan: &PlanFile,
+    unit_id: &str,
+    parents: &[ParentText],
+    added: &Additions,
+) -> Result<String, StartError> {
     let unknown = || StartError::UnknownUnit(unit_id.to_string());
     let unit = plan.units.iter().find(|u| u.id == unit_id).ok_or_else(unknown)?;
     let item = plan.items.iter().find(|i| i.id == unit.item).ok_or_else(unknown)?;
     if !parents.iter().map(|p| &p.id).eq(&item.parent) {
         return Err(StartError::ParentTexts);
     }
-    build_review_task(&unit.title, &item.title, parents).map_err(|_| StartError::ParentTexts)
+    build_review_task_with(
+        &unit.title,
+        &item.title,
+        parents,
+        &added.questions,
+        &added.security_rules,
+    )
+    .map_err(|_| StartError::ParentTexts)
 }
 
 #[cfg(test)]
@@ -87,6 +128,7 @@ mod tests {
     use super::*;
     use crate::start::tests::request;
     use crate::workerinput::{InputError, WorkerInput};
+    use kapel_gate::reviewtask::build_review_task;
     use kapel_plan::parse_plan;
 
     const PLAN: &str = r#"
@@ -153,7 +195,30 @@ unit = [
                 commit,
             })
             .collect();
-        start_batch_reviewer(req, "p", &plan, &units)
+        start_batch_reviewer(req, "p", &plan, &units, &Additions::default())
+    }
+
+    #[test]
+    fn the_task_of_a_started_reviewer_holds_the_question_only_when_it_is_added() {
+        let plan = parse_plan(PLAN).expect("plan");
+        let question = AddedQuestion {
+            id: "question-tests".into(),
+            text: "Do the tests cover the boundaries?".into(),
+        };
+        let on = Additions {
+            questions: vec![question],
+            security_rules: Vec::new(),
+        };
+        let ps = parents(&["R-1", "R-2"]);
+        let range = ("b0", "c1");
+        let with = start_reviewer_with(reviewer(), "p", "U-001", &plan, &ps, range, &on).expect("on");
+        assert!(
+            with.prompt
+                .contains("question-tests: Do the tests cover the boundaries?")
+        );
+        let off = Additions::default();
+        let without = start_reviewer_with(reviewer(), "p", "U-001", &plan, &ps, range, &off).expect("off");
+        assert!(!without.prompt.contains("Do the tests cover the boundaries?"));
     }
 
     #[test]

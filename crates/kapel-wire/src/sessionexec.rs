@@ -24,20 +24,14 @@ use kapel_project::projectsystem::current_system;
 use kapel_project::systemuse::system_of_unit;
 use kapel_runs::run::{RequirementError, Requirements, RunKind};
 use kapel_sessions::rolemodel::ModelRole;
-use kapel_sessions::startreview::{BatchReview, start_batch_reviewer};
+pub use kapel_sessions::startreview::Additions;
+use kapel_sessions::startreview::{BatchReview, start_batch_reviewer, start_reviewer_with};
 use kapel_sessions::{
     NewEvent, Refused, RunCap, Scope, SessionGift, SessionRecord, Started, WorkerRequest, created_event,
-    start_executor, start_reviewer, start_subcenter,
+    start_executor, start_subcenter,
 };
 use serde_json::json;
 use std::collections::HashMap;
-
-/// What the project's system adds to the reviewer's task: questions and security rules (R-147).
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Additions {
-    pub questions: Vec<AddedQuestion>,
-    pub security_rules: Vec<(String, String)>,
-}
 
 /// The added questions of the enabled `elements` whose setting `review_<name>_question` is on, and their
 /// security rules with ids.
@@ -201,6 +195,12 @@ impl<H: Harness> SessionExecutor<H> {
         Err(self.refusal(request, Some(unit), reason, events))
     }
 
+    /// The additions of the project's system for a reviewer; a start whose system cannot be read is refused.
+    #[allow(clippy::result_large_err, reason = "a refusal carries its journal event by value")]
+    fn additions(&self, request: &WorkerRequest, unit: &str, events: &[Recorded]) -> Result<Additions, Rejected> {
+        review_additions(&self.project, events).map_err(|reason| self.refusal(request, Some(unit), reason, events))
+    }
+
     /// A refusal of the asked-for start, with its event if the request makes a session record.
     fn refusal(&self, request: &WorkerRequest, unit: Option<&str>, reason: String, events: &[Recorded]) -> Rejected {
         let record = SessionRecord::new(request.session.clone(), request.system.clone(), request.number.clone());
@@ -266,7 +266,9 @@ impl<H: Harness> SessionExecutor<H> {
         self.under_unit_system(&request, unit, events)?;
         let (base, commit) = self.review_range(unit, events)?;
         self.hand_gift(&mut request, Some(unit), events)?;
-        let started = start_reviewer(request, &self.project, unit, &self.plan, &parents, &base, &commit);
+        let added = self.additions(&request, unit, events)?;
+        let range = (base.as_str(), commit.as_str());
+        let started = start_reviewer_with(request, &self.project, unit, &self.plan, &parents, range, &added);
         let lines = self.unit_lines(unit);
         self.launch_review(started.map_err(rejected)?, Some(unit), events, extra, lines)
     }
@@ -296,7 +298,8 @@ impl<H: Harness> SessionExecutor<H> {
                 commit,
             })
             .collect();
-        let started = start_batch_reviewer(request, &self.project, &self.plan, &reviews);
+        let added = self.additions(&request, first, events)?;
+        let started = start_batch_reviewer(request, &self.project, &self.plan, &reviews, &added);
         let lines = units.iter().map(|unit| self.unit_lines(unit)).max().unwrap_or(u32::MAX);
         self.launch_review(started.map_err(rejected)?, None, events, "", lines)
     }

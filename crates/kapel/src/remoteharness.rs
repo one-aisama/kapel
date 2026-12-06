@@ -230,7 +230,7 @@ mod tests {
     use kapel_claude::Incoming;
     use kapel_sessions::RejectReason;
     use kapel_sessions::SessionHook;
-    use kapel_sessions::startreview::{BatchReview, start_batch_reviewer};
+    use kapel_sessions::startreview::{Additions, BatchReview, start_batch_reviewer};
     use std::collections::HashMap;
     use std::process::Command;
     use std::time::{Duration, Instant};
@@ -535,7 +535,8 @@ mod tests {
             base: "b0",
             commit: "c1",
         };
-        let started = start_batch_reviewer(request, "demo", &plan, &[review]).map_err(|refused| refused.error)?;
+        let started = start_batch_reviewer(request, "demo", &plan, &[review], &Additions::default())
+            .map_err(|refused| refused.error)?;
         harness.launch(&started)?;
         assert_eq!(seen(&fixture)?.lines().next(), Some(repo.to_string_lossy().as_ref()));
         Ok(())
