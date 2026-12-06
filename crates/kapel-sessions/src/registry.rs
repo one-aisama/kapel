@@ -42,6 +42,7 @@ impl Registry {
     pub fn from_events(events: &[Recorded]) -> Self {
         let mut entries: BTreeMap<String, Entry> = BTreeMap::new();
         let mut anomalies = Vec::new();
+        let mut open: BTreeMap<String, usize> = BTreeMap::new();
         for recorded in events {
             let event = recorded.event();
             if event.kind == "session_created" {
@@ -70,11 +71,22 @@ impl Registry {
             if event.kind == "session_init" {
                 keep_harness_id(&mut entry.harness_ids, event.data.as_ref());
             }
+            let waiting = entry.state == Some(SessionState::WaitingPermission);
+            let count = open.entry(number.to_string()).or_insert(0);
+            if waiting && event.kind == "permission_request" {
+                *count += 1;
+                continue;
+            }
+            if waiting && event.kind == "permission_answered" && *count > 1 {
+                *count -= 1;
+                continue;
+            }
             let Some(result) = apply(&event.kind, event.data.as_ref(), entry.state) else {
                 continue;
             };
             match result {
                 Ok(state) => {
+                    *count = usize::from(state == SessionState::WaitingPermission);
                     entry.state = Some(state);
                     entry.history.push(state);
                 }
@@ -381,6 +393,31 @@ mod tests {
             events.extend(steps.into_iter().map(|(kind, data)| ev(&r, kind, data)));
             let reg = Registry::from_events(&journal_events(&format!("other{number}"), events));
             assert_eq!(reg.get(number).and_then(|e| e.state), Some(want));
+            assert!(reg.anomalies().is_empty());
+        }
+    }
+
+    #[test]
+    fn session_waits_until_no_request_is_open() {
+        let r = rec("1", "dev-a", Role::Executor, RoleVariant::Executor);
+        let items = [
+            created_event(&r, "p"),
+            ev(&r, "session_init", json!({})),
+            ev(&r, "permission_request", json!({})),
+            ev(&r, "permission_request", json!({})),
+            ev(&r, "permission_answered", json!({})),
+            ev(&r, "permission_answered", json!({})),
+        ];
+        let expected = [
+            SessionState::Working,
+            SessionState::WaitingPermission,
+            SessionState::WaitingPermission,
+            SessionState::WaitingPermission,
+            SessionState::Working,
+        ];
+        for (n, want) in expected.into_iter().enumerate() {
+            let reg = Registry::from_events(&journal_events(&format!("open{n}"), items[..n + 2].to_vec()));
+            assert_eq!(reg.get("1").and_then(|e| e.state), Some(want));
             assert!(reg.anomalies().is_empty());
         }
     }
