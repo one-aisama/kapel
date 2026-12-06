@@ -1326,4 +1326,57 @@ while read -r line; do case "$line" in *'"type":"user"'*)
         assert!(recorded(&core, "run_unpinned"));
         Ok(())
     }
+
+    /// A stand-in that asks the three-part question of the creation session of the live check.
+    const THREE: &str = r#"while read -r line; do case "$line" in
+        *'"type":"user"'*) echo '{"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which NAMEs are valid?","header":"Names","multiSelect":false,"options":[{"label":"Any","description":"all"},{"label":"Letters","description":"a-z"}]},{"question":"What if NAME is missing?","header":"Missing","multiSelect":false,"options":[{"label":"Error","description":"fail"},{"label":"World","description":"default"}]},{"question":"Which output?","header":"Output","multiSelect":true,"options":[{"label":"Plain","description":"text"},{"label":"Loud","description":"caps"}]}]}}}' ;;
+        *'"type":"control_response"'*) printf '{"type":"echo","got":%s}\n' "$line" ;;
+    esac; done"#;
+
+    #[test]
+    fn a_three_part_question_of_a_center_is_answered_through_the_page_notification()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, _folder) = sample("pagesthree")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let host = Arc::new(Host::new()?);
+        let mut l = launching("sh")?;
+        l.args = vec!["-c".into(), THREE.into()];
+        host.launch(l)?;
+        polled(&host, 1);
+        let record = serde_json::json!({
+            "number": "7", "device": "d", "folder": "f", "role": "center", "model": "m", "effort": "low",
+            "permissions": "default", "variant": "orchestrator", "system": {"name": "web", "package_version": "1"},
+            "started_by": null,
+        });
+        let who = serde_json::json!({"role": "center", "session": "7"});
+        for (kind, data) in [
+            ("session_created", record.clone()),
+            ("session_init", record),
+            (
+                "owner_request",
+                serde_json::json!({"class": "question", "tool": "AskUserQuestion"}),
+            ),
+            ("permission_request", serde_json::json!({"tool": "AskUserQuestion"})),
+        ] {
+            let event = serde_json::json!({"seq": 0, "kind": kind, "project": "p", "who": who, "data": data});
+            core.record(serde_json::from_value(event)?)?;
+        }
+        let mut live = HostLive::new(host.clone());
+        let asks = live.asks("7");
+        assert_eq!(asks.len(), 3);
+        let answers = asks
+            .iter()
+            .map(|ask| (ask.question.clone(), vec![ask.options[0].clone()]))
+            .collect();
+        let reply = kapel_link::Reply::Answers { answers };
+        let done = kapel_pages::answer::answer(&mut core, &mut live, "session/7", &reply, 9);
+        done.map_err(|e| format!("{e:?}"))?;
+        assert_eq!(live.asks("7"), []);
+        let seen = polled(&host, 2);
+        assert!(
+            matches!(seen.as_slice(), [Seen::Answered, Seen::Line(Incoming::Other(echo))]
+            if echo.to_string().contains("Plain"))
+        );
+        Ok(())
+    }
 }
