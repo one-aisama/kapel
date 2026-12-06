@@ -136,6 +136,12 @@ impl Reviews {
         self.capacity = capacity;
     }
 
+    /// Whether a capacity is set.
+    #[cfg(all(test, unix))]
+    pub(crate) fn has_capacity(&self) -> bool {
+        self.capacity.is_some()
+    }
+
     /// Sets the mutants a green gate retried on another device runs here (R-056).
     pub fn set_mutants(&mut self, mutants: Option<MutantAsk>) {
         self.mutants = mutants;

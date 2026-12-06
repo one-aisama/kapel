@@ -78,7 +78,11 @@ pub fn wire(
     let placer = Placer::default();
     let harness = FleetHarness::new(local, fleet.clone(), placer.clone());
     let executor = Box::new(SessionExecutor::new(harness, name, plan, rules, None));
-    (executor, feed.with_fleet(fleet), Some(placer))
+    (
+        executor,
+        feed.with_fleet(fleet).with_capacity(placer.clone()),
+        Some(placer),
+    )
 }
 
 /// The desk's sign of life of a serve without a pinned device: the fleet's when the driver places lines (R-063).
@@ -169,6 +173,47 @@ esac"#;
         let before = changes(&core);
         driver_on(&mut core, repo, "dev-a", config)?;
         assert_eq!(changes(&core), before);
+        Ok(())
+    }
+
+    /// The feed `wire` returns for the given places, and whether its merge stack, full runner and reviews hold a capacity.
+    fn capacity_after_wire(name: &str, pinned: bool, fleet: bool) -> Result<bool, Box<dyn std::error::Error>> {
+        let fixture = Fixture::new(name, "exit 255");
+        let project = "name = 'demo'\nplan = 'plan.toml'\nrequirements = 'requirements.md'\nmain_branch = 'main'\n\
+            units_folder = 'units'\nrequired_systems = ['linux']\nenv_version = '1'\n\
+            roles.executor = { model = 'model-a', effort = 'medium' }\n\
+            roles.reviewer = { model = 'model-b', effort = 'high' }\n";
+        let plan = kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?;
+        let feed = LocalFeed::new(crate::feed::FeedParts {
+            repo: fixture.0.join("repo"),
+            units: fixture.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: plan.clone(),
+            host: Arc::new(crate::host::Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        });
+        let remote = Arc::new(fixture.remote());
+        let places = Places {
+            remote: pinned.then(|| remote.clone()),
+            fleet: if fleet {
+                BTreeMap::from([("dev-a".to_owned(), remote)])
+            } else {
+                BTreeMap::new()
+            },
+        };
+        let rules = kapel_env::coderules::CodeRules::new(Vec::new()).map_err(|error| format!("{error:?}"))?;
+        let dir = crate::harness::tests::Dir(fixture.0.join("harness"));
+        let harness = crate::harness::tests::harness(&dir, "claude")?;
+        let (_, feed, _) = wire(harness, feed, places, ("demo".into(), plan, rules));
+        Ok(feed.holds_capacity())
+    }
+
+    #[test]
+    fn only_a_fleet_serve_gives_the_merge_stack_the_pool_capacity() -> Result<(), Box<dyn std::error::Error>> {
+        assert!(capacity_after_wire("capacity-fleet", false, true)?);
+        assert!(!capacity_after_wire("capacity-pinned", true, false)?);
+        assert!(!capacity_after_wire("capacity-empty", false, false)?);
         Ok(())
     }
 }
