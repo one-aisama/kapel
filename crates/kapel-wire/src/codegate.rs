@@ -78,10 +78,14 @@ pub struct CodeFindings {
     pub types: Vec<TypeWeakening>,
 }
 
-/// Runs both checks on the change of a unit; the types are judged by `signs`.
-pub fn find_weakenings(change: &UnitChange, signs: &[TypeSign]) -> CodeFindings {
+/// Runs both checks on the change of a unit; the tests are judged by `signs_of_languages`, the types by `signs`.
+pub fn find_weakenings(
+    change: &UnitChange,
+    signs: &[TypeSign],
+    signs_of_languages: &[kapel_code::signsdata::LanguageSigns],
+) -> CodeFindings {
     CodeFindings {
-        tests: kapel_code::testchange::weakened_tests(&change.old, &change.new),
+        tests: kapel_code::testchange::weakened_tests(&change.old, &change.new, signs_of_languages),
         types: weakened_types(&change.diff, signs),
     }
 }
@@ -183,6 +187,7 @@ mod tests {
     use crate::testdir::TestDir;
     use kapel_code::codemap::SourceFile;
     use kapel_code::diff::parse_diff;
+    use kapel_code::signsdata::builtin_rust;
     use kapel_gate::review::ReviewerFacts;
     use serde_json::Value;
     use std::error::Error;
@@ -211,7 +216,7 @@ mod tests {
     fn journal(name: &str, change: &UnitChange) -> Result<Vec<Value>, Box<dyn Error>> {
         let dir = TestDir::new("codegate", name)?;
         let path = dir.join("j.jsonl");
-        let findings = find_weakenings(change, &default_signs());
+        let findings = find_weakenings(change, &default_signs(), &[builtin_rust()]);
         let steps = code_steps(&findings, false);
         record_code_checks(&mut Core::open(&path)?, "demo", "U-1", "abc", &findings, &steps)?;
         let core = Core::open(&path)?;
@@ -233,7 +238,7 @@ mod tests {
     fn deleted_and_lowered_tests_are_red_and_named_until_marked() -> Outcome {
         let old = "#[test] fn a() { assert!(x); } #[test] fn b() { assert!(n >= 90); }";
         let change = change(old, "#[test] fn b() { assert!(n >= 80); }", "")?;
-        let findings = find_weakenings(&change, &default_signs());
+        let findings = find_weakenings(&change, &default_signs(), &[builtin_rust()]);
         let red = [(TESTS_STEP, Some(1)), (TYPES_STEP, Some(0))];
         assert_eq!(exits(&code_steps(&findings, false)), red);
         let marked = [(TESTS_STEP, Some(0)), (TYPES_STEP, Some(0))];
@@ -251,7 +256,7 @@ mod tests {
     fn any_type_is_red_even_with_the_mark() -> Outcome {
         let diff = "--- a/a.ts\n+++ b/a.ts\n@@ -3 +7 @@\n-let x: number;\n+let x: any;\n";
         let change = change("", "", diff)?;
-        let steps = code_steps(&find_weakenings(&change, &default_signs()), true);
+        let steps = code_steps(&find_weakenings(&change, &default_signs(), &[builtin_rust()]), true);
         assert_eq!(exits(&steps), [(TESTS_STEP, Some(0)), (TYPES_STEP, Some(1))]);
         let types = json!({"step": TYPES_STEP, "exit": 1, "findings": ["a.ts:7 : any"]});
         assert_eq!(journal("types", &change)?.get(1), Some(&types));
@@ -262,7 +267,7 @@ mod tests {
     fn clean_change_gives_two_green_steps_in_the_journal() -> Outcome {
         let text = "#[test] fn a() { assert!(x); }";
         let change = change(text, text, "")?;
-        let steps = code_steps(&find_weakenings(&change, &default_signs()), false);
+        let steps = code_steps(&find_weakenings(&change, &default_signs(), &[builtin_rust()]), false);
         assert_eq!(exits(&steps), [(TESTS_STEP, Some(0)), (TYPES_STEP, Some(0))]);
         let green = [TESTS_STEP, TYPES_STEP].map(|step| json!({"step": step, "exit": 0, "findings": []}));
         assert_eq!(journal("clean", &change)?, green);
