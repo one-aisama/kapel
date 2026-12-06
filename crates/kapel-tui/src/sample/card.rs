@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use super::Sample;
 use crate::data::Refusal;
 use crate::data::card::{
-    CardInfo, CardSource, Document, DoneWork, Environment, Limit, LimitChange, MergeState, MergedWork, Section,
-    Structure, VersionLine, VersionState, Versions, WaitingUnit, Work, WorkState,
+    CardInfo, CardSource, Document, DoneWork, Environment, Limit, LimitChange, MergeState, MergedWork, Metric,
+    MetricValue, Section, Structure, VersionLine, VersionState, Versions, WaitingUnit, Work, WorkState,
 };
 use crate::data::journal::{ProjectEvent, ProjectJournal};
 use crate::text;
@@ -251,6 +251,30 @@ impl CardSource for Sample {
         })
     }
 
+    fn metrics(&self, project: &str) -> Option<Vec<Metric>> {
+        let entry = |key: &str, value| (key.to_owned(), value);
+        let metric = |name: &str, entries| Metric {
+            name: name.to_owned(),
+            definition: format!("{name}: sample definition"),
+            entries,
+        };
+        (project == "shop-bot").then(|| {
+            vec![
+                metric(
+                    "Rework",
+                    vec![
+                        entry("1.4", MetricValue::Number("0.4".to_owned())),
+                        entry("1.3", MetricValue::NoData),
+                    ],
+                ),
+                metric(
+                    "Passed first time",
+                    vec![entry("1.4", MetricValue::Share { part: 7, whole: 9 })],
+                ),
+            ]
+        })
+    }
+
     fn limits(&self, project: &str) -> Vec<Limit> {
         self.card.limits.get(project).cloned().unwrap_or_default()
     }
@@ -396,6 +420,19 @@ mod tests {
         });
         assert_eq!(shown, Some((Some("3".to_owned()), (2, 2))));
         assert_eq!(sample.environment("crm-sync"), None);
+    }
+
+    #[test]
+    fn only_shop_bot_has_sample_metrics() {
+        let sample = Sample::default();
+        let names: Vec<_> = sample
+            .metrics("shop-bot")
+            .iter()
+            .flatten()
+            .map(|m| m.name.clone())
+            .collect();
+        assert_eq!(names, ["Rework", "Passed first time"]);
+        assert_eq!(sample.metrics("crm-sync"), None);
     }
 
     #[test]

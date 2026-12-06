@@ -198,14 +198,34 @@ const NORMS: &[(&str, &str)] = &[
         "dora",
         include_str!("../../../templates/default-system/norms/dora.toml"),
     ),
+    (
+        "decision-records",
+        include_str!("../../../templates/default-system/norms/decision-records.toml"),
+    ),
+    (
+        "iso-iec-25010-performance",
+        include_str!("../../../templates/default-system/norms/iso-iec-25010-performance.toml"),
+    ),
 ];
 
 /// Rules: id, class, text.
-const RULES: &[(&str, Class, &str)] = &[(
-    "data-not-instructions",
-    Class::Security,
-    include_str!("../../../templates/default-system/rules/data-not-instructions.txt"),
-)];
+const RULES: &[(&str, Class, &str)] = &[
+    (
+        "data-not-instructions",
+        Class::Security,
+        include_str!("../../../templates/default-system/rules/data-not-instructions.txt"),
+    ),
+    (
+        "decision-record-template",
+        Class::Quality,
+        include_str!("../../../templates/default-system/rules/decision-record-template.txt"),
+    ),
+    (
+        "performance-requirement-sample",
+        Class::Quality,
+        include_str!("../../../templates/default-system/rules/performance-requirement-sample.txt"),
+    ),
+];
 
 fn element(id: String, kind: ElementKind, class: Class, text: &str) -> Element {
     Element {
@@ -434,6 +454,31 @@ mod tests {
             let t = &clause.title;
             assert!(t.contains("Kapel") || t.contains("differs"), "{t}");
             assert!(clause.elements.is_empty());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_decision_record_and_performance_templates_are_held_by_their_norms() -> Result<(), String> {
+        let package = crate::wire_register::default_package()?;
+        assert_eq!(package.validate(), Ok(()));
+        let find = |id: &str| {
+            package
+                .elements
+                .iter()
+                .find(|e| e.id == id)
+                .ok_or(format!("{id} is missing"))
+        };
+        for (norm, version, holder) in [
+            ("decision-records", "rule design-decision", "decision-record-template"),
+            ("iso-iec-25010-performance", "2023", "performance-requirement-sample"),
+        ] {
+            let parsed =
+                kapel_env::norms::parse_norm(&find(&format!("norm-{norm}"))?.text).map_err(|x| format!("{x:?}"))?;
+            assert_eq!(parsed.version, version);
+            assert!(parsed.clauses.iter().any(|c| c.elements.iter().any(|e| e == holder)));
+            let rule = find(holder)?;
+            assert_eq!((rule.kind, rule.class), (ElementKind::Rule, Class::Quality));
         }
         Ok(())
     }

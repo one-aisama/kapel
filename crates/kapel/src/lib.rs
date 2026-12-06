@@ -11,6 +11,8 @@ mod claudeargs;
 pub mod cleaning;
 pub mod coreremove;
 pub mod deadruns;
+#[cfg(test)]
+mod defaultcheck;
 pub mod defaultsystem;
 pub mod detach;
 pub mod devbeat;

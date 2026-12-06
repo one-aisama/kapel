@@ -512,7 +512,11 @@ impl<L: Live> Pages for Backend<L> {
                 let plan = with_cuts(&plan, core.events_after(0), project);
                 planoutcome::give(core, &plan, project, unit, outcome, reason, title.as_deref(), now_ms())
             }
-            Action::SetConnectionChoice { .. } => Err(Refusal::Unavailable("not served yet".to_string())),
+            Action::SetConnectionChoice {
+                connection,
+                model,
+                effort,
+            } => connectionactions::choose(core, connection, model.as_deref(), effort.as_deref()),
         }
     }
 }
@@ -1303,6 +1307,61 @@ mod tests {
             "{refused:?}"
         );
         std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_connection_choice_through_act_shows_on_both_pages_and_a_bad_effort_changes_nothing() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-choice-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        core.record(kapel_system::connection::added_event(&Connection {
+            name: "a".into(),
+            harness: "claude_code".into(),
+            login: "a".into(),
+            device: "d1".into(),
+        }))?;
+        let mut backend = Backend::new(NoLive);
+        let set = Action::SetProjectConnections {
+            project: "p".into(),
+            connections: vec!["a".into()],
+            primary: "a".into(),
+        };
+        let set = backend.act(&mut core, &set);
+        assert!(set.is_ok(), "{set:?}");
+        let choice = |name: &str, model: &str, effort: &str| Action::SetConnectionChoice {
+            connection: name.into(),
+            model: Some(model.into()),
+            effort: Some(effort.into()),
+        };
+        for name in ["a", "claude_code"] {
+            let done = backend.act(&mut core, &choice(name, "opus", "high"));
+            assert!(matches!(done, Ok(Done { seq: Some(_) })), "{done:?}");
+        }
+        let shown = |core: &Core, backend: &mut Backend<NoLive>| -> Result<Vec<(String, String)>, String> {
+            let settings = backend.page_at(core, &Query::ProjectSettings { project: "p".into() }, 0);
+            let Ok(Page::ProjectSettings(settings)) = settings else {
+                return Err(format!("{settings:?}"));
+            };
+            let page = backend.page_at(core, &Query::Connections, 0);
+            let Ok(Page::Connections(rows)) = page else {
+                return Err(format!("{page:?}"));
+            };
+            let settings = settings.connections.iter().filter(|r| r.name == "a");
+            let rows = rows.iter().filter(|r| r.name == "claude_code");
+            let both = settings
+                .map(|r| (r.model.clone(), r.effort.clone()))
+                .chain(rows.map(|r| (r.model.clone(), r.effort.clone())));
+            Ok(both.collect())
+        };
+        let expected = vec![("opus".to_string(), "high".to_string()); 2];
+        assert_eq!(shown(&core, &mut backend)?, expected);
+        let before = core.events_after(0).len();
+        let refused = backend.act(&mut core, &choice("claude_code", "other", "extreme"));
+        assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
+        assert_eq!(core.events_after(0).len(), before);
+        assert_eq!(shown(&core, &mut backend)?, expected);
         Ok(())
     }
 

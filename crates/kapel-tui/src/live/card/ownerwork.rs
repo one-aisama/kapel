@@ -8,7 +8,7 @@ use crate::live::Live;
 use crate::text::t;
 
 impl Live {
-    /// Withdraws the unit with the owner's word as the reason; no core action defers a unit.
+    /// Withdraws or defers the unit with the owner's word as the reason.
     pub(super) fn set_work_state(&mut self, project: &str, work: &str, state: WorkState) -> Result<(), Refusal> {
         match state {
             WorkState::Removed => self.act(&Action::WithdrawUnit {
@@ -16,8 +16,26 @@ impl Live {
                 unit: work.to_owned(),
                 reason: t("card.hint_word"),
             }),
+            WorkState::Postponed => self.act(&Action::PlanItemOutcome {
+                project: project.to_owned(),
+                unit: work.to_owned(),
+                outcome: "defer".to_owned(),
+                reason: t("card.hint_word"),
+                title: None,
+            }),
             _ => Err(Refusal::Unavailable),
         }
+    }
+
+    /// Overrides the work with the owner's typed word as both the reason and the new title.
+    pub(super) fn set_owner_word(&mut self, project: &str, work: &str, text: &str) -> Result<(), Refusal> {
+        self.act(&Action::PlanItemOutcome {
+            project: project.to_owned(),
+            unit: work.to_owned(),
+            outcome: "override".to_owned(),
+            reason: text.to_owned(),
+            title: Some(text.to_owned()),
+        })
     }
 
     /// Sends the owner's remark about the product; the work only places it in the page.
@@ -64,11 +82,15 @@ mod tests {
             Err(LinkError::Transport { reason: String::new() }),
             Ok(Done { seq: None }),
         );
-        assert_eq!(
-            source.set_work_state("p", "w", WorkState::Postponed),
-            Err(Refusal::Unavailable)
-        );
-        assert!(sent.borrow().is_empty());
+        assert_eq!(source.set_work_state("p", "w", WorkState::Postponed), Ok(()));
+        let defer = Action::PlanItemOutcome {
+            project: "p".to_owned(),
+            unit: "w".to_owned(),
+            outcome: "defer".to_owned(),
+            reason: t("card.hint_word"),
+            title: None,
+        };
+        assert_eq!(*sent.borrow(), [defer]);
         let refused = LinkError::Refused {
             reason: "no".to_owned(),
         };
@@ -80,5 +102,30 @@ mod tests {
         let down = LinkError::Transport { reason: String::new() };
         let (mut source, _) = live(Err(down.clone()), Err(down));
         assert_eq!(source.add_remark("p", "w", "x"), Err(Refusal::Unavailable));
+    }
+
+    #[test]
+    fn an_override_sends_the_word_and_refusals_map() {
+        let (mut source, sent) = live(
+            Err(LinkError::Transport { reason: String::new() }),
+            Ok(Done { seq: None }),
+        );
+        assert_eq!(source.set_owner_word("p", "w", "keep"), Ok(()));
+        let over = Action::PlanItemOutcome {
+            project: "p".to_owned(),
+            unit: "w".to_owned(),
+            outcome: "override".to_owned(),
+            reason: "keep".to_owned(),
+            title: Some("keep".to_owned()),
+        };
+        assert_eq!(*sent.borrow(), [over]);
+        let refused = LinkError::Refused {
+            reason: "no".to_owned(),
+        };
+        let (mut source, _) = live(Err(refused.clone()), Err(refused));
+        assert_eq!(source.set_owner_word("p", "w", "x"), Err(Refusal::Invalid));
+        let down = LinkError::Transport { reason: String::new() };
+        let (mut source, _) = live(Err(down.clone()), Err(down));
+        assert_eq!(source.set_owner_word("p", "w", "x"), Err(Refusal::Unavailable));
     }
 }

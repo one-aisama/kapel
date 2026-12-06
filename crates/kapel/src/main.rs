@@ -285,6 +285,7 @@ fn serve_core(
         eprintln!("kapel serve: the local device is not checked: {error}");
     }
     let unpinned = build.is_none();
+    let local = unpinned.then(|| kapel::localready::LocalWatch::new("claude".to_string(), config.clone()));
     let drivers = build.map(|build| build(&mut core)).transpose()?.unwrap_or_default();
     let restored = journaled_drivers(&mut core, &drivers);
     let serving = Serving::default();
@@ -296,7 +297,7 @@ fn serve_core(
         unpinned.then(|| "claude".to_string()),
     )?;
     restored.into_iter().for_each(|driver| serving.add(driver));
-    serve_loop_serving(core, socket, stop, TURN, drivers, pages, serving).map_err(|e| e.to_string())
+    serve_loop_serving(core, socket, stop, TURN, drivers, pages, serving, local).map_err(|e| e.to_string())
 }
 
 /// Gives this process `KAPEL_CORE=<own process id>`, so every process it starts later carries the mark (R-021).

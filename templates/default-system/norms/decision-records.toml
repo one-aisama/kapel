@@ -1,0 +1,7 @@
+name = "decision-records"
+version = "rule design-decision"
+
+[[clauses]]
+id = "template-and-place"
+title = "a decision record has its template and place"
+elements = ["design-decision", "decision-record-template"]

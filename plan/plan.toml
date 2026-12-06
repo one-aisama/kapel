@@ -28437,3 +28437,316 @@ files = ["crates/kapel/src/sessiontask.rs"]
 size = 90
 check = "cargo test -p kapel sessiontask"
 what = """R-133. In crates/kapel/src/sessiontask.rs the test module is `#[cfg(all(test, unix))] pub(crate) mod tests` with a shell stand-in (STAND_IN, GATED) started as program `sh -c`. Make the module `#[cfg(test)]` and replace the shell scripts with kapel::standin: `launching(program)` (used by other test modules as launching("sh"): keep that call working) now, when program is "sh", installs a stand-in program with crate::standin::install into a folder made for the call (a new folder under the system temp folder named from the process id and a counter) and sets Launching.program to the returned path and args to empty; any other program name stays as it is (the missing-program test). Script of STAND_IN: serve, then rule `"type":"user"` with print of the init json line (the same line as now) and then print of the result json line (result `done`). GATED becomes a script with serve, rule `more` (wait-file <gate path>, then print result `heard`) and rule `"type":"user"` (wait-file <gate path>, then print result `done`): build it with a helper that takes the gate path (a new `pub(crate) fn launching_gated(gate: &Path)`-style helper is fine) and update the test a_message_said_during_a_turn_follows_its_result_and_an_idle_owner_session_refuses; other users of GATED-like overrides stay as they are unless they are in this file. Keep every assert exactly. Other modules that call launching("sh") and override args with a shell script keep working on Unix only: leave their cfg as it is. If a test in this file is still Unix-only for another reason, put #[cfg(unix)] on that test with a comment. Before finishing, from the worktree run the Windows check script (wincheck.sh, in the same folder as the kcargo.sh you build with; call it by that full path; Bash timeout 600000) with `test -p kapel` and the test filter of this unit; it must pass; exit 78 means busy: run again. Never connect to the Windows machine yourself: only through that script."""
+
+# ---------- units added by a sub-center for item P-056: SC-119: the window uses ConnectionRecords, SetProjectConnections and SetUsageAction
+
+[[unit]]
+id = "U-2557"
+item = "P-056"
+title = "The Connections page of the window shows the connection records of a project"
+deps = []
+files = ["crates/kapel-tui/src/pages/connect/records.rs", "crates/kapel-tui/src/pages/connect.rs"]
+size = 90
+check = "cargo test -p kapel-tui connect"
+what = """In crates/kapel-tui/src/pages/connect/ add the rows of Query::ConnectionRecords {project} (Page::ConnectionRecords) with the primary one marked; a project without a listing shows an empty page with a short line. Wire it into the Connections view and the sample/live data of the window as the other pages are (R-140). Look at harnesses.rs there for the pattern."""
+
+[[unit]]
+id = "U-2558"
+item = "P-056"
+title = "The owner changes the listing and the primary connection of a project in the window"
+deps = ["U-2557"]
+files = ["crates/kapel-tui/src/pages/connect/records.rs", "crates/kapel-tui/src/keys.rs"]
+size = 90
+check = "cargo test -p kapel-tui connect"
+what = """From the connection records page the owner toggles which connections a project lists and picks the primary one, sent as Action::SetProjectConnections {project, connections, primary}; the page shows the result or the refusal text (R-140)."""
+
+[[unit]]
+id = "U-2559"
+item = "P-056"
+title = "The owner sets the usage threshold action in the window"
+deps = []
+files = ["crates/kapel-tui/src/pages/system.rs", "crates/kapel-tui/src/keys.rs"]
+size = 90
+check = "cargo test -p kapel-tui system"
+what = """A setting on the system page (or the settings page, where the other system settings are) sends Action::SetUsageAction {system, action} with stop or hand_over and shows the current value (R-039). Follow how SetRoleModel is wired in the window."""
+
+# ---------- units added by a sub-center for item P-056: SC-119: review notes and loose ends of the last reports
+
+[[unit]]
+id = "U-2560"
+item = "P-056"
+title = "An owner ssh job checks again that the project is still served"
+deps = []
+files = ["crates/kapel/src/pageslive.rs"]
+size = 80
+check = "cargo test -p kapel --lib pageslive"
+what = """In crates/kapel/src/pageslive.rs the end of an owner ssh job (session_job, continuation_job) does not check again that the project is still served after the wait. Refuse at the end when it is no longer served, with a test (R-004). Check first against main."""
+
+[[unit]]
+id = "U-2561"
+item = "P-056"
+title = "The successor of a broken-off view retelling gets a hand-over text"
+deps = []
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 80
+check = "cargo test -p kapel --lib centerdesk"
+what = """In crates/kapel/src/centerdesk.rs the successor of a broken-off view retelling (retell) gets no hand-over text; its prompt is built again from the view request. Give it the hand-over text like a case or wave successor, with a test (R-101). Check first against main."""
+
+[[unit]]
+id = "U-2562"
+item = "P-056"
+title = "The test of a stuck unit pins subcenter_sent to the case message"
+deps = []
+files = ["crates/kapel/src/subdesk.rs"]
+size = 40
+check = "cargo test -p kapel --lib subdesk"
+what = """In crates/kapel/src/subdesk.rs the test a_stuck_unit_of_a_subcenters_item_is_reworked_by_the_subcenter would also pass if only the first message were journaled; pin the check to the case message (R-101). Test-only."""
+
+[[unit]]
+id = "U-2563"
+item = "P-056"
+title = "An owner message to a waiting sub-center ends its waiting state"
+deps = []
+files = ["crates/kapel-wire/src/silence.rs"]
+size = 80
+check = "cargo test -p kapel-wire silence"
+what = """In crates/kapel-wire/src/silence.rs an owner message to a waiting sub-center records no subcenter_sent, so a sub-center that hangs on it is not broken off until the desk sends something. Count the owner's message as movement that ends the waiting state, with a test (R-101, R-125). Check first against main."""
+
+[[unit]]
+id = "U-2564"
+item = "P-056"
+title = "The connection record count shares the open-session count"
+deps = []
+files = ["crates/kapel-pages/src/connect.rs", "crates/kapel-pages/src/create.rs"]
+size = 60
+check = "cargo test -p kapel-pages connect"
+what = """crates/kapel-pages/src/connect.rs connection_records repeats the open-session count of create.rs connected_records; share one function and keep the tests (R-140)."""
+
+[[unit]]
+id = "U-2565"
+item = "P-056"
+title = "A second --settings value is not added next to one that is not a JSON object"
+deps = []
+files = ["crates/kapel-sessions/src/keptrules.rs"]
+size = 80
+check = "cargo test -p kapel-sessions keptrules"
+what = """crates/kapel-sessions/src/keptrules.rs leaves an existing --settings value that is not a JSON object alone and adds a second --settings. Decide by reading the code: refuse the launch with a clear error, or merge; pick the safer one, document it in the doc comment and test it (R-004). Check first against main."""
+
+[[unit]]
+id = "U-2566"
+item = "P-056"
+title = "Test: replacing a type with any is red (R-052)"
+deps = []
+files = ["crates/kapel/tests/type_signs.rs"]
+size = 50
+check = "cargo test -p kapel --test type_signs"
+what = """Verify which code covers R-052 'replacing a type with any is red' (a test crates/kapel/tests/type_signs.rs exists; read it and the weakening check). If a test of exactly this case is missing, add it; if it exists, change nothing and say so in the hand-in."""
+
+[[unit]]
+id = "U-2567"
+item = "P-056"
+title = "Test: FINDING lines of a batch reviewer answer become edit proposals per unit"
+deps = []
+files = ["crates/kapel/src/batchanswer.rs"]
+size = 60
+check = "cargo test -p kapel --lib batchanswer"
+what = """Verify that FINDING lines in a batch reviewer's answer become edit proposals per unit (crates/kapel/src/batchanswer.rs rebuilds each unit's answer from kapel-gate batch.rs; R-057, R-051). If no test covers it, add one with two units and a finding for each; if one exists, change nothing and say so in the hand-in."""
+
+[[unit]]
+id = "U-2568"
+item = "P-056"
+title = "The stand-in of the kapel main tests answers on the request lines"
+deps = []
+files = ["crates/kapel/src/main.rs"]
+size = 60
+check = "cargo test -p kapel --bin kapel"
+what = """The test stand-in in crates/kapel/src/main.rs (read_to_end, about line 814) waits for the end of the client's stream; on Windows that end once did not arrive within 30 s (the stop tests' stand-in had the same cause). Make it answer after the request lines and shut down the write side, like the real server; no assertion loosened. Check first against main."""
+
+[[unit]]
+id = "U-2569"
+item = "P-056"
+title = "The stand-in of the tui core tests answers on the request lines"
+deps = []
+files = ["crates/kapel/src/tuicore.rs"]
+size = 60
+check = "cargo test -p kapel --lib tuicore"
+what = """The test stand-in in crates/kapel/src/tuicore.rs (read_to_string, about line 137, after admit) waits for the end of the client's stream; same cause as the stop and main stand-ins. Answer after the request lines and shut down the write side; no assertion loosened. Check first against main."""
+
+# Item added by a sub-center for the center: SC-132: remote sessions complete (Windows system feed, narrow reading, project keys, capacity wiring)
+[[item]]
+id = "P-078"
+title = "Remote sessions complete: Windows system feed, narrow reading, project keys on admitted devices, capacity wiring"
+parent = ["R-002", "R-005", "R-070", "R-093"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-078: SC-132: remote sessions complete (Windows system feed, narrow reading, project keys, capacity wiring)
+
+[[unit]]
+id = "U-2570"
+item = "P-078"
+title = "serve gives the merge stack the device pool capacity"
+deps = []
+files = ["crates/kapel/src/remoteserve.rs", "crates/kapel/src/feed.rs"]
+size = 45
+check = "cargo test -p kapel remoteserve"
+what = """R-067, R-063. In remoteserve.rs `wire`, the fleet case builds `Placer::default()` and returns it to the driver but never gives it to the feed, so LocalFeed::with_capacity is not called on the served path and retries are not placed by fit. Change that case to `feed.with_fleet(fleet).with_capacity(placer.clone())` (the same placer the driver gets). Test in the existing remoteserve tests: wire over a non-empty fleet returns a feed whose merge stack, full runner and reviews hold a capacity (use a pub(crate) accessor on LocalFeed in feed.rs if the fields are not reachable); the pinned-device case and the empty-fleet case leave it unset."""
+
+[[unit]]
+id = "U-2571"
+item = "P-078"
+title = "Files of a Windows session as launcher arguments"
+deps = []
+files = ["crates/kapel/src/winfiles.rs", "crates/kapel/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel winfiles"
+what = """R-002, R-005. New file crates/kapel/src/winfiles.rs (module line in lib.rs). A cmd launcher cannot quote JSON, so the gift of a session on a Windows device goes in files. `pub fn file_args(args: &[String], dir: &str, tag: &str) -> Result<(Vec<String>, Vec<(String, String)>), String>`: takes the arguments gift_args produced and replaces the value of `--settings`, `--agents` and `--mcp-config` by the path `<dir>/<tag>.<flag name without dashes>.json`, and `--append-system-prompt <text>` by `--append-system-prompt-file <dir>/<tag>.prompt.txt`; every other argument stays; the second result lists (path, text) of each file made. A path with a quote, percent, CR or LF, or one ending in a backslash is refused (the same rule as the cmd launcher). A flag without a value is an error. Tests: all four flags are replaced and their texts are in the file list unchanged; other arguments keep their order; an unsafe dir is refused; arguments with none of the four flags give no files."""
+
+[[unit]]
+id = "U-2572"
+item = "P-078"
+title = "Upload of a file to a Windows device"
+deps = ["U-2571"]
+files = ["crates/kapel/src/remotelaunch.rs"]
+size = 70
+check = "cargo test -p kapel remotelaunch"
+what = """R-002. In remotelaunch.rs split the upload out of windows_launch: `pub fn windows_upload(target: &SshTarget, path: &str, text: &str) -> Result<(), String>` (the same powershell write, the same refusal of an unsafe path, the same error text for a failed upload); windows_launch calls it and keeps its behaviour. Add `pub fn windows_upload_all(target, files: &[(String, String)]) -> Result<(), String>` that uploads in order and stops at the first error. Tests over the stand-in ssh used by the existing tests: two files arrive with their text; the first failure stops the rest; existing windows_launch tests stay green."""
+
+[[unit]]
+id = "U-2573"
+item = "P-078"
+title = "A Windows session gets the plan tools and the gift"
+deps = ["U-2572"]
+files = ["crates/kapel/src/remoteharness.rs"]
+size = 100
+check = "cargo test -p kapel remoteharness"
+what = """R-002, R-005. In launch_remote (remoteharness.rs) a Windows executor session now gets the same system feed as a Linux one: PlanTools in the extras (remove the `if !windows` guard), and the gift arguments from gift_args; on Windows the arguments then go through winfiles::file_args with dir = `<device root>/<project>` and tag `<unit>.<session number>`, and the files are uploaded by windows_upload_all inside the prepare closure before the launcher is uploaded. Remove note_gift_skipped and its test `a_windows_launch_adds_no_gift_and_notes_that`; add a test over the stand-in ssh that records its stdin: a Windows launch uploads the settings file (with autoMemoryEnabled false and the gift hooks), the prompt file (with the rules text), the mcp-config file naming the kapel server, and a launcher whose flags name these paths, and no `session_gift_skipped` note is written. The hooks of the write guard and the rule come from launch as before (they travel in the stream)."""
+
+[[unit]]
+id = "U-2574"
+item = "P-078"
+title = "Read guard counts lines through a source"
+deps = ["U-2570"]
+files = ["crates/kapel-sessions/src/hardguard.rs", "crates/kapel-sessions/src/lib.rs", "crates/kapel/src/harness.rs", "crates/kapel/src/centerlaunch.rs"]
+size = 70
+check = "cargo test -p kapel-sessions hardguard"
+what = """R-093. In hardguard.rs ReadGuard gets an optional line counter: a new type `LineCounter(Arc<dyn Fn(&str) -> Option<usize> + Send + Sync>)` with a manual Debug and Clone, and a field `counter: Option<LineCounter>` (None keeps today's behaviour: the file is opened under `folder`). When set, `refusal` asks the counter with the path text of the request instead of opening a local file (the narrow-read and limit rules stay); a counter answering None leaves the request to the other rules. Update the two struct literals (harness.rs, centerlaunch.rs) with `counter: None`, re-export LineCounter from lib.rs. Tests: a counter reporting 500 lines over limit 100 refuses a whole read with the same refusal text and a read_refused note; a read with offset passes without asking the counter; a counter answering None passes."""
+
+[[unit]]
+id = "U-2575"
+item = "P-078"
+title = "Code tools over a file source"
+deps = ["U-2574"]
+files = ["crates/kapel-sessions/src/codetools.rs"]
+size = 95
+check = "cargo test -p kapel-sessions codetools"
+what = """R-093. In codetools.rs add `pub trait FileSource { fn read(&self, path: &str) -> Result<String, String>; fn sources(&self) -> Result<(Vec<SourceFile>, bool), String>; }` (the bool: the listing was cut). `LocalFiles { root }` implements it with today's logic (the relative-path check, the walk with its caps). Move the body of CodeTools::call into `pub(crate) fn call_over(files: &dyn FileSource, name, arguments)` and a `tool_specs()` shared by the list; CodeTools keeps its public shape (field root) and delegates to LocalFiles. Behaviour and answers of CodeTools stay exactly as they are: the existing tests stay green unchanged. Test: call_over with a small in-memory FileSource answers code_map, file_skeleton, code_window and code_search."""
+
+[[unit]]
+id = "U-2576"
+item = "P-078"
+title = "Code tools of a session over any file source"
+deps = ["U-2575"]
+files = ["crates/kapel-sessions/src/sourcetools.rs", "crates/kapel-sessions/src/lib.rs"]
+size = 45
+check = "cargo test -p kapel-sessions sourcetools"
+what = """R-093. New file crates/kapel-sessions/src/sourcetools.rs (module line in lib.rs, re-export): `pub struct SourceTools(pub Box<dyn FileSource + Send>)` implementing ToolSet with the same four tools as CodeTools through call_over (list = the same specs). Tests: tools over an in-memory source list the four tool names; code_window answers a window of a file and refuses a path with `..`; an unknown tool is an error."""
+
+[[unit]]
+id = "U-2577"
+item = "P-078"
+title = "Files of a remote device read over ssh"
+deps = ["U-2576"]
+files = ["crates/kapel/src/remotefiles.rs", "crates/kapel/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel remotefiles"
+what = """R-093, R-005. New file crates/kapel/src/remotefiles.rs (module line in lib.rs): `pub struct RemoteFiles { remote: Arc<RemoteRepo>, folder: String }` with `new`. `fn text_of(&self, path) -> Result<String, String>`: the path must be relative without `..` (as in CodeTools) or an absolute path under `folder`; reads it over ssh (Linux `cat`, Windows a powershell Get-Content -Raw -LiteralPath) with the command built by command_line or a quoted powershell line that cannot be broken by the path; output over 1 MiB is an error. `pub fn line_counter(&self) -> LineCounter` returning a counter for the ReadGuard: the number of lines of the file text, None when the read fails. Implement FileSource::read over text_of (sources comes in the next unit: return an error saying so for now). Tests over the stand-in ssh used by remoteclone tests: a relative file is read; `..` and a path outside the folder are refused; the counter counts lines and gives None for a missing file."""
+
+[[unit]]
+id = "U-2578"
+item = "P-078"
+title = "Source listing of a remote device"
+deps = ["U-2577"]
+files = ["crates/kapel/src/remotefiles.rs", "crates/kapel-sessions/src/codetools.rs"]
+size = 90
+check = "cargo test -p kapel remotefiles"
+what = """R-093. In remotefiles.rs implement FileSource::sources: one ssh command `git -C <folder> grep -I -n --untracked -e '' -- <source patterns>` (the patterns are the extensions of codetools EXTENSIONS written as `*.rs` and so on; make that list pub(crate) in kapel-sessions if it is not reachable), the output rebuilt into SourceFile texts by path and line number; files over 1 MiB of text and files beyond 5000 are left out and the cut flag says so. A failing git is an error naming the exit code, never the output text. Tests over the stand-in ssh: two files come back with their text; lines of one file keep their order; the cap sets the flag; a failing command is an error."""
+
+[[unit]]
+id = "U-2579"
+item = "P-078"
+title = "Project keys from the local config"
+deps = ["U-2578"]
+files = ["crates/kapel/src/projectkeys.rs", "crates/kapel/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel projectkeys"
+what = """R-070, R-102. New file crates/kapel/src/projectkeys.rs (module line in lib.rs). The local config lists `[[project_key]]` entries with `project`, `name` (the name the session sees, `[A-Z_][A-Z0-9_]*`) and `env` (the environment variable of the core that holds the value; the config never holds a value). `pub struct KeySpec { project, name, env }`, `pub fn keys_of(config_text: &str, project: &str) -> Result<Vec<KeySpec>, String>` (other projects' entries are not returned; a bad name, a missing field or a duplicate name is an error naming the entry). `pub struct KeyValue { name, value }` with a Debug that prints the name only; `pub fn read_values(specs: &[KeySpec], lookup: impl Fn(&str) -> Option<String>) -> Result<Vec<KeyValue>, String>`: a variable that is unset or empty or whose value has a CR or LF is an error naming the key, never the value. Tests: the entries of two projects are told apart; each error case; Debug and the error texts never contain the value."""
+
+[[unit]]
+id = "U-2580"
+item = "P-078"
+title = "Project keys placed on a Linux device"
+deps = ["U-2579"]
+files = ["crates/kapel/src/keyplace.rs", "crates/kapel/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel keyplace"
+what = """R-070, R-102. New file crates/kapel/src/keyplace.rs (module line in lib.rs). `pub fn key_dir(remote: &RemoteRepo) -> String` = `<device root>/<project>.keys`. `pub fn place_keys(remote: &RemoteRepo, values: &[KeyValue]) -> Result<Vec<String>, String>` for a Linux device: per key one ssh command whose argument text holds the name only and whose stdin is the value (`umask 077` then make the folder and `cat >` the file `<key_dir>/<NAME>`, mode 600 for the file and the folder); never an argument or journal text with the value; an error names the key and the exit code only; returns the names placed. A Windows device returns Err("not here") for now (next unit). Tests over the stand-in ssh: the file holds the value with mode 600; the ssh arguments seen by the stand-in contain no value; a failing command gives an error without the value; no values gives no ssh call."""
+
+[[unit]]
+id = "U-2581"
+item = "P-078"
+title = "Project keys placed on a Windows device"
+deps = ["U-2580"]
+files = ["crates/kapel/src/keyplace.rs"]
+size = 70
+check = "cargo test -p kapel keyplace"
+what = """R-070, R-102. In keyplace.rs place_keys also serves a Windows device: per key a powershell command (name only in the command text, the value on stdin) that makes the folder, writes the file `<key_dir>/<NAME>`, and restricts it to the current user with icacls (inheritance removed). Names are already `[A-Z_][A-Z0-9_]*`, so the command text needs no escaping beyond the existing path refusal. Tests over the stand-in ssh: the command text for a Windows device holds the name, the icacls step and no value; the value goes through stdin; a failing command gives an error without the value."""
+
+[[unit]]
+id = "U-2582"
+item = "P-078"
+title = "Launchers that load the project keys"
+deps = ["U-2573"]
+files = ["crates/kapel/src/remotelaunch.rs"]
+size = 90
+check = "cargo test -p kapel remotelaunch"
+what = """R-070. In remotelaunch.rs add `pub struct KeyEnv { pub dir: String, pub names: Vec<String> }`. `linux_launch_keyed(target, folder, claude, flags, config_dir, keys: Option<&KeyEnv>)`: with keys, the script exports each name from its file before exec (`export NAME="$(cat '<dir>/NAME')"`, the dir quoted with quote_sh); linux_launch calls it with None and keeps its signature and output. `login_launcher_text_keyed(folder, claude, flags, config_dir, keys)`: with keys, the cmd launcher reads each file into the variable (a set /p line that reads the file `dir` + backslash + `NAME` into the variable) after the cd line, under the same cmd_safe refusal; login_launcher_text calls it with None. Tests: the Linux script and the cmd text hold the loading lines for the given names and never a value; with None the outputs equal today's; an unsafe dir is refused for cmd; over the stand-in ssh the exported variable is seen by the stand-in claude."""
+
+[[unit]]
+id = "U-2583"
+item = "P-078"
+title = "The remote session gets narrow reading"
+deps = ["U-2573", "U-2574", "U-2577", "U-2578"]
+files = ["crates/kapel/src/remoteharness.rs", "crates/kapel/src/harness.rs"]
+size = 95
+check = "cargo test -p kapel remoteharness"
+what = """R-093, R-005. In launch_remote (remoteharness.rs) give an executor session on a remote device, on both OS, the narrow reading tools and the read limit: push `SourceTools(Box::new(RemoteFiles::new(remote, folder)))` into extras.tools and set extras.read to a ReadGuard with the remote line counter and the limit of the served settings (LocalHarness has read_limit; add a pub(crate) getter in harness.rs if needed; folder is the unit folder on the device). Tests over the stand-in ssh: an executor start has the four code tools in its tool list answer (code_window over a file of the remote folder), a whole Read of a long remote file is refused with a read_refused note, a read with a limit passes."""
+
+[[unit]]
+id = "U-2584"
+item = "P-078"
+title = "LocalHarness holds the project keys"
+deps = ["U-2579", "U-2583"]
+files = ["crates/kapel/src/harness.rs", "crates/kapel/src/serve.rs"]
+size = 60
+check = "cargo test -p kapel harness"
+what = """R-070. In harness.rs LocalHarness gets `project_keys: Vec<KeySpec>` (default empty), `with_project_keys(self, keys: Vec<KeySpec>)` and a pub(crate) getter. In serve.rs after the harness is built call `.with_project_keys(projectkeys::keys_of(&config_text, &name)?)` (an error is the serve error with the entry named). Tests: a config with two entries for the project gives a harness holding them; none gives empty; a bad entry makes the build fail."""
+
+[[unit]]
+id = "U-2585"
+item = "P-078"
+title = "Project keys are placed before a remote session starts"
+deps = ["U-2583", "U-2580", "U-2581", "U-2582", "U-2584"]
+files = ["crates/kapel/src/remoteharness.rs"]
+size = 95
+check = "cargo test -p kapel remoteharness"
+what = """R-070, R-102. In launch_remote the prepare closure, after prepare_folder and before the launcher, places the keys of the project on the device (read_values with std::env::var, place_keys) when the harness holds keys; the launch then uses linux_launch_keyed and login_launcher_text_keyed with KeyEnv {dir: key_dir, names}. Device admission is the existing one: only admitted devices are in the fleet, so a device the project is not admitted to never gets a key. A missing variable or a failed placement fails the start with the key named and no value; the journal note `project_keys_placed` carries the device and the names only. Tests over the stand-in ssh: with two keys the files exist on the device, the launcher loads them, and the whole journal and note text contain no value; with no keys nothing is placed; an unset variable fails the start naming the key."""
+
+[[unit]]
+id = "U-2586"
+item = "P-078"
+title = "Project key variables are scrubbed like secrets"
+deps = ["U-2579"]
+files = ["crates/kapel/src/wire_secrets.rs"]
+size = 50
+check = "cargo test -p kapel wire_secrets"
+what = """R-070, R-102. In wire_secrets.rs `secrets` also returns the (name, value) of every variable that a `[[project_key]]` entry of the config names in `env`, so the journal and the core log scrub it even when its name carries no secret mark. Tests: a variable named in a project key entry is scrubbed whatever its name; a variable not named stays as before; an empty value is not scrubbed."""

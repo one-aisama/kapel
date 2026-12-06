@@ -385,6 +385,7 @@
 | `crates/kapel-tui/src/live/card/limits.rs` | The mapping of the numeric settings of the link to the project card (R-106). |
 | `crates/kapel-tui/src/live/card/links.rs` | The choice of the connections of a project and its primary one on the link (R-140). |
 | `crates/kapel-tui/src/live/card/merge.rs` | The mapping of the merge section of the link to the project card (R-107). |
+| `crates/kapel-tui/src/live/card/metrics.rs` | The mapping of the metrics page of the link to the project card (R-105, R-107). |
 | `crates/kapel-tui/src/live/card/ownerwork.rs` | The owner's acts on a work of the structure page: withdraw a unit, add a remark (R-047, R-033). |
 | `crates/kapel-tui/src/live/card/versions.rs` | The mapping of the versions page of the link to the project card (R-080, R-081). |
 | `crates/kapel-tui/src/live/devices.rs` | The live devices and Processes page: the devices and machines of the link, its jobs and their journal (R-120). |
@@ -646,6 +647,7 @@
 | `crates/kapel/src/cleaning.rs` | Cleans the project stores of the build folder at most once an hour while `kapel serve` runs (R-077). |
 | `crates/kapel/src/coreremove.rs` | Removal of the folders of a unit on the core, review clones included (R-015, R-057, R-077). |
 | `crates/kapel/src/deadruns.rs` | Closes the queued line runs of units that left the status running, since the driver never starts them (R-068). |
+| `crates/kapel/src/defaultcheck.rs` | Test of the default system as a new project gets it: five groups, a mark on every clause (R-155). |
 | `crates/kapel/src/defaultsystem.rs` | The content of the default system (R-155): its settings, norms and rules, read from templates/default-system. |
 | `crates/kapel/src/detach.rs` | Starts a process that does not belong to its caller, so a client never owns the core (R-010). |
 | `crates/kapel/src/devbeat.rs` | Sign of life of the devices: probes them and feeds the pool heartbeats (R-062, R-063, R-137). |

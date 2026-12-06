@@ -32,6 +32,7 @@ async fn result_text(session: &mut Session) -> Result<String, String> {
 pub fn review_requirements(
     claude: &str,
     folder: &Path,
+    session: &str,
     model: &str,
     effort: Effort,
     requirements: &str,
@@ -50,7 +51,7 @@ pub fn review_requirements(
         name: "local".into(),
         package_version: "1".into(),
     };
-    let record = SessionRecord::new(new, system, "review".into()).map_err(|e| e.to_string())?;
+    let record = SessionRecord::new(new, system, session.into()).map_err(|e| e.to_string())?;
     let args = claude_args(&record, claude, folder, vec!["--tools".into(), String::new()]);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -117,7 +118,7 @@ done
         let path = dir.join(name);
         std::fs::write(&path, body).map_err(|e| e.to_string())?;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
-        review_requirements(&path.to_string_lossy(), dir, "m", Effort::Low, text, timeout)
+        review_requirements(&path.to_string_lossy(), dir, "review", "m", Effort::Low, text, timeout)
     }
 
     #[test]
