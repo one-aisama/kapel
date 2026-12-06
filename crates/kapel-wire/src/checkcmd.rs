@@ -1,6 +1,5 @@
 //! Decides whether a unit's check is a command the core can start (R-058, R-051).
 
-use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
 /// The one place that decides what a check is: a non-blank line that `bash -n` parses, whose
@@ -32,12 +31,23 @@ fn is_assignment(word: &str) -> bool {
     })
 }
 
+#[cfg(unix)]
+fn is_executable(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn is_executable(_meta: &std::fs::Metadata) -> bool {
+    true
+}
+
 fn known_word(word: &str) -> bool {
     if word.is_empty() {
         return false;
     }
     if word.contains('/') {
-        return std::fs::metadata(word).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+        return std::fs::metadata(word).is_ok_and(|m| m.is_file() && is_executable(&m));
     }
     Command::new("bash")
         .args(["-c", "type -t \"$1\"", "_", word])
@@ -73,8 +83,10 @@ mod tests {
         assert!(startable("grep -q a b || true").is_ok());
     }
 
+    #[cfg(unix)]
     #[test]
     fn executable_path_is_accepted_only_when_executable() -> std::io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
         let dir = TestDir::new("checkcmd", "script")?;
         let script = dir.join("run.sh");
         std::fs::write(&script, "#!/bin/sh\n")?;
