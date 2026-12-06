@@ -234,7 +234,7 @@ mod tests {
         let (mut core, project) = (Core::open(&dir.join("j.jsonl"))?, parse_project(PROJECT)?);
         let plan = kapel_plan::parse_plan("wave = 1\n").map_err(|e| format!("{e:?}"))?;
         for (at_ms, commit) in (1..).zip(&commits) {
-            let version = publish_version(&mut core, "p", commit)?;
+            let version = publish_version(&mut core, "p", commit, &[])?;
             let subject = Subject {
                 project: "p".into(),
                 target: version.to_string(),
