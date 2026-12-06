@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
 
-/// A file path and how many commits changed it.
+/// A file path and the number of commits that changed it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct HotSpot {
     pub path: String,
