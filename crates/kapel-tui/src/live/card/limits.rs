@@ -24,9 +24,9 @@ pub(super) fn limit(row: LimitRow) -> Limit {
     }
 }
 
-/// Sends the change of a numeric setting; the core's refusal is `Invalid`.
+/// Sends the change of a numeric setting; the core's reason is kept.
 pub(super) fn set(live: &mut Live, project: &str, name: &str, value: u64, why: &str) -> Result<(), Refusal> {
-    live.act(&Action::SetLimit {
+    live.act_saying(&Action::SetLimit {
         project: project.to_owned(),
         name: name.to_owned(),
         value,
@@ -97,7 +97,7 @@ mod tests {
             reason: "down".to_owned(),
         };
         let (mut no, _) = live(Err(down.clone()), Err(refused));
-        assert_eq!(no.set_limit("p", "n", 7, "y"), Err(Refusal::Invalid));
+        assert_eq!(no.set_limit("p", "n", 7, "y"), Err(Refusal::Said("no".to_owned())));
         let (mut off, _) = live(Err(down.clone()), Err(down));
         assert_eq!(off.set_limit("p", "n", 7, "y"), Err(Refusal::Unavailable));
     }
