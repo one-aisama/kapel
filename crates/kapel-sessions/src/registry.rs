@@ -43,8 +43,17 @@ impl Registry {
         let mut entries: BTreeMap<String, Entry> = BTreeMap::new();
         let mut anomalies = Vec::new();
         let mut open: BTreeMap<String, usize> = BTreeMap::new();
+        let mut worded = None;
         for recorded in events {
             let event = recorded.event();
+            let after_word = worded.take();
+            if event.kind == "owner_word" {
+                worded = event
+                    .data
+                    .as_ref()
+                    .and_then(|d| d["subject"]["target"].as_str())
+                    .map(str::to_string);
+            }
             if event.kind == "session_created" {
                 let Some(data) = event.data.clone() else {
                     continue;
@@ -70,6 +79,9 @@ impl Registry {
             };
             if event.kind == "session_init" {
                 keep_harness_id(&mut entry.harness_ids, event.data.as_ref());
+            }
+            if event.kind == "permission_answered" && after_word.is_some_and(|t| t == format!("session/{number}")) {
+                continue;
             }
             let waiting = entry.state == Some(SessionState::WaitingPermission);
             let count = open.entry(number.to_string()).or_insert(0);
@@ -393,6 +405,27 @@ mod tests {
             events.extend(steps.into_iter().map(|(kind, data)| ev(&r, kind, data)));
             let reg = Registry::from_events(&journal_events(&format!("other{number}"), events));
             assert_eq!(reg.get(number).and_then(|e| e.state), Some(want));
+            assert!(reg.anomalies().is_empty());
+        }
+    }
+
+    #[test]
+    fn owner_answer_is_counted_once() {
+        let r = rec("1", "dev-a", Role::Executor, RoleVariant::Executor);
+        let word = json!({"subject": {"target": "session/1"}});
+        let items = [
+            created_event(&r, "p"),
+            ev(&r, "session_init", json!({})),
+            ev(&r, "permission_request", json!({})),
+            ev(&r, "permission_request", json!({})),
+            ev(&r, "owner_word", word),
+            ev(&r, "permission_answered", json!({})),
+            ev(&r, "permission_answered", json!({})),
+            ev(&r, "permission_answered", json!({})),
+        ];
+        for (n, want) in [(7, SessionState::WaitingPermission), (8, SessionState::Working)] {
+            let reg = Registry::from_events(&journal_events(&format!("word{n}"), items[..n].to_vec()));
+            assert_eq!(reg.get("1").and_then(|e| e.state), Some(want));
             assert!(reg.anomalies().is_empty());
         }
     }
