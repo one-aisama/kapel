@@ -33,6 +33,15 @@ use kapel_sessions::{
 use serde_json::json;
 use std::collections::HashMap;
 
+/// The setting that switches the question `question-<name>`; the security questions share one setting (R-158).
+fn setting_of_question(name: &str) -> String {
+    if name.starts_with("security-") {
+        "review_security_questions".to_string()
+    } else {
+        format!("review_{name}_question")
+    }
+}
+
 /// The added questions of the enabled `elements` whose setting `review_<name>_question` is on, and their
 /// security rules with ids.
 pub fn additions_of(elements: &[Element], on: impl Fn(&str) -> bool) -> Additions {
@@ -41,7 +50,7 @@ pub fn additions_of(elements: &[Element], on: impl Fn(&str) -> bool) -> Addition
         let text = element.text.trim().to_string();
         let id = element.id.clone();
         match element.id.strip_prefix("question-") {
-            Some(name) if on(&format!("review_{name}_question")) => added.questions.push(AddedQuestion { id, text }),
+            Some(name) if on(&setting_of_question(name)) => added.questions.push(AddedQuestion { id, text }),
             Some(_) => {}
             None if element.class == Class::Security => added.security_rules.push((id, text)),
             None => {}
@@ -1668,6 +1677,34 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         );
         let off = additions_of(&elements, |_| false);
         assert_eq!((off.questions, off.security_rules), (Vec::new(), security));
+    }
+
+    #[test]
+    fn the_security_questions_follow_one_setting_and_leave_the_security_rules() {
+        let rule = |id: &str, class| Element {
+            id: id.into(),
+            kind: ElementKind::Rule,
+            class,
+            topic: Topic::Other,
+            enabled: true,
+            text: format!("text of {id}\n"),
+        };
+        let elements = [
+            rule("question-security-rule", Class::Quality),
+            rule("question-security-behaviour", Class::Quality),
+            rule("question-tests", Class::Quality),
+            rule("sec-secrets", Class::Security),
+        ];
+        let ids = |a: &Additions| a.questions.iter().map(|q| q.id.clone()).collect::<Vec<_>>();
+        let on = additions_of(&elements, |name| name == "review_security_questions");
+        assert_eq!(ids(&on), ["question-security-rule", "question-security-behaviour"]);
+        assert_eq!(
+            on.security_rules,
+            [("sec-secrets".to_string(), "text of sec-secrets".to_string())]
+        );
+        let off = additions_of(&elements, |name| name == "review_tests_question");
+        assert_eq!(ids(&off), ["question-tests"]);
+        assert_eq!(off.security_rules, on.security_rules);
     }
 
     #[test]
