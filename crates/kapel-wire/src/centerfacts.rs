@@ -129,6 +129,20 @@ fn edit_part(events: &[Recorded], project: &str, plan: &PlanFile, case: &Case) -
     )
 }
 
+/// The refusal text of a refused counter signal, stated as a fact (R-090).
+fn refused_part(events: &[Recorded], case: &Case) -> String {
+    if case.kind != CaseKind::CounterRefused {
+        return String::new();
+    }
+    let signal = events.iter().map(Recorded::event).find(|e| e.seq == case.seq);
+    let result = signal.and_then(|e| e.data.as_ref()?.get("result")?.as_str());
+    format!(
+        "Counter {} reached its threshold and its action was refused: {}\n",
+        case.unit,
+        result.unwrap_or_default()
+    )
+}
+
 /// The counter signals of the project since its last call of a center, one line each (R-090).
 fn counter_part(events: &[Recorded], project: &str) -> String {
     let mine = || events.iter().map(Recorded::event).filter(|e| e.project == project);
@@ -195,6 +209,7 @@ pub fn case_prompt(
     text += &question_part(events, case);
     text += &no_rule_part(events, case);
     text += &edit_part(events, project, plan, case);
+    text += &refused_part(events, case);
     text += &counter_part(events, project);
     if let Some(said) = escalation(events, project, case) {
         text += &format!("A sub-center could not decide this case and escalated it:\n{said}\n");

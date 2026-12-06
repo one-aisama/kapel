@@ -31,6 +31,8 @@ pub enum CaseKind {
     Redirected,
     /// A proposed edit that waits for the center's mark: the case's unit field holds the proposal id (R-051).
     Edit,
+    /// A counter signal whose action was refused: the case's unit field holds the counter id (R-090).
+    CounterRefused,
 }
 
 impl CaseKind {
@@ -47,6 +49,7 @@ impl CaseKind {
             Self::NoRule => "no_rule",
             Self::Redirected => "redirected",
             Self::Edit => "edit",
+            Self::CounterRefused => "counter_refused",
         }
     }
 }
@@ -61,7 +64,7 @@ pub struct Case {
 
 /// The open cases of the project: at most one per plan unit, in plan order,
 /// then one per item of the current wave that has no unit, in item order,
-/// then one per proposed edit, in journal order.
+/// then one per proposed edit and one per refused counter signal, in journal order.
 pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case> {
     let state = State::from_events(events);
     let handled = |case: &Case| {
@@ -111,8 +114,19 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
             seq: e.seq,
         })
     });
+    let signals = events.iter().map(Recorded::event);
+    let signals = signals.filter(|e| e.kind == "counter_reached" && e.project == project);
+    let refused = signals.filter_map(|e| {
+        let data = e.data.as_ref()?;
+        data.get("result")?.as_str()?.starts_with("refused").then_some(())?;
+        Some(Case {
+            unit: data.get("counter")?.as_str()?.to_string(),
+            kind: CaseKind::CounterRefused,
+            seq: e.seq,
+        })
+    });
     cases
-        .chain(uncomposed.chain(edits).filter(|case| !handled(case)))
+        .chain(uncomposed.chain(edits).chain(refused).filter(|case| !handled(case)))
         .collect()
 }
 
@@ -542,6 +556,23 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
         note(&mut core, "center_decision", "kapel", "U-1", ask)?;
         note(&mut core, "inbox_item_answered", "kapel", "U-1", release("U-1"))?;
         moves(&mut core, "U-1", &[InList, Running, AtGate, InMergeQueue, Merged])?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_counter_signal_is_a_case_until_handled() -> R {
+        let (_dir, mut core) = journal("refused")?;
+        let done = json!({"counter": "c0", "result": "done"});
+        note(&mut core, "counter_reached", "kapel", "c0", done)?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        let refused = json!({"counter": "c1", "result": "refused: no rule"});
+        let seq = note(&mut core, "counter_reached", "kapel", "c1", refused)?;
+        assert_eq!(cases(&core, "kapel")?, [format!("c1 counter_refused {seq}")]);
+        assert!(cases(&core, "other")?.is_empty());
+        let mut event = draft_in("kapel", "center_decision", Role::Program, Some("c1"), json!({}));
+        event.cause = Some(seq);
+        core.record(event)?;
         assert!(cases(&core, "kapel")?.is_empty());
         Ok(())
     }
