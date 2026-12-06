@@ -54,7 +54,7 @@ pub(crate) fn record_findings(
     if proposed.iter().chain(&notes).any(known) {
         return Ok(());
     }
-    let notice = format!("edit-notes-{unit}");
+    let notice = format!("edit-notes-{project}-{unit}");
     let raised = events
         .clone()
         .any(|e| e.kind == "inbox_item_added" && e.data.as_ref().is_some_and(|d| d["id"] == json!(notice)));
@@ -173,6 +173,10 @@ mod tests {
             };
             assert_eq!((of("edit_proposed"), of("inbox_item_added")), (3, 1), "{project}");
         }
+        let events = core.events_after(0).iter().map(|r| r.event());
+        let ids = events.filter(|e| e.kind == "inbox_item_added");
+        let ids: Vec<_> = ids.filter_map(|e| e.data.as_ref().map(|d| d["id"].clone())).collect();
+        assert_eq!(ids, ["edit-notes-web-U-1", "edit-notes-app-U-1"]);
         Ok(())
     }
 
