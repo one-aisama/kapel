@@ -239,6 +239,8 @@ pub struct Newcomers {
     projects: usize,
     /// The local config text a connection uses; `None` reads that of this machine.
     config: Option<String>,
+    /// The first test runs of newly registered existing projects that are not recorded yet (R-112).
+    known_red: Vec<crate::knownredstart::Started>,
 }
 
 impl Newcomers {
@@ -250,13 +252,15 @@ impl Newcomers {
             handled: events.last().map_or(0, |r| r.event().seq),
             projects: registered(events),
             config: None,
+            known_red: Vec::new(),
         }
     }
 
     /// Does the requests that came in; when the journal holds more projects than before, the drivers of those no
     /// driver of `served` serves.
     pub fn tick(&mut self, core: &mut Core, served: &[Driver]) -> Vec<Driver> {
-        crate::wire_register::apply_requests(core, &mut self.handled, self.config.as_deref());
+        let config = self.config.as_deref();
+        crate::wire_register::apply_requests(core, &mut self.handled, config, &mut self.known_red);
         let count = registered(core.events_after(0));
         if count == std::mem::replace(&mut self.projects, count) {
             return Vec::new();

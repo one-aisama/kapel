@@ -1,6 +1,7 @@
 //! Registration of a project in the common journal, with the default environment package (R-108).
 
 use crate::defaultsystem::elements;
+use crate::knownredstart::{Started, record_ended, start};
 use crate::localconfig::local_config_text;
 use crate::localdevices::connect_device;
 use crate::projectfiles::{load_project, load_project_or};
@@ -142,9 +143,26 @@ pub fn ask_core(socket: &Path, command: &str, args: &Value) -> Option<Result<Str
     }))
 }
 
+/// Starts the first test run of the registered project of `folder` (R-112) with the limiter of the local config.
+fn start_known_red(folder: &str, config: Option<&str>, running: &mut Vec<Started>) -> Result<(), String> {
+    let text = config_text(config)?;
+    let limiter = kapel_runs::local::parse_limiter(&text).map_err(|e| format!("no known red: {e}"))?;
+    running.push(start(folder.into(), limiter));
+    Ok(())
+}
+
+fn config_text(config: Option<&str>) -> Result<String, String> {
+    config.map_or_else(
+        || local_config_text(&|k| std::env::var(k).ok()),
+        |text| Ok(text.to_owned()),
+    )
+}
+
 /// Does the `register_project` and `connect_device` commands recorded after `handled`; a failure is printed.
-/// Without `config` a connection reads the local config of this machine.
-pub fn apply_requests(core: &mut Core, handled: &mut u64, config: Option<&str>) {
+/// Without `config` a connection reads the local config of this machine. The test run of an existing project
+/// stays in `running` and is recorded by the first call after it ended: the caller holds the core.
+pub(crate) fn apply_requests(core: &mut Core, handled: &mut u64, config: Option<&str>, running: &mut Vec<Started>) {
+    record_ended(core, running);
     let asked: Vec<(u64, String, Value)> = core
         .events_after(*handled)
         .iter()
@@ -161,16 +179,17 @@ pub fn apply_requests(core: &mut Core, handled: &mut u64, config: Option<&str>) 
         let done = match command.as_str() {
             "register_project" => serde_json::from_value(args["kind"].clone())
                 .map_err(|e| e.to_string())
-                .and_then(|kind| register_in(core, Path::new(folder), kind)),
-            "connect_device" => config
-                .map_or_else(
-                    || local_config_text(&|k| std::env::var(k).ok()),
-                    |text| Ok(text.to_owned()),
-                )
-                .and_then(|text| {
-                    let id = args["id"].as_str().unwrap_or_default();
-                    connect_in(core, &text, id, Path::new(folder))
+                .and_then(|kind| {
+                    let card = register_in(core, Path::new(folder), kind)?;
+                    if kind == ProjectKind::Existing {
+                        start_known_red(folder, config, running)?;
+                    }
+                    Ok(card)
                 }),
+            "connect_device" => config_text(config).and_then(|text| {
+                let id = args["id"].as_str().unwrap_or_default();
+                connect_in(core, &text, id, Path::new(folder))
+            }),
             _ => continue,
         };
         if let Err(error) = done {
@@ -339,9 +358,33 @@ mod tests {
         let args = json!({"folder": project.0, "kind": ProjectKind::New});
         core.record_owner_command("register_project", &args)?;
         let mut handled = 0;
-        apply_requests(&mut core, &mut handled, None);
-        apply_requests(&mut core, &mut handled, None);
+        let mut running = Vec::new();
+        apply_requests(&mut core, &mut handled, None, &mut running);
+        apply_requests(&mut core, &mut handled, None, &mut running);
         assert_eq!(kinds(&core, "project_registered"), 1);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_known_red_is_recorded_by_a_tick_after_the_test_run_ended() -> Result<(), Box<dyn std::error::Error>> {
+        let project = crate::wire_steps::tests::Dir::new("apply-known-red")?;
+        let tests = "sleep 3; echo 'test-outcome: a | fail'; exit 1";
+        crate::wire_skeleton::tests::commit_skeleton(&project.0, ["true", "true", tests])?;
+        let dir = TestDir::new("kapel-wire-register", "known-red")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let args = json!({"folder": project.0, "kind": ProjectKind::Existing});
+        core.record_owner_command("register_project", &args)?;
+        let (mut handled, mut running) = (0, Vec::new());
+        apply_requests(&mut core, &mut handled, Some(""), &mut running);
+        assert_eq!((running.len(), kinds(&core, "known_red_recorded")), (1, 0));
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while !running.is_empty() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+            apply_requests(&mut core, &mut handled, Some(""), &mut running);
+        }
+        assert_eq!(kinds(&core, "known_red_recorded"), 1);
+        assert_eq!(kinds(&core, "plan_change"), 1);
         Ok(())
     }
 }
