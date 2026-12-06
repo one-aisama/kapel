@@ -340,7 +340,7 @@ mod tests {
     }
 
     // U-2786: while the core lives the fault is absent: `sshrun::run` writes stdin, closes it and kills and reaps
-    // ssh at the limit. The limit is kept by the core itself, so a core that stops during the call is not covered.
+    // ssh at the limit. The limit is kept by the core itself; a core that is gone is the next test.
     #[test]
     fn an_ssh_that_never_reads_stdin_ends_at_the_limit_and_is_reaped() -> Result<(), Box<dyn std::error::Error>> {
         let stand = Stand(std::env::temp_dir().join(format!("kapel-winupload-hang-{}", std::process::id())));
@@ -363,6 +363,50 @@ mod tests {
             .args(["-c", "kill -0 \"$1\"", "sh", std::fs::read_to_string(&pid)?.trim()])
             .status()?;
         assert!(!alive.success());
+        Ok(())
+    }
+
+    // R-072: the test binary run again is the stand-in core; it is killed in the middle of the upload.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_upload_ssh_ends_when_its_core_is_killed() -> Result<(), Box<dyn std::error::Error>> {
+        const CORE: &str = "KAPEL_STAND_IN_CORE";
+        if let Some(folder) = std::env::var_os(CORE).map(PathBuf::from) {
+            let target = SshTarget::new("builder", "host.example", folder.join("test-key"), None)?;
+            let target = target.with_program(&folder.join("ssh").to_string_lossy());
+            windows_upload(&target, "C:/a.cmd", "text")?;
+            return Ok(());
+        }
+        let stand = Stand(std::env::temp_dir().join(format!("kapel-winupload-core-{}", std::process::id())));
+        std::fs::create_dir_all(&stand.0)?;
+        let pid = stand.0.join("pid");
+        write_script(
+            &stand.0.join("ssh"),
+            &format!("echo $$ > '{}'\nexec sleep 30", pid.display()),
+        )?;
+        let mut core = Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "remotelaunch::tests::the_upload_ssh_ends_when_its_core_is_killed",
+            ])
+            .env(CORE, &stand.0)
+            .stdout(Stdio::null())
+            .spawn()?;
+        let wait_for = |done: &dyn Fn() -> bool| {
+            let started = std::time::Instant::now();
+            while !done() && started.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            done()
+        };
+        let started = wait_for(&|| std::fs::read_to_string(&pid).is_ok_and(|text| text.ends_with('\n')));
+        core.kill()?;
+        core.wait()?;
+        assert!(started, "the stand-in ssh did not start");
+        let stat = format!("/proc/{}/stat", std::fs::read_to_string(&pid)?.trim());
+        // Gone, or a zombie that waits only for its new parent.
+        let ended = wait_for(&|| std::fs::read_to_string(&stat).map_or(true, |text| text.contains(") Z ")));
+        assert!(ended, "the stand-in ssh outlived its core");
         Ok(())
     }
 
