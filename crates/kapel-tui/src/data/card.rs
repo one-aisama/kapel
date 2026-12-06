@@ -213,6 +213,8 @@ pub enum VersionState {
     /// Waits for the owner's word.
     Waits,
     Fast,
+    /// The owner said no.
+    Declined,
 }
 
 impl VersionState {
@@ -222,6 +224,7 @@ impl VersionState {
             Self::Released => "card.version_released",
             Self::Waits => "card.version_waits",
             Self::Fast => "card.version_fast",
+            Self::Declined => "card.version_declined",
         })
     }
 }
@@ -430,6 +433,7 @@ mod tests {
             (VersionState::Released, "card.version_released"),
             (VersionState::Waits, "card.version_waits"),
             (VersionState::Fast, "card.version_fast"),
+            (VersionState::Declined, "card.version_declined"),
         ] {
             assert_eq!(state.label(), t(key));
             assert_ne!(state.label(), key);

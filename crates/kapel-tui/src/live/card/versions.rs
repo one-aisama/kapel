@@ -5,10 +5,11 @@ use kapel_link::{VersionRow, VersionsPage};
 use crate::data::card::{VersionLine, VersionState, Versions};
 
 fn line(waits: bool, row: VersionRow) -> VersionLine {
-    let state = match (row.stable, waits) {
-        (true, _) => VersionState::Released,
-        (false, true) => VersionState::Waits,
-        (false, false) => VersionState::Fast,
+    let state = match (row.declined, row.stable, waits) {
+        (true, _, _) => VersionState::Declined,
+        (false, true, _) => VersionState::Released,
+        (false, false, true) => VersionState::Waits,
+        (false, false, false) => VersionState::Fast,
     };
     VersionLine {
         version: row.version,
@@ -20,7 +21,7 @@ fn line(waits: bool, row: VersionRow) -> VersionLine {
 
 /// A stable version is released; the newest version that is not stable and sits above the current
 /// stable one (or the newest when none is stable) waits for the owner's word; the others stay
-/// fast. The link carries no refusal, so none is shown.
+/// fast. A declined version is shown as declined and never waits.
 pub(super) fn versions(page: VersionsPage) -> Versions {
     let current = page.current_stable;
     let above = page
@@ -28,7 +29,7 @@ pub(super) fn versions(page: VersionsPage) -> Versions {
         .iter()
         .position(|r| Some(&r.version) == current.as_ref())
         .unwrap_or(page.versions.len());
-    let waiting = page.versions.iter().take(above).position(|r| !r.stable);
+    let waiting = page.versions.iter().take(above).position(|r| !r.stable && !r.declined);
     let rows = page.versions.into_iter().enumerate();
     Versions {
         current_stable: current,
@@ -78,6 +79,14 @@ mod tests {
         assert_eq!(states(rows, Some("2")), expected);
         let rows = vec![row("2", false), row("1", false)];
         assert_eq!(states(rows, None), [VersionState::Waits, VersionState::Fast]);
+    }
+
+    #[test]
+    fn a_declined_row_is_declined_and_the_next_one_waits() {
+        let mut declined = row("2", false);
+        declined.declined = true;
+        let rows = vec![declined, row("1", false)];
+        assert_eq!(states(rows, None), [VersionState::Declined, VersionState::Waits]);
     }
 
     #[test]
