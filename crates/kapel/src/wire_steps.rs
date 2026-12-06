@@ -149,10 +149,15 @@ pub fn record_step(
             let structure = evidence_file(&files.repo, "structure.toml", toml::from_str::<Structure>)?;
             let baseline = steplog::baseline(project, events);
             let baseline = baseline.ok_or("step Structure refused: the journal has no baseline of the requirements")?;
-            record(Evidence::Structure {
+            let mut event = record(Evidence::Structure {
                 structure: &structure,
                 baseline,
-            })
+            })?;
+            // The sensitive paths are optional; the notes show the recorded list.
+            if let Some(data) = event.data.as_mut().and_then(serde_json::Value::as_object_mut) {
+                data.insert("sensitive_paths".into(), files.file.sensitive_paths.clone().into());
+            }
+            Ok(event)
         }
         Step::Skeleton => {
             let refused = |error: String| format!("step {} refused: {error}", step.label());
@@ -514,6 +519,21 @@ decision = { owner = { option = 0 } }"#,
             let error = record_step(&dir.0, &dir.events()?, who(), Step::Structure, &env("claude")).err();
             assert_eq!(error.is_none(), expected.is_empty(), "{error:?}");
             assert!(error.is_none_or(|error| error.contains(expected)));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn structure_records_the_optional_sensitive_paths() -> Outcome {
+        // The line added to the project file, and the list the event must carry.
+        let cases = [("", "[]"), ("sensitive_paths = [\"src/auth/\"]", "[\"src/auth/\"]")];
+        for (index, (line, expected)) in cases.into_iter().enumerate() {
+            let mut dir = Dir::new(&format!("sensitive-{index}"))?;
+            walk(&mut dir, Step::Structure)?;
+            std::fs::write(dir.0.join(FILES[0].0), format!("{}\n{line}", FILES[0].1))?;
+            let event = record_step(&dir.0, &dir.events()?, who(), Step::Structure, &env("claude"))?;
+            let list = event.data.as_ref().and_then(|data| data.get("sensitive_paths"));
+            assert_eq!(list.map(ToString::to_string).as_deref(), Some(expected), "{event:?}");
         }
         Ok(())
     }
