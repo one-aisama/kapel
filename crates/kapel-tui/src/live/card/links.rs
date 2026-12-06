@@ -33,6 +33,14 @@ pub(super) fn cycle(live: &mut Live, project: &str, link: &str, model: bool) -> 
     })
 }
 
+/// Sends the owner's record that the project is networked or not.
+pub(super) fn networked(live: &mut Live, project: &str, value: bool) -> Result<(), Refusal> {
+    live.act(&Action::SetNetworked {
+        project: project.to_owned(),
+        value,
+    })
+}
+
 /// The names of the added connections, the only ones a project can list.
 pub(super) fn names(live: &Live) -> Vec<String> {
     live.choices()
@@ -180,6 +188,27 @@ mod tests {
             assert_eq!(source.cycle_link_effort("p", "c"), Ok(()));
             assert_eq!(*sent.borrow(), [choice(None, Some(effort))]);
         }
+    }
+
+    #[test]
+    fn the_networked_record_is_sent_once_and_refusals_are_mapped() {
+        let (mut source, sent) = card("", "", Ok(Done { seq: None }));
+        assert_eq!(source.set_networked("p", true), Ok(()));
+        let expected = Action::SetNetworked {
+            project: "p".to_owned(),
+            value: true,
+        };
+        assert_eq!(*sent.borrow(), [expected]);
+        let refused = LinkError::Refused {
+            reason: "no".to_owned(),
+        };
+        let down = LinkError::Transport {
+            reason: "down".to_owned(),
+        };
+        let (mut no, _) = card("", "", Err(refused));
+        assert_eq!(no.set_networked("p", false), Err(Refusal::Invalid));
+        let (mut off, _) = card("", "", Err(down));
+        assert_eq!(off.set_networked("p", false), Err(Refusal::Unavailable));
     }
 
     #[test]
