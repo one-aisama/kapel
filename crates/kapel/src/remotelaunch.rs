@@ -124,12 +124,17 @@ pub fn login_launcher_text_keyed(
 
 /// Writes `text` to `path` on the Windows device.
 pub fn windows_upload(target: &SshTarget, path: &str, text: &str) -> Result<(), String> {
+    upload_within(target, path, text, UPLOAD_LIMIT)
+}
+
+/// [`windows_upload`] with its time limit; at the limit ssh is killed and reaped.
+fn upload_within(target: &SshTarget, path: &str, text: &str, limit: Duration) -> Result<(), String> {
     if path.contains(['\'', '"', '%', '\r', '\n']) {
         return Err(format!("the launcher path is not plain: {path}"));
     }
     let write = format!("[IO.File]::WriteAllText('{path}', [Console]::In.ReadToEnd())");
     let command = format!("powershell -NoProfile -Command \"{write}\"");
-    let output = sshrun::run(target, &command, text.as_bytes(), UPLOAD_LIMIT).map_err(|error| error.to_string())?;
+    let output = sshrun::run(target, &command, text.as_bytes(), limit).map_err(|error| error.to_string())?;
     if output.code != 0 {
         return Err(format!(
             "the upload of the launcher failed ({}): {}",
@@ -331,6 +336,33 @@ mod tests {
         let ran = std::fs::read_to_string(stand.0.join("commands.txt"))?;
         assert_eq!(ran.lines().count(), 2);
         assert!(!ran.contains("c.cmd"), "{ran}");
+        Ok(())
+    }
+
+    // U-2786: while the core lives the fault is absent: `sshrun::run` writes stdin, closes it and kills and reaps
+    // ssh at the limit. The limit is kept by the core itself, so a core that stops during the call is not covered.
+    #[test]
+    fn an_ssh_that_never_reads_stdin_ends_at_the_limit_and_is_reaped() -> Result<(), Box<dyn std::error::Error>> {
+        let stand = Stand(std::env::temp_dir().join(format!("kapel-winupload-hang-{}", std::process::id())));
+        std::fs::create_dir_all(&stand.0)?;
+        let ssh = stand.0.join("ssh");
+        let pid = stand.0.join("pid");
+        write_script(&ssh, &format!("echo $$ > '{}'\nexec sleep 30", pid.display()))?;
+        let target = SshTarget::new("builder", "host.example", stand.0.join("test-key"), None)?;
+        let target = target.with_program(&ssh.to_string_lossy());
+        // More than a pipe holds, so the write cannot finish while nobody reads.
+        let text = "x".repeat(1024 * 1024);
+        let started = std::time::Instant::now();
+
+        let result = upload_within(&target, "C:/a.cmd", &text, Duration::from_secs(3));
+
+        assert_eq!(result, Err("the ssh run timed out".to_string()));
+        assert!(started.elapsed() < Duration::from_secs(20));
+        // A zombie still takes signal 0, so a failure here means the child is reaped.
+        let alive = Command::new("sh")
+            .args(["-c", "kill -0 \"$1\"", "sh", std::fs::read_to_string(&pid)?.trim()])
+            .status()?;
+        assert!(!alive.success());
         Ok(())
     }
 
