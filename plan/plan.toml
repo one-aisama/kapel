@@ -30251,3 +30251,15 @@ files = ["templates/default-system/rules/locked-build.txt", "templates/default-s
 size = 90
 check = "cargo test -p kapel"
 what = """R-159. Rule locked-build (templates/default-system/rules/locked-build.txt, class quality): dependencies are pinned by a committed lock file and the build runs in the strict mode that refuses to change it. Check script templates/default-system/checks/locked-build.sh with '#kapel step: gate' and '#kapel setting: locked_build': Rust: cargo metadata --locked --offline must succeed; TypeScript: npm ci --dry-run --offline; Python: uv lock --check when uv.lock exists; a stack without a lock file of its kind is red with a text naming the missing file; no stack file at all is green. Register rule and check in defaultrel.rs. Tests: element kinds and scope; the script run in a temp folder with a Cargo.toml and no Cargo.lock is red."""
+
+# ---------- units added by a sub-center for item P-051: SC-134: flaky full runner tests, a stale test folder with the same name
+
+[[unit]]
+id = "U-2728"
+item = "P-051"
+title = "Test temp folders of the merge tests get a unique name and start empty"
+deps = []
+files = ["crates/kapel/src/mergejob.rs", "crates/kapel/src/remoteclone.rs"]
+size = 60
+check = "cargo test -p kapel fullrunner"
+what = """The test fullrunner::tests::a_limiter_busy_twice_gives_a_green_full_run_and_one_wait_event (and two neighbours: a_bisection_that_waits_for_a_busy_limiter_gives_one_wait_event, a_second_red_of_the_same_head_that_does_not_reproduce_keeps_the_queue_stopped) fails now and then in stored gates with a panic at the git helper of crates/kapel/src/mergejob.rs tests: git commit -q -m start fails with an empty stderr. Cause found by reading the code: Temp::forked names its folder kapel-mergejob-<process id>-<label> in the shared temp folder and does not clear it, so a folder left by an earlier process with the same process number (a killed run, or a gate sandbox with its own process numbers) already holds the start file with the same content, and git says nothing to commit on stdout. Fix the product of the test helper, not the tests: the folder name also carries a counter of the process and the current time in nanoseconds, any existing folder of that name is removed before it is created, and the same is done for any other test temp helper in crates/kapel/src that names a folder by process number and label alone and is used by the full runner tests (check remoteclone Fixture). Add a test that fails before the change: a folder of the old name with a committed start file does not break forked. Prove with 100 repeated runs of the three named tests (a shell loop under the run limiter, each run must pass) and report the count in the unit notes."""
