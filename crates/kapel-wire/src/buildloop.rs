@@ -373,7 +373,7 @@ fn stick_idle(core: &mut Core, project: &str) -> Result<(), LoopError> {
     known.sort_by(|a, b| a.0.cmp(&b.0));
     let mut found = Vec::new();
     for id in idle_units(events, project, &known, now, minutes) {
-        if !is_running(events, project, &id) {
+        if !is_running(events, project, &id) || !crate::linestart::queued_runs(events, project, &id).is_empty() {
             continue;
         }
         let counter = unit_counter(events, project, &id)?.counter;
@@ -667,8 +667,13 @@ pub(crate) mod tests {
 
     #[test]
     fn a_unit_idle_over_the_threshold_is_stuck_with_facts_for_the_center() -> Result<(), Box<dyn std::error::Error>> {
-        for (minutes, idle, waits) in [(61, false, false), (0, true, false), (0, false, true)] {
-            let dir = TestDir::new("buildloop", &format!("idle{minutes}{waits}"))?;
+        for (minutes, idle, waits, queued) in [
+            (61, false, false, false),
+            (0, true, false, false),
+            (0, false, true, false),
+            (0, false, false, true),
+        ] {
+            let dir = TestDir::new("buildloop", &format!("idle{minutes}{waits}{queued}"))?;
             let mut core = Core::open(&dir.join("j.jsonl"))?;
             let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
             let inputs = GiveOutInputs {
@@ -692,6 +697,9 @@ pub(crate) mod tests {
                 };
                 record_move_in(&mut core, "demo", "U-1", UnitStatus::WaitsAnswer, Role::Program, &proof)
                     .map_err(|e| format!("{e:?}"))?;
+            }
+            if queued {
+                crate::runevents::record_run_queued(&mut core, "demo", RunId(99), "U-1")?;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
             let mut settings = Settings::default();
