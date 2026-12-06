@@ -721,7 +721,8 @@ pub(crate) mod tests {
                 suites: Suites::default(),
                 trailers: given.clone(),
             };
-            let Checked::Merged { new, .. } = check(&ask, &[step.clone()], &Limiter::default(), None)? else {
+            let Checked::Merged { new, .. } = check(&ask, std::slice::from_ref(&step), &Limiter::default(), None)?
+            else {
                 return Err("expected a merge".into());
             };
             let message = temp.git(&["show", "-s", "--format=%B", &new])?;
