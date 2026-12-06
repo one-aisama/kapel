@@ -1,5 +1,6 @@
 //! Version numbers and the fast channel: each green snapshot gets the next patch number.
 
+use crate::growth;
 use std::fmt;
 use std::str::FromStr;
 
@@ -101,14 +102,21 @@ pub struct Channels {
 impl Channels {
     /// Gives a green snapshot the next patch number and puts it into the fast channel.
     pub fn publish_green(&mut self, snapshot: u32) -> Result<Version, VersionError> {
+        self.publish_green_by(snapshot, growth::Rule::PatchOnly, &[])
+    }
+
+    /// Gives a green snapshot a number grown from the highest published version by the rule.
+    pub fn publish_green_by(
+        &mut self,
+        snapshot: u32,
+        rule: growth::Rule,
+        kinds: &[growth::Kind],
+    ) -> Result<Version, VersionError> {
         if self.versions.iter().any(|r| r.snapshot == snapshot) {
             return Err(VersionError::AlreadyPublished);
         }
         let version = match self.versions.iter().map(|r| r.version).max() {
-            Some(v) => Version {
-                patch: v.patch + 1,
-                ..v
-            },
+            Some(v) => growth::next(v, rule, kinds),
             None => Version {
                 major: 0,
                 minor: 1,
@@ -180,6 +188,27 @@ mod tests {
         let c = two();
         assert_eq!(c.fast, vec![v("0.1.0"), v("0.1.1")]);
         assert_eq!(c.versions[1].snapshot, 11);
+    }
+
+    #[test]
+    fn feature_snapshot_grows_by_rule() {
+        let mut c = Channels::default();
+        c.publish_green_by(1, growth::Rule::PatchOnly, &[]).unwrap();
+        c.versions[0].version = v("1.2.3");
+        let mut by_kind = c.clone();
+        let kinds = [growth::Kind::Fix, growth::Kind::Feature];
+        assert_eq!(
+            by_kind.publish_green_by(2, growth::Rule::ByKind, &kinds),
+            Ok(v("1.3.0"))
+        );
+        assert_eq!(c.publish_green_by(2, growth::Rule::PatchOnly, &kinds), Ok(v("1.2.4")));
+    }
+
+    #[test]
+    fn first_version_ignores_rule() {
+        let mut c = Channels::default();
+        let kinds = [growth::Kind::Breaking];
+        assert_eq!(c.publish_green_by(1, growth::Rule::ByKind, &kinds), Ok(v("0.1.0")));
     }
 
     #[test]
