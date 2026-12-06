@@ -23,10 +23,12 @@ pub fn clean_kept_gates(units: &Path, now: SystemTime) {
             .ok()
             .and_then(|changed| now.duration_since(changed).ok())
             .is_some_and(|age| age > KEPT);
-        if named && meta.is_dir() && old {
-            if let Err(error) = fs::remove_dir_all(&path) {
-                eprintln!("kapel serve: removing {}: {error}", path.display());
-            }
+        if named
+            && meta.is_dir()
+            && old
+            && let Err(error) = fs::remove_dir_all(&path)
+        {
+            eprintln!("kapel serve: removing {}: {error}", path.display());
         }
     }
 }
