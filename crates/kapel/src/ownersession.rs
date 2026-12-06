@@ -155,6 +155,7 @@ pub(crate) fn prepare(
         }
     };
     Ok(Launching {
+        folder: None,
         tag: Tag {
             record: record.clone(),
             unit: String::new(),

@@ -137,6 +137,7 @@ fn built(
     let record = started.record;
     let folder = Path::new(&record.folder);
     Ok(Launching {
+        folder: None,
         tag: Tag {
             record: record.clone(),
             unit: String::new(),

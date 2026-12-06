@@ -171,6 +171,7 @@ fn host_center(
     let (launch, notes) = gifted_launch(&started, events, local_os(), center_rules(), plan, Some(&folder))?;
     let record = started.record;
     parts.host.launch(Launching {
+        folder: None,
         tag: Tag {
             record: record.clone(),
             unit: unit.into(),

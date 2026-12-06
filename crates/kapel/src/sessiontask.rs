@@ -11,6 +11,7 @@ use kapel_sessions::{
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -62,6 +63,8 @@ pub struct Launching {
     pub pin: Option<Pin>,
     /// What the rule wants journaled; the session task drains it.
     pub notes: Notes,
+    /// The working directory of the program; None keeps the current one.
+    pub folder: Option<PathBuf>,
 }
 
 /// What a session showed: a stream line, or its end with the error text, if any.
@@ -104,7 +107,7 @@ pub enum Command {
 
 /// Starts the process of a session and sends it the first prompt.
 pub(crate) async fn start(l: Launching) -> Result<Session, String> {
-    let started = Session::start(&l.program, &l.args, &l.hooks, &[], l.rule).await;
+    let started = Session::start_in(&l.program, &l.args, &l.hooks, &[], l.rule, l.folder.as_deref()).await;
     let mut session = started.map_err(|e| e.to_string())?;
     session.send_user_message(&l.prompt).await.map_err(|e| e.to_string())?;
     Ok(session)
@@ -468,6 +471,7 @@ pub(crate) mod tests {
             package_version: "1".into(),
         };
         Ok(Launching {
+            folder: None,
             tag: Tag {
                 record: SessionRecord::new(new, system, "7".into())?,
                 unit: "U-001".into(),
@@ -514,6 +518,27 @@ pub(crate) mod tests {
             session.close().await?;
             Ok(())
         })
+    }
+
+    #[test]
+    fn a_launching_folder_is_the_working_folder_of_the_program() -> Result<(), Box<dyn std::error::Error>> {
+        let mut l = launching_script("note-args\nserve\non\t\"type\":\"user\"\tprint\tx\n")?;
+        let seen = std::path::PathBuf::from(format!("{}.seen", l.program));
+        let folder = std::env::temp_dir().join(format!("kapel-folder-{}", std::process::id()));
+        std::fs::create_dir_all(&folder)?;
+        l.folder = Some(folder.clone());
+        let session = runtime()?.block_on(start(l))?;
+        for _ in 0..100 {
+            if seen.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let text = std::fs::read_to_string(&seen)?;
+        let first = text.lines().next().unwrap_or_default();
+        assert_eq!(std::fs::canonicalize(first)?, std::fs::canonicalize(&folder)?);
+        drop(session);
+        Ok(())
     }
 
     #[test]

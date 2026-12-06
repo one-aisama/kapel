@@ -97,6 +97,7 @@ fn launch_in(
     let launch = started.launch(local_os(), author_rules()).map_err(|e| e.to_string())?;
     let record = started.record;
     let launching = Launching {
+        folder: None,
         tag: Tag {
             record: record.clone(),
             unit: String::new(),

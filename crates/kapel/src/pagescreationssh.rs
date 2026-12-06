@@ -89,6 +89,7 @@ pub fn creation_launching_ssh(
         linux_launch(&device.target, &new.folder, &parts.claude, &flags, login)
     };
     Ok(Launching {
+        folder: None,
         tag: Tag {
             record,
             unit: String::new(),

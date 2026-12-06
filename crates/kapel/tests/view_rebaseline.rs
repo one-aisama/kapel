@@ -82,6 +82,7 @@ fn start(tag: &str, origin: &str) -> Result<(PathBuf, Core, StepKeeper, Host), B
     let record = SessionRecord::new(new, system, "creation-1".into())?;
     let host = Host::new()?;
     host.launch(Launching {
+        folder: None,
         tag: Tag {
             record,
             unit: String::new(),

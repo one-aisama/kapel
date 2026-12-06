@@ -225,6 +225,7 @@ pub(crate) fn launch_remote(
     let pin = local.pin_on(remote.device.id.as_str());
     let (hooks, prompt) = (launch.hooks, started.prompt.clone());
     let launching = Launching {
+        folder: None,
         tag,
         // The preparation gives both.
         program: String::new(),
