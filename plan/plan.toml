@@ -29137,3 +29137,42 @@ files = ["crates/kapel/tests/security_settings.rs"]
 size = 70
 check = "cargo test -p kapel --test security_settings"
 what = """R-158, R-088. Test only (no product code change unless a test shows a fault; then fix it small). New integration test crates/kapel/tests/security_settings.rs: a project registered with the default system; the center asking to switch secret_search to off is refused (find the actor and the refusal in kapel-wire declaredlog.rs / kapel-env declaredchange.rs, kind SecurityBan); the owner doing it with a recorded word passes; the effective value is then off with the reason recorded (kapel-wire declaredvalue.rs effective_settings and the Norms page data in kapel-pages). Also: the center may change a setting of class quality (for instance mutants) with a reason."""
+
+# Item added by a sub-center for the center: SC-115: laying out the rules of an existing project (R-114)
+[[item]]
+id = "P-080"
+title = "Existing projects: old text rules sorted into checks, guards, core or skill"
+parent = ["R-114", "R-085"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-080: SC-115: laying out the rules of an existing project (R-114)
+
+[[unit]]
+id = "U-2624"
+item = "P-080"
+title = "kapel-project: the sorting of an old text rule by its marks"
+deps = []
+files = ["crates/kapel-project/src/rulesort.rs", "crates/kapel-project/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-project"
+what = """Part of R-114 by the measure of R-085. New pure module crates/kapel-project/src/rulesort.rs (add to lib.rs): pub struct OldRule { id: String, text: String, no_exceptions: bool, checkable_after_fact: bool, judgment: bool, outdated: bool, owner_view: bool } (the marks are given by the analysis of the project, not guessed here); pub enum Place { Guard, Check, Core, Skill, Outdated { removable_without_word: bool } }; pub fn sort_rule(rule: &OldRule, core_lines_used: usize, core_limit: usize) -> Place: outdated gives Outdated with removable_without_word = !owner_view and never removes anything itself; otherwise no_exceptions gives Guard, then checkable_after_fact gives Check, then judgment gives Core while the core has room for the text lines (core_lines_used plus its lines at most core_limit) and Skill when it does not; a rule with no mark at all gives Core under the same room rule. pub fn sort_all(rules: &[OldRule], core_limit: usize) -> Vec<(String, Place)> in input order, core room counted over the rules placed in Core so far. Tests: ten rules of which three are checkable give three Check; a full core sends judgment rules to Skill; an outdated rule with the owner view is Outdated with removable_without_word false."""
+
+[[unit]]
+id = "U-2625"
+item = "P-080"
+title = "The sorting of old rules is recorded; an outdated rule with the owner's view needs the owner's word"
+deps = ["U-2624"]
+files = ["crates/kapel-journal/src/event.rs", "crates/kapel-wire/src/rulesortlog.rs", "crates/kapel-wire/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel-journal -p kapel-wire"
+what = """Part of R-114. Add the journal event kind rule_sorted {rule: string, place: string, text_hash: string} (follow a small existing kind in crates/kapel-journal/src/event.rs) and in a new module crates/kapel-wire/src/rulesortlog.rs (add to lib.rs): fn record_sorting(core: &mut Core, project: &str, sorted: &[(String, Place)]) -> Result<(), CoreError> that records one event per rule; fn remove_outdated(core: &mut Core, project: &str, rule: &str, place: &Place, word: Option<&OwnerWord>) -> Result<(), RemoveError>: an Outdated place with removable_without_word true passes; with false it passes only with an owner word of the kind used for owner decisions about the project (reuse the existing WordKind that records a retold view or decision; subject target the rule id) whose verdict is not No; otherwise the refusal names the rule. Removing records rule_removed {rule}. Tests: a rule with the owner view is not removed without a word and is removed with one; one without the view is removed."""
+
+[[unit]]
+id = "U-2626"
+item = "P-080"
+title = "Registration of an existing project sorts its rules and gives plan items for checks and guards"
+deps = ["U-2625", "U-2612"]
+files = ["crates/kapel/src/rulesortstart.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/wire_projectcli.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """Part of R-114. When an existing project is registered (the same path the known red of the project is started from: crates/kapel/src/knownredstart.rs or wire_projectcli.rs), read its text rules from a file .kapel/old-rules.toml of the project repository written by the analysis session (array of tables 'rule' with the fields of OldRule; a missing file sorts nothing and notes that), sort them with sort_all using the limit of the rules core from the settings (R-085, crates/kapel-metrics/src/settings.rs), record the sorting with record_sorting, and for each rule placed in Check or Guard draft a plan item 'Make a <check|guard> of the rule <id>' with parent R-114 by the same path as the known red items (follow it). Core and Skill placements are only recorded. Tests: a file of 10 rules of which 3 are checkable: 10 rule_sorted events, 3 item drafts with parent R-114, the rest placed in core or skill; a missing file records nothing and says so."""
