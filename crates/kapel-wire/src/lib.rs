@@ -92,6 +92,7 @@ pub mod reconcile;
 mod refusals;
 pub mod release;
 pub mod releasekeepwire;
+pub mod releaserun;
 pub mod reportcase;
 pub mod reqtopics;
 pub mod reqtrace;
