@@ -36,7 +36,7 @@ mod tests {
     fn the_registry_lists_the_review_closed_with_the_reviewer_role() -> Result<(), String> {
         let dir = TestDir::new("kapel-reviewevents", "closed").map_err(|e| e.to_string())?;
         let mut core = Core::open(&dir.join("journal.jsonl")).map_err(|e| e.to_string())?;
-        let record = review_record(Path::new("."), "m", Effort::Low)?;
+        let record = review_record(Path::new("."), "review", "m", Effort::Low)?;
         for event in review_events("p", &record, true, "VERDICT: pass") {
             core.record(event.into_event(0)).map_err(|e| e.to_string())?;
         }

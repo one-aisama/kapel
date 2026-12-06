@@ -1,0 +1,7 @@
+name = "iso-iec-25010-performance"
+version = "2023"
+
+[[clauses]]
+id = "performance-efficiency"
+title = "performance efficiency has a sample requirement with its test"
+elements = ["performance-requirement-sample"]

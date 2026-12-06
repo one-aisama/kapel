@@ -27,8 +27,8 @@ async fn result_text(session: &mut Session) -> Result<String, String> {
     Err("the reviewer exited before its answer".into())
 }
 
-/// The record of a review session: a reviewer with default permissions in `folder`.
-pub fn review_record(folder: &Path, model: &str, effort: Effort) -> Result<SessionRecord, String> {
+/// The record of a review session `session`: a reviewer with default permissions in `folder`.
+pub fn review_record(folder: &Path, session: &str, model: &str, effort: Effort) -> Result<SessionRecord, String> {
     let new = NewSession {
         device: "local".into(),
         folder: folder.to_string_lossy().into_owned(),
@@ -42,7 +42,7 @@ pub fn review_record(folder: &Path, model: &str, effort: Effort) -> Result<Sessi
         name: "local".into(),
         package_version: "1".into(),
     };
-    SessionRecord::new(new, system, "review".into()).map_err(|e| e.to_string())
+    SessionRecord::new(new, system, session.into()).map_err(|e| e.to_string())
 }
 
 /// Asks a fresh reviewer with no tool to judge `requirements`; gives (passed, reasons).
@@ -50,12 +50,13 @@ pub fn review_record(folder: &Path, model: &str, effort: Effort) -> Result<Sessi
 pub fn review_requirements(
     claude: &str,
     folder: &Path,
+    session: &str,
     model: &str,
     effort: Effort,
     requirements: &str,
     timeout: Duration,
 ) -> Result<(bool, String), String> {
-    let record = review_record(folder, model, effort)?;
+    let record = review_record(folder, session, model, effort)?;
     let args = claude_args(&record, claude, folder, vec!["--tools".into(), String::new()]);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -122,7 +123,7 @@ done
         let path = dir.join(name);
         std::fs::write(&path, body).map_err(|e| e.to_string())?;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
-        review_requirements(&path.to_string_lossy(), dir, "m", Effort::Low, text, timeout)
+        review_requirements(&path.to_string_lossy(), dir, "review", "m", Effort::Low, text, timeout)
     }
 
     #[test]

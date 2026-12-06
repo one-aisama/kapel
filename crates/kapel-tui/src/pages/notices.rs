@@ -25,7 +25,9 @@ impl PageImpl for Notices {
             rows.push(text(t("notices.empty")));
         }
         for notice in list {
+            let seen_only = notice.options.len() == 1 && notice.options[0] == "Seen";
             let kind = t(match notice.kind {
+                NoticeKind::Question if seen_only => "notices.kind_seen",
                 NoticeKind::Question => "notices.kind_question",
                 NoticeKind::Release => "notices.kind_release",
                 NoticeKind::Security => "notices.kind_security",

@@ -11,6 +11,8 @@ mod claudeargs;
 pub mod cleaning;
 pub mod coreremove;
 pub mod deadruns;
+#[cfg(test)]
+mod defaultcheck;
 pub mod defaultsystem;
 pub mod detach;
 pub mod devbeat;
@@ -159,6 +161,7 @@ pub mod unitgone;
 pub mod usage;
 pub mod verdictfile;
 mod viewdesk;
+pub mod viewpending;
 pub mod wavekeeper;
 pub mod wingate;
 pub mod wire_basereview;
