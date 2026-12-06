@@ -71,7 +71,7 @@ mod tests {
             docs: vec![],
         };
         for (number, (project, kind)) in (1..).zip(kinds) {
-            let card = register(number, project, kind.clone(), &package).map_err(|e| format!("{e:?}"))?;
+            let card = register(number, project, *kind, &package).map_err(|e| format!("{e:?}"))?;
             let who = Who {
                 role: Role::Owner,
                 session: None,
