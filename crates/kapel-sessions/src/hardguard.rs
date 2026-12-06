@@ -44,6 +44,10 @@ fn read_hook() -> HookSpec {
 
 /// Counts the lines of the file a `Read` names, by its path text; `None` when it cannot tell.
 #[derive(Clone)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the counter type is fixed by the unit and named once"
+)]
 pub struct LineCounter(pub Arc<dyn Fn(&str) -> Option<usize> + Send + Sync>);
 
 impl fmt::Debug for LineCounter {
