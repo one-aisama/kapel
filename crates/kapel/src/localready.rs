@@ -114,25 +114,28 @@ impl LocalWatch {
 
 /// The outcome, the inbox item and the first connection that follow from the missing commands.
 fn record(core: &mut Core, id: &DeviceId, missing: &[&str]) -> Result<(), CoreError> {
-    let waiting = waiting_from_events(core.events_after(0))
-        .iter()
-        .any(|item| item.id == ITEM);
+    let waiting: Option<String> = waiting_from_events(core.events_after(0))
+        .into_iter()
+        .find(|item| item.id == ITEM)
+        .map(|item| item.title);
     if missing.is_empty() {
         record_outcome(core, id, "device_confirmed", json!({}))?;
-        if waiting {
+        if waiting.is_some() {
             record_withdrawal(core, KAPEL_WIDE, ITEM, "the commands are found")?;
         }
         return offer_connection(core);
     }
     let reasons: Vec<String> = missing.iter().map(|name| format!("{name}_missing")).collect();
     record_outcome(core, id, "device_rejected", json!({ "reason": reasons.join(",") }))?;
-    if waiting {
-        return Ok(());
-    }
     let title = format!(
         "Commands not found on this device: {}. Start Kapel again after they are installed or put on the PATH",
         missing.join(", ")
     );
+    match waiting {
+        Some(old) if old == title => return Ok(()),
+        Some(_) => record_withdrawal(core, KAPEL_WIDE, ITEM, "the missing commands changed")?,
+        None => {}
+    }
     let item = InboxItem::new(ITEM, KAPEL_WIDE, InboxKind::DeviceNeeded, &title, id.as_str())
         .map_err(|error| CoreError::JournalFault(format!("{error:?}")))?;
     record_item(core, &item)
@@ -210,6 +213,24 @@ mod tests {
         let connections = Connections::from_events(core.events_after(0));
         let names: Vec<_> = connections.list().iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["claude_code"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_changed_list_of_missing_commands_replaces_the_item_and_the_same_list_adds_nothing()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-localready", "changed")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        prepare(&mut core)?;
+        let id = DeviceId::new("local").map_err(|e| format!("{e:?}"))?;
+        record(&mut core, &id, &["claude"])?;
+        record(&mut core, &id, &["claude", "git"])?;
+        let items = waiting_from_events(core.events_after(0));
+        assert_eq!(items.len(), 1);
+        assert!(items[0].title.contains("claude, git"));
+        let count = core.events_after(0).len();
+        record(&mut core, &id, &["claude", "git"])?;
+        assert_eq!(core.events_after(0).len(), count);
         Ok(())
     }
 
