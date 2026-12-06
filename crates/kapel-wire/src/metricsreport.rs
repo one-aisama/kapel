@@ -7,7 +7,7 @@ use kapel_metrics::{
     codemap_times, context_size, context_sizes, device_load, did_not_help_share, failed_release_share, finished_runs,
     green_share, guard_triggers, items_without_parent, loaded_rules, mean_recovery, overall_did_not_help,
     owner_appeals, plan_growth, plan_volatility, project_share, rework_share, rule_violations, rules_loaded, run_spans,
-    run_times, short_run_waiting, violated_rules, waiting_per_unit,
+    run_times, short_run_waiting, tests_out_of_gate, violated_rules, waiting_per_unit,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -168,7 +168,7 @@ fn cost_rows(events: &[Recorded]) -> Vec<MetricRow> {
     vec![row(MetricId::UnitCost, values)]
 }
 
-/// All twenty metrics of R-105, one row per `MetricId` in the order of `MetricId::ALL`.
+/// All twenty-one metrics of R-105, one row per `MetricId` in the order of `MetricId::ALL`.
 pub fn report(
     events: &[Recorded],
     project: &str,
@@ -180,6 +180,12 @@ pub fn report(
     let mut rows = report_core(events, now_ms, short_limit_secs, window);
     rows.extend(report_rest(events, project, now_ms, all_rules));
     rows.extend(cost_rows(events));
+    let out = if events.is_empty() {
+        MetricValue::NoData
+    } else {
+        MetricValue::Number(tests_out_of_gate(events) as f64)
+    };
+    rows.push(single(MetricId::TestsOutOfGate, out));
     MetricId::ALL
         .iter()
         .filter_map(|id| rows.iter().find(|r| r.id == *id).cloned())
@@ -440,6 +446,7 @@ mod tests {
                 merged,
                 run("U-1"),
                 run("U-2"),
+                ev("test_quarantined", json!({"data": {"test": "t", "on": true}})),
             ],
         )?;
         let rows = report(&recs, "p", 1000, 3600, ALL, &[]);
@@ -450,6 +457,7 @@ mod tests {
         assert_eq!(value(&rows, MetricId::UnitCost, "reviewer"), num(0.0));
         let share = Some(MetricValue::Share { part: 1, whole: 2 });
         assert_eq!(value(&rows, MetricId::UnitCost, "unmerged_runs"), share);
+        assert_eq!(value(&rows, MetricId::TestsOutOfGate, ""), num(1.0));
         let ids: Vec<_> = rows.iter().map(|r| r.id).collect();
         assert_eq!(ids, MetricId::ALL);
         Ok(())
