@@ -88,6 +88,7 @@ pub mod planintake;
 pub mod planjournal;
 pub mod planrebuild;
 pub mod planview;
+pub mod projectflag;
 pub mod projectlife;
 pub mod reconcile;
 mod refusals;

@@ -3,6 +3,7 @@
 use crate::declaredfacts::project_facts;
 use crate::declaredlog::replay_overrides;
 use crate::declaredvalue::DeclaredValueError;
+use crate::projectflag::project_flag;
 use crate::settingenv::{export_block, with_exports};
 use crate::systemword::{JournalSystemsError, systems_from_journal};
 use kapel_env::checkscope::{ScopeError, Step, read_scope};
@@ -10,6 +11,7 @@ use kapel_env::class::{Element, ElementKind};
 use kapel_env::declared::{Value, parse_declaration};
 use kapel_journal::Recorded;
 use kapel_project::systemuse::system_of_unit;
+use std::path::Path;
 
 /// An enabled check of a system: the element's id and the script the gate runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +79,27 @@ pub(crate) fn switched_off(
 /// unit was given out under; guards and rules are not gate steps. Empty when no give-out under a
 /// system was recorded.
 pub fn system_checks(project: &str, unit: &str, events: &[Recorded]) -> Result<Vec<SystemCheck>, SystemChecksError> {
+    system_checks_when(project, unit, events, &|_| false)
+}
+
+/// As `system_checks`, and a check that says `when: <key>` stays only when the project file at `base` has the key true.
+pub fn system_checks_at(
+    project: &str,
+    unit: &str,
+    events: &[Recorded],
+    repo: &Path,
+    base: &str,
+) -> Result<Vec<SystemCheck>, SystemChecksError> {
+    system_checks_when(project, unit, events, &|key| project_flag(repo, base, key))
+}
+
+/// As `system_checks`, with `flag` telling whether a project key is true.
+pub fn system_checks_when(
+    project: &str,
+    unit: &str,
+    events: &[Recorded],
+    flag: &dyn Fn(&str) -> bool,
+) -> Result<Vec<SystemCheck>, SystemChecksError> {
     let Some(name) = system_of_unit(project, unit, events) else {
         return Ok(Vec::new());
     };
@@ -102,7 +125,8 @@ pub fn system_checks(project: &str, unit: &str, events: &[Recorded]) -> Result<V
             (Some(name), None) => !matches!(value_of(name), Some("off" | "none")),
             _ => true,
         };
-        if scope.step == Step::Gate && runs {
+        let wanted = scope.when_key.as_deref().is_none_or(flag);
+        if scope.step == Step::Gate && runs && wanted {
             checks.push(SystemCheck {
                 id: element.id.clone(),
                 script: with_exports(&element.text, &block),
@@ -221,6 +245,41 @@ mod tests {
             error,
             Err("the scope of the check bad cannot be read: line 2: unknown step".to_string())
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_when_check_stays_only_for_a_project_with_the_key_true() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("systemchecks", "when")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let who = |role| Who {
+            role,
+            session: Some("s7".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "p",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let check = |id, text| scoped(id, ElementKind::Check, text);
+        let elements = vec![check("ui", "#kapel when: user_interface\ntrue"), check("plain", "true")];
+        create_system(&mut core, asked, system("web", elements)).map_err(|e| format!("{e:?}"))?;
+        let guard = element("guard", ElementKind::Guard);
+        let reg = register(1, "p", ProjectKind::New, &system("x", vec![guard]).package);
+        core.record(registration_event(
+            &reg.map_err(|e| format!("{e:?}"))?,
+            who(Role::Owner),
+        )?)?;
+        switch_project_system(&mut core, "p", who(Role::Owner), "web")?;
+        let record = given_out_event("p", "U-1", core.events_after(0)).ok_or("no record")?;
+        core.record(record)?;
+        for (has, want) in [(false, vec!["plain"]), (true, vec!["ui", "plain"])] {
+            let got = system_checks_when("p", "U-1", core.events_after(0), &|key| has && key == "user_interface")?;
+            assert_eq!(got.iter().map(|check| check.id.as_str()).collect::<Vec<_>>(), want);
+        }
         Ok(())
     }
 

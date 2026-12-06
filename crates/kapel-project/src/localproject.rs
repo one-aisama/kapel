@@ -55,6 +55,9 @@ pub struct LocalProject {
     /// The languages of the stack that need test signs; none when absent (R-146).
     #[serde(default)]
     pub languages: Vec<String>,
+    /// The project has a user interface, which switches on the checks that say `when: user_interface` (R-157).
+    #[serde(default)]
+    pub user_interface: bool,
     pub roles: Roles,
     /// What the owner's no on a stable version does; there is no default (R-106).
     pub on_stable_no: Option<String>,
@@ -381,6 +384,7 @@ effort = "high"
             mutants: None,
             sensitive_paths: Vec::new(),
             languages: Vec::new(),
+            user_interface: false,
             roles: Roles {
                 executor: role("model-a", Effort::Medium),
                 reviewer: role("model-b", Effort::High),
