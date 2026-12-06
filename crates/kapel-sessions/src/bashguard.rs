@@ -24,6 +24,20 @@ fn starts_with_drive(word: &str) -> bool {
     matches!(word.as_bytes(), [d, b':', b'/' | b'\\', ..] if d.is_ascii_alphabetic())
 }
 
+/// The drive form of a Git-Bash word: `/c/rest` or `/cygdrive/c/rest` becomes `C:/rest`.
+fn git_bash_drive(word: &str) -> Option<String> {
+    let rest = word.strip_prefix("/cygdrive").unwrap_or(word).strip_prefix('/')?;
+    let (drive, tail) = rest.split_at_checked(1)?;
+    let letter = drive.chars().next().filter(char::is_ascii_alphabetic)?;
+    (tail.is_empty() || tail.starts_with('/')).then(|| {
+        format!(
+            "{}:{}",
+            letter.to_ascii_uppercase(),
+            if tail.is_empty() { "/" } else { tail }
+        )
+    })
+}
+
 /// The path glued to a short option, as in `-o/etc/a`; any other word is returned whole.
 fn unglued(os: Os, word: &str) -> &str {
     let mut chars = word.chars();
@@ -89,7 +103,9 @@ pub fn check_command_on(os: Os, command: &str, roots: &[PathBuf]) -> Result<(), 
             Os::Linux | Os::Macos => word.starts_with('/'),
         };
         if rooted {
-            if word != "/dev/null" && check_write_on(os, Path::new(word), roots).is_err() {
+            let converted = git_bash_drive(word).filter(|_| os == Os::Windows);
+            let checked = converted.as_deref().unwrap_or(word);
+            if word != "/dev/null" && check_write_on(os, Path::new(checked), roots).is_err() {
                 return Err(BashRefused::Outside(word.to_string()));
             }
         } else if climbs_above_start(os, word) {
@@ -214,6 +230,37 @@ mod tests {
             let got = windows(&format!("type {word}"));
             assert_eq!(got, Err(BashRefused::Outside(word.into())), "{word}");
         }
+    }
+
+    #[test]
+    fn git_bash_forms_of_the_root_are_read_as_drive_paths() {
+        let check = |command: &str| check_command_on(Os::Windows, command, &[PathBuf::from("C:/work/unit")]);
+        for command in [
+            "cat /c/work/unit/a",
+            "cat /C/work/unit/a",
+            "cat /cygdrive/c/work/unit/a",
+            r"cat C:\work\unit\a",
+            "cat /c/work/unit/../unit/a",
+        ] {
+            assert_eq!(check(command), Ok(()), "{command}");
+        }
+        for word in [
+            "/c/work/other",
+            "/d/work/unit",
+            "/other/x",
+            "/cygdrive/d/work/unit",
+            "/c",
+        ] {
+            assert_eq!(
+                check(&format!("cat {word}")),
+                Err(BashRefused::Outside(word.into())),
+                "{word}"
+            );
+        }
+        assert_eq!(
+            check_command_on(Os::Linux, "cat /c/work/unit/a", &[]),
+            Err(BashRefused::Outside("/c/work/unit/a".into()))
+        );
     }
 
     #[test]
