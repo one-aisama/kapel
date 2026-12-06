@@ -32,18 +32,24 @@ impl PageImpl for Connect {
     }
 
     fn view(&self, app: &App, win: &Win) -> View {
-        View {
-            tabs: NAMES.map(t).to_vec(),
-            tab: win.tab,
-            search: true,
-            hints: hints(&[
+        let inner = tab(win.tab).0.view(app, win);
+        let hints = if inner.hints.is_empty() {
+            hints(&[
                 ("↑↓", &t("connect.hint_select")),
                 ("←→", &t("connect.hint_tabs")),
                 ("Enter", &t("connect.hint_open")),
                 ("/", &t("connect.hint_search")),
                 ("Esc", &t("connect.hint_close")),
-            ]),
-            ..tab(win.tab).0.view(app, win)
+            ])
+        } else {
+            inner.hints.clone()
+        };
+        View {
+            tabs: NAMES.map(t).to_vec(),
+            tab: win.tab,
+            search: true,
+            hints,
+            ..inner
         }
     }
 
