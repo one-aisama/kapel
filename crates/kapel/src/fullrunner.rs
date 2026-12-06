@@ -1160,7 +1160,9 @@ mod tests {
         let heavy = heavy.replace("timeout = 60 }", "timeout = 60, heavy = true }");
         // The heavy gate of the revert ends with the given code; the probes of the bisection run.
         for (code, end) in [(0, RunOutcome::Green), (1, RunOutcome::Red)] {
-            let script = format!(r#"case "$PWD" in */rollback-*) [ {code} = 0 ] || exit {code};; esac; exec "$@""#);
+            let script = format!(
+                r#"case "$PWD" in */rollback-*) : > .kapel-step-started; [ {code} = 0 ] || exit {code};; esac; exec "$@""#
+            );
             let (temp, parts, mut core) = merged(&format!("fullrun-revert-listed-{code}"), &heavy, &script)?;
             let head = temp.git(&["rev-parse", "main"])?;
             snapshot_red(&mut core, "demo", 1, &head, &["U-1".to_owned()])?;
