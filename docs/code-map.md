@@ -91,6 +91,7 @@
 | `crates/kapel-gate/src/mark.rs` | Gate mark: the outcome of a gate run stored with the fingerprint of the tip (R-055, R-058). |
 | `crates/kapel-gate/src/path.rs` | The single order of steps of a unit: attempt steps and post-merge steps (R-050). |
 | `crates/kapel-gate/src/place.rs` | Findings of a check with their place, read from its output (R-145). |
+| `crates/kapel-gate/src/quarantine.rs` | Unstable tests found by two outcomes on one input, and the quarantine rule (R-150). |
 | `crates/kapel-gate/src/readfacts.rs` | Facts the program reads itself are kept against an agent's report of them (R-058). |
 | `crates/kapel-gate/src/releasefiles.rs` | Reads the files a check of the release step gives (R-152). |
 | `crates/kapel-gate/src/required.rs` | The systems a project requires its gate to be green on, a project setting (R-133, R-106). |
