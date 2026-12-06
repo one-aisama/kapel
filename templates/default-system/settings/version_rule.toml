@@ -1,0 +1,6 @@
+name = "version_rule"
+group = "release"
+domain = { values = ["patch_only", "semver"] }
+default = "semver"
+reason = "a version number says what kind of change a release holds, so users know whether it can break them"
+norm = "semver"
