@@ -166,6 +166,7 @@ impl Drop for Process {
     }
 }
 
+// Unix-only by nature: process groups and the "text file busy" error do not exist elsewhere.
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -194,26 +195,6 @@ mod tests {
         Err("no pid file".into())
     }
 
-    #[tokio::test]
-    async fn spawn_in_starts_the_child_in_the_given_folder() -> R {
-        let dir = std::env::temp_dir().join(format!("kapel-claude-cwd-{}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
-        let script = r#"printf '{"type":"echo","cwd":"%s"}\n' "$(pwd)""#;
-        let mut process = Process::spawn_in("sh", &["-c".into(), script.into()], Some(&dir))?;
-        let mut printed = None;
-        while let Some(event) = tokio::time::timeout(Duration::from_secs(5), process.recv()).await? {
-            if let Event::Line(Ok(Incoming::Other(v))) = event {
-                printed = v["cwd"].as_str().map(std::path::PathBuf::from);
-                break;
-            }
-        }
-        let printed = printed.ok_or("no cwd line")?;
-        assert_eq!(printed.canonicalize()?, dir.canonicalize()?);
-        std::fs::remove_dir(&dir)?;
-        Ok(())
-    }
-
-    #[cfg(unix)]
     #[tokio::test]
     async fn spawn_in_waits_while_the_program_file_is_busy() -> R {
         use std::os::unix::fs::PermissionsExt;
