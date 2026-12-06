@@ -234,4 +234,25 @@ mod tests {
         // The next part follows, so the new work stayed inside the section.
         assert_eq!(tree[5][0], "Reports");
     }
+
+    #[test]
+    fn a_finished_work_ignores_the_state_and_text_keys() {
+        let mut app = sample_app();
+        let before = app.source.structure("shop-bot");
+        app.open(Page::Work {
+            project: "shop-bot".to_owned(),
+            work: "U-11".to_owned(),
+        });
+        press(
+            &mut app,
+            &[
+                KeyCode::Char('s'),
+                KeyCode::Char('d'),
+                KeyCode::Char('o'),
+                KeyCode::Char('n'),
+            ],
+        );
+        assert!(app.toast.is_none() && app.edit.is_none());
+        assert_eq!(app.source.structure("shop-bot"), before);
+    }
 }

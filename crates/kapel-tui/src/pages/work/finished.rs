@@ -40,7 +40,54 @@ pub(super) fn view(app: &App, project: &str, done: &DoneWork) -> View {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::card::{CardSource, MergeState, MergedWork, Structure};
+    use crate::data::processes::ProcessSource;
+    use crate::data::processes::journal::{JournalEntry, UnitJournal};
     use crate::shot::sample_app;
+
+    /// A source with one finished work, its merge commit and a journal that has older events.
+    struct Stub;
+
+    impl CardSource for Stub {
+        fn structure(&self, _: &str) -> Structure {
+            let done = DoneWork {
+                date: "01.12".into(),
+                name: "Stub work".into(),
+                unit: "U-1".into(),
+            };
+            Structure {
+                done: vec![done],
+                ..Structure::default()
+            }
+        }
+
+        fn merge_state(&self, _: &str) -> Option<MergeState> {
+            let merged = MergedWork {
+                unit: "U-1".into(),
+                commit: Some("c0ffee1".into()),
+                at: "01.12".into(),
+            };
+            Some(MergeState {
+                merged: vec![merged],
+                ..MergeState::default()
+            })
+        }
+    }
+
+    impl ProcessSource for Stub {
+        fn unit_journal(&self, _: &str, _: &str) -> Option<UnitJournal> {
+            let line = JournalEntry {
+                time: "09:00".into(),
+                kind: "run started".into(),
+                role: "executor".into(),
+                outcome: None,
+            };
+            Some(UnitJournal {
+                lines: vec![line],
+                older: true,
+            })
+        }
+    }
 
     /// The texts of the second cells of the rows.
     fn values(view: &View) -> Vec<String> {
@@ -68,5 +115,36 @@ mod tests {
         let shown = view(&app, "crm-sync", &done);
         assert_eq!(values(&shown)[3], t("card.detail_no_commit"));
         assert_eq!(shown.hints.len(), 1);
+    }
+
+    #[test]
+    fn the_journal_follows_the_merge_line() {
+        macro_rules! stub_areas {
+            ($($area:path),*) => {$(impl $area for Stub {})*};
+        }
+        stub_areas!(
+            crate::data::sessions::SessionsSource,
+            crate::data::work::WorkSource,
+            crate::data::notices::NoticeSource,
+            crate::data::projects::ProjectsSource,
+            crate::data::newproject::NewProjectSource,
+            crate::data::devices::DeviceSource,
+            crate::data::harness::HarnessSource,
+            crate::data::systems::SystemsSource,
+            crate::data::norms::NormsSource,
+            crate::data::settings::SettingsSource
+        );
+        let app = App::new(Box::new(Stub));
+        let done = find(&app, "p", "U-1").expect("the stub has this work");
+        let rows = view(&app, "p", &done).rows;
+        let texts: Vec<_> = rows
+            .iter()
+            .filter_map(|r| r.cells.first())
+            .map(|c| c.text.as_str())
+            .collect();
+        assert_eq!(values(&view(&app, "p", &done))[3], "c0ffee1");
+        assert_eq!(texts[4], t("processes.unit_journal_head"));
+        assert_eq!(texts[5], "09:00");
+        assert_eq!(texts[6], t("processes.unit_journal_older"));
     }
 }
