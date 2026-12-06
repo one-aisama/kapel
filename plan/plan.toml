@@ -29171,7 +29171,7 @@ what = """Part of R-114. Add the journal event kind rule_sorted {rule: string, p
 id = "U-2626"
 item = "P-080"
 title = "Registration of an existing project sorts its rules and gives plan items for checks and guards"
-deps = ["U-2625", "U-2612"]
+deps = ["U-2625", "U-2834"]
 files = ["crates/kapel/src/rulesortstart.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/wire_projectcli.rs"]
 size = 90
 check = "cargo test -p kapel"
@@ -29200,7 +29200,7 @@ what = """Part of R-111. New pure module crates/kapel-code/src/hotspots.rs (add 
 id = "U-2628"
 item = "P-081"
 title = "The hot spots of an existing project are recorded and shown on its card"
-deps = ["U-2627", "U-2612"]
+deps = ["U-2627", "U-2834"]
 files = ["crates/kapel-journal/src/event.rs", "crates/kapel/src/hotspotsstart.rs", "crates/kapel/src/lib.rs", "crates/kapel-pages/src/card.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
 size = 95
 check = "cargo test -p kapel-journal -p kapel -p kapel-pages"
@@ -31398,3 +31398,25 @@ files = ["crates/kapel-wire/src/usagemeter.rs", "crates/kapel-sessions/src/write
 size = 30
 check = "cargo test -p kapel-wire -p kapel-sessions -p kapel-project"
 what = """review notes of U-2784, U-2785, U-2787: crates/kapel-wire/src/usagemeter.rs uses the LOCAL_DEVICE constant of gateresult.rs instead of the literal; in crates/kapel-sessions the Linux assertions of the Git-Bash conversion prove nothing: replace them with one that allows /c/work/unit/a under the Linux root /c/work/unit; in crates/kapel-project/src/localproject.rs the match arm that names the unfit character must name a newline only for a newline."""
+
+# ---------- cut of U-2612 by the center: review found two faults and the unit is at the size limit; cut into the recording and the running core path. U-2612 dropped; its draft is on unit/U-2612.
+
+[[unit]]
+id = "U-2833"
+item = "P-079"
+title = "Known red of an existing project recorded from the whole test output, with fix items"
+deps = ["U-2610"]
+files = ["crates/kapel/src/knownredstart.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/wire_projectcli.rs", "crates/kapel/src/skeletonrun.rs"]
+size = 100
+check = "cargo test -p kapel knownred"
+what = """Part of R-112. From the draft take knownredstart.rs, the skeletonrun.rs change and the synchronous paths only (the stopped-core CLI registration and the serve startup with a named project), not the call in wire_register apply_requests. REVIEW FINDING to fix: the failing names must be read from the whole kept output of the run (as gatejob judge_known does), not from journaled outcomes that read only the last 256 KiB; have the run hand back the kept log and run parse_outcomes on all of it. Test: five failing names are recorded with five item drafts of parent R-112, including one printed before more than 256 KiB of other output."""
+
+[[unit]]
+id = "U-2834"
+item = "P-079"
+title = "Registration on a running core records the known red without holding the core"
+deps = ["U-2833"]
+files = ["crates/kapel/src/wire_register.rs", "crates/kapel/src/knownredstart.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Part of R-112. In crates/kapel/src/wire_register.rs apply_requests, an existing project registered on a running core gets its known red recorded too, but the test run must not happen inside the serve tick (the core lock is held for the whole tick): start the run without joining it and record the known red and the fix items on a later tick once it ended (keep the handle in the Newcomers state or follow how the feed collects ended gate runs). Use the record functions of knownredstart.rs. Test: the tick returns while the stand-in test command still runs, and a later tick records the known red."""
