@@ -28,12 +28,14 @@ pub fn page(events: &[Recorded], project: &str) -> Result<VersionsPage, Versions
             restored_of: held(events, project, &version, "of"),
             declined: latest_version_word(events, project, record.version)
                 .is_some_and(|w| w.verdict == Some(Verdict::No)),
+            kept: None,
             version,
         }
     });
     Ok(VersionsPage {
         versions: rows.collect(),
         current_stable: channels.stable.last().map(ToString::to_string),
+        release_files_off: false,
     })
 }
 
@@ -92,6 +94,7 @@ mod tests {
             stable,
             restored_of: None,
             declined: false,
+            kept: None,
         };
         assert_eq!(
             page.versions,
@@ -146,6 +149,7 @@ mod tests {
             stable: true,
             restored_of: Some("0.1.0".into()),
             declined: false,
+            kept: None,
         };
         assert_eq!(page.versions.first(), Some(&restored));
         let stable: Vec<bool> = page.versions.iter().map(|row| row.stable).collect();
