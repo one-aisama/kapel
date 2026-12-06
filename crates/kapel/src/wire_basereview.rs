@@ -11,13 +11,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-/// What every error of `review_requirements` starts with: the reviewer failed, not the requirements.
+/// What every error of the reviewer run starts with: the reviewer failed, not the requirements.
 pub const REVIEWER_FAILED: &str = "the reviewer could not give a verdict: ";
 
 /// Reads the turn lines of `session` until its result; gives the text of the result.
 async fn result_text(session: &mut Session) -> Result<String, String> {
     while let Some(line) = session.next().await {
-        match line.map_err(|e| e.to_string())? {
+        match line.map_err(|e| format!("{REVIEWER_FAILED}{e}"))? {
             Incoming::Result {
                 is_error: true,
                 subtype,
