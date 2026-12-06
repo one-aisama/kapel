@@ -595,6 +595,16 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
     #[test]
     fn a_launch_starts_the_claude_program_itself_so_a_missing_one_is_refused() -> Outcome {
         let dir = temp("missing");
+        let repo = dir.0.join("repo");
+        std::fs::create_dir_all(&repo)?;
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "c"],
+        ] {
+            let mut git = std::process::Command::new("git");
+            git.args(["-c", "user.name=t", "-c", "user.email=t@localhost", "-C"]);
+            assert!(git.arg(&repo).args(args).status()?.success(), "git {args:?}");
+        }
         let mut harness = harness(&dir, &dir.0.join("no-such-claude").to_string_lossy())?;
         let request = harness.request(Role::Executor, "U-1")?;
         let statuses = HashMap::from([("U-1".to_string(), kapel_model::UnitStatus::Running)]);
@@ -602,7 +612,12 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
         let plan = &harness.parts.plan;
         let started = kapel_sessions::start_executor(request, "demo", "U-1", plan, &statuses, &rules, None)
             .map_err(|refused| refused.error)?;
-        assert!(harness.launch(&started).is_err());
+        let error = harness.launch(&started).err().ok_or("a missing claude was started")?;
+        assert!(error.contains("No such file"), "{error}");
+        assert!(
+            dir.0.join("units").join("U-1").is_dir(),
+            "the unit folder is made before the start"
+        );
         Ok(())
     }
 
