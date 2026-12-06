@@ -629,7 +629,7 @@ mod tests {
             // The merges already running have each prepared their commit, so only the window limits a start.
             for at in 0..local {
                 let thread = std::thread::spawn(|| std::panic::resume_unwind(Box::new(())));
-                let mut running = Running::new(format!("F-{at}"), thread);
+                let running = Running::new(format!("F-{at}"), thread);
                 running
                     .prepared
                     .set(Some("c0ffee".to_owned()))
