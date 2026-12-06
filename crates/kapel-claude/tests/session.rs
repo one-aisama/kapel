@@ -8,7 +8,7 @@ use kapel_claude::outgoing::{self as o, HookSpec};
 use kapel_claude::process::ProcessError;
 use kapel_claude::session::{Answer, Rule, Session, SessionError};
 use kapel_claude::{Incoming, parse_line};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -326,5 +326,34 @@ async fn a_read_error_closes_the_process_and_then_only_none_even_if_it_lives() -
     let gone = gone_within_5s(&pid_file).await;
     let _ = std::fs::remove_file(&pid_file);
     assert!(gone?, "process still alive after the read error");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_rule_answers_an_mcp_message_and_only_mcp_fits_it() -> R {
+    let reply = json!({"jsonrpc":"2.0","id":0,"result":{}});
+    let answer = Answer::Mcp(reply.clone());
+    let rule: Rule = Box::new(move |r| matches!(r, Incoming::McpMessage { .. }).then(|| answer.clone()));
+    let mut s = Session::start(&program()?, &["serve".into()], &[], &[], rule).await?;
+    let limit = Duration::from_secs(5);
+    let asked = timeout(limit, s.next()).await?.ok_or("closed")??;
+    assert!(matches!(&asked, Incoming::McpMessage { server_name, .. } if server_name == "kapel"));
+    let echo = timeout(limit, s.next()).await?.ok_or("closed")??;
+    let want: Value = serde_json::from_str(&o::mcp_response("q3", &reply))?;
+    assert!(matches!(&echo, Incoming::Other(v) if v["got"] == want));
+    let wrong = s.answer(&asked, Answer::Allow).await;
+    assert!(matches!(wrong, Err(SessionError::Mismatch)));
+    let wrong = s.answer(&echo, Answer::Mcp(reply)).await;
+    assert!(matches!(wrong, Err(SessionError::Mismatch)));
+    s.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn start_in_a_missing_folder_is_an_error() -> R {
+    let missing = std::env::temp_dir().join(format!("kapel-claude-missing-{}", std::process::id()));
+    let rule: Rule = Box::new(|_| None);
+    let started = Session::start_in(&program()?, &[], &[], &[], rule, Some(&missing)).await;
+    assert!(matches!(started, Err(ProcessError::Io(_))));
     Ok(())
 }
