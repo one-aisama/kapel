@@ -23,9 +23,9 @@ fn parse_line(line: &str) -> Option<Value> {
 }
 
 /// Records one `edit_proposed` per finding line of the review of `commit`, once per commit of the unit, up to the
-/// setting `edit_units_per_unit` over the whole journal; the lines beyond it are `project_note` events and raise
+/// setting `edit_units_per_unit` over the project's whole journal; the lines beyond it are `project_note` events and raise
 /// one inbox item per unit. The ids
-/// `<unit>-F<n>` count on over the whole journal. For an edit unit that came from a finding (R-051) the lines
+/// `<unit>-F<n>` count on over the project's whole journal. For an edit unit that came from a finding (R-051) the lines
 /// are `project_note` events with ids `<unit>-<n>` instead, so no edit unit or case comes from them. The caller batches this with the gate step (R-099).
 pub(crate) fn record_findings(
     core: &mut Core,
@@ -39,16 +39,17 @@ pub(crate) fn record_findings(
         .and_then(|s| s.get("edit_units_per_unit"))
         .unwrap_or(3) as usize;
     let events = core.events_after(0).iter().map(|r| r.event());
+    let events = events.filter(|e| e.project == project);
     let note = events
         .clone()
-        .any(|e| e.kind == "edit_unit_added" && e.project == project && e.unit.as_deref() == Some(unit));
+        .any(|e| e.kind == "edit_unit_added" && e.unit.as_deref() == Some(unit));
     let of_unit = |kind: &str| {
         events
             .clone()
             .filter(|e| e.kind == kind && e.unit.as_deref() == Some(unit))
             .collect::<Vec<_>>()
     };
-    let known = |e: &&kapel_journal::Event| e.project == project && e.commit.as_deref() == Some(commit);
+    let known = |e: &&kapel_journal::Event| e.commit.as_deref() == Some(commit);
     let (proposed, notes) = (of_unit(PROPOSED_KIND), of_unit(NOTE_KIND));
     if proposed.iter().chain(&notes).any(known) {
         return Ok(());
@@ -155,6 +156,23 @@ mod tests {
         assert_eq!(counts(&core), (2, 2, 1));
         record_findings(&mut core, "web", "U-1", "def", "FINDING: a.rs | 9 | fix | test")?;
         assert_eq!(counts(&core), (2, 3, 1));
+        Ok(())
+    }
+
+    #[test]
+    fn projects_with_the_same_unit_id_have_their_own_limit_and_inbox_item() -> R {
+        let dir = TestDir::new("findings", "two-projects")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let four = "FINDING: a.rs | 9 | fix | test\n".repeat(4);
+        record_findings(&mut core, "web", "U-1", "abc", &four)?;
+        record_findings(&mut core, "app", "U-1", "abc", &four)?;
+        for project in ["web", "app"] {
+            let of = |kind: &str| {
+                let events = core.events_after(0).iter().map(|r| r.event());
+                events.filter(|e| e.project == project && e.kind == kind).count()
+            };
+            assert_eq!((of("edit_proposed"), of("inbox_item_added")), (3, 1), "{project}");
+        }
         Ok(())
     }
 
