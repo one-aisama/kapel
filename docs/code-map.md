@@ -738,7 +738,7 @@
 | `crates/kapel/src/reviews.rs` | Pending reviews: the gate and the review of a handed-in commit join into the Gated signal (R-050, R-057, R-058). |
 | `crates/kapel/src/rollbackjob.rs` | The revert of a guilty merge, made and checked in a fresh clone (R-079, R-041). |
 | `crates/kapel/src/runmirror.rs` | The run list mirrored from the run events of the journal (R-065, R-064, R-137). |
-| `crates/kapel/src/runneeds.rs` | The requirements and kind of a run, read strictly; a refused run is journaled (R-065, R-069). |
+| `crates/kapel/src/runneeds.rs` | The kind of a run, read strictly from the closed list (R-065, R-069). |
 | `crates/kapel/src/runorder.rs` | Orders the waiting runs with a rule read from the settings at every call (R-066, R-072). |
 | `crates/kapel/src/runparts.rs` | A long suite is queued as parts of limited length; going parts are not interrupted (R-071, R-065). |
 | `crates/kapel/src/runplace.rs` | Placement of a waiting run on a device that fits, or the reason it waits (R-067, R-068, R-064). |
