@@ -99,7 +99,10 @@ impl LocalWatch {
         if rejected(core) && self.cadence.due(Instant::now()) {
             let (claude, config) = (self.claude.clone(), self.config.clone());
             let (send, receive) = channel();
-            std::thread::spawn(move || send.send(check_local_device(&claude, "kapel", "1", &config)));
+            std::thread::spawn(move || {
+                // The receiver is gone only when the loop has ended.
+                drop(send.send(check_local_device(&claude, "kapel", "1", &config)));
+            });
             self.running = Some(receive);
         }
     }
