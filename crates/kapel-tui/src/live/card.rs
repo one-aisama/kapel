@@ -329,6 +329,7 @@ mod tests {
                 })),
                 Query::ProjectSettings { project } if project == "p" => Ok(Page::ProjectSettings(ProjectSettings {
                     archived: false,
+                    networked: false,
                     system: Some("s".to_owned()),
                     systems: Vec::new(),
                     connections: vec![row("own", "p"), row("other", "q")],

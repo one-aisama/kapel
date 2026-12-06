@@ -124,6 +124,7 @@ pub struct SettingRow {
 #[serde(deny_unknown_fields)]
 pub struct ProjectSettings {
     pub archived: bool,
+    pub networked: bool,
     pub system: Option<String>,
     pub systems: Vec<String>,
     pub connections: Vec<ConnectionRow>,
