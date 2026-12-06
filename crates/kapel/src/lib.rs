@@ -4,6 +4,7 @@
 mod logline;
 
 pub mod asvsgaps;
+pub mod basereviewrounds;
 mod batchanswer;
 pub mod cardversions;
 pub mod centerdesk;

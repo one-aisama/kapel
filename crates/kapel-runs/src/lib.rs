@@ -6,6 +6,8 @@ pub mod failures;
 pub mod flaky;
 pub mod host;
 pub mod list;
+pub mod listdeps;
+pub mod listosv;
 pub mod local;
 pub mod order;
 pub mod outcome;

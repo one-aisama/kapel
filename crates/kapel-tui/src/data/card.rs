@@ -142,6 +142,8 @@ pub struct CardInfo {
     pub system: String,
     /// The owner's record that the project serves a network or stores user data (R-144).
     pub networked: bool,
+    /// The declared languages whose types are not checked.
+    pub types_not_checked: Vec<String>,
     /// Sessions of all time, when the source knows it.
     pub sessions_total: Option<u32>,
     /// Jobs of all time, when the source knows it.

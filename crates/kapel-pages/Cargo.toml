@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+kapel-code = { path = "../kapel-code" }
 kapel-device = { path = "../kapel-device" }
 kapel-env = { path = "../kapel-env" }
 kapel-gate = { path = "../kapel-gate" }

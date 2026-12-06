@@ -30362,7 +30362,7 @@ what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in do
 id = "U-2737"
 item = "P-051"
 title = "The limiter's own error text of a step that did not start is kept"
-deps = ["U-2736"]
+deps = ["U-2777"]
 files = ["crates/kapel-runs/src/local.rs"]
 size = 80
 check = "cargo test -p kapel-runs"
@@ -30486,7 +30486,7 @@ what = """R-142, R-060, R-125. kapel register sends its request to the running c
 id = "U-2749"
 item = "P-083"
 title = "Device connect works while a core runs"
-deps = ["U-2748"]
+deps = ["U-2776"]
 files = ["crates/kapel/src/main.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/wire_register.rs"]
 size = 80
 check = "cargo test -p kapel -- wire_register serve"
@@ -30749,3 +30749,49 @@ files = ["crates/kapel/src/pageslive.rs"]
 size = 100
 check = "cargo test -p kapel pageslive"
 what = """R-133. Continue the conversion in crates/kapel/src/pageslive.rs: the tests that still carry #[cfg(unix)] only because of shell stand-ins (not the ones using Fixture / LOCAL_SH ssh stand-ins, and not Unix-only by nature) move to the cross-platform stand-in (sessiontask::tests::launching_script(script) or standin::install(folder, name, script); ops in crates/kapel/src/standin.rs) and lose the #[cfg(unix)]. Verify with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel pageslive`; never connect to the Windows machine yourself."""
+
+# ---------- cut of U-2748 by the center: over size (170 lines): the register command side and the serve loop side. U-2748 dropped; its draft is on unit/U-2748.
+
+[[unit]]
+id = "U-2775"
+item = "P-083"
+title = "Register asks the running core to record the project"
+deps = ["U-2695"]
+files = ["crates/kapel/src/wire_register.rs", "crates/kapel/src/wire_projectcli.rs"]
+size = 90
+check = "cargo test -p kapel -- wire_register wire_projectcli"
+what = """R-142, R-060. kapel register first tries the running core's socket: ask_core in crates/kapel/src/wire_register.rs sends an owner command register_project, and apply_requests (same file) records the registration with the core's own journal handle through register_in (the logic that sat in wire_projectcli.rs; it also records the project's local folder, which journaled_folders needs); without a core register works as today. crates/kapel/src/wire_projectcli.rs register asks the core first. Tests: register_in on a temp journal records project_registered once with its folder; apply_requests applies a queued register_project once; the old test that expected a refusal from a running core is rewritten. Draft: the dropped unit's code is on branch unit/U-2748 (`git show unit/U-2748:<path>`); take only this part."""
+
+[[unit]]
+id = "U-2776"
+item = "P-083"
+title = "The running core serves a project registered while it runs"
+deps = ["U-2775"]
+files = ["crates/kapel/src/serve.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/main.rs"]
+size = 90
+check = "cargo test -p kapel -- serve drive"
+what = """R-060, R-142. In crates/kapel/src/serve.rs add the struct Newcomers: ticked by serve_loop_serving (crates/kapel/src/drive.rs) it calls apply_requests and, when the count of project_registered events grows, calls journaled_drivers and adds the new drivers; journaled_drivers takes a Builder function argument (main.rs passes local_driver) so a test can build a stand-in driver. Test with a stand-in core: after a register command the loop has a driver for the folder. Draft: the dropped unit's code is on branch unit/U-2748 (`git show unit/U-2748:<path>`); take only this part."""
+
+# ---------- cut of U-2736 by the center: the unit's own change makes a test of another file red (fullrunner.rs fakes a red step with a limiter script that never starts the step); the fix of that test belongs to the same unit. U-2736 dropped; its draft is on unit/U-2736.
+
+[[unit]]
+id = "U-2777"
+item = "P-051"
+title = "A step that did not start gives no result"
+deps = []
+files = ["crates/kapel-runs/src/local.rs", "crates/kapel/src/fullrunner.rs"]
+size = 50
+check = "cargo test -p kapel-runs"
+what = """Requirements R-058 and R-051; decisions 'Live check of one unit' in docs/requirements-decisions.md. In crates/kapel-runs/src/local.rs, function exit_of (the Linux path): a step that goes through a non-empty limiter prefix creates a start marker file in the gate folder as the first thing its bash script does (a constant name such as `.kapel-step-started`; the step's own Step.run text stays unchanged, the marker command is added only when the command line is built). The runner removes the marker before each such step. When the process has ended and the marker is missing, the limiter or the sandbox failed before the step: exit_of returns None whatever the exit code (not Some(code), not a crash, not busy). A step that did start keeps today's handling (busy code, 124, signals, 126/127). A step without a prefix is unchanged. Tests (Linux only, like the neighbours): a prefix script that exits 1 without running the command gives None; a step `exit 1` through a working prefix gives Some(1); the busy-code tests still pass. The test of the first case must fail before the change. Also fix the test the_run_list_sees_the_run_of_a_revert_start_and_leave in crates/kapel/src/fullrunner.rs: its limiter script exits with a code without running the step, which is now no result; make the script create the start marker first (`: > .kapel-step-started`) so the step counts as started and red. Draft: the dropped unit's code is on branch unit/U-2736 (`git show unit/U-2736:<path>`); take only this part."""
+
+# ---------- units added by a sub-center for item P-051: main red on Windows: the command check needs bash, which the Windows check machine cannot run
+
+[[unit]]
+id = "U-2778"
+item = "P-051"
+title = "Command check without bash on non-Unix: first word looked up on the PATH"
+deps = []
+files = ["crates/kapel-wire/src/checkcmd.rs"]
+size = 60
+check = "cargo test -p kapel-wire checkcmd"
+what = """In crates/kapel-wire/src/checkcmd.rs, startable() runs `bash -n` and `bash -c 'type -t'`; on the Windows check these fail, so every check is refused as bad syntax (nine kapel-wire tests red: checkcmd real_commands_are_accepted, prose_with_unknown_first_word_is_refused, and six centercutapply tests and one subcentercase test that pass `cargo test` as a check). Fix: keep the current bash logic under cfg(unix) unchanged. Under cfg(not(unix)) skip the bash syntax step and decide only by the first word after leading VAR=value assignments: a word with a slash or backslash must be an existing file; any other word must be found as a file in one of the PATH folders, trying the bare name and each extension of PATHEXT (default .exe;.cmd;.bat;.com); otherwise return the same 'first word ... is not a program ... prose' error that names the word. Keep the blank check refusal for both. Tests: put prose_with_bad_syntax_is_refused and the `grep -q a b || true` assertion of real_commands_are_accepted under cfg(unix) (no grep or bash syntax on Windows); `FOO=1 cargo test -p x -- y` and `cargo test` stay accepted on every system; `Make sure the parser handles empty input` stays refused on every system. Change nothing else."""

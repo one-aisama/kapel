@@ -7,6 +7,7 @@ use crate::release::{ReplayError, replay_releases};
 use kapel_core::core::{Core, CoreError};
 use kapel_env::declared::Value as Setting;
 use kapel_journal::{Event, Recorded};
+use kapel_merge::changelog::{Entry, render};
 use kapel_merge::growth::{Kind, Rule};
 use kapel_merge::version::{Channels, Version, VersionError, VersionRecord};
 use kapel_model::Role;
@@ -120,10 +121,29 @@ fn rule_of(events: &[Recorded], project: &str) -> Rule {
     }
 }
 
-/// Gives the green snapshot of `commit` the next version, grown by the setting `version_rule` and the `kinds`
-/// of the units in the snapshot, and asks the owner about its release.
-/// The publish event and the waiting item are written together; a refusal records nothing.
+/// True when the effective setting `changelog` of the project is `on`; a project without one keeps no list.
+fn changelog_on(events: &[Recorded], project: &str) -> bool {
+    let found = effective_settings(events, project).unwrap_or_default().into_iter();
+    let mut found = found.map(|e| e.setting).filter(|s| s.declaration.name == "changelog");
+    found.any(|s| matches!(s.current, Setting::Text(text) if text == "on"))
+}
+
+/// Publishes the version of `commit` without a list of changes.
 pub fn publish_version(core: &mut Core, project: &str, commit: &str, kinds: &[Kind]) -> Result<Version, VersionsError> {
+    publish_version_noted(core, project, commit, kinds, &[])
+}
+
+/// Gives the green snapshot of `commit` the next version, grown by the setting `version_rule` and the `kinds`
+/// of the units in the snapshot, and asks the owner about its release. With the setting `changelog` on, the
+/// event data keeps the text of `entries` under `changelog`; off keeps no key.
+/// The publish event and the waiting item are written together; a refusal records nothing.
+pub fn publish_version_noted(
+    core: &mut Core,
+    project: &str,
+    commit: &str,
+    kinds: &[Kind],
+    entries: &[Entry],
+) -> Result<Version, VersionsError> {
     let events = core.events_after(0);
     let mut channels = channels_from_journal(events, project)?;
     let holds = |e: &Event| read_record(e.data.as_ref()).is_some_and(|(_, held)| held == commit);
@@ -135,7 +155,10 @@ pub fn publish_version(core: &mut Core, project: &str, commit: &str, kinds: &[Ki
     let snapshot = highest.unwrap_or(0).checked_add(1);
     let snapshot = snapshot.ok_or(VersionsError::SnapshotsExhausted)?;
     let version = channels.publish_green_by(snapshot, rule_of(events, project), kinds)?;
-    let data = json!({"version": version.to_string(), "snapshot": snapshot, "commit": commit});
+    let mut data = json!({"version": version.to_string(), "snapshot": snapshot, "commit": commit});
+    if changelog_on(events, project) {
+        data["changelog"] = render(&version.to_string(), entries).into();
+    }
     let mut event = draft_in(project, PUBLISHED, Role::Program, None, data);
     event.commit = Some(commit.to_string());
     let id = format!("version-{project}-{version}");
@@ -244,6 +267,7 @@ mod tests {
     use kapel_env::class::Element;
     use kapel_env::class::{Class, ElementKind};
     use kapel_journal::Who;
+    use kapel_merge::changelog::Group;
     use kapel_project::card::{ProjectKind, register};
     use kapel_project::registry::registration_event;
     use kapel_system::record::Author;
@@ -284,49 +308,75 @@ mod tests {
         Ok(())
     }
 
+    fn project_with(core: &mut Core, name: &str, values: [&str; 2], default: &str) -> R {
+        let who = Who {
+            role: Role::Owner,
+            session: Some("s1".into()),
+            env: None,
+            model: None,
+        };
+        let center = Who {
+            role: Role::Center,
+            ..who.clone()
+        };
+        let author = Author::new(center).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "p",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let text = format!(
+            "name = '{name}'\ngroup = 'release'\ndomain = {{ values = ['{}', '{}'] }}\n\
+             default = '{default}'\nreason = 'test'",
+            values[0], values[1]
+        );
+        let element = Element {
+            id: name.into(),
+            kind: ElementKind::Setting,
+            class: Class::Quality,
+            text,
+            ..package().elements.remove(0)
+        };
+        let mut web = system();
+        web.package.elements.push(element);
+        create_system(core, asked, web).map_err(|e| format!("{e:?}"))?;
+        let card = register(1, "p", ProjectKind::New, &package()).map_err(|e| format!("{e:?}"))?;
+        core.record(registration_event(&card, who.clone())?)?;
+        switch_project_system(core, "p", who, "web")?;
+        Ok(())
+    }
+
     #[test]
     fn a_feature_unit_raises_the_minor_part_under_semver_and_the_patch_part_under_patch_only() -> R {
         for (rule, grown) in [("semver", "0.2.0"), ("patch_only", "0.1.1")] {
             let dir = TestDir::new("versions", rule)?;
             let mut core = Core::open(&dir.join("j.jsonl"))?;
-            let who = Who {
-                role: Role::Owner,
-                session: Some("s1".into()),
-                env: None,
-                model: None,
-            };
-            let center = Who {
-                role: Role::Center,
-                ..who.clone()
-            };
-            let author = Author::new(center).map_err(|e| format!("{e:?}"))?;
-            let asked = Asked {
-                project: "p",
-                actor: &Actor::Center,
-                author: &author,
-            };
-            let text = format!(
-                "name = 'version_rule'\ngroup = 'release'\ndomain = {{ values = ['patch_only', 'semver'] }}\n\
-                 default = '{rule}'\nreason = 'test'"
-            );
-            let element = Element {
-                id: "version_rule".into(),
-                kind: ElementKind::Setting,
-                class: Class::Quality,
-                text,
-                ..package().elements.remove(0)
-            };
-            let mut web = system();
-            web.package.elements.push(element);
-            create_system(&mut core, asked, web).map_err(|e| format!("{e:?}"))?;
-            let card = register(1, "p", ProjectKind::New, &package()).map_err(|e| format!("{e:?}"))?;
-            core.record(registration_event(&card, who.clone())?)?;
-            switch_project_system(&mut core, "p", who, "web")?;
+            project_with(&mut core, "version_rule", ["patch_only", "semver"], rule)?;
             publish_version(&mut core, "p", "aaa", &[])?;
             let version = publish_version(&mut core, "p", "bbb", &[Kind::Fix, Kind::Feature])?;
             assert_eq!(version.to_string(), grown);
             let record = published(core.events_after(0), "p").last().ok_or("no event")?;
             assert_eq!(record.data.as_ref().and_then(|d| d["version"].as_str()), Some(grown));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_list_of_changes_is_kept_under_changelog_when_the_setting_is_on_and_no_key_when_off() -> R {
+        let line = |group, line: &str| Entry {
+            group,
+            line: line.into(),
+        };
+        let entries = [line(Group::Fixed, "Fix a crash"), line(Group::Added, "New export")];
+        for setting in ["on", "off"] {
+            let dir = TestDir::new("versions", setting)?;
+            let mut core = Core::open(&dir.join("j.jsonl"))?;
+            project_with(&mut core, "changelog", ["off", "on"], setting)?;
+            publish_version_noted(&mut core, "p", "aaa", &[], &entries)?;
+            let record = published(core.events_after(0), "p").last().ok_or("no event")?;
+            let kept = record.data.as_ref().and_then(|d| d.get("changelog")?.as_str());
+            let text = "## [0.1.0]\n\n### Added\n- New export\n\n### Fixed\n- Fix a crash\n";
+            assert_eq!(kept, (setting == "on").then_some(text));
         }
         Ok(())
     }

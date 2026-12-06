@@ -697,6 +697,7 @@ dependencies = [
 name = "kapel-pages"
 version = "0.1.0"
 dependencies = [
+ "kapel-code",
  "kapel-core",
  "kapel-device",
  "kapel-env",
@@ -760,6 +761,7 @@ dependencies = [
  "kapel-word",
  "serde_json",
  "sha2",
+ "toml",
 ]
 
 [[package]]
