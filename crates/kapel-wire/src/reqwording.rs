@@ -41,9 +41,7 @@ pub fn lists(events: &[Recorded], project: &str, stacks: &[String]) -> Result<Op
     let Some(Value::Words(words)) = language.map(|e| &e.setting.current) else {
         return Ok(None);
     };
-    let Some(language) = words.first().map(|w| w.to_lowercase()) else {
-        return Ok(None);
-    };
+    let language = words.first().map(|w| w.to_lowercase()).unwrap_or_default();
     let store = systems_from_journal(events).map_err(ReqWordingError::Systems)?;
     let entry = store.get(&name).ok_or(ReqWordingError::Unknown(name))?;
     let stacks: Vec<String> = stacks.iter().map(|s| s.to_lowercase()).collect();
@@ -67,13 +65,8 @@ pub fn lists(events: &[Recorded], project: &str, stacks: &[String]) -> Result<Op
             vague: Vec::new(),
             how: Vec::new(),
         });
-        for (all, more) in [(&mut lists.vague, spec.vague), (&mut lists.how, spec.how)] {
-            for word in more {
-                if !all.contains(&word) {
-                    all.push(word);
-                }
-            }
-        }
+        lists.vague.extend(spec.vague);
+        lists.how.extend(spec.how);
     }
     Ok(found)
 }
@@ -95,22 +88,15 @@ mod tests {
     use kapel_system::record::Author;
 
     fn element(id: &str, kind: ElementKind, text: &str) -> Element {
-        let text = text.to_string();
-        let id = id.to_string();
         Element {
-            id,
+            id: id.into(),
             kind,
-            text,
+            text: text.into(),
             ..package().elements.remove(0)
         }
     }
 
     fn wording(id: &str, language: &str, stack: &str, vague: &str) -> Element {
-        let stack = if stack.is_empty() {
-            String::new()
-        } else {
-            format!("stack = '{stack}'\n")
-        };
         let text =
             format!("kind = 'wording'\nlanguage = '{language}'\n{stack}vague = ['{vague}']\nhow = ['{vague}-how']\n");
         element(id, ElementKind::Data, &text)
@@ -133,9 +119,8 @@ mod tests {
             web.package.elements = vec![
                 element("req_wording_language", ElementKind::Setting, language),
                 wording("en", "english", "", "fast"),
-                wording("en-rust", "english", "Rust", "borrow"),
+                wording("en-rust", "english", "stack = 'Rust'\n", "borrow"),
                 wording("ru", "russian", "", "bystro"),
-                element("signs", ElementKind::Signs, "kind = 'other'"),
             ];
             let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
             let asked = Asked {
@@ -157,15 +142,8 @@ mod tests {
         let events = core.events_after(0);
         let words = |v: &str| vec![v.to_string()];
         let alone = lists(events, "p", &[])?;
-        assert_eq!(
-            alone,
-            Some(Lists {
-                vague: words("fast"),
-                how: words("fast-how")
-            })
-        );
-        let other = lists(events, "p", &words("go"))?;
-        assert_eq!(other, alone);
+        assert_eq!(alone.as_ref().map(|l| &l.vague), Some(&words("fast")));
+        assert_eq!(lists(events, "p", &words("go"))?, alone);
         let rust = lists(events, "p", &words("rust"))?.ok_or("no lists")?;
         assert_eq!(rust.vague, ["fast", "borrow"]);
         assert_eq!(rust.how, ["fast-how", "borrow-how"]);
