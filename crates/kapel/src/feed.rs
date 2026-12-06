@@ -152,6 +152,7 @@ impl LocalFeed {
 
     /// Gives the merge stack the device pool capacity its further tries are placed by (R-067).
     pub fn with_capacity(mut self, placer: Placer) -> Self {
+        self.full.capacity = Some(placer.clone());
         self.stack.capacity = Some(placer);
         self
     }
