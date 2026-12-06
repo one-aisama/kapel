@@ -640,7 +640,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn analyse(name: &str, file: &str, cargo_exit: i32) -> Result<(i32, String), String> {
+    fn analyse(name: &str, file: &str, program: &str, line: &str, exit: i32) -> Result<(i32, String), String> {
         use std::os::unix::fs::PermissionsExt;
         use std::process::Command;
         let dir = std::env::temp_dir().join(format!("kapel-static-{}-{name}", std::process::id()));
@@ -648,10 +648,12 @@ mod tests {
         let script = dir.join("check.sh");
         std::fs::write(&script, CHECKS[6].3).map_err(|x| x.to_string())?;
         std::fs::write(dir.join(file), "").map_err(|x| x.to_string())?;
-        let cargo = dir.join("bin/cargo");
-        let body = format!("#!/bin/sh\necho 'src/lib.rs:7:5: error: this is wrong'\nexit {cargo_exit}\n");
-        std::fs::write(&cargo, body).map_err(|x| x.to_string())?;
-        std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).map_err(|x| x.to_string())?;
+        if !program.is_empty() {
+            let tool = dir.join(program);
+            std::fs::create_dir_all(tool.parent().ok_or("no parent")?).map_err(|x| x.to_string())?;
+            std::fs::write(&tool, format!("#!/bin/sh\necho '{line}'\nexit {exit}\n")).map_err(|x| x.to_string())?;
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).map_err(|x| x.to_string())?;
+        }
         let path = format!(
             "{}:{}",
             dir.join("bin").display(),
@@ -673,13 +675,36 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_static_analysis_runs_the_analyser_of_each_stack() -> Result<(), String> {
-        let (code, out) = analyse("red", "Cargo.toml", 101)?;
+        let cargo = "bin/cargo";
+        let wrong = "src/lib.rs:7:5: error: this is wrong";
+        let (code, out) = analyse("red", "Cargo.toml", cargo, wrong, 101)?;
         assert_eq!(code, 1);
         assert!(out.contains("finding: src/lib.rs:7 | error: this is wrong"), "{out}");
-        assert_eq!(analyse("green", "Cargo.toml", 0)?.0, 0);
-        assert_eq!(analyse("none", "notes.txt", 101)?, (0, String::new()));
-        let (code, out) = analyse("python", "pyproject.toml", 0)?;
+        assert_eq!(analyse("green", "Cargo.toml", cargo, wrong, 0)?.0, 0);
+        assert_eq!(analyse("none", "notes.txt", cargo, wrong, 101)?, (0, String::new()));
+        let (code, out) = analyse("python", "pyproject.toml", "", "", 0)?;
         assert_eq!((code, out.trim()), (1, "finding: - | no analyser for python"));
+        let bandit = analyse(
+            "bandit",
+            "requirements.txt",
+            "bin/bandit",
+            "finding: a.py:3 | B101 assert used",
+            1,
+        )?;
+        assert_eq!(bandit, (1, "finding: a.py:3 | B101 assert used\n".to_string()));
+        assert_eq!(analyse("bandit-green", "requirements.txt", "bin/bandit", "", 0)?.0, 0);
+        let (code, out) = analyse("ts-missing", "package.json", "", "", 0)?;
+        assert_eq!((code, out.trim()), (1, "finding: - | no analyser for typescript"));
+        let eslint = "node_modules/.bin/eslint";
+        let (code, out) = analyse(
+            "ts",
+            "package.json",
+            eslint,
+            "src/a.ts:4:2: Unexpected any [Error/no-explicit-any]",
+            1,
+        )?;
+        assert_eq!((code, out.trim()), (1, "finding: src/a.ts:4 | Unexpected any"));
+        assert_eq!(analyse("ts-green", "package.json", eslint, "", 0)?.0, 0);
         Ok(())
     }
 
