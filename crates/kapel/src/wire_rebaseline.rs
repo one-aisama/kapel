@@ -4,7 +4,8 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::projectfiles::load_project_or;
-use crate::wire_basereview::review_requirements;
+use crate::reviewevents::review_events;
+use crate::wire_basereview::{review_record, review_requirements};
 use crate::wire_steps::StepEnv;
 use kapel_core::core::Core;
 use kapel_gate::mark::Fingerprint;
@@ -14,6 +15,7 @@ use kapel_project::baselinelog;
 use kapel_reqs::baseline::History;
 use kapel_reqs::doc::{self, Heading};
 use kapel_reqs::{form, view};
+use kapel_sessions::NewEvent;
 use kapel_wire::inbox::{record_item, waiting_from_events};
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::word::words_from_events;
@@ -52,20 +54,31 @@ fn raise_waiting(core: &mut Core, project: &str, requirements: &str, waiting: &[
     Ok(())
 }
 
-/// Checks the changed requirements of the project folder and gives the baseline_made event for the caller to append.
-/// A View record without the owner's yes on its current text refuses it and raises a question; a refusal changes nothing else.
-pub fn record_rebaseline(
+/// A made baseline: the baseline_made event and the events of the review session that passed it.
+pub struct Made {
+    pub event: Event,
+    pub review: Vec<NewEvent>,
+}
+
+/// Why no baseline was made.
+pub enum Stop {
+    /// View records without the owner's yes on their current text.
+    Waiting(Vec<u16>),
+    Refused(String),
+}
+
+/// Checks the changed requirements, reviews them and builds the baseline_made event; the core is not touched.
+pub fn make_rebaseline(
     project_dir: &Path,
-    core: &mut Core,
+    events: &[Recorded],
     who: Who,
     what: &str,
     why: &str,
     env: &StepEnv,
-) -> Result<Event, String> {
-    let events = &core.events_after(0).to_vec();
-    let files = load_project_or(project_dir, |name| from_journal(events, name))?;
+) -> Result<Made, Stop> {
+    let files = load_project_or(project_dir, |name| from_journal(events, name)).map_err(Stop::Refused)?;
     let project = files.file.name.as_str();
-    let refused = |error: String| format!("re-baseline refused: {error}");
+    let refused = |error: String| Stop::Refused(format!("re-baseline refused: {error}"));
     let report = form::check(&files.requirements);
     if report.exit_code() != 0 {
         return Err(refused(format!("the form check is red\n{report}")));
@@ -77,12 +90,7 @@ pub fn record_rebaseline(
     }
     let waiting = view::waiting(&files.requirements, project, &words_from_events(events));
     if !waiting.is_empty() {
-        raise_waiting(core, project, &files.requirements, &waiting)?;
-        let names: Vec<_> = waiting.iter().map(|number| format!("R-{number:03}")).collect();
-        return Err(refused(format!(
-            "no yes of the owner on the view: {}",
-            names.join(", ")
-        )));
+        return Err(Stop::Waiting(waiting));
     }
     let role = &files.file.roles.reviewer;
     let reviewer_session = crate::sessionnumbers::next_name("review", events);
@@ -94,7 +102,8 @@ pub fn record_rebaseline(
         role.effort,
         &files.requirements,
         env.review_timeout,
-    )?;
+    )
+    .map_err(refused)?;
     let kept: Vec<_> = entries
         .iter()
         .map(|entry| (Fingerprint::of(&entry.sha, "1"), entry.what.clone(), entry.why.clone()))
@@ -109,12 +118,51 @@ pub fn record_rebaseline(
         history_items: 0,
     };
     let commit = Fingerprint::of(&sha, "1");
+    let record = review_record(&files.repo, &facts.reviewer_session, &role.model, role.effort).map_err(refused)?;
+    let review_events = review_events(project, &record, passed, &review);
     let verdict =
         Verdict::record(&facts, commit.clone(), passed, &review).map_err(|error| refused(format!("{error:?}")))?;
     History::from_entries(&kept)
         .make(&files.requirements, &verdict, &commit, what, why)
         .map_err(|error| refused(format!("{error:?}: {review}")))?;
-    baselinelog::event(project, who, events, &sha, what, why).map_err(|error| refused(format!("{error:?}")))
+    let event =
+        baselinelog::event(project, who, events, &sha, what, why).map_err(|error| refused(format!("{error:?}")))?;
+    Ok(Made {
+        event,
+        review: review_events,
+    })
+}
+
+/// Makes the baseline and records its review session through the core; gives the baseline_made event for the caller to append.
+/// A View record without the owner's yes on its current text refuses it and raises a question; a refusal changes nothing else.
+pub fn record_rebaseline(
+    project_dir: &Path,
+    core: &mut Core,
+    who: Who,
+    what: &str,
+    why: &str,
+    env: &StepEnv,
+) -> Result<Event, String> {
+    let events = core.events_after(0).to_vec();
+    match make_rebaseline(project_dir, &events, who, what, why, env) {
+        Ok(made) => {
+            for event in made.review {
+                let seq = core.next_seq().map_err(|e| format!("{e:?}"))?;
+                core.append(event.into_event(seq)).map_err(|e| format!("{e:?}"))?;
+            }
+            Ok(made.event)
+        }
+        Err(Stop::Refused(text)) => Err(text),
+        Err(Stop::Waiting(waiting)) => {
+            let files = load_project_or(project_dir, |name| from_journal(&events, name))?;
+            raise_waiting(core, &files.file.name, &files.requirements, &waiting)?;
+            let names: Vec<_> = waiting.iter().map(|number| format!("R-{number:03}")).collect();
+            Err(format!(
+                "re-baseline refused: no yes of the owner on the view: {}",
+                names.join(", ")
+            ))
+        }
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -207,6 +255,8 @@ mod tests {
             (Some(2), Some("more"), Some("needed"))
         );
         assert!(waiting_from_events(core.events_after(0)).is_empty());
+        let kinds: Vec<_> = core.events_after(0).iter().map(|r| r.event().kind.as_str()).collect();
+        assert!(kinds.contains(&"session_created") && kinds.contains(&"session_result"));
         let kept = Dir::new("rebaseline-same")?;
         let sha = format!(
             "{:x}",
