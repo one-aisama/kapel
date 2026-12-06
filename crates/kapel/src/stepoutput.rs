@@ -36,7 +36,7 @@ pub fn run_step(folder: &Path, mut step: Step, limiter: &Limiter, sandbox: &Sand
     }
     step.run = format!("{{ {}\n}} > {OUTPUT} 2>&1", step.run);
     let run = run_gate_report(folder, &[step], limiter, sandbox);
-    let text = tail(&output).ok();
+    let text = tail(&output, OUTPUT_BYTES).ok();
     // A left-over output does no harm: the next step removes it first.
     drop(fs::remove_file(&output));
     StepOutput {
@@ -46,16 +46,16 @@ pub fn run_step(folder: &Path, mut step: Step, limiter: &Limiter, sandbox: &Sand
     }
 }
 
-/// The last [`OUTPUT_BYTES`] of a regular file; a link could lead out of the sandbox.
-fn tail(path: &Path) -> io::Result<String> {
+/// The last `limit` bytes of a regular file; a link could lead out of the sandbox.
+pub(crate) fn tail(path: &Path, limit: u64) -> io::Result<String> {
     if !path.symlink_metadata()?.is_file() {
         return Err(io::ErrorKind::InvalidData.into());
     }
     let mut file = File::open(path)?;
     let length = file.metadata()?.len();
-    file.seek(SeekFrom::Start(length.saturating_sub(OUTPUT_BYTES)))?;
+    file.seek(SeekFrom::Start(length.saturating_sub(limit)))?;
     let mut bytes = Vec::new();
-    file.take(OUTPUT_BYTES).read_to_end(&mut bytes)?;
+    file.take(limit).read_to_end(&mut bytes)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
