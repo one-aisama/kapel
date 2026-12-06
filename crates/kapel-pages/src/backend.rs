@@ -1330,14 +1330,16 @@ mod tests {
         };
         let set = backend.act(&mut core, &set);
         assert!(set.is_ok(), "{set:?}");
-        let choice = |model: Option<&str>, effort: &str| Action::SetConnectionChoice {
-            connection: "a".into(),
-            model: model.map(String::from),
+        let choice = |name: &str, model: &str, effort: &str| Action::SetConnectionChoice {
+            connection: name.into(),
+            model: Some(model.into()),
             effort: Some(effort.into()),
         };
-        let done = backend.act(&mut core, &choice(Some("opus"), "high"));
-        assert!(matches!(done, Ok(Done { seq: Some(_) })), "{done:?}");
-        let chosen = |core: &Core, backend: &mut Backend<NoLive>| -> Result<Vec<(String, String)>, String> {
+        for name in ["a", "claude_code"] {
+            let done = backend.act(&mut core, &choice(name, "opus", "high"));
+            assert!(matches!(done, Ok(Done { seq: Some(_) })), "{done:?}");
+        }
+        let shown = |core: &Core, backend: &mut Backend<NoLive>| -> Result<Vec<(String, String)>, String> {
             let settings = backend.page_at(core, &Query::ProjectSettings { project: "p".into() }, 0);
             let Ok(Page::ProjectSettings(settings)) = settings else {
                 return Err(format!("{settings:?}"));
@@ -1346,20 +1348,20 @@ mod tests {
             let Ok(Page::Connections(rows)) = page else {
                 return Err(format!("{page:?}"));
             };
-            let rows = settings.connections.iter().chain(rows.iter().filter(|r| r.name == "a"));
-            Ok(rows.map(|r| (r.model.clone(), r.effort.clone())).collect())
+            let settings = settings.connections.iter().filter(|r| r.name == "a");
+            let rows = rows.iter().filter(|r| r.name == "claude_code");
+            let both = settings
+                .map(|r| (r.model.clone(), r.effort.clone()))
+                .chain(rows.map(|r| (r.model.clone(), r.effort.clone())));
+            Ok(both.collect())
         };
-        let expected = ("opus".to_string(), "high".to_string());
-        let shown = chosen(&core, &mut backend)?;
-        assert!(
-            !shown.is_empty() && shown.iter().all(|row| *row == expected),
-            "{shown:?}"
-        );
+        let expected = vec![("opus".to_string(), "high".to_string()); 2];
+        assert_eq!(shown(&core, &mut backend)?, expected);
         let before = core.events_after(0).len();
-        let refused = backend.act(&mut core, &choice(Some("other"), "extreme"));
+        let refused = backend.act(&mut core, &choice("claude_code", "other", "extreme"));
         assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
         assert_eq!(core.events_after(0).len(), before);
-        assert!(chosen(&core, &mut backend)?.iter().all(|row| *row == expected));
+        assert_eq!(shown(&core, &mut backend)?, expected);
         Ok(())
     }
 
