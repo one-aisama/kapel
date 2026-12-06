@@ -27,18 +27,18 @@ pub fn peer_pid(stream: &UnixStream) -> Option<u32> {
     u32::try_from(pid).ok()
 }
 
-/// The parent process id of `pid`; `None` when the process is gone or the system refuses.
+/// The parent process id of `pid`, read with the short flavor that has no same-user check; `None` when the process is gone or the system refuses.
 pub fn parent_of(pid: u32) -> Option<u32> {
     let pid = libc::c_int::try_from(pid).ok()?;
-    // SAFETY: proc_bsdinfo is plain data for which all-zero bytes are valid.
-    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-    let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
-    // SAFETY: the buffer is a live proc_bsdinfo and `size` is its exact size in bytes; no other argument is a pointer.
-    let got = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    // SAFETY: proc_bsdshortinfo is plain data for which all-zero bytes are valid.
+    let mut info: libc::proc_bsdshortinfo = unsafe { std::mem::zeroed() };
+    let size = size_of::<libc::proc_bsdshortinfo>() as libc::c_int;
+    // SAFETY: the buffer is a live proc_bsdshortinfo and `size` is its exact size in bytes; no other argument is a pointer.
+    let got = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDT_SHORTBSDINFO, 0, (&raw mut info).cast(), size) };
     if got < size {
         return None;
     }
-    Some(info.pbi_ppid)
+    Some(info.pbsi_ppid)
 }
 
 #[cfg(test)]
@@ -58,6 +58,11 @@ mod tests {
         child.kill().expect("kill");
         child.wait().expect("wait");
         assert_eq!(parent, Some(std::process::id()));
+    }
+
+    #[test]
+    fn parent_of_init_is_the_kernel_even_without_root() {
+        assert_eq!(parent_of(1), Some(0));
     }
 
     #[test]
