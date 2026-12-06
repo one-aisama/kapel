@@ -927,4 +927,27 @@ cat > /dev/null
         }
         Ok(())
     }
+
+    #[test]
+    fn the_serve_registration_records_the_default_system_once() -> Outcome {
+        let (dir, repo) = sample("default_system")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        crate::firststart::prepare(&mut core)?;
+        for _ in 0..2 {
+            let options = ServeOptions {
+                project: repo.clone(),
+                config_text: String::new(),
+                claude: "claude".into(),
+            };
+            build_driver(&mut core, options)?;
+            let current = kapel_project::projectsystem::current_system("demo", core.events_after(0));
+            assert_eq!(current.as_deref(), Some(kapel_system::shipped::DEFAULT_SYSTEM));
+            let events = core.events_after(0).iter();
+            assert_eq!(
+                events.filter(|r| r.event().kind == "project_system_switched").count(),
+                1
+            );
+        }
+        Ok(())
+    }
 }
