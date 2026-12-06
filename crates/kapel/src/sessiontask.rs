@@ -433,8 +433,13 @@ pub(crate) mod tests {
             result("heard"),
             result("done")
         );
+        launching_script(&script)
+    }
+
+    /// A launching whose program is the stand-in installed from `script`.
+    pub(crate) fn launching_script(script: &str) -> Result<Launching, Box<dyn std::error::Error>> {
         let mut l = launching("no-such-program")?;
-        l.program = stand_in(&script)?.to_string_lossy().into_owned();
+        l.program = stand_in(script)?.to_string_lossy().into_owned();
         Ok(l)
     }
 
@@ -484,6 +489,23 @@ pub(crate) mod tests {
     #[test]
     fn a_started_session_gets_the_prompt_and_answers() -> Result<(), Box<dyn std::error::Error>> {
         let l = launching("sh")?;
+        runtime()?.block_on(async {
+            let mut session = start(l).await?;
+            assert!(matches!(session.next().await, Some(Ok(Incoming::Init { .. }))));
+            let result = session.next().await;
+            assert!(matches!(result, Some(Ok(Incoming::Result { text, .. })) if text == "done"));
+            session.close().await?;
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_launching_script_starts_and_answers_the_user_line() -> Result<(), Box<dyn std::error::Error>> {
+        let script = format!(
+            "serve\non\t\"type\":\"user\"\tprint\t{INIT}\nthen\tprint\t{}\n",
+            result("done")
+        );
+        let l = launching_script(&script)?;
         runtime()?.block_on(async {
             let mut session = start(l).await?;
             assert!(matches!(session.next().await, Some(Ok(Incoming::Init { .. }))));
