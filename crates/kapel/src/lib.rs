@@ -136,6 +136,7 @@ mod stepnotes;
 pub mod stepoutput;
 mod steprun;
 pub mod stop;
+pub mod structurestale;
 mod subdesk;
 pub mod substop;
 mod subwake;
