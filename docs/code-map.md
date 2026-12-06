@@ -254,6 +254,7 @@
 | `crates/kapel-reqs/src/remark.rs` | The plan item of the owner's remark, placed by the center under the remark or a version (R-033, R-031). |
 | `crates/kapel-reqs/src/testmarks.rs` | Requirement numbers named by a marker in the text of test source files (R-149). |
 | `crates/kapel-reqs/src/topics.rs` | Topics the requirements must cover, and which of them a requirements file covers (R-148). |
+| `crates/kapel-reqs/src/trace.rs` | Table of requirements to the test files that name them, and the share no test names (R-149). |
 | `crates/kapel-reqs/src/view.rs` | The owner confirms only the records of their view of the product (R-026). |
 | `crates/kapel-reqs/src/wording.rs` | Check the wording of a requirement: no deferred or vague words, and no 'how' in What (R-025). |
 | `crates/kapel-runs/src/cleanup.rs` | Store cleaning: removes gone projects' stores and live projects' unused builds (R-077). |
