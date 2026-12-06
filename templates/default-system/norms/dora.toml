@@ -1,0 +1,27 @@
+name = "dora"
+version = "five metrics"
+
+[[clauses]]
+id = "deployment-frequency"
+title = "deployment frequency: no Kapel metric yet, the release metrics add releases per period"
+elements = []
+
+[[clauses]]
+id = "lead-time-for-changes"
+title = "lead time for changes: no Kapel metric yet, the release metrics add time from first unit commit to release"
+elements = []
+
+[[clauses]]
+id = "change-failure-rate"
+title = "change failure rate: Kapel failed_release_share"
+elements = []
+
+[[clauses]]
+id = "failed-deployment-recovery-time"
+title = "failed deployment recovery time: Kapel recovery_time"
+elements = []
+
+[[clauses]]
+id = "deployment-rework-rate"
+title = "deployment rework rate: differs, Kapel rework_share counts units that returned to running, not releases"
+elements = []
