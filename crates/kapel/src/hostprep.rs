@@ -62,7 +62,7 @@ pub(crate) async fn run_prepared(
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{host::Host, sessiontask::tests::launching};
