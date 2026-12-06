@@ -151,6 +151,7 @@ impl CardSource for Live {
             links: own.map(connection).collect(),
             system: settings.system.unwrap_or_default(),
             networked: settings.networked,
+            types_not_checked: settings.types_not_checked,
             // The link does not carry the totals of all time.
             sessions_total: None,
             jobs_total: None,
@@ -338,6 +339,7 @@ mod tests {
                     archived: false,
                     networked: false,
                     system: Some("s".to_owned()),
+                    types_not_checked: Vec::new(),
                     systems: Vec::new(),
                     connections: vec![row("own", "p"), row("other", "q")],
                 })),

@@ -93,6 +93,15 @@ pub(crate) fn registered(events: &[Recorded], project: &str) -> bool {
 }
 
 impl<L: Live> Backend<L> {
+    /// The declared languages of the project whose types its system does not check (R-146).
+    fn unchecked_types(&mut self, events: &[Recorded], project: &str) -> Vec<String> {
+        let Some(file) = self.live.local_project(project) else {
+            return Vec::new();
+        };
+        let signs = crate::typescover::system_signs(project, events);
+        crate::typescover::types_not_checked(&file.languages, &signs, &file.type_signs)
+    }
+
     pub fn new(live: L) -> Self {
         Backend {
             live,
@@ -213,6 +222,7 @@ impl<L: Live> Backend<L> {
                     system: projectsystem::current_system(p, events),
                     systems: systems.into_iter().filter(|s| !s.archived).map(|s| s.name).collect(),
                     connections: settings_connections(events, p),
+                    types_not_checked: self.unchecked_types(events, p),
                 })
             }
             (Query::ProjectMetrics { .. }, Some(p)) => {
@@ -1285,6 +1295,35 @@ mod tests {
         );
         assert!(backend.act(&mut core, &set("nope")).is_err());
         std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    /// Knows the project file of "p": Rust declared and no type signs.
+    struct Declares;
+
+    impl Live for Declares {
+        fn local_project(&mut self, _project: &str) -> Option<kapel_project::localproject::LocalProject> {
+            let head = "name = \"p\"\nplan = \"a\"\nrequirements = \"b\"\nmain_branch = \"main\"\n";
+            let keys =
+                "units_folder = \"u\"\nrequired_systems = [\"linux\"]\nenv_version = \"1\"\nlanguages = [\"rust\"]\n";
+            let role = "model = \"m\"\neffort = \"medium\"\n";
+            let text = format!("{head}{keys}[roles.executor]\n{role}[roles.reviewer]\n{role}");
+            kapel_project::localproject::parse_project(&text).ok()
+        }
+    }
+
+    #[test]
+    fn the_settings_page_names_a_declared_language_without_type_signs() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-types-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register(&mut core)?;
+        let query = Query::ProjectSettings { project: "p".into() };
+        let page = Backend::new(Declares).page_at(&core, &query, 0);
+        let Ok(Page::ProjectSettings(settings)) = page else {
+            return Err(format!("{page:?}").into());
+        };
+        assert_eq!(settings.types_not_checked, vec!["rust".to_owned()]);
         Ok(())
     }
 

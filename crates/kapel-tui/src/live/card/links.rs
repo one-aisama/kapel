@@ -133,6 +133,7 @@ mod tests {
                     archived: false,
                     networked: false,
                     system: None,
+                    types_not_checked: Vec::new(),
                     systems: Vec::new(),
                     connections: vec![ConnectionRow {
                         name: "c".to_owned(),
