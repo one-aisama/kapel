@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::localconfig::local_config_text;
 use crate::projectfiles::{load_project, load_project_or};
-use crate::wire_register::register_event;
+use crate::wire_register::{record_default_system, register_event};
 use crate::wire_secrets::secrets;
 use crate::wire_steps::{StepEnv, record_step, waits_for_word};
 use kapel_core::channel::UnixStream;
@@ -66,6 +66,7 @@ pub fn register(journal: &Path, socket: &Path, project: &Path, kind: ProjectKind
         let (registration, event) = register_event(core.events_after(0), &name, kind, who(Role::Owner))?
             .ok_or_else(|| format!("{name} is already registered"))?;
         core.record(event).map_err(|e| format!("{e:?}"))?;
+        record_default_system(core, &name, who(Role::Owner))?;
         let card = registration.card;
         Ok(format!(
             "project {} {}: {:?}, package version {}",
@@ -219,6 +220,20 @@ mod tests {
         assert_eq!(repeat, Err("demo is already registered".into()));
         let done = step(&journal, &socket, &dir.0, "description", &env())?;
         assert_eq!(done, "step Description done; next Principles");
+        Ok(())
+    }
+
+    #[test]
+    fn a_registered_project_shows_the_default_system() -> Outcome {
+        let dir = Dir::new("cli-default-system")?;
+        let (journal, socket) = (dir.0.join("d.jsonl"), dir.0.join("s.sock"));
+        on_stopped_core(&journal, &socket, |core| {
+            crate::firststart::prepare(core).map(|()| String::new())
+        })?;
+        register(&journal, &socket, &dir.0, ProjectKind::New)?;
+        let events = read_all(&journal)?.events;
+        let system = kapel_project::projectsystem::current_system("demo", &events);
+        assert_eq!(system.as_deref(), Some(kapel_system::shipped::DEFAULT_SYSTEM));
         Ok(())
     }
 

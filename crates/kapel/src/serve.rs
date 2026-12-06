@@ -27,7 +27,7 @@ use crate::remover::Remover;
 use crate::serving::Serving;
 use crate::stepkeeper::StepKeeper;
 use crate::wire_devices::local_device_added;
-use crate::wire_register::register_event;
+use crate::wire_register::{record_default_system, register_event};
 use kapel_core::core::Core;
 use kapel_core::pages::Pages;
 use kapel_device::parse_ssh_devices;
@@ -506,8 +506,9 @@ fn register_existing(core: &mut Core, name: &str) -> Result<(), String> {
         env: None,
         model: None,
     };
-    if let Some((_, event)) = register_event(core.events_after(0), name, ProjectKind::Existing, who)? {
+    if let Some((_, event)) = register_event(core.events_after(0), name, ProjectKind::Existing, who.clone())? {
         core.record(event).map_err(named("the record of the registration"))?;
+        record_default_system(core, name, who).map_err(named("the record of the default system"))?;
     }
     Ok(())
 }
