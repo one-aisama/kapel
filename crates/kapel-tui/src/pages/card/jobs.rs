@@ -92,6 +92,12 @@ fn plain_job<'a>(jobs: &'a [Job], project: &str, sel: usize) -> Option<&'a Job> 
     live(jobs, project).get(sel).copied().filter(|j| !j.merge)
 }
 
+/// The selected journal job: only a selection past the live rows reaches the journal.
+fn journal_job<'a>(jobs: &'a [Job], project: &str, sel: usize) -> Option<&'a Job> {
+    let index = sel.checked_sub(live(jobs, project).len())?;
+    finished(jobs, project).get(index).copied()
+}
+
 /// The tab.
 pub struct Jobs;
 
@@ -115,7 +121,7 @@ impl PageImpl for Jobs {
             app.open_session(&id);
         } else if let Some(job) = plain_job(&jobs, name, win.sel) {
             run::toggle(app, job);
-        } else if let Some(job) = finished(&jobs, name).get(win.sel.saturating_sub(live(&jobs, name).len())) {
+        } else if let Some(job) = journal_job(&jobs, name, win.sel) {
             let (project, run) = (name.clone(), job.id.clone());
             app.open(Page::Run { project, run });
         }
@@ -212,6 +218,23 @@ mod tests {
         let top = app.win().map(|w| w.page.clone());
         let (project, run) = ("shop-bot".to_owned(), "203".to_owned());
         assert_eq!(top, Some(Page::Run { project, run }));
+    }
+
+    #[test]
+    fn a_live_merge_row_without_a_session_is_not_a_journal_job() {
+        let mut jobs = sample_app().source.jobs();
+        jobs.retain(|j| j.project == "shop-bot");
+        for job in jobs.iter_mut().filter(|j| j.merge) {
+            job.session = None;
+        }
+        let live = live(&jobs, "shop-bot").len();
+        let at = self::live(&jobs, "shop-bot").iter().position(|j| j.merge);
+        let sel = at.unwrap_or(live);
+        assert!(at.is_some());
+        assert_eq!(session_of(&jobs, &[], "shop-bot", sel), None);
+        assert!(plain_job(&jobs, "shop-bot", sel).is_none());
+        assert!(journal_job(&jobs, "shop-bot", sel).is_none());
+        assert_eq!(journal_job(&jobs, "shop-bot", live).map(|j| j.id.as_str()), Some("204"));
     }
 
     #[test]
