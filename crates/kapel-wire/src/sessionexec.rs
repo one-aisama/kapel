@@ -1669,4 +1669,72 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         let off = additions_of(&elements, |_| false);
         assert_eq!((off.questions, off.security_rules), (Vec::new(), security));
     }
+
+    #[test]
+    fn a_started_reviewer_holds_the_question_only_while_its_setting_is_on() -> R {
+        let dir = TestDir::new("sessionexec", "question")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let who = |role| Who {
+            role,
+            session: Some("s1".into()),
+            env: None,
+            model: None,
+        };
+        let element = |id: &str, kind, text: &str| Element {
+            id: id.into(),
+            kind,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled: true,
+            text: text.into(),
+        };
+        let declared = "name = 'review_tests_question'\ngroup = 'review'\ndomain = { values = ['off', 'on'] }\n\
+                        default = 'on'\nreason = 'asked'";
+        let mut system = crate::newprojectrecord::fixtures::system();
+        system.name = "sys".into();
+        system.package.elements = vec![
+            element("question-tests", ElementKind::Rule, "Are the edges covered?"),
+            element("review_tests_question", ElementKind::Setting, declared),
+        ];
+        let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
+        let asked = crate::systemword::Asked {
+            project: "p",
+            actor: &kapel_env::change::Actor::Center,
+            author: &author,
+        };
+        crate::systemword::create_system(&mut core, asked, system).map_err(|e| format!("{e:?}"))?;
+        let card = register(1, "p", ProjectKind::New, &crate::newprojectrecord::fixtures::package())
+            .map_err(|e| format!("{e:?}"))?;
+        core.record(registration_event(&card, who(Role::Owner))?)?;
+        crate::projectlife::switch_project_system(&mut core, "p", who(Role::Owner), "sys")?;
+        let data = json!({"commit": "c1"});
+        let handed = crate::base::draft_in("p", "result_handed_in", Role::Executor, Some("U-001"), data);
+        core.record(handed)?;
+        let rules = CodeRules::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let harness = StandIn {
+            folder: dir.to_string_lossy().into_owned(),
+            number: "S-1".into(),
+            launched: Vec::new(),
+            write_roots: 0,
+            gifts: Vec::new(),
+        };
+        let mut executor = SessionExecutor::new(harness, "p".into(), plan, rules, None);
+        let units = ["U-001".to_string()];
+        let started = |executor: &mut SessionExecutor<StandIn>, core: &Core| -> Result<Vec<bool>, String> {
+            let events = core.events_after(0);
+            executor.start_review("U-001", events, "").map_err(|r| r.reason)?;
+            executor.start_batch(&units, events).map_err(|r| r.reason)?;
+            let prompts = executor.harness.launched.split_off(0);
+            Ok(prompts.iter().map(|p| p.contains("Are the edges covered?")).collect())
+        };
+        assert_eq!(started(&mut executor, &core)?, [true, true]);
+        let all = crate::declaredvalue::effective_settings(core.events_after(0), "p")?;
+        let settings: Vec<_> = all.into_iter().map(|e| e.setting).collect();
+        let off = kapel_env::declared::Value::Text("off".into());
+        let center = kapel_env::change::Actor::Center;
+        crate::declaredlog::override_setting(&mut core, "p", &settings, "review_tests_question", off, &center, "w")?;
+        assert_eq!(started(&mut executor, &core)?, [false, false]);
+        Ok(())
+    }
 }
