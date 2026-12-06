@@ -27,7 +27,7 @@ use crate::remover::Remover;
 use crate::serving::Serving;
 use crate::stepkeeper::StepKeeper;
 use crate::wire_devices::local_device_added;
-use crate::wire_register::register_event;
+use crate::wire_register::{record_default_system, register_event};
 use kapel_core::core::Core;
 use kapel_core::pages::Pages;
 use kapel_device::parse_ssh_devices;
@@ -505,8 +505,17 @@ fn register_existing(core: &mut Core, name: &str) -> Result<(), String> {
         env: None,
         model: None,
     };
-    if let Some((_, event)) = register_event(core.events_after(0), name, ProjectKind::Existing, who)? {
+    if let Some((_, event)) = register_event(core.events_after(0), name, ProjectKind::Existing, who.clone())? {
         core.record(event).map_err(named("the record of the registration"))?;
+        record_default_system(
+            core,
+            name,
+            Who {
+                role: Role::Owner,
+                ..who
+            },
+        )
+        .map_err(named("the record of the default system"))?;
     }
     Ok(())
 }
@@ -973,6 +982,29 @@ cat > /dev/null
                 assert_eq!(card, &expected, "{case}");
             }
             assert!(repo.join("units").is_dir());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_serve_registration_records_the_default_system_once() -> Outcome {
+        let (dir, repo) = sample("default_system")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        crate::firststart::prepare(&mut core)?;
+        for _ in 0..2 {
+            let options = ServeOptions {
+                project: repo.clone(),
+                config_text: String::new(),
+                claude: "claude".into(),
+            };
+            build_driver(&mut core, options)?;
+            let current = kapel_project::projectsystem::current_system("demo", core.events_after(0));
+            assert_eq!(current.as_deref(), Some(kapel_system::shipped::DEFAULT_SYSTEM));
+            let events = core.events_after(0).iter();
+            assert_eq!(
+                events.filter(|r| r.event().kind == "project_system_switched").count(),
+                1
+            );
         }
         Ok(())
     }
