@@ -19,10 +19,12 @@ fn walk(root: &Path, rel: &Path, files: &mut Vec<(PathBuf, String)>) {
         }
         let wanted = name == "Cargo.lock" || (name.starts_with("requirements") && name.ends_with(".txt"));
         // Only a regular file (never a link) of a wanted name and a fair size is opened.
-        if wanted && meta.is_file() && meta.len() <= MAX_FILE {
-            if let Ok(text) = fs::read_to_string(entry.path()) {
-                files.push((rel.join(&name), text));
-            }
+        if wanted
+            && meta.is_file()
+            && meta.len() <= MAX_FILE
+            && let Ok(text) = fs::read_to_string(entry.path())
+        {
+            files.push((rel.join(&name), text));
         }
     }
 }
