@@ -227,6 +227,22 @@ const RULES: &[(&str, Class, &str)] = &[
     ),
 ];
 
+/// Checks: id, class, step, body. A check that runs at two steps has two entries sharing one file.
+const CHECKS: &[(&str, Class, &str, &str)] = &[
+    (
+        "secret-search-skeleton",
+        Class::Security,
+        "skeleton",
+        include_str!("../../../templates/default-system/checks/secret_search.sh"),
+    ),
+    (
+        "secret-search-gate",
+        Class::Security,
+        "gate",
+        include_str!("../../../templates/default-system/checks/secret_search.sh"),
+    ),
+];
+
 fn element(id: String, kind: ElementKind, class: Class, text: &str) -> Element {
     Element {
         id,
@@ -238,7 +254,7 @@ fn element(id: String, kind: ElementKind, class: Class, text: &str) -> Element {
     }
 }
 
-/// The elements of the default system: its settings, then its norms, then its rules.
+/// The elements of the default system: its settings, its checks, then its norms, then its rules.
 pub fn elements() -> Vec<Element> {
     let settings = SETTINGS
         .iter()
@@ -249,12 +265,17 @@ pub fn elements() -> Vec<Element> {
     let rules = RULES
         .iter()
         .map(|(id, class, text)| element(id.to_string(), ElementKind::Rule, *class, text));
-    settings.chain(norms).chain(rules).collect()
+    let checks = CHECKS.iter().map(|(id, class, step, body)| {
+        let text = format!("#!/bin/bash\n#kapel step: {step}\n{body}");
+        element(id.to_string(), ElementKind::Check, *class, &text)
+    });
+    settings.chain(checks).chain(norms).chain(rules).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_env::checkscope::{Step, read_scope};
     use kapel_env::declared::{Declaration, Fact, Value, parse_declaration};
 
     #[test]
@@ -334,6 +355,65 @@ mod tests {
     }
 
     #[test]
+    fn every_check_reads_with_its_step_and_setting() -> Result<(), String> {
+        let checks: Vec<_> = elements()
+            .into_iter()
+            .filter(|e| e.kind == ElementKind::Check)
+            .collect();
+        assert_eq!(checks.len(), CHECKS.len());
+        for (e, (_, _, step, _)) in checks.iter().zip(CHECKS) {
+            let scope = read_scope(&e.text).map_err(|x| format!("{}: {x}", e.id))?;
+            let want = if *step == "skeleton" {
+                Step::Skeleton
+            } else {
+                Step::Gate
+            };
+            assert_eq!(scope.step, want, "{}", e.id);
+            assert_eq!(scope.setting.as_deref(), Some("secret_search"));
+            assert_eq!(e.class, Class::Security);
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    fn search(name: &str, content: &str) -> Result<(i32, String), String> {
+        use std::process::Command;
+        let dir = std::env::temp_dir().join(format!("kapel-secret-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        let script = dir.join("check.sh");
+        std::fs::write(&script, CHECKS[0].3).map_err(|x| x.to_string())?;
+        std::fs::write(dir.join("a.txt"), content).map_err(|x| x.to_string())?;
+        let git = |args: &[&str]| Command::new("git").args(args).current_dir(&dir).output();
+        git(&["init", "-q"]).map_err(|x| x.to_string())?;
+        git(&["add", "a.txt"]).map_err(|x| x.to_string())?;
+        let out = Command::new("bash")
+            .arg(&script)
+            .current_dir(&dir)
+            .output()
+            .map_err(|x| x.to_string())?;
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok((
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+        ))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_secret_search_names_the_place_and_never_the_value() -> Result<(), String> {
+        let value = "AKIAABCDEFGHIJKLMNOP";
+        let (code, out) = search("hit", &format!("clean\nkey = {value}\n"))?;
+        assert_eq!(code, 1);
+        assert!(out.contains("finding: a.txt:2 | possible secret"), "{out}");
+        assert!(!out.contains(value));
+        let (code, out) = search("clean", "nothing here\n")?;
+        assert_eq!((code, out.as_str()), (0, ""));
+        let (code, _) = search("allowed", &format!("key = {value} # kapel-allow-secret\n"))?;
+        assert_eq!(code, 0);
+        Ok(())
+    }
+
+    #[test]
     fn the_release_settings_parse_and_carry_their_defaults() -> Result<(), String> {
         let expected = [
             ("licence_check", "report", "spdx"),
@@ -393,6 +473,7 @@ mod tests {
     fn the_package_validates_and_holds_the_norms() -> Result<(), String> {
         let package = crate::wire_register::default_package()?;
         assert_eq!(package.validate(), Ok(()));
+        assert!(package.elements.iter().any(|e| e.id == "secret-search-gate"));
         for name in [
             "iso-iec-25010",
             "iso-iec-29148",
