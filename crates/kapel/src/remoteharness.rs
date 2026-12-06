@@ -7,6 +7,7 @@ use crate::host::{Launching, Tag};
 use crate::placer::lacks;
 use crate::remoteclone::RemoteRepo;
 use crate::remoteenv;
+use crate::remotefiles::RemoteFiles;
 use crate::remotelaunch::{linux_launch, login_launcher_text, windows_launch, windows_upload_all};
 use crate::remoteprep::prepare_folder;
 use crate::unitdirs;
@@ -17,9 +18,10 @@ use kapel_model::Role;
 use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
 use kapel_runs::run::Requirements;
+use kapel_sessions::hardguard::ReadGuard;
 use kapel_sessions::{
-    Notes, PlanTools, SessionBrief, SessionExtras, SessionGift, Started, WorkerRequest, brief_of, executor_rules,
-    gift_args, guard_main,
+    Notes, PlanTools, SessionBrief, SessionExtras, SessionGift, SourceTools, Started, WorkerRequest, brief_of,
+    executor_rules, gift_args, guard_main,
 };
 use kapel_wire::sessionexec::Harness;
 use kapel_wire::unitdiff::UnitDiffError;
@@ -138,11 +140,19 @@ pub(crate) fn launch_remote(
     let windows = remote.os == Os::Windows;
     let plan = brief_of(&parts.plan, Some(&unit));
     let notes = Notes::default();
-    // The files are on the device: no code tools and no read guard.
+    // The files are on the device: the narrow reading tools and the read guard go through the remote files.
+    let files = RemoteFiles::new(Arc::clone(remote), remote.folder(&unit));
+    let read = local.read_limit().map(|lines| ReadGuard {
+        limit_lines: usize::try_from(lines).unwrap_or(usize::MAX),
+        folder: remote.folder(&unit).into(),
+        counter: Some(files.line_counter()),
+    });
     let mut extras = SessionExtras {
         notes: notes.clone(),
+        read,
         ..SessionExtras::default()
     };
+    extras.tools.push(Box::new(SourceTools(Box::new(files))));
     extras.tools.push(Box::new(PlanTools(SessionBrief {
         unit: Some(unit.clone()),
         plan: plan.clone(),
@@ -317,6 +327,64 @@ mod tests {
         let started = kapel_sessions::start_executor(request, "demo", "U-1", plan, &statuses, &rules, None)
             .map_err(|refused| refused.error)?;
         Ok(started)
+    }
+
+    #[test]
+    fn an_executor_on_the_device_gets_the_code_tools_and_the_read_limit() -> Outcome {
+        let (fixture, harness) = setup("narrow")?;
+        let RemoteHarness { local, remote } = harness;
+        let mut harness = RemoteHarness {
+            local: local.with_read_limit(Some(3)),
+            remote,
+        };
+        let read = |extra: &str| {
+            format!(
+                r#"{{"type":"control_request","request_id":"{extra}","request":{{"subtype":"hook_callback","callback_id":"read_guard","input":{{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{{"file_path":"long.rs"{extra_json}}}}}}}}}"#,
+                extra_json = if extra == "h2" { r#","limit":2"# } else { "" }
+            )
+        };
+        let list = r#"{"type":"control_request","request_id":"m1","request":{"subtype":"mcp_message","server_name":"kapel","message":{"jsonrpc":"2.0","id":1,"method":"tools/list"}}}"#;
+        let call = r#"{"type":"control_request","request_id":"m2","request":{"subtype":"mcp_message","server_name":"kapel","message":{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"code_window","arguments":{"path":"long.rs","start":2,"count":1}}}}}"#;
+        let script = format!(
+            "#!/bin/sh\nprintf 'a\\nb\\nc\\nd\\n' > long.rs\nwhile read -r line; do case \"$line\" in\n\
+             *'\"type\":\"user\"'*) echo '{}'; echo '{}'; echo '{list}'; echo '{call}' ;;\n\
+             *'\"type\":\"control_response\"'*) printf '%s\\n' \"$line\" >> \"$0.answers\" ;;\nesac; done\n",
+            read("h1"),
+            read("h2")
+        );
+        let claude = fixture.0.join("claude");
+        std::fs::write(&claude, script)?;
+        let started = executor(&mut harness)?;
+        harness.launch(&started)?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut answers = String::new();
+        while answers.lines().count() < 4 {
+            assert!(Instant::now() < deadline, "no answers: {answers}");
+            std::thread::sleep(Duration::from_millis(10));
+            answers = std::fs::read_to_string(fixture.0.join("claude.answers")).unwrap_or_default();
+        }
+        let answer = |id: &str| answers.lines().find(|line| line.contains(id)).ok_or("no answer");
+        assert!(answer("\"h1\"")?.contains(r#""permissionDecision":"deny""#));
+        assert!(!answer("\"h2\"")?.contains("deny"));
+        for name in ["code_map", "file_skeleton", "code_window", "code_search"] {
+            assert!(answer("\"m1\"")?.contains(name), "{name}");
+        }
+        assert!(answer("\"m2\"")?.contains("2: b"), "{}", answer("\"m2\"")?);
+        let host = &harness.local.parts().host;
+        host.close(&started.record.number);
+        let note = loop {
+            let noted = host.drain().into_iter().find_map(|event| match event.seen {
+                Seen::Note(note) if note.kind == "read_refused" => Some(note),
+                _ => None,
+            });
+            if let Some(note) = noted {
+                break note;
+            }
+            assert!(Instant::now() < deadline, "no note");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(note.data["limit"], 3);
+        Ok(())
     }
 
     #[test]

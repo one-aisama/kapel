@@ -122,6 +122,11 @@ impl LocalHarness {
     }
 
     /// The read limit of the served settings; None keeps the built-in default.
+    /// The most lines a file may have to be read whole, from the served settings.
+    pub(crate) fn read_limit(&self) -> Option<u64> {
+        self.read_limit
+    }
+
     pub fn with_read_limit(mut self, lines: Option<u64>) -> LocalHarness {
         self.read_limit = lines.or(self.read_limit);
         self
