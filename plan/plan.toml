@@ -29745,3 +29745,92 @@ files = ["crates/kapel-runs/src/local.rs"]
 size = 90
 check = "cargo test -p kapel-runs"
 what = """In the live check python3 -m unittest -q, green by hand and in a sandbox with the gate's flags, ended with exit 1 after 3 s in the real unit gate. Prove or exclude the sandbox as the cause: in crates/kapel-runs/src/local.rs tests (linux only, skip when the sandbox cannot be used) make a clone-like folder with tiny.py and test_tiny.py in the style of a small command line tool (main(argv, out, err) with default streams, tests that call main in process, redirect stdout, and run python3 tiny.py in a subprocess by a relative path), run python3 -m unittest -q through run_gate_in with the default Sandbox in a folder named like a gate clone under a units folder, and assert exit 0. If a test is red, find the cause in the sandbox or the gate (environment, HOME, working folder, PYTHONPATH, binds, prepare step), fix it in the product and keep the test; if all are green, the test stays as proof and the unit what-text result says so."""
+
+# Item added by a sub-center for the center: SC-135: new-project steps retry and review convergence
+[[item]]
+id = "P-082"
+title = "New-project steps: retry of a failed reviewer run, convergence of the Base version review"
+parent = ["R-027", "R-028", "R-109"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-082: SC-135: new-project steps retry and review convergence
+
+[[unit]]
+id = "U-2681"
+item = "P-082"
+title = "Steps: an owner message to the creation session counts as a change for a refused step"
+deps = []
+files = ["crates/kapel/src/stepmail.rs", "crates/kapel/src/stepkeeper.rs"]
+size = 70
+check = "cargo test -p kapel stepmail stepkeeper"
+what = """R-109, R-010. Defect S1: in the live check an owner message (kind owner_message, who.role owner, with the creation session as who.session, project field set) did not make the keeper try the refused step again, because stepmail.rs owner_words counts only owner words (words_from_events). Make owner_words (crates/kapel/src/stepmail.rs) count, besides the owner words of the project, the events of kind owner_message of that project; the keeper then starts an attempt when the count grew (stepkeeper.rs advance already compares it to session.words, and steprun.rs skips only when step, main tip and count are all the same). Test first, failing before: a keeper in stepkeeper.rs tests whose last attempt on a step was refused (use a step whose attempt is refused for a reason that does not change the files), then an owner_message event is recorded: the next advance starts a new attempt. Also a unit test of owner_words on a journal with one word and two messages of this project and one message of another project. The live-check evidence is in the build center's research folder, the folder of the 2026-12-06 live check whose name starts with live- and ends with 2026-12-06, the one that is not for the PC or the laptop (journal-final.jsonl, seq = line number) next to its note of the same name. """
+
+[[unit]]
+id = "U-2682"
+item = "P-082"
+title = "Steps: a failed reviewer run is told apart from a review that failed the requirements"
+deps = ["U-2681"]
+files = ["crates/kapel/src/wire_basereview.rs", "crates/kapel/src/stepattempt.rs", "crates/kapel/src/stepkeeper.rs"]
+size = 80
+check = "cargo test -p kapel wire_basereview stepattempt"
+what = """R-109, R-028. Defect S1: crates/kapel/src/wire_basereview.rs review_requirements returns Err(text) both when the reviewer gave a bad verdict line / timed out / exited / asked for a tool (not about the files) and nothing else; a failed requirements review is Ok((false, reasons)) which wire_steps.rs turns into an Err with the reasons. Add in wire_basereview.rs a pub const REVIEWER_FAILED: &str = "the reviewer could not give a verdict: " and make every Err of review_requirements start with it (runtime, start, timeout, exit, tool request, no verdict). In crates/kapel/src/stepattempt.rs add the variant Attempt::Retry(String) and let attempt() return it when record_step's Err text holds REVIEWER_FAILED; in crates/kapel/src/stepkeeper.rs returned() treat Retry like Refused for now (same call) so it compiles. Tests: the existing wire_basereview tests assert the prefix on the no-verdict and timeout cases; an attempt test in stepattempt.rs with a stand-in claude that answers 'maybe' on a project at the Base version step gives Retry, and one that answers 'VERDICT: fail' gives Refused. The live-check evidence is in the build center's research folder, the folder of the 2026-12-06 live check whose name starts with live- and ends with 2026-12-06, the one that is not for the PC or the laptop (journal-final.jsonl, seq = line number) next to its note of the same name. """
+
+[[unit]]
+id = "U-2683"
+item = "P-082"
+title = "Steps: the keeper retries a failed reviewer run after a pause"
+deps = ["U-2682"]
+files = ["crates/kapel/src/stepmail.rs", "crates/kapel/src/stepkeeper.rs", "crates/kapel/src/steprun.rs"]
+size = 90
+check = "cargo test -p kapel stepkeeper stepmail steprun"
+what = """R-109, R-010. Defect S1: a step refused with Attempt::Retry (previous unit) must be tried again by itself after a pause, without a file change. In crates/kapel/src/stepmail.rs Creation gets retry_at: Option<std::time::Instant> and a method retry(&mut self, step, text, project, events, pause) that says the text once like refused() but keeps no refused marker (self.refused = None) and sets retry_at = now + pause. In crates/kapel/src/stepkeeper.rs StepKeeper gets a field pause: Duration (const RETRY_PAUSE = 60 seconds in new(); a pub(crate) setter or field for tests), returned() calls retry for Attempt::Retry, and advance() treats a session whose retry_at has passed as due (clears retry_at). Test with a short pause: a stand-in claude that gives no verdict the first time and 'VERDICT: pass' the second time at the Base version step: after the first attempt the step is not done, after the pause the next advance starts a second attempt and records the step; the session was told the reason once. The live-check evidence is in the build center's research folder, the folder of the 2026-12-06 live check whose name starts with live- and ends with 2026-12-06, the one that is not for the PC or the laptop (journal-final.jsonl, seq = line number) next to its note of the same name. """
+
+[[unit]]
+id = "U-2684"
+item = "P-082"
+title = "Review prompt: the project review points only at the requirements as they are"
+deps = ["U-2683"]
+files = ["crates/kapel/src/wire_basereview.rs"]
+size = 50
+check = "cargo test -p kapel wire_basereview"
+what = """R-027, R-028. Defect S2: the live check's Base version review never converged: each fix brought new points (new scope). In crates/kapel/src/wire_basereview.rs replace the ask text 'Review these project requirements as a strict reviewer: are they clear, complete, consistent and testable?' by a text that keeps the question of kapel_reqs::assignment::review_conditions() (is it more complex than needed now; do not touch style; no write permission) and says: judge the requirements as written, point only at an unclear, contradictory or untestable statement or at something that is more complex than needed now; never ask for new features, new cases, new limits or more detail than the requirements need; raise a point only when a builder could not build the requirement as it stands; answer with the first line exactly 'VERDICT: pass' or 'VERDICT: fail', then the reasons (at most five, each naming its requirement id). Keep the word strict out of the text. Tests: the user message seen by the stand-in claude (the existing test the_user_message_carries_the_review_conditions) holds the conditions, the no-new-scope sentence and not the word strict. The live-check evidence is in the build center's research folder, the folder of the 2026-12-06 live check whose name starts with live- and ends with 2026-12-06, the one that is not for the PC or the laptop (journal-final.jsonl, seq = line number) next to its note of the same name. """
+
+[[unit]]
+id = "U-2685"
+item = "P-082"
+title = "Setting: base_review_rounds, the rounds of the Base version review before the owner may accept"
+deps = ["U-2684"]
+files = ["crates/kapel-metrics/src/settings.rs", "crates/kapel/src/defaultsystem.rs"]
+size = 60
+check = "cargo test -p kapel-metrics settings && cargo test -p kapel defaultsystem"
+what = """R-106, R-028. Defect S2: add the setting base_review_rounds (default 4: after that many failed reviews of the Base version step the owner can accept the base version). Declare it where the other numeric settings with defaults are declared: crates/kapel-metrics/src/settings.rs DEFAULTS with a comment, and the declaration in the default system content (crates/kapel/src/defaultsystem.rs and the shipped content it reads) the way short_run_seconds or no_movement_attempts is declared, so the settings page lists it and a change by the owner is read through kapel_wire::settingslog::settings_from_events. Tests: Settings::default_of('base_review_rounds') is Some(4) and the default system test that every declared setting id equals its name still passes and now includes it. """
+
+[[unit]]
+id = "U-2686"
+item = "P-082"
+title = "Steps: each failed Base version review is journaled as a round"
+deps = ["U-2685"]
+files = ["crates/kapel/src/stepattempt.rs", "crates/kapel/src/stepkeeper.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/basereviewrounds.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel basereviewrounds stepkeeper stepattempt"
+what = """R-109, R-028, R-106. Defect S2: a failed review leaves no record, so rounds cannot be counted and the owner cannot see them. Add the variant Attempt::ReviewFailed(String) (the reasons) in crates/kapel/src/stepattempt.rs: attempt() returns it when the Base version step is refused only because the review did not pass (the Ok((false, reasons)) path of wire_steps.rs, today an Err built in record_step; give that Err a stable marker const REVIEW_FAILED in wire_steps.rs or return a typed error, the smallest way). In crates/kapel/src/stepkeeper.rs returned() records for it an event of kind base_review_failed (project, who role program, data {requirements_sha256, review}) through core.record and then behaves as Refused. New module crates/kapel/src/basereviewrounds.rs (module line in lib.rs): pub fn failed_rounds(events: &[Recorded], project: &str) -> usize counting those events for the project since the last project_step_done of Base version (a step done resets). Tests: failed_rounds on a hand-built journal; a keeper test where the stand-in reviewer says 'VERDICT: fail' twice on two different requirement texts: two events, failed_rounds is 2. """
+
+[[unit]]
+id = "U-2687"
+item = "P-082"
+title = "Steps: at the round limit the owner is asked in Notifications whether to accept the base version"
+deps = ["U-2686"]
+files = ["crates/kapel/src/stepkeeper.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_projectcli.rs", "crates/kapel-pages/src/answer.rs"]
+size = 100
+check = "cargo test -p kapel stepkeeper wire_steps"
+what = """R-109, R-028, R-124. Defect S2: when failed_rounds(project) >= the project's base_review_rounds setting (settings_from_events with Settings::default_of fallback, as fullrunner.rs setting() does) and the Base version step is still refused for a failed review, the keeper stops starting new reviewer runs for it and raises one inbox item the owner can answer yes or no, titled 'The Base version review failed N rounds: accept the base version as it is?', with the last review reasons in its text, through the same path as the existing waiting-step items (crates/kapel/src/wire_projectcli.rs raise_item and wire_steps.rs waits_for_word: add a Step::BaseVersion arm that gives (target, title) with target 'base-version/<requirements sha256>' when the limit is reached and no yes of the owner stands on that target). In crates/kapel-pages/src/answer.rs a yes on this item must record the owner word like the others of step items (a WordKind: reuse View with this target, or add one, whichever is the smaller change; say which in a comment). Test: with the limit set to 2 and a failing stand-in reviewer, after the second failed round exactly one inbox item waits and no third review runs; a no answer keeps it refused. """
+
+[[unit]]
+id = "U-2688"
+item = "P-082"
+title = "Steps: the owner's yes accepts the base version without a new review, with a recorded word"
+deps = ["U-2687"]
+files = ["crates/kapel/src/wire_steps.rs"]
+size = 80
+check = "cargo test -p kapel wire_steps"
+what = """R-109, R-028. Defect S2: in crates/kapel/src/wire_steps.rs the Step::BaseVersion arm of record_step: when an owner word with verdict yes stands on target 'base-version/<sha256 of the current requirements>' (words_from_events), skip the reviewer, use review_passed = true and store in the event data review = 'accepted by the owner after N failed rounds' (N from failed_rounds) together with requirements_sha256, so the baseline event holds that the owner accepted it. A change of the requirements after the yes gives a new target, so the word does not carry over. Tests: with the yes word the step is recorded and no claude is started (stand-in that fails when run); after the requirements text changes the step is refused again and the reviewer is asked; a yes of another target does not accept. """
