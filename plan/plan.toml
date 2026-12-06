@@ -31420,3 +31420,334 @@ files = ["crates/kapel/src/wire_register.rs", "crates/kapel/src/knownredstart.rs
 size = 100
 check = "cargo test -p kapel"
 what = """Part of R-112. In crates/kapel/src/wire_register.rs apply_requests, an existing project registered on a running core gets its known red recorded too, but the test run must not happen inside the serve tick (the core lock is held for the whole tick): start the run without joining it and record the known red and the fix items on a later tick once it ended (keep the handle in the Newcomers state or follow how the feed collects ended gate runs). Use the record functions of knownredstart.rs. Test: the tick returns while the stand-in test command still runs, and a later tick records the known red."""
+
+# ---------- units added by a sub-center for item P-086: SC-140: review note of U-2811
+
+[[unit]]
+id = "U-2835"
+item = "P-086"
+title = "Pages: files kept before the release files setting was turned off stay on the versions page"
+deps = []
+files = ["crates/kapel-pages/src/versions.rs"]
+size = 40
+check = "cargo test -p kapel-pages versions"
+what = """R-152. Review note of U-2811: add a test in crates/kapel-pages/src/versions.rs that pins that a version whose files were kept still shows them after the setting release_files is switched to off, while release_files_off is true. Change code only if the test shows otherwise. """
+
+# ---------- units added by a sub-center for item P-085: SC-140: requirement gaps and untested requirements in the Information section
+
+[[unit]]
+id = "U-2836"
+item = "P-085"
+title = "Window data: the coverage of a project (gaps, requirements no test names) from the link"
+deps = ["U-2809"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/live/card/coverage.rs", "crates/kapel-tui/src/sample/mod.rs"]
+size = 90
+check = "cargo test -p kapel-tui live::card"
+what = """R-148, R-149, R-120. In crates/kapel-tui/src/data/card.rs add Coverage { gaps: Vec<(String, String)> (topic, note), untested: Vec<u32>, total: u32, share_percent: u32, traced: bool } and to the same card source trait that has versions() the method coverage(project) -> Option<Coverage> (default None). Implement it in the live source (crates/kapel-tui/src/live/card.rs, the mapping in a new file crates/kapel-tui/src/live/card/coverage.rs) with Query::ProjectCoverage and Page::ProjectCoverage, and give the sample source (crates/kapel-tui/src/sample) one gap and one untested requirement of three. Test first: the live mapping of a link page with a gap and an untested number. """
+
+[[unit]]
+id = "U-2837"
+item = "P-085"
+title = "Information section: requirements without a test and requirement topics with a gap"
+deps = ["U-2836"]
+files = ["crates/kapel-tui/src/pages/card/info.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 80
+check = "cargo test -p kapel-tui pages::card::info"
+what = """R-148, R-149. In crates/kapel-tui/src/pages/card/info.rs add after the versions rows a section from app.source.coverage(name) (nothing when None): a head card.head_coverage; when traced a line card.untested_share with the count of untested of total and the share in percent at the right edge, then one line per untested requirement (R- number padded to three digits, state at the right edge: the neutral text card.no_test); when not traced one line card.not_traced. When gaps is not empty one line per gap: the topic (and note) at the left, card.gap at the right edge. Keys go to locales/tui/card.en.toml and card.ru.toml (Russian only in the .ru file). Fixed window size, state rightmost, as the version lines do. Test first: rows of a coverage with one untested of three and one gap; None adds nothing. """
+
+# ---------- units added by a sub-center for item P-051: main red on Windows: test checks of U-2822 are not a program there
+
+[[unit]]
+id = "U-2838"
+item = "P-051"
+title = "Composed unit tests use a check that is a program on every system"
+deps = []
+files = ["crates/kapel-wire/src/centercompose.rs", "crates/kapel-wire/src/centerreply.rs"]
+size = 4
+check = "cargo test -p kapel-wire"
+what = """R-058, R-051. The composed unit check is verified with crate::checkcmd::startable; on Windows `true` is a shell builtin and not a program on the PATH, so two tests fail there: units_get_free_ids_and_refusals_record_nothing in crates/kapel-wire/src/centercompose.rs and an_uncomposed_case_refuses_a_rework_and_takes_a_compose in crates/kapel-wire/src/centerreply.rs. Change the test data check `true` to `cargo test` in both, as the other tests of the crate do (centercutapply.rs, centeranswer.rs). Test data only: no product code changes, no cfg switches. Change nothing else."""
+
+# ---------- units added by a sub-center for item P-017: R-133: tests with a child process get a time limit and the shell-stand-in tests run on Windows
+
+[[unit]]
+id = "U-2839"
+item = "P-017"
+title = "The stand-in claude ends itself after a time limit"
+deps = []
+files = ["crates/kapel/src/bin/standin_claude.rs", "crates/kapel/tests/standin_limit.rs"]
+size = 60
+check = "cargo test -p kapel --test standin_limit"
+what = """R-133. A hung child must fail its test, never hang the whole check. In crates/kapel/src/bin/standin_claude.rs, before the script runs, start a detached thread that sleeps for the limit, writes one line to stderr naming the limit and exits the process with code 124. Limit: 120 s; the environment variable KAPEL_STANDIN_LIMIT_MS (a number) replaces it. Test in a new file crates/kapel/tests/standin_limit.rs (every system): install the stand-in with script `drain` into a temp folder (kapel::standin::install), start it with piped stdin that stays open and KAPEL_STANDIN_LIMIT_MS=200, and check within a 30 s deadline (try_wait loop; kill on expiry) that it exits with code 124. If install cannot find the program from an integration test, use env!("CARGO_BIN_EXE_standin_claude") and copy the script beside a copy of it."""
+
+[[unit]]
+id = "U-2840"
+item = "P-017"
+title = "The kapel-claude stand-in ends itself after a time limit"
+deps = []
+files = ["crates/kapel-claude/examples/fake_claude.rs"]
+size = 20
+check = "cargo test -p kapel-claude"
+what = """R-133. A hung child must fail its test, never hang the whole check. In crates/kapel-claude/examples/fake_claude.rs, at the start of main start a detached thread that sleeps 120 s, writes one line to stderr and exits the process with code 124, so that no mode that reads its input can live forever (stay_alive keeps its 60 s). Update the header comment. No new test: the existing tests must stay green."""
+
+[[unit]]
+id = "U-2841"
+item = "P-017"
+title = "Time limits for the two kapel-binary tests that have none"
+deps = []
+files = ["crates/kapel/tests/tui_core_start.rs", "crates/kapel/tests/log_secrets.rs"]
+size = 90
+check = "cargo test -p kapel -- tui_core log_secrets"
+what = """R-133. A hung child must fail its test, never hang the whole check. In crates/kapel/tests/tui_core_start.rs and crates/kapel/tests/log_secrets.rs every wait for a child process (status, output, wait, reading its pipes) gets a 30 s deadline: on expiry the child started by the test is killed and the test fails with a message (spawn, then poll try_wait; drain pipes on a thread where output is read). Behaviour checked stays the same."""
+
+[[unit]]
+id = "U-2842"
+item = "P-017"
+title = "The stand-in can act on its last argument"
+deps = []
+files = ["crates/kapel/src/standin.rs"]
+size = 90
+check = "cargo test -p kapel standin"
+what = """R-133. An ssh stand-in must choose its answer by the remote command, which is the last argument of the call. In crates/kapel/src/standin.rs add the op `case-arg<TAB>pattern<TAB>action`: when the last argument of the call contains the pattern, the action (any one-line action that act() knows: print, eprint, sleep, wait-file, exit, note-line, save-line, skip) runs; otherwise the line does nothing; an action that exits ends the run. Add the op `save-input<TAB>file`: copies all remaining input to the file, then continues. Also allow save-input as the action of case-arg. Tests: a matching and a non-matching case-arg (with print and with exit 3), save-input copies the input, a case-arg without an action is an error."""
+
+[[unit]]
+id = "U-2843"
+item = "P-017"
+title = "ssh stand-in tests of newcomer and ownersessionssh on Windows"
+deps = ["U-2842"]
+files = ["crates/kapel/src/newcomer.rs", "crates/kapel/src/ownersessionssh.rs"]
+size = 100
+check = "cargo test -p kapel -- newcomer ownersessionssh"
+what = """R-133. Tests in crates/kapel/src/newcomer.rs and crates/kapel/src/ownersessionssh.rs that are Unix-only because their ssh stand-in is a shell script which only chooses by the last argument and prints, exits or stores bytes are moved to the cross-platform stand-in (crate::standin::install(folder, "ssh", script), ops case-arg and save-input of crates/kapel/src/standin.rs). Stand-ins that run the remote command through a real shell (exec sh -c) stay #[cfg(unix)] with a one-line comment giving that reason. Do as many tests as fit in the size limit, the simplest first; say in the summary which stay and why. Verify on Windows with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; run in the unit worktree; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel -- newcomer ownersessionssh`; never connect to the Windows machine yourself."""
+
+[[unit]]
+id = "U-2844"
+item = "P-017"
+title = "researchdesk and viewdesk tests run on Windows"
+deps = []
+files = ["crates/kapel/src/researchdesk.rs", "crates/kapel/src/viewdesk.rs"]
+size = 100
+check = "cargo test -p kapel -- researchdesk viewdesk"
+what = """R-133. Remove the #[cfg(unix)] of the tests in these two modules; replace the shell stand-in of viewdesk. Use the cross-platform stand-in: crate::standin::install(folder, "claude", script) -> program path (ops and syntax in crates/kapel/src/standin.rs: print, read, until, drain, note-args (writes <program>.seen: working folder, then each argument), note-pid (<program>.pids), read-note, serve with on/then rules, save-line (appends the input line to a file; give an absolute path; an `on` rule with an empty pattern matches every line)) or sessiontask::tests::launching_script(script). Ready-made examples are in the tests of crates/kapel/src/pageslive.rs and researchdesk.rs. A test that is Unix-only by nature (process signals such as kill -0, a busy program file, a stand-in that must itself run git or a shell) keeps #[cfg(unix)] with a one-line comment giving the reason; remove stale 'Unix only' comments (the launch no longer goes through a shell). Every wait keeps a deadline so a hung child fails the test. Verify on Windows with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; run in the unit worktree; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel -- researchdesk viewdesk`; never connect to the Windows machine yourself."""
+
+[[unit]]
+id = "U-2845"
+item = "P-017"
+title = "systemsession and ownersession tests run on Windows"
+deps = []
+files = ["crates/kapel/src/systemsession.rs", "crates/kapel/src/ownersession.rs"]
+size = 100
+check = "cargo test -p kapel -- systemsession ownersession"
+what = """R-133. Both test modules are cfg(all(test, unix)) because of shell stand-ins: gate them cfg(test) and move the tests onto the cross-platform stand-in (a shell stand-in that stored arguments and the first user line becomes note-args plus read-note; adjust the test to read both files). Use the cross-platform stand-in: crate::standin::install(folder, "claude", script) -> program path (ops and syntax in crates/kapel/src/standin.rs: print, read, until, drain, note-args (writes <program>.seen: working folder, then each argument), note-pid (<program>.pids), read-note, serve with on/then rules, save-line (appends the input line to a file; give an absolute path; an `on` rule with an empty pattern matches every line)) or sessiontask::tests::launching_script(script). Ready-made examples are in the tests of crates/kapel/src/pageslive.rs and researchdesk.rs. A test that is Unix-only by nature (process signals such as kill -0, a busy program file, a stand-in that must itself run git or a shell) keeps #[cfg(unix)] with a one-line comment giving the reason; remove stale 'Unix only' comments (the launch no longer goes through a shell). Every wait keeps a deadline so a hung child fails the test. Verify on Windows with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; run in the unit worktree; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel -- systemsession ownersession`; never connect to the Windows machine yourself."""
+
+[[unit]]
+id = "U-2846"
+item = "P-017"
+title = "centerlaunch tests run on Windows"
+deps = []
+files = ["crates/kapel/src/centerlaunch.rs"]
+size = 100
+check = "cargo test -p kapel centerlaunch"
+what = """R-133. The test module is cfg(all(test, unix)) because of shell stand-ins: gate it cfg(test) and move the tests onto the cross-platform stand-in. Use the cross-platform stand-in: crate::standin::install(folder, "claude", script) -> program path (ops and syntax in crates/kapel/src/standin.rs: print, read, until, drain, note-args (writes <program>.seen: working folder, then each argument), note-pid (<program>.pids), read-note, serve with on/then rules, save-line (appends the input line to a file; give an absolute path; an `on` rule with an empty pattern matches every line)) or sessiontask::tests::launching_script(script). Ready-made examples are in the tests of crates/kapel/src/pageslive.rs and researchdesk.rs. A test that is Unix-only by nature (process signals such as kill -0, a busy program file, a stand-in that must itself run git or a shell) keeps #[cfg(unix)] with a one-line comment giving the reason; remove stale 'Unix only' comments (the launch no longer goes through a shell). Every wait keeps a deadline so a hung child fails the test. Verify on Windows with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; run in the unit worktree; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel centerlaunch`; never connect to the Windows machine yourself."""
+
+[[unit]]
+id = "U-2847"
+item = "P-017"
+title = "subdesk tests run on Windows"
+deps = []
+files = ["crates/kapel/src/subdesk.rs"]
+size = 100
+check = "cargo test -p kapel subdesk"
+what = """R-133. The test module is cfg(all(test, unix)) because of shell stand-ins (STARTED, ANSWERING, COSTLY): gate it cfg(test) and move the tests onto the cross-platform stand-in; the test that checks process ids with kill -0 may stay Unix-only. If a helper it imports from serve::tests is Unix-gated, make only that helper available (and say so). Use the cross-platform stand-in: crate::standin::install(folder, "claude", script) -> program path (ops and syntax in crates/kapel/src/standin.rs: print, read, until, drain, note-args (writes <program>.seen: working folder, then each argument), note-pid (<program>.pids), read-note, serve with on/then rules, save-line (appends the input line to a file; give an absolute path; an `on` rule with an empty pattern matches every line)) or sessiontask::tests::launching_script(script). Ready-made examples are in the tests of crates/kapel/src/pageslive.rs and researchdesk.rs. A test that is Unix-only by nature (process signals such as kill -0, a busy program file, a stand-in that must itself run git or a shell) keeps #[cfg(unix)] with a one-line comment giving the reason; remove stale 'Unix only' comments (the launch no longer goes through a shell). Every wait keeps a deadline so a hung child fails the test. Verify on Windows with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; run in the unit worktree; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel subdesk`; never connect to the Windows machine yourself."""
+
+[[unit]]
+id = "U-2848"
+item = "P-017"
+title = "centerdesk tests run on Windows"
+deps = []
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 100
+check = "cargo test -p kapel centerdesk"
+what = """R-133. The test module is cfg(all(test, unix)) because of shell stand-ins (stuck_unit, ANSWERING, ASKING, the writes in asked and in single tests): gate it cfg(test) and move the tests onto the cross-platform stand-in. Use the cross-platform stand-in: crate::standin::install(folder, "claude", script) -> program path (ops and syntax in crates/kapel/src/standin.rs: print, read, until, drain, note-args (writes <program>.seen: working folder, then each argument), note-pid (<program>.pids), read-note, serve with on/then rules, save-line (appends the input line to a file; give an absolute path; an `on` rule with an empty pattern matches every line)) or sessiontask::tests::launching_script(script). Ready-made examples are in the tests of crates/kapel/src/pageslive.rs and researchdesk.rs. A test that is Unix-only by nature (process signals such as kill -0, a busy program file, a stand-in that must itself run git or a shell) keeps #[cfg(unix)] with a one-line comment giving the reason; remove stale 'Unix only' comments (the launch no longer goes through a shell). Every wait keeps a deadline so a hung child fails the test. Verify on Windows with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; run in the unit worktree; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel centerdesk`; never connect to the Windows machine yourself."""
+
+[[unit]]
+id = "U-2849"
+item = "P-017"
+title = "harness tests run on Windows"
+deps = []
+files = ["crates/kapel/src/harness.rs"]
+size = 100
+check = "cargo test -p kapel harness"
+what = """R-133. Move the Unix-only tests of this module onto the cross-platform stand-in or remove their gate where no shell is needed (the diff test uses only git). Tests that probe programs with sh or read Linux memory facts stay gated with a reason. Use the cross-platform stand-in: crate::standin::install(folder, "claude", script) -> program path (ops and syntax in crates/kapel/src/standin.rs: print, read, until, drain, note-args (writes <program>.seen: working folder, then each argument), note-pid (<program>.pids), read-note, serve with on/then rules, save-line (appends the input line to a file; give an absolute path; an `on` rule with an empty pattern matches every line)) or sessiontask::tests::launching_script(script). Ready-made examples are in the tests of crates/kapel/src/pageslive.rs and researchdesk.rs. A test that is Unix-only by nature (process signals such as kill -0, a busy program file, a stand-in that must itself run git or a shell) keeps #[cfg(unix)] with a one-line comment giving the reason; remove stale 'Unix only' comments (the launch no longer goes through a shell). Every wait keeps a deadline so a hung child fails the test. Verify on Windows with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; run in the unit worktree; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel harness`; never connect to the Windows machine yourself."""
+
+[[unit]]
+id = "U-2850"
+item = "P-017"
+title = "handin_end tests without ssh run on Windows"
+deps = []
+files = ["crates/kapel/src/handin_end.rs"]
+size = 60
+check = "cargo test -p kapel handin_end"
+what = """R-133. The test module is cfg(all(test, unix)). Gate it cfg(test); the tests that need the ssh stand-in running real shell commands (remoteclone Fixture and LOCAL_SH) and their helpers and imports stay #[cfg(unix)] with that reason; the others (the ones on HandInEnds alone) run on every system. Use the cross-platform stand-in: crate::standin::install(folder, "claude", script) -> program path (ops and syntax in crates/kapel/src/standin.rs: print, read, until, drain, note-args (writes <program>.seen: working folder, then each argument), note-pid (<program>.pids), read-note, serve with on/then rules, save-line (appends the input line to a file; give an absolute path; an `on` rule with an empty pattern matches every line)) or sessiontask::tests::launching_script(script). Ready-made examples are in the tests of crates/kapel/src/pageslive.rs and researchdesk.rs. A test that is Unix-only by nature (process signals such as kill -0, a busy program file, a stand-in that must itself run git or a shell) keeps #[cfg(unix)] with a one-line comment giving the reason; remove stale 'Unix only' comments (the launch no longer goes through a shell). Every wait keeps a deadline so a hung child fails the test. Verify on Windows with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; run in the unit worktree; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel handin_end`; never connect to the Windows machine yourself."""
+
+# ---------- units added by a sub-center for item P-082: SC-135: template steps continue after a core restart
+
+[[unit]]
+id = "U-2851"
+item = "P-082"
+title = "Steps: after a core restart the keeper takes up the creation of an unfinished new project"
+deps = []
+files = ["crates/kapel/src/stepkeeper.rs"]
+size = 80
+check = "cargo test -p kapel -- stepkeeper"
+what = """R-109, R-010. Live check of 2026-12-07: after a core restart the template steps of a new project do not continue. Likely cause (prove it by the test): StepKeeper (crates/kapel/src/stepkeeper.rs) keeps its creation sessions only in memory, filled by turn_ended of live sessions (feed.rs), so after a restart nothing is ever due. Fix: on its first advance the keeper, when progress(project) still has a next step, takes the latest creation session of the project from the journal (sessions numbered creation-..) and marks it due, so steps whose files are written are recorded and a waiting-for-word step raises its item again (once). A project with all steps done, or with no creation session, is left alone. Test, failing before: a journal with some steps done and a closed creation session, a new keeper, and the next step's file written: advance records the step without any turn_ended."""
+
+[[unit]]
+id = "U-2852"
+item = "P-082"
+title = "Steps: a creation session lost by a restart is continued so the next step gets written"
+deps = ["U-2851", "U-2821"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/stepkeeper.rs", "crates/kapel/src/pagescreation.rs"]
+size = 100
+check = "cargo test -p kapel -- stepkeeper feed"
+what = """R-109, R-010, R-004. After a core restart (previous unit) the keeper takes up the creation session, but its message for the next step (stepmail.rs outbox) is delivered only to an open session, and the old one is closed, so the template stays where it was. Fix: when the keeper holds messages for a creation session that is not live and was found at the start from the journal, the core continues it once with continue_creation (crates/kapel/src/pagescreation.rs, the same way pageslive.rs continues a closed creation session on an owner message) with the held messages as the message; the keeper then follows the new session number (turn_ended of the new session). The call sits where the keeper is advanced (crates/kapel/src/feed.rs) because it needs the creation parts. A session that cannot be continued (no harness id, remote device) prints the reason once and is not retried in a loop. Test, failing before: with a stand-in claude, a restarted core with an unfinished creation starts one continued creation session whose first message holds the step note; a second tick starts no other."""
+
+# ---------- cut of U-2698 by the center: over size (197 lines): source method, shared form pieces, the form, its wiring. U-2698 dropped; its draft is on unit/U-2698.
+
+[[unit]]
+id = "U-2853"
+item = "P-083"
+title = "Window source: add an existing project"
+deps = ["U-2821"]
+files = ["crates/kapel-tui/src/data/projects.rs", "crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/newproject.rs", "crates/kapel-tui/src/sample/projects.rs"]
+size = 60
+check = "cargo test -p kapel-tui -- live"
+what = """R-142, R-125. ProjectsSource gets add_existing(...) -> Result<(), Refusal> (crates/kapel-tui/src/data/projects.rs); the live implementation (live.rs, live/newproject.rs) sends Action::AddProject with act_saying so the core's reason is shown; the sample source (sample/projects.rs) answers Ok. Test: the live call sends the action with the given values and keeps a refusal reason. Draft: the dropped unit's code is on branch unit/U-2698 (`git show unit/U-2698:<path>`); take only this part. Count the added .rs lines and keep them under 140."""
+
+[[unit]]
+id = "U-2854"
+item = "P-083"
+title = "New-project form pieces are shared for a second form"
+deps = ["U-2853"]
+files = ["crates/kapel-tui/src/pages/newproject.rs", "crates/kapel-tui/src/pages/folders.rs"]
+size = 60
+check = "cargo test -p kapel-tui -- newproject folders"
+what = """R-125. Make the pieces of the new-project form that the add-existing form needs (folder browsing, device, connection and system choice) usable from another page: the changes of the draft in crates/kapel-tui/src/pages/newproject.rs and pages/folders.rs, with no change of behaviour; the existing tests stay green. Draft: the dropped unit's code is on branch unit/U-2698 (`git show unit/U-2698:<path>`); take only this part. Count the added .rs lines and keep them under 140."""
+
+[[unit]]
+id = "U-2855"
+item = "P-083"
+title = "The add-existing-project form page"
+deps = ["U-2854"]
+files = ["crates/kapel-tui/src/pages/addexisting.rs", "crates/kapel-tui/src/pages/mod.rs", "crates/kapel-tui/src/app.rs", "locales/tui/projects.en.toml", "locales/tui/projects.ru.toml"]
+size = 100
+check = "cargo test -p kapel-tui -- addexisting"
+what = """R-142, R-125, R-124. The form page crates/kapel-tui/src/pages/addexisting.rs (module line and page arm in pages/mod.rs, app.rs): folder, device, connection, system; confirm calls add_existing; a refusal shows its reason on the form. One test, failing before: the form walks the fields and sends them; a refusal reason is shown. The key that opens it comes in the next unit. Draft: the dropped unit's code is on branch unit/U-2698 (`git show unit/U-2698:<path>`); take only this part. Count the added .rs lines and keep them under 140."""
+
+[[unit]]
+id = "U-2856"
+item = "P-083"
+title = "The Projects page opens the add-existing form with the key o"
+deps = ["U-2855"]
+files = ["crates/kapel-tui/src/pages/projects.rs", "crates/kapel-tui/src/screen/help.rs", "locales/tui/shell.en.toml", "locales/tui/shell.ru.toml"]
+size = 40
+check = "cargo test -p kapel-tui -- projects help"
+what = """R-142, R-125. On the Projects page (crates/kapel-tui/src/pages/projects.rs) the key o opens the add-existing form; its line is in the help list (screen/help.rs) and in the locales (shell en and ru). Test, failing before: o on the Projects page opens the form. Draft: the dropped unit's code is on branch unit/U-2698 (`git show unit/U-2698:<path>`); take only this part. Count the added .rs lines and keep them under 140."""
+
+# Item added by a sub-center for the center: SC-144: the live check of a new project found that it does not reach a merged unit by itself
+[[item]]
+id = "P-087"
+title = "A new project reaches a merged unit by itself"
+parent = ["R-110", "R-077", "R-058", "R-014"]
+wave = 1
+
+# ---------- units added by a sub-center for item P-087: SC-144: the live check of a new project found that it does not reach a merged unit by itself
+
+[[unit]]
+id = "U-2857"
+item = "P-087"
+title = "A never started main center does not keep the center turn"
+deps = []
+files = ["crates/kapel-wire/src/centerturn.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-014, R-141. Bug: crates/kapel-wire/src/centerturn.rs center_turn takes the placeholder session `main-<project>` (recorded by the program with only session_created, nothing launched: subcenterhandoff.rs record_missing_center and the research desk) as an open central session and returns Keep, so no central session ever starts and cases stay open for ever. Fix: a placeholder (a center with no starter whose number is `main-<project>` or `main-<project>-<n>` and whose registry entry has no state, i.e. no session event ever) is skipped when the latest center is looked for, so an open case gets a real session (Start; `after` is the last real session or none). Real sessions that have not yet reported keep the turn as today. Test first: a journal with only the placeholder gives Start; with the placeholder after an ended real session gives Start after that one; it must fail before the fix."""
+
+[[unit]]
+id = "U-2858"
+item = "P-087"
+title = "Stack tools: what of the device's Python tools a sandbox shows"
+deps = []
+files = ["crates/kapel-runs/src/stacktools.rs", "crates/kapel-runs/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, R-053. New module crates/kapel-runs/src/stacktools.rs (mod line in lib.rs), pure over a search path, a home folder and cargo homes. For each of python3, python, uv, uvx: the first executable of that name on the search path, resolved. Give back what to show: read-only folders or files and symlinks (link to target). Real file under /usr or /bin: nothing to bind, only a symlink when the found path itself is outside the system folders. Else for python the installation folder (parent of the bin folder) when it has a lib folder inside, for uv and uvx the real file only, plus a symlink from the found path to the real file when they differ. Never a folder that holds the home folder or a cargo home, never a whole bin folder of the user. Tests with a temp home: a uv in a user folder gives the file and not its neighbour; a python installation behind a link gives the installation and the link; a candidate whose folder holds the home is left out."""
+
+[[unit]]
+id = "U-2859"
+item = "P-087"
+title = "The gate sandbox shows the Python tools of the device"
+deps = ["U-2858"]
+files = ["crates/kapel-runs/src/sandbox.rs"]
+size = 50
+check = "cargo test -p kapel-runs"
+what = """R-077, R-053. The sandbox shows the cargo tools but not uv or a python3 that lies outside /usr, so the gate of a Python project is red. In crates/kapel-runs/src/sandbox.rs command_line, next to the toolchain binds and before the writable folder is bound, add the binds (--ro-bind) and symlinks of stacktools for host.path, and set UV_OFFLINE=1 (there is no network). Test: with a host whose PATH holds a uv in a user folder, the command line binds that file read-only; fails before the change."""
+
+[[unit]]
+id = "U-2860"
+item = "P-087"
+title = "A gate step whose stack tool is not on the device has no result"
+deps = ["U-2859"]
+files = ["crates/kapel-runs/src/local.rs", "crates/kapel-runs/src/stacktools.rs"]
+size = 80
+check = "cargo test -p kapel-runs"
+what = """R-077, R-058. In crates/kapel-runs/src/local.rs: when a step of run_gate_telling ends with exit 127, and a word of its script (split at white space and ; & | ( ) ) is one of python3, python, uv, uvx and no executable of that name is on sandbox.host.path (put the lookup in stacktools.rs), the step has no result (exit None) instead of red: add the tool to GateRun.missing_tools, add an Unstarted for the step with the text `<tool> is not on this device`, and do not record it as crashed. Other exit 127 stays red. Test: a step `uv sync` with a host path without uv gives no result, the name and the text; `nosuchprogram` stays red. The first must fail before the change."""
+
+[[unit]]
+id = "U-2861"
+item = "P-087"
+title = "The plan step refuses a unit check that is not a command"
+deps = []
+files = ["crates/kapel/src/wire_steps.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-058, R-051, R-110. In crates/kapel/src/wire_steps.rs, Step::Plan: before the evidence is recorded, every unit of the project's plan file with a check is tried with kapel_wire::checkcmd::startable (the same check as for cut parts and edit units); a unit without a check is refused only if the plan format requires one today (do not tighten that). A refusal is `step Plan refused: unit <id>: <why>` for all refused units joined, so the planning session gets the reasons (the Refused path of stepattempt.rs already sends the text back). Test: a plan whose unit check is prose is refused with the unit id and the reason and records no step; the same plan with `true` passes. The first must fail before the change."""
+
+[[unit]]
+id = "U-2862"
+item = "P-087"
+title = "A red or no-result unit gate step reaches the owner"
+deps = []
+files = ["crates/kapel/src/gatenotice.rs", "crates/kapel/src/findingsjournal.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-017, R-058. New module crates/kapel/src/gatenotice.rs: `tell(core, project, subject, step, exit: Option<i32>, tail)` raises one notification (InboxItem of kind CenterQuestion, id `gate/<project>/<subject>/<step>`, subject the unit) whose title says `Gate red` or `Gate has no result`, the unit, the step and the last lines of the output (at most 8 lines and 600 characters); never a second item for the same id, also after the first was answered or withdrawn (look for the item_added event in the journal). Hook it into crates/kapel/src/findingsjournal.rs FindingsJournal::record where gate_step_output is written (use the event data after the journal replaced secrets, or the same replacement: no secret may reach the title). Tests: two red ends of one step give one notification with the tail; a no-result end says so. The first must fail before the change."""
+
+[[unit]]
+id = "U-2863"
+item = "P-087"
+title = "The center case of a unit shows the output of its failed gate step"
+deps = ["U-2857"]
+files = ["crates/kapel-wire/src/centerfacts.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-014. Add `gate_step_output` to the event kinds the center reads about a unit in crates/kapel-wire/src/centerfacts.rs (KINDS; its data has step, exit, output; the line is cut at LINE_CHARS, so make sure the END of the output survives: shorten the output from the front for this kind). Test: a unit with a gate_step_output event has the step and the last words of the output in the case prompt; fails before the change."""
+
+[[unit]]
+id = "U-2864"
+item = "P-087"
+title = "A refused Skeleton step carries the output of the failing parts"
+deps = ["U-2861"]
+files = ["crates/kapel/src/wire_skeleton.rs", "crates/kapel/src/skeletonrun.rs", "crates/kapel/src/wire_steps.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-110, R-058. The skeleton runs drop the output: the session only reads `[Red(Build), ...]`. In crates/kapel/src/wire_skeleton.rs run the parts and the system checks with skeletonrun::run_logged (extend it or add a sibling so it also gives GateRun.missing_tools and the unstarted texts) and let run_skeleton hand back, for each part or check not green, a note: its name, `red` or `no result`, the missing tool or the unstarted reason if any, and the last 20 lines (at most 1500 characters) of its output. In crates/kapel/src/wire_steps.rs Step::Skeleton put the notes into the refusal text (also on the record() error path). Test: a failing build command that prints a word gives a refusal holding the word; fails before the change."""
+
+[[unit]]
+id = "U-2865"
+item = "P-087"
+title = "A refused Skeleton step is told to the owner"
+deps = ["U-2862", "U-2864"]
+files = ["crates/kapel/src/stepkeeper.rs", "crates/kapel/src/gatenotice.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-110, R-017. In crates/kapel/src/stepkeeper.rs, when the attempt on Step::Skeleton is Refused, call gatenotice::tell with subject `skeleton`, step `Skeleton`, exit None when the refusal says no result only (NoOutcome and no Red) else Some(1), and the refusal text as the output (its end holds the output of the failing part). One notification per project. Test: a keeper turn with a red skeleton leaves one waiting notification that holds the output word; a second turn adds none. Fails before the change."""

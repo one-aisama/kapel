@@ -216,6 +216,8 @@ impl CardSource for Sample {
                 event("10:05", "started", "U-13", None),
             ],
             older: true,
+            notes: Vec::new(),
+            note_count: 0,
         })
     }
 

@@ -1,11 +1,15 @@
 //! The runs of the Skeleton step: one command in its own gate, and the skeleton checks of the system (R-145, R-110).
 
+use crate::findingsjournal::keeping_output;
 use crate::gatejob::{SYSTEM_CHECK, spawn_gate};
 use crate::projectfiles::ProjectFiles;
+use crate::stepoutput::tail;
 use kapel_gate::steps::outcome_of;
 use kapel_model::outcome::RunOutcome;
-use kapel_runs::local::{Limiter, Step};
+use kapel_runs::local::{Limiter, Step, run_gate_telling};
+use kapel_runs::sandbox::Sandbox;
 use kapel_wire::systemchecks::SystemCheck;
+use kapel_wire::unitclone::create_unit_folder;
 
 /// Runs `step` as the only step of a gate on a fresh clone of `tip` in the folder of `unit`; no exit code is no result.
 pub(crate) fn run_alone(files: &ProjectFiles, limiter: &Limiter, tip: &str, unit: String, step: Step) -> RunOutcome {
@@ -24,6 +28,29 @@ pub(crate) fn run_alone(files: &ProjectFiles, limiter: &Limiter, tip: &str, unit
         .ok()
         .and_then(|run| run.gate.steps.first().and_then(|step| step.exit));
     outcome_of(exit)
+}
+
+/// [`run_alone`] that also hands back the whole output of the step.
+pub(crate) fn run_logged(
+    files: &ProjectFiles,
+    limiter: &Limiter,
+    tip: &str,
+    unit: &str,
+    step: Step,
+) -> Result<(RunOutcome, String), String> {
+    let folder = files.units.join(format!("gate-{unit}-{}", std::process::id()));
+    create_unit_folder(&files.repo, &folder, unit, tip).map_err(|e| e.to_string())?;
+    let sandbox = Sandbox {
+        project: Some(files.file.name.clone()),
+        ..crate::wingate::sandbox()
+    };
+    let steps = keeping_output(vec![step]);
+    let run = run_gate_telling(&folder, &steps, limiter, &sandbox, None, None);
+    let log = tail(&folder.join(".git").join("kapel-step-output-0"), u64::MAX);
+    // A failed removal must not change the result of the run.
+    drop(std::fs::remove_dir_all(&folder));
+    let outcome = outcome_of(run.gate.steps.first().and_then(|step| step.exit));
+    Ok((outcome, log.unwrap_or_default()))
 }
 
 /// Runs every check, each on its own clone of `tip`; gives the ids of those that are red or have no result.

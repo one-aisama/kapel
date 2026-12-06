@@ -1,8 +1,8 @@
 //! The mapping of the journal page of the link to the journal of a project (R-104, R-107).
 
-use kapel_link::{JournalLine, JournalPage};
+use kapel_link::{JournalLine, JournalPage, NoteLine};
 
-use crate::data::journal::{ProjectEvent, ProjectJournal};
+use crate::data::journal::{ProjectEvent, ProjectJournal, ProjectNote};
 use crate::live::devices::clock;
 
 fn event(line: JournalLine) -> ProjectEvent {
@@ -15,11 +15,22 @@ fn event(line: JournalLine) -> ProjectEvent {
     }
 }
 
+fn note(line: NoteLine) -> ProjectNote {
+    ProjectNote {
+        time: clock(line.at_ms),
+        unit: line.unit,
+        file: line.file,
+        what: line.what,
+    }
+}
+
 /// The journal of the page, its lines in the order of the page.
 pub(super) fn project_journal(page: JournalPage) -> ProjectJournal {
     ProjectJournal {
         lines: page.lines.into_iter().map(event).collect(),
         older: page.older,
+        notes: page.notes.into_iter().map(note).collect(),
+        note_count: page.note_count,
     }
 }
 
@@ -55,6 +66,13 @@ mod tests {
         let page = JournalPage {
             lines: vec![line(Some("U-1"), Some("red")), line(None, None)],
             older: true,
+            notes: vec![NoteLine {
+                at_ms: 129_900_000,
+                unit: Some("U-1".to_owned()),
+                file: "a.rs".to_owned(),
+                what: "split".to_owned(),
+            }],
+            note_count: 4,
         };
         let shown = live(Ok(Page::Journal(page)), Ok(Done { seq: None }))
             .0
@@ -69,6 +87,13 @@ mod tests {
         let expected = ProjectJournal {
             lines: vec![event(Some("U-1"), Some("red")), event(None, None)],
             older: true,
+            notes: vec![ProjectNote {
+                time: "12:05".to_owned(),
+                unit: Some("U-1".to_owned()),
+                file: "a.rs".to_owned(),
+                what: "split".to_owned(),
+            }],
+            note_count: 4,
         };
         assert_eq!(shown, Some(expected));
         let down = LinkError::Transport {
