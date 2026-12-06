@@ -3,16 +3,21 @@
 
 use kapel::host::{Host, Launching, Tag};
 use kapel::stepkeeper::StepKeeper;
+use kapel::structurestale::stale;
 use kapel::wire_register::register_event;
 use kapel_core::core::Core;
 use kapel_journal::{Event, Who};
 use kapel_model::Role;
+use kapel_plan::parse_plan;
 use kapel_project::baselinelog::entries;
 use kapel_project::card::ProjectKind;
 use kapel_project::steplog::step_event;
 use kapel_project::template::Step;
 use kapel_sessions::{Effort, NewSession, Permissions, SessionRecord, SystemRef};
-use kapel_wire::viewchange::{record_request, record_retelling};
+use kapel_wire::viewchange::{record_request, record_retelling, view_record};
+use kapel_wire::viewimpact::apply_view;
+use kapel_wire::word::record_word;
+use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
 use sha2::{Digest, Sha256};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -135,6 +140,47 @@ fn a_view_change_without_the_owners_yes_makes_no_baseline_and_one_inbox_item() -
         ),
         (1, 2)
     );
+    drop(host);
+    drop(std::fs::remove_dir_all(&dir));
+    Ok(())
+}
+
+#[test]
+fn a_confirmed_view_makes_baseline_two_and_the_structure_follows_it() -> R {
+    let (dir, mut core, mut keeper, host) = start("yes", "derived")?;
+    let id = record_request(&mut core, "demo", "text").map_err(|e| format!("{e:?}"))?;
+    record_retelling(&mut core, "demo", &id, "told", &[1]).map_err(|e| format!("{e:?}"))?;
+    let record = view_record(core.events_after(0), "demo", &id).ok_or("no record")?;
+    let word = OwnerWord {
+        kind: WordKind::View,
+        text: "yes".into(),
+        subject: Subject {
+            project: "demo".into(),
+            target: record.target(),
+        },
+        at_ms: 1,
+        verdict: Some(Verdict::Yes),
+        reason: None,
+        plan_change: None,
+    };
+    record_word(&mut core, &word)?;
+    keeper.turn_ended("creation-1");
+    let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+    apply_view(&mut core, "demo", &plan, &id).map_err(|e| format!("{e:?}"))?;
+    drive(&mut keeper, &mut core, &host, |core| count(core, "baseline_made") == 1)?;
+    let made = entries("demo", core.events_after(0)).pop().ok_or("no baseline")?;
+    assert_eq!((made.number, made.why.as_str()), (2, "view change view-1"));
+    assert!(count(&core, "session_created") >= 1 && count(&core, "session_result") >= 1);
+    let diagram = "text = \"d\"\nbaseline = 2";
+    let structure = format!("[system_in_environment]\n{diagram}\n[major_parts]\n{diagram}");
+    std::fs::create_dir_all(dir.join("proj/.kapel/template"))?;
+    std::fs::write(dir.join("proj/.kapel/template/structure.toml"), structure)?;
+    drive(&mut keeper, &mut core, &host, |core| {
+        count(core, "structure_updated") == 1
+    })?;
+    assert_eq!(stale("demo", core.events_after(0)), None);
+    let said = |_: &Core| std::fs::read_to_string(dir.join("said")).is_ok_and(|said| said.contains("changed: R-001"));
+    drive(&mut keeper, &mut core, &host, said)?;
     drop(host);
     drop(std::fs::remove_dir_all(&dir));
     Ok(())
