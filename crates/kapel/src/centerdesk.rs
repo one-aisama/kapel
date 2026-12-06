@@ -699,7 +699,7 @@ done
     #[test]
     fn a_refused_counter_gets_one_center_session_whose_answer_closes_the_case() -> Result<(), Box<dyn std::error::Error>>
     {
-        let (dir, mut core, mut parts) = stuck_unit("counter")?;
+        let (dir, mut core, mut parts) = stuck_unit("refused-counter")?;
         parts.plan = kapel_plan::parse_plan("wave=1\n").map_err(|e| format!("{e:?}"))?;
         let data = json!({"counter": "c1", "result": "refused: no rule"});
         let (kind, project) = ("counter_reached".into(), "demo".into());
