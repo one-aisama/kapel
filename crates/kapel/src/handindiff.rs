@@ -7,6 +7,9 @@ use kapel_gate::mark::Fingerprint;
 use kapel_wire::buildloop::Signal;
 use kapel_wire::codegate::TESTS_STEP;
 use kapel_wire::gatepath::{GateInput, diff_steps};
+use serde_json::json;
+
+use crate::recover::program_event;
 
 /// What the caller does with a handed-in commit.
 #[derive(Debug, PartialEq, Eq)]
@@ -56,7 +59,7 @@ impl DiffDesk {
             let added = core.events_after(0).iter().skip(before).map(|r| r.event());
             let checks = added.filter(|e| e.kind == "code_check");
             let data: Vec<_> = checks.filter_map(|e| e.data.as_ref()).collect();
-            for name in red {
+            for &name in &red {
                 text.push_str(&format!("Failed step: {name}\n"));
                 let own = data.iter().filter(|d| d["step"] == name);
                 let found = own.filter_map(|d| d["findings"].as_array()).flatten();
@@ -70,6 +73,12 @@ impl DiffDesk {
                 }
             }
             text.push_str("Fix this, commit all work and end the turn.");
+            let mut event = program_event(project, "diff_sent_back", Some(input.unit));
+            event.data = Some(json!({"session": session, "steps": red}));
+            event.commit = Some(input.commit.to_string());
+            if let Err(error) = core.record(event) {
+                eprintln!("kapel: the send back of {} is not recorded: {error}", input.unit);
+            }
             return DiffAnswer::SendBack(text);
         }
         // The separate review judges weakened tests (R-054), so its reviewer has to start.
@@ -105,13 +114,14 @@ mod tests {
 
     const TESTED: &str = "#[test]\nfn a() {\n    assert!(x);\n}\n";
 
-    /// The answers of one desk for one session, asked once per `open` flag, on a unit commit that leaves `after`.
+    /// The answers of one desk, asked once per session and `open` flag, on a unit commit that leaves `after`,
+    /// and the send backs the journal then holds.
     fn answers(
         name: &str,
         (base, after): (&str, &str),
         size_limit: u32,
-        opens: &[bool],
-    ) -> Result<Vec<DiffAnswer>, Box<dyn Error>> {
+        asked: &[(&str, bool)],
+    ) -> Result<(Vec<DiffAnswer>, Vec<serde_json::Value>), Box<dyn Error>> {
         let dir = TestDir::new("kapel-handindiff", name)?;
         git(&dir, &["init", "-q"])?;
         for text in [TESTED, after] {
@@ -134,18 +144,26 @@ mod tests {
             ..Default::default()
         };
         let mut desk = DiffDesk::default();
-        let asked = opens.iter();
-        Ok(asked
-            .map(|open| desk.judge(&mut core, "p", &input, &limits, "7", *open))
-            .collect())
+        let found = asked
+            .iter()
+            .map(|(session, open)| desk.judge(&mut core, "p", &input, &limits, session, *open))
+            .collect();
+        let events = core.events_after(0).iter().map(|r| r.event());
+        let sent = events
+            .filter(|e| e.kind == "diff_sent_back")
+            .map(|e| json!([e.who.role, e.unit, e.commit, e.data]))
+            .collect();
+        Ok((found, sent))
     }
 
     #[test]
     fn the_first_red_is_sent_back_and_a_later_one_is_red() -> R {
-        let found = answers("red", ("HEAD~1", "fn b() {}\n"), 0, &[true, true])?;
+        let asked = [("7", true), ("7", true), ("8", true)];
+        let (found, sent) = answers("red", ("HEAD~1", "fn b() {}\n"), 0, &asked)?;
         let [
             DiffAnswer::SendBack(text),
-            DiffAnswer::Red(Signal::DiffRed { unit, .. }),
+            DiffAnswer::Red(Signal::DiffRed { unit, steps, .. }),
+            DiffAnswer::SendBack(_),
         ] = found.as_slice()
         else {
             return Err(format!("{found:?}").into());
@@ -155,7 +173,13 @@ mod tests {
         assert!(text.contains(size), "{text}");
         assert!(text.ends_with("commit all work and end the turn."));
         assert_eq!(unit, "U-1");
-        let closed = answers("closed", ("HEAD~1", "fn b() {}\n"), 0, &[false])?;
+        let failed = |s: &kapel_gate::steps::StepResult| s.name == "unit size" && s.exit == Some(1);
+        assert!(steps.iter().any(failed), "{steps:?}");
+        let names = ["weakened tests", "unit size"];
+        let back = |session| json!(["program", "U-1", "HEAD", {"session": session, "steps": names}]);
+        assert_eq!(sent, [back("7"), back("8")]);
+        let (closed, sent) = answers("closed", ("HEAD~1", "fn b() {}\n"), 0, &[("7", false)])?;
+        assert!(sent.is_empty(), "{sent:?}");
         assert!(matches!(closed.as_slice(), [DiffAnswer::Red(_)]), "{closed:?}");
         Ok(())
     }
@@ -163,12 +187,12 @@ mod tests {
     #[test]
     fn weakened_tests_alone_reach_the_review() -> R {
         let change = ("HEAD~1", "fn b() {}\n");
-        let found = answers("weak", change, 100, &[true, true])?;
+        let (found, _) = answers("weak", change, 100, &[("7", true), ("7", true)])?;
         assert!(
             matches!(found.as_slice(), [DiffAnswer::SendBack(_), DiffAnswer::Pass]),
             "{found:?}"
         );
-        let closed = answers("weak-closed", change, 100, &[false])?;
+        let (closed, _) = answers("weak-closed", change, 100, &[("7", false)])?;
         assert_eq!(closed, [DiffAnswer::Pass]);
         Ok(())
     }
@@ -176,9 +200,9 @@ mod tests {
     #[test]
     fn green_checks_and_unreadable_checks_pass() -> R {
         let added = format!("{TESTED}fn b() {{}}\n");
-        let green = answers("green", ("HEAD~1", &added), 100, &[true])?;
+        let (green, _) = answers("green", ("HEAD~1", &added), 100, &[("7", true)])?;
         assert_eq!(green, [DiffAnswer::Pass]);
-        let unread = answers("unread", ("none", &added), 100, &[true])?;
+        let (unread, _) = answers("unread", ("none", &added), 100, &[("7", true)])?;
         assert_eq!(unread, [DiffAnswer::Pass]);
         Ok(())
     }
