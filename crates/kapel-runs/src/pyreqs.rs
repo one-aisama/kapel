@@ -5,6 +5,22 @@ use std::path::Path;
 
 use toml::{Table, Value};
 
+/// Name endings that pip takes for a local archive.
+const ARCHIVES: [&str; 12] = [
+    ".zip",
+    ".whl",
+    ".tar.gz",
+    ".tgz",
+    ".tar",
+    ".tar.bz2",
+    ".tbz",
+    ".tar.xz",
+    ".txz",
+    ".tlz",
+    ".tar.lz",
+    ".tar.lzma",
+];
+
 /// The requirements file made of everything `folder` declares.
 pub fn list(folder: &Path) -> Result<String, String> {
     let unread = |error: std::io::Error| format!("cannot read the declared lists: {error}");
@@ -95,7 +111,9 @@ fn entry(folder: &Path, names: &[String], line: &str) -> Option<String> {
         let inside = wheel.starts_with(fs::canonicalize(folder).ok()?) && named == spec;
         inside.then(|| wheel.to_str().map(str::to_owned))??
     } else {
-        let path = named.contains(['/', '\\', '@']) || named.ends_with(".tar.gz") || named.ends_with(".zip");
+        let lower = named.to_ascii_lowercase();
+        // A ':' makes a URL for pip, even without a slash.
+        let path = named.contains(['/', '\\', '@', ':']) || ARCHIVES.iter().any(|end| lower.ends_with(end));
         let name = named.starts_with(|c: char| c.is_ascii_alphanumeric());
         (name && !path).then_some(spec)?
     };
@@ -124,6 +142,8 @@ mod tests {
             "./sub",
             "..",
             "../x.whl",
+            "file:%2Ftmp%2Fx",
+            "x.tgz",
             "a\u{1c}--pre",
         ] {
             let root = temp("refused", &format!("b\n{line}\n"))?;
