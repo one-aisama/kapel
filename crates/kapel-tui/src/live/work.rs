@@ -84,6 +84,27 @@ impl Live {
     }
 }
 
+impl Live {
+    /// Takes the label for the first open question of the ask; the last one sends all of them.
+    fn take_label(&mut self, ask: &OpenAsk, label: String) -> Result<(), Refusal> {
+        let notification = ask.notification.clone();
+        // A copy: a refused send leaves the last question open for another try.
+        let mut answers = self.answers.get(&notification).cloned().unwrap_or_default();
+        let open = unanswered(&ask.questions, Some(&answers)).ok_or(Refusal::Already)?;
+        answers.insert(open.question.clone(), vec![label]);
+        if unanswered(&ask.questions, Some(&answers)).is_some() {
+            self.answers.insert(notification, answers);
+            return Ok(());
+        }
+        self.act_saying(&Action::Answer {
+            notification: notification.clone(),
+            reply: Reply::Answers { answers },
+        })?;
+        self.answers.remove(&notification);
+        Ok(())
+    }
+}
+
 impl WorkSource for Live {
     fn conversation(&self, id: &str) -> Vec<Message> {
         let Some(page) = self.conversation_page(id) else {
@@ -114,17 +135,19 @@ impl WorkSource for Live {
         let open = page.as_ref().is_none_or(|page| page.open);
         let asked = page.and_then(|page| page.ask).filter(|ask| !ask.questions.is_empty());
         let text = text.to_owned();
-        let action = match asked {
-            Some(ask) => Action::Answer {
+        let done = match asked {
+            // The core takes one text for one question only.
+            Some(ask) if ask.questions.len() > 1 => self.take_label(&ask, text),
+            Some(ask) => self.act_saying(&Action::Answer {
                 notification: ask.notification,
                 reply: Reply::Text { text },
-            },
-            None => Action::SendMessage {
+            }),
+            None => self.act_saying(&Action::SendMessage {
                 session: id.to_owned(),
                 text,
-            },
+            }),
         };
-        match self.act_saying(&action) {
+        match done {
             Err(Refusal::Said(_)) if !open => Err(Refusal::Finished),
             done => done,
         }
@@ -217,7 +240,6 @@ impl WorkSource for Live {
     fn answer(&mut self, id: &str, option: usize) -> Result<(), Refusal> {
         let page = self.conversation_page(id).ok_or(Refusal::Unavailable)?;
         let ask = page.ask.ok_or(Refusal::Already)?;
-        let notification = ask.notification;
         if ask.questions.is_empty() {
             let reply = match option {
                 0 => Reply::Allow,
@@ -226,23 +248,13 @@ impl WorkSource for Live {
                 },
                 _ => return Err(Refusal::Invalid),
             };
+            let notification = ask.notification;
             return self.act_saying(&Action::Answer { notification, reply });
         }
-        // A copy: a refused send leaves the last question open for another try.
-        let mut answers = self.answers.get(&notification).cloned().unwrap_or_default();
-        let open = unanswered(&ask.questions, Some(&answers)).ok_or(Refusal::Already)?;
+        let given = self.answers.get(&ask.notification);
+        let open = unanswered(&ask.questions, given).ok_or(Refusal::Already)?;
         let label = open.options.get(option).ok_or(Refusal::Invalid)?.clone();
-        answers.insert(open.question.clone(), vec![label]);
-        if unanswered(&ask.questions, Some(&answers)).is_some() {
-            self.answers.insert(notification, answers);
-            return Ok(());
-        }
-        self.act_saying(&Action::Answer {
-            notification: notification.clone(),
-            reply: Reply::Answers { answers },
-        })?;
-        self.answers.remove(&notification);
-        Ok(())
+        self.take_label(&ask, label)
     }
 }
 
@@ -554,6 +566,39 @@ mod tests {
         assert_eq!(*sent.borrow(), [expected]);
         let shown = source.conversation("1").pop();
         assert!(matches!(shown, Some(Message::Question { text, .. }) if text == "one?"));
+    }
+
+    #[test]
+    fn a_typed_message_answers_the_open_one_of_two_questions() {
+        let asked = |question: &str| Ask {
+            question: question.to_owned(),
+            options: vec!["a".to_owned()],
+            multi: false,
+        };
+        let Page::Conversation(mut conversation) = page(0) else {
+            unreachable!()
+        };
+        conversation.ask = Some(OpenAsk {
+            notification: "i".to_owned(),
+            tool: "run".to_owned(),
+            line: "ls".to_owned(),
+            questions: vec![asked("one?"), asked("two?")],
+        });
+        let (mut source, sent) = live(Ok(Page::Conversation(conversation)), Ok(Done { seq: None }));
+        assert_eq!(source.send("1", "first"), Ok(()));
+        assert!(sent.borrow().is_empty());
+        let shown = source.conversation("1").pop();
+        assert!(matches!(shown, Some(Message::Question { text, .. }) if text == "two?"));
+        assert_eq!(source.send("1", "second"), Ok(()));
+        let words = [("one?", "first"), ("two?", "second")];
+        let answers = words.map(|(question, word)| (question.to_owned(), vec![word.to_owned()]));
+        let expected = Action::Answer {
+            notification: "i".to_owned(),
+            reply: Reply::Answers {
+                answers: answers.into(),
+            },
+        };
+        assert_eq!(*sent.borrow(), [expected]);
     }
 
     #[test]
