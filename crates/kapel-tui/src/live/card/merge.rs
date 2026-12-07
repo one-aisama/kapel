@@ -50,6 +50,7 @@ mod tests {
             unit: unit.to_owned(),
             at_ms,
             commit: commit.map(str::to_owned),
+            full_run: None,
         };
         let page = Page::ProjectMerge(MergeSection {
             queue: vec![queued("a", None), queued("b", Some("conflict"))],
