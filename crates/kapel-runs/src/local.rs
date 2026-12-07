@@ -565,6 +565,7 @@ fn exit_of(
             step: step.name.clone(),
             text: format!("{tool} is not on this device"),
         });
+        *tool_missing = true;
         return None;
     }
     // 126 and 127 are a script that cannot be executed or found; they stay red.
@@ -1749,6 +1750,26 @@ mod tests {
             assert_eq!(gate.steps[1].exit, Some(later));
             assert_eq!(gate.outcome(), outcome);
         }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_steps_after_an_absent_stack_tool_still_run() -> std::io::Result<()> {
+        let folder = Folder::new("stack-tool-later")?;
+        // A search path of its own: the device may have a system uv.
+        let bin = folder.0.join("bin");
+        std::fs::create_dir(&bin)?;
+        for name in ["bash", "bwrap", "true"] {
+            std::os::unix::fs::symlink(Path::new("/usr/bin").join(name), bin.join(name))?;
+        }
+        let mut sandbox = Sandbox::default();
+        sandbox.host.path = bin.into();
+        let steps = [step("uv sync", false), step("true", false)];
+        let got = run_gate_report(&folder.0, &steps, &Limiter::default(), &sandbox);
+        let exits: Vec<_> = got.gate.steps.iter().map(|step| step.exit).collect();
+        assert_eq!(exits, [None, Some(0)]);
+        assert_eq!(got.missing_tools, ["uv"]);
         Ok(())
     }
 
