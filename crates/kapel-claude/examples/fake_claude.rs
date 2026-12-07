@@ -14,7 +14,7 @@
 // "err-first": 200 short stderr lines (more than the channel of Process holds), only then init, then stay alive.
 // "cwd": no init, print {"type":"echo","cwd":<working folder>} and exit.
 // "serve": no init; read a line, send mcp_message (q3), read a line, print {"type":"echo","got":<line>}.
-// "Stay alive" lasts 60 s at most.
+// "Stay alive" lasts 60 s at most. Every mode, also one that reads its input, ends after 120 s with code 124.
 
 use filedescriptor::{FileDescriptor, Pipe, StdioDescriptor};
 use std::io::{self, BufRead, Write};
@@ -47,6 +47,13 @@ fn close_input() -> io::Result<()> {
 }
 
 fn main() -> io::Result<()> {
+    // Detached on purpose: a hung child must fail its test, never hang the whole check.
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(120));
+        // The process ends either way, so a failed write changes nothing.
+        let _ = emit(io::stderr(), b"fake_claude: time limit reached");
+        std::process::exit(124);
+    });
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mode = args.first().map_or("", String::as_str);
     let out = |line: &[u8]| emit(io::stdout().lock(), line);
