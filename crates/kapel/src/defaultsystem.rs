@@ -663,9 +663,14 @@ mod tests {
             std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
             std::fs::write(dir.join("uv.lock"), UV_LOCK).map_err(|x| x.to_string())?;
         }
+        if list.is_some_and(|l| l.starts_with("<npm")) {
+            std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
+            let npm = "{\n  \"packages\": {\n    \"node_modules/old\": {\n      \"version\": \"1.0.0\"\n    },\n    \"node_modules/fresh\": {\n      \"version\": \"2.0.0\"\n    },\n    \"node_modules/forked\": {\n      \"version\": \"1.0.0\",\n      \"resolved\": \"git+ssh://example.org/x\"\n    }\n  }\n}\n";
+            std::fs::write(dir.join("package-lock.json"), npm).map_err(|x| x.to_string())?;
+        }
         match list {
             Some("<missing>") => command.env("KAPEL_REGISTRY_LIST", dir.join("none")),
-            Some("<none>") => command.env_remove("KAPEL_REGISTRY_LIST"),
+            Some("<none>" | "<npm-unset>") => command.env_remove("KAPEL_REGISTRY_LIST"),
             Some(_) => command.env("KAPEL_REGISTRY_LIST", &registry),
             None => command.env_remove("KAPEL_REGISTRY_LIST"),
         };
@@ -728,6 +733,10 @@ mod tests {
         let (code, out) = age("uv", Some("<uv>"), None)?;
         let want = "finding: ./uv.lock:7 | flask 2.0.1 is not in the registry list\n";
         assert_eq!((code, out.as_str()), (1, want));
+        let (code, out) = age("npm", Some("<npm>"), None)?;
+        let want = "finding: ./package-lock.json:6 | fresh 2.0.0 is newer than 7 days\n";
+        assert_eq!((code, out.as_str()), (1, want));
+        assert_eq!(age("npm-unset", Some("<npm-unset>"), None)?.0, 69);
         Ok(())
     }
 
