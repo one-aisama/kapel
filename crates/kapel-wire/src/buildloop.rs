@@ -690,11 +690,11 @@ pub(crate) mod tests {
     #[test]
     fn a_unit_idle_over_the_threshold_is_stuck_with_facts_for_the_center() -> Result<(), Box<dyn std::error::Error>> {
         for (minutes, before, idle) in [
-            (59, "", false),
-            (61, "", true),
-            (61, "handed_in", false),
-            (61, "asked", false),
-            (61, "no_run", false),
+            (29, "", false),
+            (31, "", true),
+            (31, "handed_in", false),
+            (31, "asked", false),
+            (31, "no_run", false),
         ] {
             let dir = TestDir::new("buildloop", &format!("idle{minutes}{before}"))?;
             let mut core = Core::open(&dir.join("j.jsonl"))?;
@@ -728,6 +728,17 @@ pub(crate) mod tests {
                 let (run, device) = open_run(core.events_after(0), "demo", "U-1").ok_or("no run")?;
                 record_run_finished(&mut core, "demo", run, "U-1", Some(&device), RunOutcome::NoResult)?;
             }
+            let mut settings = Settings::default();
+            change_setting(
+                &mut core,
+                &mut settings,
+                "demo",
+                "no_movement_minutes",
+                30,
+                "owner",
+                "w",
+                1,
+            )?;
             let quiet_since = core.events_after(0).last().map(Recorded::at_ms).ok_or("empty")?;
             let ctx = LoopContext {
                 now_ms: quiet_since + minutes * 60_000,
