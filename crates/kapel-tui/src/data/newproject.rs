@@ -18,6 +18,8 @@ pub struct NewProject {
     pub extra: Vec<(String, String)>,
     /// The name of the system the project is built by.
     pub system: String,
+    /// What the project is about; may be empty.
+    pub idea: String,
 }
 
 /// What the new project steps reads and does.

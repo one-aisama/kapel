@@ -76,7 +76,7 @@ impl NewProjectSource for Live {
             extra_connections: project.extra_connections.clone(),
             extra_devices: extra.collect::<Result<_, Refusal>>()?,
             system: project.system.clone(),
-            idea: String::new(),
+            idea: project.idea.clone(),
         };
         self.act_saying(&Action::CreateProject { project: linked })?;
         let created = self.sessions().into_iter().find(|session| {
@@ -159,6 +159,7 @@ mod tests {
             extra_connections: vec!["e".to_owned()],
             extra: vec![("d".to_owned(), "/other".to_owned())],
             system: "s".to_owned(),
+            idea: "i".to_owned(),
         };
         assert_eq!(source.create_project(&project), Ok(String::new()));
         let linked = kapel_link::NewProject {
@@ -172,7 +173,7 @@ mod tests {
                 folder: "/other".to_owned(),
             }],
             system: "s".to_owned(),
-            idea: String::new(),
+            idea: "i".to_owned(),
         };
         assert_eq!(*sent.borrow(), [Action::CreateProject { project: linked }]);
     }
