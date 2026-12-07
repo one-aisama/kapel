@@ -24,7 +24,7 @@ use kapel_wire::gatefp::gate_env_key;
 use kapel_wire::linestart::open_run;
 use kapel_wire::reviewfacts::unit_verdict;
 use kapel_wire::settingslog::settings_from_events;
-use kapel_wire::systemchecks::{SystemCheck, system_checks, system_checks_at};
+use kapel_wire::systemchecks::{SystemCheck, system_checks_at};
 use kapel_wire::systemgate::required_systems;
 
 use crate::addedrefusal;
@@ -434,7 +434,7 @@ impl Pending {
                     let (names, commands): (Vec<_>, Vec<_>) = commands(events, unit).into_iter().unzip();
                     let commands =
                         crate::gatejob::keyed(commands, mutants.as_ref().map(|ask| (&ask.commands, &ask.pick)));
-                    self.input = GateInput::of(ctx.project, ctx.env_version, unit, events, commands);
+                    self.input = GateInput::of(ctx, &self.base, unit, events, commands);
                     let find = |input: &GateInput| input.find(events, ctx.project, &self.commit);
                     self.gate = self.input.as_ref().and_then(find);
                     if self.gate.is_none() {
@@ -492,7 +492,8 @@ impl Pending {
         let (Some(gate), Some((reviewer, passed, reasons))) = (&self.gate, &self.answer) else {
             return Ok(None);
         };
-        let checks = system_checks(ctx.project, unit, core.events_after(0)).map_err(|error| error.to_string())?;
+        let checks = system_checks_at(ctx.project, unit, core.events_after(0), ctx.repo, &self.base)
+            .map_err(|error| error.to_string())?;
         let env_version = gate_env_key(ctx.env_version, &checks);
         let ctx = &ReviewCtx {
             env_version: &env_version,
