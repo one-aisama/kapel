@@ -300,8 +300,10 @@ mod tests {
             let plan = kapel_plan::parse_plan("wave = 1\n").map_err(|e| format!("{e:?}"))?;
             let calls = dir.join("calls");
             let prefix = ["bash", "-c", "echo run >> \"$0\"; exec \"$@\""].map(str::to_owned);
-            let mut limiter = Limiter::default();
-            limiter.prefix = prefix.into_iter().chain([calls.display().to_string()]).collect();
+            let limiter = Limiter {
+                prefix: prefix.into_iter().chain([calls.display().to_string()]).collect(),
+                ..Limiter::default()
+            };
             assert!(published(&mut core, &plan, project, &repo, &commit, &limiter));
             // A release check that runs goes through the given limiter; with the value stable none runs.
             assert_eq!(calls.exists(), value == "all" && project == "p");
