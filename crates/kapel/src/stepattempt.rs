@@ -11,6 +11,7 @@ use kapel_sessions::NewEvent;
 use crate::projectfiles::read_local;
 use crate::remoteclone::core_git;
 use crate::seedfolder::AS_KAPEL;
+use crate::skeletonignore::add_ignore_lines;
 use crate::skeletonrun::LIMITER_BUSY;
 use crate::wire_basereview::REVIEWER_FAILED;
 use crate::wire_steps::{REVIEW_FAILED, StepEnv, record_step_journaled, waits_for_word};
@@ -92,6 +93,11 @@ fn program() -> Who {
 
 /// Commits the project folder and tries to pass `step` on its files.
 pub(crate) fn attempt(project_dir: &Path, events: &[Recorded], step: Step, env: &StepEnv) -> Attempt {
+    if step == Step::Skeleton
+        && let Err(error) = add_ignore_lines(project_dir)
+    {
+        return Attempt::Refused(error);
+    }
     if let Err(error) = commit_folder(project_dir) {
         return Attempt::Refused(error);
     }

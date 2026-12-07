@@ -848,6 +848,7 @@
 | `crates/kapel/src/sessionnumbers.rs` | One allocator of session numbers for the whole process: no number is given twice (R-060). |
 | `crates/kapel/src/sessiontask.rs` | The start of one hosted session: what it is started with and what it shows (R-005, R-010). |
 | `crates/kapel/src/silent.rs` | Breaks off the working sessions that went silent past the threshold of their project (R-101). |
+| `crates/kapel/src/skeletonignore.rs` | The ignore lines of the stack's build leftovers, added to .gitignore before the Skeleton step commits (R-110). |
 | `crates/kapel/src/skeletonrun.rs` | The runs of the Skeleton step: one command in its own gate, and the skeleton checks of the system (R-145, R-110). |
 | `crates/kapel/src/skeletonwire.rs` | Puts the gate derived from the project's skeleton.toml into a loaded project (R-110). |
 | `crates/kapel/src/standin.rs` | Cross-platform interpreter that plays a stand-in claude from a script of answers. |
