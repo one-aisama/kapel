@@ -34848,7 +34848,7 @@ what = """Wire pyuv.rs and pylist.rs into the local gate (local.rs): a new close
 id = "U-3153"
 item = "P-099"
 title = "Gate prepare installs node_modules and the steps use them"
-deps = ["U-3151", "U-3152"]
+deps = ["U-3173", "U-3152"]
 files = ["crates/kapel-runs/src/local.rs"]
 size = 80
 check = "cargo test -p kapel-runs"
@@ -34878,7 +34878,7 @@ what = """The prepare of a remote Linux gate (kapel remoterun.rs prepare is a sh
 id = "U-3156"
 item = "P-099"
 title = "Remote Linux gate prepare installs node_modules"
-deps = ["U-3155", "U-3151"]
+deps = ["U-3155", "U-3173"]
 files = ["crates/kapel/src/remotedeps.rs", "crates/kapel/src/remoterun.rs"]
 size = 70
 check = "cargo test -p kapel"
@@ -35059,3 +35059,25 @@ files = ["crates/kapel-merge/src/releasekeep.rs", "crates/kapel-wire/src/release
 size = 90
 check = "cargo test -p kapel-merge -p kapel-wire -p kapel"
 what = """R-152. Review note. Keeping release files treats a failure to store them as passing by matching the start of an error text written in kapel-merge, so it breaks silently when the text changes. `store` gives an error with a kind: a passing write failure of the device (tried again later) apart from a refusal of the list of files itself, such as a clash or a link in the way (recorded as final). `run_release` of releaserun.rs, which calls `store`, passes the kind on, and wire_versions.rs matches the kind instead of the text. Test both kinds."""
+
+# ---------- cut of U-3151 by the center: over size: 169 added lines. U-3151 dropped; its draft is on unit/U-3151.
+
+[[unit]]
+id = "U-3172"
+item = "P-099"
+title = "node_modules into the project store: the install"
+deps = []
+files = ["crates/kapel-runs/src/npmdeps.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """New module npmdeps.rs of kapel-runs with install_deps(folder, deps_dir, host, deadline, run): when package.json declares dependencies or devDependencies, copy package.json and package-lock.json into deps_dir/node-<fingerprint> and run `npm ci --ignore-scripts --no-audit --no-fund --allow-git=none --allow-directory=none` there (`npm install` with the same flags without a lock), HOME = that folder; done mark; log tail on failure; return the node_modules folder; None when nothing is declared; symlinks refused. One fake-runner test (install once per manifest and lock, ci or install, log tail). Keep it under 150 added lines."""
+
+[[unit]]
+id = "U-3173"
+item = "P-099"
+title = "node_modules install: lock per folder and refusal tests"
+deps = ["U-3172"]
+files = ["crates/kapel-runs/src/npmdeps.rs"]
+size = 70
+check = "cargo test -p kapel-runs"
+what = """In npmdeps.rs: a file lock per install folder so concurrent gates do not install into one folder at once (if the first part has none), and the tests of the refusals (symlinked package.json, lock, deps folder or install folder; half made folder made again; no dependencies gives None)."""
