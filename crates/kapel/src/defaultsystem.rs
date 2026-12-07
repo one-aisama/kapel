@@ -25,6 +25,11 @@ const SETTINGS: &[(&str, Class, &str)] = &[
         include_str!("../../../templates/default-system/settings/weakening_check.toml"),
     ),
     (
+        "safety_nets",
+        Class::Quality,
+        include_str!("../../../templates/default-system/settings/safety_nets.toml"),
+    ),
+    (
         "mutants",
         Class::Quality,
         include_str!("../../../templates/default-system/settings/mutants.toml"),
@@ -407,6 +412,7 @@ mod tests {
     fn the_tests_settings_parse_and_carry_their_defaults() -> Result<(), String> {
         let expected = [
             ("weakening_check", "on", "kapel-gate-integrity"),
+            ("safety_nets", "on", "kapel-gate-integrity"),
             ("mutants", "sensitive_paths", "petrovic-mutants"),
             ("flaky_quarantine", "on", "se-at-google"),
             ("review_tests_question", "on", "iso-iec-29119-4"),
