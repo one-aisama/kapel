@@ -529,10 +529,19 @@ impl Driver {
     /// Takes a changed plan file as the new base and records its changes (R-098); a failed record is
     /// tried again at the next call.
     fn read_changed_plan(&mut self, core: &mut Core) {
-        if let Some(plan) = self.watch.as_mut().and_then(PlanWatch::poll) {
-            self.base = plan;
-            self.unchanged = None;
-            self.unrecorded = true;
+        match self.watch.as_mut().and_then(PlanWatch::poll) {
+            Some(Ok(plan)) => {
+                self.base = plan;
+                self.unchanged = None;
+                self.unrecorded = true;
+            }
+            Some(Err(broken)) => {
+                let id = format!("plan/{}/{:016x}", self.project, broken.fingerprint);
+                let error = broken.error.trim_end();
+                let title = format!("the plan file does not parse: {error}; the last read plan stays in force");
+                crate::gatenotice::raise(core, &self.project, &id, &title, "plan");
+            }
+            None => {}
         }
         if !self.unrecorded {
             return;
@@ -921,6 +930,52 @@ mod tests {
         let started = format!("{:?}", driver.turn(&mut core));
         assert!(started.contains(r#"Started { unit: "U-1""#), "{started}");
         assert_eq!(plan_changes(&core), ["P-1", "U-1"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn each_broken_content_of_the_plan_file_is_told_once_and_the_old_plan_stays() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-broken-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_file(dir.join("journal.jsonl"));
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let path = dir.join("plan.toml");
+        std::fs::write(&path, PLAN).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let plan = kapel_plan::parse_plan(PLAN).unwrap();
+        let driver = Driver::new(
+            plan.clone(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Tips(VecDeque::new())),
+        );
+        let mut driver = driver.with_plan_watch(PlanWatch::new(path.clone()));
+        // The good content between two broken ones makes the second be read anew.
+        for (content, told) in [
+            ("wave = [broken", 1),
+            ("wave = 1", 1),
+            ("wave = [broken", 1),
+            ("wave = [broken again", 2),
+        ] {
+            let before = driver.base.clone();
+            std::fs::write(&path, content).unwrap();
+            driver.read_changed_plan(&mut core);
+            let waiting = kapel_wire::inbox::waiting_from_events(core.events_after(0));
+            assert_eq!(waiting.len(), told, "{content}");
+            if content.contains("broken") {
+                assert_eq!(driver.base, before);
+            }
+            let title = &waiting[0].title;
+            assert!(title.starts_with("the plan file does not parse: "), "{title}");
+            assert!(title.ends_with("; the last read plan stays in force"), "{title}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
