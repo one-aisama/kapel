@@ -92,15 +92,20 @@ pub fn handle_answer(
                 let reason = "a no_rule case accepts only answer";
                 Err(ApplyError::Refused(reason.to_string()))
             }
-            Decision::Answer { text } if matches!(case.kind, CaseKind::CounterRefused | CaseKind::DeclinedVersion) => {
+            Decision::Answer { text }
+                if matches!(
+                    case.kind,
+                    CaseKind::CounterRefused | CaseKind::CounterDue | CaseKind::DeclinedVersion
+                ) =>
+            {
                 none(apply_text_answer(core, project, session, case, &text))
             }
             Decision::Compose { units } if case.kind == CaseKind::DeclinedVersion => {
                 none(apply_correction(core, project, session, plan, case, &units))
             }
-            _ if case.kind == CaseKind::CounterRefused => {
-                let reason = "a counter_refused case accepts only answer";
-                Err(ApplyError::Refused(reason.to_string()))
+            _ if matches!(case.kind, CaseKind::CounterRefused | CaseKind::CounterDue) => {
+                let reason = format!("a {} case accepts only answer", case.kind.name());
+                Err(ApplyError::Refused(reason))
             }
             _ if case.kind == CaseKind::DeclinedVersion => {
                 let reason = "a declined_version case accepts only compose or answer";

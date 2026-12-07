@@ -145,18 +145,30 @@ fn edit_part(events: &[Recorded], project: &str, plan: &PlanFile, case: &Case) -
     )
 }
 
-/// The refusal text of a refused counter signal, stated as a fact (R-090).
-fn refused_part(events: &[Recorded], case: &Case) -> String {
-    if case.kind != CaseKind::CounterRefused {
+/// The refusal of a refused counter signal, or the action that is due for the center to carry out (R-090).
+fn signal_part(events: &[Recorded], case: &Case) -> String {
+    if !matches!(case.kind, CaseKind::CounterRefused | CaseKind::CounterDue) {
         return String::new();
     }
     let signal = events.iter().map(Recorded::event).find(|e| e.seq == case.seq);
-    let result = signal.and_then(|e| e.data.as_ref()?.get("result")?.as_str());
-    format!(
-        "Counter {} reached its threshold and its action was refused: {}\nThis case accepts only DECISION: answer.\n",
-        case.unit,
-        result.unwrap_or_default()
-    )
+    let data = signal.and_then(|e| e.data.as_ref()).unwrap_or(&Value::Null);
+    let said = if case.kind == CaseKind::CounterDue {
+        format!(
+            "Counter {} reached its threshold: count {}, threshold {}.\n\
+             Carry out its recorded action: {}\nThen answer with what you did.",
+            case.unit,
+            data["count"],
+            data["threshold"],
+            data["action"].as_str().unwrap_or_default()
+        )
+    } else {
+        format!(
+            "Counter {} reached its threshold and its action was refused: {}",
+            case.unit,
+            data["result"].as_str().unwrap_or_default()
+        )
+    };
+    said + "\nThis case accepts only DECISION: answer.\n"
 }
 
 /// The file of a safety-net case, the unit it held and what to answer (R-111).
@@ -300,7 +312,7 @@ pub fn case_prompt(
     text += &question_part(events, case);
     text += &no_rule_part(events, case);
     text += &edit_part(events, project, plan, case);
-    text += &refused_part(events, case);
+    text += &signal_part(events, case);
     text += &safety_net_part(events, case);
     text += &declined_part(events, case);
     text += &counter_part(events, project);

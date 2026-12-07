@@ -35,6 +35,8 @@ pub enum CaseKind {
     Edit,
     /// A counter signal whose action was refused: the case's unit field holds the counter id (R-090).
     CounterRefused,
+    /// A reached counter whose action is due: the case's unit field holds the counter id (R-090).
+    CounterDue,
     /// A hot spot that held a unit for want of a safety net: the case's unit field holds the spot path (R-111).
     SafetyNet,
     /// A version the owner said no to: the case's unit field holds `version:<number>` (R-081).
@@ -56,6 +58,7 @@ impl CaseKind {
             Self::Redirected => "redirected",
             Self::Edit => "edit",
             Self::CounterRefused => "counter_refused",
+            Self::CounterDue => "counter_due",
             Self::SafetyNet => "safety_net",
             Self::DeclinedVersion => "declined_version",
         }
@@ -72,7 +75,7 @@ pub struct Case {
 
 /// The open cases of the project: at most one per plan unit, in plan order,
 /// then one per item of the current wave that has no unit, in item order,
-/// then one per proposed edit and one per refused counter signal, in journal order,
+/// then one per proposed edit and one per refused or due counter signal, in journal order,
 /// then one per held spot that the plan has no safety-net item for,
 /// then one per declined version, in journal order.
 pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case> {
@@ -132,12 +135,16 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
     });
     let signals = events.iter().map(Recorded::event);
     let signals = signals.filter(|e| e.kind == "counter_reached" && e.project == project);
-    let refused = signals.filter_map(|e| {
+    let counted = signals.filter_map(|e| {
         let data = e.data.as_ref()?;
-        data.get("result")?.as_str()?.starts_with("refused").then_some(())?;
+        let kind = match data.get("result")?.as_str()? {
+            "due" => CaseKind::CounterDue,
+            result if result.starts_with("refused") => CaseKind::CounterRefused,
+            _ => return None,
+        };
         Some(Case {
             unit: data.get("counter")?.as_str()?.to_string(),
-            kind: CaseKind::CounterRefused,
+            kind,
             seq: e.seq,
         })
     });
@@ -170,7 +177,7 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
         .chain(
             uncomposed
                 .chain(edits)
-                .chain(refused)
+                .chain(counted)
                 .chain(held)
                 .chain(declined)
                 .filter(|case| !handled(case)),
