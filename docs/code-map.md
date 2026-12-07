@@ -300,6 +300,7 @@
 | `crates/kapel-runs/src/outcome.rs` | Starting and ending a run: green and red leave the list, no result returns it to waiting (R-064). |
 | `crates/kapel-runs/src/parts.rs` | Splits a long suite into parts that each fit a time limit (R-071). |
 | `crates/kapel-runs/src/prepare.rs` | Gate prepare step: dependencies are downloaded outside the sandbox without project code (R-077). |
+| `crates/kapel-runs/src/pydeps.rs` | What a Python project declares as third-party dependencies, read as data (R-077, R-110). |
 | `crates/kapel-runs/src/run.rs` | Run kinds and strict requirements (R-065, R-069). |
 | `crates/kapel-runs/src/sandbox.rs` | Gate sandbox: the bubblewrap command with only the step's folders writable (R-077, R-053). |
 | `crates/kapel-runs/src/slotwait.rs` | A wait for a run slot is a list entry with a threshold (R-072). |
