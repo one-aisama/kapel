@@ -239,11 +239,11 @@ impl<L: Live> Backend<L> {
             (Query::ProjectMetrics { .. }, Some(p)) => {
                 let rules = self.live.rules(p);
                 let mut lines = metrics::lines(events, p, now_ms, &rules)?;
-                if let Some((requirements, files)) = self.live.main_texts(p) {
-                    let table = table_of(events, p, &requirements, &files);
-                    if let Some(table) = table.map_err(|e| Refusal::Unavailable(e.to_string()))? {
-                        metrics::fill_untested(&mut lines, &table);
-                    }
+                // A table that cannot be built leaves its line not checked.
+                if let Some((requirements, files)) = self.live.main_texts(p)
+                    && let Ok(Some(table)) = table_of(events, p, &requirements, &files)
+                {
+                    metrics::fill_untested(&mut lines, &table);
                 }
                 Page::ProjectMetrics(lines)
             }
@@ -718,6 +718,23 @@ mod tests {
             entry.figure = MetricFigure::Share { part: 1, whole: 3 };
         }
         assert_eq!(filled, bare);
+        // The second record does not start from the value the first one left: no table can be built.
+        let broken = json!({"level": "project", "name": "req_characteristics", "was": "on", "became": "off",
+            "who": "center", "why": "again"});
+        put(&mut core, "declared_setting_changed", None, broken.clone())?;
+        put(&mut core, "declared_setting_changed", None, broken)?;
+        let coverage = Query::ProjectCoverage { project: "p".into() };
+        let refused = Backend::new(MainBranch).page_at(&core, &coverage, 0);
+        assert!(matches!(refused, Err(Refusal::Unavailable(_))), "{refused:?}");
+        let broken_table = Backend::new(MainBranch).page_at(&core, &query, 0);
+        let bare = Backend::new(NoLive).page_at(&core, &query, 0);
+        let (Ok(Page::ProjectMetrics(shown)), Ok(Page::ProjectMetrics(bare))) = (broken_table, bare) else {
+            return Err("no metrics page".into());
+        };
+        assert_eq!(shown, bare);
+        let line = shown.iter().find(|l| l.name == name).ok_or("no line")?;
+        let figures: Vec<_> = line.entries.iter().map(|e| e.figure.clone()).collect();
+        assert_eq!(figures, [MetricFigure::NotChecked]);
         Ok(())
     }
 
