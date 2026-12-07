@@ -33226,3 +33226,45 @@ files = ["templates/default-system/checks/static_analysis.sh", "crates/kapel/src
 size = 60
 check = "cargo test -p kapel"
 what = """In templates/default-system/checks/static_analysis.sh typescript stack: use node_modules/.bin/eslint if present, else the program in KAPEL_ESLINT; with the project's own eslint config file (eslint.config.* or .eslintrc*) use it, else pass --config $KAPEL_ESLINT_CONFIG when the prepared eslint is used; with neither program it stays missing-tool eslint. Update the script tests in defaultsystem.rs."""
+
+# ---------- units added by a sub-center for item P-089: SC-146: non-blocking review notes (R-051)
+
+[[unit]]
+id = "U-3004"
+item = "P-089"
+title = "An open outside session keeps its session line and takes part in stepping"
+deps = []
+files = ["crates/kapel-tui/src/app.rs", "crates/kapel-tui/src/screen/conversation.rs"]
+size = 50
+check = "cargo test -p kapel-tui"
+what = """Review note: with an outside session open as the work area, the session line (screen/conversation.rs) says 'no session' and 0/N, and switch_session in app.rs skips outside sessions, because both use sessions(). Use all_sessions() there only when the current id starts with 'outside/'; other cases keep sessions() so that no outside listing is asked. Tests."""
+
+[[unit]]
+id = "U-3005"
+item = "P-089"
+title = "The peek panel has no dangling dot for a session without details"
+deps = ["U-3004"]
+files = ["crates/kapel-tui/src/pages/sessions.rs"]
+size = 30
+check = "cargo test -p kapel-tui"
+what = """Review note: in the peek panel of the Sessions page the separator is printed even when every following value is empty (an outside session shows 'name  ·  '). Print separators only between non-empty values. Test."""
+
+[[unit]]
+id = "U-3006"
+item = "P-089"
+title = "Marking a check does not collapse the opened jobs of the project card"
+deps = ["U-3005"]
+files = ["crates/kapel-tui/src/pages/card/journal.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 50
+check = "cargo test -p kapel-tui"
+what = """Review note: Enter on a check row of the Journal tab clears win.open, the set the Jobs tab of the same card window uses for jobs opened in place, and the check name stays in that set afterwards. Keep the pending check without touching other entries and remove it after the edit. Also name the check in the reason prompt. Test."""
+
+[[unit]]
+id = "U-3007"
+item = "P-089"
+title = "The /word command test sees which verdict, target and reason reach the source"
+deps = ["U-2907", "U-3006"]
+files = ["crates/kapel-tui/src/screen/slash.rs"]
+size = 50
+check = "cargo test -p kapel-tui"
+what = """Review note: the slash test of /word runs against the sample, which ignores target, verdict and text, so swapping yes and no would pass. Add a test with a recording source that checks '/word security_ban no t reason text' reaches the source with that target, verdict no and the text."""
