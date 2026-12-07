@@ -30,7 +30,8 @@ pub fn counter_settings(events: &[Recorded], project: &str) -> Result<CounterSet
 }
 
 /// Rebuilds the counter: one failure per attempt (closed by `run_finished`) with a red gate result or a rejected
-/// review, and one per failed merge. The cuts are the center cuts in a row that led to the unit.
+/// review or nothing handed in, and one per failed merge. The owner's answer that releases the unit restarts the
+/// failures. The cuts are the center cuts in a row that led to the unit.
 pub fn unit_counter(events: &[Recorded], project: &str, unit: &str) -> Result<UnitFailures, SettingsLogError> {
     let settings = counter_settings(events, project)?;
     let cuts = cuts_in_a_row(events, project, unit);
@@ -39,18 +40,45 @@ pub fn unit_counter(events: &[Recorded], project: &str, unit: &str) -> Result<Un
         ..UnitCounter::default()
     };
     let mut action = CounterAction::Continue;
-    let mut fail = |failed: Option<Vec<String>>| {
+    let fail = |counter: &mut UnitCounter, action: &mut CounterAction, failed: Option<Vec<String>>| {
         if let Some(steps) = failed {
-            action = counter.record(&settings, "unit", RunOutcome::Red, &steps);
+            *action = counter.record(&settings, "unit", RunOutcome::Red, &steps);
         }
     };
     // The failed step names of the attempt that is still open; `None` while it has not failed.
     let mut attempt: Option<Vec<String>> = None;
-    let own = events.iter().map(Recorded::event);
-    for event in own.filter(|e| e.project == project && e.unit.as_deref() == Some(unit)) {
+    // Nothing handed in by the run whose `run_finished` is still to come.
+    let mut handless: Option<Vec<String>> = None;
+    // The ids of the project's inbox items.
+    let mut items = Vec::new();
+    for event in events.iter().map(Recorded::event) {
         let data = event.data.clone().unwrap_or_default();
+        let own = event.project == project;
+        if own && event.kind == "inbox_item_added" {
+            items.push(data["id"].clone());
+        }
+        // The answer is recorded outside the unit, so it names the unit and the item in its data.
+        if event.kind == "inbox_item_answered" && data["unit_to_release"] == unit && items.contains(&data["item_id"]) {
+            // The open failures happened before the answer: a cut they ask for still counts.
+            fail(&mut counter, &mut action, attempt.take());
+            fail(&mut counter, &mut action, handless.take());
+            counter.resolve();
+            action = CounterAction::Continue;
+        }
+        if !own || event.unit.as_deref() != Some(unit) {
+            continue;
+        }
         match event.kind.as_str() {
-            kind::RUN_FINISHED => fail(attempt.take()),
+            kind::RUN_FINISHED => {
+                fail(&mut counter, &mut action, attempt.take());
+                attempt = handless.take();
+            }
+            "executor_gave_up" => {
+                handless.get_or_insert_with(|| vec!["no_hand_in".to_string()]);
+            }
+            "executor_unclear" => {
+                handless.get_or_insert_with(|| vec!["unclear".to_string()]);
+            }
             "gate_result" if data["outcome"] == "red" => {
                 let names = data["failed_steps"].as_array().into_iter().flatten();
                 let names = names.filter_map(|n| n.as_str().map(str::to_string));
@@ -60,13 +88,14 @@ pub fn unit_counter(events: &[Recorded], project: &str, unit: &str) -> Result<Un
                 attempt.get_or_insert_default().push("review".to_string());
             }
             "merge_failed" => {
-                fail(attempt.take());
-                fail(Some(vec!["merge".to_string()]));
+                fail(&mut counter, &mut action, attempt.take());
+                fail(&mut counter, &mut action, Some(vec!["merge".to_string()]));
             }
             _ => {}
         }
     }
-    fail(attempt);
+    fail(&mut counter, &mut action, attempt);
+    fail(&mut counter, &mut action, handless);
     let returns_left = counter.returns_left(&settings);
     Ok(UnitFailures {
         counter,
@@ -159,6 +188,41 @@ mod tests {
         change_setting(&mut core, &mut settings, "p", "stuck_red_attempts", 2, "owner", "w", 1)?;
         let after = unit_counter(core.events_after(0), "p", "U-1")?;
         assert_eq!(after.action, CounterAction::CutFiner);
+        Ok(())
+    }
+
+    /// One run that ends with nothing handed in.
+    fn no_hand_in(end: &'static str) -> [(&'static str, Value); 2] {
+        [(end, json!({})), (kind::RUN_FINISHED, json!({}))]
+    }
+
+    #[test]
+    fn runs_with_nothing_handed_in_count_and_the_owners_answer_restarts_them() -> R {
+        let gave_up = no_hand_in("executor_gave_up");
+        let (_dir, mut core) = journal("handless", &[gave_up.clone(), gave_up.clone()].concat())?;
+        for (end, data) in no_hand_in("executor_unclear") {
+            core.record(draft_in("p", end, Role::Program, Some("U-1"), data))?;
+        }
+        assert_eq!(
+            unit_counter(core.events_after(0), "p", "U-1")?.action,
+            CounterAction::CutFiner
+        );
+        let (_dir, mut core) = journal("answer", &[gave_up.clone(), gave_up.clone(), gave_up].concat())?;
+        for (project, id) in [("other", "i-other"), ("p", "i-own")] {
+            core.record(draft_in(
+                project,
+                "inbox_item_added",
+                Role::Program,
+                None,
+                json!({"id": id}),
+            ))?;
+        }
+        for (id, want) in [("i-other", CounterAction::CutFiner), ("i-own", CounterAction::Continue)] {
+            let data = json!({"item_id": id, "unit_to_release": "U-1"});
+            core.record(draft_in("kapel", "inbox_item_answered", Role::Owner, None, data))?;
+            let got = unit_counter(core.events_after(0), "p", "U-1")?;
+            assert_eq!((got.action, got.counter.cuts), (want, 1), "{id}");
+        }
         Ok(())
     }
 }
