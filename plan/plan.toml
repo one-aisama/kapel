@@ -35115,3 +35115,45 @@ files = ["crates/kapel-runs/src/pyuv.rs"]
 size = 50
 check = "cargo test -p kapel-runs"
 what = """Add to pyuv.rs the draft's symlink-refusal test and the real uv test with a local wheel (skipped with a note only if uv is absent from the path; look for uv also in the home's .local/bin so the gate runs it)."""
+
+# ---------- units added by a sub-center for item P-051: SC-160: planning pass 3 item 1, the program's diff checks run at hand-in, before the review
+
+[[unit]]
+id = "U-3177"
+item = "P-051"
+title = "R-050: one function judges the diff checks of a commit, for the gate and for hand-in"
+deps = []
+files = ["crates/kapel-wire/src/gatepath.rs", "crates/kapel-wire/src/codegate.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """In gatepath.rs move the part of settle_unit_gate that computes the diff steps (weakened tests, weakened types, traceability, unit size, formatting) and records the code_check events (also the switched-off ones) into one public function `diff_steps(core, input, tip, limits) -> Result<Vec<StepResult>, GatePathError>`; settle_unit_gate calls it and behaves as before. No duplicated logic. Make the step names the weakened-tests step uses public (codegate TESTS_STEP) so a caller can tell it apart. Test: diff_steps on a commit over the size limit gives a red 'unit size' step with no gate result and no verdict, and a settle of the same commit afterwards keeps that size step."""
+
+[[unit]]
+id = "U-3178"
+item = "P-051"
+title = "R-050: a signal ends an attempt red on its diff checks with no review"
+deps = []
+files = ["crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/gated.rs", "crates/kapel-wire/src/gateresult.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Add Signal::DiffRed { unit, steps: Vec<StepResult>, commit, env_version } to the build loop. In its step (batched, like Gated): end the unit's open run Red through end_run (AtGate), record the gate_result of a mark made of these steps for Fingerprint::of(commit, env_version) (record_gate_result), move the unit back to Running as a red gate does, run counteract, answer NeedsCenter. No review_verdict is recorded (it would count as a failed review and open the size tolerance of a fix round). Put the function in gated.rs next to gated(). Tests: the unit is Running with no open run, a red gate_result names the failed step, no review_verdict, the unit counter counts one failure; a unit that is not running is refused."""
+
+[[unit]]
+id = "U-3179"
+item = "P-051"
+title = "R-050: what follows the diff checks of a handed-in commit"
+deps = ["U-3177", "U-3178"]
+files = ["crates/kapel/src/handindiff.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """New module crates/kapel/src/handindiff.rs. A small desk `DiffDesk` keeps the sessions that already got a diff red back. Its method takes core, the project name, a GateInput (kapel_wire::gatepath), the plan limits, the session number and whether the session is still open; it calls gatepath::diff_steps and answers: Pass (all green); SendBack(message naming the failed steps and their findings from the code_check events, asking to fix, commit all work and end the turn) for the first red of an open session; for a later red or a closed session: Red(Signal::DiffRed ..) when a step other than weakened tests is red, and Pass when only the weakened tests step is red (the separate review of R-054 judges those, so the reviewer must start). Checks that cannot be read give Pass with a line on stderr (the gate judges them). Unit tests on a small real repository for each answer."""
+
+[[unit]]
+id = "U-3180"
+item = "P-051"
+title = "R-050: a hand-in passes the diff checks before any review starts"
+deps = ["U-3179"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/tests/diff_handin.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Wire DiffDesk into feed.rs turn_ended, in the TurnEnd::HandIn branch after the refusal check and before the fast checks and the hand-in, for every project with or without a [fast] table. SendBack: send the message to the session and keep it open (like the fast checks). Red: push the DiffRed signal instead of HandedIn, so no reviewer and no gate start; the session is closed as usual. Pass: go on as before. Parents come from the plan item of the unit, limits from the plan settings. End-to-end test crates/kapel/tests/diff_handin.rs in the style of tests/fast_checks.rs but compact (at most 100 added lines): the PLAN sets a very small unit size limit, no [fast] table, the stand-in executor first commits a code file over the limit, then on the message naming 'unit size' amends to a small one; the journal shows no reviewer session before the second commit, and result_handed_in only for the second one."""
