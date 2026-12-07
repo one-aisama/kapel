@@ -513,6 +513,8 @@ impl<L: Live> Pages for Backend<L> {
             Action::SessionCommand { session, command, args } => {
                 sessionactions::command(core, live, session, command, args)
             }
+            Action::InterruptSession { session } => sessionactions::interrupt(core, live, session),
+            Action::CloseSession { session } => sessionactions::close(core, live, session),
             Action::GiveWord {
                 project,
                 kind,

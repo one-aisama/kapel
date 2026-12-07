@@ -190,6 +190,14 @@ pub enum Action {
         command: String,
         args: Vec<String>,
     },
+    /// The owner interrupts the running turn of a session by its number (R-125).
+    InterruptSession {
+        session: String,
+    },
+    /// The owner closes a session by its number (R-125).
+    CloseSession {
+        session: String,
+    },
     /// A word of the owner that no page of a step or notification asks for; `kind` is the machine name of the word kind (R-020).
     GiveWord {
         project: String,
@@ -376,6 +384,8 @@ mod tests {
                 command: s(),
                 args: vec![s()],
             },
+            Action::InterruptSession { session: s() },
+            Action::CloseSession { session: s() },
             Action::GiveWord {
                 project: s(),
                 kind: s(),
