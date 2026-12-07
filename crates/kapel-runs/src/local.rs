@@ -25,6 +25,7 @@ use crate::listfetch::curl_fetch;
 use crate::listfetch::{Lists, fetch_lists};
 use crate::prepare::Prepare;
 use crate::sandbox::{BuildDir, Sandbox};
+use crate::stacktools::absent_tool;
 use crate::store::ProjectStore;
 use crate::storeuse::StoreLock;
 use crate::toolmiss::{REPORT_VAR, TOOL_MISSING_EXIT, read_report};
@@ -237,7 +238,7 @@ pub fn run_gate_telling(
         }
         let (told, report) = with_report(&listed);
         let mut tool_missing = false;
-        let told_back = (crashed, busy, unstarted, &mut tool_missing);
+        let told_back = (crashed, busy, unstarted, &mut tool_missing, &mut run.missing_tools);
         result.exit = exit_of(folder, step, limiter, &told, cancel, told_back);
         if let Some(report) = report {
             run.missing_tools.extend(taken_report(&report));
@@ -419,7 +420,13 @@ fn exit_of(
     limiter: &Limiter,
     sandbox: &Sandbox,
     cancel: Option<&AtomicBool>,
-    (crashed, limiter_busy, unstarted, tool_missing): (&mut Vec<Crashed>, &mut bool, &mut Vec<Unstarted>, &mut bool),
+    (crashed, limiter_busy, unstarted, tool_missing, missing_tools): (
+        &mut Vec<Crashed>,
+        &mut bool,
+        &mut Vec<Unstarted>,
+        &mut bool,
+        &mut Vec<String>,
+    ),
 ) -> Option<i32> {
     if step.timeout_secs == 0 || is_set(cancel) {
         return None;
@@ -483,6 +490,18 @@ fn exit_of(
         unstarted.push(Unstarted {
             step: step.name.clone(),
             text,
+        });
+        return None;
+    }
+    // A stack tool that the device does not have says nothing about the commit (R-058).
+    if !busy
+        && code == 127
+        && let Some(tool) = absent_tool(&step.run, &sandbox.host.path)
+    {
+        missing_tools.push(tool.to_owned());
+        unstarted.push(Unstarted {
+            step: step.name.clone(),
+            text: format!("{tool} is not on this device"),
         });
         return None;
     }
@@ -1633,6 +1652,24 @@ mod tests {
         assert_eq!(got.missing_tools, ["sample"]);
         assert!(got.crashed.is_empty());
         assert_eq!(std::fs::read_dir(&out.0)?.count(), 0);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_stack_tool_not_on_the_device_is_no_result() -> std::io::Result<()> {
+        let folder = Folder::new("stack-tool")?;
+        let mut sandbox = Sandbox::default();
+        sandbox.host.path = "/usr/bin:/bin".into();
+        let report = |run: &str| run_gate_report(&folder.0, &[step(run, false)], &Limiter::default(), &sandbox);
+        let got = report("uv sync");
+        let unstarted = Unstarted {
+            step: "uv sync".to_owned(),
+            text: "uv is not on this device".to_owned(),
+        };
+        assert_eq!((got.gate.steps[0].exit, got.unstarted), (None, vec![unstarted]));
+        assert_eq!((got.missing_tools, got.crashed), (vec!["uv".to_owned()], Vec::new()));
+        assert_eq!(report("nosuchprogram").gate.steps[0].exit, Some(127));
         Ok(())
     }
 
