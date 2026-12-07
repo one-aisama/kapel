@@ -25,6 +25,7 @@ use kapel_wire::reviewcounter::review_counter;
 use kapel_wire::session::{record_created, registry_of};
 use kapel_wire::subcentercase::case_owner;
 use kapel_wire::subcenterreport::unread_reports;
+use kapel_wire::systemcounters::count_system_counters;
 use kapel_wire::unitcounter::counter_settings;
 use kapel_wire::viewchange::ViewRequest;
 use kapel_wire::waveanswer;
@@ -96,8 +97,14 @@ impl CenterDesk {
         if self.parts.project.roles.center.is_none() {
             return;
         }
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        // A reached threshold is recorded before the events are read, so it is a case of this look (R-090).
+        let now_ms = u64::try_from(now.as_millis()).unwrap_or(u64::MAX);
+        if let Err(e) = count_system_counters(core, &project, now_ms) {
+            eprintln!("kapel: cannot count the system counters of {project}: {e}");
+        }
         let events = core.events_after(0).to_vec();
-        let now_secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let now_secs = now.as_secs();
         let turn = center_turn(&events, &project, now_secs);
         if let Some(ViewCall { number, .. }) = &self.view {
             if limited_session(core, &events, number, now_secs).is_some() {
@@ -550,7 +557,9 @@ mod tests {
     use kapel_system::connection::{Connection, added_event};
     use kapel_wire::active::{ActiveKind, record_active_started};
     use kapel_wire::centerhandover::center_links;
+    use kapel_wire::projectlife::switch_project_system;
     use kapel_wire::status::record_move_in;
+    use kapel_wire::systemauthored::apply_authored;
     use kapel_wire::viewchange::record_request;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
@@ -726,6 +735,35 @@ mod tests {
         assert_eq!((called(&core, "center_decision"), desk.open.is_none()), (1, true));
         desk.advance(&mut core, UsageReading { percent: 10 });
         assert_eq!((called(&core, "center_called"), desk.open.is_none()), (1, true));
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_system_counter_at_its_threshold_is_recorded_and_called_as_a_case() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, mut core, mut parts) = stuck_unit("system-counter")?;
+        parts.plan = kapel_plan::parse_plan("wave=1\n").map_err(|e| format!("{e:?}"))?;
+        let body = "threshold = 2\naction = 'cut'\nevent = 'gate'\nwindow_days = 1\n[filter]\nresult = 'red'";
+        let file = json!({
+            "name": "web", "logic": "build in steps", "plan_template": "template",
+            "steps": [], "rules": [], "utilities": [], "hooks": [], "watchers": [],
+            "counters": [{"id": "reds", "description": "red gates", "location": "counters/reds", "body": body}],
+            "package": {"version": 1, "docs": [], "elements": [{"id": "guard", "kind": "guard",
+                "class": "quality", "topic": "other", "enabled": true, "text": "run"}]},
+        });
+        apply_authored(&mut core, "system-1", None, &file.to_string())?;
+        list_connections(&mut core)?;
+        let owner = event("demo", CONNECTIONS_SET, Role::Owner, None, json!(null)).who;
+        switch_project_system(&mut core, "demo", owner, "web")?;
+        for _ in 0..2 {
+            core.record(event("demo", "gate", Role::Program, None, json!({"result": "red"})))?;
+        }
+        let mut desk = CenterDesk::new(parts, 80);
+        desk.advance(&mut core, UsageReading { percent: 10 });
+        assert_eq!(
+            (called(&core, "counter_reached"), called(&core, "center_called")),
+            (1, 1)
+        );
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
