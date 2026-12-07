@@ -199,6 +199,13 @@ mod tests {
         }
         let kinds = ["edit_proposed", "project_note", "inbox_item_added"];
         assert_eq!(kinds.map(|k| count(&core, k)), [3, 1, 1]);
+        // The first part goes over the limit too: still one item, named after the original unit.
+        record_findings(&mut core, "web", "U-1-1", "def", REVIEW)?;
+        assert_eq!(kinds.map(|k| count(&core, k)), [3, 3, 1]);
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        let item = events.find(|e| e.kind == "inbox_item_added");
+        let id = item.and_then(|e| e.data.as_ref()).map(|d| d["id"].clone());
+        assert_eq!(id, Some(json!("edit-notes-web-U-1")));
         Ok(())
     }
 
