@@ -543,23 +543,38 @@ mod tests {
 
     #[test]
     fn release_rows_are_per_channel_and_the_untested_share_is_not_checked() -> Result<(), Box<dyn Error>> {
+        let work = |unit: &str| ev("work", json!({"unit": unit, "commit": "a"}));
+        let green = |unit: &str| ev("snapshot_green", json!({"commit": "m", "data": {"units": [unit]}}));
         let publish = ev(
             "version_published",
             json!({"data": {"version": "0.1.0", "commit": "m"}}),
         );
+        let release = ev("version_released", json!({"data": {"version": "0.1.0"}}));
+        let other = |mut e: Value| {
+            e["project"] = "q".into();
+            e
+        };
         let recs = written(
             "releases",
             vec![
-                ev("work", json!({"unit": "U-1", "commit": "a"})),
-                ev("snapshot_green", json!({"commit": "m", "data": {"units": ["U-1"]}})),
-                publish,
+                other(work("U-1")),
+                work("U-1"),
+                green("U-1"),
+                publish.clone(),
+                release.clone(),
+                other(work("U-2")),
+                other(green("U-2")),
+                other(publish),
+                other(release),
             ],
         )?;
         let at = |i: usize| recs.get(i).map_or(0, Recorded::at_ms);
-        let rows = report(&recs, "p", at(2) + 1, 3600, ALL, &[]);
+        let rows = report(&recs, "p", at(8) + 1, 3600, ALL, &[]);
         let num = |n: u64| Some(MetricValue::Number(n as f64));
-        assert_eq!(value(&rows, MetricId::CommitToRelease, "fast"), num(at(2) - at(0)));
+        assert_eq!(value(&rows, MetricId::CommitToRelease, "fast"), num(at(3) - at(1)));
         assert_eq!(value(&rows, MetricId::ReleasesPerPeriod, "fast"), num(1));
+        assert_eq!(value(&rows, MetricId::CommitToRelease, "stable"), num(at(4) - at(1)));
+        assert_eq!(value(&rows, MetricId::ReleasesPerPeriod, "stable"), num(1));
         let untested = value(&rows, MetricId::UntestedRequirementShare, "");
         assert_eq!(untested, Some(MetricValue::NotChecked));
         Ok(())
