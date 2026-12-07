@@ -19,7 +19,7 @@ use kapel_project::fastchecks::Mutants;
 use kapel_project::localproject::LocalProject;
 use kapel_project::registry::registry;
 use kapel_runs::local::{GateRun, Limiter, Step, run_gate_telling};
-use kapel_runs::sandbox::Sandbox;
+use kapel_runs::sandbox::{BuildDir, Sandbox};
 use kapel_wire::declaredvalue::effective_settings;
 use kapel_wire::knownredlog::known_red;
 use kapel_wire::quarantinelog::replay;
@@ -210,6 +210,9 @@ fn judge_known(
         run.crashed.extend(rest.crashed);
         run.unstarted.extend(rest.unstarted);
         run.limiter_busy |= rest.limiter_busy;
+        run.missing_tools.extend(rest.missing_tools);
+        run.missing_tools.sort();
+        run.missing_tools.dedup();
     }
 }
 
@@ -262,11 +265,20 @@ pub(crate) fn spawn_gate_telling(
             let path = file.to_string_lossy().into_owned();
             sandbox.vars.insert("KAPEL_QUARANTINED".to_owned(), path);
         }
+        // The report of a missing tool lies in a build folder; only a cargo project gets one of its own.
+        let reports = (!folder.join("Cargo.toml").exists()).then(|| folder.with_extension("reports"));
+        if let Some(path) = reports.as_ref().filter(|path| std::fs::create_dir_all(path).is_ok()) {
+            sandbox.build = Some(BuildDir {
+                var: "KAPEL_BUILD".to_owned(),
+                path: path.clone(),
+            });
+        }
         let mut busy = false;
         let expanded = suites.expand(steps.clone(), &folder, &units, &limiter, &sandbox, &mut busy);
         if busy {
             // A failed removal must not change the result of the gate.
             drop(std::fs::remove_dir_all(&folder));
+            drop(reports.map(std::fs::remove_dir_all));
             return unrun(&steps, true);
         }
         let mut steps = expanded;
@@ -337,6 +349,7 @@ pub(crate) fn spawn_gate_telling(
             run.limiter_busy |= busy;
             run.gate.steps.push(StepResult { name, exit });
         }
+        drop(reports.map(std::fs::remove_dir_all));
         // A red gate keeps its folder, so the cause stays to be read; a failed removal must not
         // change the result of the gate.
         if run.limiter_busy || run.gate.outcome() != RunOutcome::Red {
