@@ -501,7 +501,7 @@
 | `crates/kapel-tui/src/screen/help.rs` | The help window: the keys of the interface, over everything until any key (R-121). |
 | `crates/kapel-tui/src/screen/home.rs` | The home screen: a centred box with the menu, and a tip line (R-120). |
 | `crates/kapel-tui/src/screen/input.rs` | Keys of the screen when no window is open: the home menu and the input line (R-121, R-125). |
-| `crates/kapel-tui/src/screen/inputbox.rs` | The input box: the typed text, with model, effort and connection on its lower border (R-125). |
+| `crates/kapel-tui/src/screen/inputbox.rs` | The input box: the typed text, with model, effort, connection, role and permissions on its lower border (R-125). |
 | `crates/kapel-tui/src/screen/mod.rs` | The screen: the home screen or the work area, the footer, the windows and help (R-120, R-129). |
 | `crates/kapel-tui/src/screen/slash.rs` | The command list above the input: the commands, their matching, keys, run and drawing (R-120, R-121). |
 | `crates/kapel-tui/src/screen/top.rs` | The top line: the place of the session, notifications, context and the menu (R-123). |
