@@ -35755,3 +35755,75 @@ files = ["crates/kapel/src/planwatch.rs", "crates/kapel/src/drive.rs", "crates/k
 size = 90
 check = "cargo test -p kapel"
 what = """When an edit of the plan file does not parse, PlanWatch::poll tells only stderr. Raise one owner notification 'the plan file does not parse: <error>; the last read plan stays in force', once per file content (an id that carries a stable fingerprint of the content, so a restart does not repeat it; the fingerprint code of the gate notification can be reused). The poll gives the error to the driver, which records the item; secrets rules of the journal apply. Tests: a broken edit raises one item, the same content raises no second one, another broken content raises a new one, and the old plan stays in force."""
+
+# ---------- units added by a sub-center for item P-092: SC-150: faults named in non-blocking review notes (R-051)
+
+[[unit]]
+id = "U-3235"
+item = "P-092"
+title = "A package-lock the audit cannot read gives no result, never a silent pass (R-158)"
+deps = []
+files = ["templates/default-system/checks/dependency_audit.sh", "templates/default-system/checks/dependency_age.sh", "crates/kapel/src/defaultsystem.rs"]
+size = 60
+check = "cargo test -p kapel defaultsystem"
+what = """Review note of U-3127: a package-lock.json of lockfile version 1 (only a dependencies section) or a minified one yields no packages and dependency_audit.sh and dependency_age.sh pass without a word. Such a file gives no result (exit 69, note with the reason, missing-tool report line), as the licence check does. Tests that fail before the fix."""
+
+[[unit]]
+id = "U-3236"
+item = "P-092"
+title = "A setup.py beside a manifest that declares nothing is not read as no dependencies (R-158)"
+deps = ["U-3235"]
+files = ["templates/default-system/checks/dependency_audit.sh", "templates/default-system/checks/dependency_age.sh", "crates/kapel/src/defaultsystem.rs"]
+size = 50
+check = "cargo test -p kapel defaultsystem"
+what = """Review note of U-3220: a pyproject.toml holding only [build-system], or a setup.cfg used only for tool settings, next to a setup.py gets '0 packages checked: no third-party dependency'. When setup.py is present and no pyproject.toml, setup.cfg, requirements file or lock actually declares packages or an explicit dependency list, give the no-result reason 'dependencies declared only in setup.py'."""
+
+[[unit]]
+id = "U-3237"
+item = "P-092"
+title = "A failed eslint run says why (R-158)"
+deps = ["U-3236"]
+files = ["templates/default-system/checks/static_analysis.sh", "crates/kapel/src/defaultsystem.rs"]
+size = 40
+check = "cargo test -p kapel defaultsystem"
+what = """Review note of U-3003: static_analysis.sh filters eslint output through sed -n, so a configuration failure is red with no reason. When eslint exits non-zero and no finding line was made, print the end of its output as a finding line naming eslint."""
+
+[[unit]]
+id = "U-3238"
+item = "P-092"
+title = "The SBOM keeps a Poetry dependency whose name ends in path (R-159)"
+deps = []
+files = ["templates/default-system/checks/release-sbom.sh", "crates/kapel/src/defaultrel.rs"]
+size = 30
+check = "cargo test -p kapel defaultrel"
+what = """Review note of U-3208: the Poetry rule in release-sbom.sh that skips path dependencies matches 'path =' anywhere, so a dependency such as jsonpath is dropped. Match only the path key inside the value table. Test that fails before the fix."""
+
+[[unit]]
+id = "U-3239"
+item = "P-092"
+title = "The notice for a check without a result does not offer to install a list (R-158)"
+deps = []
+files = ["crates/kapel/src/wire_toolmiss.rs"]
+size = 60
+check = "cargo test -p kapel wire_toolmiss"
+what = """Review note of U-3129: the check scripts report 'nothing-to-analyse', 'advisory-list' and 'registry-list' in the missing-tool report, and wire_toolmiss.rs then tells the owner it could not install such a name. For these names the notice says the check had no result and why (nothing to analyse; no usable advisory or registry list), with the same answer of switching the check off."""
+
+[[unit]]
+id = "U-3240"
+item = "P-092"
+title = "A node installed outside the system folders is visible in the gate sandbox (R-158)"
+deps = []
+files = ["crates/kapel-runs/src/stacktools.rs"]
+size = 80
+check = "cargo test -p kapel-runs stacktools"
+what = """Review note of U-3000: stack_tools shows only python and uv in the sandbox, so with node from a user folder the installed eslint fails on '#!/usr/bin/env node'. Show the install folder of the host's node read-only and lead PATH to it, the same way the other stack tools are shown; never a whole home folder."""
+
+[[unit]]
+id = "U-3241"
+item = "P-092"
+title = "The sandbox never binds a folder over /usr for the python of a check tool (R-158)"
+deps = []
+files = ["crates/kapel-runs/src/sandbox.rs"]
+size = 40
+check = "cargo test -p kapel-runs sandbox"
+what = """Review note of U-3048: when /usr/bin or /usr/local/bin python3 is itself a link to a uv python, the venv links through it and the added bind can hide /usr or /usr/local inside the sandbox. Bind only a folder inside uv's python folder. Test."""
