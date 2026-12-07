@@ -8,6 +8,7 @@ use std::thread::JoinHandle;
 
 use kapel_code::mutants::LineRef;
 use kapel_env::declared::Value;
+use kapel_gate::knownfindings::KnownFindings;
 use kapel_gate::knownred::KnownRed;
 use kapel_gate::place::{Finding, Place};
 use kapel_gate::steps::{StepResult, outcome_of};
@@ -21,12 +22,13 @@ use kapel_project::registry::registry;
 use kapel_runs::local::{GateRun, Limiter, Step, run_gate_telling};
 use kapel_runs::sandbox::{BuildDir, Sandbox};
 use kapel_wire::declaredvalue::effective_settings;
-use kapel_wire::knownredlog::known_red;
+use kapel_wire::knownredlog::{known_findings, known_red};
 use kapel_wire::quarantinelog::replay;
 use kapel_wire::systemchecks::{SystemCheck, SystemChecksError};
 use kapel_wire::unitclone::create_unit_folder;
 
 use crate::findingsjournal::{self, CheckFindings, Told};
+use crate::judgechecks;
 use crate::mutantlist::BUSY;
 use crate::mutantlist::ListAsk;
 use crate::mutantpick::MutantPick;
@@ -142,6 +144,8 @@ pub(crate) struct FromJournal {
     quarantined: Option<Vec<String>>,
     /// The known red; `None` unless the project is an existing one (R-112).
     known: Option<KnownRed>,
+    /// The known findings of the checks; `None` unless the project is an existing one (R-112).
+    findings: Option<KnownFindings>,
 }
 
 /// The quarantined tests and the known red of `project`.
@@ -157,15 +161,16 @@ pub(crate) fn quarantined(events: &[Recorded], project: &str) -> FromJournal {
     FromJournal {
         quarantined: on.then(|| replay(events, project).1.out_of_gate()),
         known: existing.then(|| known_red(events, project)),
+        findings: existing.then(|| known_findings(events, project)),
     }
 }
 
 /// Judges the red steps of `run` that name failing tests by the quarantined tests (R-150) and the
-/// known red (R-112). A step with only such failures turns green and the steps after it run; each
-/// judgment is told as a note.
+/// known red (R-112), and its red system checks by the known findings. A step with only such
+/// failures turns green and the steps after it run; each judgment is told as a note.
 fn judge_known(
     run: &mut GateRun,
-    (quarantined, known): (&[String], Option<&KnownRed>),
+    (quarantined, known, findings): (&[String], Option<&KnownRed>, Option<&KnownFindings>),
     (folder, steps, limiter, sandbox): (&Path, &[Step], &Limiter, &Sandbox),
     (stop, started): (Option<&AtomicBool>, Option<&Sender<String>>),
     told: Option<(&Sender<Told>, &str, &str)>,
@@ -179,7 +184,8 @@ fn judge_known(
             .into_iter()
             .filter_map(|(name, pass)| (!pass).then_some(name))
             .collect();
-        if outcome_of(step.exit) != RunOutcome::Red || failing.is_empty() {
+        let system = findings.zip(step.name.strip_prefix(SYSTEM_CHECK));
+        if outcome_of(step.exit) != RunOutcome::Red || (failing.is_empty() && system.is_none()) {
             return;
         }
         let mut new = known.map_or_else(|| failing.clone(), |list| list.new_failures(&failing));
@@ -197,6 +203,14 @@ fn judge_known(
             "known red"
         };
         let note = format!("step {}: {what}: {}", step.name, names.join(", "));
+        // A system check is judged by its findings, whatever tests it names.
+        let judged = match system {
+            Some((list, id)) => judgechecks::judge(list, &step.name, id, &text),
+            None => Some((new.is_empty(), check, note)),
+        };
+        let Some((green, check, note)) = judged else {
+            return;
+        };
         if let Some((to, unit, commit)) = told {
             // A feed that is gone journals nothing any more.
             drop(to.send(Told::Findings(CheckFindings {
@@ -209,7 +223,7 @@ fn judge_known(
                 }],
             })));
         }
-        if !new.is_empty() {
+        if !green {
             return;
         }
         step.exit = Some(0);
@@ -302,7 +316,8 @@ pub(crate) fn spawn_gate_telling(
         let (stop, started) = (Some(&*cancel), started.as_ref());
         let mut run = run_gate_telling(&folder, &steps, &limiter, &sandbox, stop, started);
         if judged {
-            let by = (out.as_slice(), from_journal.known.as_ref());
+            let (known, checks) = (from_journal.known.as_ref(), from_journal.findings.as_ref());
+            let by = (out.as_slice(), known, checks);
             let at = (folder.as_path(), steps.as_slice(), &limiter, &sandbox);
             let told = findings.as_ref().map(|to| (to, unit.as_str(), commit.as_str()));
             judge_known(&mut run, by, at, (stop, started), told);
@@ -1069,6 +1084,7 @@ mod tests {
                 FromJournal {
                     quarantined: given,
                     known: None,
+                    findings: None,
                 },
             );
             let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
@@ -1177,7 +1193,11 @@ mod tests {
                 Some(to),
                 None,
                 MutantPick::default(),
-                FromJournal { quarantined, known },
+                FromJournal {
+                    quarantined,
+                    known,
+                    findings: None,
+                },
             );
             let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
             let got: Vec<_> = gate.steps.iter().map(|one| one.exit).collect();
