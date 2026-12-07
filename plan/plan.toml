@@ -33312,3 +33312,122 @@ files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card.rs
 size = 100
 check = "cargo test -p kapel-tui"
 what = """On the page of a work (pages/work.rs) and of a finished work (pages/work/finished.rs) a key (x, with a key hint) asks for one text entry '<rule id> <what happened>' and calls a new CardSource method report_violation(project, rule, place = the unit id, text) (default refuses; Live sends Action::ReportViolation and shows the words of a refusal, which name the known ids; sample accepts). A missing part says the usage and sends nothing. Locales card en and ru. Test that fails before: the keys on a unit page send the action."""
+
+# Item added by a sub-center for the center: SC-149: creation steps and plan gaps of the re-audit
+[[item]]
+id = "P-093"
+title = "Creation steps ask and check what the requirements chain needs"
+parent = ["R-026", "R-027", "R-028", "R-029", "R-140", "R-146", "R-151", "R-154", "R-156"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-093: SC-149: creation steps and plan gaps of the re-audit
+
+[[unit]]
+id = "U-3012"
+item = "P-093"
+title = "The base version reviewer runs on the project's connection"
+deps = []
+files = ["crates/kapel/src/wire_basereview.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_rebaseline.rs"]
+size = 90
+check = "cargo test -p kapel basereview"
+what = """R-140: the Base version review session (first baseline and re-baseline) is started without a connection and not under the project's login. Give its session record the connection of the project for this device (kapel_wire::sessionconn::on_connection), name it in the journaled session_created event, apply the connection's chosen model and effort (connectionstart::apply_choice, as other sessions do) and run the reviewer program under the login folder of that connection (kapel_wire::connectionlife::connection_dirs from the journal; the variable is set the same way host.rs log_in does it for a local session). Test: a project with a connection and a login folder; the stand-in reviewer sees CLAUDE_CONFIG_DIR and the journaled event names the connection."""
+
+[[unit]]
+id = "U-3013"
+item = "P-093"
+title = "The first baseline waits for the owner's word on each view requirement"
+deps = ["U-3012"]
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_projectcli.rs", "crates/kapel/src/stepkeeper.rs", "crates/kapel/src/wire_rebaseline.rs"]
+size = 100
+check = "cargo test -p kapel -- view base"
+what = """R-026: the Base version step makes the first baseline without the owner's yes on the requirements with Origin "owner's view". Use kapel_reqs::view::waiting: while any such record has no yes on its current text, no reviewer starts and the step does not pass. Records with no View word at all are asked in Notifications, one yes/no item each (wire_rebaseline::raise_waiting); a record the owner said no to is not asked again for the same text, the step is refused naming it and the owner's reason so the creation session changes it. The step keeper must raise the items also when the Base version step becomes next right after the step before it passed (not only when a session is due). Requirements of other origins raise no item. Test: one view and one derived requirement: one item, no review; after yes the step passes."""
+
+[[unit]]
+id = "U-3014"
+item = "P-093"
+title = "A stack word that names another option refuses the recorded decision"
+deps = []
+files = ["crates/kapel-project/src/stack.rs"]
+size = 80
+check = "cargo test -p kapel-project stack"
+what = """R-029: the owner may choose any offered option or say pick it yourself. In the stack record: the latest stack word (not a no) whose text equals the name of an offered option means the owner chose that option, so the record is chosen only when its decision is the owner's decision on that option; a word whose text is `Pick it yourself` means the record is chosen only with a pick_it_yourself decision; any other text (a plain yes) accepts the recorded decision as now. Add a public method that says in one plain sentence what the record must say when it disagrees with the word (for example: the owner chose Go: write decision = { owner = { option = 1 } }), none otherwise. Tests for each case."""
+
+[[unit]]
+id = "U-3015"
+item = "P-093"
+title = "The stack question carries its options and their comparison"
+deps = ["U-3013", "U-3014"]
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_projectcli.rs"]
+size = 90
+check = "cargo test -p kapel stack"
+what = """R-029: the stack notification is a bare yes or no titled with the context and the recommended name. Raise it as a StackChoice item whose options are the names of the offered options followed by `Pick it yourself` (build the item directly: the question constructor stops at three options), recommended = the record's recommendation, and whose title holds the context and one line per option, `name: comparison`, the recommended one marked. A refusal of the Stack step because of StackRecord's disagreement sentence tells that sentence to the creation session and raises no new item. Test the item's options and title, and the disagreement case."""
+
+[[unit]]
+id = "U-3016"
+item = "P-093"
+title = "A fresh agent reviews the structure"
+deps = ["U-3015"]
+files = ["crates/kapel/src/wire_basereview.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/stepattempt.rs"]
+size = 100
+check = "cargo test -p kapel structure"
+what = """R-027: only the requirements are reviewed by a fresh agent; the structure is not. At the Structure step, after the file is complete and only when the step is next, a fresh reviewer with no tools (same way and same conditions as the requirements review: is it more complex than needed now, do not touch style) judges the two diagrams against the requirements; its session is journaled like the base version review and runs on the project's connection. A fail refuses the step with the reasons; a reviewer that gives no verdict is retried as for the base version. Test with a stand-in reviewer: fail refuses with reasons, pass records the step and the session."""
+
+[[unit]]
+id = "U-3017"
+item = "P-093"
+title = "The structure review has a round limit and the owner can accept"
+deps = ["U-3016"]
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/stepkeeper.rs", "crates/kapel/src/basereviewrounds.rs"]
+size = 100
+check = "cargo test -p kapel structure"
+what = """R-027, R-048: a structure review that keeps failing must reach the owner as the base version review does. Count its failed rounds in the journal (an event kind of its own, bound to the hash of the structure file), with the same setting base_review_rounds; at the limit no new reviewer starts and a yes/no item asks the owner to accept the structure as it is, with the last reasons; a yes bound to that hash passes the step, a changed file needs a new review. Test: failures up to the limit raise one item; yes passes the step."""
+
+[[unit]]
+id = "U-3018"
+item = "P-093"
+title = "The wording lists follow the language of the requirements by default"
+deps = ["U-3017"]
+files = ["crates/kapel-wire/src/reqwording.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/defaultsystem.rs", "crates/kapel/src/defaultreq.rs", "templates/default-system/settings/req_wording_language.toml"]
+size = 90
+check = "cargo test -p kapel-wire reqwording"
+what = """R-156: the setting req_wording_language defaults to english instead of the language of the project's requirements. Make the shipped default the word `project`, meaning: take the language from the requirements text (russian when most of its letters are Cyrillic, written as a code point range in the source, else english); a named language works as before. Also pass the project's `languages` (project file) to the list choice together with the chosen stack option's name, so per-stack lists apply when the option is named differently (R-146). Tests for both languages and for the languages list."""
+
+[[unit]]
+id = "U-3019"
+item = "P-093"
+title = "The creation step texts ask for view origins, languages, sensitive paths and change fields"
+deps = []
+files = ["crates/kapel/src/stepnotes.rs"]
+size = 80
+check = "cargo test -p kapel stepnotes"
+what = """In the step notes: (1) requirements: what the owner told about how the product works or looks gets `Origin: owner's view` and the owner is asked to confirm each such record; everything else is `Origin: derived` (R-026). (2) structure: also write `sensitive_paths` (relative files or folders ending in a slash whose change needs the closest checks; an empty list when none) into .kapel/project.toml before the structure file (R-154). (3) skeleton: write `languages` of the chosen stack, lower case (rust, python, typescript), into .kapel/project.toml (R-146), and drop the sentence asking to copy the commands as [[gate]] steps (the gate is derived from skeleton.toml). (4) plan: each unit has kind (fix, feature or breaking) and, when users see the change, change and change_group (the groups of Keep a Changelog as the plan parser spells them); put them in the example, which must still parse (R-151, R-159). Test each text."""
+
+[[unit]]
+id = "U-3020"
+item = "P-093"
+title = "Cut parts keep the kind of change of the cut unit"
+deps = []
+files = ["crates/kapel-wire/src/centerplan.rs"]
+size = 50
+check = "cargo test -p kapel-wire centerplan"
+what = """R-151: the parts of a cut lose kind, change and change_group, so they count as fix and only the patch number grows. Every part of a cut gets the kind of the cut unit; the change line and its group go to the last part only, so the list of changes has it once. Composed units stay as they are. Test."""
+
+[[unit]]
+id = "U-3021"
+item = "P-093"
+title = "The owner's choice on the stack question is recorded"
+deps = []
+files = ["crates/kapel-pages/src/answer.rs"]
+size = 70
+check = "cargo test -p kapel-pages answer"
+what = """R-029: an item of a template step is answered only by yes or no and its options are dropped. For a StackChoice item with options a choice reply keeps the options and records the owner's stack word with the chosen option's name as its text and no verdict (an index outside the options is refused); yes and no replies work as now. Test both a choice and a no."""
+
+[[unit]]
+id = "U-3022"
+item = "P-093"
+title = "A committed change of the requirements makes a new baseline by itself"
+deps = []
+files = ["crates/kapel/src/viewrebase.rs"]
+size = 90
+check = "cargo test -p kapel viewrebase"
+what = """R-028: a requirement change that is not a confirmed view change makes no baseline unless the command line is run. The re-baseline desk also starts when a baseline exists, the requirements text differs from the last baseline's and the requirements file has no uncommitted change in git (so a file being edited is not reviewed): what = `requirements changed`, why = the subject of the last commit that touched the file. A pending confirmed view keeps its own what and why. The same text is tried once, as now. Test: a committed edit gives baseline two with that why; an uncommitted edit gives none."""
