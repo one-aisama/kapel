@@ -270,14 +270,9 @@ fn move_main(repo: &Path, main_branch: &str, old: &str, new: &str) -> Result<(),
         });
     }
     if let Some(folder) = &checkout {
-        let follow = ["-c", NO_HOOKS, "read-tree", "-m", "-u", old, new];
-        if let Err(error) = git(folder, &follow) {
+        if let Err(error) = follow_move(folder, old, new) {
             git(repo, &["-c", NO_HOOKS, "update-ref", &main_ref, old, new])?;
-            let changed = git(repo, &["diff", "--name-only", "--no-renames", "-z", old, new])?;
-            let changed: Vec<&str> = changed.split('\0').filter(|path| !path.is_empty()).collect();
-            let others = untracked(folder, &changed)?;
-            let changed = changed.into_iter().filter(|path| others.contains(*path));
-            let in_the_way: Vec<String> = changed.map(str::to_string).collect();
+            let in_the_way = in_the_way(folder, old, new)?;
             return Err(match in_the_way.is_empty() {
                 true => error,
                 false => MergeRunError::DirtyMain(in_the_way),
@@ -285,6 +280,45 @@ fn move_main(repo: &Path, main_branch: &str, old: &str, new: &str) -> Result<(),
         }
     }
     Ok(())
+}
+
+/// Brings the index and the files of the checkout in `folder` from `old` to `new`.
+fn follow_move(folder: &Path, old: &str, new: &str) -> Result<(), MergeRunError> {
+    git(folder, &["-c", NO_HOOKS, "read-tree", "-m", "-u", old, new]).map(drop)
+}
+
+/// The untracked files of `folder` at the paths that differ between `old` and `new`.
+fn in_the_way(folder: &Path, old: &str, new: &str) -> Result<Vec<String>, MergeRunError> {
+    let changed = git(folder, &["diff", "--name-only", "--no-renames", "-z", old, new])?;
+    let changed: Vec<&str> = changed.split('\0').filter(|path| !path.is_empty()).collect();
+    let others = untracked(folder, &changed)?;
+    let changed = changed.into_iter().filter(|path| others.contains(*path));
+    Ok(changed.map(str::to_string).collect())
+}
+
+/// Finishes a recorded move of `main_branch` from `old` to `new` that stopped before its checkout
+/// followed (R-118): the branch is at `new`, and the index and tracked files of the checkout are
+/// still `old`, with nothing untracked in the way. Says whether it did; otherwise nothing changes.
+pub fn finish_move(repo: &Path, main_branch: &str, old: &str, new: &str) -> Result<bool, MergeRunError> {
+    refuse_bad_names(&[main_branch, old, new])?;
+    let main_ref = format!("refs/heads/{main_branch}");
+    if git(repo, &["rev-parse", "--verify", &main_ref])? != new {
+        return Ok(false);
+    }
+    let Some(folder) = checkout_of(repo, &main_ref)? else {
+        return Ok(false);
+    };
+    // An unmerged entry is listed here too, so the refresh below meets none.
+    if !git(&folder, &["diff-index", "--cached", "--name-only", old, "--"])?.is_empty() {
+        return Ok(false);
+    }
+    // A file that was only touched is not an edit.
+    git(&folder, &["update-index", "-q", "--refresh"])?;
+    if !git(&folder, &["diff-files", "--name-only"])?.is_empty() || !in_the_way(&folder, old, new)?.is_empty() {
+        return Ok(false);
+    }
+    follow_move(&folder, old, new)?;
+    Ok(true)
 }
 
 /// The tracked files that `git status` lists in `folder`. The second porcelain format starts no
@@ -577,6 +611,44 @@ mod tests {
         assert_eq!(git(&repo, &["rev-parse", "main"])?, new);
         assert_eq!(fs::read_to_string(repo.join("unit.rs"))?, "unit\n");
         assert_eq!(git(&repo, &["status", "--porcelain"])?, "");
+        Ok(())
+    }
+
+    #[test]
+    fn half_done_move_is_finished() -> Outcome {
+        let (repo, old) = forked("finish-half", "unit.rs")?;
+        let new = git(&repo, &["rev-parse", "unit/U-1"])?;
+        assert!(!finish_move(&repo, "main", &old, &new)?);
+        assert!(!repo.join("unit.rs").exists());
+        git(&repo, &["update-ref", "refs/heads/main", &new, &old])?;
+        // Written again with the same bytes: only the file times differ from the index.
+        fs::write(repo.join("lib.rs"), "start\n")?;
+        assert!(finish_move(&repo, "main", &old, &new)?);
+        assert_eq!(fs::read_to_string(repo.join("unit.rs"))?, "unit\n");
+        assert_eq!(git(&repo, &["status", "--porcelain"])?, "");
+        Ok(())
+    }
+
+    #[test]
+    fn half_done_move_with_anything_else_in_the_checkout_changes_nothing() -> Outcome {
+        for (name, file, staged) in [
+            ("finish-edit", "lib.rs", false),
+            ("finish-staged", "lib.rs", true),
+            ("finish-untracked", "unit.rs", false),
+        ] {
+            let (repo, old) = forked(name, "unit.rs")?;
+            let new = git(&repo, &["rev-parse", "unit/U-1"])?;
+            git(&repo, &["update-ref", "refs/heads/main", &new, &old])?;
+            fs::write(repo.join(file), "mine\n")?;
+            if staged {
+                git(&repo, &["add", file])?;
+            }
+            let before = git(&repo, &["status", "--porcelain"])?;
+            assert!(!finish_move(&repo, "main", &old, &new)?, "{name}");
+            assert_eq!(git(&repo, &["status", "--porcelain"])?, before, "{name}");
+            assert_eq!(fs::read_to_string(repo.join(file))?, "mine\n", "{name}");
+            assert!(repo.join("shared").exists(), "{name}");
+        }
         Ok(())
     }
 
