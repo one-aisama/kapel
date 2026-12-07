@@ -100,6 +100,7 @@ pub mod poolcheck;
 pub mod poolcores;
 pub mod projectfiles;
 pub mod projectkeys;
+mod quarantineact;
 pub mod queued;
 pub mod recheck;
 pub mod recover;
