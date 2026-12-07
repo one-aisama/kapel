@@ -35265,3 +35265,25 @@ files = ["templates/default-system/checks/release-sbom.sh", "crates/kapel/src/de
 size = 50
 check = "cargo test -p kapel defaultrel"
 what = """templates/default-system/checks/release-sbom.sh reads only Cargo.lock, package-lock.json or requirements.txt, so a Python project with uv.lock fails the release check. Read the [[package]] tables of uv.lock (name, version), leaving out the project's own package whose source is editable or virtual. Order of lock files: Cargo.lock, package-lock.json, uv.lock, requirements.txt; name uv.lock in the no-lock finding and the header comment. Do not change what happens with no lock file at all. Test next to the_sbom_script_lists_the_locked_packages_and_refuses_a_folder_without_lock in defaultrel.rs."""
+
+# ---------- units added by a sub-center for item P-098: SC-158: failing tests printed under a green exit (planner finding, R-112)
+
+[[unit]]
+id = "U-3191"
+item = "P-098"
+title = "The Skeleton step of an existing project records failing tests printed under a green exit as known red (R-112)"
+deps = ["U-3125"]
+files = ["crates/kapel/src/knownredstart.rs"]
+size = 60
+check = "cargo test -p kapel knownredstart"
+what = """R-112. A test command piped through a filter can exit 0 while it prints lines `test-outcome: <name> | fail` (gate steps run as bash -c without pipefail). excuse_tests in knownredstart.rs looks only at a red tests part, so nothing is recorded. For an existing project, a tests part that is green but prints such lines is judged like a red one: the names are recorded as known red with their R-112 items; a green run that names no failure records nothing, and the other conditions of the step are unchanged. A new project is unchanged. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3192"
+item = "P-098"
+title = "A gate step that exits 0 but names a new failing test is red (R-112)"
+deps = ["U-3191", "U-3143"]
+files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/judgechecks.rs"]
+size = 70
+check = "cargo test -p kapel gate"
+what = """R-112. judge_known in gatejob.rs looks only at steps that do not exit 0. When the gate is judged (existing project with known red, or quarantine on), a step that exits 0 whose output has `test-outcome: <name> | fail` for a test that is neither known red nor quarantined becomes red, with those names in the note, and the steps after it do not count. Only known or quarantined failures stay green with the note judge_known already gives. Put the logic in judgechecks.rs if it keeps gatejob.rs small. Write a test that fails before the change."""
