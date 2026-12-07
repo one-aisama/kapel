@@ -41,5 +41,7 @@ mod tests {
             let found = spots_without_net(&list(files), &spots, &list(covered));
             assert_eq!(found, list(expected), "{files:?}");
         }
+        let held = spots_without_net(&list(&["lib/"]), &list(&["lib/c.rs", "d.rs"]), &[]);
+        assert_eq!(held, list(&["lib/c.rs"]));
     }
 }
