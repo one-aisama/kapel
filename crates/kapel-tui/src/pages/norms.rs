@@ -363,10 +363,13 @@ mod tests {
 
     #[test]
     fn the_enter_hint_says_that_a_reason_is_asked() {
-        for (lang, word) in [(Lang::Ru, "причину"), (Lang::En, "reason")] {
+        for lang in [Lang::Ru, Lang::En] {
             set_lang(lang);
             let hint = t("card.norms_hint_open");
-            assert!(hint.contains(word));
+            // The start of the word on the reason entry, which each language declines its own way.
+            let entry = t("card.norms_reason_entry").to_lowercase();
+            let stem: String = entry.chars().take(5).collect();
+            assert!(hint.contains(&stem));
             assert!(render_text(&mut page(sample_app()), 80, 24).contains(&hint));
         }
     }
