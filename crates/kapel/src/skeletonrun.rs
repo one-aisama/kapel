@@ -18,8 +18,17 @@ const NOTE: (usize, usize) = (20, 1500);
 /// Ends the first line of the note of a step that did not run because the run limiter was busy (R-072).
 pub(crate) const LIMITER_BUSY: &str = "no result; the run limiter was busy";
 
+/// The whole output of a red linter part or a red system check (R-112).
+#[derive(Debug, PartialEq, Eq)]
+pub struct RedOutput {
+    /// `linter`, or the id of the check.
+    pub id: String,
+    pub output: String,
+}
+
 /// Runs `step` as the only step of a gate on a fresh clone of `tip` in the folder of `unit`; no exit code is no result.
-/// The tools the step reports as missing are added to `missing`. A step that is not green also gives a note.
+/// The tools the step reports as missing are added to `missing`. A step that is not green also gives a note,
+/// and a red step with no missing tool also gives its whole output.
 pub(crate) fn run_alone(
     files: &ProjectFiles,
     limiter: &Limiter,
@@ -27,9 +36,10 @@ pub(crate) fn run_alone(
     unit: String,
     step: Step,
     missing: &mut Vec<String>,
-) -> (RunOutcome, Option<String>) {
+) -> (RunOutcome, Option<String>, Option<String>) {
     let name = step.name.clone();
     let mut busy = false;
+    let mut tool_missing = false;
     let (outcome, log, why) = match run_telling(files, limiter, tip, &unit, step) {
         Ok((run, log)) => {
             let unstarted = run.unstarted.into_iter().map(|u| u.text);
@@ -38,6 +48,7 @@ pub(crate) fn run_alone(
             } else {
                 run.missing_tools.iter().map(|t| format!("missing tool {t}")).collect()
             };
+            tool_missing = !run.missing_tools.is_empty();
             missing.extend(run.missing_tools);
             busy = run.limiter_busy;
             let exit = run.gate.steps.first().and_then(|step| step.exit);
@@ -47,14 +58,16 @@ pub(crate) fn run_alone(
     };
     let word = match outcome {
         _ if busy => LIMITER_BUSY,
-        RunOutcome::Green => return (outcome, None),
+        RunOutcome::Green => return (outcome, None, None),
         RunOutcome::Red => "red",
         _ => "no result",
     };
     // A busy run has no reason of its own, so the fixed text ends the line.
     let why = why.iter().filter(|_| !busy);
     let why: String = why.map(|text| format!("; {}", text.trim_end())).collect();
-    (outcome, Some(format!("{name}: {word}{why}\n{}", end_of(&log))))
+    let note = format!("{name}: {word}{why}\n{}", end_of(&log));
+    let red = outcome == RunOutcome::Red && !busy && !tool_missing;
+    (outcome, Some(note), red.then_some(log))
 }
 
 /// The last lines of `log`, within the size of a note.
@@ -112,7 +125,7 @@ fn run_telling(
 }
 
 /// Runs every check, each on its own clone of `tip`; gives the ids of those that are red or have no result,
-/// and adds their notes to `notes`.
+/// and the output of each red one, and adds their notes to `notes`.
 pub(crate) fn failed_checks(
     files: &ProjectFiles,
     limiter: &Limiter,
@@ -121,7 +134,8 @@ pub(crate) fn failed_checks(
     checks: &[SystemCheck],
     missing: &mut Vec<String>,
     notes: &mut Vec<String>,
-) -> Vec<String> {
+) -> (Vec<String>, Vec<RedOutput>) {
+    let mut red = Vec::new();
     let mut green = |(index, check): &(usize, &SystemCheck)| {
         let step = Step {
             name: format!("{SYSTEM_CHECK}{}", check.id),
@@ -131,11 +145,14 @@ pub(crate) fn failed_checks(
         };
         // The id of a check is free text, so the folder is named by its place.
         let unit = format!("skeleton-check-{index}");
-        let (outcome, note) = run_alone(files, limiter, tip, unit, step, missing);
+        let (outcome, note, output) = run_alone(files, limiter, tip, unit, step, missing);
         notes.extend(note);
+        let id = check.id.clone();
+        red.extend(output.map(|output| RedOutput { id, output }));
         outcome == RunOutcome::Green
     };
     let numbered = checks.iter().enumerate();
     let failed = numbered.filter(|check| !green(check));
-    failed.map(|(_, check)| check.id.clone()).collect()
+    let failed = failed.map(|(_, check)| check.id.clone()).collect();
+    (failed, red)
 }

@@ -397,7 +397,7 @@ pub(crate) fn record_step_journaled(
             let refused = |error: String| format!("step {} refused: {error}", step.label());
             let checks = skeleton_checks(project, events).map_err(|error| refused(error.to_string()))?;
             let signed = signed_languages(project, events);
-            let (mut skeleton, failed, notes) = run_skeleton(&files, &env.limiter, &checks, &signed, missing)?;
+            let (mut skeleton, failed, notes, _) = run_skeleton(&files, &env.limiter, &checks, &signed, missing)?;
             let notes: String = notes.iter().map(|note| format!("\n{note}")).collect();
             if !failed.is_empty() {
                 let (ids, problems) = (failed.join(", "), skeleton.problems());
