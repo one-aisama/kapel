@@ -32686,3 +32686,132 @@ files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerrea
 size = 50
 check = "cargo test -p kapel-wire"
 what = """R-014. Review note of U-2884: in crates/kapel-wire/src/centercase.rs an uncomposed case of an owner item gets seq 0, because its seq is looked up only in plan_item_added events while record_owner_item (planintake.rs) writes a plan_change event. Look up that event too, so the case has the right cause. Extend the remark test in crates/kapel-wire/src/centerreach_tests.rs to check the seq; it fails before the change."""
+
+# Item added by a sub-center for the center: SC-151: gate switches and runs (scope F of re-audit SC-143, gaps G11 and G15)
+[[item]]
+id = "P-091"
+title = "Gate switches get their effect and runs are recorded truly"
+parent = ["R-016", "R-049", "R-067", "R-134", "R-147", "R-150", "R-154", "R-157"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-091: SC-151: gate switches and runs (scope F of re-audit SC-143, gaps G11 and G15)
+
+[[unit]]
+id = "U-2953"
+item = "P-091"
+title = "A unit gate run is recorded with its real kind, short or long (R-049)"
+deps = []
+files = ["crates/kapel/src/gaterun.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """In crates/kapel/src/gaterun.rs the function begin queues every unit gate as RunKind::Short. Give it the kind from past runs: the duration (journal times of run_started and run_finished) of the last finished unit gate run of the project, that is a run whose data has the mark `gate` true (these events have no unit in the envelope, so kapel_wire::runestimate::unit_run_kind does not see them). At most the setting short_run_seconds (read as kapel-wire/src/sessionexec.rs does in needs: settings_from_events, else Settings::default_of) is Short; longer, or no past run, is Long. The merge, rollback, revert and bisect kinds stay as they are. Keep the signature of begin so callers do not change. Tests: no past run gives Long; a fast past run gives Short; with short_run_seconds 0 a past run that took time gives Long (or an equivalent without sleeping long)."""
+
+[[unit]]
+id = "U-2954"
+item = "P-091"
+title = "A gate run names the session that started it (R-016)"
+deps = ["U-2953"]
+files = ["crates/kapel/src/gaterun.rs"]
+size = 55
+check = "cargo test -p kapel"
+what = """In crates/kapel/src/gaterun.rs the queued and started events of the unit gate and of the merge, rollback and revert gates get in their data a key `session`: the session number of the latest `result_handed_in` event of this project whose unit is the run's unit (read how that event holds unit and session in crates/kapel/src/wire_weakening.rs tests and reviews.rs). No such event, or a bisection (empty unit): no key. The finished event already copies the data of the start. Tests: a run of a handed-in unit holds the session of the latest hand-in; a run of a unit never handed in has no key."""
+
+[[unit]]
+id = "U-2955"
+item = "P-091"
+title = "The checks for a user interface run for a project that has one (R-157)"
+deps = ["U-2954"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/fullrunjob.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/wire_guard.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """A system check that says `#kapel when: user_interface` (the accessibility check) never runs, because the gate asks kapel_wire::systemchecks::system_checks, where every `when` key is false. In crates/kapel/src/feed.rs (steps_of_change) and crates/kapel/src/fullrunjob.rs use system_checks_when with a flag true for the key user_interface when the loaded project (LocalProject field user_interface) says so. In crates/kapel/src/reviews.rs the path that builds the steps of a retry on another device uses system_checks_at(project, unit, events, repo, base) with the base of the hand-in. In crates/kapel/src/wire_guard.rs, where system_checks only answers whether a crashed step is a check of the system, use system_checks_when with every key true, so a crash of such a check is attributed. Tests: the steps of a unit of a project with user_interface true hold a `when: user_interface` check and those of a project without it do not."""
+
+[[unit]]
+id = "U-2956"
+item = "P-091"
+title = "A unit gate retried on another device takes a device that has what the unit needs (R-067)"
+deps = ["U-2955"]
+files = ["crates/kapel/src/runneeds.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/feed.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """The retry of a unit gate calls place_fit with Requirements::default() (crates/kapel/src/reviews.rs, two places: the launch and the device name of the retried event), so the unit's needs from the plan (programs, memory) are ignored. Add in crates/kapel/src/runneeds.rs a function that gives the Requirements of a unit from the plan (the `needs` text of the planned unit, parsed with Requirements::from_json as kapel-wire/src/sessionexec.rs does; absent or unreadable gives the default). Reviews gets a setter for the needs of each unit, set by crates/kapel/src/feed.rs from the plan next to set_mutants, and both places pass them. Tests: the helper reads needs of a unit and gives the default without them; a retry of a unit that needs a program skips a device whose view lacks it."""
+
+[[unit]]
+id = "U-2957"
+item = "P-091"
+title = "A merge gate retried on another device keeps the unit's needs (R-067)"
+deps = ["U-2956"]
+files = ["crates/kapel/src/mergejob.rs", "crates/kapel/src/mergestack.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/runneeds.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """The retries of a merge gate build Requirements with only the operating system (crates/kapel/src/mergejob.rs near the event merge_retried, and crates/kapel/src/mergestack.rs near place_fit). Add to them the unit's needs from the plan (programs, memory) with the helper of crates/kapel/src/runneeds.rs added by the unit before; the operating system stays as it is now. Pass the needs or the plan from the caller (feed.rs) the shortest way. Test: the requirements of a merge retry of a unit with needs hold both the system and the needs."""
+
+[[unit]]
+id = "U-2958"
+item = "P-091"
+title = "A retried full run takes a device that has what the merged units need (R-067)"
+deps = ["U-2957"]
+files = ["crates/kapel/src/fullrunner.rs", "crates/kapel/src/runneeds.rs", "crates/kapel/src/feed.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """crates/kapel/src/fullrunner.rs places the tries of a full run, bisection and revert with Requirements::default(). Give them the union of the needs of the units the run covers (all programs of all, the largest memory), read from the plan with the helper of crates/kapel/src/runneeds.rs; put the union function there. Tests: the union of two units' needs holds both programs and the larger memory; no needs gives the default."""
+
+[[unit]]
+id = "U-2959"
+item = "P-091"
+title = "A finding of an added reviewer question without a rule or requirement is refused (R-147)"
+deps = ["U-2958"]
+files = ["crates/kapel-gate/src/reviewtask.rs", "crates/kapel/src/addedrefusal.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel -p kapel-gate"
+what = """kapel_gate::addedfinding::check_added_findings has no caller. (1) crates/kapel-gate/src/reviewtask.rs: with added questions the task also says that each finding of an additional question is written on its own line as `Q <question id>: <finding>`. (2) crates/kapel/src/reviews.rs answer(): after parse_verdict, check the reviewer's text with check_added_findings; known ids are the ids of the rules of the project's system that are not questions (see additions_of and review_additions in kapel-wire/src/sessionexec.rs) and every requirement id of the form R-<digits> that stands in the refused line. Refused lines are removed from the reasons and journaled in one event `finding_refused` with the lines. The verdict stays as given; a fail verdict with no reason text left sends the unit to the center (give_up) with the reason that its only findings name no rule or requirement. Put the filtering in a new module crates/kapel/src/addedrefusal.rs (add to lib.rs). Tests: an unnamed finding is removed and journaled; a finding naming a requirement stays; a fail with only unnamed findings goes to the center."""
+
+[[unit]]
+id = "U-2960"
+item = "P-091"
+title = "The jobs page names the session that started a run (R-016)"
+deps = ["U-2959"]
+files = ["crates/kapel-link/src/work.rs", "crates/kapel-pages/src/jobs.rs", "crates/kapel-tui/src/live/devices.rs"]
+size = 70
+check = "cargo test -p kapel-link -p kapel-pages -p kapel-tui"
+what = """The run events of a gate carry data `session` (crates/kapel/src/gaterun.rs). Show it: crates/kapel-link/src/work.rs Job gets an optional `session` (serde default, skipped when absent, as `waits`); crates/kapel-pages/src/jobs.rs fills it from the run events; the TUI jobs row (crates/kapel-tui/src/live/devices.rs, where jobs of the page become rows) shows the session next to the unit, using the existing texts if any. Fix other constructors of Job with `session: None`. Tests: a queued run with a session gives a job holding it; one without gives none."""
+
+[[unit]]
+id = "U-2961"
+item = "P-091"
+title = "A cancelled run leaves the core's run list (R-134, R-049)"
+deps = []
+files = ["crates/kapel/src/runmirror.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """crates/kapel/src/runmirror.rs apply ignores `run_cancelled`: that event has no run in the envelope, only data `run` (a number; see kapel-wire/src/projectlife.rs and withdraw.rs), so a cancelled waiting run stays in the run list and the device queue after an archive or a withdrawal. Handle it like run_returned, before the envelope run is read: cancel that run in the list (self.list.cancel), only for the mirror's project when it has one. A run_cancelled without data run changes nothing. In the same function a queued run that names no kind is now counted as RunKind::Long, not Short (R-049: a run without past runs is long). Tests: a cancelled waiting run leaves the list, also after a replay; a cancel of another project's run does not touch the list of one project."""
+
+[[unit]]
+id = "U-2962"
+item = "P-091"
+title = "An unstable test is quarantined with a plan item to fix it (R-150)"
+deps = ["U-2961"]
+files = ["crates/kapel/src/quarantineact.rs", "crates/kapel/src/findingsjournal.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """kapel_wire::quarantinelog::record_quarantine has no caller. Add a module crates/kapel/src/quarantineact.rs (add to lib.rs) with a function over (core, project): when the setting flaky_quarantine of the project is on (read as `quarantined` in crates/kapel/src/gatejob.rs does), for each unstable test of kapel_wire::quarantinelog::replay that never had a `test_quarantined` event, draft one plan item the way crates/kapel/src/knownredstart.rs record_run does (plan_change_event, title `Fix unstable test: <name>`, parent R-150, view false; for the wave use what the known-red draft uses or the project's current one) and call record_quarantine with that item id as the known item. crates/kapel/src/findingsjournal.rs record() calls it once after the loop when it journaled a test outcome. Tests: pass and fail of one test on one commit give one draft and one quarantine, and a second call adds nothing; with the setting off nothing happens."""
+
+[[unit]]
+id = "U-2963"
+item = "P-091"
+title = "A quarantined test does not make the gate red (R-150)"
+deps = ["U-2962"]
+files = ["crates/kapel/src/gatejob.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """In crates/kapel/src/gatejob.rs the quarantined names only reach the steps as the file KAPEL_QUARANTINED, which nothing shipped reads. Judge red steps by them as judge_known does by the known red: a red step whose failing `test-outcome:` tests are all quarantined or known red counts as green, the steps after it run, and the note names the tests (say `only quarantined or known failures`). A new failure stays red; a red step naming no test stays red. This also holds for a project that is not an existing one. Tests: with one quarantined failing test the gate is green and the later step ran; with another failing test it stays red."""
+
+[[unit]]
+id = "U-2964"
+item = "P-091"
+title = "A unit that should get mutants but has no mutants table says so at the gate (R-154)"
+deps = ["U-2963"]
+files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/mutantpick.rs", "crates/kapel/src/feed.rs"]
+size = 75
+check = "cargo test -p kapel"
+what = """Without a [mutants] table in the project file the setting `mutants` silently does nothing. In the gate thread of crates/kapel/src/gatejob.rs: when the gate is green, there is no mutants table, the project's system declares the setting mutants and the pick says this unit gets mutants (MutantPick::skipped is None for its changed paths), send one note of the check `mutants` (the same Told::Findings way the skip reason is sent): `mutants: wanted by the setting, but the project file has no [mutants] table; none run`. The outcome of the gate does not change. Without a declared setting no note (MutantPick::read gives `all` then: crates/kapel/src/mutantpick.rs needs to tell the two apart, in the smallest way). Tests: the note appears for a declared `all` without a table and not without a declared setting."""
