@@ -35937,3 +35937,45 @@ files = ["crates/kapel/src/toolregate.rs", "crates/kapel/src/feed.rs"]
 size = 100
 check = "cargo test -p kapel toolregate"
 what = """In crates/kapel/src/toolregate.rs add queue_answered: for each unit at the gate that the function of the previous part names, note gate_queued_again, make it running under a new line run and hand the same handed-in commit with its recorded review answer to the reviews, so the usual gate path settles it; call it from feed.rs once recovery is done. Test: after the answer the unit gets a new gate run. Draft: the dropped unit's code is on branch unit/U-3138 (`git show unit/U-3138:crates/kapel/src/toolregate.rs`); take only this part."""
+
+# ---------- units added by a sub-center for item P-101: SC-156: center added, follow-ups of SC-159 (dirty checkout of main)
+
+[[unit]]
+id = "U-3252"
+item = "P-101"
+title = "A version rollback refused for a dirty checkout waits and tries again"
+deps = []
+files = ["crates/kapel/src/wire_rollback.rs", "crates/kapel/src/mergestack.rs"]
+size = 95
+check = "cargo test -p kapel rollback"
+what = """R-082. A rollback merge settled as Dirty is handled like a merge: no rollback_failed record, the same one owner notification naming the files (the dirty-main item the merge stack makes; reuse its helpers, no second home), and the rollback runs again once the checkout stops no move; the notification is withdrawn then. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3253"
+item = "P-101"
+title = "The revert of a guilty merge refused for a dirty checkout waits and tries again"
+deps = ["U-3252"]
+files = ["crates/kapel/src/rollbackjob.rs", "crates/kapel/src/fullrunner.rs", "crates/kapel/src/mergestack.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """R-078. rollbackjob maps the dirty-checkout error of the move to Dirty instead of Held, records no rollback_failed for it, and its caller handles it like a merge: the same one owner notification and a new try once the checkout is clean (reuse the helpers of the version rollback). Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3254"
+item = "P-101"
+title = "A half-done move of main can be finished"
+deps = []
+files = ["crates/kapel-wire/src/mergerun.rs"]
+size = 95
+check = "cargo test -p kapel-wire mergerun"
+what = """R-118. New function in kapel-wire mergerun: given the previous and the new tip of a recorded move, when the main branch is at the new tip and its checkout's index and files are exactly the previous tip (the differences of the checkout are those between the two tips and nothing else), run the read-tree step of move_main to bring the checkout to the new tip. In every other case change nothing. Tests: the half-done state is finished; an extra edit, or an untracked file in the way, changes nothing. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3255"
+item = "P-101"
+title = "At start the core finishes a half-done move of main"
+deps = ["U-3254", "U-3253"]
+files = ["crates/kapel/src/mergestack.rs"]
+size = 60
+check = "cargo test -p kapel mergestack"
+what = """R-118. At the first step of a project's merge stack, before the dirty-checkout notice is made, finish the latest journaled main_move_started (old, new) with the new mergerun function. When it does not apply, the notice stands as now. Write a test that fails before the change."""
