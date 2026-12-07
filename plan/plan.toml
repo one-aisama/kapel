@@ -35189,3 +35189,55 @@ files = ["crates/kapel/tests/edit_converge.rs"]
 size = 90
 check = "cargo test -p kapel --test edit_converge"
 what = """Extend the end-to-end test of edit unit convergence: a red gate whose review has findings adds no edit unit; a green one adds an edit unit that is given out only after the origin unit has merged (R-051)."""
+
+# ---------- units added by a sub-center for item P-094: SC-153: non-blocking review notes (R-051)
+
+[[unit]]
+id = "U-3184"
+item = "P-094"
+title = "Refused project switch and archive are told in plain words"
+deps = []
+files = ["crates/kapel-wire/src/projectlife.rs", "crates/kapel-project/src/projectsystem.rs"]
+size = 90
+check = "cargo test -p kapel-project -p kapel-wire"
+what = """ProjectLifeError still prints its nested switch, journal systems, archive and move errors with the Debug format, so the owner can read names like ArchivedSystem. Give plain words to each (Display where the type is defined, or small word helpers in the module). Tests assert the words."""
+
+[[unit]]
+id = "U-3185"
+item = "P-094"
+title = "Project creation, view confirmation and mark commands refuse in plain words"
+deps = []
+files = ["crates/kapel-pages/src/create.rs", "crates/kapel-project/src/projectfolders.rs", "crates/kapel-project/src/register.rs", "crates/kapel-wire/src/viewimpact.rs", "crates/kapel/src/wire_help.rs"]
+size = 100
+check = "cargo test -p kapel-project -p kapel-wire -p kapel-pages -p kapel"
+what = """Three places still show Debug names to the owner: the folders and registration errors in the create page, the errors wrapped in viewimpact that reach the owner when a changed view is confirmed, and the reason of check_mark_refused in wire_help (use the Display of HelpError). Replace each with plain words and assert them in tests."""
+
+[[unit]]
+id = "U-3186"
+item = "P-094"
+title = "The center's answer format names the counter_due case"
+deps = []
+files = ["crates/kapel-wire/src/centeranswer.rs"]
+size = 10
+check = "cargo test -p kapel-wire"
+what = """The general answer instructions of the center list the case kinds that accept answer but leave out counter_due. Add it and assert it in a test."""
+
+[[unit]]
+id = "U-3187"
+item = "P-094"
+title = "The gate failure fingerprint ignores where the shown text was cut"
+deps = []
+files = ["crates/kapel/src/gatenotice.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """The fingerprint of a gate failure without test names is taken after the shown last lines are cut to their character limit, so a changing digit word can move the cut and a repeat is told again. Take the fingerprint from the last lines before the character cut. Test with a long output whose timing differs in length."""
+
+[[unit]]
+id = "U-3188"
+item = "P-094"
+title = "A failed check switch keeps its cause in the text"
+deps = []
+files = ["crates/kapel-wire/src/helpwire.rs"]
+size = 30
+check = "cargo test -p kapel-wire"
+what = """The Display of HelpError for a failed switch drops its detail, so the center's give-up reason loses the cause. Put the cause into the words, without Debug names. Test the text."""
