@@ -8,6 +8,7 @@ use crate::asvsgaps::{gaps, level_of, links};
 use crate::basereviewrounds::failed_rounds;
 use crate::projectfiles::load_project_or;
 use crate::wire_basereview::review_journaled;
+use crate::wire_rebaseline::view_waiting;
 use crate::wire_skeleton::{run_skeleton, signed_languages};
 use kapel_env::class::{Class, ElementKind};
 use kapel_env::declared::Value;
@@ -296,6 +297,15 @@ pub(crate) fn record_step_journaled(
                 return Err(refused(format!("the form check is red\n{report}")));
             }
             crate::wire_basereview::recovered_view_word(events, project, &files.repo).map_err(refused)?;
+            // No reviewer starts while a record of the owner's view waits for the owner (R-026).
+            let (unasked, mut said_no) = view_waiting(events, project, &files.requirements);
+            let unasked = unasked
+                .iter()
+                .map(|number| format!("R-{number:03}: waits for the owner's yes"));
+            said_no.extend(unasked);
+            if !said_no.is_empty() {
+                return Err(refused(said_no.join("; ")));
+            }
             let role = &files.file.roles.reviewer;
             let requirements = &files.requirements;
             let digest = format!("{:x}", Sha256::digest(requirements));
@@ -399,7 +409,8 @@ pub(crate) fn record_step_journaled(
 }
 
 /// The target and title of the item to raise when the step is refused now and the owner's yes on that
-/// target alone would let it pass; the yes is only tried, never recorded.
+/// target alone would let it pass; the yes is only tried, never recorded. For the Base version it is also
+/// given while view records are not answered yet; `raise_item` raises their own items.
 pub fn waits_for_word(project_dir: &Path, events: &[Recorded], step: Step) -> Option<(String, String)> {
     let files = load_project_or(project_dir, |name| from_journal(events, name)).ok()?;
     let project = files.file.name.as_str();
@@ -452,6 +463,14 @@ pub fn waits_for_word(project_dir: &Path, events: &[Recorded], step: Step) -> Op
             Some((target.into(), format!("{}: {recommended}", stack.context)))
         }
         Step::BaseVersion => {
+            // A record the owner said no to is for the session to change, so then nothing is waited for.
+            let (unasked, said_no) = view_waiting(events, project, &files.requirements);
+            if !said_no.is_empty() {
+                return None;
+            }
+            if let Some(number) = unasked.first() {
+                return Some((format!("R-{number:03}"), "the owner's view".into()));
+            }
             let rounds = "base_review_rounds";
             let settings = settings_from_events(events, project).ok();
             let limit = settings

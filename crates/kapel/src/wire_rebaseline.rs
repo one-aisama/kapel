@@ -20,7 +20,7 @@ use kapel_wire::inbox::{record_item, waiting_from_events};
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::reqtopics::uncovered_topics;
 use kapel_wire::word::words_from_events;
-use kapel_word::InboxItem;
+use kapel_word::{InboxItem, WordKind};
 use sha2::{Digest, Sha256};
 
 /// Raises a Yes/No question on each waiting View record, unless one is open on its target.
@@ -53,6 +53,33 @@ pub(crate) fn raise_waiting(core: &mut Core, project: &str, requirements: &str, 
         record_item(core, &item).map_err(|e| format!("{e:?}"))?;
     }
     Ok(())
+}
+
+/// The View records without the owner's yes: the numbers with no View word on their current text,
+/// and for each of the others its name with the owner's reason.
+pub(crate) fn view_waiting(events: &[Recorded], project: &str, requirements: &str) -> (Vec<u16>, Vec<String>) {
+    let words = words_from_events(events);
+    let waiting = view::waiting(requirements, project, &words);
+    let (mut unasked, mut refused) = (Vec::new(), Vec::new());
+    for block in doc::parse(requirements) {
+        let Heading::Requirement { number, .. } = block.heading else {
+            continue;
+        };
+        let Some(target) = view::target(&block).filter(|_| waiting.contains(&number)) else {
+            continue;
+        };
+        let said = words.iter().rev().find(|word| {
+            word.kind == WordKind::View && word.subject.project == project && word.subject.target == target
+        });
+        match said {
+            Some(word) => {
+                let reason = word.reason.as_deref().unwrap_or(&word.text);
+                refused.push(format!("R-{number:03}: the owner said no: {reason}"));
+            }
+            None => unasked.push(number),
+        }
+    }
+    (unasked, refused)
 }
 
 /// A made baseline: the baseline_made event and the events of the review session that passed it.
@@ -180,7 +207,7 @@ pub(crate) mod tests {
     use kapel_project::steplog::step_event;
     use kapel_project::template::Step;
     use kapel_wire::word::word_event;
-    use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
+    use kapel_word::{OwnerWord, Subject, Verdict};
     use std::time::Duration;
 
     struct NoLive;

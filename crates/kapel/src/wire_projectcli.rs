@@ -7,7 +7,7 @@ use crate::knownredstart::tell_start;
 use crate::localconfig::local_config_text;
 use crate::projectfiles::load_project_or;
 use crate::rulesortstart::tell_sorting;
-use crate::wire_rebaseline::record_rebaseline;
+use crate::wire_rebaseline::{raise_waiting, record_rebaseline, view_waiting};
 use crate::wire_register::{ask_core, register_in};
 use crate::wire_secrets::secrets;
 use crate::wire_steps::{StepEnv, record_step_journaled, waits_for_word};
@@ -129,6 +129,19 @@ pub fn rebaseline(journal: &Path, socket: &Path, project: &Path, what: &str, why
 /// Records an inbox item for a refused step that waits for the owner's word, unless one is open on its subject.
 pub(crate) fn raise_item(core: &mut Core, project_dir: &Path, step: Step) -> Result<(), String> {
     let events = core.events_after(0);
+    if step == Step::BaseVersion
+        && let Ok(files) = load_project_or(project_dir, |name| from_journal(events, name))
+    {
+        let project = files.file.name.as_str();
+        let (unasked, said_no) = view_waiting(events, project, &files.requirements);
+        if !unasked.is_empty() || !said_no.is_empty() {
+            // Out of order nothing is asked yet.
+            if progress(project, events).next() != Some(step) {
+                return Ok(());
+            }
+            return raise_waiting(core, project, &files.requirements, &unasked);
+        }
+    }
     let Some((target, title)) = waits_for_word(project_dir, events, step) else {
         return Ok(());
     };
