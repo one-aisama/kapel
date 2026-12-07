@@ -118,7 +118,7 @@ fn copied(store: &mut SystemStore, data: &Value, who: &Who) -> Result<(), Fault>
     if source.system().version().0 != origin.version {
         return Err(Fault::OriginVersion);
     }
-    let copy = store.copy_system(&origin.system, &name, &actor, &author);
+    let copy = store.copy_stored(&origin.system, &name, &actor, &author);
     copy.map_err(Fault::Copy)?;
     // A refused replay drops the whole store, so the saved copy may be compared afterwards.
     if store.get(&name).map(|saved| saved.system()) != Some(&content) {
@@ -193,6 +193,25 @@ mod tests {
         let drafts = [create, change, guard.unwrap()];
         let events = (1..).zip(drafts).map(|(seq, draft)| draft.into_event(seq, "demo"));
         (store, events.collect())
+    }
+
+    #[test]
+    fn a_stored_system_with_an_old_counter_body_still_replays() {
+        let mut old = system("web");
+        let mut counter = old.rules[0].clone();
+        counter.id = "fails".into();
+        old.counters = vec![counter];
+        let mut store = SystemStore::default();
+        let refused = store.create(old.clone(), &author("s7"));
+        assert!(matches!(refused, Err(StoreError::Invalid(SystemError::Counter { .. }))));
+        let create = store.save_new(old, &Actor::Center, author("s7").who()).unwrap();
+        let refused = store.copy_system("web", "docs", &Actor::Center, &author("s8"));
+        assert!(matches!(refused, Err(CopyError::Refused(StoreError::Invalid(_)))));
+        let copy = store.copy_stored("web", "docs", &Actor::Center, &author("s8"));
+        let drafts = [create, copy.unwrap()];
+        let events = (1..).zip(drafts).map(|(seq, draft)| draft.into_event(seq, "demo"));
+        let events: Vec<Event> = events.collect();
+        assert_eq!(replay(&events), Ok(store));
     }
 
     #[test]
