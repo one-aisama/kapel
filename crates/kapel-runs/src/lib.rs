@@ -19,6 +19,7 @@ pub mod prepare;
 pub mod run;
 pub mod sandbox;
 pub mod slotwait;
+pub mod stacktools;
 pub mod store;
 pub mod storeuse;
 pub mod toolchain;
