@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 kapel-link = { path = "../kapel-link" }
 ratatui = "0.30.2"
 toml = "0.8"
