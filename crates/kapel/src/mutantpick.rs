@@ -20,6 +20,8 @@ pub fn mutants_wanted(value: &str, changed: &[String], sensitive: &[String]) -> 
 pub struct MutantPick {
     pub value: String,
     pub sensitive: Vec<String>,
+    /// The project's system declares the setting.
+    pub declared: bool,
 }
 
 impl Default for MutantPick {
@@ -27,6 +29,7 @@ impl Default for MutantPick {
         Self {
             value: "all".to_owned(),
             sensitive: Vec::new(),
+            declared: false,
         }
     }
 }
@@ -42,6 +45,7 @@ impl MutantPick {
             Some(Value::Text(value)) => Self {
                 value,
                 sensitive: sensitive.to_vec(),
+                declared: true,
             },
             _ => Self::default(),
         }
