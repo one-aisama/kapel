@@ -34683,3 +34683,82 @@ files = ["crates/kapel/src/toolregate.rs", "crates/kapel/src/lib.rs", "crates/ka
 size = 100
 check = "cargo test -p kapel toolregate"
 what = """Center decision (Planning pass 1, item 5): after the owner's answer (install or switch off) the gates of the units waiting on that tool are queued again, so none stays without a result. A unit whose gate gave no result stays at_gate with its run closed and waits for the center. In a new module of crates/kapel, find the units at_gate whose latest gate_tool_missing events name a tool whose item the owner has answered since, and have each one's gate run again on the same handed-in commit, once per answer, through the path that runs a handed-in unit's review and gate (see recover.rs and reviews.rs for units handed in without an answer; reuse the recorded review answer when there is one). If only giving the unit out again is possible, do that with a note saying why and say so in the summary. Test that fails before: after the answer the unit gets a new gate run."""
+
+# Item added by a sub-center for the center: SC-158: known red of the linter and the system checks of an existing project (R-112, planning pass 1 item 7)
+[[item]]
+id = "P-098"
+title = "Known red of checks in an existing project: the gate looks only at new findings"
+parent = ["R-112"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-098: SC-158: known red of the linter and the system checks of an existing project (R-112, planning pass 1 item 7)
+
+[[unit]]
+id = "U-3139"
+item = "P-098"
+title = "Known findings of checks are keyed by check, path and rule id without line numbers (R-112)"
+deps = []
+files = ["crates/kapel-gate/src/knownfindings.rs", "crates/kapel-gate/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-gate knownfindings"
+what = """R-112. New module kapel-gate knownfindings.rs. KnownFindings holds a count per key (check id, path, rule). The path is the file of place::Place::Line or File, or the package name; a finding with an Unknown place or the path '-' has no key (it is not about the code). The rule is the first word of the finding text when it is a rule id (uppercase letters followed by digits only, such as B101), else the whole text. Offer: keys of an output (place::findings), building the list from (check, output), a flat serializable list of (check, path, rule, count) and back, and new_in(check, output): the findings that are not covered, where a key found more often than recorded is new, a finding without a key is new, and an output with no finding line at all is reported as not judgeable (never as all known). Tests: moved line numbers stay known; a second hit of the same rule in the same file is new; another check is new; no finding line is not judgeable."""
+
+[[unit]]
+id = "U-3140"
+item = "P-098"
+title = "A red linter is judged by the files the unit changes (R-112)"
+deps = []
+files = ["crates/kapel-gate/src/lintscope.rs", "crates/kapel-gate/src/lib.rs"]
+size = 70
+check = "cargo test -p kapel-gate lintscope"
+what = """R-112, pure logic in a new module kapel-gate lintscope.rs: only_old_files(output, tracked, changed) -> bool. The linter output is free text: split it into path-like words (at white space, quotes, brackets, commas and colons; backslashes read as slashes). A word names a tracked file when the two are equal or one ends with '/' followed by the other. True only when at least one word names a tracked file and no word names a changed file (changed files may be deleted, so test them apart from tracked). Tests: old file only is true; changed file named relative, absolute or from a subfolder is false; output naming no file (a crashed linter) is false."""
+
+[[unit]]
+id = "U-3141"
+item = "P-098"
+title = "Known findings of an existing project are journaled and replayed (R-112)"
+deps = ["U-3139"]
+files = ["crates/kapel-wire/src/knownredlog.rs"]
+size = 70
+check = "cargo test -p kapel-wire knownredlog"
+what = """R-112. In kapel-wire knownredlog.rs, next to the known red tests: record_known_findings(core, project, commit, &KnownFindings) journals an event known_findings_recorded (only for a project registered as existing, as record_known_red), and known_findings(events, project) returns the latest one, empty when none. KnownFindings is the type of kapel-gate knownfindings. Tests: latest wins, projects stay apart, a new project is refused."""
+
+[[unit]]
+id = "U-3142"
+item = "P-098"
+title = "At a unit gate a red system check whose findings are all known is green with a note (R-112)"
+deps = ["U-3141", "U-3119"]
+files = ["crates/kapel/src/judgechecks.rs", "crates/kapel/src/gatejob.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel judgechecks"
+what = """R-112. For an existing project FromJournal also carries known_findings(events, project). In judge_known (kapel gatejob.rs) a red step named with SYSTEM_CHECK is judged by KnownFindings::new_in of its whole output with the check id: all known turns it green, tells a note under 'known red' and runs the steps after it (as for known tests); a new finding or an output that cannot be judged stays red (new findings are told in the note). Today the loop returns when a step names no failing test: put the check judgment in a new module judgechecks.rs to keep gatejob.rs small. A new project is unchanged. Write a test that fails before the change: a gate with a check that prints a recorded finding at another line is green and the next step runs; a new finding is red."""
+
+[[unit]]
+id = "U-3143"
+item = "P-098"
+title = "At a unit gate the red linter of an existing project is judged only on the changed files (R-112)"
+deps = ["U-3142", "U-3140"]
+files = ["crates/kapel/src/judgechecks.rs", "crates/kapel/src/gatejob.rs"]
+size = 90
+check = "cargo test -p kapel judgechecks"
+what = """R-112. For an existing project (known red present in FromJournal) a red gate step named 'lint' is judged with kapel-gate lintscope::only_old_files: tracked files from git ls-files of the gate clone, changed files from base_of and touched::changed of the unit. When true the step is green with a note under 'known red' and the next steps run; when the changed files cannot be told it stays red. A new project is unchanged. Extend judgechecks.rs and call it from judge_known. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3144"
+item = "P-098"
+title = "The Skeleton runs hand back the output of the linter and of each failed check (R-112)"
+deps = ["U-3124"]
+files = ["crates/kapel/src/skeletonrun.rs", "crates/kapel/src/wire_skeleton.rs", "crates/kapel/src/wire_steps.rs"]
+size = 70
+check = "cargo test -p kapel skeleton"
+what = """R-112 groundwork, no change of behaviour. run_alone and failed_checks in kapel skeletonrun.rs drop the output of a step after making the note. Let run_skeleton in wire_skeleton.rs also hand back, for the red linter part and for each red system check, its id and whole output (a small struct; a part with no result or a missing tool hands back none), without changing which steps pass. Test it."""
+
+[[unit]]
+id = "U-3145"
+item = "P-098"
+title = "The Skeleton step of an existing project records the findings of checks as known and passes (R-112)"
+deps = ["U-3144", "U-3141"]
+files = ["crates/kapel/src/skeletonknown.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/lib.rs", "crates/kapel-wire/src/knownredlog.rs"]
+size = 100
+check = "cargo test -p kapel skeletonknown"
+what = """R-112, only for a project of kind Existing, with the outputs handed back by run_skeleton. A red system check whose output has at least one finding and only findings with a key (kapel-gate knownfindings) is recorded as known and no longer refuses the step; a red linter part is counted as passed (a unit gate judges it on the changed files); a check without findings, or with one that has no key, still refuses. When the step passes, push on the journal events: known_findings_recorded (kapel-wire knownredlog; a helper that gives the draft event is fine) and one plan item with parent R-112 for each (check, path), titled 'Fix known red: <check> in <path>', plus one for a red linter, in the way record_run of knownredstart.rs drafts items. A new project is unchanged. Keep the change in wire_steps.rs to a small call, the logic in a new module skeletonknown.rs. Tests that fail before: an existing project with a red check on old code and a red linter passes and the journal has the findings and items; a new project is refused."""
