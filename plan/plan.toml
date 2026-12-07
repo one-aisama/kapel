@@ -33803,3 +33803,95 @@ files = ["crates/kapel-sessions/src/start.rs"]
 size = 25
 check = "cargo test -p kapel-sessions start"
 what = """R-054: a deleted test whose file or name holds `skeleton` is not weakening when the same change adds a new test with a check, but the executor does not know it and leaves the placeholder, which then contradicts the new behaviour. Add one sentence to the executor's task: a test with skeleton in its file or test name is a placeholder; when your unit builds real behaviour it checked, delete it and add a real test in the same change. Test the task text."""
+
+# ---------- units added by a sub-center for item P-089: SC-146: window findings of the second live check SC-L5 (center)
+
+[[unit]]
+id = "U-3057"
+item = "P-089"
+title = "The missing tool notification offers its two answers in the core (SC-L5 G8)"
+deps = []
+files = ["crates/kapel-pages/src/notices.rs", "crates/kapel-pages/src/answer.rs"]
+size = 95
+check = "cargo test -p kapel-pages"
+what = """An open inbox item of a missing tool (id tool/<project>/<tool>, kind device_needed, kapel wire_toolmiss.rs) lists only 'Seen'. kapel-pages notices.rs: give it the options 'Install the tool' and 'Switch the check off' as a question. answer.rs: choice 0 records the owner's answer and closes the item as an acknowledged one; choice 1 takes the reply text as the owner's reason, refuses a blank one, and switches the setting static_analysis of the project off with that reason the same way declared::set does for the Norms page, then closes the item. Tests that fail before."""
+
+[[unit]]
+id = "U-3058"
+item = "P-089"
+title = "Switching a check off from Notifications asks the reason (SC-L5 G8)"
+deps = ["U-3057"]
+files = ["crates/kapel-tui/src/live/notices.rs", "crates/kapel-tui/src/data/notices.rs", "crates/kapel-tui/src/pages/notices.rs", "crates/kapel-tui/src/sample/notices.rs", "locales/tui/notices.en.toml", "locales/tui/notices.ru.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """For the missing-tool item (id inbox/tool/...) choosing the second answer ('Switch the check off') opens a text entry for the reason and sends it as the text of Reply::Choice with that index; a blank reason sends nothing. The footer or prompt says a reason is asked. Files live/notices.rs, data/notices.rs, pages/notices.rs, locales notices en and ru. Test that fails before."""
+
+[[unit]]
+id = "U-3059"
+item = "P-089"
+title = "Notifications show the whole text of an item (SC-L5 G8)"
+deps = ["U-3058"]
+files = ["crates/kapel-tui/src/pages/notices.rs"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """pages/notices.rs puts the first line of an item into one table cell, so a long text is cut off. Wrap the text at word boundaries so that all of it is readable at 80 columns and wider (use the real width if the page can know it). Test that fails before: the end of a long title is on the 80x24 screen."""
+
+[[unit]]
+id = "U-3060"
+item = "P-089"
+title = "The Notifications footer names the keys of the selected item (SC-L5 G10)"
+deps = ["U-3059"]
+files = ["crates/kapel-tui/src/pages/notices.rs"]
+size = 40
+check = "cargo test -p kapel-tui"
+what = """The footer always offers 1-9 and y/n; a view question wants a digit (a confirmation was lost this way) and a release takes only y or n. Show the digit hint only for an item answered by digits and the y/n hints only for an item answered by y/n, following the selected row. Test that fails before."""
+
+[[unit]]
+id = "U-3061"
+item = "P-089"
+title = "A free message answers the open part of a several-part question (SC-L5 16)"
+deps = []
+files = ["crates/kapel-tui/src/live/work.rs"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """live/work.rs send() turns a typed message into Reply::Text for a waiting question; the core refuses one text for several questions. With several questions, record the text as the answer of the first unanswered one (as answer() does with an option) and send Reply::Answers once all are answered; one question keeps today's path. Test that fails before."""
+
+[[unit]]
+id = "U-3062"
+item = "P-089"
+title = "A new project carries the owner's idea into the creation session's first prompt (SC-L5 15)"
+deps = ["U-2910", "U-3061"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel/src/pagescreation.rs", "crates/kapel/src/pagescreationssh.rs", "crates/kapel-pages/src/create.rs", "crates/kapel-tui/src/live/newproject.rs"]
+size = 70
+check = "cargo test -p kapel pagescreation"
+what = """Add `idea: String` (serde default, may be empty) to kapel-link NewProject; kapel pagescreation.rs prompt() (and the ssh creation if it builds its own) adds 'The owner's idea: <text>' when it is not blank. Every other place that builds NewProject only gets the new field (those files may be touched for that). Test that fails before: the first prompt holds the idea."""
+
+[[unit]]
+id = "U-3063"
+item = "P-089"
+title = "The new project form has an optional idea field (SC-L5 15)"
+deps = ["U-3062"]
+files = ["crates/kapel-tui/src/pages/newproject.rs", "crates/kapel-tui/src/data/newproject.rs", "crates/kapel-tui/src/live/newproject.rs", "crates/kapel-tui/src/sample/newproject.rs", "locales/tui/newproject.en.toml", "locales/tui/newproject.ru.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """pages/newproject.rs and data/newproject.rs: an optional text field 'idea' in the form (typed like the name), sent in NewProject.idea by live/newproject.rs; empty is allowed. Locales newproject en and ru. Test that fails before: the typed idea reaches the action."""
+
+[[unit]]
+id = "U-3064"
+item = "P-089"
+title = "Ctrl+U clears a form field instead of typing u (SC-L5)"
+deps = ["U-2912", "U-3063"]
+files = ["crates/kapel-tui/src/keys.rs", "crates/kapel-tui/src/pages/mod.rs", "crates/kapel-tui/src/pages/newproject.rs", "crates/kapel-tui/src/pages/device_new.rs", "crates/kapel-tui/src/pages/harness_new.rs", "crates/kapel-tui/src/pages/new_session.rs"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """In a form field Ctrl+U types 'u'. A character with Ctrl must never enter a form field or a text entry as text; Ctrl+U clears the focused field or entry. Find the places: keys.rs and the form_key of the form pages. Test that fails before."""
+
+[[unit]]
+id = "U-3065"
+item = "P-089"
+title = "The norm clauses name the checks that hold them (SC-L5)"
+deps = []
+files = ["templates/default-system/norms/nist-sp-800-218.toml", "templates/default-system/norms/reproducible-build.toml", "templates/default-system/norms/wcag.toml", "crates/kapel/src/defaultsystem.rs"]
+size = 50
+check = "cargo test -p kapel defaultsystem"
+what = """The Norms page says 'text only' and 'held by checks 0' while checks run, because the clauses of templates/default-system/norms do not name the check elements (ids in kapel defaultsystem.rs and defaultrel.rs). Name them: nist-sp-800-218 PW.4.4 and RV.1.2 the dependency audit checks, PW.5.1 the secret search checks (keep sec-secrets), PW.7.2 the static analysis check, reproducible-build the locked-build check, wcag the ui accessibility check. Test that fails before: with default settings the security group counts clauses held by checks and every element a clause names exists."""
