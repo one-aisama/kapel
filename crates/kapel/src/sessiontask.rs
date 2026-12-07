@@ -102,6 +102,8 @@ pub enum Command {
     Say(String, Reply),
     /// The owner's reply to the oldest open request; the `Reply` gets the outcome.
     Answer(OwnerReply, Reply),
+    /// The owner stops the running turn (R-125); the `Reply` gets the outcome.
+    Interrupt(Reply),
     Close,
 }
 
@@ -296,6 +298,7 @@ pub(crate) async fn run(
     let error = loop {
         // A command cancels `next()`. `Send` is only sent between turns (after a result line),
         // when `next()` is not in the middle of answering a request; `Say` writes only then too. `Answer` comes within a turn,
+        // as `Interrupt` may,
         // while the session waits for it: `next()` then waits for the next line in a channel
         // receive, and cancelling that loses no line. `next()` also suspends while it writes a
         // rule's answer to another request; that is one short line into a pipe the harness reads.
@@ -333,6 +336,10 @@ pub(crate) async fn run(
                         emit(Seen::Answered);
                     }
                     drop(reply.send(outcome.map_err(|e| e.to_string())));
+                }
+                Some(Command::Interrupt(reply)) => {
+                    let outcome = session.interrupt().await.map_err(|e| e.to_string());
+                    drop(reply.send(outcome));
                 }
                 Some(Command::Close) | None => break None,
             },

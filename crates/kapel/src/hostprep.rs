@@ -42,7 +42,7 @@ pub(crate) async fn run_prepared(
                 Some(Command::Close) | None => return closed(None),
                 // There is no session yet to take it; a dropped reply tells its sender so.
                 Some(Command::Send(_) | Command::Answer(..)) => {}
-                Some(Command::Say(_, reply)) => {
+                Some(Command::Say(_, reply) | Command::Interrupt(reply)) => {
                     let why = format!("session {} has not started yet", l.tag.record.number);
                     drop(reply.send(Err(why)));
                 }
