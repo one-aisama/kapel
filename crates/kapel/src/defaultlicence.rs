@@ -41,6 +41,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     const CARGO: (&str, &str) = ("Cargo.toml", "");
 
     /// Runs the check with a fake cargo; returns the exit code and the output followed by the tool report.
