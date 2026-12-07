@@ -110,7 +110,7 @@ fn environment_rows(env: &Environment) -> Vec<Row> {
 }
 
 /// The current stable line, then one line per version newest first with its state at the right edge,
-/// followed by its kept files and build record (R-152).
+/// followed by its list of changes, kept files, their folder and build record (R-151, R-152).
 fn version_rows(versions: &Versions) -> Vec<Row> {
     let mut rows = vec![blank(), head(t("card.head_versions"))];
     let stable = versions.current_stable.as_deref().unwrap_or(ABSENT);
@@ -133,10 +133,13 @@ fn version_rows(versions: &Versions) -> Vec<Row> {
             theme::dim()
         };
         let mut under = vec![info(vec![c(name.trim_end()), cs(line.state.label(), style)])];
+        under.extend(line.changes.iter().map(text));
         under.extend(line.kept.iter().map(|(path, hash)| {
             let short: String = hash.chars().take(12).collect();
             info(vec![c(path), cs(short, theme::dim())])
         }));
+        let folder = line.folder.as_deref();
+        under.extend(folder.map(|dir| text(fill("card.kept_folder", &[("folder", dir)]))));
         let build = line.build.as_deref();
         under.extend(build.map(|record| text(fill("card.kept_build", &[("record", record)]))));
         under
@@ -351,13 +354,16 @@ mod tests {
             t("card.head_versions"),
             format!("{} 1.2", t("card.current_stable")),
             format!("1.4 c41d9a2 {}", t("card.version_fast")),
+            "Added".to_owned(),
+            "- Order search".to_owned(),
             "dist/shop-bot.tar.gz 9f86d081884c".to_owned(),
+            fill("card.kept_folder", &[("folder", "releases/shop-bot/1.4")]),
             fill("card.kept_build", &[("record", "c41d9a2 3 cargo build --release")]),
             format!("1.3 7be2d41 {}", t("card.version_waits")),
             format!("1.2 a1f3c09 {}", t("card.version_released")),
         ];
         let lines = lines_of(&app);
-        assert!(lines.windows(7).any(|seven| seven == expected), "{lines:?}");
+        assert!(lines.windows(expected.len()).any(|w| w == expected), "{lines:?}");
         app.project_page("crm-sync", 4);
         assert!(!lines_of(&app).contains(&t("card.head_versions")));
     }
@@ -371,6 +377,8 @@ mod tests {
             restored_of: restored_of.map(str::to_owned),
             kept: Vec::new(),
             build: None,
+            changes: Vec::new(),
+            folder: None,
         };
         let rows = vec![
             line("3", VersionState::Waits, None),
@@ -408,6 +416,8 @@ mod tests {
             restored_of: None,
             kept: kept.map(|(p, h)| (p.to_owned(), h.to_owned())).to_vec(),
             build: Some("abc1234 · 3".to_owned()),
+            changes: Vec::new(),
+            folder: None,
         };
         let rows = version_rows(&Versions {
             rows: vec![line],

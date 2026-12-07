@@ -255,6 +255,10 @@ pub struct VersionLine {
     pub kept: Vec<(String, String)>,
     /// How the version was built: short commit, package version and commands.
     pub build: Option<String>,
+    /// Group headings and entries of the version's list of changes (R-151).
+    pub changes: Vec<String>,
+    /// The folder the kept files are stored in (R-152).
+    pub folder: Option<String>,
 }
 
 /// The versions of a project, newest first (R-107).

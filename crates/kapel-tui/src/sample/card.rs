@@ -268,11 +268,15 @@ impl CardSource for Sample {
             restored_of: None,
             kept: Vec::new(),
             build: None,
+            changes: Vec::new(),
+            folder: None,
         };
         let mut newest = line("1.4", VersionState::Fast, "c41d9a2");
         let hash = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
         newest.kept = vec![("dist/shop-bot.tar.gz".to_owned(), hash.to_owned())];
         newest.build = Some("c41d9a2 3 cargo build --release".to_owned());
+        newest.changes = vec!["Added".to_owned(), "- Order search".to_owned()];
+        newest.folder = Some("releases/shop-bot/1.4".to_owned());
         (project == "shop-bot").then(|| Versions {
             current_stable: Some("1.2".to_owned()),
             rows: vec![
