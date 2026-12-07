@@ -21,6 +21,9 @@ const SKIPPED_DIRS: [&str; 7] = [
 /// Parts of a file name that mark a generated or minified file.
 const SKIPPED_NAMES: [&str; 4] = [".generated.", "_generated.", ".min.", ".pb."];
 
+/// Lock files that do not end in `.lock`.
+const LOCK_FILES: [&str; 3] = ["package-lock.json", "pnpm-lock.yaml", "npm-shrinkwrap.json"];
+
 /// A file path and the number of commits that changed it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct HotSpot {
@@ -52,7 +55,7 @@ pub fn from_log(log: &str, top: usize) -> Vec<HotSpot> {
 }
 
 /// Like `from_log`, but counts only the files of the stack: the extension (without
-/// the dot) is in `extensions` and the path is not vendored or generated.
+/// the dot) is in `extensions` and the path is not a lock file, vendored or generated.
 pub fn from_log_of(log: &str, top: usize, extensions: &[String]) -> Vec<HotSpot> {
     let kept: Vec<&str> = log.lines().filter(|line| is_stack_file(line, extensions)).collect();
     from_log(&kept.join("\n"), top)
@@ -67,6 +70,8 @@ fn is_stack_file(path: &str, extensions: &[String]) -> bool {
     extensions.iter().any(|wanted| extension == wanted.as_str())
         && !path.split('/').any(|part| SKIPPED_DIRS.contains(&part))
         && !SKIPPED_NAMES.iter().any(|mark| name.contains(mark))
+        && !LOCK_FILES.contains(&name.as_ref())
+        && !name.ends_with(".lock")
 }
 
 /// The arguments `read_log` gives to git.
@@ -88,6 +93,8 @@ pub fn read_log(repo: &Path) -> Result<String, String> {
     let output = Command::new("git")
         .arg("-C")
         .arg(repo)
+        // Without it git quotes and escapes non-ASCII paths, which hides the extension.
+        .args(["-c", "core.quotepath=false"])
         .args(log_args())
         .output()
         .map_err(|error| format!("cannot run git: {error}"))?;
@@ -153,6 +160,16 @@ mod tests {
     }
 
     #[test]
+    fn lock_files_never_count() {
+        let log = "package-lock.json\nweb/pnpm-lock.yaml\nnpm-shrinkwrap.json\n\
+                   Cargo.lock\ndeno.lock\npackage.json\n";
+        let extensions = ["json", "yaml", "lock"].map(String::from);
+        let spots = from_log_of(log, 20, &extensions);
+        let paths: Vec<&str> = spots.iter().map(|s| s.path.as_str()).collect();
+        assert_eq!(paths, ["package.json"]);
+    }
+
+    #[test]
     fn log_is_limited() {
         assert_eq!(log_args()[1..3], ["-n", "2000"]);
     }
@@ -174,18 +191,26 @@ mod tests {
         git(&["init", "-q"]);
         for text in ["one", "two"] {
             std::fs::write(dir.join("f.txt"), text).unwrap();
-            git(&["add", "f.txt"]);
+            std::fs::write(dir.join("\u{e9}.rs"), text).unwrap();
+            git(&["add", "."]);
             git(&["commit", "-q", "-m", text]);
         }
         let log = read_log(&dir).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
             from_log(&log, 5),
-            [HotSpot {
-                path: "f.txt".into(),
-                changes: 2
-            }]
+            [
+                HotSpot {
+                    path: "f.txt".into(),
+                    changes: 2
+                },
+                HotSpot {
+                    path: "\u{e9}.rs".into(),
+                    changes: 2
+                }
+            ]
         );
+        assert_eq!(from_log_of(&log, 5, &["rs".to_string()]).len(), 1);
         assert!(read_log(Path::new("-x")).is_err());
     }
 }
