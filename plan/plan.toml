@@ -35157,3 +35157,35 @@ files = ["crates/kapel/src/feed.rs", "crates/kapel/tests/diff_handin.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """Wire DiffDesk into feed.rs turn_ended, in the TurnEnd::HandIn branch after the refusal check and before the fast checks and the hand-in, for every project with or without a [fast] table. SendBack: send the message to the session and keep it open (like the fast checks). Red: push the DiffRed signal instead of HandedIn, so no reviewer and no gate start; the session is closed as usual. Pass: go on as before. Parents come from the plan item of the unit, limits from the plan settings. End-to-end test crates/kapel/tests/diff_handin.rs in the style of tests/fast_checks.rs but compact (at most 100 added lines): the PLAN sets a very small unit size limit, no [fast] table, the stand-in executor first commits a code file over the limit, then on the message naming 'unit size' amends to a small one; the journal shows no reviewer session before the second commit, and result_handed_in only for the second one."""
+
+# ---------- units added by a sub-center for item P-100: SC-159: edit units only from queued commits and after their origin (planning pass 3 items 2 and 3, R-051)
+
+[[unit]]
+id = "U-3181"
+item = "P-100"
+title = "Only a commit that enters the merge queue makes edit proposals"
+deps = ["U-3164"]
+files = ["crates/kapel-wire/src/gated.rs"]
+size = 70
+check = "cargo test -p kapel-wire gated"
+what = """gated() calls record_findings for every gated commit, whatever settle_unit_gate gave. Record the review findings only when the unit settled into the merge queue (CommitSettled::Settled(UnitStatus::InMergeQueue)). A commit with a red gate, a rejected review or one still waiting for a further system makes no edit_proposed, no project_note and no inbox item: the next commit is reviewed again. Test first (it must fail before the change): a red gate and a rejected review with FINDING lines record nothing; a queued commit still proposes."""
+
+[[unit]]
+id = "U-3182"
+item = "P-100"
+title = "An edit unit depends on its origin unit"
+deps = []
+files = ["crates/kapel-wire/src/centerplan.rs", "crates/kapel/tests/edit_fork.rs"]
+size = 60
+check = "cargo test -p kapel-wire centerplan"
+what = """add_unit in centerplan.rs adds the unit of a small edit with no dependencies, so it starts from a main without the origin unit's code. Give it exactly one dependency, its origin unit: the id before the last '-F<number>' of the edit unit id; an id without that form keeps no dependency. 'At once' of R-051 means at once after the origin merges. Check that the end-to-end test of edit units (crates/kapel/tests/edit_fork.rs, edit_converge.rs) still holds and adjust edit_fork.rs only if it expected an edit unit before its origin merged. Test first."""
+
+[[unit]]
+id = "U-3183"
+item = "P-100"
+title = "End to end: edit units come only from queued commits and start after the origin"
+deps = ["U-3181", "U-3182", "U-3165"]
+files = ["crates/kapel/tests/edit_converge.rs"]
+size = 90
+check = "cargo test -p kapel --test edit_converge"
+what = """Extend the end-to-end test of edit unit convergence: a red gate whose review has findings adds no edit unit; a green one adds an edit unit that is given out only after the origin unit has merged (R-051)."""
