@@ -46,6 +46,12 @@ const LIMITER_STDERR: &str = ".kapel-limiter-stderr";
 /// How many bytes of the end of [`LIMITER_STDERR`] are kept.
 const UNSTARTED_TEXT_BYTES: u64 = 2000;
 
+/// How the text of a step that did not start begins when the limiter was busy.
+pub const LIMITER_BUSY: &str = "the run limiter is busy";
+
+/// Stands for an empty reason of a step that did not start.
+const NOTHING_PRINTED: &str = "nothing was printed";
+
 /// What is told of a gate with no result when no prepare said anything.
 const UNPREPARED_TEXT: &str = "the sandbox or a prepare of the gate could not run";
 
@@ -236,7 +242,9 @@ pub fn run_gate_telling(
                 let text = failed.output.clone();
                 run.unstarted.push(Unstarted {
                     step: first.name.clone(),
-                    text: text.unwrap_or_else(|| UNPREPARED_TEXT.to_owned()),
+                    text: text
+                        .filter(|text| !text.trim().is_empty())
+                        .unwrap_or_else(|| UNPREPARED_TEXT.to_owned()),
                 });
             }
         }
@@ -597,6 +605,13 @@ fn exit_of(
             tail(&errors, UNSTARTED_TEXT_BYTES).unwrap_or_default()
         } else {
             String::new()
+        };
+        let said = !text.trim().is_empty();
+        let text = match (busy, said) {
+            (true, true) => format!("{LIMITER_BUSY} (exit {code}): {text}"),
+            (true, false) => format!("{LIMITER_BUSY} (exit {code})"),
+            (false, true) => text,
+            (false, false) => format!("{NOTHING_PRINTED} (exit {code})"),
         };
         unstarted.push(Unstarted {
             step: step.name.clone(),
@@ -1033,7 +1048,9 @@ mod tests {
         };
         assert_eq!(exits(&folder, &[step("true", true)], &limiter), [None]);
         let report = |step| run_gate_report(&folder.0, &[step], &limiter, &Sandbox::default());
-        assert!(report(step("true", true)).limiter_busy);
+        let busy = report(step("true", true));
+        assert!(busy.limiter_busy);
+        assert_eq!(busy.unstarted[0].text, format!("{LIMITER_BUSY} (exit 42)"));
         assert!(!report(step("exit 42", false)).limiter_busy);
         let light = [step("exit 42", false)];
         assert_eq!(exits(&folder, &light, &limiter), [Some(42)]);
