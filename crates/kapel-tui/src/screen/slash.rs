@@ -275,12 +275,18 @@ pub fn draw(buf: &mut Buffer, l: &Lay, app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::Refusal;
+    use crate::data::sessions::tests::session;
+    use crate::data::sessions::{Place, SessionInfo, SessionsSource};
+    use crate::data::work::WorkSource;
     use crate::keys::tests::russian;
     use crate::sample::Sample;
     use crate::source::Offline;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::crossterm::event::{KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     /// Types the text in the work area of a sample session, moves down and presses Enter.
     fn entered(text: &str, down: usize) -> App {
@@ -395,6 +401,48 @@ mod tests {
             assert_eq!(app.input, typed);
             assert_eq!(app.toast, Some(t(said)), "{typed}");
         }
+    }
+
+    /// A word as it reached the source: project, kind, target, verdict and text.
+    type Given = (String, String, String, bool, String);
+
+    /// A source with one session that records the words given to it.
+    struct Recording(Rc<RefCell<Vec<Given>>>);
+
+    impl SessionsSource for Recording {
+        fn sessions(&self) -> Vec<SessionInfo> {
+            vec![session("s", Place::Central, None)]
+        }
+    }
+
+    impl WorkSource for Recording {
+        fn give_word(&mut self, project: &str, kind: &str, target: &str, yes: bool, text: &str) -> Result<(), Refusal> {
+            let [project, kind, target, text] = [project, kind, target, text].map(str::to_owned);
+            self.0.borrow_mut().push((project, kind, target, yes, text));
+            Ok(())
+        }
+    }
+
+    impl crate::data::notices::NoticeSource for Recording {}
+    impl crate::data::projects::ProjectsSource for Recording {}
+    impl crate::data::card::CardSource for Recording {}
+    impl crate::data::newproject::NewProjectSource for Recording {}
+    impl crate::data::processes::ProcessSource for Recording {}
+    impl crate::data::devices::DeviceSource for Recording {}
+    impl crate::data::harness::HarnessSource for Recording {}
+    impl crate::data::systems::SystemsSource for Recording {}
+    impl crate::data::norms::NormsSource for Recording {}
+    impl crate::data::settings::SettingsSource for Recording {}
+
+    #[test]
+    fn a_word_command_hands_the_target_verdict_and_reason_to_the_source() {
+        let given = Rc::new(RefCell::new(Vec::new()));
+        let mut app = App::new(Box::new(Recording(given.clone())));
+        app.open_session("s");
+        app.input = "/word security_ban no t reason text".to_owned();
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        let [project, kind, target, text] = ["alpha", "security_ban", "t", "reason text"].map(str::to_owned);
+        assert_eq!(*given.borrow(), [(project, kind, target, false, text)]);
     }
 
     #[test]
