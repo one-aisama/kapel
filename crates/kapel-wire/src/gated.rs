@@ -3,7 +3,7 @@
 use crate::active::{ActiveKind, record_active_ended};
 use crate::base::draft_in;
 use crate::buildloop::{LoopError, StepOutcome, is_running};
-use crate::counteract::counteract;
+use crate::counteract::{counteract, hold_at_limit};
 use crate::findings::record_findings;
 use crate::gatepath::{GateInput, settle_unit_gate};
 use crate::linestart::open_run;
@@ -11,8 +11,10 @@ use crate::pick::LoopContext;
 use crate::runevents::record_run_finished;
 use crate::status::record_move_in;
 use crate::systemgate::{CommitSettled, record_system_mark, system_store};
+use crate::unitcounter::unit_counter;
 use kapel_core::core::Core;
 use kapel_device::card::Os;
+use kapel_gate::counter::CounterAction;
 use kapel_gate::mark::{Fingerprint, GateMark};
 use kapel_gate::review::Verdict;
 use kapel_gate::steps::Gate;
@@ -46,18 +48,24 @@ pub(crate) fn end_run(
 /// to the center. The caller batches the step (R-099).
 pub(crate) fn no_hand_in(core: &mut Core, project: &str, unit: String) -> Result<StepOutcome, LoopError> {
     end_run(core, project, &unit, RunOutcome::NoResult, UnitStatus::Stuck)?;
+    hold_at_limit(core, project, &unit, "no_hand_in")?;
     Ok(StepOutcome::NeedsCenter { unit })
 }
 
 /// Records the question of an unclear view, ends the unit's run with no result and leaves the unit waiting for an
-/// answer, which goes to the center. A blank question is refused. The caller batches the step (R-019, R-099).
+/// answer, which goes to the center; a unit at its limit is held as stuck instead. A blank question is refused. The caller batches the step (R-019, R-099).
 pub(crate) fn unclear(core: &mut Core, project: &str, unit: String, question: &str) -> Result<StepOutcome, LoopError> {
     if question.trim().is_empty() {
         return Err(LoopError::BlankQuestion(unit));
     }
     let data = json!({"question": question});
     core.record(draft_in(project, "executor_unclear", Role::Program, Some(&unit), data))?;
-    end_run(core, project, &unit, RunOutcome::NoResult, UnitStatus::WaitsAnswer)?;
+    let to = match unit_counter(core.events_after(0), project, &unit)?.action {
+        CounterAction::Continue => UnitStatus::WaitsAnswer,
+        _ => UnitStatus::Stuck,
+    };
+    end_run(core, project, &unit, RunOutcome::NoResult, to)?;
+    hold_at_limit(core, project, &unit, "unclear")?;
     Ok(StepOutcome::NeedsCenter { unit })
 }
 
@@ -99,6 +107,7 @@ mod tests {
     use crate::centerfacts::case_prompt;
     use crate::gatepath::GatePathError;
     use crate::giveout::GiveOutInputs;
+    use crate::inbox::record_item;
     use crate::linestart::open_run;
     use crate::pick::LoopContext;
     use crate::settingslog::change_setting;
@@ -116,6 +125,7 @@ mod tests {
     use kapel_model::{Role, RunOutcome, UnitStatus};
     use kapel_plan::{MoveProof, PlanFile, UsageReading, parse_plan};
     use kapel_runs::run::RunId;
+    use kapel_word::{InboxItem, InboxKind};
     use serde_json::json;
     use std::error::Error;
     use std::path::Path;
@@ -214,6 +224,60 @@ mod tests {
         let again = run.send(signal);
         assert!(matches!(again, Err(LoopError::NotRunning(u)) if u == "U-1"));
         assert_eq!(run.core.events_after(0).len(), recorded);
+        Ok(())
+    }
+
+    #[test]
+    fn at_its_limit_a_unit_without_a_result_is_held_and_the_owner_is_told_once() -> Result<(), Box<dyn Error>> {
+        for reason in ["no_hand_in", "unclear"] {
+            let mut run = GatedLoop::new(&format!("held-{reason}"), Settings::default())?;
+            run.send(Signal::Next).map_err(|e| format!("{e:?}"))?;
+            // A waiting hold of a unit with a longer id does not stand for the hold of U-1.
+            let longer = reason == "unclear";
+            if longer {
+                let kind = InboxKind::CenterQuestion;
+                let mut item = InboxItem::new("held-demo-U-1-F1-0", "demo", kind, "Held", "U-1-F1")
+                    .map_err(|e| format!("{e:?}"))?;
+                item.waits_unit = Some("U-1-F1".into());
+                record_item(&mut run.core, &item)?;
+            }
+            for n in 0..10 {
+                if open_run(run.core.events_after(0), "demo", "U-1").is_some() {
+                    let unit = "U-1".to_string();
+                    let signal = if reason == "unclear" {
+                        let question = "Which?".into();
+                        Signal::Unclear { unit, question }
+                    } else {
+                        // The program notes the give-up before it sends the signal.
+                        let note = draft_in("demo", "executor_gave_up", Role::Program, Some("U-1"), json!({}));
+                        run.core.record(note)?;
+                        Signal::NoHandIn { unit }
+                    };
+                    run.send(signal).map_err(|e| format!("{e:?}"))?;
+                }
+                // An unclear run below the limit waits for an answer; the others are stuck.
+                let cases = run.cases();
+                let [case] = cases.as_slice() else {
+                    return Err(format!("not one case: {cases:?}").into());
+                };
+                let reworked = apply_rework(&mut run.core, "demo", "c", case, "again");
+                assert_eq!(reworked.is_ok(), n < 2, "{reason} {n}");
+                for signal in reworked.unwrap_or_default() {
+                    run.send(signal).map_err(|e| format!("{e:?}"))?;
+                }
+                run.send(Signal::Next).map_err(|e| format!("{e:?}"))?;
+            }
+            assert_eq!(data_of(&run, "run_queued").len(), 3, "{reason}");
+            assert_eq!(data_of(&run, "unit_held"), [json!({"reason": reason, "failures": 3})]);
+            assert_eq!(
+                data_of(&run, "inbox_item_added").len(),
+                1 + usize::from(longer),
+                "{reason}"
+            );
+            assert_eq!(data_of(&run, "cut_finer_due").len(), 1, "{reason}");
+            let status = State::from_events(run.core.events_after(0)).status_in("demo", "U-1");
+            assert_eq!(status, Some(UnitStatus::Stuck), "{reason}");
+        }
         Ok(())
     }
 

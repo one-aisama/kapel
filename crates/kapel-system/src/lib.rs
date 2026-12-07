@@ -6,6 +6,7 @@ pub mod change;
 pub mod connection;
 pub mod content;
 pub mod copy;
+pub mod counterbody;
 pub mod edit;
 pub mod envlink;
 pub mod envuse;

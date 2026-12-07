@@ -4,7 +4,7 @@ use crate::base::draft_in;
 use crate::buildloop::Signal;
 use crate::centeracts;
 use crate::centeranswer::{ANSWER_FORMAT, Decision, parse_decision};
-use crate::centerapply::{ApplyError, apply_answer, apply_counter_answer, apply_rework, give_up, record_decision};
+use crate::centerapply::{ApplyError, apply_answer, apply_rework, apply_text_answer, give_up, record_decision};
 use crate::centerask::apply_ask;
 use crate::centercase::{Case, CaseKind};
 use crate::centercompose::apply_compose;
@@ -90,12 +90,12 @@ pub fn handle_answer(
                 let reason = "a no_rule case accepts only answer";
                 Err(ApplyError::Refused(reason.to_string()))
             }
-            Decision::Answer { text } if case.kind == CaseKind::CounterRefused => {
-                none(apply_counter_answer(core, project, session, case, &text))
+            Decision::Answer { text } if matches!(case.kind, CaseKind::CounterRefused | CaseKind::DeclinedVersion) => {
+                none(apply_text_answer(core, project, session, case, &text))
             }
-            _ if case.kind == CaseKind::CounterRefused => {
-                let reason = "a counter_refused case accepts only answer";
-                Err(ApplyError::Refused(reason.to_string()))
+            _ if matches!(case.kind, CaseKind::CounterRefused | CaseKind::DeclinedVersion) => {
+                let reason = format!("a {} case accepts only answer", case.kind.name());
+                Err(ApplyError::Refused(reason))
             }
             Decision::Edit(mark) if case.kind == CaseKind::Edit => {
                 // The view holds an origin unit that is a part of a cut, a fix or an edit unit.
@@ -577,6 +577,36 @@ mod tests {
         assert_eq!(got, Reply::Done(Vec::new()));
         let view = with_fixes(&plan, core.events_after(0), "web");
         assert!(view.units.iter().any(|u| u.id == "U-1-F1" && u.item == "P"));
+        assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
+        Ok(())
+    }
+
+    #[test]
+    fn a_declined_version_case_shows_the_reason_and_takes_only_an_answer() -> R {
+        let (_dir, mut core, plan, _) = stuck("declined", &[])?;
+        let data = json!({"version": "1.2.0", "reason": "too slow"});
+        core.record(draft_in("web", "version_declined", Role::Program, None, data))?;
+        let case = open_cases(core.events_after(0), "web", &plan).pop().ok_or("no case")?;
+        let prompt = case_prompt(core.events_after(0), "web", &plan, &case, &[], "/code");
+        for part in [
+            "Case: declined_version\n",
+            "Version 1.2.0\n",
+            "The owner's reason: too slow\n",
+            "The owner said no to this version; decide whether something is to be corrected.",
+            "accepts only DECISION: answer",
+        ] {
+            assert!(prompt.contains(part), "{part}: {prompt}");
+        }
+        let rework = "DECISION: rework\n{\"note\": \"again\"}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, rework);
+        assert!(matches!(&got, Reply::Retry(m) if m.contains("a declined_version case accepts only answer")));
+        let answer = "DECISION: answer\n{\"text\": \"nothing to change\"}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, answer);
+        assert_eq!(got, Reply::Done(Vec::new()));
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        let decision = events.find(|e| e.kind == "center_decision").ok_or("no decision")?;
+        let want = json!({"outcome": "answer", "text": "nothing to change", "case": "declined_version"});
+        assert_eq!(decision.data, Some(want));
         assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
         Ok(())
     }

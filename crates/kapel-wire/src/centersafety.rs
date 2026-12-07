@@ -53,7 +53,12 @@ pub fn apply_safety_net(
         let started = wave_events(events, project).rfind(|w| w.kind == WaveEventKind::Started);
         let wave = started.map_or(plan.wave, |w| w.wave);
         let title = format!("{SAFETY_NET} {path}");
-        let parent = ["R-111".to_string()];
+        let held = events.iter().map(|r| r.event()).find(|e| e.seq == case.seq);
+        let unit = held.and_then(|e| e.unit.as_deref());
+        let unit = view.units.iter().find(|u| Some(u.id.as_str()) == unit);
+        let of = unit.and_then(|u| view.items.iter().find(|i| i.id == u.item));
+        let parent = of.map(|i| i.parent.clone());
+        let parent = parent.ok_or_else(|| ApplyError::Failed("no plan item for the held unit".to_string()))?;
         let data = json!({"id": item, "title": title, "parent": parent, "wave": wave});
         let mut added = draft_in(project, "plan_item_added", Role::Center, None, data);
         added.who.session = Some(session.to_string());
@@ -61,7 +66,7 @@ pub fn apply_safety_net(
         let data = json!({"outcome": "compose", "ids": ids, "parts": parts, "item": item});
         record_decision(core, project, session, case, data)?;
         let own = [item.clone()];
-        let changes = std::iter::once((&item, &parent)).chain(ids.iter().map(|id| (id, &own)));
+        let changes = std::iter::once((&item, &parent[..])).chain(ids.iter().map(|id| (id, &own[..])));
         for (id, parent) in changes {
             let changed = record_plan_change(core, project, "added", id, parent, Role::Center, &title, parent);
             changed.map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
@@ -86,7 +91,9 @@ mod tests {
     fn a_compose_adds_the_item_and_its_units_and_a_rework_is_refused() -> R {
         let dir = TestDir::new("centersafety", "compose")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
-        let plan = parse_plan("wave=1\n").map_err(|e| format!("{e:?}"))?;
+        let text = "wave=1\n[[item]]\nid='P'\ntitle='p'\nparent=['R-7']\nwave=1\n\
+            [[unit]]\nid='U-1'\nitem='P'\ntitle='t'\nfiles=['a.rs']\nsize=9\ncheck='c'\nwhat='w'\n";
+        let plan = parse_plan(text).map_err(|e| format!("{e:?}"))?;
         let started = WaveEvent {
             kind: WaveEventKind::Started,
             wave: 3,
@@ -104,16 +111,21 @@ mod tests {
 {"units":[{"title":"t","what":"w","files":["a.rs"],"size":1,"check":"cargo test"}]}"#;
         let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, text);
         assert_eq!(got, Reply::Done(Vec::new()));
-        let view = with_fixes(&plan, core.events_after(0), "web");
+        let requirements = ["R-7".to_string()];
+        let seen = crate::planview::view(&plan, core.events_after(0), "web", &requirements);
+        assert_eq!(seen.rejects, []);
+        let view = seen.plan;
         let items: Vec<_> = view
             .items
             .iter()
+            .skip(1)
             .map(|i| (i.id.as_str(), i.title.as_str(), i.wave))
             .collect();
         assert_eq!(items, [("net-1", "Safety net: a.rs", 3)]);
         let units: Vec<_> = view
             .units
             .iter()
+            .skip(1)
             .map(|u| (u.id.as_str(), u.item.as_str(), u.what.as_str()))
             .collect();
         let what = "w A test here must fail if the present behaviour of a.rs changes.";

@@ -22,7 +22,7 @@ use crate::data::card::{
 use crate::data::journal::ProjectJournal;
 
 /// A work of the link; a status that neither waits nor is stuck is in progress.
-fn work(work: kapel_link::Work, word: &dyn Fn(&str) -> Option<String>) -> Work {
+fn work(work: kapel_link::Work) -> Work {
     let state = match work.status.as_str() {
         "in_list" => WorkState::Waiting,
         "stuck" => WorkState::Stuck,
@@ -30,21 +30,20 @@ fn work(work: kapel_link::Work, word: &dyn Fn(&str) -> Option<String>) -> Work {
         "waits_slot" | "waits_run" => WorkState::WaitsRun,
         _ => WorkState::Active,
     };
-    let id = work.id;
     Work {
-        note: word(&id),
-        id,
+        note: work.word,
+        id: work.id,
         title: work.title,
         state,
     }
 }
 
-fn section(part: Part, word: &dyn Fn(&str) -> Option<String>) -> Section {
+fn section(part: Part) -> Section {
     Section {
         view: part.view,
         title: part.name,
-        sections: part.parts.into_iter().map(|part| section(part, word)).collect(),
-        works: part.works.into_iter().map(|w| work(w, word)).collect(),
+        sections: part.parts.into_iter().map(section).collect(),
+        works: part.works.into_iter().map(work).collect(),
     }
 }
 
@@ -113,9 +112,8 @@ impl CardSource for Live {
             return Structure::default();
         };
         let finished = page.finished.into_iter();
-        let word = |id: &str| self.words.get(&(project.to_owned(), id.to_owned())).cloned();
         Structure {
-            parts: page.parts.into_iter().map(|part| section(part, &word)).collect(),
+            parts: page.parts.into_iter().map(section).collect(),
             done: finished
                 .map(|work| DoneWork {
                     date: date(work.at_ms),
@@ -449,7 +447,7 @@ mod tests {
                 id: "w".to_owned(),
                 title: title.to_owned(),
                 status: "running".to_owned(),
-                word: None,
+                word: (self.0 > 1).then(|| "keep".to_owned()),
             };
             let part = Part {
                 name: "top".to_owned(),
@@ -479,5 +477,12 @@ mod tests {
         assert_eq!(source.set_owner_word("p", "w", "keep"), Ok(()));
         let work = shown(&source);
         assert_eq!((work.title.as_str(), work.note.as_deref()), ("keep", Some("keep")));
+    }
+
+    #[test]
+    fn a_new_source_shows_the_owner_word_of_the_structure_page() {
+        let source = Live::new(Box::new(Changing(1)));
+        let note = source.structure("p").parts[0].works[0].note.clone();
+        assert_eq!(note.as_deref(), Some("keep"));
     }
 }
