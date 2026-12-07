@@ -26,6 +26,7 @@ pub fn run_skeleton(
     limiter: &Limiter,
     checks: &[SystemCheck],
     signed: &[String],
+    missing: &mut Vec<String>,
 ) -> Result<(Skeleton, Vec<String>), String> {
     let path = files.repo.join(".kapel/template/skeleton.toml");
     let named = |error: String| format!("{}: {error}", path.display());
@@ -38,18 +39,18 @@ pub fn run_skeleton(
     let timeout = timeout.ok_or_else(|| named("timeout must be a number of seconds".to_owned()))?;
     let branch = &files.file.main_branch;
     let tip = main_tip(&files.repo, branch).ok_or_else(|| format!("no tip of branch {branch}"))?;
-    let part = |key: &str| -> Result<Option<PartRun>, String> {
+    let mut part = |key: &str| -> Result<Option<PartRun>, String> {
         let command = table.get(key).map(|value| value.as_str());
         let command = command.map(|command| command.ok_or_else(|| named(format!("{key} must be a string"))));
         let command = command.transpose()?.filter(|command| !command.trim().is_empty());
-        Ok(command.map(|command| run_part(files, limiter, &tip, (key, command), timeout)))
+        Ok(command.map(|command| run_part(files, limiter, &tip, (key, command), timeout, missing)))
     };
     let skeleton = Skeleton {
         build: part("build")?,
         linter: part("linter")?,
         tests: part("tests")?,
     };
-    let mut failed = failed_checks(files, limiter, &tip, timeout, checks);
+    let mut failed = failed_checks(files, limiter, &tip, timeout, checks, missing);
     failed.extend(
         missing_test_signs(&files.file.languages, signed)
             .into_iter()
@@ -73,14 +74,21 @@ pub fn signed_languages(project: &str, events: &[Recorded]) -> Vec<String> {
 }
 
 /// Runs the `(name, command)` as one heavy step of one gate on a fresh clone of `tip`.
-fn run_part(files: &ProjectFiles, limiter: &Limiter, tip: &str, (name, command): (&str, &str), secs: u64) -> PartRun {
+fn run_part(
+    files: &ProjectFiles,
+    limiter: &Limiter,
+    tip: &str,
+    (name, command): (&str, &str),
+    secs: u64,
+    missing: &mut Vec<String>,
+) -> PartRun {
     let step = Step {
         name: name.to_owned(),
         run: command.to_owned(),
         heavy: true,
         timeout_secs: secs,
     };
-    let outcome = run_alone(files, limiter, tip, format!("skeleton-{name}"), step);
+    let outcome = run_alone(files, limiter, tip, format!("skeleton-{name}"), step, missing);
     PartRun {
         command: command.to_owned(),
         outcome: Some(outcome),
@@ -133,7 +141,7 @@ pub(crate) mod tests {
         for (index, (commands, problems)) in cases.into_iter().enumerate() {
             let dir = Dir::new(&format!("skeleton-{index}"))?;
             commit_skeleton(&dir.0, commands)?;
-            let (skeleton, _) = run_skeleton(&load_project(&dir.0)?, &Limiter::default(), &[], &[])?;
+            let (skeleton, _) = run_skeleton(&load_project(&dir.0)?, &Limiter::default(), &[], &[], &mut Vec::new())?;
             assert_eq!(skeleton.problems(), problems, "{commands:?}");
         }
         Ok(())
@@ -149,7 +157,7 @@ pub(crate) mod tests {
             (vec!["RUST".to_owned()], vec!["signs:python"]),
             (vec!["Python".into(), "rust".into()], vec![]),
         ] {
-            let (_, failed) = run_skeleton(&files, &Limiter::default(), &[], &signed)?;
+            let (_, failed) = run_skeleton(&files, &Limiter::default(), &[], &signed, &mut Vec::new())?;
             assert_eq!(failed, expected);
         }
         Ok(())

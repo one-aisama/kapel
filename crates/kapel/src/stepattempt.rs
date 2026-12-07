@@ -76,6 +76,8 @@ pub(crate) enum Attempt {
     Refused(String),
     /// A review session ran: its journal events for the keeper to record, and what the attempt gave.
     Reviewed(Vec<NewEvent>, Box<Attempt>),
+    /// The runs missed tools: their names for the keeper to record, and what the attempt gave.
+    Missing(Vec<String>, Box<Attempt>),
 }
 
 fn program() -> Who {
@@ -98,8 +100,9 @@ pub(crate) fn attempt(project_dir: &Path, events: &[Recorded], step: Step, env: 
     if !written(project_dir, step) {
         return Attempt::NotWritten;
     }
-    let mut journal = Vec::new();
-    let result = record_step_journaled(project_dir, events, program(), step, env, &mut journal);
+    let (mut journal, mut missing) = (Vec::new(), Vec::new());
+    let to = (&mut journal, &mut missing);
+    let result = record_step_journaled(project_dir, events, program(), step, env, to);
     let given = match result {
         Ok(event) => Attempt::Done(event),
         Err(_) if waits_for_word(project_dir, events, step).is_some() => Attempt::WaitsWord,
@@ -107,7 +110,10 @@ pub(crate) fn attempt(project_dir: &Path, events: &[Recorded], step: Step, env: 
         Err(error) if error.contains(REVIEWER_FAILED) => Attempt::Retry(error),
         Err(error) => Attempt::Refused(error),
     };
-    if journal.is_empty() {
+    // Only the Skeleton step runs gates, and it runs no review.
+    if !missing.is_empty() {
+        Attempt::Missing(missing, Box::new(given))
+    } else if journal.is_empty() {
         given
     } else {
         Attempt::Reviewed(journal, Box::new(given))
