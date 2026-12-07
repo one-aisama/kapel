@@ -526,6 +526,11 @@ fn build_hosted(
         feed = feed.without_recovery();
     }
     feed = feed.with_steps(keeper);
+    let building = awaits_template(core, &name);
+    // A repository added by a command has no window that started its creation session (R-111).
+    if building && again.is_some() {
+        feed = feed.with_command_creation(creation.clone());
+    }
     let inputs = GiveOutInputs {
         // The driver takes the tip from the feed at every turn.
         base_tip: None,
@@ -536,7 +541,6 @@ fn build_hosted(
     let places = Places { remote, fleet };
     let (executor, feed, placer) = wire(harness, feed, places, (name.clone(), plan.clone(), rules));
     let stops = feed.stops();
-    let building = awaits_template(core, &name);
     let mut driver = Driver::new(plan, name, inputs, settings, Vec::new(), executor, Box::new(feed)).with_host(host);
     driver = driver.with_plan_watch(watch);
     if let Some(placer) = placer {
