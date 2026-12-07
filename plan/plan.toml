@@ -36307,3 +36307,45 @@ files = ["templates/default-system/checks/static_analysis.sh", "crates/kapel/src
 size = 50
 check = "cargo test -p kapel-gate -p kapel"
 what = """R-112, R-145. static_analysis.sh strips the rule id of an eslint row, so the known finding is keyed by the whole message. Print it as 'finding: <file>:<line> | [<rule id>] <message>' (a row without a rule id, such as a parsing error, as today), and let knownfindings take a first word in square brackets as the rule, beside the existing form of uppercase letters and digits. Write the test first so that it fails without the change."""
+
+# ---------- units added by a sub-center for item P-093: SC-162: open notes of SC-149 (R-151, R-028, R-027)
+
+[[unit]]
+id = "U-3287"
+item = "P-093"
+title = "A composed unit carries a kind of change"
+deps = []
+files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centerplan.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-151, R-014. Units composed by the center have no kind, so they count as fix. A part of a compose answer may name 'kind' (the words of ChangeKind); a unit composed without one gets the kind of the units of its plan item (when they differ, the strongest: breaking, then feature, then fix); none if the item has no unit with a kind. The center's answer format text names the field. A cut keeps its present behaviour. Write the test first so that it fails without the change."""
+
+[[unit]]
+id = "U-3288"
+item = "P-093"
+title = "The automatic re-baseline runs for a project on an ssh device"
+deps = []
+files = ["crates/kapel/src/viewrebase.rs", "crates/kapel/src/stepkeeper.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-028, R-046. stepkeeper skips ViewRebase when the project is on an ssh device. Run it there too. A committed edit of the requirements in the core repository works as locally. For a pending view change, first pull the folder of the creation session from its device over the device's connection (the mirror the step attempts use) and commit it as a step attempt does, inside the review thread; a pull that fails records nothing and is tried again; a turn end of the creation session allows another try. Write the test first so that it fails without the change."""
+
+[[unit]]
+id = "U-3289"
+item = "P-093"
+title = "The structure update after a new baseline gets a fresh review"
+deps = []
+files = ["crates/kapel/src/structurerun.rs", "crates/kapel/src/basereviewrounds.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-027, R-028. structurerun rerun records structure_updated without any review. Add in structurerun a reviewed form: the same fresh reviewer, owner acceptance by the hash of the structure file and round limit setting as the Structure step in wire_steps, giving the event on a pass and the reasons on a refusal, with the review session's journal events. Failed rounds are counted since the last passed Structure step or structure_updated event. The keeper is wired in the next unit; keep rerun working until then."""
+
+[[unit]]
+id = "U-3290"
+item = "P-093"
+title = "The keeper records a structure update only after its review"
+deps = ["U-3289", "U-3288"]
+files = ["crates/kapel/src/stepkeeper.rs", "crates/kapel/src/structurerun.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-027, R-028. keep_structure in stepkeeper uses the reviewed form of structurerun in a thread of its own (the keeper never blocks). A failed review is journaled as a structure review round and told to the creation session; the same file text is not reviewed twice; at the round limit the owner gets the same inbox item as for the Structure step and his yes accepts the file. Remove the unreviewed path. Write the test first so that it fails without the change."""
