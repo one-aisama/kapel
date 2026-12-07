@@ -189,6 +189,8 @@ pub enum LoopError {
     NotRunning(String),
     /// The question of an unclear view of this unit is blank.
     BlankQuestion(String),
+    /// A red diff signal of this unit with no step other than green.
+    NoFailedStep(String),
     /// An admitted or removed unit is not in the merge queue.
     NotQueued(String),
     /// The unit of a full run is not merged.

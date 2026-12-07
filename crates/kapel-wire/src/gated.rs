@@ -96,7 +96,7 @@ pub(crate) fn gated(
 }
 
 /// Ends the run of a unit red on its diff checks: records the gate result of `steps` for `tip` and makes the unit
-/// running again. No review ran, so no verdict is recorded. The caller batches the step (R-050, R-099).
+/// running again. No review ran, so no verdict is recorded. Steps that are all green are refused. The caller batches the step (R-050, R-099).
 pub(crate) fn diff_red(
     core: &mut Core,
     project: &str,
@@ -104,6 +104,9 @@ pub(crate) fn diff_red(
     steps: Vec<StepResult>,
     tip: Fingerprint,
 ) -> Result<StepOutcome, LoopError> {
+    if steps.iter().all(|step| step.exit == Some(0)) {
+        return Err(LoopError::NoFailedStep(unit));
+    }
     let mark = GateMark::from_gate(&Gate { steps }, tip.clone());
     end_run(core, project, &unit, RunOutcome::Red, UnitStatus::AtGate)?;
     record_gate_result(core, project, &unit, &mark, &tip)?;
@@ -399,6 +402,28 @@ mod tests {
         let again = run.send(signal);
         assert!(matches!(again, Err(LoopError::NotRunning(u)) if u == "U-1"));
         assert_eq!(run.core.events_after(0).len(), recorded);
+        Ok(())
+    }
+
+    #[test]
+    fn a_red_diff_signal_with_no_failed_step_is_refused_and_records_nothing() -> Result<(), Box<dyn Error>> {
+        let mut run = GatedLoop::new("diff-green", Settings::default())?;
+        run.send(Signal::Next).map_err(|e| format!("{e:?}"))?;
+        let recorded = run.core.events_after(0).len();
+        let green = StepResult {
+            name: "size".into(),
+            exit: Some(0),
+        };
+        for steps in [vec![green], Vec::new()] {
+            let done = run.send(Signal::DiffRed {
+                unit: "U-1".into(),
+                steps,
+                commit: "abc".into(),
+                env_version: "1".into(),
+            });
+            assert!(matches!(done, Err(LoopError::NoFailedStep(u)) if u == "U-1"));
+            assert_eq!(run.core.events_after(0).len(), recorded);
+        }
         Ok(())
     }
 
