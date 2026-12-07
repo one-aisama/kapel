@@ -37,7 +37,7 @@ DECISION: ask
 {"question":"which store?","options":["a file","the journal"],"recommended":1,"withdraw_item":false}
 Two more fields of ask may be added. "about" is what the question is about: "view" (the default), "stack", "money", "risk" or "security_loosening"; for security_loosening the owner answers yes or no, so the options may be left out. "change" proposes to change the item of this unit: "withdraw", "defer" or "override"; with it the options may be left out. "withdraw_item":true means "change":"withdraw" and is refused with another change.
 
-Only for a case of kind question, which accepts only answer or ask, for a case of kind counter_refused, which accepts only answer, and for a case of kind declined_version, which accepts compose or answer: answer the executor's question, state what you decided about the refused counter action or say why nothing is changed for the declined version; the text is not blank:
+Only for a case of kind question, which accepts only answer or ask, for a case of kind counter_refused, which accepts only answer, for a case of kind counter_due, which accepts only answer, and for a case of kind declined_version, which accepts compose or answer: answer the executor's question, state what you decided about the refused counter action, state what you did about the due counter action or say why nothing is changed for the declined version; the text is not blank:
 DECISION: answer
 {"text":"keep the old name"}
 
@@ -437,6 +437,8 @@ mod tests {
             "may leave its check out to inherit the check of the cut unit",
             "the rule is `R-` and three digits",
             "a gap in no numbered rule is not written as a GAP",
+            "for a case of kind counter_due, which accepts only answer",
+            "state what you did about the due counter action",
         ];
         for key in keys {
             assert!(ANSWER_FORMAT.contains(key), "{key}");
