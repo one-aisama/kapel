@@ -12,12 +12,14 @@ use kapel_wire::linestart::open_run;
 use kapel_wire::runevents::{record_full_run_finished, record_run_finished};
 use serde_json::json;
 
+use crate::reviewanswers;
+
 const DROPPED: &str = "session_dropped";
 const ORPHANED: &str = "unit_orphaned";
 
 /// Called once at start, all-or-nothing: no session of the previous process is alive. A running unit with nobody on
 /// it is orphaned, to be given out again (R-015); one whose last run is finished waits for the center; one handed in
-/// keeps its run and waits for a new reviewer (R-057). A full run
+/// keeps its run and, with no answer yet, waits for a new reviewer (R-057). A full run
 /// left open is closed with no result (R-078).
 pub fn recover(core: &mut Core, project: &str, plan: &PlanFile) -> Result<(), CoreError> {
     core.batch(|core| {
@@ -64,9 +66,12 @@ fn orphan_units(core: &mut Core, project: &str, plan: &PlanFile) -> Result<(), C
         if state.status_in(project, unit) != Some(UnitStatus::Running) {
             continue;
         }
-        if handed_in(&before, project, unit).is_some() {
-            // The reviewer died with the previous process: the build loop starts another for a waiting unit.
-            core.record(program_event(project, "review_waits_batch", Some(unit)))?;
+        if let Some(commit) = handed_in(&before, project, unit) {
+            // The reviewer died with the previous process: the build loop starts another for a waiting unit,
+            // unless the review had already answered.
+            if reviewanswers::read(&before, project, unit, &commit).0.is_none() {
+                core.record(program_event(project, "review_waits_batch", Some(unit)))?;
+            }
             continue;
         }
         let queued: Vec<&Event> = (before.iter().map(Recorded::event))
