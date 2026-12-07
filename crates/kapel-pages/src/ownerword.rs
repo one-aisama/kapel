@@ -63,7 +63,7 @@ pub fn give(
     let origin = Origin::OwnerPanel { panel: "tui".into() };
     let word = WordRecorder::new()
         .record(origin, kind, text, subject, now_ms, Some(verdict), reason, None)
-        .map_err(|e| refused(format!("{e:?}")))?;
+        .map_err(|e| refused(e.to_string()))?;
     // A journal whose setting records do not rebuild is not the owner's fault: `Unavailable`, as on the limits page.
     let weight = weight
         .map(|number| settings_from_events(core.events_after(0), project).map(|settings| (number, settings)))
@@ -110,6 +110,9 @@ mod tests {
             assert!(matches!(answer, Err(Refusal::Unavailable(_))), "{answer:?}");
             let bad = give(&mut core, "p", "project_weight", "0", &yes, 1);
             assert!(matches!(bad, Err(Refusal::Refused(_))), "{bad:?}");
+            let blank = Reply::Yes { text: " ".into() };
+            let refusal = give(&mut core, "p", "project_weight", "3", &blank, 1);
+            assert!(matches!(&refusal, Err(Refusal::Refused(why)) if why == "the word has no text"));
             assert_eq!(core.events_after(0).len(), before);
             std::fs::remove_dir_all(&dir)?;
         }
