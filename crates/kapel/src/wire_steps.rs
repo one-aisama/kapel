@@ -449,19 +449,21 @@ pub(crate) fn record_step_journaled(
             let existing = registry(events)
                 .iter()
                 .any(|found| found.card.name == project && found.card.kind == ProjectKind::Existing);
-            let (mut skeleton, mut failed, notes, outputs) =
+            let (mut skeleton, mut failed, notes, outputs, tip) =
                 run_skeleton(&files, &env.limiter, &checks, &signed, existing, missing)?;
-            let known = excuse(&files, events, &mut skeleton, &mut failed, &outputs);
+            // A refusal tells the problems as the runs gave them, with nothing excused.
+            let ran = skeleton.clone();
+            let known = excuse(&files, events, &mut skeleton, &mut failed, &outputs, &tip);
             let notes: String = notes.iter().map(|note| format!("\n{note}")).collect();
             if !failed.is_empty() {
-                let (ids, problems) = (failed.join(", "), skeleton.problems());
+                let (ids, problems) = (failed.join(", "), ran.problems());
                 return Err(refused(format!(
                     "skeleton checks not green: {ids}; {problems:?}{notes}"
                 )));
             }
             let red = excuse_tests(&files, &env.limiter, events, &mut skeleton)?;
             let mut event = record(Evidence::Skeleton(&skeleton))
-                .map_err(|error| format!("{error}: {:?}{notes}", skeleton.problems()))?;
+                .map_err(|error| format!("{error}: {:?}{notes}", ran.problems()))?;
             let text = std::fs::read_to_string(files.repo.join(".kapel/template/skeleton.toml"))
                 .map_err(|error| error.to_string())?;
             let derived = derive_gate(&text).map_err(|error| refused(format!("{error:?}")))?;

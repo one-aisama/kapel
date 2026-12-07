@@ -17,8 +17,8 @@ use kapel_wire::systemword::systems_from_journal;
 /// Time limit of a part when skeleton.toml has no `timeout`.
 const TIMEOUT_SECS: u64 = 600;
 
-/// The skeleton, the ids that are not green, the notes and the red outputs of one run.
-pub type SkeletonRun = (Skeleton, Vec<String>, Vec<String>, Vec<RedOutput>);
+/// The skeleton, the ids that are not green, the notes, the red outputs and the commit of one run.
+pub type SkeletonRun = (Skeleton, Vec<String>, Vec<String>, Vec<RedOutput>, String);
 
 /// Runs the parts named in .kapel/template/skeleton.toml (keys build, linter, tests and timeout in seconds), each in
 /// its own gate on a fresh clone of the tip of the main branch, so a red part does not hide the next ones. A blank
@@ -57,8 +57,7 @@ pub fn run_skeleton(
             let (run, note, output) = run_part(files, limiter, &tip, (key, command), timeout, missing);
             notes.extend(note);
             if key == "linter" {
-                let id = key.to_owned();
-                linted = output.map(|output| RedOutput { id, output });
+                linted = output.map(|output| RedOutput { check: None, output });
             }
             run
         }))
@@ -78,7 +77,7 @@ pub fn run_skeleton(
         failed.push("manifest:python (pyproject.toml is missing)".to_owned());
     }
     let red = linted.into_iter().chain(checked).collect();
-    Ok((skeleton, failed, notes, red))
+    Ok((skeleton, failed, notes, red, tip))
 }
 
 /// Whether the project is a Python one, by its languages or a tracked .py file, and `tip` has no root manifest:
@@ -242,7 +241,7 @@ pub(crate) mod tests {
             let mut files = load_project(&dir.0)?;
             files.file.languages = vec![language.to_owned()];
             let signed = [language.to_owned()];
-            let (_, failed, _, _) = run_skeleton(&files, &Limiter::default(), &[], &signed, false, &mut Vec::new())?;
+            let (_, failed, ..) = run_skeleton(&files, &Limiter::default(), &[], &signed, false, &mut Vec::new())?;
             assert_eq!(failed, expected, "{language} {tracked:?}");
         }
         Ok(())
@@ -278,8 +277,8 @@ pub(crate) mod tests {
             id: id.to_owned(),
             script: script.to_owned(),
         };
-        let red = |id: &str, output: &str| RedOutput {
-            id: id.to_owned(),
+        let red = |id: Option<&str>, output: &str| RedOutput {
+            check: id.map(str::to_owned),
             output: output.to_owned(),
         };
         // Longer than a note holds, so a cut output is told apart.
@@ -292,9 +291,10 @@ pub(crate) mod tests {
             check("tool", "echo 'missing-tool: sample' > \"$KAPEL_TOOL_REPORT\"; exit 1"),
         ];
         let files = load_project(&dir.0)?;
-        let (_, failed, _, output) = run_skeleton(&files, &Limiter::default(), &checks, &[], false, &mut Vec::new())?;
+        let (_, failed, _, output, _) =
+            run_skeleton(&files, &Limiter::default(), &checks, &[], false, &mut Vec::new())?;
         assert_eq!(failed, ["bad", "tool"]);
-        assert_eq!(output, [red("linter", &long), red("bad", "bad\n")]);
+        assert_eq!(output, [red(None, &long), red(Some("bad"), "bad\n")]);
         Ok(())
     }
 }
