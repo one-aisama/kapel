@@ -28,7 +28,8 @@ use kapel_project::stepcheck::Evidence;
 use kapel_project::steplog;
 use kapel_project::structure::Structure;
 use kapel_project::template::Step;
-use kapel_reqs::form;
+use kapel_reqs::doc::{self, Heading};
+use kapel_reqs::{form, tracegate};
 use kapel_runs::local::Limiter;
 use kapel_sessions::NewEvent;
 use kapel_wire::checkcmd::startable;
@@ -208,6 +209,25 @@ fn unordered_overlaps(units: &[Unit]) -> Vec<String> {
         }
     }
     refused
+}
+
+/// A line for each requirement checked by a test that is the parent of no plan item (R-023, R-149).
+fn unplanned(requirements: &str, items: &[kapel_plan::Item]) -> Vec<String> {
+    let planned = |id: &str| items.iter().any(|item| item.parent.iter().any(|parent| parent == id));
+    let orphans: Vec<u32> = doc::parse(requirements)
+        .iter()
+        .filter_map(|block| match block.heading {
+            Heading::Requirement { number, .. } => Some(u32::from(number)),
+            Heading::Malformed(_) => None,
+        })
+        .filter(|number| !planned(&format!("R-{number:03}")))
+        .collect();
+    // With no added test text every requirement checked by a test is lacking.
+    let tested = tracegate::lacking(requirements, &orphans, &[], "");
+    tested
+        .iter()
+        .map(|number| format!("R-{number:03} has no plan item"))
+        .collect()
 }
 
 /// The Base version and Structure steps start a review, and only when the step is the next one.
@@ -446,9 +466,15 @@ pub(crate) fn record_step_journaled(
             if !refused.is_empty() {
                 return Err(format!("step {} refused: {}", step.label(), refused.join("; ")));
             }
-            record(Evidence::Plan {
+            // After the step's own check: an empty plan or a step out of order is refused as such.
+            let event = record(Evidence::Plan {
                 items: files.plan.items.len(),
-            })
+            })?;
+            let unplanned = unplanned(&files.requirements, &files.plan.items);
+            if !unplanned.is_empty() {
+                return Err(format!("step {} refused: {}", step.label(), unplanned.join("; ")));
+            }
+            Ok(event)
         }
     }
 }
@@ -606,7 +632,7 @@ roles.reviewer = { model = "model-b", effort = "high" }"#,
         ),
         (
             "plan.toml",
-            "wave = 1\n[[item]]\nid = \"P-001\"\ntitle = \"list\"\nwave = 1",
+            "wave = 1\n[[item]]\nid = \"P-001\"\ntitle = \"list\"\nparent = [\"R-001\"]\nwave = 1",
         ),
         (
             "requirements.md",
@@ -824,6 +850,28 @@ decision = { owner = { option = 0 } }"#,
             let error = record_step(&dir.0, &dir.events()?, who(), step, &env("claude")).err();
             assert!(error.as_ref().is_some_and(|e| e.contains(expected)), "{error:?}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_tested_requirement_without_a_plan_item_refuses_the_plan_step() -> Outcome {
+        let mut dir = Dir::new("unplanned")?;
+        walk(&mut dir, Step::Plan)?;
+        let block = |id: &str, check: &str| format!("\n### {id} More\n- What: more\n- Check: {check}\n");
+        let more = [
+            block("R-002", "test: two"),
+            block("R-003", "inspection: look"),
+            block("R-004", "test: four"),
+        ];
+        std::fs::write(dir.0.join(FILES[2].0), format!("{}{}", FILES[2].1, more.concat()))?;
+        let error = record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude")).err();
+        assert_eq!(
+            error.as_deref(),
+            Some("step Plan refused: R-002 has no plan item; R-004 has no plan item")
+        );
+        let plan = FILES[1].1.replace("\"R-001\"", "\"R-001\", \"R-002\", \"R-004\"");
+        std::fs::write(dir.0.join(FILES[1].0), plan)?;
+        record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude"))?;
         Ok(())
     }
 
