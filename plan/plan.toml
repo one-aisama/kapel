@@ -34629,3 +34629,35 @@ files = ["crates/kapel-sessions/src/start.rs", "crates/kapel-wire/src/sessionexe
 size = 90
 check = "cargo test -p kapel-sessions start"
 what = """R-149: the executor task hardcodes `covers:` and its comment signs, while the traceability gate reads the marks the system declares (kapel-wire codegate system_marks), so a system with another mark makes every unit red. The session executor hands the system's test marks for the unit to the executor start, and the requirements line of the task names the marker of the system for the languages of the unit's files, falling back to the current text when the system declares none. Test with another marker."""
+
+# ---------- units added by a sub-center for item P-095: SC-156: center added from the planning pass (D2, D3)
+
+[[unit]]
+id = "U-3134"
+item = "P-095"
+title = "The center's wait adds dependencies to a unit as its plan change"
+deps = []
+files = ["crates/kapel-wire/src/centerwait.rs", "crates/kapel-wire/src/centerplan.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-031. New module centerwait with apply_wait(core, project, session, plan, case, after, reason): records the center's decision {outcome: wait, after, reason} for the case's unit and its plan change in one batch, and puts the unit back in the list when it is stuck, running with no open run, at gate or waiting for an answer. Refused: an empty list, the unit itself, a unit not in the plan view, a dropped unit, a cycle. The plan view built from the journal (centerplan) adds the recorded dependencies to the unit, so the give-out holds it until they are done. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3135"
+item = "P-095"
+title = "The center answers DECISION: wait"
+deps = ["U-3134", "U-3136", "U-3115"]
+files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/centerfacts.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-031. The center's answer parses `DECISION: wait` with {"after":["U-..."],"reason":"..."} (unknown fields refused, blank reason refused), accepted for the case kinds that accept a rework of a plan unit, and applied through centerwait::apply_wait. The text that tells the center which decisions exist names it. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3136"
+item = "P-095"
+title = "A unit behind a dropped or deferred dependency opens one center case"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerfacts.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-031. A new case kind dependency_dropped: a plan unit still in the list that has a dependency which is dropped, or whose plan item is deferred, opens one case for that unit, once per such event (no second one after the center decided). The facts of the case name both units and say to withdraw, cut or ask. Today such a unit stays blocked by its dependencies for ever (kapel-plan tasks). Write a test that fails before the change."""
