@@ -535,6 +535,9 @@ mod tests {
     }
 
     #[cfg(unix)]
+    const UV_LOCK: &str = "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = { virtual = \".\" }\n\n[[package]]\nname = \"flask\"\nversion = \"2.0.1\"\nsource = { registry = \"https://pypi.org/simple\" }\n";
+
+    #[cfg(unix)]
     fn audit(name: &str, file: &str, content: &str, list: Option<&str>, level: &str) -> Result<(i32, String), String> {
         use std::process::Command;
         let dir = std::env::temp_dir().join(format!("kapel-audit-{}-{name}", std::process::id()));
@@ -610,6 +613,12 @@ mod tests {
         let crlf = "flask==2.0.1\r\n";
         let list = Some("flask|2.0.1|critical|TEST-4\n");
         assert_eq!(audit("crlf", "requirements.txt", crlf, list, "high")?.0, 1);
+        let (code, out) = audit("uv", "uv.lock", UV_LOCK, list, "high")?;
+        assert_eq!(code, 1);
+        assert!(out.contains("finding: ./uv.lock:7 | flask 2.0.1 is in"), "{out}");
+        let own = Some("app|*|critical|TEST-5\n");
+        assert_eq!(audit("uv-own", "uv.lock", UV_LOCK, own, "high")?.0, 0);
+        assert_eq!(audit("uv-unset", "uv.lock", UV_LOCK, None, "high")?.0, 69);
         Ok(())
     }
 
@@ -640,6 +649,10 @@ mod tests {
         }
         if list == Some("<none>") {
             std::fs::write(dir.join("Cargo.lock"), "[[package]]\nname = \"mine\"\n").map_err(|x| x.to_string())?;
+        }
+        if list == Some("<uv>") {
+            std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
+            std::fs::write(dir.join("uv.lock"), UV_LOCK).map_err(|x| x.to_string())?;
         }
         match list {
             Some("<missing>") => command.env("KAPEL_REGISTRY_LIST", dir.join("none")),
@@ -703,6 +716,9 @@ mod tests {
         );
         let (code, out) = age("unreadable", Some("<missing>"), None)?;
         assert_eq!((code, out.trim()), (1, "finding: - | registry list unreadable"));
+        let (code, out) = age("uv", Some("<uv>"), None)?;
+        let want = "finding: ./uv.lock:7 | flask 2.0.1 is not in the registry list\n";
+        assert_eq!((code, out.as_str()), (1, want));
         Ok(())
     }
 
