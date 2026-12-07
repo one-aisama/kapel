@@ -34661,3 +34661,25 @@ files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerfac
 size = 100
 check = "cargo test -p kapel-wire"
 what = """R-031. A new case kind dependency_dropped: a plan unit still in the list that has a dependency which is dropped, or whose plan item is deferred, opens one case for that unit, once per such event (no second one after the center decided). The facts of the case name both units and say to withdraw, cut or ask. Today such a unit stays blocked by its dependencies for ever (kapel-plan tasks). Write a test that fails before the change."""
+
+# ---------- units added by a sub-center for item P-089: SC-146: missing tool told once per answer, answer queues the waiting gates again (center decision)
+
+[[unit]]
+id = "U-3137"
+item = "P-089"
+title = "A missing tool is told once per owner answer and the waiting unit is noted"
+deps = ["U-3123"]
+files = ["crates/kapel/src/wire_toolmiss.rs", "crates/kapel/src/reviews.rs", "crates/kapel-pages/src/answer.rs"]
+size = 90
+check = "cargo test -p kapel wire_toolmiss"
+what = """Center decision (Planning pass 1, item 5): a missing-tool item is raised once per owner answer, not once for ever. kapel wire_toolmiss.rs record_missing_tools tells a project's tool only once; tell it again when the owner has answered its latest item and a later gate still reports the tool (never two open items for one tool; keep the item id readable by kapel-pages answer.rs, and check the inbox accepts an item again after it was answered, else give it a number suffix and let answer.rs read it). Also journal, per gate that reported a missing tool, an event gate_tool_missing {tool} with the unit (reviews.rs passes the unit). Tests that fail before."""
+
+[[unit]]
+id = "U-3138"
+item = "P-089"
+title = "The owner's answer on a missing tool runs the waiting gates again"
+deps = ["U-3137"]
+files = ["crates/kapel/src/toolregate.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/feed.rs", "crates/kapel/src/reviews.rs"]
+size = 100
+check = "cargo test -p kapel toolregate"
+what = """Center decision (Planning pass 1, item 5): after the owner's answer (install or switch off) the gates of the units waiting on that tool are queued again, so none stays without a result. A unit whose gate gave no result stays at_gate with its run closed and waits for the center. In a new module of crates/kapel, find the units at_gate whose latest gate_tool_missing events name a tool whose item the owner has answered since, and have each one's gate run again on the same handed-in commit, once per answer, through the path that runs a handed-in unit's review and gate (see recover.rs and reviews.rs for units handed in without an answer; reuse the recorded review answer when there is one). If only giving the unit out again is possible, do that with a note saying why and say so in the summary. Test that fails before: after the answer the unit gets a new gate run."""
