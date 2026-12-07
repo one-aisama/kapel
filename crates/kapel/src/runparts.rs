@@ -1,4 +1,4 @@
-//! A long suite is queued as parts of limited length; going parts are not interrupted (R-071, R-065).
+//! A long suite is split into parts of limited length, as the settings say (R-071, R-065).
 
 use kapel_journal::Recorded;
 use kapel_metrics::settings::Settings;
