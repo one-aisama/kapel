@@ -221,15 +221,15 @@ mod tests {
     fn failing_tests_are_known_red_at_the_skeleton_step_of_an_existing_project_only()
     -> Result<(), Box<dyn std::error::Error>> {
         let red = "echo 'test-outcome: a | fail'; exit 1";
-        // A filter hides the exit code of the failing command.
-        let piped = "(echo 'test-outcome: a | fail'; exit 1) | cat";
+        // The command itself hides the exit code of the failing tests.
+        let hidden = "(echo 'test-outcome: a | fail'; exit 1) || true";
         let clean = "echo 'test-outcome: a | pass'";
         // The tag, the kind, the test command, whether the step passes and whether `a` is then known red.
         for (tag, kind, tests, passes, recorded) in [
             ("red", ProjectKind::Existing, red, true, true),
             ("red-new", ProjectKind::New, red, false, false),
-            ("piped", ProjectKind::Existing, piped, true, true),
-            ("piped-new", ProjectKind::New, piped, true, false),
+            ("hidden", ProjectKind::Existing, hidden, true, true),
+            ("hidden-new", ProjectKind::New, hidden, true, false),
             ("clean", ProjectKind::Existing, clean, true, false),
         ] {
             let dir = Dir::new(&format!("known-red-step-{tag}"))?;

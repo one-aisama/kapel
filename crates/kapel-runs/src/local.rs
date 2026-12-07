@@ -649,13 +649,15 @@ fn exit_of(
     }
     let marker = folder.join(STARTED_MARKER);
     let errors = folder.join(LIMITER_STDERR);
+    // Without pipefail `runner | filter` would be green although the runner failed (R-058).
+    let run = format!("set -o pipefail; {}", step.run);
     let script = if prefix.is_empty() {
-        step.run.clone()
+        run
     } else {
         // A leftover marker would say that a step that did not start did start.
         drop(fs::remove_file(&marker));
         drop(fs::remove_file(&errors));
-        format!(": > {STARTED_MARKER}\n{}", step.run)
+        format!(": > {STARTED_MARKER}\n{run}")
     };
     command
         .args(["-k", "5", &step.timeout_secs.to_string()])
@@ -993,6 +995,21 @@ mod tests {
         let got = exits(&folder, &steps, &Limiter::default());
         assert_eq!(got, [Some(3), None]);
         assert!(!folder.0.join("late").exists());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failure_inside_a_pipeline_is_red_with_and_without_the_limiter() -> std::io::Result<()> {
+        let folder = Folder::new("pipefail")?;
+        let limiter = Limiter {
+            prefix: vec!["env".to_owned()],
+            ..Limiter::default()
+        };
+        for heavy in [false, true] {
+            let got = exits(&folder, &[step("false | true", heavy)], &limiter);
+            assert_eq!(got, [Some(1)], "heavy: {heavy}");
+        }
         Ok(())
     }
 
