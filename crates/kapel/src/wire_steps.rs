@@ -8,6 +8,7 @@ use crate::asvsgaps::{gaps, level_of, links};
 use crate::basereviewrounds::{STRUCTURE_FAILED, at_limit, failed_rounds, structure_failed_rounds};
 use crate::knownredstart::{STEP_RED, excuse_tests};
 use crate::projectfiles::{load_project_or, read_local};
+use crate::skeletonknown::excuse;
 use crate::wire_basereview::{requirements_ask, review_journaled, structure_ask};
 use crate::wire_rebaseline::view_waiting;
 use crate::wire_skeleton::{run_skeleton, signed_languages};
@@ -397,7 +398,9 @@ pub(crate) fn record_step_journaled(
             let refused = |error: String| format!("step {} refused: {error}", step.label());
             let checks = skeleton_checks(project, events).map_err(|error| refused(error.to_string()))?;
             let signed = signed_languages(project, events);
-            let (mut skeleton, failed, notes, _) = run_skeleton(&files, &env.limiter, &checks, &signed, missing)?;
+            let (mut skeleton, mut failed, notes, outputs) =
+                run_skeleton(&files, &env.limiter, &checks, &signed, missing)?;
+            let known = excuse(&files, events, &mut skeleton, &mut failed, &outputs);
             let notes: String = notes.iter().map(|note| format!("\n{note}")).collect();
             if !failed.is_empty() {
                 let (ids, problems) = (failed.join(", "), skeleton.problems());
@@ -419,6 +422,7 @@ pub(crate) fn record_step_journaled(
                 data.insert("gate_steps".into(), gate_steps.into());
                 data.extend(red.map(|red| (STEP_RED.to_owned(), red)));
             }
+            journal.extend(known);
             Ok(event)
         }
         Step::Plan => {
