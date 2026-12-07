@@ -119,8 +119,13 @@ fn add_project(sessions: ProjectSessions, out: &mut Vec<SessionInfo>) {
         add_node(node, &project, None, out);
     }
     out.extend(sessions.finished.into_iter().map(|entry| finished(entry, &project)));
-    let lines = sessions.outside.into_iter().enumerate();
-    out.extend(lines.map(|(index, line)| outside(index, line, &project)));
+    add_outside(sessions.outside, &project, out);
+}
+
+/// Adds the outside sessions of one project.
+fn add_outside(lines: Vec<String>, project: &str, out: &mut Vec<SessionInfo>) {
+    let lines = lines.into_iter().enumerate();
+    out.extend(lines.map(|(index, line)| outside(index, line, project)));
 }
 
 impl SessionsSource for Live {
@@ -133,11 +138,24 @@ impl SessionsSource for Live {
         }
         out
     }
+
+    fn all_sessions(&self) -> Vec<SessionInfo> {
+        let mut out = self.sessions();
+        if let Some(Page::Sessions(projects)) = self.page(&Query::OutsideSessions) {
+            for sessions in projects {
+                add_outside(sessions.outside, &sessions.project, &mut out);
+            }
+        }
+        out
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use kapel_link::{Done, LinkError};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use kapel_link::{Action, Done, Link, LinkError};
 
     use super::super::tests::live;
     use super::*;
@@ -145,6 +163,7 @@ mod tests {
     use crate::draw::rows::Kind;
     use crate::pages::sessions::Sessions;
     use crate::pages::{PageImpl, Win};
+    use crate::shot::render_text;
     use crate::tree::tree;
 
     fn node(number: &str, context: Option<(u64, u64)>, children: Vec<SessionNode>) -> SessionNode {
@@ -308,6 +327,51 @@ mod tests {
             vec!["old".to_owned(), system],
         ];
         assert_eq!(shown, expected);
+    }
+
+    /// A link that notes its queries and knows one outside session.
+    struct Noting(Rc<RefCell<Vec<Query>>>);
+
+    impl Link for Noting {
+        fn page(&mut self, query: &Query) -> Result<kapel_link::Page, LinkError> {
+            self.0.borrow_mut().push(query.clone());
+            let reason = "down".to_owned();
+            if *query != Query::OutsideSessions {
+                return Err(LinkError::Transport { reason });
+            }
+            Ok(Page::Sessions(vec![ProjectSessions {
+                project: "p".to_owned(),
+                active: Vec::new(),
+                finished: Vec::new(),
+                outside: vec!["fix in f".to_owned()],
+            }]))
+        }
+
+        fn act(&mut self, _action: &Action) -> Result<Done, LinkError> {
+            Ok(Done { seq: None })
+        }
+    }
+
+    #[test]
+    fn only_the_pages_that_show_outside_sessions_ask_for_them() {
+        use crate::pages::Page as Shown;
+        let asked: Rc<RefCell<Vec<Query>>> = Rc::default();
+        let mut app = App::new(Box::new(Live::new(Box::new(Noting(Rc::clone(&asked))))));
+        let outside = || asked.borrow().contains(&Query::OutsideSessions);
+        render_text(&mut app, 160, 48);
+        for page in [Shown::Projects, Shown::Processes, Shown::Settings] {
+            app.go(page);
+            render_text(&mut app, 160, 48);
+        }
+        assert!(!outside());
+        for page in [Shown::Sessions, Shown::Switch] {
+            asked.borrow_mut().clear();
+            app.go(page);
+            render_text(&mut app, 160, 48);
+            assert!(outside());
+        }
+        app.open_session("outside/p/0");
+        assert_eq!(app.cur_session().map(|s| s.name), Some("fix in f".to_owned()));
     }
 
     #[test]

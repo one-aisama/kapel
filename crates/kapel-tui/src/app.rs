@@ -136,7 +136,7 @@ impl App {
 
     /// Makes the session with this id the work area; an unknown id changes nothing.
     pub fn open_session(&mut self, id: &str) {
-        if self.source.sessions().iter().any(|s| s.id == id) {
+        if self.find_session(id).is_some() {
             self.stack.clear();
             self.show_session(id.to_owned());
         }
@@ -149,8 +149,17 @@ impl App {
     }
 
     pub fn cur_session(&self) -> Option<SessionInfo> {
-        let id = self.session.as_deref()?;
-        self.source.sessions().into_iter().find(|s| s.id == id)
+        self.find_session(self.session.as_deref()?)
+    }
+
+    /// Outside sessions are asked for only when the id is of one.
+    fn find_session(&self, id: &str) -> Option<SessionInfo> {
+        let all = if id.starts_with("outside/") {
+            self.source.all_sessions()
+        } else {
+            self.source.sessions()
+        };
+        all.into_iter().find(|s| s.id == id)
     }
 
     /// The session picker, with the selection on the current session.
