@@ -35387,3 +35387,15 @@ files = ["crates/kapel/src/skeletonknown.rs", "crates/kapel/src/wire_steps.rs", 
 size = 100
 check = "cargo test -p kapel skeletonknown"
 what = """R-112, only for a project of kind Existing, with the outputs handed back by run_skeleton. A red system check whose output has at least one finding and only findings with a key (kapel-gate knownfindings) is recorded as known and no longer refuses the step; a red linter part is counted as passed (a unit gate judges it on the changed files); a check without findings, or with one that has no key, still refuses. When the step passes, push on the journal events: known_findings_recorded (findings_draft of kapel-wire knownredlog) and one plan item with parent R-112 for each (check, path), titled 'Fix known red: <check> in <path>', plus one for a red linter, in the way record_run of knownredstart.rs drafts items. A new project is unchanged. Keep the change in wire_steps.rs to a small call, the logic in a new module skeletonknown.rs. Tests that fail before: an existing project with a red check on old code and a red linter passes and the journal has the findings and items; a new project is refused."""
+
+# ---------- units added by a sub-center for item P-100: SC-159: review note of U-3164 (R-051)
+
+[[unit]]
+id = "U-3202"
+item = "P-100"
+title = "A test pins one overflow notice per original unit"
+deps = ["U-3164"]
+files = ["crates/kapel-wire/src/findings.rs"]
+size = 30
+check = "cargo test -p kapel-wire findings"
+what = """The test of the edit unit limit over a cut family cannot tell an inbox item keyed by the original unit from one keyed by the part: only one part overflows. Add the case where two parts of one cut unit both go over the limit and assert that exactly one inbox item exists, named after the original unit. Test only."""
