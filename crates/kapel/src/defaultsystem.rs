@@ -1303,4 +1303,28 @@ mod tests {
         }
         std::fs::remove_dir_all(&dir).map_err(|x| x.to_string())
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_accessibility_command_keeps_the_failure_of_a_pipeline() -> Result<(), String> {
+        use std::process::Command;
+        let check = elements()
+            .into_iter()
+            .find(|e| e.kind == ElementKind::Check && e.id.ends_with("ui_accessibility"))
+            .ok_or("the check is missing")?;
+        let dir = std::env::temp_dir().join(format!("kapel-ui-pipe-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".kapel")).map_err(|x| x.to_string())?;
+        std::fs::write(dir.join("check.sh"), &check.text).map_err(|x| x.to_string())?;
+        for (command, want) in [("false | true", 1), ("true | true", 0)] {
+            let toml = format!("accessibility_command = \"{command}\"\n");
+            std::fs::write(dir.join(".kapel/project.toml"), toml).map_err(|x| x.to_string())?;
+            let status = Command::new("bash")
+                .arg("check.sh")
+                .current_dir(&dir)
+                .status()
+                .map_err(|x| x.to_string())?;
+            assert_eq!(status.code(), Some(want), "{command}");
+        }
+        std::fs::remove_dir_all(&dir).map_err(|x| x.to_string())
+    }
 }

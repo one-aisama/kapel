@@ -11,4 +11,4 @@ if [ -z "$command" ]; then
   echo "finding: .kapel/project.toml | no accessibility_command declared for the user interface (WCAG 2.2)"
   exit 1
 fi
-bash -c "$command"
+bash -o pipefail -c "$command"
