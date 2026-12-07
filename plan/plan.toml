@@ -34774,3 +34774,112 @@ files = ["crates/kapel/src/wire_versions.rs", "crates/kapel/src/fullrunner.rs"]
 size = 80
 check = "cargo test -p kapel"
 what = """R-152, R-072. Review note. Every reason except a busy limiter is now journaled as `release_files_failed`, including passing ones such as a failed clone into the temporary folder, so such a version is never tried again. Record the failure as final only when it comes from the version itself (a red release check, a named release file that is missing or unreadable, step checks that do not parse); a failure to prepare the temporary copy puts the version off like a busy limiter. Test: a failed clone, then the version is still to be kept."""
+
+# Item added by a sub-center for the center: SC-157: project dependencies of Python and TypeScript in the gate (planning pass 1, item 6)
+[[item]]
+id = "P-099"
+title = "Project dependencies of Python and TypeScript in the gate"
+parent = ["R-077", "R-110"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-099: SC-157: project dependencies of Python and TypeScript in the gate (planning pass 1, item 6)
+
+[[unit]]
+id = "U-3147"
+item = "P-099"
+title = "The gate sandbox shows the project's dependency folders and puts them on PATH"
+deps = []
+files = ["crates/kapel-runs/src/sandbox.rs"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """Sandbox (sandbox.rs) gets two optional fields, both folders of the project store made by gate prepare: venv (a Python venv) and node_modules. venv: shown read-only at its own place; <venv>/bin leads PATH BEFORE the tools folder (the bandit venv has its own python3, which must not shadow the project's); set VIRTUAL_ENV, UV_PROJECT_ENVIRONMENT=<venv> and UV_NO_SYNC=1 so `uv run` uses it (see `uv help run`). node_modules: bound read-only at <folder>/node_modules, and <folder>/node_modules/.bin on PATH; a symlink at <folder>/node_modules refuses; a non-empty real folder there is left alone and nothing is bound. The same refusals as for the other shown folders (writable folders, home, cargo homes). Tests that fail before."""
+
+[[unit]]
+id = "U-3148"
+item = "P-099"
+title = "Gate dependencies: what a Python project declares"
+deps = []
+files = ["crates/kapel-runs/src/pydeps.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """New module pydeps.rs of kapel-runs. From a folder, without running anything: whether it declares third-party Python dependencies (pyproject.toml: project.dependencies, optional-dependencies, dependency-groups, tool.uv.dev-dependencies; requirements*.txt lines), and a fingerprint of the files that decide them (pyproject.toml, uv.lock, requirements*.txt), usable as a folder name. A symlink or non-regular file at one of them is an error with its name. A project that declares nothing gives None (no install). Cap the size read. Unit tests."""
+
+[[unit]]
+id = "U-3149"
+item = "P-099"
+title = "Gate dependencies: uv sync into the project store"
+deps = ["U-3148"]
+files = ["crates/kapel-runs/src/pyuv.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """In kapel-runs, new module pyuv.rs: given the folder, a deps folder in the project store, Host, deadline and a command runner (as toolinstall.rs takes one), run outside the project folder (prepare::isolated, cwd /) `uv --no-config sync --project <folder> --no-build --no-install-workspace --no-python-downloads --all-groups --all-extras --link-mode copy`, plus --frozen when <folder>/uv.lock exists, with UV_PROJECT_ENVIRONMENT=<deps>/py-<fingerprint of pydeps.rs>, UV_CACHE_DIR=<deps>/uv-cache, and --python /usr/bin/python3 (or /usr/local/bin) when it is a system one. Only prebuilt packages; the project is never installed; no project code runs. Output goes to a log file; a failure returns the end of it (it names the package that exists only as source). A done mark written last; a half made venv is made again; a file lock per venv so concurrent gates do not install into one folder at once; a symlink at the venv or deps folder refuses. Check the flags with `uv help sync`. Tests with a fake runner, and one real test: a tiny project whose dependency is a wheel inside the project given by [tool.uv.sources] path (the test writes the wheel zip itself with python3; no network), skipped with a note only if uv is absent."""
+
+[[unit]]
+id = "U-3150"
+item = "P-099"
+title = "Gate dependencies: venv and pip for a project without uv or without pyproject.toml"
+deps = ["U-3149"]
+files = ["crates/kapel-runs/src/pylist.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """In kapel-runs, new module pylist.rs: the other route, with the same venv folder, done mark, lock and log as pyuv.rs (reuse them). Used when uv is not on the host path (python3 -I -m venv, then `<venv>/bin/python -I -m pip --isolated install --only-binary=:all: -r <list>`), or when uv is there but the project has no pyproject.toml (`uv --no-config venv`, `uv --no-config pip install --only-binary :all:`). The list is written by us into the store from the declared lists (pydeps.rs): requirement specifiers and their --hash options; the project itself (`.`, `-e .`) and -r of another requirements file already read are skipped; a relative .whl path inside the folder is made absolute; every other option, URL or path gives an error naming the line (no result). Tests with a fake runner for both routes, and one real pip or uv test with a local wheel (no network)."""
+
+[[unit]]
+id = "U-3151"
+item = "P-099"
+title = "Gate dependencies: node_modules into the project store"
+deps = []
+files = ["crates/kapel-runs/src/npmdeps.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """In kapel-runs, new module npmdeps.rs: when package.json declares dependencies or devDependencies, copy package.json and package-lock.json (if there) into <store deps>/node-<fingerprint> and run there, outside the project, `npm ci --ignore-scripts --no-audit --no-fund --allow-git=none --allow-directory=none` (without a lock file: `npm install` with the same flags; the lock is not committed), HOME = that folder, like install_eslint in toolinstall.rs, so no .npmrc of the project or user is read. Done mark, lock per folder, symlinks refused, log tail on failure. Return the node_modules folder. A package.json without dependencies gives None. Check the flags with `npm help ci`. Tests with a fake runner."""
+
+[[unit]]
+id = "U-3152"
+item = "P-099"
+title = "Gate prepare installs the Python dependencies of a project and the steps use them"
+deps = ["U-3147", "U-3150"]
+files = ["crates/kapel-runs/src/local.rs", "crates/kapel-runs/src/prepare.rs", "crates/kapel-runs/src/sandbox.rs"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """Wire pyuv.rs and pylist.rs into the local gate (local.rs): a new closed kind Prepare::Dependencies (prepare.rs; in the default list of Sandbox; like Lists it is not run by Prepare::run itself). For a Python project that declares dependencies, before the steps and outside the sandbox, with the prepare time limit and cancel, install into <project store>/deps (store must be out of reach of the steps, as for lists) and set Sandbox.venv. A failure, or no store, gives no step run, no result for the gate, and an unstarted text with the end of the output (never red). Linux only. Existing tests must not reach the network. Test that fails before: a tiny real Python project with a local wheel of a stand-in `pytest` package (written by the test, no network) whose gate step `python3 -m pytest` is green, and `uv run pytest` too when uv is present; skip with a note when bwrap is unusable, as other sandbox tests do."""
+
+[[unit]]
+id = "U-3153"
+item = "P-099"
+title = "Gate prepare installs node_modules and the steps use them"
+deps = ["U-3151", "U-3152"]
+files = ["crates/kapel-runs/src/local.rs"]
+size = 80
+check = "cargo test -p kapel-runs"
+what = """In local.rs, under Prepare::Dependencies, install with npmdeps.rs for a folder with a package.json that declares dependencies and set Sandbox.node_modules; failure is no result with the reason, as for Python. The eslint of the project's node_modules, when present there, is the one the static analysis uses (see with_analysers: it looks at <folder>/node_modules). Test with an injected installer: a step runs a script of node_modules/.bin."""
+
+[[unit]]
+id = "U-3154"
+item = "P-099"
+title = "Remote Linux gate: the sandbox shows the dependency folders"
+deps = ["U-3147"]
+files = ["crates/kapel/src/remotesandbox.rs", "crates/kapel/src/remoterun.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """kapel remotesandbox.rs sandbox_words takes optional venv and node_modules folders of the remote device and builds the same binds and variables as the local sandbox.rs does (PATH order, VIRTUAL_ENV, UV_PROJECT_ENVIRONMENT, UV_NO_SYNC, node_modules at <folder>/node_modules and its .bin), with the same path refusals. Callers pass none for now. Also show the uv and python3 of /usr only (nothing more). Tests."""
+
+[[unit]]
+id = "U-3155"
+item = "P-099"
+title = "Remote Linux gate prepare installs Python dependencies"
+deps = ["U-3154", "U-3152"]
+files = ["crates/kapel/src/remotedeps.rs", "crates/kapel/src/remoterun.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel"
+what = """The prepare of a remote Linux gate (kapel remoterun.rs prepare is a shell script run from /) also installs Python dependencies into <device root>/<project>.deps, outside the sandbox, with the same flags as pyuv.rs and pylist.rs (only prebuilt packages, project not installed, no project code, symlinked manifests refused), and gives the venv to sandbox_words. Put the script in a new module remotedeps.rs. pyproject.toml with uv uses uv sync; otherwise only requirements*.txt through pip, refusing lines with options other than --hash, URLs and paths. A failure gives no result. Tests with the stand-in ssh."""
+
+[[unit]]
+id = "U-3156"
+item = "P-099"
+title = "Remote Linux gate prepare installs node_modules"
+deps = ["U-3155", "U-3151"]
+files = ["crates/kapel/src/remotedeps.rs", "crates/kapel/src/remoterun.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """In remotedeps.rs: a folder with package.json is installed on the remote device into <project>.deps with the flags of npmdeps.rs (npm ci --ignore-scripts and the rest, in a copy of the two files, HOME there) and the node_modules folder is given to sandbox_words. Tests with the stand-in ssh."""
