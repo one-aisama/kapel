@@ -165,6 +165,10 @@ impl CardSource for Sample {
         self.card.projects.get(project).map(|_| ()).ok_or(Refusal::NotFound)
     }
 
+    fn report_violation(&mut self, project: &str, _rule: &str, _place: &str, _text: &str) -> Result<(), Refusal> {
+        self.card.projects.get(project).map(|_| ()).ok_or(Refusal::NotFound)
+    }
+
     fn mark_not_helped(&mut self, project: &str, _check: &str, _reason: &str) -> Result<(), Refusal> {
         self.card.projects.get(project).map(|_| ()).ok_or(Refusal::NotFound)
     }
