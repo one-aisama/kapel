@@ -219,6 +219,7 @@ mod tests {
     use crate::sample::Sample;
     use crate::shot::{press, render_text, sample_app};
     use crate::source::Offline;
+    use crate::text::{Lang, set_lang};
     use ratatui::crossterm::event::KeyCode;
 
     fn page(mut app: App) -> App {
@@ -358,6 +359,16 @@ mod tests {
         ];
         let below: Vec<String> = rows(&app).iter().skip(lines(&app).len()).map(joined).collect();
         assert_eq!(below, expected);
+    }
+
+    #[test]
+    fn the_enter_hint_says_that_a_reason_is_asked() {
+        for (lang, word) in [(Lang::Ru, "причину"), (Lang::En, "reason")] {
+            set_lang(lang);
+            let hint = t("card.norms_hint_open");
+            assert!(hint.contains(word));
+            assert!(render_text(&mut page(sample_app()), 80, 24).contains(&hint));
+        }
     }
 
     #[test]
