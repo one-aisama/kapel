@@ -1,4 +1,4 @@
-//! Default system rules on language models and personal data, with the reviewer question on models (R-158).
+//! Default system rules on language models and personal data, with the reviewer question on models, and the personal data topic (R-158).
 
 use kapel_env::class::{Class, Element, ElementKind, Topic};
 
@@ -51,7 +51,7 @@ const RULES: &[(&str, Class, &str)] = &[
     ),
 ];
 
-/// The rules and the question; their id prefix ties each to its optional setting.
+/// The rules and the question, whose id prefix ties each to its optional setting, and the topics data.
 pub fn elements() -> Vec<Element> {
     RULES
         .iter()
@@ -63,12 +63,22 @@ pub fn elements() -> Vec<Element> {
             enabled: true,
             text: text.to_string(),
         })
+        .chain([Element {
+            id: "data-topics-personal-data".to_string(),
+            kind: ElementKind::Data,
+            class: Class::Security,
+            topic: Topic::Other,
+            enabled: true,
+            text: include_str!("../../../templates/default-system/data/topics-personal-data.toml").to_string(),
+        }])
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kapel_env::datadecl::parse_topics;
+    use kapel_env::norms::parse_norm;
     use kapel_wire::sessionexec::additions_of;
 
     #[test]
@@ -85,6 +95,25 @@ mod tests {
                 assert_eq!(ids.contains(id), on, "{id}");
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_personal_data_topic_is_shipped_and_named_by_its_norm() -> Result<(), String> {
+        let package = crate::wire_register::default_package()?;
+        let element = |id: &str| {
+            package
+                .elements
+                .iter()
+                .find(|e| e.id == id)
+                .ok_or(format!("{id} is missing"))
+        };
+        let data = element("data-topics-personal-data")?;
+        let topics = parse_topics(&data.text).map_err(|x| format!("{x:?}"))?;
+        let found: Vec<_> = topics.iter().map(|t| (t.name.as_str(), t.aliases.join(","))).collect();
+        assert_eq!(found, [("personal data", "privacy".to_string())]);
+        let norm = parse_norm(&element("norm-personal-data")?.text).map_err(|x| format!("{x:?}"))?;
+        assert!(norm.clauses.iter().any(|c| c.elements.contains(&data.id)));
         Ok(())
     }
 }
