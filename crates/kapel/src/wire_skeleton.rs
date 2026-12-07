@@ -1,6 +1,7 @@
 //! The Skeleton step: build, linter and tests each run in the gate sandbox on a fresh clone of the main tip (R-110).
 
 use crate::projectfiles::ProjectFiles;
+pub use crate::skeletonrun::RedOutput;
 use crate::skeletonrun::{failed_checks, run_alone};
 use crate::unitdirs::main_tip;
 use kapel_code::signsdata::parse_signs;
@@ -16,19 +17,23 @@ use kapel_wire::systemword::systems_from_journal;
 /// Time limit of a part when skeleton.toml has no `timeout`.
 const TIMEOUT_SECS: u64 = 600;
 
+/// The skeleton, the ids that are not green, the notes and the red outputs of one run.
+pub type SkeletonRun = (Skeleton, Vec<String>, Vec<String>, Vec<RedOutput>);
+
 /// Runs the parts named in .kapel/template/skeleton.toml (keys build, linter, tests and timeout in seconds), each in
 /// its own gate on a fresh clone of the tip of the main branch, so a red part does not hide the next ones. A blank
 /// command stays a missing part. The outcomes are read from exit codes only (R-058). After the parts the `checks` of
 /// the system run the same way (R-145); the ids of those not green are given with the skeleton, and so is
 /// `signs:<language>` for each declared language that has no test signs among `signed` (R-146). Last comes a note for
-/// each part or check that is not green, with the end of its output.
+/// each part or check that is not green, with the end of its output, and then the whole output of a red linter and of
+/// each red check (R-112).
 pub fn run_skeleton(
     files: &ProjectFiles,
     limiter: &Limiter,
     checks: &[SystemCheck],
     signed: &[String],
     missing: &mut Vec<String>,
-) -> Result<(Skeleton, Vec<String>, Vec<String>), String> {
+) -> Result<SkeletonRun, String> {
     let path = files.repo.join(".kapel/template/skeleton.toml");
     let named = |error: String| format!("{}: {error}", path.display());
     let text = std::fs::read_to_string(&path).map_err(|error| named(error.to_string()))?;
@@ -41,13 +46,18 @@ pub fn run_skeleton(
     let branch = &files.file.main_branch;
     let tip = main_tip(&files.repo, branch).ok_or_else(|| format!("no tip of branch {branch}"))?;
     let mut notes = Vec::new();
+    let mut linted = None;
     let mut part = |key: &str| -> Result<Option<PartRun>, String> {
         let command = table.get(key).map(|value| value.as_str());
         let command = command.map(|command| command.ok_or_else(|| named(format!("{key} must be a string"))));
         let command = command.transpose()?.filter(|command| !command.trim().is_empty());
         Ok(command.map(|command| {
-            let (run, note) = run_part(files, limiter, &tip, (key, command), timeout, missing);
+            let (run, note, output) = run_part(files, limiter, &tip, (key, command), timeout, missing);
             notes.extend(note);
+            if key == "linter" {
+                let id = key.to_owned();
+                linted = output.map(|output| RedOutput { id, output });
+            }
             run
         }))
     };
@@ -56,13 +66,14 @@ pub fn run_skeleton(
         linter: part("linter")?,
         tests: part("tests")?,
     };
-    let mut failed = failed_checks(files, limiter, &tip, timeout, checks, missing, &mut notes);
+    let (mut failed, checked) = failed_checks(files, limiter, &tip, timeout, checks, missing, &mut notes);
     failed.extend(
         missing_test_signs(&files.file.languages, signed)
             .into_iter()
             .map(|l| format!("signs:{l}")),
     );
-    Ok((skeleton, failed, notes))
+    let red = linted.into_iter().chain(checked).collect();
+    Ok((skeleton, failed, notes, red))
 }
 
 /// The languages of the enabled signs elements of the project's current system.
@@ -87,19 +98,19 @@ fn run_part(
     (name, command): (&str, &str),
     secs: u64,
     missing: &mut Vec<String>,
-) -> (PartRun, Option<String>) {
+) -> (PartRun, Option<String>, Option<String>) {
     let step = Step {
         name: name.to_owned(),
         run: command.to_owned(),
         heavy: true,
         timeout_secs: secs,
     };
-    let (outcome, note) = run_alone(files, limiter, tip, format!("skeleton-{name}"), step, missing);
+    let (outcome, note, output) = run_alone(files, limiter, tip, format!("skeleton-{name}"), step, missing);
     let run = PartRun {
         command: command.to_owned(),
         outcome: Some(outcome),
     };
-    (run, note)
+    (run, note, output)
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -164,9 +175,35 @@ pub(crate) mod tests {
             (vec!["RUST".to_owned()], vec!["signs:python"]),
             (vec!["Python".into(), "rust".into()], vec![]),
         ] {
-            let (_, failed, _) = run_skeleton(&files, &Limiter::default(), &[], &signed, &mut Vec::new())?;
+            let (_, failed, ..) = run_skeleton(&files, &Limiter::default(), &[], &signed, &mut Vec::new())?;
             assert_eq!(failed, expected);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_whole_output_of_a_red_linter_and_of_each_red_check_is_handed_back() -> Outcome {
+        let check = |id: &str, script: &str| SystemCheck {
+            id: id.to_owned(),
+            script: script.to_owned(),
+        };
+        let red = |id: &str, output: &str| RedOutput {
+            id: id.to_owned(),
+            output: output.to_owned(),
+        };
+        // Longer than a note holds, so a cut output is told apart.
+        let long: String = (1..=40).map(|n| format!("{n}\n")).collect();
+        let dir = Dir::new("skeleton-red-output")?;
+        commit_skeleton(&dir.0, ["echo build; exit 1", "seq 40; exit 1", "echo tests; exit 1"])?;
+        let checks = [
+            check("fine", "echo fine"),
+            check("bad", "echo bad; exit 2"),
+            check("tool", "echo 'missing-tool: sample' > \"$KAPEL_TOOL_REPORT\"; exit 1"),
+        ];
+        let files = load_project(&dir.0)?;
+        let (_, failed, _, output) = run_skeleton(&files, &Limiter::default(), &checks, &[], &mut Vec::new())?;
+        assert_eq!(failed, ["bad", "tool"]);
+        assert_eq!(output, [red("linter", &long), red("bad", "bad\n")]);
         Ok(())
     }
 }

@@ -1,5 +1,6 @@
 //! The notifications window: items that wait for the owner, folded from the journal (R-124, R-139).
 
+use kapel_env::toolneed::tool_setting;
 use kapel_journal::Recorded;
 use kapel_link::{Notification, NotificationKind};
 use kapel_project::archive::archived;
@@ -25,6 +26,11 @@ pub(crate) fn missing_tool(id: &str, kind: &str) -> bool {
     id.starts_with("tool/") && kind == "device_needed"
 }
 
+/// Whether the inbox item tells of a history that cannot be read: its second answer builds without safety nets.
+pub(crate) fn unread_history(id: &str, kind: &str) -> bool {
+    id.starts_with("hot-spots-") && kind == "center_question"
+}
+
 /// The open inbox items first, then one item for every session that needs the owner. An item for a held request of
 /// such a session is not listed apart: the oldest of them gives the session's row its title. The items of an archived
 /// project are not listed until it is returned (R-134).
@@ -44,7 +50,11 @@ pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
             });
             let tool = missing_tool(&item.id, &item.kind);
             if tool {
-                listed = vec!["Install the tool".into(), "Switch the check off".into()];
+                listed = vec!["Install the tool".into()];
+                let subject = data.and_then(|d| d.get("subject")).and_then(Value::as_str);
+                if subject.and_then(tool_setting).is_some() {
+                    listed.push("Switch the check off".into());
+                }
             }
             let seen = listed.is_empty() && acknowledged(&item.kind);
             if seen {

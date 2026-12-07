@@ -5,6 +5,7 @@ use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
 use kapel_system::store::SystemStore;
 use serde_json::{Value, json};
+use std::fmt;
 
 /// The kind of the event of a switch, with data `{system, from}`.
 pub const SWITCHED: &str = "project_system_switched";
@@ -17,6 +18,18 @@ pub enum SwitchError {
     UnknownSystem,
     ArchivedSystem,
     Unchanged,
+}
+
+impl fmt::Display for SwitchError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NotRegistered => "the project is not registered",
+            Self::NotOwner => "only the owner may switch the system",
+            Self::UnknownSystem => "there is no system with this name",
+            Self::ArchivedSystem => "the system is archived",
+            Self::Unchanged => "the project is already built by this system",
+        })
+    }
 }
 
 /// The system of the project's last counted switch: the owner's, after the counted registration, with a name.
@@ -166,6 +179,23 @@ mod tests {
         }
         store.archive("old", &[], &author).map_err(|e| format!("{e:?}"))?;
         let events = read_all(&path)?.events;
+        let words = [
+            SwitchError::NotRegistered,
+            SwitchError::NotOwner,
+            SwitchError::UnknownSystem,
+            SwitchError::ArchivedSystem,
+            SwitchError::Unchanged,
+        ];
+        assert_eq!(
+            words.map(|e| e.to_string()),
+            [
+                "the project is not registered",
+                "only the owner may switch the system",
+                "there is no system with this name",
+                "the system is archived",
+                "the project is already built by this system",
+            ]
+        );
         let refusals = [
             ("r", Role::Owner, "web", SwitchError::NotRegistered),
             ("p", Role::Center, "web", SwitchError::NotOwner),

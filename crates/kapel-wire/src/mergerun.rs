@@ -10,6 +10,7 @@ use kapel_merge::mapqueue::{FreshTree, MapAdmitError};
 use kapel_merge::queue::{Admitted, Check, Failed, Queue};
 use kapel_model::{Role, RunOutcome};
 use serde_json::json;
+use std::collections::HashSet;
 use std::error::Error;
 use std::ffi::OsStr;
 use std::fmt;
@@ -40,7 +41,8 @@ pub enum MergeRunError {
     /// The unit branch, or what was merged of it, is not the change held in the queue.
     ChangeMoved,
     /// A checkout of the main branch holds changes or files that the move would run over.
-    DirtyMain,
+    /// Holds those files, relative to the checkout.
+    DirtyMain(Vec<String>),
     /// The main branch could not be moved from the commit the check ran on.
     MainMoved,
     /// The map check or the queue refused the merge, or the refusal could not be recorded.
@@ -60,7 +62,14 @@ impl fmt::Display for MergeRunError {
             Self::BadName(name) => write!(f, "bad name {name:?}"),
             Self::FolderExists => write!(f, "the merge folder already exists"),
             Self::ChangeMoved => write!(f, "the unit branch is not at the queued change"),
-            Self::DirtyMain => write!(f, "the checkout of the main branch is not clean"),
+            Self::DirtyMain(files) => {
+                let named: Vec<&str> = files.iter().take(10).map(String::as_str).collect();
+                write!(f, "the checkout of the main branch is not clean: {}", named.join(", "))?;
+                match files.len() - named.len() {
+                    0 => Ok(()),
+                    more => write!(f, " and {more} more"),
+                }
+            }
             Self::MainMoved => write!(f, "the main branch is not where the check ran"),
             Self::Admit(error) => write!(f, "admission failed: {error:?}"),
             Self::JournalFault(fault) => write!(f, "the journal is faulted: {fault}"),
@@ -246,9 +255,9 @@ fn move_main(repo: &Path, main_branch: &str, old: &str, new: &str) -> Result<(),
     let main_ref = format!("refs/heads/{main_branch}");
     let checkout = checkout_of(repo, &main_ref)?;
     if let Some(folder) = &checkout {
-        let status = ["status", "--porcelain", "--untracked-files=no"];
-        if !git(folder, &status)?.is_empty() {
-            return Err(MergeRunError::DirtyMain);
+        let edited = tracked_changes(folder)?;
+        if !edited.is_empty() {
+            return Err(MergeRunError::DirtyMain(edited));
         }
     }
     let forward = ["-c", NO_HOOKS, "update-ref", &main_ref, new, old];
@@ -262,12 +271,65 @@ fn move_main(repo: &Path, main_branch: &str, old: &str, new: &str) -> Result<(),
     }
     if let Some(folder) = &checkout {
         let follow = ["-c", NO_HOOKS, "read-tree", "-m", "-u", old, new];
-        if git(folder, &follow).is_err() {
+        if let Err(error) = git(folder, &follow) {
             git(repo, &["-c", NO_HOOKS, "update-ref", &main_ref, old, new])?;
-            return Err(MergeRunError::DirtyMain);
+            let changed = git(repo, &["diff", "--name-only", "--no-renames", "-z", old, new])?;
+            let changed: Vec<&str> = changed.split('\0').filter(|path| !path.is_empty()).collect();
+            let others = untracked(folder, &changed)?;
+            let changed = changed.into_iter().filter(|path| others.contains(*path));
+            let in_the_way: Vec<String> = changed.map(str::to_string).collect();
+            return Err(match in_the_way.is_empty() {
+                true => error,
+                false => MergeRunError::DirtyMain(in_the_way),
+            });
         }
     }
     Ok(())
+}
+
+/// The tracked files that `git status` lists in `folder`. The second porcelain format starts no
+/// line with a space, so the trimming of the output cannot shift a path.
+fn tracked_changes(folder: &Path) -> Result<Vec<String>, MergeRunError> {
+    let status = ["status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=no"];
+    let list = git(folder, &status)?;
+    let path = |entry: &str| {
+        // An unmerged entry has two more fields before its path than a changed one.
+        let fields = if entry.starts_with('u') { 11 } else { 9 };
+        entry.splitn(fields, ' ').last().map(str::to_string)
+    };
+    Ok(list
+        .split('\0')
+        // A header line, such as the stash count under `status.showStash`, names no file.
+        .filter(|entry| !entry.is_empty() && !entry.starts_with('#'))
+        .filter_map(path)
+        .collect())
+}
+
+/// The untracked files of `folder` at `paths`, the ignored ones too: git does not write over either.
+fn untracked(folder: &Path, paths: &[&str]) -> Result<HashSet<String>, MergeRunError> {
+    // Without a pathspec git would list every file of the checkout.
+    if paths.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let mut args = vec!["--literal-pathspecs", "ls-files", "--others", "-z", "--"];
+    args.extend_from_slice(paths);
+    let list = git(folder, &args)?;
+    let files = list.split('\0').filter(|path| !path.is_empty());
+    Ok(files.map(str::to_string).collect())
+}
+
+/// Whether the checkout of `main_branch` still stops a move that `files` stopped before.
+pub fn still_stops_move(repo: &Path, main_branch: &str, files: &[String]) -> Result<bool, MergeRunError> {
+    refuse_bad_names(&[main_branch])?;
+    let Some(folder) = checkout_of(repo, &format!("refs/heads/{main_branch}"))? else {
+        return Ok(false);
+    };
+    if !tracked_changes(&folder)?.is_empty() {
+        return Ok(true);
+    }
+    let asked: Vec<&str> = files.iter().map(String::as_str).collect();
+    let others = untracked(&folder, &asked)?;
+    Ok(files.iter().any(|file| others.contains(file)))
 }
 
 /// What to merge: `change` is the unit commit held in the queue entry.
@@ -572,9 +634,13 @@ mod tests {
         let new = git(&repo, &["rev-parse", "unit/U-1"])?;
         fs::write(repo.join("lib.rs"), "edited\n")?;
         let moved = move_main(&repo, "main", &main, &new);
-        assert!(matches!(moved, Err(MergeRunError::DirtyMain)));
+        assert!(matches!(moved, Err(MergeRunError::DirtyMain(files)) if files == ["lib.rs"]));
         assert_eq!(git(&repo, &["rev-parse", "main"])?, main);
         assert_eq!(fs::read_to_string(repo.join("lib.rs"))?, "edited\n");
+        let files = ["lib.rs".to_string()];
+        assert!(still_stops_move(&repo, "main", &files)?);
+        git(&repo, &["checkout", "-q", "lib.rs"])?;
+        assert!(!still_stops_move(&repo, "main", &files)?);
         Ok(())
     }
 
@@ -583,12 +649,51 @@ mod tests {
         let (repo, main) = forked("move-untracked", "unit.rs")?;
         let new = git(&repo, &["rev-parse", "unit/U-1"])?;
         fs::write(repo.join("unit.rs"), "mine\n")?;
-        let moved = move_main(&repo, "main", &main, &new);
-        assert!(matches!(moved, Err(MergeRunError::DirtyMain)));
+        let Err(error @ MergeRunError::DirtyMain(_)) = move_main(&repo, "main", &main, &new) else {
+            return Err("expected a dirty checkout".into());
+        };
+        assert!(error.to_string().ends_with("not clean: unit.rs"));
         assert_eq!(git(&repo, &["rev-parse", "main"])?, main);
         assert_eq!(fs::read_to_string(repo.join("unit.rs"))?, "mine\n");
         assert!(repo.join("shared").exists());
+        let files = ["unit.rs".to_string()];
+        assert!(still_stops_move(&repo, "main", &files)?);
+        fs::remove_file(repo.join("unit.rs"))?;
+        assert!(!still_stops_move(&repo, "main", &files)?);
         Ok(())
+    }
+
+    #[test]
+    fn unstaged_change_and_staged_rename_are_all_named() -> Outcome {
+        let (repo, main) = forked("move-renamed", "unit.rs")?;
+        let new = git(&repo, &["rev-parse", "unit/U-1"])?;
+        git(&repo, &["mv", "shared", "to share"])?;
+        fs::write(repo.join("lib.rs"), "edited\n")?;
+        let moved = move_main(&repo, "main", &main, &new);
+        let named = ["lib.rs", "shared", "to share"];
+        assert!(matches!(moved, Err(MergeRunError::DirtyMain(files)) if files == named));
+        Ok(())
+    }
+
+    #[test]
+    fn stash_header_of_the_status_is_not_a_file() -> Outcome {
+        let (repo, main) = forked("move-stash", "unit.rs")?;
+        let new = git(&repo, &["rev-parse", "unit/U-1"])?;
+        git(&repo, &["config", "status.showStash", "true"])?;
+        fs::write(repo.join("lib.rs"), "stashed\n")?;
+        git(&repo, &["stash", "push", "-q"])?;
+        assert!(!still_stops_move(&repo, "main", &[])?);
+        fs::write(repo.join("lib.rs"), "edited\n")?;
+        let moved = move_main(&repo, "main", &main, &new);
+        assert!(matches!(moved, Err(MergeRunError::DirtyMain(files)) if files == ["lib.rs"]));
+        Ok(())
+    }
+
+    #[test]
+    fn dirty_checkout_error_names_ten_files_and_counts_the_rest() {
+        let files = (1..=12).map(|number| format!("f{number}")).collect();
+        let text = MergeRunError::DirtyMain(files).to_string();
+        assert!(text.ends_with("not clean: f1, f2, f3, f4, f5, f6, f7, f8, f9, f10 and 2 more"));
     }
 
     type Run = (TestDir, TestDir, Core, Queue, MergeJob, String);

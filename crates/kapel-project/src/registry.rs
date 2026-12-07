@@ -3,6 +3,7 @@
 use crate::card::{ProjectKind, RegisterError, Registration, register};
 use kapel_env::package::Package;
 use kapel_journal::{Event, Recorded, Who};
+use std::fmt;
 
 const REGISTERED: &str = "project_registered";
 
@@ -48,6 +49,17 @@ pub fn registry(events: &[Recorded]) -> Vec<Registration> {
     found
 }
 
+impl fmt::Display for RegisterError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::EmptyName => "the name of the project is blank",
+            Self::ZeroNumber => "there is no free number for the project",
+            Self::DuplicateName => "the name is registered",
+            Self::BadPackage(_) => "the package of the chosen system is not valid",
+        })
+    }
+}
+
 /// Registers a project under the number after the highest existing one.
 pub fn register_next(
     existing: &[Registration],
@@ -91,6 +103,28 @@ mod tests {
         assert_eq!((first.card.number, second.card.number), (1, 2));
         let repeated = register_next(one, "demo", ProjectKind::New, &default);
         assert_eq!(repeated, Err(RegisterError::DuplicateName));
+        let no_elements = Package {
+            elements: vec![],
+            ..default.clone()
+        };
+        let refusals = [
+            register_next(one, "demo", ProjectKind::New, &default),
+            register_next(&[], " ", ProjectKind::New, &default),
+            register_next(&[], "bad", ProjectKind::New, &no_elements),
+        ];
+        let told: Vec<String> = refusals
+            .into_iter()
+            .filter_map(Result::err)
+            .map(|e| e.to_string())
+            .collect();
+        let want = [
+            "the name is registered",
+            "the name of the project is blank",
+            "the package of the chosen system is not valid",
+        ];
+        assert_eq!(told, want);
+        let zero = RegisterError::ZeroNumber.to_string();
+        assert_eq!(zero, "there is no free number for the project");
 
         let dir = std::env::temp_dir().join(format!("kapel-project-registry-{}", std::process::id()));
         std::fs::create_dir_all(&dir)?;

@@ -30,7 +30,7 @@ fn run_text(full_run: Option<FullRun>) -> String {
     }
 }
 
-/// The page of the finished work: opening the attempt and going back are offered.
+/// The page of the finished work: reporting a violation, opening the attempt and going back are offered.
 pub(super) fn view(app: &App, project: &str, done: &DoneWork) -> View {
     let merged = app.source.merge_state(project).map(|m| m.merged);
     let found = merged.into_iter().flatten().find(|m| m.unit == done.unit);
@@ -52,7 +52,11 @@ pub(super) fn view(app: &App, project: &str, done: &DoneWork) -> View {
     rows.extend(events.iter().flat_map(journal::lines));
     View {
         rows,
-        hints: hints(&[("Enter", &t("card.hint_attempt")), ("Esc", &t("card.hint_back"))]),
+        hints: hints(&[
+            ("x", &t("card.hint_violation")),
+            ("Enter", &t("card.hint_attempt")),
+            ("Esc", &t("card.hint_back")),
+        ]),
         ..View::default()
     }
 }
@@ -139,7 +143,7 @@ mod tests {
         let done = find(&app, "crm-sync", "U-8").expect("the sample has this work");
         let shown = view(&app, "crm-sync", &done);
         assert_eq!(values(&shown)[3], t("card.detail_no_commit"));
-        assert_eq!(shown.hints.len(), 2);
+        assert_eq!(shown.hints.len(), 3);
     }
 
     #[test]

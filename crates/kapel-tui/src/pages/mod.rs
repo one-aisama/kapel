@@ -128,6 +128,9 @@ pub trait PageImpl {
         false
     }
 
+    /// Empties the text field under the cursor, if there is one.
+    fn clear_field(&self, _app: &mut App, _win: &Win) {}
+
     fn commit_edit(&self, _app: &mut App, _win: &Win, _kind: EditKind, _text: &str) {}
 
     /// A click on a row: select it and open it.

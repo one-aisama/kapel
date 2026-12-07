@@ -3,7 +3,7 @@
 use crate::batchstart::review_waiting;
 use crate::counter::{on_merge_failed, record_counter};
 use crate::counteract::counteract;
-use crate::gated::{end_run, gated, no_hand_in, unclear};
+use crate::gated::{diff_red, end_run, gated, no_hand_in, unclear};
 use crate::gatepath::{GateInput, GatePathError};
 use crate::gateresult::settle_at_gate;
 use crate::giveout::GiveOutError;
@@ -23,7 +23,7 @@ use kapel_core::core::{Core, CoreError};
 use kapel_device::card::Os;
 use kapel_gate::mark::{Fingerprint, GateMark};
 use kapel_gate::review::Verdict;
-use kapel_gate::steps::Gate;
+use kapel_gate::steps::{Gate, StepResult};
 use kapel_journal::{Recorded, State};
 use kapel_merge::queue::{Admitted, Failed};
 use kapel_model::{Role, UnitStatus};
@@ -63,6 +63,13 @@ pub enum Signal {
         system: Os,
         gate: Gate,
         verdict: Verdict,
+    },
+    /// The diff checks of `commit` of a unit were red: the attempt ends with no review (R-050).
+    DiffRed {
+        unit: String,
+        steps: Vec<StepResult>,
+        commit: String,
+        env_version: String,
     },
     /// The executor's session hands in `commit` as the result of `unit` (R-015).
     HandedIn {
@@ -178,7 +185,7 @@ pub enum StepOutcome {
 pub enum LoopError {
     Move(MoveRecordError),
     Core(CoreError),
-    /// The unit is not running, or its open run does not fit the signal: `Worked`, `Gated`, `NoHandIn` and `Unclear` need one, `Rework` none.
+    /// The unit is not running, or its open run does not fit the signal: `Worked`, `Gated`, `DiffRed`, `NoHandIn` and `Unclear` need one, `Rework` none.
     NotRunning(String),
     /// The question of an unclear view of this unit is blank.
     BlankQuestion(String),
@@ -299,6 +306,15 @@ pub fn step(
                 let settled = gated(core, ctx, &input, system, &gate, &verdict)?;
                 keep_out_of_queue(core, ctx.project, settled)
             })?);
+        }
+        Signal::DiffRed {
+            unit,
+            steps,
+            commit,
+            env_version,
+        } => {
+            let tip = Fingerprint::of(&commit, &env_version);
+            outcomes.push(core.batch(|core| diff_red(core, ctx.project, unit, steps, tip))?);
         }
         Signal::HandedIn { session, unit, commit } => {
             outcomes.extend(accept_hand_in(core, ctx, executor, &session, unit, commit)?);

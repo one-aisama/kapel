@@ -57,7 +57,7 @@ pub struct DeviceCheck {
     pub os: String,
     pub memory: String,
     pub processor: String,
-    /// Each needed program by name, and whether it was found.
+    /// Programs by name and whether each was found; a source may list only the found ones.
     pub programs: Vec<(String, bool)>,
 }
 

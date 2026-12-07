@@ -1,5 +1,7 @@
 //! The store rebuilt from its journal events, refusing any broken one (R-012, R-099, R-136).
 
+use std::fmt;
+
 use kapel_env::change::Actor;
 use kapel_journal::Who;
 use serde::Deserialize;
@@ -49,6 +51,38 @@ pub enum Fault {
     Archive(ArchiveError),
     /// A change of a system after its archive (R-136).
     Archived,
+}
+
+impl fmt::Display for ReplayError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "event {}: {}", self.seq, self.fault)
+    }
+}
+
+impl fmt::Display for Fault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Data(field) => write!(f, "the field {field} is missing or unreadable"),
+            Self::Author(error) => error.fmt(f),
+            Self::Create(error) => error.fmt(f),
+            Self::UnknownName(name) => write!(f, "there is no system named {name}"),
+            Self::WasMismatch => f.write_str("the old content differs from the stored one"),
+            Self::Invalid(error) => error.fmt(f),
+            Self::Renamed => f.write_str("the new content has another name"),
+            Self::Version => f.write_str("the new version is not the next one"),
+            Self::Guard(breach) => write!(f, "a guard change breaks the class rules: {breach}"),
+            Self::Hook(breach) => write!(f, "a hook change breaks the class rules: {breach}"),
+            Self::OriginVersion => f.write_str("the origin system is not at the named version"),
+            Self::CopyContent => f.write_str("the content differs from a copy of the origin"),
+            Self::Copy(CopyError::UnknownSource(name)) => write!(f, "there is no source system named {name}"),
+            Self::Copy(CopyError::Refused(error)) => write!(f, "the copy is refused: {error}"),
+            Self::Archive(ArchiveError::UnknownName(name)) => write!(f, "there is no system named {name} to archive"),
+            Self::Archive(ArchiveError::AlreadyArchived(name)) => write!(f, "the system {name} is archived already"),
+            Self::Archive(ArchiveError::InUse(all)) => write!(f, "the system is used by: {}", all.join(", ")),
+            Self::Archive(ArchiveError::UnitsAtWork(all)) => write!(f, "units are still at work: {}", all.join(", ")),
+            Self::Archived => f.write_str("the system is already archived and cannot change"),
+        }
+    }
 }
 
 /// Builds the store from the system events, in the given order; other kinds are skipped.
@@ -212,6 +246,66 @@ mod tests {
         let events = (1..).zip(drafts).map(|(seq, draft)| draft.into_event(seq, "demo"));
         let events: Vec<Event> = events.collect();
         assert_eq!(replay(&events), Ok(store));
+    }
+
+    #[test]
+    fn replay_errors_read_as_plain_words() {
+        let breach = || Breach {
+            element: "x".into(),
+            rule: Rule::Reshaped,
+        };
+        let taken = || StoreError::Duplicate("web".into());
+        let rows = [
+            (Fault::Data("was"), "the field was is missing or unreadable"),
+            (
+                Fault::Author(AuthorError::NoSession),
+                "the author has no session number",
+            ),
+            (Fault::Create(taken()), "a system named web already exists"),
+            (Fault::UnknownName("web".into()), "there is no system named web"),
+            (Fault::WasMismatch, "the old content differs from the stored one"),
+            (Fault::Invalid(SystemError::BlankName), "the name of a system is blank"),
+            (Fault::Renamed, "the new content has another name"),
+            (Fault::Version, "the new version is not the next one"),
+            (
+                Fault::Guard(breach()),
+                "a guard change breaks the class rules: x: the kind or topic differs",
+            ),
+            (
+                Fault::Hook(breach()),
+                "a hook change breaks the class rules: x: the kind or topic differs",
+            ),
+            (Fault::OriginVersion, "the origin system is not at the named version"),
+            (Fault::CopyContent, "the content differs from a copy of the origin"),
+            (
+                Fault::Copy(CopyError::UnknownSource("web".into())),
+                "there is no source system named web",
+            ),
+            (
+                Fault::Copy(CopyError::Refused(taken())),
+                "the copy is refused: a system named web already exists",
+            ),
+            (
+                Fault::Archive(ArchiveError::UnknownName("web".into())),
+                "there is no system named web to archive",
+            ),
+            (
+                Fault::Archive(ArchiveError::AlreadyArchived("web".into())),
+                "the system web is archived already",
+            ),
+            (
+                Fault::Archive(ArchiveError::InUse(vec!["a".into(), "b".into()])),
+                "the system is used by: a, b",
+            ),
+            (
+                Fault::Archive(ArchiveError::UnitsAtWork(vec!["p/U-1".into()])),
+                "units are still at work: p/U-1",
+            ),
+            (Fault::Archived, "the system is already archived and cannot change"),
+        ];
+        for (fault, text) in rows {
+            assert_eq!(ReplayError { seq: 4, fault }.to_string(), format!("event 4: {text}"));
+        }
     }
 
     #[test]

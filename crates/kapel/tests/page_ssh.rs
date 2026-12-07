@@ -139,6 +139,7 @@ fn a_project_on_an_ssh_device_gets_its_creation_session_and_lists_the_outside_se
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         },
     };
     link.act(&create).map_err(|e| format!("{e:?}"))?;

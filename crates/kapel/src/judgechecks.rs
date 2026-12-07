@@ -1,0 +1,148 @@
+//! Judges a red system check or linter of a unit gate by what the project already had (R-112).
+
+use kapel_gate::knownfindings::{Judgement, KnownFindings};
+use kapel_gate::lintscope::only_old_files;
+use kapel_gate::place::{Finding, Place};
+
+/// Whether the red step `step` of the check `id` is green by its `output`, and the note that says
+/// so or names the new findings, with the check the note is told under; `None` when the output cannot be judged, so the step stays red.
+pub(crate) fn judge(known: &KnownFindings, step: &str, id: &str, output: &str) -> Option<(bool, &'static str, String)> {
+    let Judgement::New(new) = known.new_in(id, output) else {
+        return None;
+    };
+    if new.is_empty() {
+        return Some((true, "known red", format!("step {step}: only known findings")));
+    }
+    let new: Vec<String> = new.iter().map(line_of).collect();
+    let note = format!("step {step}: new findings: {}", new.join(", "));
+    Some((false, "known red", note))
+}
+
+/// Green with a note when the red linter `output` names only tracked files the unit does not change;
+/// `None`, so the step stays red, otherwise and when the changed files cannot be told.
+pub(crate) fn judge_lint(
+    output: &str,
+    tracked: &[String],
+    changed: Option<&[String]>,
+) -> Option<(bool, &'static str, String)> {
+    let note = "step lint: only files the unit does not change";
+    only_old_files(output, tracked, changed?).then(|| (true, "known red", note.to_owned()))
+}
+
+fn line_of(finding: &Finding) -> String {
+    let text = &finding.text;
+    match &finding.place {
+        Place::Line { file, line } => format!("{file}:{line} {text}"),
+        Place::File(name) | Place::Package(name) => format!("{name} {text}"),
+        Place::Unknown => text.clone(),
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::process::Command;
+    use std::sync::Arc;
+
+    use kapel_gate::knownfindings::KnownFindings;
+    use kapel_project::card::ProjectKind;
+    use kapel_runs::local::{Limiter, Step};
+
+    use crate::findingsjournal::Told;
+    use crate::gatejob::{SYSTEM_CHECK, quarantined, spawn_gate_telling};
+
+    #[test]
+    fn only_new_findings_and_lint_of_changed_files_are_red() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = crate::testdir::TestDir::new("judgechecks", "gate")?;
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(&repo)?;
+        let git = |args: &[&str]| {
+            let mut command = Command::new("git");
+            command.arg("-C").arg(&repo);
+            command.args(["-c", "user.name=test", "-c", "user.email=test@example.invalid"]);
+            command.args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]);
+            command.args(args).output()
+        };
+        git(&["init", "-q"])?;
+        std::fs::write(repo.join("a.py"), "a\n")?;
+        git(&["add", "-A"])?;
+        git(&["commit", "-q", "-m", "a"])?;
+        let base = String::from_utf8(git(&["rev-parse", "HEAD"])?.stdout)?;
+        std::fs::write(repo.join("b.py"), "b\n")?;
+        git(&["add", "-A"])?;
+        git(&["commit", "-q", "-m", "b"])?;
+        std::fs::create_dir_all(dir.join("units"))?;
+        let commit = String::from_utf8(git(&["rev-parse", "HEAD"])?.stdout)?
+            .trim()
+            .to_owned();
+        let owner = kapel_journal::Who {
+            role: kapel_model::Role::Owner,
+            session: None,
+            env: None,
+            model: None,
+        };
+        let mut core = kapel_core::core::Core::open(&dir.join("j.jsonl"))?;
+        crate::firststart::prepare(&mut core)?;
+        let registered =
+            crate::wire_register::register_event(core.events_after(0), "demo", ProjectKind::Existing, owner)?;
+        core.record(registered.ok_or("registered twice")?.1)?;
+        let old = [("lint", "finding: a.py:3 | B101 assert used\n")];
+        let known = KnownFindings::from_outputs(old);
+        kapel_wire::knownredlog::record_known_findings(&mut core, "demo", &commit, &known)?;
+        let name = format!("{SYSTEM_CHECK}lint");
+        let (green, red) = ([Some(0), Some(0)], [Some(1), None]);
+        let known_note = format!("step {name}: only known findings");
+        let new_note = format!("step {name}: new findings: b.py:1 B102 other");
+        let lint_note = "step lint: only files the unit does not change".to_owned();
+        for (check, found, based, exits, note) in [
+            (&*name, "finding: a.py:40 | B101 moved", true, green, Some(known_note)),
+            (&*name, "finding: b.py:1 | B102 other", true, red, Some(new_note)),
+            ("lint", "a.py:1: unused", true, green, Some(lint_note)),
+            ("lint", "b.py:1: unused", true, red, None),
+            ("lint", "a.py:1: unused", false, red, None),
+        ] {
+            let file = dir.join("units").join("U-1.base");
+            if based {
+                std::fs::write(file, &base)?;
+            } else {
+                std::fs::remove_file(file)?;
+            }
+            let step = |name: &str, run: String| Step {
+                name: name.to_owned(),
+                run,
+                heavy: false,
+                timeout_secs: 30,
+            };
+            let check = step(check, format!("echo '{found}'; exit 1"));
+            let (to, from) = std::sync::mpsc::channel();
+            let thread = spawn_gate_telling(
+                repo.clone(),
+                dir.join("units"),
+                "U-1".to_owned(),
+                commit.clone(),
+                vec![check, step("after", "true".to_owned())],
+                Limiter::default(),
+                "demo".to_owned(),
+                Arc::default(),
+                None,
+                Default::default(),
+                Some(to),
+                None,
+                Default::default(),
+                quarantined(core.events_after(0), "demo"),
+            );
+            let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
+            let got: Vec<_> = gate.steps.iter().map(|one| one.exit).collect();
+            assert_eq!(got, exits, "{found}");
+            let notes: Vec<_> = from
+                .try_iter()
+                .filter_map(|told| match told {
+                    Told::Findings(told) if told.check == "known red" => told.findings.into_iter().next(),
+                    _ => None,
+                })
+                .map(|one| one.text)
+                .collect();
+            assert_eq!(notes, Vec::from_iter(note), "{found}");
+        }
+        Ok(())
+    }
+}

@@ -115,6 +115,7 @@ impl Draft {
                 extra_connections: self.extra_connections.clone().unwrap_or_default(),
                 extra_devices: self.extra_devices.clone().unwrap_or_default(),
                 system: self.system.clone(),
+                idea: String::new(),
             }),
         }
     }

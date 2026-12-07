@@ -46,8 +46,8 @@ pub fn withdraw(core: &mut Core, plan: &PlanFile, project: &str, unit: &str, why
         Ok(core.record(change)?.event().seq)
     });
     let seq = seq.map_err(|e| match e {
-        WithdrawApplyError::Plan(_) | WithdrawApplyError::Move(MoveRecordError::Move(_)) => refused(format!("{e:?}")),
-        _ => Refusal::Unavailable(format!("{e:?}")),
+        WithdrawApplyError::Plan(_) | WithdrawApplyError::Move(MoveRecordError::Move(_)) => refused(e.to_string()),
+        _ => Refusal::Unavailable(e.to_string()),
     })?;
     Ok(Done { seq: Some(seq) })
 }
@@ -143,7 +143,8 @@ mod tests {
             record_run_started(&mut core, "p", RunId(run), "U-1", "d")?;
         }
         let unit = |id| format!("[[unit]]\nid='{id}'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n");
-        let plan = parse_plan(&format!("wave=1\n{}{}", unit("U-1"), unit("U-2"))).map_err(|e| format!("{e:?}"))?;
+        let plan = parse_plan(&format!("wave=1\n{}{}{}", unit("U-1"), unit("U-2"), unit("U-3")))
+            .map_err(|e| format!("{e:?}"))?;
         let mut backend = Backend::new(Spy(None, Vec::new(), Vec::new()));
         let action = |project: &str, unit: &str, why: &str| Action::WithdrawUnit {
             project: project.into(),
@@ -163,6 +164,12 @@ mod tests {
             let answer = backend.act(&mut core, &action(project, unit, why));
             assert!(matches!(answer, Err(Refusal::Refused(_))), "{answer:?}");
         }
+        let unlisted = backend.act(&mut core, &action("p", "U-3", "no need"));
+        let words = "a unit with no status cannot become dropped";
+        assert!(
+            matches!(&unlisted, Err(Refusal::Refused(why)) if why == words),
+            "{unlisted:?}"
+        );
         assert_eq!(core.events_after(0).len(), before);
         assert!(backend.live.1.is_empty() && backend.live.2.is_empty());
         let done = backend.act(&mut core, &action("p", "U-1", "no need"));

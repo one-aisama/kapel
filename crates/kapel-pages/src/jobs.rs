@@ -3,13 +3,14 @@
 use kapel_journal::{Event, KAPEL_WIDE, Recorded};
 use kapel_link::{FinishedJob, Job, JobKind, JobOutcome, JobState, Jobs};
 use kapel_model::{RunOutcome, UnitStatus};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The active jobs in start order and the finished runs newest first; `None` takes all projects.
 pub fn jobs(events: &[Recorded], project: Option<&str>) -> Jobs {
     let mut active: Vec<Job> = Vec::new();
     let mut journal: Vec<FinishedJob> = Vec::new();
     let mut run_projects: HashMap<&str, &str> = HashMap::new();
+    let mut merge_gates: HashSet<(&str, &str)> = HashSet::new();
     for rec in events {
         let event = rec.event();
         match event.kind.as_str() {
@@ -19,6 +20,9 @@ pub fn jobs(events: &[Recorded], project: Option<&str>) -> Jobs {
                 let unit = event.unit.as_deref().or_else(|| data("unit"));
                 if let (Some(id), Some(unit)) = (&event.run, unit.filter(|unit| !unit.is_empty())) {
                     run_projects.insert(unit, &event.project);
+                    if event.data.as_ref().is_some_and(|data| data["merge_gate"] == true) {
+                        merge_gates.insert((&event.project, id));
+                    }
                     active.push(Job {
                         project: event.project.clone(),
                         id: id.clone(),
@@ -29,6 +33,7 @@ pub fn jobs(events: &[Recorded], project: Option<&str>) -> Jobs {
                         since_ms: rec.at_ms(),
                         waits: None,
                         session: data("session").map(str::to_owned),
+                        under: None,
                     });
                 }
             }
@@ -90,6 +95,7 @@ pub fn jobs(events: &[Recorded], project: Option<&str>) -> Jobs {
                             since_ms: rec.at_ms(),
                             waits: None,
                             session: None,
+                            under: None,
                         });
                     }
                 } else if let Some(at) = open {
@@ -115,7 +121,37 @@ pub fn jobs(events: &[Recorded], project: Option<&str>) -> Jobs {
     active.retain(|job| project.is_none_or(|name| name == job.project));
     journal.retain(|job| project.is_none_or(|name| name == job.project));
     journal.reverse();
+    nest(&mut active, &merge_gates);
     Jobs { active, journal }
+}
+
+/// Puts each merge gate run right after the open merge row of its unit, which takes the run's state.
+fn nest(active: &mut Vec<Job>, merge_gates: &HashSet<(&str, &str)>) {
+    let own = |gate: &Job, row: &Job| {
+        row.kind == JobKind::Merge
+            && row.unit == gate.unit
+            && (row.project == gate.project || row.project == KAPEL_WIDE)
+    };
+    let merges: Vec<Job> = active
+        .iter()
+        .filter(|job| job.kind == JobKind::Merge)
+        .cloned()
+        .collect();
+    let nested = |job: &Job| {
+        job.kind == JobKind::Run
+            && merge_gates.contains(&(&*job.project, &*job.id))
+            && merges.iter().any(|row| own(job, row))
+    };
+    let (gates, mut rows): (Vec<Job>, Vec<Job>) = std::mem::take(active).into_iter().partition(nested);
+    for mut gate in gates {
+        let Some(at) = rows.iter().position(|row| own(&gate, row)) else {
+            continue;
+        };
+        rows[at].state = gate.state.clone();
+        gate.under = Some(rows[at].id.clone());
+        rows.insert(at + 1, gate);
+    }
+    *active = rows;
 }
 
 /// The run named by the envelope, else by `data.run`. A Kapel-wide event is matched by the number alone.
@@ -301,6 +337,49 @@ mod tests {
             [("merge/U-2", &JobOutcome::Failed), ("merge/U-1", &JobOutcome::Done)]
         );
         assert!(all.journal.iter().all(|j| j.kind == JobKind::Merge));
+        Ok(())
+    }
+
+    #[test]
+    fn a_merge_gate_run_is_listed_under_its_merge_row_which_takes_its_state() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-jobs-under-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let queued = json!({"data": {"status": "in_merge_queue"}});
+        put(&mut core, "p", "status", Some("U-1"), queued.clone())?;
+        put(&mut core, "p", "status", Some("U-2"), queued)?;
+        let gate = json!({"run": "1", "data": {"unit": "U-1", "merge_gate": true}});
+        put(&mut core, "p", "run_queued", None, gate)?;
+        // A unit gate run and a merge gate run without a merge row stay where they started.
+        put(&mut core, "p", "run_queued", Some("U-2"), json!({"run": "2"}))?;
+        let alone = json!({"run": "3", "data": {"unit": "U-3", "merge_gate": true}});
+        put(&mut core, "p", "run_queued", None, alone)?;
+        put(&mut core, "p", "run_started", None, json!({"run": "1", "device": "d"}))?;
+        let all = jobs(core.events_after(0), None);
+        let shown: Vec<_> = all
+            .active
+            .iter()
+            .map(|j| (j.id.as_str(), &j.state, j.under.as_deref()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("merge/U-1", &JobState::Running, None),
+                ("1", &JobState::Running, Some("merge/U-1")),
+                ("merge/U-2", &JobState::Waiting, None),
+                ("2", &JobState::Waiting, None),
+                ("3", &JobState::Waiting, None),
+            ]
+        );
+        put(
+            &mut core,
+            "p",
+            "run_finished",
+            None,
+            json!({"run": "1", "outcome": "green"}),
+        )?;
+        assert_eq!(jobs(core.events_after(0), None).active[0].state, JobState::Waiting);
         Ok(())
     }
 }

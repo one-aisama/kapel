@@ -7,6 +7,10 @@ const REQUIREMENTS: &str = "# Requirements\n\nThe requirements are written with 
 
 const GITIGNORE: &str = ".kapel/units/\n";
 
+const DECISION_RECORD: &str = include_str!("../../../templates/default-system/project/decision-record.md");
+
+const PERFORMANCE_SAMPLE: &str = include_str!("../../../templates/default-system/project/performance-requirement.md");
+
 /// The files of a new project as (relative path, text); `system` is the required system of this machine.
 pub fn seed_files(name: &str, main_branch: &str, system: &str) -> Vec<(&'static str, String)> {
     vec![
@@ -14,6 +18,8 @@ pub fn seed_files(name: &str, main_branch: &str, system: &str) -> Vec<(&'static 
         ("plan/plan.toml", PLAN.to_owned()),
         ("docs/requirements.md", REQUIREMENTS.to_owned()),
         (".gitignore", GITIGNORE.to_owned()),
+        ("docs/decisions/0000-template.md", DECISION_RECORD.to_owned()),
+        ("docs/samples/performance-requirement.md", PERFORMANCE_SAMPLE.to_owned()),
     ]
 }
 
@@ -103,6 +109,8 @@ mod tests {
             "plan/plan.toml",
             "docs/requirements.md",
             ".gitignore",
+            "docs/decisions/0000-template.md",
+            "docs/samples/performance-requirement.md",
         ];
         assert_eq!(paths, all);
         let plan: toml::Table = toml::from_str(&text_of(&files, "plan/plan.toml"))?;
@@ -120,6 +128,16 @@ mod tests {
             ]
         );
         assert_eq!(text_of(&files, ".gitignore"), ".kapel/units/\n");
+        let record = text_of(&files, "docs/decisions/0000-template.md");
+        let headings: Vec<_> = record.lines().filter(|line| line.starts_with('#')).collect();
+        assert_eq!(
+            headings,
+            ["# Title", "## Date", "## Context", "## Decision", "## Consequences"]
+        );
+        let sample = text_of(&files, "docs/samples/performance-requirement.md");
+        assert!(sample.contains("within 300 ms for 95 percent of 1000 calls"));
+        assert!(sample.contains("Test: a timed loop of 1000 calls"));
+        assert!(!requirements.contains("300 ms"));
         Ok(())
     }
 }
