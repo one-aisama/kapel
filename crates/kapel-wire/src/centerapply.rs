@@ -111,8 +111,9 @@ pub(crate) fn apply_answer(
     })
 }
 
-/// Records the center's answer to a refused counter signal as the decision that closes `case` (R-090).
-pub(crate) fn apply_counter_answer(
+/// Records the center's answer with its text as the decision that closes `case`:
+/// a refused counter signal or a declined version (R-090, R-081).
+pub(crate) fn apply_text_answer(
     core: &mut Core,
     project: &str,
     session: &str,
