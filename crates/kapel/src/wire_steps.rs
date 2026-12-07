@@ -17,7 +17,7 @@ use kapel_env::declared::Value;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::UnitStatus;
 use kapel_model::outcome::RunOutcome;
-use kapel_plan::{Condition, GiveOutFacts, PlanFile, RefusalKind, Unit, give_out_check};
+use kapel_plan::{Condition, GiveOutFacts, PlanFile, PlanIssue, RefusalKind, Unit, give_out_check, validate_plan};
 use kapel_project::card::ProjectKind;
 use kapel_project::description::Description;
 use kapel_project::projectsystem::current_system;
@@ -509,6 +509,24 @@ pub(crate) fn record_step_journaled(
                 })
                 .collect();
             refused.extend(unordered_overlaps(&files.plan.units));
+            // Units behind such an issue would wait for ever (R-034, R-037).
+            let units = &files.plan.units;
+            refused.extend(
+                validate_plan(&files.plan, &[])
+                    .into_iter()
+                    .filter_map(|issue| match issue {
+                        PlanIssue::UnknownDependency { unit, dep } => {
+                            Some(format!("unit {unit}: dependency {dep} is not a unit of the plan"))
+                        }
+                        PlanIssue::DependencyCycle(id) => Some(format!("unit {id}: dependency cycle")),
+                        PlanIssue::DuplicateId(id) => {
+                            let unit = units.iter().any(|unit| unit.id == id);
+                            let kind = if unit { "unit" } else { "item" };
+                            Some(format!("{kind} {id}: duplicate id"))
+                        }
+                        _ => None,
+                    }),
+            );
             if !refused.is_empty() {
                 return Err(format!("step {} refused: {}", step.label(), refused.join("; ")));
             }
@@ -1044,6 +1062,43 @@ decision = { owner = { option = 0 } }"#,
             unit("U-002", "P-001", &format!("{good}\ndeps = [\"U-001\"]")),
         ];
         std::fs::write(dir.0.join("plan.toml"), format!("{plan}{}", later.concat()))?;
+        record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn plan_step_refuses_unknown_dependencies_cycles_and_duplicate_ids() -> Outcome {
+        let mut dir = Dir::new("bad-deps")?;
+        walk(&mut dir, Step::Plan)?;
+        let unit = |id: &str, file: &str, deps: &str| {
+            format!(
+                "\n[[unit]]\nid = \"{id}\"\nitem = \"P-001\"\ntitle = \"add\"\nwhat = \"add\"\nsize = 10\n\
+                 files = [\"{file}\"]\ndeps = [{deps}]\ncheck = \"cargo test\""
+            )
+        };
+        let cases = [
+            (
+                unit("U-003", "a", "\"P-002\""),
+                "unit U-003: dependency P-002 is not a unit of the plan",
+            ),
+            (
+                unit("U-001", "a", "\"U-002\"") + &unit("U-002", "b", "\"U-001\""),
+                "unit U-001: dependency cycle",
+            ),
+            (
+                unit("U-001", "a", "") + &unit("U-001", "b", ""),
+                "unit U-001: duplicate id",
+            ),
+        ];
+        for (units, expected) in cases {
+            std::fs::write(dir.0.join("plan.toml"), format!("{}{units}", FILES[1].1))?;
+            let error = record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude")).err();
+            let error = error.unwrap_or_default();
+            assert!(error.starts_with("step Plan refused: "), "{error}");
+            assert!(error.contains(expected), "{expected}: {error}");
+        }
+        let valid = unit("U-001", "a", "") + &unit("U-002", "b", "\"U-001\"");
+        std::fs::write(dir.0.join("plan.toml"), format!("{}{valid}", FILES[1].1))?;
         record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude"))?;
         Ok(())
     }
