@@ -3,7 +3,8 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::path::{Component, Path};
+use std::io::ErrorKind;
+use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BuildRecord {
@@ -35,7 +36,10 @@ pub fn keep(files: &[(String, Vec<u8>)], build: BuildRecord) -> Kept {
 }
 
 /// Writes each file under `folder` at its relative path. All paths are checked first.
+/// Refused: a path given twice or being a parent of another, and a symbolic link
+/// at any existing part of a path under `folder`.
 pub fn store(folder: &Path, files: &[(String, Vec<u8>)]) -> Result<(), String> {
+    let mut seen: Vec<PathBuf> = Vec::new();
     for (path, _) in files {
         let mut parts = Path::new(path).components();
         let inside = parts.all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
@@ -43,6 +47,19 @@ pub fn store(folder: &Path, files: &[(String, Vec<u8>)]) -> Result<(), String> {
         if !inside || !named {
             return Err(format!("bad path of a released file: {path:?}"));
         }
+        // Without `.` parts, so that `./a` and `a` are the same path.
+        let plain: PathBuf = Path::new(path)
+            .components()
+            .filter(|part| matches!(part, Component::Normal(_)))
+            .collect();
+        if seen
+            .iter()
+            .any(|other| other.starts_with(&plain) || plain.starts_with(other))
+        {
+            return Err(format!("released file paths clash at {path:?}"));
+        }
+        refuse_link(folder, &plain)?;
+        seen.push(plain);
     }
     for (path, content) in files {
         let target = folder.join(path);
@@ -50,6 +67,22 @@ pub fn store(folder: &Path, files: &[(String, Vec<u8>)]) -> Result<(), String> {
         fs::create_dir_all(parent)
             .and_then(|()| fs::write(&target, content))
             .map_err(|error| format!("cannot store released file {path:?}: {error}"))?;
+    }
+    Ok(())
+}
+
+fn refuse_link(folder: &Path, path: &Path) -> Result<(), String> {
+    let mut target = folder.to_path_buf();
+    for part in path.components() {
+        target.push(part);
+        match fs::symlink_metadata(&target) {
+            Ok(found) if found.is_symlink() => {
+                return Err(format!("a link is in the way of released file {path:?}"));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => break,
+            Err(error) => return Err(format!("cannot check released file {path:?}: {error}")),
+        }
     }
     Ok(())
 }
@@ -101,6 +134,39 @@ mod tests {
             assert!(store(&folder, &files).is_err(), "{bad:?}");
             assert!(!folder.exists(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn clashing_paths_write_nothing() {
+        let folder = std::env::temp_dir().join(format!("kapel-clash-{}", std::process::id()));
+        for (first, second) in [("a", "a"), ("a", "./a"), ("a", "a/b"), ("a/b", "a")] {
+            let files = [
+                ("good".to_string(), b"g".to_vec()),
+                (first.to_string(), b"a".to_vec()),
+                (second.to_string(), b"b".to_vec()),
+            ];
+            assert!(store(&folder, &files).is_err(), "{first:?} {second:?}");
+            assert!(!folder.exists(), "{first:?} {second:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn link_in_the_way_writes_nothing() {
+        let root = std::env::temp_dir().join(format!("kapel-link-{}", std::process::id()));
+        let folder = root.join("folder");
+        let outside = root.join("outside");
+        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, folder.join("dir")).unwrap();
+        std::os::unix::fs::symlink(outside.join("missing"), folder.join("file")).unwrap();
+        for bad in ["dir/x", "dir", "file"] {
+            let files = [("good".to_string(), b"a".to_vec()), (bad.to_string(), b"b".to_vec())];
+            assert!(store(&folder, &files).is_err(), "{bad:?}");
+            assert!(!folder.join("good").exists(), "{bad:?}");
+            assert_eq!(fs::read_dir(&outside).unwrap().count(), 0, "{bad:?}");
+        }
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
