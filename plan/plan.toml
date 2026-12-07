@@ -35445,3 +35445,25 @@ files = ["crates/kapel-runs/src/local.rs", "crates/kapel/src/remoterun.rs"]
 size = 40
 check = "cargo test -p kapel-runs -p kapel"
 what = """R-058, R-112. A gate step runs as bash -c without pipefail, so `runner | filter` exits 0 although the runner failed. Start the script of every step with `set -o pipefail`: in kapel-runs local.rs (the bash -c of a step, with and without the limiter, keeping the started marker working) and in kapel remoterun.rs (the bash -c of a step on a device). Windows steps (cmd.exe) are unchanged. Then check that no pipeline of the shipped checks in templates/default-system/checks or of a shipped gate step relies on the old behaviour (a pipeline whose status is read: last command of a script, if, &&, ||) and say in your result what you found. Write a test that fails before: a step `false | true` is red."""
+
+# ---------- units added by a sub-center for item P-092: SC-150: planning pass 4 blockers sent by the center (bandit on pytest asserts; release without a lock file)
+
+[[unit]]
+id = "U-3207"
+item = "P-092"
+title = "Bandit does not count the asserts of test files (R-158)"
+deps = ["U-3129"]
+files = ["templates/default-system/checks/static_analysis.sh", "crates/kapel/src/defaultsystem.rs"]
+size = 70
+check = "cargo test -p kapel defaultsystem"
+what = """static_analysis.sh runs bandit over the whole clone, so every pytest assert is B101 and every unit gate of a Python project with pytest tests is red, while signs/python.toml counts 'assert ' as the check of a test. Run bandit twice: on the code without the test files with all tests; on the test files (tests/ folders, test_*.py, *_test.py, conftest.py) with only B101 skipped. A finding of either run makes the check red; a project with no test files runs once. Tests that fail before the fix."""
+
+[[unit]]
+id = "U-3208"
+item = "P-092"
+title = "A release is never refused for a missing lock file (R-159, R-081)"
+deps = ["U-3190"]
+files = ["templates/default-system/checks/release-sbom.sh", "crates/kapel/src/defaultrel.rs"]
+size = 90
+check = "cargo test -p kapel defaultrel"
+what = """release-sbom.sh exits 1 for a project without a lock file, so the owner's yes is refused. Without Cargo.lock, package-lock.json, uv.lock or requirements.txt it must write sbom.json and succeed, with the CycloneDX metadata property kapel:lock = unlocked and a note line. Components: if the folder holds a prepared environment (.venv dist-info folders, node_modules packages), their names and exact versions; else the third-party dependencies the manifest declares (pyproject.toml, package.json, Cargo.toml), names without a version; none declared gives an empty component list. Tests in defaultrel.rs; the existing refusal test changes accordingly."""
