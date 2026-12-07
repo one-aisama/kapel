@@ -35643,3 +35643,15 @@ files = ["crates/kapel-wire/src/gated.rs", "crates/kapel/src/batchanswer.rs"]
 size = 40
 check = "cargo test -p kapel-wire gated"
 what = """gated() records the review findings only when the unit settled into the merge queue (CommitSettled::Settled(UnitStatus::InMergeQueue)). A commit with a red gate, a rejected review or one still waiting for a further system makes no edit_proposed, no project_note and no inbox item. The test a_batch_reviewer_gives_each_unit_its_own_verdict_and_a_dropped_one_none in crates/kapel/src/batchanswer.rs expects an edit proposal for the unit whose verdict is fail: change that expectation to no proposal, keeping the rest of the test. The draft already holds the change in gated.rs with its test."""
+
+# ---------- units added by a sub-center for item P-093: SC-149: a plan whose units can never start passes the Plan step
+
+[[unit]]
+id = "U-3225"
+item = "P-093"
+title = "The Plan step refuses unknown dependencies, dependency cycles and duplicate ids"
+deps = ["U-3203", "U-3213"]
+files = ["crates/kapel/src/wire_steps.rs"]
+size = 60
+check = "cargo test -p kapel -- plan_"
+what = """R-034, R-037: a plan with a dependency on an id that is no unit, a dependency cycle or two units of one id passes the Plan step, and those units and all behind them wait for ever. At the Plan step run kapel_plan::validate_plan and refuse for unknown dependencies, cycles and duplicate ids, naming each one with its unit (for example: unit U-003: dependency P-002 is not a unit of the plan). Other issues keep their current handling. Tests that fail before the fix: each of the three refuses; the valid sample plan passes."""
