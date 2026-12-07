@@ -33204,3 +33204,25 @@ files = ["crates/kapel-runs/src/local.rs", "crates/kapel-runs/src/toolinstall.rs
 size = 90
 check = "cargo test -p kapel-runs"
 what = """In the kapel-runs prepare for a folder with Cargo.toml, when Lists is among the prepares and rustup is on the host path and cargo clippy --version fails for the project's toolchain, run rustup component add clippy for that toolchain (outside the sandbox, isolated environment, in the folder so that its toolchain file is used; read toolchain.rs for how the toolchain is chosen). Failure goes to prepare_output. Tests with a fake runner; no network, nothing installed on the machine."""
+
+# ---------- units added by a sub-center for item P-092: SC-150: the check scripts give no result without a usable list
+
+[[unit]]
+id = "U-3002"
+item = "P-092"
+title = "The dependency audit and age checks give no result without a usable list (R-158)"
+deps = ["U-2997", "U-2994"]
+files = ["templates/default-system/checks/dependency_audit.sh", "templates/default-system/checks/dependency_age.sh", "crates/kapel/src/defaultsystem.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """In templates/default-system/checks/dependency_audit.sh and dependency_age.sh: a folder with no dependencies to judge stays green; with dependencies and no list variable the script prints its note, writes 'missing-tool: advisory-list' (or registry-list) to $KAPEL_TOOL_REPORT when set, and exits 69 instead of 0. In the age check, when KAPEL_REGISTRY_LIST_KEPT is 1 (an older kept list) a package not in the list is not a finding: note it and, if there is no other finding, give no result the same way (missing-tool: registry-list). Update the script tests in defaultsystem.rs."""
+
+[[unit]]
+id = "U-3003"
+item = "P-092"
+title = "Static analysis uses the prepared eslint for a project without its own (R-158)"
+deps = ["U-3002", "U-3000"]
+files = ["templates/default-system/checks/static_analysis.sh", "crates/kapel/src/defaultsystem.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """In templates/default-system/checks/static_analysis.sh typescript stack: use node_modules/.bin/eslint if present, else the program in KAPEL_ESLINT; with the project's own eslint config file (eslint.config.* or .eslintrc*) use it, else pass --config $KAPEL_ESLINT_CONFIG when the prepared eslint is used; with neither program it stays missing-tool eslint. Update the script tests in defaultsystem.rs."""
