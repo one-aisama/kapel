@@ -12,6 +12,7 @@ use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
 use kapel_project::rulessource::OwnRules;
 use kapel_runs::local::Step;
+use kapel_wire::centeracts::PROJECT_CODE_RULES;
 use kapel_wire::keeperwire::{accepted_checks, after_violation};
 use kapel_wire::rulereport::{apply, parse};
 use kapel_wire::rulescheck::{change_core_limit, recheck_rules_core};
@@ -103,6 +104,24 @@ fn journal(core: &mut Core, project: &str, kind: &str, data: Value) -> Result<()
         .map_err(|e| format!("the record of {kind}: {e}"))
 }
 
+/// Journals the ids of the project's own code rules when they differ from the last record (R-087).
+fn record_own_ids(core: &mut Core, project: &str, loaded: &LoadedRules) -> Result<(), String> {
+    let rules = loaded.rules.rules().iter().zip(&loaded.places);
+    let own = rules.filter(|(_, (place, _))| place != "built-in");
+    let ids: Vec<&str> = own.map(|(rule, _)| rule.id.as_str()).collect();
+    let data = json!({ "ids": ids });
+    let mut events = core.events_after(0).iter().rev().map(Recorded::event);
+    let last = events.find(|e| e.project == project && e.kind == PROJECT_CODE_RULES);
+    let unchanged = match last {
+        Some(event) => event.data.as_ref() == Some(&data),
+        None => ids.is_empty(),
+    };
+    if unchanged {
+        return Ok(());
+    }
+    journal(core, project, PROJECT_CODE_RULES, data)
+}
+
 /// Checks the rules core against its limit and all rules for duplicates, and journals both verdicts (R-085, R-086).
 pub fn check_rules(
     core: &mut Core,
@@ -113,6 +132,7 @@ pub fn check_rules(
     let project = file.name.as_str();
     let own_name = file.code_rules.join(",");
     let own = OwnRules::new(&own_name, &loaded.rules);
+    record_own_ids(core, project, loaded)?;
     let wanted = file
         .rules_core_limit
         .filter(|limit| settings.get(LIMIT) != Some(*limit));
@@ -281,6 +301,24 @@ mod tests {
         let rule = r#"[{"id":"own-rule","scope":"general","text":"t","kinds":["ui"]}]"#;
         let picks = |extra: &str| load(extra, rule).map(|l| l.rules.picked(40).iter().any(|r| r.id == "own-rule"));
         assert_eq!((picks("")?, picks("kinds = [\"ui\"]\n")?), (false, true));
+        Ok(())
+    }
+
+    #[test]
+    fn the_own_rule_ids_are_journaled_only_when_they_change() -> Result<(), String> {
+        let path = std::env::temp_dir().join(format!("kapel-own-ids-{}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut core = Core::open(&path).map_err(|e| e.to_string())?;
+        let none = load("", "[]")?;
+        let one = load("", r#"[{"id":"own-rule","scope":"general","text":"t"}]"#)?;
+        for loaded in [&none, &one, &one, &none, &none] {
+            record_own_ids(&mut core, "p", loaded)?;
+        }
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let own = events.filter(|e| e.kind == PROJECT_CODE_RULES);
+        let found: Vec<_> = own.filter_map(|e| e.data.clone()).collect();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(found, [json!({ "ids": ["own-rule"] }), json!({ "ids": [] })]);
         Ok(())
     }
 }
