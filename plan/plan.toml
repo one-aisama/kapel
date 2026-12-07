@@ -31916,3 +31916,55 @@ files = ["crates/kapel/src/envcheck.rs"]
 size = 80
 check = "cargo test -p kapel envcheck"
 what = """InstallPlan::with_tools (crates/kapel-env/src/package.rs) and devicecheck::tool_event have no caller. In crates/kapel/src/envcheck.rs, where plan_install is used for a device, fill the plan with the tools the project's tool_missing journal events name and the device card's programs lack, and journal tool_event once per device and tool list. A missing tool never withholds work. Test on the real call path that fails before."""
+
+# ---------- units added by a sub-center for item P-087: SC-144: more findings of the live check from the window (center)
+
+[[unit]]
+id = "U-2881"
+item = "P-087"
+title = "Step texts name the quality topics, a command check and placeholder tests"
+deps = []
+files = ["crates/kapel/src/stepnotes.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """Decisions 'Live check from the window' in docs/requirements-decisions.md. In crates/kapel/src/stepnotes.rs: (1) at the Requirements step, step_note adds the quality topics the check demands, taken from kapel_wire::reqtopics::uncovered_topics(events, project, "") (nothing when none or on an error), and the form of a line outside the requirement blocks that skips one: `Not relevant: <topic>: <reason>`; say that no requirement is to be invented for a topic that does not matter to the project. (2) The example of PLAN_EVIDENCE gets a check that is a command (`cargo test`), and the text says that a check is a command the core runs, never a sentence. (3) SKELETON_EVIDENCE says: placeholder tests only check that the program starts, never behaviour the requirements define, and their file is named with `skeleton` (for example tests/test_skeleton.py). Tests: the plan example's check passes kapel_wire::checkcmd::startable; the requirements note of a project with a topic names it and the form; the first two fail before the change."""
+
+[[unit]]
+id = "U-2882"
+item = "P-087"
+title = "Replacing a skeleton placeholder test with real tests is not weakening"
+deps = []
+files = ["crates/kapel-code/src/testchange.rs"]
+size = 70
+check = "cargo test -p kapel-code"
+what = """Decisions 'Live check from the window' in docs/requirements-decisions.md. R-054. In crates/kapel-code/src/testchange.rs weakened_tests: a Deleted finding is left out when the deleted test is a skeleton placeholder (its key, `path::name`, has `skeleton` in the file name or the test name) AND the same change adds at least one test that did not exist before and has at least one check. Everything else stays: a deleted ordinary test, a deleted placeholder with no new test, a skipped placeholder. Tests for these four cases with the python signs of the module; the first fails before the change."""
+
+[[unit]]
+id = "U-2883"
+item = "P-087"
+title = "The second review of weakened tests sees every language the gate sees"
+deps = ["U-2882"]
+files = ["crates/kapel/src/wire_weakening.rs", "crates/kapel-wire/src/gatepath.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """Decisions 'Live check from the window' in docs/requirements-decisions.md. R-054, R-057. crates/kapel/src/wire_weakening.rs weakening_lines judges with the built-in Rust signs only, while the gate (crates/kapel-wire/src/gatepath.rs) judges with the signs of the project's system: a weakened Python test makes the gate step red and no second review is ever asked, so the unit stays red. Give weakening_lines the same language signs as gatepath uses for this unit (read how gatepath gets them and reuse it; make a small function in kapel-wire public if needed). Test: a unit commit that deletes a Python test under a system with python signs asks for the weakening review; fails before the change."""
+
+[[unit]]
+id = "U-2884"
+item = "P-087"
+title = "A stuck unit, a question, an owner answer and a remark item reach the central session"
+deps = ["U-2857"]
+files = ["crates/kapel-wire/src/centerreach_tests.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/centercase.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Decisions 'Live check from the window' in docs/requirements-decisions.md. R-014, R-141, R-046. After the placeholder fix, a test in a new file crates/kapel-wire/src/centerreach_tests.rs (cfg(test) mod line in lib.rs): with a journal that holds only the placeholder `main-<project>` session and no live sub-center, each of these gives a case in centercase::open_cases and center_turn gives Start: a stuck unit; an executor question of a running unit; an owner's answer in the inbox on a unit that waits for it; a plan item added by an owner remark (see crates/kapel-pages/src/remarkaction.rs and kapel-wire planintake.rs for the events it writes) that has no unit yet. If one of the four gives no case, fix the cause when it is a few lines in kapel-wire, else keep the other three tested and say in your report exactly why that one is not reached."""
+
+[[unit]]
+id = "U-2885"
+item = "P-087"
+title = "The sub-center prompt says what it may call"
+deps = []
+files = ["crates/kapel-wire/src/subcenterhandoff.rs"]
+size = 50
+check = "cargo test -p kapel-wire"
+what = """Decisions 'Live check from the window' in docs/requirements-decisions.md. R-016. Sub-centers tried a shell and the task tool for units they were not given (task_refused). In the common rules of crates/kapel-wire/src/subcenterhandoff.rs name exactly what a sub-center may call: read how its session is launched (tools allowed, permission rules, the plan/task/result tools in kapel-sessions plantools.rs) and write that it has no shell, which tools it has, and that the task tool gives only the task of this session and no other unit's (the units of its scope are listed in the prompt). Update the test of the handover text; it fails before the change."""
