@@ -35489,3 +35489,25 @@ files = ["crates/kapel-runs/src/local.rs"]
 size = 40
 check = "cargo test -p kapel-runs"
 what = """is_python in kapel-runs local.rs uses the same list as static_analysis.sh (pyproject.toml, setup.py, setup.cfg, any requirements*.txt, regular files only), so bandit is installed for those folders. Test: a setup.py-only folder gets the install with the injected installer, as the existing tests do."""
+
+# ---------- units added by a sub-center for item P-097: SC-155: kapel register of an ordinary repository added a project that never ran the existing-project template
+
+[[unit]]
+id = "U-3211"
+item = "P-097"
+title = "register_in records project_created for a repository the program adopted (R-111)"
+deps = []
+files = ["crates/kapel/src/wire_register.rs"]
+size = 55
+check = "cargo test -p kapel wire_register"
+what = """In wire_register.rs register_in (the command-line paths, stopped and running core; the window uses register_at and is not changed): when adopt_unregistered answered true, record after the registration the event `project_created` with role owner and as data a NewProject (name, device local, the canonical folder, the project's current system, connection empty, no extra connections or devices) plus the extra field `from` with the value `command`. A folder that already was a Kapel project records nothing new. Tests for both."""
+
+[[unit]]
+id = "U-3212"
+item = "P-097"
+title = "A served core starts the creation session of a repository added from the command line (R-111)"
+deps = ["U-3211"]
+files = ["crates/kapel/src/commandcreation.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """New module commandcreation.rs, called from build_hosted in serve.rs for a local driver: when the project's `project_created` event has `from` = `command`, its template still has a step to pass and the journal has no creation session of the project (session_created whose number starts with `creation-`), launch it with pagescreation::launch_creation and the driver's CreationParts; the NewProject comes from the event data, an empty connection being replaced by the first connection recorded in the journal. A launch that fails is journaled as `creation_session_failed` and printed, and the driver is still built. The window path (no `from`) never launches here. Test: the launch happens once, and not for a window project."""
