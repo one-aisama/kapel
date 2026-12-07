@@ -15,7 +15,7 @@ use ratatui::style::Style;
 
 /// The commands: the name, the key of the arguments, the key of the description and whether
 /// the harness runs it.
-const CMDS: [(&str, &str, &str, bool); 15] = [
+const CMDS: [(&str, &str, &str, bool); 16] = [
     ("/menu", "", "shell.cmd_menu", false),
     ("/project", "shell.arg_name", "shell.cmd_project", false),
     ("/project", "shell.arg_structure", "shell.cmd_structure", false),
@@ -27,6 +27,7 @@ const CMDS: [(&str, &str, &str, bool); 15] = [
     ("/notifications", "", "shell.cmd_notifications", false),
     ("/settings", "", "shell.cmd_settings", false),
     ("/quit", "", "shell.cmd_quit", false),
+    ("/word", "shell.arg_word", "shell.cmd_word", false),
     ("/compact", "", "shell.cmd_compact", true),
     ("/context", "", "shell.cmd_context", true),
     ("/usage", "", "shell.cmd_usage", true),
@@ -111,6 +112,10 @@ pub fn run(app: &mut App) {
         session_command(app, name);
         return;
     }
+    if name == "/word" {
+        word_command(app);
+        return;
+    }
     close(app);
     match (name, args) {
         ("/menu", _) => app.go_home(),
@@ -139,6 +144,36 @@ fn session_command(app: &mut App, name: &str) {
             close(app);
             app.scroll = 0;
             app.home = false;
+        }
+        Err(refusal) => input::refused(app, refusal),
+    }
+}
+
+/// Gives the owner's word about the current session's project; a refused one stays in the
+/// input line.
+fn word_command(app: &mut App) {
+    let Some(project) = app.cur_session().and_then(|s| s.project) else {
+        app.say(t("shell.no_session"));
+        return;
+    };
+    let mut words = app.input.split_whitespace().skip(1);
+    let kind = words.next().map(|word| command_word(&word.to_lowercase()));
+    let verdict = words.next().map(|word| command_word(&word.to_lowercase()));
+    let yes = match verdict.as_deref() {
+        Some("yes") => Some(true),
+        Some("no") => Some(false),
+        _ => None,
+    };
+    let target = words.next().map(str::to_owned);
+    let text = words.collect::<Vec<_>>().join(" ");
+    let (Some(kind), Some(yes), Some(target)) = (kind, yes, target) else {
+        app.say(t("shell.word_usage"));
+        return;
+    };
+    match app.source.give_word(&project, &kind, &target, yes, &text) {
+        Ok(()) => {
+            close(app);
+            app.say(t("shell.word_given"));
         }
         Err(refusal) => input::refused(app, refusal),
     }
@@ -314,6 +349,26 @@ mod tests {
         let app = entered("/compact", 0);
         assert_eq!(app.input, "/compact");
         assert_eq!(app.toast, Some(t("work.refused_unavailable")));
+    }
+
+    #[test]
+    fn a_word_command_gives_the_word_or_keeps_the_input() {
+        let given = entered("/word security_ban no net too wide", 0);
+        assert!(given.input.is_empty());
+        assert_eq!(given.toast, Some(t("shell.word_given")));
+        let russian_typed = entered(&format!("/word {} x", russian("security_ban yes")), 0);
+        assert_eq!(russian_typed.toast, Some(t("shell.word_given")));
+        let cases = [
+            ("/word", "shell.word_usage"),
+            ("/word security_ban yes", "shell.word_usage"),
+            ("/word security_ban maybe net", "shell.word_usage"),
+            ("/word nothing yes net", "work.refused_invalid"),
+        ];
+        for (typed, said) in cases {
+            let app = entered(typed, 0);
+            assert_eq!(app.input, typed);
+            assert_eq!(app.toast, Some(t(said)), "{typed}");
+        }
     }
 
     #[test]

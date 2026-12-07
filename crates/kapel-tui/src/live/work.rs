@@ -130,6 +130,22 @@ impl WorkSource for Live {
         }
     }
 
+    fn give_word(&mut self, project: &str, kind: &str, target: &str, yes: bool, text: &str) -> Result<(), Refusal> {
+        // The core takes no empty word: without a text the word is the verdict itself.
+        let said = |verdict: &str| if text.is_empty() { verdict } else { text }.to_owned();
+        let reply = if yes {
+            Reply::Yes { text: said("yes") }
+        } else {
+            Reply::No { reason: said("no") }
+        };
+        self.act_saying(&Action::GiveWord {
+            project: project.to_owned(),
+            kind: kind.to_owned(),
+            target: target.to_owned(),
+            reply,
+        })
+    }
+
     fn session_command(&mut self, id: &str, command: &str, args: &str) -> Result<(), Refusal> {
         let open = self.conversation_page(id).is_none_or(|page| page.open);
         let action = Action::SessionCommand {
@@ -584,6 +600,31 @@ mod tests {
         assert_eq!(source.answer("1", 0), Err(Refusal::Said(reason)));
         let shown = source.conversation("1").pop();
         assert!(matches!(shown, Some(Message::Question { text, .. }) if text == "one?"));
+    }
+
+    #[test]
+    fn a_word_is_sent_and_a_refusal_gives_the_reason() {
+        let (mut source, sent) = live(Ok(page(0)), Ok(Done { seq: None }));
+        assert_eq!(source.give_word("p", "security_ban", "net", true, ""), Ok(()));
+        assert_eq!(source.give_word("p", "security_ban", "net", false, "wide"), Ok(()));
+        let replies = [
+            Reply::Yes { text: "yes".to_owned() },
+            Reply::No {
+                reason: "wide".to_owned(),
+            },
+        ];
+        let expected = replies.map(|reply| Action::GiveWord {
+            project: "p".to_owned(),
+            kind: "security_ban".to_owned(),
+            target: "net".to_owned(),
+            reply,
+        });
+        assert_eq!(*sent.borrow(), expected);
+        let reason = "no project p".to_owned();
+        let refused = Err(LinkError::Refused { reason: reason.clone() });
+        let (mut source, _) = live(Ok(page(0)), refused);
+        let done = source.give_word("p", "security_ban", "net", true, "");
+        assert_eq!(done, Err(Refusal::Said(reason)));
     }
 
     #[test]
