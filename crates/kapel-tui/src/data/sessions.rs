@@ -88,6 +88,11 @@ pub trait SessionsSource {
         Vec::new()
     }
 
+    /// The sessions and those from outside Kapel, for the pages that show them.
+    fn all_sessions(&self) -> Vec<SessionInfo> {
+        self.sessions()
+    }
+
     /// A short look into the session with this id.
     fn peek(&self, _id: &str) -> Peek {
         Peek::default()
