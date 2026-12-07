@@ -27,6 +27,7 @@ use crate::remoteserve::{Places, desk_alive, remote_driver, wire};
 use crate::remover::Remover;
 use crate::serving::Serving;
 use crate::stepkeeper::StepKeeper;
+use crate::windowdevice::WindowDevices;
 use crate::wire_devices::local_device_added;
 use crate::wire_register::{record_default_system, register_event};
 use kapel_core::core::Core;
@@ -107,6 +108,7 @@ pub(crate) fn pages_built<'a>(
     if let Some(claude) = local_check {
         live = live.with_local_check(claude, config_text.to_string());
     }
+    live.window = WindowDevices::from_env(&|name| std::env::var(name).ok());
     Ok(Box::new(Backend::new(
         live.with_newcomer(newcomer(serving.clone(), builds)),
     )))

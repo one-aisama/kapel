@@ -20,13 +20,16 @@ use crate::pagessshfolders;
 use crate::projectfiles::{load_project, load_project_or, read_local};
 use crate::runmirror::RunMirror;
 use crate::systemsession::launch_system_session;
+use crate::windowdevice::WindowDevices;
 use crate::wire_rules::load_rules;
 use crate::wire_versions::answer_version;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_device::{DeviceCard, Os, SshDevice};
 use kapel_journal::{Event, Recorded};
-use kapel_link::{Ask, Conversation, Document, Folders, Machine, NewProject, SessionDefaults};
+use kapel_link::{
+    Ask, Conversation, DeviceCheck, DeviceDraft, Document, Folders, Machine, NewProject, SessionDefaults,
+};
 use kapel_pages::live::{CreationEnd, Job, Live, SessionEnd};
 use kapel_pages::sessionactions::Parameters;
 use kapel_plan::PlanFile;
@@ -146,6 +149,8 @@ pub struct HostLive {
     loads: MeasuredLoads,
     /// The command `claude` and the config text the connect checks this device with; without them it is not checked.
     local_check: Option<(String, String)>,
+    /// Where a device of the window form goes; without it none is checked or connected.
+    pub window: Option<WindowDevices>,
     /// The run limiter of the local config, read at start; the release checks of a version answer go through it.
     limiter: Limiter,
 }
@@ -163,6 +168,7 @@ impl HostLive {
             outside: None,
             loads: MeasuredLoads::default(),
             local_check: None,
+            window: None,
             limiter: Limiter::default(),
         }
     }
@@ -379,6 +385,27 @@ impl HostLive {
 }
 
 impl Live for HostLive {
+    fn check_device(&mut self, draft: &DeviceDraft) -> Result<DeviceCheck, Refusal> {
+        match self.check_device_job(draft) {
+            Some(job) => job(),
+            None => Err(Refusal::Unavailable("no device probe here".to_string())),
+        }
+    }
+
+    fn check_device_job(&mut self, draft: &DeviceDraft) -> Option<Job<Result<DeviceCheck, Refusal>>> {
+        let (window, draft) = (self.window.clone()?, draft.clone());
+        Some(Box::new(move || window.check(&draft).map_err(Refusal::Refused)))
+    }
+
+    fn connect_device(&mut self, core: &mut Core, draft: &DeviceDraft) -> Result<u64, Refusal> {
+        let Some(window) = &self.window else {
+            return Err(Refusal::Unavailable("no device connector here".to_string()));
+        };
+        let (seq, device) = window.connect(core, draft).map_err(Refusal::Refused)?;
+        self.ssh_devices.push(device);
+        Ok(seq)
+    }
+
     fn recheck_local(&mut self, core: &mut Core) {
         let Some((claude, config)) = &self.local_check else {
             return;
