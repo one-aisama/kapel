@@ -32374,3 +32374,25 @@ files = ["crates/kapel-tui/src/sample/card.rs"]
 size = 20
 check = "cargo test -p kapel-tui sample"
 what = """R-148. Review note: in crates/kapel-tui/src/sample/card.rs the coverage sample gives the gap of topic Backups the note 'gap', so the sample window shows the word twice in the line. Make the note empty, as a topic nothing is known about has no note. Test first: no gap note of the sample coverage equals the gap word."""
+
+# ---------- units added by a sub-center for item P-089: SC-146: the owner's word on the Work card is read from the core (center)
+
+[[unit]]
+id = "U-2924"
+item = "P-089"
+title = "The structure page data carries the owner's word of a work"
+deps = ["U-2890"]
+files = ["crates/kapel-link/src/work.rs", "crates/kapel-pages/src/structure.rs"]
+size = 60
+check = "cargo test -p kapel-pages"
+what = """The owner's word given on a work is recorded by the core (item_outcome of the item of the unit, outcome override, by the owner; see kapel-pages planoutcome.rs) but no page gives it back. Add `word: Option<String>` (serde default) to kapel-link Work and fill it in kapel-pages structure.rs with the reason of the latest owner override of the item of the unit, None without one. Tests: after the PlanItemOutcome action the structure page of a freshly opened core on the same journal holds the word."""
+
+[[unit]]
+id = "U-2925"
+item = "P-089"
+title = "The Work card reads the owner's word from the core"
+deps = ["U-2924", "U-2901"]
+files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/live/card/ownerwork.rs"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """The window keeps the owner's words in its own memory (live.rs `words`), so after a restart the Work card shows 'none'. Remove that memory: live/card.rs takes the note of a work from Work.word of the link; set_owner_word only sends the action (the link cache is dropped after an action). Test that fails before the fix: a new Live source over a link whose structure page carries a word shows it on the card."""
