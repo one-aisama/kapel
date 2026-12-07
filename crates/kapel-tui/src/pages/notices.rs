@@ -24,11 +24,12 @@ impl PageImpl for Notices {
         t("notices.crumb")
     }
 
-    fn view(&self, app: &App, _win: &Win) -> View {
+    fn view(&self, app: &App, win: &Win) -> View {
         let table = Table::new(&[SOURCE_W], &[], 14);
         let names = ["notices.col_source", "notices.col_text", "notices.col_kind"].map(t);
         let mut rows = vec![cols(&table, &names.each_ref().map(String::as_str))];
         let list = app.source.notices();
+        let by_digit = list.get(win.sel).map(|n| n.kind.by_digit());
         if list.is_empty() {
             rows.push(text(t("notices.empty")));
         }
@@ -56,14 +57,22 @@ impl PageImpl for Notices {
             rows.extend(lines.flat_map(|line| wrap(line, TEXT_W)).map(text));
             rows.push(keys(&answers));
         }
-        let pairs = [
-            ("↑↓", &*t("notices.hint_select")),
-            ("1–9", &*t("notices.hint_answer")),
-            ("y", &*t("notices.yes")),
-            ("n", &*t("notices.no")),
-            ("Enter", &*t("notices.hint_go")),
-            ("Esc", &*t("notices.hint_close")),
-        ];
+        let [select, answer, yes, no, go, close] = [
+            "notices.hint_select",
+            "notices.hint_answer",
+            "notices.yes",
+            "notices.no",
+            "notices.hint_go",
+            "notices.hint_close",
+        ]
+        .map(t);
+        let mut pairs = vec![("↑↓", &*select)];
+        match by_digit {
+            Some(true) => pairs.push(("1–9", &*answer)),
+            Some(false) => pairs.extend([("y", &*yes), ("n", &*no)]),
+            None => {}
+        }
+        pairs.extend([("Enter", &*go), ("Esc", &*close)]);
         View {
             rows,
             hints: hints(&pairs),
@@ -284,5 +293,25 @@ mod tests {
         typed(&mut app, "y");
         assert_eq!(app.toast, Some(t("notices.need_digit_usage")));
         assert_ne!(t("notices.need_digit_usage"), t("notices.need_digit"));
+    }
+
+    #[test]
+    fn the_footer_names_the_keys_of_the_selected_item() {
+        let mut app = sample_app();
+        ctrl(&mut app, 'w');
+        let footer = |app: &App| {
+            let view = app.win().map(|win| Notices.view(app, win));
+            let hints = view.map(|v| v.hints).unwrap_or_default();
+            hints.into_iter().map(|(key, _)| key).collect::<Vec<_>>()
+        };
+        for row in 0..app.source.notices().len() {
+            let notice = app.source.notices().into_iter().nth(row);
+            let keys: &[&str] = match notice.map(|n| n.kind.by_digit()) {
+                Some(true) => &["↑↓", "1–9", "Enter", "Esc"],
+                _ => &["↑↓", "y", "n", "Enter", "Esc"],
+            };
+            assert_eq!(footer(&app), keys, "row {row}");
+            press(&mut app, &[KeyCode::Down]);
+        }
     }
 }
