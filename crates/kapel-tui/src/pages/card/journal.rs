@@ -59,6 +59,9 @@ fn lines(journal: Option<&ProjectJournal>) -> Vec<Row> {
     rows
 }
 
+/// Marks the entry of the open set that holds the check being marked; no job name starts with it.
+const PENDING: char = '\n';
+
 /// The tab.
 pub struct Journal;
 
@@ -89,21 +92,26 @@ impl PageImpl for Journal {
         };
         // The window keeps the check while the owner types, as new events may move the rows.
         if let Some(top) = app.win_mut() {
-            top.open.clear();
-            top.open.insert(check);
+            top.open.retain(|entry| !entry.starts_with(PENDING));
+            top.open.insert(format!("{PENDING}{check}"));
         }
         // The tab has one text entry, so the kind only has to exist.
         app.edit = Some(Edit {
             kind: EditKind::Remark,
-            label: "card.check_reason_entry".to_owned(),
+            // The finished words are not a key, so they are shown as they are.
+            label: fill("card.check_reason_entry", &[("check", &check)]),
             text: String::new(),
         });
     }
 
     fn commit_edit(&self, app: &mut App, win: &Win, _kind: EditKind, text: &str) {
-        let (Page::Project(name), Some(check)) = (&win.page, win.open.first()) else {
+        let pending = win.open.iter().find_map(|entry| entry.strip_prefix(PENDING));
+        let (Page::Project(name), Some(check)) = (&win.page, pending) else {
             return;
         };
+        if let Some(top) = app.win_mut() {
+            top.open.retain(|entry| !entry.starts_with(PENDING));
+        }
         let reason = text.trim();
         if reason.is_empty() {
             return;
@@ -216,9 +224,30 @@ mod tests {
         assert!(app.edit.is_none(), "the newest event has no check");
         press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
         let label = app.edit.as_ref().map(|e| e.label.as_str());
-        assert_eq!(label, Some("card.check_reason_entry"));
+        let prompt = fill("card.check_reason_entry", &[("check", "style")]);
+        assert!(prompt.contains("style"), "{prompt}");
+        assert_eq!(label, Some(prompt.as_str()));
         press(&mut app, &[KeyCode::Char('x'), KeyCode::Enter]);
         assert_eq!(app.toast, Some(fill("card.check_marked", &[("check", "style")])));
+    }
+
+    #[test]
+    fn marking_a_check_keeps_the_opened_jobs() {
+        let mut app = sample_app();
+        app.project_page("shop-bot", 6);
+        let job = "shop-bot/209".to_owned();
+        if let Some(top) = app.win_mut() {
+            top.open.insert(job.clone());
+        }
+        for reason in ['x', ' '] {
+            press(
+                &mut app,
+                &[KeyCode::Down, KeyCode::Enter, KeyCode::Char(reason), KeyCode::Enter],
+            );
+            let open = app.win().map(|w| w.open.iter().cloned().collect::<Vec<_>>());
+            assert_eq!(open, Some(vec![job.clone()]));
+            press(&mut app, &[KeyCode::Up]);
+        }
     }
 
     #[test]
