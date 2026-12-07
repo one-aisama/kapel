@@ -12,12 +12,14 @@ use kapel_project::localproject::LocalProject;
 use kapel_runs::local::{Limiter, Step};
 use kapel_runs::run::RunId;
 use kapel_wire::buildloop::Signal;
+use kapel_wire::mergerun::still_stops_move;
 use kapel_wire::rollbackbranch::revert_branch;
 use kapel_wire::versions::{fail_rollback, pending_rollbacks, restore_version};
 use serde_json::{Value, json};
 
 use crate::gaterun;
 use crate::mergejob::{Checked, MergeAsk, Ran, Settled, settle, spawn_merge};
+use crate::mergestack::{tell, withdraw_notice};
 use crate::retryplace::device_name;
 use crate::suite::Suites;
 
@@ -27,6 +29,8 @@ pub struct Rollbacks {
     running: Option<Running>,
     /// Whether the rollback merge gate runs left open by the previous process are ended.
     swept: bool,
+    /// The files of the checkout of main that stopped the move of the last rollback merge.
+    dirty: Option<Vec<String>>,
 }
 
 /// The restored and the bad version, the run list entry of the merge gate and the merge thread.
@@ -64,7 +68,15 @@ impl Rollbacks {
             let failed = match ran.map_or_else(Settled::Held, |ran| settle(core, ran)) {
                 Settled::Signals(signals) if signals.iter().any(|s| matches!(s, Signal::Merged { .. })) => None,
                 Settled::Signals(_) => Some("the merge gate is red or the merge conflicts".to_owned()),
-                Settled::Held(why) | Settled::Dirty(why, _) => Some(why),
+                Settled::Held(why) => Some(why),
+                // No failure: the rollback stays pending until the checkout is clean (R-041).
+                Settled::Dirty(why, files) => {
+                    let data = json!({"reason": why, "files": &files, "version": bad.to_string()});
+                    note(core, &project.name, "merge_blocked", data);
+                    tell(core, &project.name, &files);
+                    self.dirty = Some(files);
+                    return;
+                }
                 Settled::Retry(_) | Settled::Left => return,
             };
             // Stable changes only now, after the revert is in main.
@@ -73,18 +85,26 @@ impl Rollbacks {
                 Some(reason) => Err(reason),
             };
             match restored {
-                Ok(_) => note(
-                    core,
-                    &project.name,
-                    "rollback_merged",
-                    json!({"version": bad.to_string()}),
-                ),
+                Ok(_) => {
+                    let data = json!({"version": bad.to_string()});
+                    note(core, &project.name, "rollback_merged", data);
+                    withdraw_notice(core, &project.name);
+                }
                 Err(reason) => failed_note(core, &project.name, bad, &reason),
             }
         }
         let Some((of, bad)) = pending_rollbacks(core.events_after(0), &project.name).next() else {
             return;
         };
+        if let Some(files) = &self.dirty {
+            match still_stops_move(repo, &project.main_branch, files) {
+                // A merge that moved main takes the shared notice back.
+                Ok(true) => return tell(core, &project.name, files),
+                Ok(false) => withdraw_notice(core, &project.name),
+                Err(error) => return eprintln!("kapel: the checkout of main cannot be asked: {error}"),
+            }
+            self.dirty = None;
+        }
         let name = format!("rollback-{bad}");
         // A branch left by an earlier try is dropped, so the revert starts fresh.
         let mut drop_branch = Command::new("git");
@@ -282,6 +302,24 @@ mod tests {
         }];
         let (mut rollbacks, limiter) = (Rollbacks::default(), Limiter::default());
         let merged = |core: &Core| core.events_after(0).iter().any(|r| r.event().kind == "rollback_merged");
+        std::fs::write(repo.join("x.txt"), "owner edit\n")?;
+        let kinds = |core: &Core, kind: &str| core.events_after(0).iter().filter(|r| r.event().kind == kind).count();
+        for _ in 0..600 {
+            rollbacks.step(&mut core, &repo, &units, &project, &steps, &limiter);
+            if kinds(&core, "merge_blocked") + kinds(&core, "rollback_failed") > 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        rollbacks.step(&mut core, &repo, &units, &project, &steps, &limiter);
+        assert!(rollbacks.running.is_none() && kinds(&core, "rollback_failed") == 0);
+        let notices = |core: &Core| {
+            let waiting = waiting_from_events(core.events_after(0)).into_iter();
+            let dirty = waiting.filter(|w| w.id == "dirty-main-p");
+            dirty.map(|w| w.title).collect::<Vec<_>>()
+        };
+        assert_eq!(notices(&core), ["Merges wait for a clean checkout of main: x.txt"]);
+        git(&repo, &["checkout", "-q", "x.txt"])?;
         let pool = kapel_device::Pool::new();
         let mut mirror = RunMirror::from_events(core.events_after(0), "p");
         let mut listed = Vec::new();
@@ -294,11 +332,11 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        assert!(merged(&core));
+        assert!(merged(&core) && notices(&core).is_empty());
         assert_eq!((listed.first(), listed.last()), (Some(&1), Some(&0)));
         assert!(mirror.list.runs().is_empty());
         let outcomes = core.events_after(0).iter().filter_map(|r| r.event().outcome);
-        assert_eq!(outcomes.collect::<Vec<_>>(), [RunOutcome::Green]);
+        assert_eq!(outcomes.collect::<Vec<_>>(), [RunOutcome::Green; 2]);
         let after = stable(&core)?;
         assert_eq!(after[..1], before[..1]);
         assert!(after.len() == 2 && after[1] > before[1]);
