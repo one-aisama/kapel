@@ -240,9 +240,10 @@ fn item_parents(parts: &CenterParts, events: &[Recorded], item: &str) -> Vec<Par
     found.flat_map(|entry| &entry.parent).filter_map(text_of).collect()
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::standin::install;
     use kapel_env::package::{Package, Version};
     use kapel_project::card::{ProjectCard, ProjectKind, Registration};
     use kapel_project::projectsystem::SWITCHED;
@@ -267,16 +268,6 @@ roles.reviewer = { model = "model-b", effort = "high" }
     /// The upper limit of a wait for a stand-in; generous for a loaded machine.
     const LIMIT: Duration = Duration::from_secs(120);
 
-    /// Writes `script` as the executable stand-in claude at `claude`.
-    fn stand_in(claude: &Path, script: &str) -> std::io::Result<()> {
-        // A child writes the script: no handle of this process can keep it busy when it is run.
-        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
-        let mut sh = std::process::Command::new("sh");
-        sh.args(["-c", write, "sh", script]).arg(claude);
-        assert!(sh.status()?.success());
-        Ok(())
-    }
-
     /// A temp folder that is removed when dropped, also when an assert fails.
     struct Dir(PathBuf);
 
@@ -293,12 +284,7 @@ roles.reviewer = { model = "model-b", effort = "high" }
         drop(std::fs::remove_dir_all(&dir.0));
         let folder = dir.0.join("units").join("U-1");
         std::fs::create_dir_all(&folder)?;
-        let claude = dir.0.join("claude");
-        let script = r#"#!/bin/sh
-{ pwd; printf '%s\n' "$@"; } > "$0.part" && mv "$0.part" "$0.seen"
-cat > /dev/null
-"#;
-        stand_in(&claude, script)?;
+        let claude = install(&dir.0, "claude", "note-args\ndrain\n")?;
         let mut parts = CenterParts {
             repo: dir.0.join("repo"),
             units: dir.0.join("units"),
@@ -316,7 +302,7 @@ cat > /dev/null
         };
         let record = launch_center(&parts, &[], &case, None, None)?;
         assert_eq!((record.model.as_str(), record.role), ("model-a", Role::Center));
-        let seen_file = dir.0.join("claude.seen");
+        let seen_file = PathBuf::from(format!("{}.seen", claude.display()));
         let deadline = Instant::now() + LIMIT;
         while !seen_file.exists() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
@@ -359,8 +345,7 @@ cat > /dev/null
         let dir = Dir(std::env::temp_dir().join(format!("kapel-centerchoice-{}", std::process::id())));
         drop(std::fs::remove_dir_all(&dir.0));
         std::fs::create_dir_all(&dir.0)?;
-        let claude = dir.0.join("claude");
-        stand_in(&claude, "#!/bin/sh\ncat > /dev/null\n")?;
+        let claude = install(&dir.0, "claude", "drain\n")?;
         let parts = CenterParts {
             repo: dir.0.join("repo"),
             units: dir.0.join("units"),
@@ -392,14 +377,16 @@ cat > /dev/null
         // A killed earlier run with the same process id may have left its answer file: it would end the wait at once.
         drop(std::fs::remove_dir_all(&dir.0));
         std::fs::create_dir_all(&dir.0)?;
-        let claude = dir.0.join("claude");
+        let answer_file = dir.0.join("claude.answer");
         // After both lines of the start, `initialize` and the first prompt, it asks to write and keeps the answer.
-        let script = r#"#!/bin/sh
-read -r line; read -r line
-printf '{"type":"control_request","request_id":"w","request":{"subtype":"can_use_tool","tool_name":"Write","input":{"file_path":"%s/a.rs"}}}\n' "$PWD"
-read -r line; printf '%s' "$line" > "$0.part" && mv "$0.part" "$0.answer"
-"#;
-        stand_in(&claude, script)?;
+        let write = serde_json::json!({"type": "control_request", "request_id": "w", "request": {
+            "subtype": "can_use_tool", "tool_name": "Write",
+            "input": {"file_path": dir.0.join("units").join("center-4").join("a.rs")}}});
+        let script = format!(
+            "read\nread\nprint\t{write}\nread-note\tbehavior\t{}\n",
+            answer_file.display()
+        );
+        let claude = install(&dir.0, "claude", &script)?;
         let parts = CenterParts {
             repo: dir.0.join("repo"),
             units: dir.0.join("units"),
@@ -421,9 +408,10 @@ read -r line; printf '%s' "$line" > "$0.part" && mv "$0.part" "$0.answer"
             ("demo", "model-a")
         );
         assert_eq!(record.system.package_version, "3");
-        let answer_file = dir.0.join("claude.answer");
         let deadline = Instant::now() + LIMIT;
-        while !answer_file.exists() && Instant::now() < deadline {
+        // The answer is whole once its line end is written.
+        while !std::fs::read_to_string(&answer_file).is_ok_and(|text| text.ends_with('\n')) && Instant::now() < deadline
+        {
             std::thread::sleep(Duration::from_millis(10));
         }
         let answer = std::fs::read_to_string(&answer_file)?;
@@ -473,8 +461,7 @@ read -r line; printf '%s' "$line" > "$0.part" && mv "$0.part" "$0.answer"
     fn a_research_starts_in_its_own_folder_under_its_main_with_no_unit() -> Result<(), Box<dyn std::error::Error>> {
         let dir = Dir(std::env::temp_dir().join(format!("kapel-centerresearch-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;
-        let claude = dir.0.join("claude");
-        stand_in(&claude, "#!/bin/sh\ncat > /dev/null\n")?;
+        let claude = install(&dir.0, "claude", "drain\n")?;
         let parts = CenterParts {
             repo: dir.0.join("repo"),
             units: dir.0.join("units"),
