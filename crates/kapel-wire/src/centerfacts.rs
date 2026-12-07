@@ -3,6 +3,7 @@
 use crate::centeranswer::ANSWER_FORMAT;
 use crate::centercase::{Case, CaseKind};
 use crate::centerplan::with_cuts;
+use crate::checkcmd::device_programs;
 use crate::declaredvalue::effective_settings;
 use crate::fixplan::with_fixes;
 use crate::outlinecheck;
@@ -250,6 +251,14 @@ fn quality_part(events: &[Recorded], project: &str) -> String {
     text
 }
 
+/// What a session is told about the programs a check may start with; empty when the list is.
+pub fn programs_note(programs: &str) -> String {
+    if programs.is_empty() {
+        return String::new();
+    }
+    format!("\nA check or gate command starts with a program of this device; programs on this device: {programs}\n")
+}
+
 /// The whole task of a fresh center session about one case.
 pub fn case_prompt(
     events: &[Recorded],
@@ -259,7 +268,8 @@ pub fn case_prompt(
     parents: &[ParentText],
     folder: &str,
 ) -> String {
-    let mut text = format!("{PREAMBLE}\nCase: {}\n", case.kind.name());
+    let programs = programs_note(&device_programs());
+    let mut text = format!("{PREAMBLE}{programs}\nCase: {}\n", case.kind.name());
     if let Some(unit) = plan.units.iter().find(|u| u.id == case.unit) {
         text += &format!("Unit {}: {}\nWhat: {}\n", unit.id, unit.title, unit.what);
         text += &format!("Files: {}\nSize: {}\n", unit.files.join(", "), unit.size);
@@ -325,6 +335,24 @@ mod tests {
 settings={cut_target_lines=77}
 item=[{id='P-1',title='the item',wave=1,view=true},{id='P-2',title='the other',wave=1}]
 unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs'],size=55,check='the check'}]";
+
+    #[test]
+    fn the_case_prompt_names_the_programs_of_the_device_unless_there_are_none() -> Result<(), String> {
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::Stuck,
+            seq: 1,
+        };
+        let text = case_prompt(&[], "mine", &plan, &case, &[], "/code");
+        let want = format!(
+            "A check or gate command starts with a program of this device; programs on this device: {}\n",
+            device_programs()
+        );
+        assert!(text.contains(&want), "{text}");
+        assert_eq!(programs_note(""), "");
+        Ok(())
+    }
 
     #[test]
     fn the_parts_are_present_in_order() -> Result<(), Box<dyn std::error::Error>> {
