@@ -29,6 +29,7 @@ use kapel_wire::planview;
 use kapel_wire::reqtopics::gap_topics;
 use kapel_wire::reqtrace::table_of;
 use kapel_wire::systemword::systems_from_journal;
+use std::collections::BTreeSet;
 
 /// Answers the page queries of the client link.
 pub struct Backend<L: Live> {
@@ -90,15 +91,16 @@ fn viewed(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFile {
     planview::view(plan, events, project, &requirements).plan
 }
 
-/// Every project with empty session lists, for the outside lines alone.
-fn unlisted_sessions(events: &[Recorded], now_ms: u64) -> Vec<ProjectSessions> {
-    let all = tree::all_sessions(events, now_ms).into_iter();
-    let empty = |s| ProjectSessions {
+/// Every registered project by name, with empty lists for the outside lines to join.
+fn unlisted_sessions(events: &[Recorded]) -> Vec<ProjectSessions> {
+    let names: BTreeSet<String> = registry(events).into_iter().map(|reg| reg.card.name).collect();
+    let empty = |project| ProjectSessions {
+        project,
         active: Vec::new(),
         finished: Vec::new(),
-        ..s
+        outside: Vec::new(),
     };
-    all.map(empty).collect()
+    names.into_iter().map(empty).collect()
 }
 
 pub(crate) fn registered(events: &[Recorded], project: &str) -> bool {
@@ -159,7 +161,7 @@ impl<L: Live> Backend<L> {
     }
 
     /// The slow rest of the page `q`; `None` when `page_at` answers it.
-    pub fn later_at(&mut self, core: &Core, q: &Query, now_ms: u64) -> Option<Later> {
+    pub fn later_at(&mut self, core: &Core, q: &Query) -> Option<Later> {
         let events = core.events_after(0);
         match q {
             Query::Folders { device, path } => {
@@ -167,7 +169,7 @@ impl<L: Live> Backend<L> {
                 Some(Box::new(move || job().map(Page::Folders)))
             }
             Query::OutsideSessions => {
-                let all = unlisted_sessions(events, now_ms).into_iter();
+                let all = unlisted_sessions(events).into_iter();
                 let jobs = all.map(|s| self.with_outside_job(events, s));
                 let jobs: Vec<_> = jobs.collect::<Option<_>>()?;
                 Some(Box::new(move || {
@@ -260,7 +262,7 @@ impl<L: Live> Backend<L> {
             }
             (Query::Sessions, _) => Page::Sessions(tree::all_sessions(events, now_ms)),
             (Query::OutsideSessions, _) => {
-                let all = unlisted_sessions(events, now_ms).into_iter();
+                let all = unlisted_sessions(events).into_iter();
                 Page::Sessions(all.map(|s| self.with_outside(events, s)).collect())
             }
             (Query::Processes, _) => {
@@ -381,7 +383,7 @@ impl<L: Live> Pages for Backend<L> {
     }
 
     fn page_later(&mut self, core: &mut Core, query: &Query) -> Option<Later> {
-        self.later_at(core, query, now_ms())
+        self.later_at(core, query)
     }
 
     fn act_later(&mut self, core: &mut Core, action: &Action) -> Option<ActLater> {
@@ -1238,6 +1240,11 @@ mod tests {
         std::fs::create_dir_all(&dir.0)?;
         let mut core = Core::open(&dir.0.join("j.jsonl"))?;
         register(&mut core)?;
+        let card = json!({"number": 2, "name": "q", "kind": "new", "package": 1});
+        let data = json!({"card": card, "package": {"version": 1, "elements": [], "docs": []}});
+        let event =
+            json!({"seq": 0, "kind": "project_registered", "project": "q", "who": {"role": "program"}, "data": data});
+        core.record(serde_json::from_value(event)?)?;
         for (project, number) in [("p", "1"), ("q", "2")] {
             let data = json!({
                 "number": number, "device": "d", "folder": "f", "role": "center", "model": "m",
@@ -1258,7 +1265,7 @@ mod tests {
             let expected = backend.page_at(&core, &query, 5);
             assert!(expected.is_ok(), "{expected:?}");
             let before = backend.live.0.load(Ordering::SeqCst);
-            let later = backend.later_at(&core, &query, 5).ok_or("no later page")?;
+            let later = backend.later_at(&core, &query).ok_or("no later page")?;
             assert_eq!(backend.live.0.load(Ordering::SeqCst), before);
             assert_eq!(later(), expected);
             assert_eq!(backend.live.0.load(Ordering::SeqCst), before + jobs);
