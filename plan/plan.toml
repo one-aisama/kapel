@@ -35731,3 +35731,15 @@ files = ["crates/kapel-pages/src/card.rs"]
 size = 35
 check = "cargo test -p kapel-pages"
 what = """kapel register records `project_created` with the extra field `from`, and kapel-pages card.rs reads the data as NewProject, which refuses unknown fields, so the card silently loses what that record holds. In card.rs remove `from` from the data before reading it. Test that the card of such a project equals the card of the same record without `from`."""
+
+# ---------- units added by a sub-center for item P-095: SC-156: center added from planning pass 6 (D1)
+
+[[unit]]
+id = "U-3233"
+item = "P-095"
+title = "An unknown dependency or a dependency cycle counts as dead"
+deps = ["U-3205"]
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerfacts.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-031. In dead_deps (centercase) a dependency that is no unit of the plan and has no status, or a dependency in a cycle of waiting units, counts as dead and opens the dependency_dropped case with the fact 'unknown dependency' or 'dependency cycle' (the center removes the dependency, cuts or defers). Follow cut units to their parts as before, so a cut is not unknown. Write a test that fails before the change."""
