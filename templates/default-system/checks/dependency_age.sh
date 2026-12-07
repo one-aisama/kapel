@@ -29,6 +29,13 @@ no_result() {
 # Prints the third-party packages a manifest declares; path and workspace ones are the project's own.
 declares() {
   case "$1" in
+    */setup.cfg)
+      awk 'function name(v) { sub(/^[ \t]+/, "", v); if (v~/^file:/) print "dynamic dependencies"
+            else if (match(v, /^[A-Za-z0-9_.-]+/)) print substr(v, 1, RLENGTH) }
+        {sub(/\r$/, "")} /^[ \t]*([#;]|$)/{next}
+        /^\[/{s=$0; a=0; next}
+        a&&/^[ \t]/{name($0); next}
+        {a=0} s~/^\[options\]/&&/^install_requires[ \t]*[=:]/{a=1; v=$0; sub(/^[^=:]*[=:]/, "", v); name(v)}' "$1" ;;
     */package.json)
       tr -d '\r\n' < "$1" | grep -oE '"(d|devD|optionalD|peerD)ependencies"[[:space:]]*:[[:space:]]*\{[^}]*\}' |
         sed 's/^[^{]*{//' | grep -oE '"[^"]*"[[:space:]]*:[[:space:]]*"[^"]*"' | grep -vE ':[[:space:]]*"(file|link|workspace):' | cut -d'"' -f2 ;;
@@ -58,12 +65,19 @@ nothing_to_analyse() {
   exit 69
 }
 if [ -z "$(find . \( -name Cargo.lock -o -name uv.lock -o -name package-lock.json -o -name 'requirements*.txt' \) -type f -not -path '*/target/*' -not -path '*/.git/*')" ]; then
+  # setup.py is never run: what only it may declare cannot be judged.
+  if [ -n "$(find . -name setup.py -type f -not -path '*/target/*' -not -path '*/.git/*' -not -path '*/node_modules/*')" ] &&
+    [ -z "$(find . \( -name setup.cfg -o -name pyproject.toml \) -type f -not -path '*/target/*' -not -path '*/.git/*' -not -path '*/node_modules/*')" ]; then
+    echo 'note: dependencies declared only in setup.py'
+    [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: nothing-to-analyse" >>"$KAPEL_TOOL_REPORT"
+    exit 69
+  fi
   manifests=0
   unchecked=''
   while IFS= read -r -d '' file; do
     unchecked+="$(declares "$file")"$'\n'
     manifests=$((manifests + 1))
-  done < <(find . \( -name Cargo.toml -o -name pyproject.toml -o -name package.json \) -type f -not -path '*/target/*' -not -path '*/.git/*' -not -path '*/node_modules/*' -print0)
+  done < <(find . \( -name Cargo.toml -o -name pyproject.toml -o -name setup.cfg -o -name package.json \) -type f -not -path '*/target/*' -not -path '*/.git/*' -not -path '*/node_modules/*' -print0)
   [ "$manifests" -gt 0 ] || nothing_to_analyse
   unchecked=$(printf '%s' "$unchecked" | sed '/^$/d' | sort -u | paste -sd ' ' -)
   if [ -n "$unchecked" ]; then
