@@ -3,7 +3,8 @@
 use kapel_core::pages::Refusal;
 use kapel_journal::{KAPEL_WIDE, Recorded};
 use kapel_link::{MetricEntry, MetricFigure, MetricLine};
-use kapel_metrics::{MetricValue, Settings, Window};
+use kapel_metrics::{MetricId, MetricValue, Settings, Window};
+use kapel_reqs::trace::Table;
 use kapel_wire::metricsreport::report;
 use kapel_wire::settingslog::settings_from_events;
 
@@ -56,10 +57,22 @@ pub fn lines(
         .collect())
 }
 
+/// Puts the untested requirements of the table of the main branch into their metric (R-149, R-153).
+pub fn fill_untested(lines: &mut [MetricLine], table: &Table) {
+    let (part, whole) = table.share();
+    let name = MetricId::UntestedRequirementShare.name();
+    let entries = lines.iter_mut().filter(|l| l.name == name).flat_map(|l| &mut l.entries);
+    for entry in entries {
+        entry.figure = MetricFigure::Share {
+            part: part as u64,
+            whole: whole as u64,
+        };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kapel_metrics::MetricId;
 
     #[test]
     fn tests_out_of_gate_shows_its_definition_and_no_data_for_an_empty_journal() -> Result<(), String> {
