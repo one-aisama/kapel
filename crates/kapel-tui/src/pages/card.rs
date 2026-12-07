@@ -47,7 +47,7 @@ const OWN_HINTS: [Hints; 7] = [
         ("e", "card.hint_effort"),
         ("c", "card.hint_links"),
     ],
-    &[("↑↓", "card.hint_scroll")],
+    &[("↑↓", "card.hint_select"), ("Enter", "card.hint_not_helped")],
 ];
 
 /// The keys that work on every tab.

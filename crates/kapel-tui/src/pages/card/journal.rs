@@ -1,19 +1,25 @@
 //! The Journal tab of the project card: all events of the project, newest first (R-104, R-107).
 
-use crate::app::App;
+use crate::app::{App, Edit, EditKind};
 use crate::data::journal::{ProjectEvent, ProjectJournal, ProjectNote};
-use crate::draw::rows::{Align, Row, Table, blank, c, cs, head, info, text};
+use crate::draw::rows::{Align, Row, Table, blank, c, cs, head, info, item, text};
 use crate::draw::view::View;
 use crate::pages::{Page, PageImpl, Win};
-use crate::text::t;
+use crate::text::{fill, t};
 use crate::theme;
 
-/// The time, the kind and the unit of an event; its outcome, or else its role, at the right edge.
+/// The time, the kind with the check and the unit of an event; its outcome, or else its role, at the right edge.
+/// Only the trigger of a check is selectable.
 fn event(entry: &ProjectEvent) -> Row {
     let last = entry.outcome.as_ref().unwrap_or(&entry.role);
     let unit = entry.unit.as_deref().unwrap_or("—");
     let table = Table::new(&[5], &[(8, Align::Left)], 0);
-    info(vec![c(&entry.time), c(&entry.kind), c(unit), cs(last, theme::dim())]).t(&table)
+    let kind = match &entry.check {
+        Some(check) => format!("{} · {check}", entry.kind),
+        None => entry.kind.clone(),
+    };
+    let row = if entry.check.is_some() { item } else { info };
+    row(vec![c(&entry.time), c(kind), c(unit), cs(last, theme::dim())]).t(&table)
 }
 
 /// The time and the unit of a note, then its file and words.
@@ -67,6 +73,42 @@ impl PageImpl for Journal {
             ..View::default()
         }
     }
+
+    fn enter(&self, app: &mut App, win: &Win) {
+        let Page::Project(name) = &win.page else {
+            return;
+        };
+        let lines = app.source.project_journal(name).map(|j| j.lines).unwrap_or_default();
+        let checks = lines.into_iter().rev().filter_map(|entry| entry.check);
+        let Some(check) = { checks }.nth(win.sel) else {
+            return;
+        };
+        // The window keeps the check while the owner types, as new events may move the rows.
+        if let Some(top) = app.win_mut() {
+            top.open.clear();
+            top.open.insert(check);
+        }
+        // The tab has one text entry, so the kind only has to exist.
+        app.edit = Some(Edit {
+            kind: EditKind::Remark,
+            label: "card.check_reason_entry".to_owned(),
+            text: String::new(),
+        });
+    }
+
+    fn commit_edit(&self, app: &mut App, win: &Win, _kind: EditKind, text: &str) {
+        let (Page::Project(name), Some(check)) = (&win.page, win.open.first()) else {
+            return;
+        };
+        let reason = text.trim();
+        if reason.is_empty() {
+            return;
+        }
+        match app.source.mark_not_helped(name, check, reason) {
+            Ok(()) => app.say(fill("card.check_marked", &[("check", check)])),
+            Err(_) => app.say(t("card.check_mark_refused")),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -94,7 +136,8 @@ mod tests {
         let journal = sample_app().source.project_journal("shop-bot");
         let rows = lines(journal.as_ref());
         let kinds: Vec<_> = rows.iter().map(|r| r.kind).collect();
-        assert_eq!(kinds, [Kind::Head, Kind::Info, Kind::Info, Kind::Info, Kind::Text]);
+        assert_eq!(kinds, [Kind::Head, Kind::Info, Kind::Item, Kind::Info, Kind::Text]);
+        assert!(drawn(&rows)[1].contains("finished · style"));
         assert_eq!(rows[4].cells[0].text, t("card.events_older"));
         let shown = drawn(&rows);
         let ends = [
@@ -154,6 +197,34 @@ mod tests {
         assert_eq!(rows[4].cells[0].text, t("card.head_events"));
         journal.note_count = 3;
         assert_eq!(lines(Some(&journal))[3].cells[0].text, t("card.notes_older"));
+    }
+
+    #[test]
+    fn enter_on_a_check_asks_a_reason_and_marks_it() {
+        let mut app = sample_app();
+        app.project_page("shop-bot", 6);
+        press(&mut app, &[KeyCode::Enter]);
+        let label = app.edit.as_ref().map(|e| e.label.as_str());
+        assert_eq!(label, Some("card.check_reason_entry"));
+        press(&mut app, &[KeyCode::Char('x'), KeyCode::Enter]);
+        assert_eq!(app.toast, Some(fill("card.check_marked", &[("check", "style")])));
+    }
+
+    #[test]
+    fn a_blank_reason_sends_nothing() {
+        let mut app = sample_app();
+        app.project_page("shop-bot", 6);
+        press(&mut app, &[KeyCode::Enter, KeyCode::Char(' '), KeyCode::Enter]);
+        assert!(app.edit.is_none());
+        assert_eq!(app.toast, None);
+    }
+
+    #[test]
+    fn enter_on_a_journal_without_checks_does_nothing() {
+        let mut app = sample_app();
+        app.project_page("no-such-project", 6);
+        press(&mut app, &[KeyCode::Enter]);
+        assert!(app.edit.is_none());
     }
 
     #[test]
