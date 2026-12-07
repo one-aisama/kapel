@@ -39,9 +39,13 @@ pub(crate) fn quarantine_unstable(core: &mut Core, project: &str) -> Result<(), 
             data["wave"] = json!(wave);
             data["view"] = json!(false);
         }
-        core.record(event).map_err(|e| format!("{e:?}"))?;
         let known = std::slice::from_ref(&id);
-        record_quarantine(core, project, &test, &id, known, on).map_err(|e| e.to_string())?;
+        // One write: a refused quarantine leaves no draft behind.
+        core.batch(|core| {
+            core.record(event)?;
+            record_quarantine(core, project, &test, &id, known, on)
+        })
+        .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -105,6 +109,15 @@ mod tests {
         assert_eq!(drafts[0]["title"], "Fix unstable test: t1");
         assert_eq!(drafts[0]["parent"], json!(["R-150"]));
         assert_eq!(quarantines[0]["item"], drafts[0]["item"]);
+        // A blank test name is refused by the quarantine, after its draft.
+        for pass in [true, false] {
+            let mut event = program_event("demo", "test_outcome", None);
+            event.data = Some(json!({"test": " ", "input": "abc", "pass": pass}));
+            core.record(event)?;
+        }
+        let before = core.events_after(0).len();
+        assert!(quarantine_unstable(&mut core, "demo").is_err());
+        assert_eq!(core.events_after(0).len(), before);
         Ok(())
     }
 }
