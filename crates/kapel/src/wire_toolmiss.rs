@@ -156,7 +156,7 @@ mod tests {
         ];
         for (tool, setting) in cases {
             record_missing_tools(&mut core, tool, &[tool.to_owned()]);
-            let last = core.events_after(0).iter().map(Recorded::event);
+            let mut last = core.events_after(0).iter().map(Recorded::event);
             let told = last.rfind(|e| e.kind == TOOL_MISSING).ok_or("no event")?;
             assert_eq!(told.data.as_ref().ok_or("no data")?["setting"], setting);
             let waiting = waiting_from_events(core.events_after(0));
