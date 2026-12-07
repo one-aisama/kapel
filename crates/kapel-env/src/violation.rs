@@ -1,6 +1,7 @@
 //! Record of a violated text rule: which rule, where, who (R-087).
 
 use serde_json::json;
+use std::fmt;
 
 use crate::devicecheck::EnvEvent;
 
@@ -32,6 +33,16 @@ pub enum ViolationError {
     BlankRule,
     BlankPlace,
     BlankWho,
+}
+
+impl fmt::Display for ViolationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            ViolationError::BlankRule => "the rule is blank",
+            ViolationError::BlankPlace => "the place is blank",
+            ViolationError::BlankWho => "who broke the rule is blank",
+        })
+    }
 }
 
 /// A violation with all of rule, place and who filled in.
@@ -105,6 +116,20 @@ mod tests {
             assert_eq!(new("r", blank, "w"), Err(ViolationError::BlankPlace));
             assert_eq!(new("r", "p", blank), Err(ViolationError::BlankWho));
         }
+    }
+
+    #[test]
+    fn a_refused_violation_is_told_in_words() {
+        let told = [
+            ViolationError::BlankRule,
+            ViolationError::BlankPlace,
+            ViolationError::BlankWho,
+        ]
+        .map(|e| e.to_string());
+        assert_eq!(
+            told,
+            ["the rule is blank", "the place is blank", "who broke the rule is blank"]
+        );
     }
 
     #[test]

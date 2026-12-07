@@ -142,8 +142,8 @@ fn mark_once(core: &mut Core, project: &str, cause: u64, mark: &NotHelped) -> Re
         }
     };
     done.map_err(|e| match e {
-        HelpError::Mark(why) => ApplyError::Refused(format!("the mark of `{check}`: {why:?}")),
-        other => ApplyError::Failed(format!("{other:?}")),
+        HelpError::Mark(why) => ApplyError::Refused(format!("the mark of `{check}`: {why}")),
+        other => ApplyError::Failed(other.to_string()),
     })
 }
 
@@ -176,7 +176,7 @@ fn violated_once(core: &mut Core, project: &str, plan: &PlanFile, found: &Violat
         return Err(ApplyError::Refused(why));
     }
     let violation = Violation::new(rule, place, who, FoundBy::CenterAnalysis)
-        .map_err(|e| ApplyError::Refused(format!("the violation of `{rule}`: {e:?}")))?;
+        .map_err(|e| ApplyError::Refused(format!("the violation of `{rule}`: {e}")))?;
     let recorded = events.iter().map(|r| r.event()).any(|e| {
         e.kind == RULE_VIOLATED
             && e.project == project
@@ -329,7 +329,10 @@ mod tests {
     fn a_security_setting_and_a_blank_reason_are_refused_and_record_nothing() -> R {
         let (_dir, mut core) = project("refused")?;
         let before = core.events_after(0).len();
-        let cases = [("tls", "slow", "OwnerWordRequired"), ("mutants", " ", "ReasonRequired")];
+        let cases = [
+            ("tls", "slow", "a security setting needs the owner's word"),
+            ("mutants", " ", "the change needs a reason"),
+        ];
         for (name, reason, why) in cases {
             let line = format!("SETTING: {{\"name\":\"{name}\",\"value\":\"off\",\"reason\":\"{reason}\"}}");
             let got = apply(&mut core, "p", "s-1", &plan()?, 1, &split_lines(&line)?.3);
@@ -383,7 +386,7 @@ mod tests {
         let before = core.events_after(0).len();
         let got = apply(&mut core, "p", "s-1", &plan()?, 1, &example("NOT_HELPED:")?);
         assert!(
-            matches!(&got, Err(ApplyError::Refused(r)) if r.contains("MoreMarksThanTriggers")),
+            matches!(&got, Err(ApplyError::Refused(r)) if r.ends_with(": there would be more marks than times the check was triggered")),
             "{got:?}"
         );
         assert_eq!(core.events_after(0).len(), before);
