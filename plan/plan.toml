@@ -34646,7 +34646,7 @@ what = """R-031. New module centerwait with apply_wait(core, project, session, p
 id = "U-3135"
 item = "P-095"
 title = "The center answers DECISION: wait"
-deps = ["U-3134", "U-3136", "U-3115"]
+deps = ["U-3199", "U-3136", "U-3115"]
 files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/centerfacts.rs"]
 size = 80
 check = "cargo test -p kapel-wire"
@@ -35333,3 +35333,35 @@ files = ["crates/kapel/src/existingprompt.rs"]
 size = 55
 check = "cargo test -p kapel existingprompt"
 what = """Gate steps run as `bash -c <command>` without pipefail, so a session that filters a runner's output to print test-outcome lines hides the runner's failing exit. In existingprompt.rs say: when the command filters the runner's output it starts with `set -o pipefail;` so the exit status stays. Give one example for pytest: `python3 -m pytest -rA` with the PASSED, FAILED and ERROR lines of the short summary turned into test-outcome lines and the other output kept. Test (unix): run the example command in bash against a stub `python3` on PATH that prints such a summary and exits 1; check the lines, that kapel_gate::testoutcome::parse_outcomes reads them, and exit status 1."""
+
+# ---------- cut of U-3134 by the center: over the size limit (about 168 lines). U-3134 dropped; its draft is on unit/U-3134.
+
+[[unit]]
+id = "U-3197"
+item = "P-095"
+title = "The plan view adds the dependencies of a recorded wait"
+deps = []
+files = ["crates/kapel-wire/src/centerplan.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-031. centerplan: a center decision {outcome: wait, after: [..]} adds those dependencies to the unit in the plan view built from the journal, so the give-out holds it until they are done. The waits are applied so that a dependency on a unit that is later rolled back follows to its fix unit like other dependencies (apply them before the fixes redirect). Test that fails before the change."""
+
+[[unit]]
+id = "U-3198"
+item = "P-095"
+title = "apply_wait records the center's wait and refuses a bad one"
+deps = ["U-3197"]
+files = ["crates/kapel-wire/src/centerwait.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-031. New module centerwait with apply_wait(core, project, session, plan, case, after, reason): records the center's decision {outcome: wait, after, reason} for the case's unit and its plan change in one batch, for a unit already in the list. Refused: an empty list, the unit itself, a unit not in the plan view, a dropped unit, a cycle. Tests for the refusals and the hold."""
+
+[[unit]]
+id = "U-3199"
+item = "P-095"
+title = "A wait puts a halted unit back in the list"
+deps = ["U-3198"]
+files = ["crates/kapel-wire/src/centerwait.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-031. apply_wait puts the unit back in the list when it is stuck, at gate, waiting for an answer, or running with no open run (the move rules have no direct move from the last three: go through Stuck, a waiting unit through Running then Stuck, as Program moves). A running unit with an open run stays running. Tests for the four statuses and for the open run."""
