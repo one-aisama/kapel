@@ -365,6 +365,7 @@
 | `crates/kapel-system/src/connection.rs` | Connections: one harness with one login on one device, and the list of them (R-140). |
 | `crates/kapel-system/src/content.rs` | Harness-neutral content of a system: parts, hooks and the moments they run at. |
 | `crates/kapel-system/src/copy.rs` | Copying a system into a new one that names its origin (R-136, R-088). |
+| `crates/kapel-system/src/counterbody.rs` | The TOML body of a system counter part: what it counts, over which window, and what follows (R-090). |
 | `crates/kapel-system/src/edit.rs` | Edits of one system's parts: a pure change that returns a validated copy (R-012, R-084). |
 | `crates/kapel-system/src/envlink.rs` | Connected environments and their history, folded from the journal (R-138). |
 | `crates/kapel-system/src/envuse.rs` | What refuses the disconnect of an environment: open sessions and roles that use it (R-138). |
@@ -480,7 +481,7 @@
 | `crates/kapel-tui/src/pages/systems.rs` | The systems page: the list of systems with the projects using each, search and a new one (R-120, R-122). |
 | `crates/kapel-tui/src/pages/work.rs` | The page of one work: title, state, section path, owner's word, attempt and journal; removal, postponing, the word and remarks (R-127). |
 | `crates/kapel-tui/src/pages/work/attempt.rs` | The lines under the fields of a work: its current attempt with steps, runs and tests (R-104, R-127). |
-| `crates/kapel-tui/src/pages/work/finished.rs` | The page of a finished work: title, state, finish date, merge commit, attempt and journal (R-127). |
+| `crates/kapel-tui/src/pages/work/finished.rs` | The page of a finished work: title, state, finish date, merge commit, full run, attempt and journal (R-050, R-127). |
 | `crates/kapel-tui/src/pages/work/journal.rs` | The lines under the attempt of a work: the journal of its unit, newest first (R-098, R-104, R-122). |
 | `crates/kapel-tui/src/run.rs` | The terminal run loop: sets the terminal up, feeds its events to the app and restores it (R-129). |
 | `crates/kapel-tui/src/sample/card.rs` | Sample data of the project card. |
@@ -542,6 +543,7 @@
 | `crates/kapel-wire/src/centerreply.rs` | What follows the center's answer: apply the decision, ask again once, or give up (R-043, R-091). |
 | `crates/kapel-wire/src/centerreports.rs` | What a new center session is told: the unread sub-center reports and what each sub-center leads (R-016). |
 | `crates/kapel-wire/src/centerrotation_tests.rs` | Test of the central session hand-over when a connection reaches its limit (R-141). |
+| `crates/kapel-wire/src/centersafety.rs` | The center's composition of a safety net: the plan item of a held hot spot and its units (R-111, R-014). |
 | `crates/kapel-wire/src/centerturn.rs` | Whose turn the central session is: keep it, start the next one on a free connection, or wait (R-141). |
 | `crates/kapel-wire/src/centerwithdraw.rs` | The center withdraws a unit; an item with the owner's view needs the owner's word (R-045, R-047, R-044). |
 | `crates/kapel-wire/src/checkcmd.rs` | Decides whether a unit's check is a command the core can start (R-058, R-051). |
@@ -696,6 +698,9 @@
 | `crates/kapel-word/src/reason.rs` | The four reasons to call the owner, the triggers that raise them and a call counter (R-018). |
 | `crates/kapel-word/src/route.rs` | Routing of a session question to the center or to the owner's inbox (R-006). |
 | `crates/kapel-word/src/word.rs` | The owner's word: ten kinds and the verbatim word record (R-020). |
+| `crates/kapel/src/addedrefusal.rs` | Refuses findings of added reviewer questions that name no rule or requirement (R-147). |
+| `crates/kapel/src/adoptfolder.rs` | An ordinary repository is prepared to be added as an existing project (R-111). |
+| `crates/kapel/src/archivequiet.rs` | The feed of an archived project: its sessions are closed and only their stream lines are kept (R-134). |
 | `crates/kapel/src/asvsgaps.rs` | Application security level and the security rules not yet linked to it. |
 | `crates/kapel/src/basereviewrounds.rs` | Counts the failed Base version reviews of a project since its baseline step last passed (R-109, R-028). |
 | `crates/kapel/src/batchanswer.rs` | A batch reviewer's answer split into one answer for each of its units (R-057). |
@@ -709,6 +714,8 @@
 | `crates/kapel/src/coreremove.rs` | Removal of the folders of a unit on the core, review clones included (R-015, R-057, R-077). |
 | `crates/kapel/src/deadruns.rs` | Closes the queued line runs of units that left the status running, since the driver never starts them (R-068). |
 | `crates/kapel/src/defaultcheck.rs` | Test of the default system as a new project gets it: five groups, a mark on every clause (R-155). |
+| `crates/kapel/src/defaultdata.rs` | Default system rules on language models and personal data, with the reviewer question on models, and the personal data topic (R-158). |
+| `crates/kapel/src/defaultlicence.rs` | The licence check of the default system (R-158): one script, run at the gate and at the release. |
 | `crates/kapel/src/defaultrel.rs` | Default system content of the release group that is not a setting or a norm (R-159). |
 | `crates/kapel/src/defaultreq.rs` | Default system content of the requirements group: the nine characteristics as topics (R-156). |
 | `crates/kapel/src/defaultsystem.rs` | The content of the default system (R-155): its settings, norms and rules, read from templates/default-system. |
@@ -726,6 +733,7 @@
 | `crates/kapel/src/drive.rs` | Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091). |
 | `crates/kapel/src/dropped.rs` | The git branch and the sessions of a withdrawn unit are closed (R-047). |
 | `crates/kapel/src/envcheck.rs` | The environment package held on this device and the version check before work is given out. |
+| `crates/kapel/src/existingprompt.rs` | What the creation session of an added existing project is told first (R-111). |
 | `crates/kapel/src/fastdesk.rs` | The desk of pending fast checks by session: start, forget, and what follows an ended job (R-050). |
 | `crates/kapel/src/fastjob.rs` | The fast checks of a commit: the ask, the listed steps, their run on a fresh clone (R-050, R-052, R-053). |
 | `crates/kapel/src/fastselect.rs` | Runs the project's test selection on a change and names the test step to run (R-053). |
@@ -741,7 +749,7 @@
 | `crates/kapel/src/gatecache.rs` | A unit gate result journaled and reused for the same commit, environment and commands (R-055). |
 | `crates/kapel/src/gatejob.rs` | The gate of a handed-in commit, run in its own thread on a fresh clone (R-053, R-058). |
 | `crates/kapel/src/gatekeep.rs` | Removes the gate folders kept for red runs once a day has passed since their last change. |
-| `crates/kapel/src/gatenotice.rs` | Tells the owner once about a gate step of a unit, or the Skeleton step, that ended red or with no result (R-017, R-058). |
+| `crates/kapel/src/gatenotice.rs` | Tells the owner once about each failure of a gate step of a unit, or the Skeleton step, red or no result (R-017, R-058). |
 | `crates/kapel/src/gaterun.rs` | The unit gate of a handed-in commit and the merge gates of units, rollbacks and reverts as entries of the common run list (R-065). |
 | `crates/kapel/src/gatetests.rs` | The journal entries on the tests of a unit gate: which are planned, start and how they ended (R-104). |
 | `crates/kapel/src/guardseen.rs` | A denial by a session's rule is journaled as a guard trigger of that session (R-105, R-098). |
@@ -791,6 +799,7 @@
 | `crates/kapel/src/pagessshfolderswin.rs` | The folder browser of a Windows ssh device: list and create folders with PowerShell (R-142, R-133). |
 | `crates/kapel/src/placer.rs` | The pick of the device of a new line: the desk offers, the harness picks (R-063, R-064, R-067, R-115). |
 | `crates/kapel/src/planguard.rs` | Tells whether a commit range changes the plan file, which only the center may do (R-031). |
+| `crates/kapel/src/planwatch.rs` | Watches the plan file of a served project, so that an edit is read without a restart (R-031, R-098). |
 | `crates/kapel/src/poolcheck.rs` | Devices that stay in the pool are checked again on a cadence (R-062). |
 | `crates/kapel/src/poolcores.rs` | The free cores of the device pool, which cap the merge window (R-074). |
 | `crates/kapel/src/projectfiles.rs` | The files of a project folder as `kapel serve` reads them (R-013, R-106, R-133). |
@@ -874,7 +883,7 @@
 | `crates/kapel/src/verdictfile.rs` | The verdict file of a unit, written by the program with the tip fingerprint (R-057). |
 | `crates/kapel/src/viewdesk.rs` | A view retelling call of the center: start it, record its end, ask once more or give up (R-046, R-014). |
 | `crates/kapel/src/viewpending.rs` | Which confirmed view change still waits for a baseline of the requirements (R-046, R-028). |
-| `crates/kapel/src/viewrebase.rs` | The desk that re-baselines the requirements after a confirmed view change, in a thread of its own (R-046, R-028). |
+| `crates/kapel/src/viewrebase.rs` | The desk that re-baselines the requirements after a confirmed view change or a committed edit, in a thread of its own (R-046, R-028). |
 | `crates/kapel/src/wavekeeper.rs` | Records that a wave of the project begins and ends, and which items stay open over waves (R-049, R-043). |
 | `crates/kapel/src/winfiles.rs` | Replaces the JSON and prompt arguments of a Windows session by files for a cmd launcher. |
 | `crates/kapel/src/wingate.rs` | The Windows gate settings of the core: read from the local config into every gate sandbox (R-077, R-133). |

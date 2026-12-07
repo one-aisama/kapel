@@ -2,6 +2,8 @@
 
 use crate::centerplan::with_cuts;
 use crate::linestart::{open_run, queued_runs};
+use crate::safetyheld::SAFETY_NET_HELD;
+use crate::safetynet::SAFETY_NET;
 use kapel_journal::{Event, Recorded, State, state::STATUS_KIND};
 use kapel_metrics::kind::{PLAN_CHANGE, RUN_FINISHED, RUN_QUEUED};
 use kapel_model::UnitStatus;
@@ -33,6 +35,10 @@ pub enum CaseKind {
     Edit,
     /// A counter signal whose action was refused: the case's unit field holds the counter id (R-090).
     CounterRefused,
+    /// A hot spot that held a unit for want of a safety net: the case's unit field holds the spot path (R-111).
+    SafetyNet,
+    /// A version the owner said no to: the case's unit field holds `version:<number>` (R-081).
+    DeclinedVersion,
 }
 
 impl CaseKind {
@@ -50,6 +56,8 @@ impl CaseKind {
             Self::Redirected => "redirected",
             Self::Edit => "edit",
             Self::CounterRefused => "counter_refused",
+            Self::SafetyNet => "safety_net",
+            Self::DeclinedVersion => "declined_version",
         }
     }
 }
@@ -64,7 +72,9 @@ pub struct Case {
 
 /// The open cases of the project: at most one per plan unit, in plan order,
 /// then one per item of the current wave that has no unit, in item order,
-/// then one per proposed edit and one per refused counter signal, in journal order.
+/// then one per proposed edit and one per refused counter signal, in journal order,
+/// then one per held spot that the plan has no safety-net item for,
+/// then one per declined version, in journal order.
 pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case> {
     let state = State::from_events(events);
     let handled = |case: &Case| {
@@ -131,8 +141,40 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
             seq: e.seq,
         })
     });
+    let mut spots = HashSet::new();
+    let holds = events.iter().map(Recorded::event);
+    let holds = holds.filter(|e| e.kind == SAFETY_NET_HELD && e.project == project);
+    let held = holds.filter_map(|e| {
+        let spot = e.data.as_ref()?.get("spot")?.as_str()?;
+        let covered = view.items.iter().any(|item| {
+            let named = item.title.strip_prefix(SAFETY_NET);
+            named.is_some_and(|path| path.trim() == spot)
+        });
+        (spots.insert(spot) && !covered).then(|| Case {
+            unit: spot.to_string(),
+            kind: CaseKind::SafetyNet,
+            seq: e.seq,
+        })
+    });
+    let noes = events.iter().map(Recorded::event);
+    let noes = noes.filter(|e| e.kind == "version_declined" && e.project == project);
+    let declined = noes.filter_map(|e| {
+        let version = e.data.as_ref()?.get("version")?.as_str()?;
+        Some(Case {
+            unit: format!("version:{version}"),
+            kind: CaseKind::DeclinedVersion,
+            seq: e.seq,
+        })
+    });
     cases
-        .chain(uncomposed.chain(edits).chain(refused).filter(|case| !handled(case)))
+        .chain(
+            uncomposed
+                .chain(edits)
+                .chain(refused)
+                .chain(held)
+                .chain(declined)
+                .filter(|case| !handled(case)),
+        )
         .collect()
 }
 
@@ -193,6 +235,15 @@ fn case_of(events: &[Recorded], project: &str, unit: &str, status: UnitStatus) -
     let undecided = |seq: &u64| last_seq(events, |e| e.seq > *seq && ours(e, "center_decision")).is_none();
     if let Some(seq) = redirected.filter(undecided) {
         return case(CaseKind::Redirected, seq);
+    }
+    // The owner's answer on a held unit is for the center to read (R-048).
+    if let Some(held) = last_seq(events, |e| ours(e, "unit_held")) {
+        let answer = last_seq(events, |e| {
+            e.seq > held && e.kind == "inbox_item_answered" && says(e, "unit_to_release", unit)
+        });
+        if let Some(answer) = answer.filter(undecided).filter(|_| !closed) {
+            return case(CaseKind::Answered, answer);
+        }
     }
     // An asked question comes first: the unit waits for the answer, then for the center to read it.
     let asked = last_seq(events, |e| ours(e, "center_decision") && says(e, "outcome", "ask"));
@@ -567,6 +618,50 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
     }
 
     #[test]
+    fn a_held_unit_is_stuck_until_the_answer_and_then_answered_until_decided() -> R {
+        let (_dir, mut core) = journal("held")?;
+        let stuck = moves(&mut core, "U-1", &[InList, Running, Stuck])?;
+        let stuck = [format!("U-1 stuck {stuck}")];
+        let release = json!({"unit_to_release": "U-1"});
+        note(&mut core, "inbox_item_answered", "kapel", "", release.clone())?;
+        note(&mut core, "unit_held", "kapel", "U-1", json!({}))?;
+        assert_eq!(cases(&core, "kapel")?, stuck);
+        let answer = note(&mut core, "inbox_item_answered", "kapel", "", release.clone())?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 answered {answer}")]);
+        note(
+            &mut core,
+            "center_decision",
+            "kapel",
+            "U-1",
+            json!({"outcome": "rework"}),
+        )?;
+        assert_eq!(cases(&core, "kapel")?, stuck);
+        note(&mut core, "unit_held", "kapel", "U-1", json!({}))?;
+        note(&mut core, "inbox_item_answered", "kapel", "", release)?;
+        moves(&mut core, "U-1", &[InList, Running, AtGate, InMergeQueue, Merged])?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn each_declined_version_is_a_case_until_decided_or_given_up() -> R {
+        let (_dir, mut core) = journal("declined")?;
+        let data = json!({"version": "1.2.0", "reason": "slow"});
+        let first = note(&mut core, "version_declined", "kapel", "", data.clone())?;
+        let second = note(&mut core, "version_declined", "kapel", "", data)?;
+        let both = [first, second].map(|seq| format!("version:1.2.0 declined_version {seq}"));
+        assert_eq!(cases(&core, "kapel")?, both);
+        assert!(cases(&core, "other")?.is_empty());
+        for (kind, cause, left) in [("center_decision", first, &both[1..]), ("center_gave_up", second, &[])] {
+            let mut event = draft_in("kapel", kind, Role::Program, Some("version:1.2.0"), json!({}));
+            event.cause = Some(cause);
+            core.record(event)?;
+            assert_eq!(cases(&core, "kapel")?, left);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_refused_counter_signal_is_a_case_until_handled() -> R {
         let (_dir, mut core) = journal("refused")?;
         let done = json!({"counter": "c0", "result": "done"});
@@ -579,6 +674,26 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
         let mut event = draft_in("kapel", "center_decision", Role::Program, Some("c1"), json!({}));
         event.cause = Some(seq);
         core.record(event)?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_held_spot_is_one_case_until_its_item_is_in_the_view_or_the_center_gave_up() -> R {
+        let (_dir, mut core) = journal("safetynet")?;
+        let spot = json!({"spot": "a.rs"});
+        let first = note(&mut core, SAFETY_NET_HELD, "kapel", "U-1", spot.clone())?;
+        note(&mut core, SAFETY_NET_HELD, "kapel", "U-2", spot)?;
+        let other = note(&mut core, SAFETY_NET_HELD, "kapel", "U-2", json!({"spot": "b.rs"}))?;
+        let both = [format!("a.rs safety_net {first}"), format!("b.rs safety_net {other}")];
+        assert_eq!(cases(&core, "kapel")?, both);
+        assert!(cases(&core, "other")?.is_empty());
+        let item = json!({"id": "S", "title": "Safety net: a.rs"});
+        note(&mut core, "plan_item_added", "kapel", "", item)?;
+        assert_eq!(cases(&core, "kapel")?, both[1..]);
+        let mut gave_up = draft_in("kapel", "center_gave_up", Role::Program, Some("b.rs"), json!({}));
+        gave_up.cause = Some(other);
+        core.record(gave_up)?;
         assert!(cases(&core, "kapel")?.is_empty());
         Ok(())
     }

@@ -12,6 +12,7 @@ use kapel_metrics::kind::{CHECK_MARKED, CHECK_TRIGGERED};
 use kapel_model::Role;
 use kapel_system::record::Author;
 use serde_json::json;
+use std::fmt;
 
 /// Why a mark was not recorded.
 #[derive(Debug)]
@@ -20,6 +21,17 @@ pub enum HelpError {
     Journal(CoreError),
     /// The systems in the journal could not be replayed or the element could not be switched off.
     Switch(String),
+}
+
+impl fmt::Display for HelpError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            HelpError::Mark(why) => why.fmt(f),
+            HelpError::Journal(why) => why.fmt(f),
+            // The detail holds internal names; it stays in the Debug form only.
+            HelpError::Switch(_) => f.write_str("the check could not be judged or switched off"),
+        }
+    }
 }
 
 /// Records that the check ran and found something.
@@ -157,6 +169,10 @@ mod tests {
         let none = mark_not_helped(&mut core, "kapel", "leaks", "noise", Role::Center, None);
         assert!(matches!(none, Err(HelpError::Mark(MarkError::MoreMarksThanTriggers))));
         assert_eq!(core.events_after(0).len(), before);
+        let told = HelpError::Mark(MarkError::EmptyReason).to_string();
+        assert_eq!(told, "a mark needs a reason");
+        let told = HelpError::Switch("UnknownName".into()).to_string();
+        assert_eq!(told, "the check could not be judged or switched off");
         Ok(())
     }
 

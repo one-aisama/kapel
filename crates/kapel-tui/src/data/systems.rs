@@ -1,5 +1,7 @@
 //! Data and actions of the Systems page (R-125).
 
+use kapel_link::{SystemItem, SystemVersion};
+
 use crate::data::Refusal;
 
 /// A system of work that projects are built by.
@@ -10,8 +12,10 @@ pub struct SystemInfo {
     pub archived: bool,
     /// The names of the projects built by it.
     pub used_by: Vec<String>,
-    /// The parts of the system: title and lines.
-    pub parts: Vec<(String, Vec<String>)>,
+    /// The parts of the system: title and elements.
+    pub parts: Vec<(String, Vec<SystemItem>)>,
+    /// The versions of the package, the newest first.
+    pub packages: Vec<SystemVersion>,
     /// The changes of the system: when and what.
     pub history: Vec<(String, String)>,
     /// The ids of the sessions that work on the system.

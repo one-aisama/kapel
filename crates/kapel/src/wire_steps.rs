@@ -1,6 +1,6 @@
 //! Template step evidence read from the project folder and checked for the journal (R-109, R-023).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
@@ -14,6 +14,7 @@ use kapel_env::declared::Value;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_metrics::settings::Settings;
 use kapel_model::outcome::RunOutcome;
+use kapel_plan::Unit;
 use kapel_project::description::Description;
 use kapel_project::projectsystem::current_system;
 use kapel_project::retelling::Retelling;
@@ -154,6 +155,56 @@ pub struct StepEnv {
 }
 
 /// Checks the step against the files of the project folder; returns the event for the caller to append.
+/// Whether `unit` depends on the unit `target`, directly or through other units.
+fn builds_on(units: &[Unit], unit: &Unit, target: &str) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut open: Vec<&String> = unit.deps.iter().collect();
+    while let Some(id) = open.pop() {
+        if id == target {
+            return true;
+        }
+        if seen.insert(id) {
+            open.extend(
+                units
+                    .iter()
+                    .filter(|other| &other.id == id)
+                    .flat_map(|other| &other.deps),
+            );
+        }
+    }
+    false
+}
+
+/// One refusal for each two units that name overlapping files and would be built at the same time.
+fn unordered_overlaps(units: &[Unit]) -> Vec<String> {
+    let shared = |a: &Unit, b: &Unit| {
+        a.files.iter().find_map(|x| {
+            b.files.iter().find_map(|y| {
+                if Path::new(x).starts_with(y) {
+                    Some(x.clone())
+                } else {
+                    Path::new(y).starts_with(x).then(|| y.clone())
+                }
+            })
+        })
+    };
+    let mut refused = Vec::new();
+    for (index, a) in units.iter().enumerate() {
+        for b in units.iter().skip(index + 1) {
+            if builds_on(units, a, &b.id) || builds_on(units, b, &a.id) {
+                continue;
+            }
+            if let Some(path) = shared(a, b) {
+                refused.push(format!(
+                    "units {} and {} both name {path} and neither depends on the other: add the one it builds on to deps",
+                    a.id, b.id
+                ));
+            }
+        }
+    }
+    refused
+}
+
 /// The Base version step reviews the requirements, and only when it is the next step.
 pub fn record_step(
     project_dir: &Path,
@@ -326,7 +377,7 @@ pub(crate) fn record_step_journaled(
         }
         Step::Plan => {
             // A prose check would run as a command at the gate and fail there (R-058).
-            let refused: Vec<String> = files
+            let mut refused: Vec<String> = files
                 .plan
                 .units
                 .iter()
@@ -336,6 +387,7 @@ pub(crate) fn record_step_journaled(
                     Some(format!("unit {}: {why}", unit.id))
                 })
                 .collect();
+            refused.extend(unordered_overlaps(&files.plan.units));
             if !refused.is_empty() {
                 return Err(format!("step {} refused: {}", step.label(), refused.join("; ")));
             }
@@ -696,6 +748,38 @@ decision = { owner = { option = 0 } }"#,
         );
         plan("cargo test")?;
         record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn units_with_overlapping_files_need_a_dependency_to_pass_the_plan_step() -> Outcome {
+        let mut dir = Dir::new("overlap")?;
+        walk(&mut dir, Step::Plan)?;
+        let unit = |id: &str, file: &str, deps: &str| {
+            format!(
+                "\n[[unit]]\nid = \"{id}\"\nitem = \"P-001\"\ntitle = \"add\"\nwhat = \"add\"\nsize = 10\n\
+                 files = [\"{file}\"]\ndeps = [{deps}]"
+            )
+        };
+        let step =
+            |dir: &Dir, third: &str, middle: &str| -> Result<Result<Event, String>, Box<dyn std::error::Error>> {
+                let units = [
+                    unit("U-001", "src/tasks.rs", ""),
+                    unit("U-002", "docs", middle),
+                    unit("U-003", "src", third),
+                ];
+                std::fs::write(dir.0.join("plan.toml"), format!("{}{}", FILES[1].1, units.concat()))?;
+                Ok(record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude")))
+            };
+        let error = step(&dir, "", "")?.err();
+        assert!(
+            error
+                .as_ref()
+                .is_some_and(|e| e.contains("units U-001 and U-003 both name src/tasks.rs") && e.contains("to deps")),
+            "{error:?}"
+        );
+        step(&dir, "\"U-001\"", "")??;
+        step(&dir, "\"U-002\"", "\"U-001\"")??;
         Ok(())
     }
 

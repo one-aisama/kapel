@@ -25,6 +25,19 @@ use std::path::Path;
 
 use crate::stepoutput::run_step;
 
+/// Why the files of a release were not had: a release check did not run as the limiter is busy, or another reason.
+#[derive(Debug)]
+enum NotKept {
+    Busy,
+    Why(String),
+}
+
+impl From<String> for NotKept {
+    fn from(why: String) -> Self {
+        Self::Why(why)
+    }
+}
+
 /// What the release of `version` keeps: the release checks run in a clone of the repository at the commit of the
 /// version, and the files they name are read from it and stored beside the journal. The clone is removed again.
 fn kept_release(
@@ -34,7 +47,7 @@ fn kept_release(
     version: Version,
     channel: &str,
     limiter: &Limiter,
-) -> Result<Option<Kept>, String> {
+) -> Result<Option<Kept>, NotKept> {
     let events = core.events_after(0);
     let named = |e: &&kapel_journal::Event| {
         let versioned = matches!(e.kind.as_str(), "version_published" | "version_restored");
@@ -50,9 +63,8 @@ fn kept_release(
     }
     // The name is one folder under `released`: not a path that leads elsewhere.
     if wanted && Path::new(project).file_name() != Some(project.as_ref()) {
-        return Err(format!(
-            "project name {project:?} cannot name a folder of released files"
-        ));
+        let why = format!("project name {project:?} cannot name a folder of released files");
+        return Err(why.into());
     }
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -60,6 +72,7 @@ fn kept_release(
     let folder = std::env::temp_dir().join(format!("kapel-release-{}-{nanos}", std::process::id()));
     create_unit_folder(repo, &folder, "release", commit).map_err(|e| e.to_string())?;
     let sandbox = Sandbox::default();
+    let mut busy = false;
     let mut run = |check: &SystemCheck| {
         let step = Step {
             name: format!("release check {}", check.id),
@@ -68,6 +81,7 @@ fn kept_release(
             timeout_secs: 600,
         };
         let ended = run_step(&folder, step, limiter, &sandbox);
+        busy |= ended.limiter_busy;
         let output = ended.output.unwrap_or_default();
         if ended.exit == Some(0) { Ok(output) } else { Err(output) }
     };
@@ -83,7 +97,7 @@ fn kept_release(
     let released = beside.join("released").join(project).join(version.to_string());
     let kept = run_release(events, project, version, channel, &released, &mut run, &read);
     drop(std::fs::remove_dir_all(&folder));
-    kept
+    kept.map_err(|why| if busy { NotKept::Busy } else { why.into() })
 }
 
 /// The kinds and the lines of the list of changes of the `plan` units merged into the green snapshot headed at
@@ -122,7 +136,7 @@ fn snapshot_kinds(core: &Core, plan: &PlanFile, commit: &str) -> (Vec<Kind>, Vec
 /// failure is printed, as the snapshot is already green (a journal fault stays set in the core). True when the
 /// commit now has a version. A new version is a release to the fast channel: when release_files asks for files there,
 /// they are kept from `repo`, with the release checks run through `limiter`; a failure of that is printed and the
-/// version stays published.
+/// version stays published. A version whose checks found the limiter busy is added to `unkept`.
 pub fn published(
     core: &mut Core,
     plan: &PlanFile,
@@ -130,14 +144,13 @@ pub fn published(
     repo: &Path,
     commit: &str,
     limiter: &Limiter,
+    unkept: &mut Vec<Version>,
 ) -> bool {
     let (kinds, entries) = snapshot_kinds(core, plan, commit);
     match publish_version_noted(core, project, commit, &kinds, &entries) {
         Ok(version) => {
-            if wanted(core.events_after(0), project, "fast")
-                && let Err(why) = keep_fast(core, project, repo, version, limiter)
-            {
-                eprintln!("kapel: files of version {version} not kept: {why}");
+            if wanted(core.events_after(0), project, "fast") && !keep_fast(core, project, repo, version, limiter) {
+                unkept.push(version);
             }
             true
         }
@@ -149,11 +162,19 @@ pub fn published(
     }
 }
 
-fn keep_fast(core: &mut Core, project: &str, repo: &Path, version: Version, limiter: &Limiter) -> Result<(), String> {
-    if let Some(kept) = kept_release(core, project, repo, version, "fast", limiter)? {
-        record(core, project, &version.to_string(), &kept).map_err(|e| format!("{e:?}"))?;
+/// Keeps the files of the fast release of `version`, or prints why not; false when the limiter is busy, so that
+/// they are still to be kept.
+pub fn keep_fast(core: &mut Core, project: &str, repo: &Path, version: Version, limiter: &Limiter) -> bool {
+    let recorded = match kept_release(core, project, repo, version, "fast", limiter) {
+        Ok(Some(kept)) => record(core, project, &version.to_string(), &kept).map_err(|e| format!("{e:?}")),
+        Ok(None) => return true,
+        Err(NotKept::Busy) => return false,
+        Err(NotKept::Why(why)) => Err(why),
+    };
+    if let Err(why) = recorded {
+        eprintln!("kapel: files of version {version} not kept: {why}");
     }
-    Ok(())
+    true
 }
 
 /// The commit of the newest green snapshot of `project`, when no published or restored version holds it.
@@ -182,7 +203,13 @@ pub fn answer_version(
     let said_yes = latest_version_word(core.events_after(0), &project.name, version)
         .is_some_and(|w| w.verdict == Some(Verdict::Yes));
     let kept = if said_yes {
-        kept_release(core, &project.name, repo, version, "stable", &Limiter::default())?
+        let kept = kept_release(core, &project.name, repo, version, "stable", &Limiter::default());
+        kept.map_err(|not| match not {
+            NotKept::Busy => {
+                format!("The limiter is busy, so version {version} is not released yet; answer again later.")
+            }
+            NotKept::Why(why) => why,
+        })?
     } else {
         None
     };
@@ -210,7 +237,7 @@ pub fn answer_version(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::testdir::TestDir;
     use kapel_wire::fullrun::snapshot_green;
@@ -304,7 +331,15 @@ mod tests {
                 prefix: prefix.into_iter().chain([calls.display().to_string()]).collect(),
                 ..Limiter::default()
             };
-            assert!(published(&mut core, &plan, project, &repo, &commit, &limiter));
+            assert!(published(
+                &mut core,
+                &plan,
+                project,
+                &repo,
+                &commit,
+                &limiter,
+                &mut Vec::new()
+            ));
             // A release check that runs goes through the given limiter; with the value stable none runs.
             assert_eq!(calls.exists(), value == "all" && project == "p");
             let events = core.events_after(0).iter().map(Recorded::event);
@@ -317,7 +352,7 @@ mod tests {
                 let version: Version = version.ok_or("no version")?.parse()?;
                 let refused = kept_release(&core, project, &repo, version, "fast", &limiter);
                 assert!(
-                    matches!(&refused, Err(why) if why.contains("cannot name a folder")),
+                    matches!(&refused, Err(NotKept::Why(why)) if why.contains("cannot name a folder")),
                     "{refused:?}"
                 );
             }
@@ -327,7 +362,7 @@ mod tests {
 
     /// Gives `project` a system with the release check `check` and release_files defaulting to `value`.
     #[cfg(target_os = "linux")]
-    fn with_system(core: &mut Core, project: &str, value: &str, check: &str) -> R {
+    pub(crate) fn with_system(core: &mut Core, project: &str, value: &str, check: &str) -> R {
         let setting = format!(
             "name = 'release_files'\ngroup = 'release'\ndomain = {{ values = ['off', 'stable', 'all'] }}\n\
              default = '{value}'\nreason = 'norm'"

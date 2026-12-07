@@ -39,6 +39,9 @@ pub struct NotHelped {
     pub reason: String,
 }
 
+/// The event with the ids of the rules from the project's own `code_rules` files, in `ids`.
+pub const PROJECT_CODE_RULES: &str = "project_code_rules";
+
 /// A violation of a text rule that the center found.
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -139,8 +142,8 @@ fn mark_once(core: &mut Core, project: &str, cause: u64, mark: &NotHelped) -> Re
         }
     };
     done.map_err(|e| match e {
-        HelpError::Mark(why) => ApplyError::Refused(format!("the mark of `{check}`: {why:?}")),
-        other => ApplyError::Failed(format!("{other:?}")),
+        HelpError::Mark(why) => ApplyError::Refused(format!("the mark of `{check}`: {why}")),
+        other => ApplyError::Failed(other.to_string()),
     })
 }
 
@@ -155,18 +158,25 @@ fn violated_once(core: &mut Core, project: &str, plan: &PlanFile, found: &Violat
     let events = core.events_after(0);
     let store = systems_from_journal(events).map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
     let entry = current_system(project, events).and_then(|name| store.get(&name));
-    let known: Vec<&str> = entry.map_or_else(Vec::new, |entry| {
+    let mut known: Vec<&str> = entry.map_or_else(Vec::new, |entry| {
         let system = entry.system();
         let elements = system.package.elements.iter().filter(|e| e.kind == ElementKind::Rule);
         let parts = system.rules.iter().map(|part| part.id.as_str());
         parts.chain(elements.map(|e| e.id.as_str())).collect()
     });
+    let own = events
+        .iter()
+        .rev()
+        .map(|r| r.event())
+        .find(|e| e.project == project && e.kind == PROJECT_CODE_RULES);
+    let ids = own.and_then(|e| e.data.as_ref()?["ids"].as_array());
+    known.extend(ids.into_iter().flatten().filter_map(|id| id.as_str()));
     if !known.contains(&rule.as_str()) {
         let why = format!("unknown rule `{rule}`; the known ids are: {}", known.join(", "));
         return Err(ApplyError::Refused(why));
     }
     let violation = Violation::new(rule, place, who, FoundBy::CenterAnalysis)
-        .map_err(|e| ApplyError::Refused(format!("the violation of `{rule}`: {e:?}")))?;
+        .map_err(|e| ApplyError::Refused(format!("the violation of `{rule}`: {e}")))?;
     let recorded = events.iter().map(|r| r.event()).any(|e| {
         e.kind == RULE_VIOLATED
             && e.project == project
@@ -319,7 +329,10 @@ mod tests {
     fn a_security_setting_and_a_blank_reason_are_refused_and_record_nothing() -> R {
         let (_dir, mut core) = project("refused")?;
         let before = core.events_after(0).len();
-        let cases = [("tls", "slow", "OwnerWordRequired"), ("mutants", " ", "ReasonRequired")];
+        let cases = [
+            ("tls", "slow", "a security setting needs the owner's word"),
+            ("mutants", " ", "the change needs a reason"),
+        ];
         for (name, reason, why) in cases {
             let line = format!("SETTING: {{\"name\":\"{name}\",\"value\":\"off\",\"reason\":\"{reason}\"}}");
             let got = apply(&mut core, "p", "s-1", &plan()?, 1, &split_lines(&line)?.3);
@@ -373,7 +386,7 @@ mod tests {
         let before = core.events_after(0).len();
         let got = apply(&mut core, "p", "s-1", &plan()?, 1, &example("NOT_HELPED:")?);
         assert!(
-            matches!(&got, Err(ApplyError::Refused(r)) if r.contains("MoreMarksThanTriggers")),
+            matches!(&got, Err(ApplyError::Refused(r)) if r.ends_with(": there would be more marks than times the check was triggered")),
             "{got:?}"
         );
         assert_eq!(core.events_after(0).len(), before);
@@ -405,6 +418,25 @@ mod tests {
             "{got:?}"
         );
         assert_eq!(core.events_after(0).len(), before);
+        Ok(())
+    }
+
+    #[test]
+    fn a_violation_of_an_own_code_rule_is_accepted_and_an_unknown_id_still_refused() -> R {
+        let (_dir, mut core) = project("own-rule")?;
+        let data = serde_json::json!({"ids": ["own-rule"]});
+        core.record(draft_in("p", PROJECT_CODE_RULES, Role::Program, None, data))?;
+        let line = "VIOLATION: {\"rule\":\"own-rule\",\"place\":\"a.rs\",\"who\":\"executor\"}";
+        apply(&mut core, "p", "s-1", &plan()?, 1, &split_lines(line)?.3).map_err(|e| format!("{e:?}"))?;
+        let items = rule_items(core.events_after(0), "p");
+        let parents: Vec<_> = items.iter().map(|i| i.parent.clone()).collect();
+        assert_eq!(parents, [["own-rule"]]);
+        let line = line.replace("own-rule", "nope");
+        let got = apply(&mut core, "p", "s-1", &plan()?, 1, &split_lines(&line)?.3);
+        assert!(
+            matches!(&got, Err(ApplyError::Refused(r)) if r.contains("no-unwrap") && r.contains("own-rule")),
+            "{got:?}"
+        );
         Ok(())
     }
 

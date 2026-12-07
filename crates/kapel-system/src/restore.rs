@@ -6,7 +6,8 @@ use crate::change::{ChangeError, save};
 use crate::hookrules::check_hooks;
 use crate::record::{Author, SystemEvent};
 use crate::replayguard::{Breach, recheck};
-use crate::store::SystemStore;
+use crate::store::{SystemStore, check_counters};
+use crate::system::SystemError;
 
 /// Why nothing was restored; the store is unchanged.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +20,8 @@ pub enum RestoreRefused {
     NoPrevious,
     /// The previous content would weaken, switch off or drop a security element (R-088).
     Refused(Breach),
+    /// The previous content holds a counter that is not complete (R-090).
+    Counter(SystemError),
     Save(ChangeError),
 }
 
@@ -53,6 +56,7 @@ impl SystemStore {
         let breach = recheck(&entry.system.package, &restored.package, &Actor::Center)
             .and_then(|()| check_hooks(&entry.system.hooks, &restored.hooks, &Actor::Center));
         breach.map_err(RestoreRefused::Refused)?;
+        check_counters(&restored).map_err(RestoreRefused::Counter)?;
         let mut event = save(entry, restored, why, author).map_err(RestoreRefused::Save)?;
         if let (Some(data), Some(revision)) = (event.data.as_object_mut(), entry.history.last_mut()) {
             data.insert("restored".into(), true.into());
@@ -146,6 +150,27 @@ mod tests {
             assert_eq!(result, Err(RestoreRefused::Refused(refused)));
             assert_eq!(store.entries, before);
         }
+    }
+
+    #[test]
+    fn restore_of_an_incomplete_counter_is_refused() {
+        let mut old = system("web");
+        let mut counter = old.rules[0].clone();
+        counter.id = "fails".into();
+        counter.body = "threshold = 3\nevent = \"gate\"\nwindow_days = 7".into();
+        old.counters = vec![counter];
+        let mut store = SystemStore::default();
+        // Saved without the counter check, as a system from an old journal is.
+        store.save_new(old, &Actor::Center, author("s7").who()).unwrap();
+        worsen(&mut store);
+        let before = store.entries.clone();
+        let result = store.restore_previous("web", 2, "why", &author("s9"));
+        let error = SystemError::Counter {
+            id: "fails".into(),
+            reason: "counter has no action at its threshold".into(),
+        };
+        assert_eq!(result, Err(RestoreRefused::Counter(error)));
+        assert_eq!(store.entries, before);
     }
 
     #[test]

@@ -10,6 +10,7 @@ use crate::localready::LocalWatch;
 use crate::ownerstops::OwnerStops;
 use crate::pagescreation::CreationParts;
 use crate::placer::Placer;
+use crate::planwatch::PlanWatch;
 use crate::remover::Remover;
 use crate::serve::Newcomers;
 use crate::serving::Serving;
@@ -29,6 +30,7 @@ use kapel_wire::giveout::GiveOutInputs;
 use kapel_wire::inbox::{record_item, record_withdrawal, waiting_from_events};
 use kapel_wire::linestart::{Executor, LineStart, open_run, start_waiting};
 use kapel_wire::pick::LoopContext;
+use kapel_wire::planjournal::record_plan_file;
 use kapel_word::{InboxItem, InboxKind};
 use serde_json::Value;
 use std::io;
@@ -296,6 +298,8 @@ pub struct Driver {
     reload: Option<Reload>,
     /// The last journal seq after a failed reload; while it holds, none is tried again.
     reload_failed_at: Option<u64>,
+    /// Set only by [`Driver::with_plan_watch`]; without it the plan stays as loaded.
+    watch: Option<PlanWatch>,
 }
 
 impl Driver {
@@ -340,6 +344,7 @@ impl Driver {
             hold_error: None,
             reload: None,
             reload_failed_at: None,
+            watch: None,
         }
     }
 
@@ -489,6 +494,7 @@ impl Driver {
     fn take_over(&mut self, fresh: Driver) {
         self.plan = fresh.plan;
         self.base = fresh.base;
+        self.watch = fresh.watch;
         self.requirements = fresh.requirements;
         self.inputs.known_requirements = fresh.inputs.known_requirements;
         self.settings = fresh.settings;
@@ -509,6 +515,24 @@ impl Driver {
         self.feed_stops = fresh.feed_stops;
         self.unchanged = None;
         self.reload = None;
+    }
+
+    /// Has a changed plan file taken as the new plan at the next turn (R-031).
+    pub fn with_plan_watch(mut self, watch: PlanWatch) -> Self {
+        self.watch = Some(watch);
+        self
+    }
+
+    /// Takes a changed plan file as the new base and records its changes (R-098).
+    fn read_changed_plan(&mut self, core: &mut Core) {
+        let Some(plan) = self.watch.as_mut().and_then(PlanWatch::poll) else {
+            return;
+        };
+        if let Err(e) = record_plan_file(core, &self.project, &plan) {
+            eprintln!("kapel serve: the plan's changes are not recorded: {e}");
+        }
+        self.base = plan;
+        self.unchanged = None;
     }
 
     /// Keeps the placer of the harness; a desk given afterwards offers its devices to it (R-067).
@@ -572,6 +596,7 @@ impl Driver {
             return Vec::new();
         }
         self.reload_when_built(core);
+        self.read_changed_plan(core);
         if let Some(cleaner) = &mut self.cleaner {
             cleaner.tick(core.events_after(0), &self.project, &self.settings, SystemTime::now());
         }
@@ -586,6 +611,10 @@ impl Driver {
         };
         crate::wire_settings::refresh(core, &self.project, &mut self.settings, &mut self.settings_error);
         let mut signals = self.feed.signals(core);
+        // The feed has closed the sessions of an archived project; nothing else is done for it (R-134).
+        if !gives_out(&self.project, core.events_after(0)) {
+            return Vec::new();
+        }
         if self.refused_at == Some(last_seq(core)) {
             signals.retain(|signal| !matches!(signal, Signal::StartSubcenter(_)));
         }
@@ -851,6 +880,38 @@ mod tests {
         assert_eq!(turn(), "[]");
         let started = turn();
         assert!(started.starts_with(r#"[Ok([Started { unit: "U-1""#), "{started}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_unit_added_to_the_plan_file_of_a_running_driver_is_given_out() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-watch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let path = dir.join("plan.toml");
+        let mut empty = kapel_plan::parse_plan(PLAN).unwrap();
+        empty.units.clear();
+        std::fs::write(&path, "wave = 1").unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let driver = Driver::new(
+            empty,
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Tips([Some("abc"); 2].into())),
+        );
+        let mut driver = driver.with_plan_watch(PlanWatch::new(path.clone()));
+        let idle = format!("{:?}", driver.turn(&mut core));
+        assert!(!idle.contains("Started"), "{idle}");
+        std::fs::write(&path, PLAN).unwrap();
+        let started = format!("{:?}", driver.turn(&mut core));
+        assert!(started.contains(r#"Started { unit: "U-1""#), "{started}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
