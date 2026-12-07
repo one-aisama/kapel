@@ -32897,3 +32897,35 @@ files = ["crates/kapel-wire/src/centersafety.rs", "crates/kapel-wire/src/centerr
 size = 100
 check = "cargo test -p kapel-wire"
 what = """R-111, R-014, decision 'Safety nets of an existing project'. New module crates/kapel-wire/src/centersafety.rs, used by crates/kapel-wire/src/centerreply.rs for a CaseKind::SafetyNet case: only compose is accepted (any other decision is refused with that reason). Check the parts as apply_compose does (centercompose.rs). In one batch record: a plan_item_added event of role center with data {id, title: 'Safety net: <path>' (the SAFETY_NET prefix and case.unit), parent: ['R-111'], wave: the wave now running}; the center_decision (record_decision) with outcome compose, ids, parts and 'item': id; a plan change of role center for the item and each unit (record_plan_change). Append to each part's what: 'A test here must fail if the present behaviour of <path> changes.' The item id and unit ids must be free in the plan view and the journal. Tests: the item is in the view in the current wave with its units, the case is gone, the records carry role center; rework is refused."""
+
+# ---------- units added by a sub-center for item P-090: SC-147: review notes on the center acts
+
+[[unit]]
+id = "U-2973"
+item = "P-090"
+title = "A clarification of an already recorded violation is not dropped"
+deps = []
+files = ["crates/kapel-wire/src/centeracts.rs"]
+size = 50
+check = "cargo test -p kapel-wire -- center"
+what = """R-087, review note. The repeat check of the VIOLATION line of the center looks only at rule and place, so a violation first recorded as mechanical and later sent with clarified and reason is skipped without a word. A line with the clarified pair for a rule and place already recorded must still record the clarification once (no second rule_violated needed); the same clarified text already recorded for the rule is skipped. Test: mechanical first, then clarified, gives one rule_clarified; repeating it adds nothing."""
+
+[[unit]]
+id = "U-2974"
+item = "P-090"
+title = "A repeated did-not-help mark still judges the limit"
+deps = ["U-2973"]
+files = ["crates/kapel-wire/src/centeracts.rs"]
+size = 40
+check = "cargo test -p kapel-wire -- center"
+what = """R-089, review note. When a NOT_HELPED mark is recorded and the following judge of the limit fails, the repeated answer skips the mark and never judges again, so a check above the limit stays on. When the mark with this cause is already recorded, run helpwire::judge for the check instead of only skipping. A repeat after a successful judge records nothing new. Test: a mark recorded without a judge, then the same line, switches the check off once."""
+
+[[unit]]
+id = "U-2975"
+item = "P-090"
+title = "A setting changed by the center names its session in the journal"
+deps = ["U-2974"]
+files = ["crates/kapel-wire/src/centeracts.rs", "crates/kapel-wire/src/declaredlog.rs", "crates/kapel-wire/src/centerreply.rs"]
+size = 50
+check = "cargo test -p kapel-wire -- center declaredlog"
+what = """R-144, review note. The declared_setting_changed event of the center's SETTING line carries no session id, while other records of the center's answer do. Pass the session of the answer to centeracts apply and record it on the event (declaredlog::override_setting may need an optional session; the owner path keeps none). Test: the event of a center change names the session."""
