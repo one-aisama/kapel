@@ -153,6 +153,7 @@ mod sessionnotes;
 pub mod sessionnumbers;
 pub mod sessiontask;
 mod silent;
+mod skeletonignore;
 mod skeletonrun;
 mod skeletonwire;
 pub mod standin;
