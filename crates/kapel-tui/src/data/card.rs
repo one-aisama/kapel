@@ -330,6 +330,11 @@ pub trait CardSource {
         None
     }
 
+    /// The hot spots of the project: each path with its number of changes.
+    fn hot_spots(&self, _project: &str) -> Vec<(String, u32)> {
+        Vec::new()
+    }
+
     /// The merge section of the project with this name.
     fn merge_state(&self, _project: &str) -> Option<MergeState> {
         None
