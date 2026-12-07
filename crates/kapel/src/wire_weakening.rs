@@ -84,10 +84,9 @@ pub(crate) fn next(
     if already_reviewed(core.events_after(0), ctx.project, unit, commit, ctx.env_version) {
         return Ok(Next::Gated);
     }
-    if let Some(session) = second_reviewer(core.events_after(0), ctx.project, unit, commit) {
-        let Some((passed, reasons)) = answer else {
-            return Ok(Next::Wait);
-        };
+    if let Some((passed, reasons)) = answer
+        && let Some(session) = second_reviewer(core.events_after(0), ctx.project, unit, commit)
+    {
         let key = (unit, commit, ctx.env_version);
         record_answer(core, ctx.project, key, &session, (*passed, reasons))?;
         return Ok(Next::Gated);
@@ -184,6 +183,26 @@ mod tests {
         reviews.answer(&mut core, &ctx, "U-1", "3", Some("VERDICT: pass\nfine"));
         let last = reviews.advance(&mut core, &ctx, &mut spawn);
         assert!(matches!(last.as_slice(), [Signal::Gated { verdict, .. }] if verdict.accepted()));
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_second_reviewer_lost_in_a_restart_is_asked_for_again() -> R {
+        let (dir, base, commit) = repo("lost")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let started = json!({"session": "3", "commit": commit});
+        write(&mut core, "weakening_review_started", Some(&commit), started)?;
+        let ctx = ReviewCtx {
+            repo: &dir,
+            project: "p",
+            env_version: "e",
+            system: kapel_device::card::Os::Linux,
+        };
+        let key = ("U-1", commit.as_str(), base.as_str());
+        let first = next(&mut core, &ctx, key, false, None)?;
+        assert!(matches!(first, Next::Ask(signal) if matches!(*signal, Signal::WeakeningReview { .. })));
+        assert!(matches!(next(&mut core, &ctx, key, true, None)?, Next::Wait));
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
