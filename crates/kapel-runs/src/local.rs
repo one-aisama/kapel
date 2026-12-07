@@ -24,10 +24,14 @@ use crate::listfetch::Request;
 use crate::listfetch::curl_fetch;
 use crate::listfetch::{Lists, fetch_lists};
 use crate::prepare::Prepare;
+#[cfg(not(test))]
+use crate::prepare::finish;
 use crate::sandbox::{BuildDir, Sandbox};
 use crate::stacktools::absent_tool;
 use crate::store::ProjectStore;
 use crate::storeuse::StoreLock;
+#[cfg(not(test))]
+use crate::toolinstall::install_bandit;
 use crate::toolmiss::{REPORT_VAR, TOOL_MISSING_EXIT, read_report};
 use crate::winstep;
 
@@ -129,6 +133,9 @@ pub fn run_gate(folder: &Path, steps: &[Step], limiter: &Limiter) -> Gate {
 /// then fetched outside the sandbox, and `KAPEL_ADVISORY_LIST` and `KAPEL_REGISTRY_LIST` name
 /// those that could be made. A list that could not be made changes no result by itself.
 ///
+/// With [`Prepare::Lists`], a Python project without `bandit` on the host path gets one
+/// installed into the project store (R-158), made for it if need be; not on Windows.
+///
 /// With a build folder, `KAPEL_TOOL_REPORT` names the report file of each step. A
 /// step that exits with [`TOOL_MISSING_EXIT`] has no result, and the later steps still run.
 pub fn run_gate_in(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox: &Sandbox) -> Gate {
@@ -139,7 +146,8 @@ pub fn run_gate_in(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox: &S
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GateRun {
     pub gate: Gate,
-    /// The end of the output of a prepare that failed with an exit code.
+    /// The end of the output of a prepare that failed with an exit code, or why an analyser
+    /// could not be installed.
     pub prepare_output: Option<String>,
     /// Steps that were killed by a signal or could not be executed or found.
     pub crashed: Vec<Crashed>,
@@ -230,7 +238,8 @@ pub fn run_gate_telling(
         run.prepare_output = failed.output;
         return run;
     }
-    let (listed, lists) = with_lists(folder, sandbox, store, cancel);
+    let (mut listed, lists) = with_lists(folder, sandbox, store, cancel);
+    run.prepare_output = with_analyser(folder, &mut listed, store, cancel);
     for (step, result) in steps.iter().zip(&mut run.gate.steps) {
         let (crashed, busy, unstarted) = (&mut run.crashed, &mut run.limiter_busy, &mut run.unstarted);
         if let Some(started) = started.filter(|_| step.timeout_secs != 0 && !is_set(cancel)) {
@@ -286,6 +295,61 @@ fn with_lists(
         }
     }
     (listed, Some(dest))
+}
+
+/// Whether `folder` is a Python project, as the static analysis check sees it.
+fn is_python(folder: &Path) -> bool {
+    let regular = |name| fs::symlink_metadata(folder.join(name)).is_ok_and(|found| found.is_file());
+    ["pyproject.toml", "requirements.txt"].into_iter().any(regular)
+}
+
+/// Gives `sandbox` the `bandit` that a Python project lacks; the reason if it cannot be had.
+fn with_analyser(
+    folder: &Path,
+    sandbox: &mut Sandbox,
+    store: Option<&ProjectStore>,
+    cancel: Option<&AtomicBool>,
+) -> Option<String> {
+    // A Windows step is not given the tools folder.
+    let wanted = !cfg!(windows) && sandbox.prepare.contains(&Prepare::Lists) && !is_set(cancel);
+    let tools = store.filter(|_| wanted && is_python(folder))?.root().join("tools");
+    let found = std::env::split_paths(&sandbox.host.path).any(|path| path.join("bandit").is_file());
+    // What lies in a writable folder could be changed by a step.
+    let build = sandbox.build.as_ref();
+    let writable = tools.starts_with(folder) || build.is_some_and(|build| tools.starts_with(&build.path));
+    if found || writable {
+        return None;
+    }
+    match install(&tools, &sandbox.host, cancel) {
+        Ok(bin) => {
+            sandbox.tools = Some(bin);
+            None
+        }
+        Err(reason) => Some(format!("bandit could not be installed: {reason}")),
+    }
+}
+
+/// [`install_bandit`] over the network, until the time limit of a prepare or a cancel.
+#[cfg(not(test))]
+fn install(tools: &Path, host: &Host, cancel: Option<&AtomicBool>) -> Result<PathBuf, String> {
+    let deadline = Instant::now() + Duration::from_secs(PREPARE_TIMEOUT_SECS);
+    install_bandit(tools, host, deadline, |command, deadline| {
+        (!is_set(cancel)).then(|| finish(command, deadline)).flatten()
+    })
+}
+
+#[cfg(test)]
+type Installer = fn(&Path) -> Result<PathBuf, String>;
+
+#[cfg(test)]
+thread_local! {
+    /// The installer of a test: no test reaches the network.
+    static INSTALL: std::cell::Cell<Installer> = const { std::cell::Cell::new(|_| Err(String::new())) };
+}
+
+#[cfg(test)]
+fn install(tools: &Path, _: &Host, _: Option<&AtomicBool>) -> Result<PathBuf, String> {
+    INSTALL.get()(tools)
 }
 
 /// `sandbox` for one step, with the path of its report file in the build folder, and that path.
@@ -389,6 +453,9 @@ fn of_project(folder: &Path, sandbox: &Sandbox) -> Option<(Sandbox, Option<InUse
             path: store.build(),
         });
         made = Some((store, lock));
+    } else if own.prepare.contains(&Prepare::Lists) && is_python(folder) {
+        // Only the analyser needs this store, so without it the gate still runs.
+        made = made_store(folder, sandbox);
     }
     Some((own, made))
 }
@@ -1687,6 +1754,31 @@ mod tests {
             assert_eq!(gate.steps[1].exit, Some(later));
             assert_eq!(gate.outcome(), outcome);
         }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_python_project_gets_the_analyser_or_the_reason() -> std::io::Result<()> {
+        let (folder, data) = (Folder::new("analyser")?, Folder::new("analyser-data")?);
+        std::fs::write(folder.0.join("requirements.txt"), "")?;
+        let mut sandbox = Sandbox::default();
+        sandbox.host.path = "/usr/bin:/bin".into();
+        sandbox.host.data_home.clone_from(&data.0);
+        let run = format!("command -v bandit || exit {TOOL_MISSING_EXIT}");
+        let report = || run_gate_report(&folder.0, &[step(&run, false)], &Limiter::default(), &sandbox);
+        INSTALL.set(|_| Err("no index".to_owned()));
+        let got = report();
+        let reason = "bandit could not be installed: no index".to_owned();
+        assert_eq!((got.gate.steps[0].exit, got.prepare_output), (None, Some(reason)));
+        INSTALL.set(|tools| {
+            let bin = tools.join("fake").join("bin");
+            std::fs::create_dir_all(&bin).map_err(|error| error.to_string())?;
+            std::os::unix::fs::symlink("/bin/true", bin.join("bandit")).map_err(|error| error.to_string())?;
+            Ok(bin)
+        });
+        let got = report();
+        assert_eq!((got.gate.steps[0].exit, got.prepare_output), (Some(0), None));
         Ok(())
     }
 
