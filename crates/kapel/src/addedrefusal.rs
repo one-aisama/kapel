@@ -12,7 +12,7 @@ use crate::reviews::{ReviewCtx, program_event, record};
 /// Why a fail verdict whose findings were all refused goes to the center.
 pub(crate) const ONLY_UNNAMED: &str = "the reviewer's only findings name no rule or requirement";
 
-/// The ids of the rules of the project's system that are not questions.
+/// The ids of the enabled rules of the project's system that are not questions.
 fn rule_ids(project: &str, events: &[Recorded]) -> Result<Vec<String>, String> {
     let Some(name) = current_system(project, events) else {
         return Ok(Vec::new());
@@ -20,7 +20,7 @@ fn rule_ids(project: &str, events: &[Recorded]) -> Result<Vec<String>, String> {
     let store = systems_from_journal(events).map_err(|error| format!("{error:?}"))?;
     let elements = store.get(&name).map(|entry| &entry.system().package.elements);
     let rules = elements.into_iter().flatten();
-    let rules = rules.filter(|e| e.kind == ElementKind::Rule && !e.id.starts_with("question-"));
+    let rules = rules.filter(|e| e.enabled && e.kind == ElementKind::Rule && !e.id.starts_with("question-"));
     Ok(rules.map(|e| e.id.clone()).collect())
 }
 
@@ -65,7 +65,18 @@ mod tests {
     use std::path::Path;
 
     use kapel_device::card::Os;
+    use kapel_env::change::Actor;
+    use kapel_env::class::{Class, Element, Topic};
+    use kapel_env::package::{Package, Version};
+    use kapel_journal::Who;
+    use kapel_model::Role;
+    use kapel_project::card::{ProjectKind, register};
+    use kapel_project::registry::registration_event;
+    use kapel_system::record::Author;
+    use kapel_system::system::System;
     use kapel_wire::buildloop::Signal;
+    use kapel_wire::projectlife::switch_project_system;
+    use kapel_wire::systemword::{Asked, create_system};
     use serde_json::json;
 
     use super::*;
@@ -119,6 +130,60 @@ mod tests {
         let seen = answered("center", "VERDICT: fail\nQ question-tests: see R-x")?;
         assert_eq!(seen.0, Some(Signal::NoHandIn { unit: "U-1".into() }));
         assert_eq!((seen.1, seen.2.len()), (None, 1));
+        Ok(())
+    }
+
+    #[test]
+    fn only_an_enabled_rule_of_the_system_is_known() -> R {
+        let dir = TestDir::new("kapel-addedrefusal", "enabled")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let who = |role| Who {
+            role,
+            session: Some("s7".into()),
+            env: None,
+            model: None,
+        };
+        let element = |id: &str, kind, enabled| Element {
+            id: id.into(),
+            kind,
+            class: Class::Quality,
+            topic: Topic::Other,
+            enabled,
+            text: "text".into(),
+        };
+        let package = |elements| Package {
+            version: Version(1),
+            elements,
+            docs: vec![],
+        };
+        let system = System {
+            name: "web".into(),
+            logic: "build in steps".into(),
+            steps: vec![],
+            rules: vec![],
+            utilities: vec![],
+            hooks: vec![],
+            watchers: vec![],
+            counters: vec![],
+            plan_template: "template".into(),
+            package: package(vec![
+                element("on", ElementKind::Rule, true),
+                element("off", ElementKind::Rule, false),
+                element("question-tests", ElementKind::Rule, true),
+            ]),
+        };
+        let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "kapel",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        create_system(&mut core, asked, system).map_err(|e| format!("{e:?}"))?;
+        let guard = package(vec![element("guard", ElementKind::Guard, true)]);
+        let reg = register(1, "p", ProjectKind::New, &guard).map_err(|e| format!("{e:?}"))?;
+        core.record(registration_event(&reg, who(Role::Owner))?)?;
+        switch_project_system(&mut core, "p", who(Role::Owner), "web")?;
+        assert_eq!(rule_ids("p", core.events_after(0))?, ["on"]);
         Ok(())
     }
 }
