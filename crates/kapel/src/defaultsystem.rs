@@ -1011,6 +1011,10 @@ mod tests {
         let found = "finding: src/a.ts:4 | Unexpected any\nfinding: src/a.ts:9 | Parsing error: x";
         assert_eq!((code, out.trim()), (1, found));
         assert_eq!(analyse("ts-green", "package.json", eslint, own, "", 0)?.0, 0);
+        let broken = "Oops\n\nConfig failed:\n  no such plugin\n    at load";
+        let (code, out) = analyse("ts-broken", "package.json", eslint, own, broken, 2)?;
+        let why = "finding: eslint | exit code 2: Config failed:   no such plugin     at load\n";
+        assert_eq!((code, out.as_str()), (1, why));
         let prepared = "prepared/eslint";
         let default = ". --config default.mjs --no-color -f stylish";
         assert_eq!(analyse("ts-default", "package.json", prepared, default, "", 0)?.0, 0);
