@@ -37,8 +37,10 @@ pub fn stack_tools(path: &OsStr, home: &Path, cargo_homes: &[PathBuf]) -> Shown 
         return shown;
     };
     // What no shown folder may hold: the home, its bin folders and the cargo homes.
-    let mut guarded = vec![home.join("bin"), home.join(".local").join("bin")];
-    guarded.extend(cargo_homes.iter().filter_map(|cargo| fs::canonicalize(cargo).ok()));
+    // Each one is resolved: a bin folder may itself be a link.
+    let bins = [home.join("bin"), home.join(".local").join("bin")];
+    let kept = bins.iter().chain(cargo_homes);
+    let mut guarded: Vec<PathBuf> = kept.filter_map(|folder| fs::canonicalize(folder).ok()).collect();
     guarded.push(home);
     for name in NAMES {
         let Some(found) = found_on(path, name) else {
@@ -166,6 +168,29 @@ mod tests {
         temp.tool("bin/python3")?;
         fs::create_dir_all(temp.0.join("lib"))?;
         assert_eq!(temp.shown("bin"), Shown::default());
+        Ok(())
+    }
+
+    #[test]
+    fn a_linked_user_bin_is_never_bound_whole() -> std::io::Result<()> {
+        let temp = Temp::new("linkedbin")?;
+        temp.tool("outside/bin/python3")?;
+        fs::create_dir_all(temp.0.join("outside/lib"))?;
+        symlink(temp.0.join("outside/bin"), temp.0.join("home/bin"))?;
+        assert_eq!(temp.shown("home/bin"), Shown::default());
+        Ok(())
+    }
+
+    #[test]
+    fn a_folder_that_holds_a_cargo_home_is_left_out() -> std::io::Result<()> {
+        let temp = Temp::new("cargo")?;
+        temp.tool("outside/bin/python3")?;
+        fs::create_dir_all(temp.0.join("outside/lib"))?;
+        let cargo = temp.0.join("outside/cargo");
+        fs::create_dir_all(&cargo)?;
+        let path = temp.0.join("outside/bin");
+        let shown = stack_tools(path.as_os_str(), &temp.0.join("home"), &[cargo]);
+        assert_eq!(shown, Shown::default());
         Ok(())
     }
 }
