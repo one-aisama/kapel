@@ -379,9 +379,10 @@ roles.reviewer = { model = "model-b", effort = "high" }
         std::fs::create_dir_all(&dir.0)?;
         let answer_file = dir.0.join("claude.answer");
         // After both lines of the start, `initialize` and the first prompt, it asks to write and keeps the answer.
+        // The path is relative, so it lies in the folder of the session launched, whatever its number.
         let write = serde_json::json!({"type": "control_request", "request_id": "w", "request": {
             "subtype": "can_use_tool", "tool_name": "Write",
-            "input": {"file_path": dir.0.join("units").join("center-4").join("a.rs")}}});
+            "input": {"file_path": "a.rs"}}});
         let script = format!(
             "read\nread\nprint\t{write}\nread-note\tbehavior\t{}\n",
             answer_file.display()
