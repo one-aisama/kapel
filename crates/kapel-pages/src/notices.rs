@@ -25,6 +25,11 @@ pub(crate) fn missing_tool(id: &str, kind: &str) -> bool {
     id.starts_with("tool/") && kind == "device_needed"
 }
 
+/// Whether the inbox item tells of a history that cannot be read: its second answer builds without safety nets.
+pub(crate) fn unread_history(id: &str, kind: &str) -> bool {
+    id.starts_with("hot-spots-") && kind == "center_question"
+}
+
 /// The open inbox items first, then one item for every session that needs the owner. An item for a held request of
 /// such a session is not listed apart: the oldest of them gives the session's row its title. The items of an archived
 /// project are not listed until it is returned (R-134).
