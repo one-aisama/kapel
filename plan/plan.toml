@@ -35081,3 +35081,15 @@ files = ["crates/kapel-runs/src/npmdeps.rs"]
 size = 70
 check = "cargo test -p kapel-runs"
 what = """In npmdeps.rs: a file lock per install folder so concurrent gates do not install into one folder at once (if the first part has none), and the tests of the refusals (symlinked package.json, lock, deps folder or install folder; half made folder made again; no dependencies gives None)."""
+
+# ---------- units added by a sub-center for item P-093: SC-149: planning pass 1 item 4, the manifest of an existing Python project
+
+[[unit]]
+id = "U-3174"
+item = "P-093"
+title = "An existing project's requirements file or setup.py counts as its Python manifest"
+deps = ["U-3053"]
+files = ["crates/kapel/src/wire_skeleton.rs", "crates/kapel/src/wire_steps.rs"]
+size = 55
+check = "cargo test -p kapel wire_skeleton"
+what = """R-111: the creation session of an added existing project changes no code, so the Skeleton step must not ask it for a new manifest. For a project whose registry card is of kind Existing (the lookup wire_basereview.rs uses: registry(events), card.kind == ProjectKind::Existing), a requirements*.txt or setup.py at the root of the checked tip satisfies the python manifest check. A New project still needs pyproject.toml. Tests: an Existing project with requirements.txt only has no manifest failure; a New one with only requirements.txt still has it."""
