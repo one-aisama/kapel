@@ -1,5 +1,6 @@
 //! Registration of a project in the common journal, with the default environment package (R-108).
 
+use crate::adoptfolder::adopt_unregistered;
 use crate::defaultsystem::elements;
 use crate::knownredstart::{Started, record_ended, start};
 use crate::localconfig::local_config_text;
@@ -12,6 +13,7 @@ use kapel_core::server::request;
 use kapel_env::class::{Class, Element, ElementKind, Topic};
 use kapel_env::package::{Package, Version};
 use kapel_journal::{Event, Recorded, Who};
+use kapel_link::NewProject;
 use kapel_model::Role;
 use kapel_project::card::{ProjectKind, Registration};
 use kapel_project::projectfolders::{DeviceFolder, ProjectFolders, folders_event};
@@ -79,11 +81,38 @@ pub fn record_default_system(core: &mut Core, name: &str, who: Who) -> Result<()
 }
 
 /// Registers the project of `folder` on `core` as a new card with the default system and its local folder; a repeat
-/// is an error.
+/// is an error. An existing project that is an ordinary repository gets its project files first (R-111).
 pub fn register_in(core: &mut Core, folder: &Path, kind: ProjectKind) -> Result<String, String> {
+    let adopted = kind == ProjectKind::Existing && adopt_unregistered(folder, core.events_after(0))?;
     let name = load_project(folder)?.file.name;
     let folder = std::fs::canonicalize(folder).map_err(|e| e.to_string())?;
-    register_at(core, &name, kind, "local", folder.display().to_string())
+    let folder = folder.display().to_string();
+    let card = register_at(core, &name, kind, "local", folder.clone())?;
+    if adopted {
+        record_created_by_command(core, name, folder)?;
+    }
+    Ok(card)
+}
+
+/// Journals that the program added the repository on a command of the owner (R-111).
+fn record_created_by_command(core: &mut Core, name: String, folder: String) -> Result<(), String> {
+    let system = current_system(&name, core.events_after(0)).unwrap_or_default();
+    let new = NewProject {
+        name,
+        connection: String::new(),
+        device: "local".into(),
+        folder,
+        extra_connections: Vec::new(),
+        extra_devices: Vec::new(),
+        system,
+        idea: String::new(),
+    };
+    let mut data = serde_json::to_value(&new).map_err(|e| e.to_string())?;
+    data["from"] = json!("command");
+    let created = json!({"seq": 0, "kind": "project_created", "project": new.name,
+        "who": {"role": "owner"}, "data": data});
+    let created = serde_json::from_value::<Event>(created).map_err(|e| e.to_string())?;
+    core.record(created).map(drop).map_err(|e| format!("{e:?}"))
 }
 
 /// [`register_in`] of the project `name`, whose folder on `device` is `folder`.
@@ -201,6 +230,8 @@ pub(crate) fn apply_requests(core: &mut Core, handled: &mut u64, config: Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::remoteclone::core_git;
+    use crate::seedfolder::AS_KAPEL;
     use crate::testdir::TestDir;
     use kapel_env::change::Actor;
     use kapel_model::Role;
@@ -340,12 +371,73 @@ mod tests {
         crate::firststart::prepare(&mut core)?;
         register_in(&mut core, &project.0, ProjectKind::New)?;
         assert_eq!(kinds(&core, "project_registered"), 1);
+        assert_eq!(kinds(&core, "project_created"), 0);
         let folders = crate::journaled::journaled_folders(core.events_after(0), &[]);
         assert_eq!(folders, [("demo".to_string(), project.0.canonicalize()?)]);
         assert_eq!(
             register_in(&mut core, &project.0, ProjectKind::New),
             Err("demo is already registered".into())
         );
+        Ok(())
+    }
+
+    #[test]
+    fn register_in_adopts_an_ordinary_repository() -> Result<(), Box<dyn std::error::Error>> {
+        let project = TestDir::new("kapel-wire-register", "ordinary")?;
+        core_git(&project, &["init", "-q", "-b", "main"])?;
+        let commit = ["commit", "-q", "--allow-empty", "-m", "x"];
+        core_git(&project, &[&AS_KAPEL[..], &commit].concat())?;
+        let dir = TestDir::new("kapel-wire-register", "adopt")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        crate::firststart::prepare(&mut core)?;
+        register_in(&mut core, &project, ProjectKind::Existing)?;
+        assert_eq!(kinds(&core, "project_registered"), 1);
+        assert!(project.join(".kapel/project.toml").is_file());
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        let created = events.find(|e| e.kind == "project_created").ok_or("not created")?;
+        assert_eq!(created.who.role, Role::Owner);
+        let folder = project.canonicalize()?;
+        let name = folder.file_name().and_then(|n| n.to_str()).ok_or("no name")?;
+        assert_eq!(created.project, name);
+        let want = json!({"name": name, "connection": "", "device": "local", "folder": folder.display().to_string(),
+            "extra_connections": [], "extra_devices": [], "system": DEFAULT_SYSTEM, "idea": "", "from": "command"});
+        assert_eq!(created.data, Some(want));
+        Ok(())
+    }
+
+    #[test]
+    fn an_existing_kapel_project_records_no_creation() -> Result<(), Box<dyn std::error::Error>> {
+        let project = crate::wire_steps::tests::Dir::new("register-existing")?;
+        let dir = TestDir::new("kapel-wire-register", "existing")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        crate::firststart::prepare(&mut core)?;
+        register_in(&mut core, &project.0, ProjectKind::Existing)?;
+        assert_eq!(kinds(&core, "project_registered"), 1);
+        assert_eq!(kinds(&core, "project_created"), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_second_folder_of_a_registered_name_is_left_untouched() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-wire-register", "same-name")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        crate::firststart::prepare(&mut core)?;
+        let folders = [dir.join("a/same"), dir.join("b/same")];
+        for folder in &folders {
+            std::fs::create_dir_all(folder)?;
+            core_git(folder, &["init", "-q", "-b", "main"])?;
+            let commit = ["commit", "-q", "--allow-empty", "-m", "x"];
+            core_git(folder, &[&AS_KAPEL[..], &commit].concat())?;
+        }
+        let [first, second] = folders;
+        register_in(&mut core, &first, ProjectKind::Existing)?;
+        let before = core_git(&second, &["rev-parse", "HEAD"])?;
+        assert_eq!(
+            register_in(&mut core, &second, ProjectKind::Existing),
+            Err("a project of this name is already registered".into())
+        );
+        assert_eq!(core_git(&second, &["rev-parse", "HEAD"])?, before);
+        assert!(!second.join(".kapel").exists());
         Ok(())
     }
 

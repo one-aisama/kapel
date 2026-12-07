@@ -1,6 +1,8 @@
 //! The owner's word: ten kinds and the verbatim word record (R-020).
 
+use crate::authority::RecordError;
 use serde::{Deserialize, Serialize};
+use std::fmt;
 
 /// Kind of the owner's word; closed list of 10.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -120,6 +122,27 @@ pub enum WordError {
     PlanChangeNotAllowed,
 }
 
+impl fmt::Display for WordError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::EmptyText => "the word has no text",
+            Self::EmptySubject => "the word names no project or no target",
+            Self::VersionNoWithoutReason => "a no to a version needs a reason",
+            Self::PlanChangeMissing => "a word on a plan item must say what changes",
+            Self::PlanChangeNotAllowed => "only a word on a plan item may change the plan",
+        })
+    }
+}
+
+impl fmt::Display for RecordError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotOwnerAction => f.write_str("only the owner may give this word"),
+            Self::Word(e) => e.fmt(f),
+        }
+    }
+}
+
 impl OwnerWord {
     /// Builds a word; `at_ms` comes from the caller. The text is kept verbatim.
     pub fn new(
@@ -186,6 +209,29 @@ mod tests {
             assert_eq!(json["kind"], k.machine_name());
             assert_eq!(serde_json::from_value::<OwnerWord>(json).unwrap(), w);
         }
+    }
+
+    #[test]
+    fn refused_words_are_told_in_plain_words() {
+        let told = |e: WordError| RecordError::Word(e).to_string();
+        assert_eq!(told(WordError::EmptyText), "the word has no text");
+        assert_eq!(told(WordError::EmptySubject), "the word names no project or no target");
+        assert_eq!(
+            told(WordError::VersionNoWithoutReason),
+            "a no to a version needs a reason"
+        );
+        assert_eq!(
+            told(WordError::PlanChangeMissing),
+            "a word on a plan item must say what changes"
+        );
+        assert_eq!(
+            told(WordError::PlanChangeNotAllowed),
+            "only a word on a plan item may change the plan"
+        );
+        assert_eq!(
+            RecordError::NotOwnerAction.to_string(),
+            "only the owner may give this word"
+        );
     }
 
     #[test]

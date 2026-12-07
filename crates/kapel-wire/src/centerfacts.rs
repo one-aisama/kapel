@@ -1,10 +1,12 @@
 //! The task text of a center session: the preamble, the case, its unit, what the journal says and the answer format (R-091).
 
 use crate::centeranswer::ANSWER_FORMAT;
-use crate::centercase::{Case, CaseKind};
+use crate::centercase::{Case, CaseKind, dead_deps};
 use crate::centerplan::with_cuts;
+use crate::checkcmd::device_programs;
 use crate::declaredvalue::effective_settings;
 use crate::fixplan::with_fixes;
+use crate::outcomeview::with_outcomes;
 use crate::outlinecheck;
 use crate::safetynet::SAFETY_NET;
 use crate::settingslog::settings_from_events;
@@ -18,11 +20,15 @@ use kapel_plan::PlanFile;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+/// Said by every prompt of a center session.
+pub const NO_SHELL: &str = "You have no shell: do not call Bash or PowerShell.";
+
 const PREAMBLE: &str = "You are the center of this project's build; one unit waits for you. \
 You only read and decide, the program carries the decision out.
 Decide one of:
 - rework: the executor works again with your note.
 - cut: split the unit into 2 or more smaller parts; the old unit is dropped.
+- wait: the unit waits for other units of the plan, where a rework is accepted.
 - withdraw: the unit is not needed; for an item that carries the owner's view only after the owner's word.
 - duplicate: the item of this unit duplicates another item of the plan; the unit is dropped.
 - ask: the owner, only about how the product is built, money, risk to data or security, or release of a version; \
@@ -30,7 +36,7 @@ set withdraw_item true to ask to withdraw the item of this unit.
 ";
 
 /// The kinds of events about a unit that the center reads.
-const KINDS: [&str; 20] = [
+const KINDS: [&str; 21] = [
     "executor_question",
     "executor_question_answered",
     "gate_result",
@@ -51,6 +57,7 @@ const KINDS: [&str; 20] = [
     "unit_stuck",
     "view_redirected",
     "gate_step_output",
+    "unit_held",
 ];
 /// The kinds journaled under a fixed project name: the project of such an event is not compared.
 const FIXED_PROJECT: [&str; 4] = [
@@ -143,18 +150,30 @@ fn edit_part(events: &[Recorded], project: &str, plan: &PlanFile, case: &Case) -
     )
 }
 
-/// The refusal text of a refused counter signal, stated as a fact (R-090).
-fn refused_part(events: &[Recorded], case: &Case) -> String {
-    if case.kind != CaseKind::CounterRefused {
+/// The refusal of a refused counter signal, or the action that is due for the center to carry out (R-090).
+fn signal_part(events: &[Recorded], case: &Case) -> String {
+    if !matches!(case.kind, CaseKind::CounterRefused | CaseKind::CounterDue) {
         return String::new();
     }
     let signal = events.iter().map(Recorded::event).find(|e| e.seq == case.seq);
-    let result = signal.and_then(|e| e.data.as_ref()?.get("result")?.as_str());
-    format!(
-        "Counter {} reached its threshold and its action was refused: {}\nThis case accepts only DECISION: answer.\n",
-        case.unit,
-        result.unwrap_or_default()
-    )
+    let data = signal.and_then(|e| e.data.as_ref()).unwrap_or(&Value::Null);
+    let said = if case.kind == CaseKind::CounterDue {
+        format!(
+            "Counter {} reached its threshold: count {}, threshold {}.\n\
+             Carry out its recorded action: {}\nThen answer with what you did.",
+            case.unit,
+            data["count"],
+            data["threshold"],
+            data["action"].as_str().unwrap_or_default()
+        )
+    } else {
+        format!(
+            "Counter {} reached its threshold and its action was refused: {}",
+            case.unit,
+            data["result"].as_str().unwrap_or_default()
+        )
+    };
+    said + "\nThis case accepts only DECISION: answer.\n"
 }
 
 /// The file of a safety-net case, the unit it held and what to answer (R-111).
@@ -170,6 +189,38 @@ fn safety_net_part(events: &[Recorded], case: &Case) -> String {
          Answer DECISION: compose with the units that add tests at this file; \
          each test must fail if the file's present behaviour changes.\n\
          The program adds the plan item '{SAFETY_NET} {file}'. Only compose is accepted.\n"
+    )
+}
+
+/// The version of a declined-version case, the owner's reason and what to answer (R-081).
+fn declined_part(events: &[Recorded], case: &Case) -> String {
+    if case.kind != CaseKind::DeclinedVersion {
+        return String::new();
+    }
+    let declined = events.iter().map(Recorded::event).find(|e| e.seq == case.seq);
+    let data = declined.and_then(|e| e.data.as_ref()).unwrap_or(&Value::Null);
+    format!(
+        "Version {}\nThe owner's reason: {}\n\
+         The owner said no to this version; decide whether something is to be corrected.\n\
+         This case accepts only DECISION: answer, then {{\"text\":\"why nothing is changed\"}}.\n",
+        data["version"].as_str().unwrap_or_default(),
+        data["reason"].as_str().unwrap_or_default()
+    )
+}
+
+/// The dependency that was dropped or deferred behind a unit, and what to decide (R-031).
+fn dependency_part(events: &[Recorded], project: &str, plan: &PlanFile, case: &Case) -> String {
+    if case.kind != CaseKind::DependencyDropped {
+        return String::new();
+    }
+    let view = with_outcomes(&with_cuts(plan, events, project), events, project);
+    let dead = dead_deps(events, project, &view, &case.unit).into_iter();
+    let names: Vec<String> = dead.filter(|(_, seq)| *seq == case.seq).map(|(dep, _)| dep).collect();
+    format!(
+        "Unit {} waits for {}, which is dropped or deferred: it would stay blocked for ever.\n\
+         Decide: withdraw, cut or ask.\n",
+        case.unit,
+        names.join(", ")
     )
 }
 
@@ -233,6 +284,14 @@ fn quality_part(events: &[Recorded], project: &str) -> String {
     text
 }
 
+/// What a session is told about the programs a check may start with; empty when the list is.
+pub fn programs_note(programs: &str) -> String {
+    if programs.is_empty() {
+        return String::new();
+    }
+    format!("\nA check or gate command starts with a program of this device; programs on this device: {programs}\n")
+}
+
 /// The whole task of a fresh center session about one case.
 pub fn case_prompt(
     events: &[Recorded],
@@ -242,7 +301,8 @@ pub fn case_prompt(
     parents: &[ParentText],
     folder: &str,
 ) -> String {
-    let mut text = format!("{PREAMBLE}\nCase: {}\n", case.kind.name());
+    let programs = programs_note(&device_programs());
+    let mut text = format!("{PREAMBLE}{NO_SHELL}\n{programs}\nCase: {}\n", case.kind.name());
     if let Some(unit) = plan.units.iter().find(|u| u.id == case.unit) {
         text += &format!("Unit {}: {}\nWhat: {}\n", unit.id, unit.title, unit.what);
         text += &format!("Files: {}\nSize: {}\n", unit.files.join(", "), unit.size);
@@ -273,8 +333,10 @@ pub fn case_prompt(
     text += &question_part(events, case);
     text += &no_rule_part(events, case);
     text += &edit_part(events, project, plan, case);
-    text += &refused_part(events, case);
+    text += &signal_part(events, case);
     text += &safety_net_part(events, case);
+    text += &declined_part(events, case);
+    text += &dependency_part(events, project, plan, case);
     text += &counter_part(events, project);
     text += &quality_part(events, project);
     if let Some(said) = escalation(events, project, case) {
@@ -309,6 +371,25 @@ item=[{id='P-1',title='the item',wave=1,view=true},{id='P-2',title='the other',w
 unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs'],size=55,check='the check'}]";
 
     #[test]
+    fn the_case_prompt_names_the_programs_of_the_device_unless_there_are_none() -> Result<(), String> {
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::Stuck,
+            seq: 1,
+        };
+        let text = case_prompt(&[], "mine", &plan, &case, &[], "/code");
+        let want = format!(
+            "A check or gate command starts with a program of this device; programs on this device: {}\n",
+            device_programs()
+        );
+        assert!(text.contains(&want), "{text}");
+        assert!(text.contains(NO_SHELL), "{text}");
+        assert_eq!(programs_note(""), "");
+        Ok(())
+    }
+
+    #[test]
     fn the_parts_are_present_in_order() -> Result<(), Box<dyn std::error::Error>> {
         let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
         let case = Case {
@@ -322,7 +403,7 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
         });
         let text = case_prompt(&[], "mine", &plan, &case, &parents, "/code");
         let mut rest = text.as_str();
-        let parts = "You are the center|waits for you|only read and decide|rework:|cut:|withdraw:|owner's word|duplicate:|\
+        let parts = "You are the center|waits for you|only read and decide|rework:|cut:|wait:|withdraw:|owner's word|duplicate:|\
             ask:|set withdraw_item true|Case: rolled_back|Unit U-1: the title|What: the what|Files: a.rs, b.rs|\
             Size: 55|Check: the check|Cut target: 77|Plan item P-1: the item|Owner's view: yes|Other plan items:\nP-2: the other\n|\
             Parent R-1: first|Parent R-2: second|Code: /code|## Answer";
@@ -532,6 +613,17 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
             .ok_or("no line")?;
         assert!(line.ends_with(r#"the last words","step":"clippy"}"#), "{line}");
         assert!((1900..=LINE_CHARS).contains(&line.chars().count()), "{line}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_hold_of_a_unit_is_among_the_facts() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "held")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let data = json!({"failures": 3});
+        core.record(draft_in("mine", "unit_held", Role::Program, Some("U-1"), data))?;
+        let got = journal_lines(core.events_after(0), "mine", "U-1");
+        assert_eq!(got, "unit_held {\"failures\":3}\n");
         Ok(())
     }
 

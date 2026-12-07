@@ -163,7 +163,9 @@ fn panel(app: &App, session: &SessionInfo) -> Vec<Row> {
         &session.role,
         &session.permissions,
     ]);
-    let place = format!("  ·  {given}");
+    let apart = !session.name.is_empty() && !given.is_empty();
+    let separator = if apart { "  ·  " } else { "" };
+    let place = format!("{separator}{given}");
     let last = peek.last_answer.unwrap_or_else(|| "—".to_owned());
     let mut rows = vec![
         text_cells(vec![cs(&session.name, theme::bright()), cs(place, theme::dim())]),
@@ -558,5 +560,21 @@ mod tests {
         );
         typed(&mut app, " ");
         assert!(view(&app).panel.is_empty());
+    }
+
+    #[test]
+    fn the_peek_separates_only_known_values() {
+        let app = sample_app();
+        let head = |s: &SessionInfo| {
+            let cells = &panel(&app, s)[0].cells;
+            cells.iter().map(|c| c.text.as_str()).collect::<String>()
+        };
+        let mut outside = session("probe", Place::Outside, None);
+        outside.device = String::new();
+        assert_eq!(head(&outside), "probe");
+        outside.role = "center".to_owned();
+        assert_eq!(head(&outside), "probe  ·  center");
+        outside.name = String::new();
+        assert_eq!(head(&outside), "center");
     }
 }

@@ -24,7 +24,7 @@ use kapel_wire::gatefp::gate_env_key;
 use kapel_wire::linestart::open_run;
 use kapel_wire::reviewfacts::unit_verdict;
 use kapel_wire::settingslog::settings_from_events;
-use kapel_wire::systemchecks::{SystemCheck, system_checks, system_checks_at};
+use kapel_wire::systemchecks::{SystemCheck, system_checks_at};
 use kapel_wire::systemgate::required_systems;
 
 use crate::addedrefusal;
@@ -434,7 +434,7 @@ impl Pending {
                     let (names, commands): (Vec<_>, Vec<_>) = commands(events, unit).into_iter().unzip();
                     let commands =
                         crate::gatejob::keyed(commands, mutants.as_ref().map(|ask| (&ask.commands, &ask.pick)));
-                    self.input = GateInput::of(ctx.project, ctx.env_version, unit, events, commands);
+                    self.input = GateInput::of(ctx, &self.base, unit, events, commands);
                     let find = |input: &GateInput| input.find(events, ctx.project, &self.commit);
                     self.gate = self.input.as_ref().and_then(find);
                     if self.gate.is_none() {
@@ -492,7 +492,8 @@ impl Pending {
         let (Some(gate), Some((reviewer, passed, reasons))) = (&self.gate, &self.answer) else {
             return Ok(None);
         };
-        let checks = system_checks(ctx.project, unit, core.events_after(0)).map_err(|error| error.to_string())?;
+        let checks = system_checks_at(ctx.project, unit, core.events_after(0), ctx.repo, &self.base)
+            .map_err(|error| error.to_string())?;
         let env_version = gate_env_key(ctx.env_version, &checks);
         let ctx = &ReviewCtx {
             env_version: &env_version,
@@ -666,6 +667,7 @@ mod tests {
         fn new(label: &str) -> Result<Self, Box<dyn Error>> {
             let dir = std::env::temp_dir().join(format!("kapel-reviews-{}-{label}", std::process::id()));
             std::fs::create_dir_all(&dir)?;
+            real_repo(&dir)?;
             let core = Core::open(&dir.join("j.jsonl"))?;
             Ok(Self(dir, core))
         }
@@ -686,6 +688,16 @@ mod tests {
         fn drop(&mut self) {
             drop(std::fs::remove_dir_all(&self.0));
         }
+    }
+
+    /// A small repository in `dir` whose refs `b0` and `c1` are the base and the commit of an empty change.
+    fn real_repo(dir: &Path) -> R {
+        git(dir, &["init", "-q"])?;
+        for tag in ["b0", "c1"] {
+            git(dir, &["commit", "-q", "--allow-empty", "-m", tag])?;
+            git(dir, &["tag", "-f", tag])?;
+        }
+        Ok(())
     }
 
     fn ctx() -> ReviewCtx<'static> {
@@ -724,12 +736,14 @@ mod tests {
     #[test]
     fn the_gate_starts_after_the_journalled_hand_in_and_joins_a_pass() -> R {
         let (mut temp, mut reviews) = (Temp::new("pass")?, handed_in());
+        let dir = temp.0.clone();
+        let ctx = ReviewCtx { repo: &dir, ..ctx() };
         let mut spawned = Vec::new();
         let mut spawn = |_: &[Recorded], unit: &str, commit: &str, _: Arc<AtomicBool>| {
             spawned.push(format!("{unit} {commit}"));
             std::thread::spawn(green_run)
         };
-        assert_eq!(reviews.advance(&mut temp.1, &ctx(), &mut spawn), []);
+        assert_eq!(reviews.advance(&mut temp.1, &ctx, &mut spawn), []);
         assert!(reviews.pending["U-1"].thread.is_none());
         temp.hand_in()?;
         temp.write(
@@ -738,11 +752,11 @@ mod tests {
             json!({"number": "2", "role": "reviewer"}),
         )?;
         assert!(reviews.waits_for_review("U-1"));
-        let early = reviews.answer(&mut temp.1, &ctx(), "U-1", "2", Some("VERDICT: pass\nfine"));
+        let early = reviews.answer(&mut temp.1, &ctx, "U-1", "2", Some("VERDICT: pass\nfine"));
         assert_eq!((early, reviews.waits_for_review("U-1")), (None, false));
         let mut signals = Vec::new();
         while signals.is_empty() {
-            signals = reviews.advance(&mut temp.1, &ctx(), &mut spawn);
+            signals = reviews.advance(&mut temp.1, &ctx, &mut spawn);
             std::thread::yield_now();
         }
         assert!(
@@ -998,13 +1012,15 @@ mod tests {
     #[test]
     fn a_busy_limiter_is_a_wait_and_the_gate_is_retried() -> R {
         let (mut temp, mut reviews) = (Temp::new("busy")?, handed_in());
+        let dir = temp.0.clone();
+        let ctx = ReviewCtx { repo: &dir, ..ctx() };
         temp.hand_in()?;
         let started = json!({"seq": 0, "kind": "run_started", "project": "p", "unit": "U-1", "run": "7",
             "device": "d", "who": {"role": "program"}});
         temp.1.record(serde_json::from_value(started)?)?;
         let reviewer = json!({"number": "2", "role": "reviewer"});
         temp.write("session_created", "reviewer", reviewer)?;
-        reviews.answer(&mut temp.1, &ctx(), "U-1", "2", Some("VERDICT: pass\nfine"));
+        reviews.answer(&mut temp.1, &ctx, "U-1", "2", Some("VERDICT: pass\nfine"));
         let mut spawned = 0;
         let mut spawn = |_: &[Recorded], _: &str, _: &str, _: Arc<AtomicBool>| {
             spawned += 1;
@@ -1015,13 +1031,13 @@ mod tests {
             })
         };
         for _ in 0..2 {
-            assert_eq!(reviews.advance(&mut temp.1, &ctx(), &mut spawn), []);
+            assert_eq!(reviews.advance(&mut temp.1, &ctx, &mut spawn), []);
             while reviews.pending["U-1"].thread.is_some() {
-                assert_eq!(reviews.advance(&mut temp.1, &ctx(), &mut spawn), []);
+                assert_eq!(reviews.advance(&mut temp.1, &ctx, &mut spawn), []);
                 std::thread::yield_now();
             }
             // Before the wait is due nothing starts.
-            assert_eq!(reviews.advance(&mut temp.1, &ctx(), &mut spawn), []);
+            assert_eq!(reviews.advance(&mut temp.1, &ctx, &mut spawn), []);
             assert!(reviews.pending["U-1"].thread.is_none() && reviews.pending["U-1"].gate.is_none());
             // Move the start of the wait into the past.
             let review = reviews.pending.get_mut("U-1").ok_or("no review")?;
@@ -1031,7 +1047,7 @@ mod tests {
         }
         let mut signals = Vec::new();
         while signals.is_empty() {
-            signals = reviews.advance(&mut temp.1, &ctx(), &mut spawn);
+            signals = reviews.advance(&mut temp.1, &ctx, &mut spawn);
             std::thread::yield_now();
         }
         assert!(matches!(signals.as_slice(), [Signal::Gated { gate, .. }] if *gate == green()));
@@ -1097,10 +1113,12 @@ mod tests {
     fn a_gate_without_a_result_is_started_again_up_to_the_limit() -> R {
         for (label, lost, starts) in [("lost-once", 1, 2), ("lost-always", usize::MAX, 3)] {
             let (mut temp, mut reviews) = (Temp::new(label)?, handed_in());
+            let dir = temp.0.clone();
+            let ctx = ReviewCtx { repo: &dir, ..ctx() };
             temp.hand_in()?;
             let reviewer = json!({"number": "2", "role": "reviewer"});
             temp.write("session_created", "reviewer", reviewer)?;
-            reviews.answer(&mut temp.1, &ctx(), "U-1", "2", Some("VERDICT: pass\nfine"));
+            reviews.answer(&mut temp.1, &ctx, "U-1", "2", Some("VERDICT: pass\nfine"));
             let mut spawned = 0;
             let mut spawn = |_: &[Recorded], _: &str, _: &str, _: Arc<AtomicBool>| {
                 spawned += 1;
@@ -1112,7 +1130,7 @@ mod tests {
             };
             let mut signals = Vec::new();
             while signals.is_empty() {
-                signals = reviews.advance(&mut temp.1, &ctx(), &mut spawn);
+                signals = reviews.advance(&mut temp.1, &ctx, &mut spawn);
                 std::thread::yield_now();
             }
             let want = if starts > lost {
@@ -1462,13 +1480,18 @@ mod tests {
             "reviewer",
             json!({"number": "2", "role": "reviewer"}),
         )?;
+        let dir = temp.0.clone();
         let mut spawned = 0;
         let mut spawn = |_: &[Recorded], _: &str, _: &str, _: Arc<AtomicBool>, _| {
             spawned += 1;
             std::thread::spawn(green_run)
         };
         for env_version in ["env-1", "env-1", "env-2"] {
-            let ctx = ReviewCtx { env_version, ..ctx() };
+            let ctx = ReviewCtx {
+                repo: &dir,
+                env_version,
+                ..ctx()
+            };
             let mut reviews = handed_in();
             reviews.answer(&mut temp.1, &ctx, "U-1", "2", Some("VERDICT: pass\nfine"));
             let mut signals = Vec::new();

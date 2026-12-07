@@ -1,6 +1,7 @@
-//! The page of one work: title, state, section path, owner's word, attempt and journal; removal, postponing, the word and remarks (R-127).
+//! The page of one work: title, state, section path, owner's word, attempt and journal; removal, postponing, the word, remarks and violation reports (R-127, R-087).
 
 use crate::app::{App, Edit, EditKind};
+use crate::data::Refusal;
 use crate::data::card::{Section, Work as Item, WorkState};
 use crate::draw::rows::{kv, kv_styled};
 use crate::draw::view::{View, hints};
@@ -11,6 +12,9 @@ use crate::theme;
 mod attempt;
 mod finished;
 mod journal;
+
+/// The entry kind of a violation report: this page has no use of its own for it.
+const VIOLATION: EditKind = EditKind::UsageAction;
 
 /// The name of a state.
 fn label(state: WorkState) -> String {
@@ -77,6 +81,7 @@ impl PageImpl for Work {
                 ("d", &t("card.hint_postpone")),
                 ("o", &t("card.hint_word")),
                 ("n", &t("card.hint_remark")),
+                ("x", &t("card.hint_violation")),
                 ("Enter", &t("card.hint_attempt")),
                 ("Esc", &t("card.hint_back")),
             ]),
@@ -95,6 +100,9 @@ impl PageImpl for Work {
         let Page::Work { project, work } = &win.page else {
             return;
         };
+        if key == 'x' {
+            return enter_text(app, VIOLATION, "card.detail_violation_entry");
+        }
         if finished::find(app, project, work).is_some() {
             return;
         }
@@ -116,6 +124,9 @@ impl PageImpl for Work {
             return;
         };
         let text = text.trim();
+        if kind == VIOLATION {
+            return report(app, project, work, text);
+        }
         if text.is_empty() {
             return;
         }
@@ -133,6 +144,19 @@ impl PageImpl for Work {
             },
             EditKind::NewFolder | EditKind::Limit | EditKind::RoleModel | EditKind::UsageAction => {}
         }
+    }
+}
+
+/// Reports the entry `<rule id> <what happened>` about this unit.
+fn report(app: &mut App, project: &str, unit: &str, entry: &str) {
+    let parts = entry.split_once(char::is_whitespace);
+    let Some((rule, text)) = parts.map(|(rule, text)| (rule, text.trim_start())) else {
+        return app.say(t("card.detail_violation_usage"));
+    };
+    match app.source.report_violation(project, rule, unit, text) {
+        Ok(()) => app.say(t("card.detail_violation_sent")),
+        Err(Refusal::Said(why)) => app.say(why),
+        Err(_) => app.say(t("card.detail_violation_refused")),
     }
 }
 

@@ -4,6 +4,7 @@ use crate::centerlaunch::CenterParts;
 use crate::centerlaunch::gifted_launch;
 use crate::claudeargs::claude_flags;
 use crate::connectionstart::apply_choice;
+use crate::existingprompt::existing_prompt;
 use crate::host::{Host, Launching, Tag};
 use crate::localos::local_os;
 use crate::ownersession::continuation;
@@ -38,6 +39,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// What the start of a creation session works with.
+#[derive(Clone)]
 pub struct CreationParts {
     pub host: Arc<Host>,
     pub claude: String,
@@ -53,7 +55,10 @@ pub(crate) fn register_existing(
     far: Option<&SshDevice>,
     new: &mut NewProject,
 ) -> Result<u64, Refusal> {
-    let no_project = |why: String| Refusal::Refused(format!("the folder {} is not a project: {why}", new.folder));
+    let no_project = |why: String| {
+        let why = why.replace(&format!("{}/", new.folder), "");
+        Refusal::Refused(format!("cannot add: {}", why.replace(&new.folder, "the folder")))
+    };
     let (folder, name) = match far {
         None => {
             let files = load_project(Path::new(&new.folder)).map_err(no_project)?;
@@ -80,10 +85,10 @@ pub(crate) fn register_existing(
         register_at(core, &new.name, ProjectKind::Existing, &new.device, new.folder.clone())?;
         let listed = std::slice::from_ref(&new.connection);
         set_project_connections(core, &new.name, who.clone(), listed, &new.connection)
-            .map_err(|e| format!("the connection {}: {e:?}", new.connection))?;
+            .map_err(|e| format!("the connection {}: {e}", new.connection))?;
         if current_system(&new.name, core.events_after(0)).as_ref() != Some(&new.system) {
             switch_project_system(core, &new.name, who, &new.system)
-                .map_err(|e| format!("the system {}: {e:?}", new.system))?;
+                .map_err(|e| format!("the system {}: {e}", new.system))?;
         }
         let mut events = core.events_after(0).iter().rev().map(|r| r.event());
         let registered = events.find(|e| e.kind == "project_registered");
@@ -262,11 +267,20 @@ pub(crate) fn launch_recorded(
 fn prompt(events: &[Recorded], new: &NewProject) -> String {
     let devices = new.extra_devices.iter();
     let devices: Vec<String> = devices.map(|d| format!("{} ({})", d.device, d.folder)).collect();
+    let mut registered = registry(events).into_iter();
+    let existing = registered.any(|reg| reg.card.name == new.name && reg.card.kind == ProjectKind::Existing);
+    let opening = if existing {
+        existing_prompt(&new.name, &new.folder)
+    } else {
+        format!("Create the new project \"{}\" in the folder {}.", new.name, new.folder)
+    };
+    let idea = match new.idea.trim() {
+        "" => String::new(),
+        idea => format!("\nThe owner's idea: {idea}"),
+    };
     format!(
-        "Create the new project \"{}\" in the folder {}. It is built by the system \"{}\".\n\
-         Additional connections: {}.\nAdditional devices: {}.{}",
-        new.name,
-        new.folder,
+        "{opening} It is built by the system \"{}\".\n\
+         Additional connections: {}.\nAdditional devices: {}.{idea}{}",
         new.system,
         listed(&new.extra_connections),
         listed(&devices),
@@ -337,6 +351,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let record = launch_creation(&parts, &mut core, &new)?;
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -390,6 +405,7 @@ mod tests {
                 folder: "/work/far".into(),
             }],
             system: "web".into(),
+            idea: String::new(),
         };
         let missing = NewProject {
             folder: dir.0.join("none").to_string_lossy().into_owned(),
@@ -487,6 +503,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         for (system, model, asked_for) in [("cli", "model-o", "model-c"), ("web", "model-w", "model-w")] {
             set_system_role_model(&mut core, system, ModelRole::Center, model, "owner", "why", 1)?;
@@ -522,6 +539,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let plain = creation_start(&parts, core.events_after(0), &new)?.record;
         assert_eq!((plain.model.as_str(), plain.effort), ("model-c", Effort::Low));
@@ -563,7 +581,7 @@ mod tests {
         };
         let refused = add(&mut core, &dir.0);
         assert!(
-            matches!(&refused, Err(Refusal::Refused(why)) if why.contains("is not a project")),
+            matches!(&refused, Err(Refusal::Refused(why)) if why == "the folder is not a git repository"),
             "{refused:?}"
         );
         add(&mut core, &folder).map_err(|e| format!("{e:?}"))?;
@@ -591,6 +609,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let fresh = prompt(core.events_after(0), &new);
         for part in [
@@ -627,6 +646,51 @@ mod tests {
         let done = prompt(core.events_after(0), &new);
         assert!(!done.contains("template step"), "{done}");
         assert!(!done.contains(".kapel/template"), "{done}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_prompt_of_an_existing_project_asks_to_recover_it_and_a_new_one_to_create_it()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, folder) = sample("creationkind")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let who: Who = serde_json::from_value(json!({"role": "owner"}))?;
+        for (name, kind) in [("fresh", ProjectKind::New), ("old", ProjectKind::Existing)] {
+            let registered = register_event(core.events_after(0), name, kind, who.clone())?;
+            core.record(registered.ok_or("already registered")?.1)?;
+        }
+        let mut new = NewProject {
+            name: "old".into(),
+            connection: "conn-a".into(),
+            device: "local".into(),
+            folder: folder.to_string_lossy().into_owned(),
+            extra_connections: vec!["conn-b".into()],
+            extra_devices: Vec::new(),
+            system: "web".into(),
+            idea: String::new(),
+        };
+        let old = prompt(core.events_after(0), &new);
+        for part in [
+            "change no code",
+            "system \"web\"",
+            "conn-b",
+            "devices: none",
+            "template step",
+        ] {
+            assert!(old.contains(part), "{part}: {old}");
+        }
+        assert!(!old.contains("Create the new project"), "{old}");
+        assert!(!old.contains("owner's idea"), "{old}");
+        new.name = "fresh".into();
+        new.idea = "a shared shopping list".into();
+        let fresh = prompt(core.events_after(0), &new);
+        assert!(fresh.contains("\nThe owner's idea: a shared shopping list"), "{fresh}");
+        let opening = format!(
+            "Create the new project \"fresh\" in the folder {}. It is built",
+            new.folder
+        );
+        assert!(fresh.starts_with(&opening), "{fresh}");
+        assert!(!fresh.contains("recovered.toml"), "{fresh}");
         Ok(())
     }
 }

@@ -1,4 +1,4 @@
-//! The desk that re-baselines the requirements after a confirmed view change, in a thread of its own (R-046, R-028).
+//! The desk that re-baselines the requirements after a confirmed view change or a committed edit, in a thread of its own (R-046, R-028).
 
 use crate::projectfiles::load_project_or;
 use crate::viewpending::{pending, view_why};
@@ -12,10 +12,11 @@ use kapel_wire::planrebuild::from_journal;
 use kapel_wire::word::words_from_events;
 use sha2::{Digest, Sha256};
 use std::path::Path;
+use std::process::Command;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
-/// What a review was started for: the view id, the sha of the requirements and the number of owner words.
+/// What a review was started for: the view id (empty for a committed edit), the sha of the requirements and the number of owner words.
 type Key = (String, String, usize);
 
 /// The re-baseline review of one project, at most one at a time.
@@ -26,7 +27,7 @@ pub struct ViewRebase {
 }
 
 impl ViewRebase {
-    /// Joins a finished review and records its outcome, or starts one for the pending view; never waits for a review.
+    /// Joins a finished review and records its outcome, or starts one for the pending view or a committed edit; never waits for a review.
     pub fn advance(&mut self, core: &mut Core, project: &str, folder: &Path, env: &Arc<StepEnv>) {
         if let Some(handle) = self.running.take_if(|handle| handle.is_finished()) {
             match handle.join() {
@@ -51,9 +52,7 @@ impl ViewRebase {
             return;
         }
         let events = core.events_after(0).to_vec();
-        let Some(view) = pending(&events, project) else {
-            return;
-        };
+        let view = pending(&events, project);
         let Ok(files) = load_project_or(folder, |name| from_journal(&events, name)) else {
             return;
         };
@@ -61,10 +60,18 @@ impl ViewRebase {
         if entries(project, &events).last().is_none_or(|entry| entry.sha == sha) {
             return;
         }
-        let key = (view.id.clone(), sha, words_from_events(&events).len());
+        let id = view.as_ref().map(|view| view.id.clone()).unwrap_or_default();
+        let key = (id, sha, words_from_events(&events).len());
         if self.tried.as_ref() == Some(&key) {
             return;
         }
+        let (what, why) = match view {
+            Some(view) => (view.retelling, view_why(&view.id)),
+            None => match committed_subject(&files.repo, &files.file.requirements) {
+                Some(subject) => ("requirements changed".to_string(), subject),
+                None => return,
+            },
+        };
         self.tried = Some(key);
         let (folder, env) = (folder.to_path_buf(), Arc::clone(env));
         let who = Who {
@@ -74,9 +81,27 @@ impl ViewRebase {
             model: None,
         };
         self.running = Some(thread::spawn(move || {
-            make_rebaseline(&folder, &events, who, &view.retelling, &view_why(&view.id), &env)
+            make_rebaseline(&folder, &events, who, &what, &why, &env)
         }));
     }
+}
+
+/// The subject of the last commit that touched `file`; none while git shows an uncommitted change of it.
+fn committed_subject(repo: &Path, file: &str) -> Option<String> {
+    let git = |args: &[&str]| {
+        let mut git = Command::new("git");
+        git.arg("--no-optional-locks")
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .args(["--", file]);
+        let out = git.output().ok().filter(|out| out.status.success())?;
+        Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    if !git(&["status", "--porcelain"])?.is_empty() {
+        return None;
+    }
+    git(&["log", "-1", "--format=%s"]).filter(|subject| !subject.is_empty())
 }
 
 fn record_made(core: &mut Core, made: Made) -> Result<(), String> {
@@ -152,6 +177,39 @@ mod tests {
         impact(&mut core)?;
         settle(&mut ViewRebase::default(), &mut core, &dir, &env);
         assert_eq!(entries("demo", core.events_after(0)).len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_committed_edit_makes_baseline_two_and_an_uncommitted_one_none() -> Outcome {
+        let dir = Dir::new("viewrebase-commit")?;
+        let git = |args: &[&str]| -> Outcome {
+            let mut git = Command::new("git");
+            git.arg("-C")
+                .arg(&dir.0)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"]);
+            let status = git.args(["-c", "commit.gpgsign=false"]).args(args).status()?;
+            assert!(status.success(), "git {args:?}");
+            Ok(())
+        };
+        git(&["init", "-q"])?;
+        git(&["add", "requirements.md"])?;
+        git(&["commit", "-q", "-m", "first text"])?;
+        based(&dir, "old")?;
+        let mut core = core_of(&dir)?;
+        let env = Arc::new(stand_in(&dir.0, "pass")?);
+        let mut desk = ViewRebase::default();
+        let path = dir.0.join("requirements.md");
+        std::fs::write(&path, format!("{}\n", std::fs::read_to_string(&path)?))?;
+        settle(&mut desk, &mut core, &dir, &env);
+        assert_eq!(entries("demo", core.events_after(0)).len(), 1);
+        git(&["commit", "-q", "-a", "-m", "sharper wording"])?;
+        settle(&mut desk, &mut core, &dir, &env);
+        let last = entries("demo", core.events_after(0))
+            .pop()
+            .map(|e| (e.number, e.what, e.why));
+        let expected = (2, "requirements changed".to_string(), "sharper wording".to_string());
+        assert_eq!(last, Some(expected));
         Ok(())
     }
 }

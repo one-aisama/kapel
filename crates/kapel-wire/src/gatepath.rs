@@ -72,6 +72,61 @@ pub fn judging_signs(languages: Vec<LanguageSigns>) -> Vec<LanguageSigns> {
     }
 }
 
+/// The code, size and format steps of the real diff of the unit's commit at `tip`, each recorded
+/// as a fact of the journal; no gate result and no verdict.
+pub fn diff_steps(
+    core: &mut Core,
+    input: &GateInput,
+    tip: &Fingerprint,
+    limits: &kapel_plan::Settings,
+) -> Result<Vec<StepResult>, GatePathError> {
+    let events = core.events_after(0);
+    let (languages, change) = unit_judged_change(
+        events,
+        input.project,
+        input.unit,
+        input.repo,
+        (input.base, input.commit),
+    )?;
+    let raw = read_unit_raw_diff(input.repo, input.base, input.commit)?;
+    let signs = codegate::project_signs(input.repo, input.base, &languages)?;
+    let judged = judging_signs(languages);
+    let mut findings = codegate::find_weakenings(&change, &signs, &judged);
+    let reviewed = codegate::weakening_reviewed(core.events_after(0), input.project, input.unit, tip);
+    let on = codegate::weakening_check_on(core.events_after(0), input.project)?;
+    let mut steps = if on {
+        codegate::code_steps(&findings, reviewed)
+    } else {
+        Vec::new()
+    };
+    let mode = codegate::traceability_mode(core.events_after(0), input.project)?;
+    let marks = match mode.as_str() {
+        "off" => Vec::new(),
+        _ => codegate::system_marks(input.project, input.unit, core.events_after(0))?,
+    };
+    if !marks.is_empty() {
+        let applicable = codegate::touches_code(&change.diff, &judged, &marks);
+        findings.trace = if applicable {
+            let document = codegate::requirements_at(input.repo, input.base);
+            codegate::trace_findings(&marks, &document, input.parents, &change.diff)
+        } else {
+            vec!["not applicable: the unit changes no source or test file".to_string()]
+        };
+        let red = applicable && mode == "gate" && !findings.trace.is_empty();
+        let exit = Some(i32::from(red));
+        steps.push(StepResult {
+            name: codegate::TRACE_STEP.to_string(),
+            exit,
+        });
+    }
+    steps.extend(sizegate::size_steps(core, input, &raw, limits)?);
+    codegate::record_code_checks(core, input.project, input.unit, input.commit, &findings, &steps)?;
+    if !on {
+        codegate::record_switched_off(core, input.project, input.unit, input.commit)?;
+    }
+    Ok(steps)
+}
+
 /// Settles the unit by the mark of its commit over the required systems, made worse by the code
 /// checks of its real diff, size and formatting included; a diff or type signs that cannot be read
 /// settle nothing.
@@ -85,44 +140,7 @@ pub fn settle_unit_gate(
 ) -> Result<CommitSettled, GatePathError> {
     let tip = Fingerprint::of(input.commit, input.env_version);
     let required = required_systems(settings)?;
-    let events = core.events_after(0);
-    let (languages, change) = unit_judged_change(
-        events,
-        input.project,
-        input.unit,
-        input.repo,
-        (input.base, input.commit),
-    )?;
-    let raw = read_unit_raw_diff(input.repo, input.base, input.commit)?;
-    let signs = codegate::project_signs(input.repo, input.base, &languages)?;
-    let mut findings = codegate::find_weakenings(&change, &signs, &judging_signs(languages));
-    let reviewed = codegate::weakening_reviewed(core.events_after(0), input.project, input.unit, &tip);
-    let on = codegate::weakening_check_on(core.events_after(0), input.project)?;
-    let mut steps = if on {
-        codegate::code_steps(&findings, reviewed)
-    } else {
-        Vec::new()
-    };
-    let mode = codegate::traceability_mode(core.events_after(0), input.project)?;
-    let marks = match mode.as_str() {
-        "off" => Vec::new(),
-        _ => codegate::system_marks(input.project, input.unit, core.events_after(0))?,
-    };
-    if !marks.is_empty() {
-        let document = codegate::requirements_at(input.repo, input.base);
-        findings.trace = codegate::trace_findings(&marks, &document, input.parents, &change.diff);
-        let red = mode == "gate" && !findings.trace.is_empty();
-        let exit = Some(i32::from(red));
-        steps.push(StepResult {
-            name: codegate::TRACE_STEP.to_string(),
-            exit,
-        });
-    }
-    steps.extend(sizegate::size_steps(core, input, &raw, limits)?);
-    codegate::record_code_checks(core, input.project, input.unit, input.commit, &findings, &steps)?;
-    if !on {
-        codegate::record_switched_off(core, input.project, input.unit, input.commit)?;
-    }
+    let steps = diff_steps(core, input, &tip, limits)?;
     let mark = codegate::with_code_steps(&store.gate_mark(&tip, &required), &steps);
     settle_commit(core, input.project, input.unit, &mark, verdict, &tip).map_err(GatePathError::Move)
 }
@@ -361,6 +379,31 @@ mod tests {
     }
 
     #[test]
+    fn diff_steps_alone_judge_the_size_and_a_later_settle_keeps_the_step() -> Outcome {
+        let mut unit = Unit::new("steps-alone")?;
+        unit.limits.unit_size_limit = 0;
+        let input = GateInput {
+            project: "demo",
+            unit: "U-1",
+            repo: &unit.repo,
+            base: &unit.base,
+            commit: &unit.tip,
+            env_version: "1",
+            parents: &[],
+        };
+        let before = unit.core.events_after(0).len();
+        let tip = Fingerprint::of(&unit.tip, "1");
+        let steps = diff_steps(&mut unit.core, &input, &tip, &unit.limits)?;
+        let size = steps.iter().find(|s| s.name == SIZE_STEP);
+        assert_eq!(size.and_then(|s| s.exit), Some(1));
+        let mut added = unit.core.events_after(0).iter().skip(before);
+        assert!(added.all(|r| ["code_check", "size_excess"].contains(&r.event().kind.as_str())));
+        assert_eq!(unit.gate(0)?.2, json!([SIZE_STEP]));
+        assert_eq!(unit.size_records(), ["size_excess"]);
+        Ok(())
+    }
+
+    #[test]
     fn a_fix_round_within_tolerance_passes_and_is_recorded_once() -> Outcome {
         let mut unit = Unit::new("tolerance")?;
         (unit.limits.unit_size_limit, unit.limits.review_fix_tolerance) = (0, 1);
@@ -553,6 +596,39 @@ mod tests {
         assert_eq!(off.gate(0)?.2, json!([]));
         let steps = off.core.events_after(0).iter().filter_map(|r| r.event().data.clone());
         assert!(steps.into_iter().all(|d| d["step"] != "traceability"));
+        Ok(())
+    }
+
+    #[test]
+    fn traceability_is_not_applicable_without_a_changed_source_or_test_file() -> Outcome {
+        let not_applicable = json!(["not applicable: the unit changes no source or test file"]);
+        let lacking = json!(["finding: requirements | R-001 has no test naming it in this unit"]);
+        // The file the unit writes, or removes when there is no text.
+        let cases = [
+            ("gate", "notes.md", Some("a\n"), &not_applicable, json!([])),
+            ("report", "notes.md", Some("a\n"), &not_applicable, json!([])),
+            ("gate", "t.py", None, &lacking, json!(["traceability"])),
+            ("gate", "new.rs", Some("//! N.\n"), &lacking, json!(["traceability"])),
+        ];
+        for (mode, file, text, found, red) in cases {
+            let name = format!("applicable-{mode}-{file}");
+            // "report" is the default, which cannot be set over itself.
+            let set = (mode == "gate").then_some(("req_traceability", mode));
+            let mut unit = signed_unit(&name, &[], "", set)?;
+            unit.parents = vec!["R-001".to_string()];
+            unit.base = unit.tip.clone();
+            match text {
+                Some(text) => std::fs::write(unit.repo.join(file), text)?,
+                None => std::fs::remove_file(unit.repo.join(file))?,
+            }
+            unit.tip = commit(&unit.repo)?;
+            assert_eq!(unit.gate(0)?.2, red, "{name}");
+            let events = unit.core.events_after(0).iter().filter_map(|r| r.event().data.as_ref());
+            let step = events.into_iter().find(|d| d["step"] == "traceability");
+            let exit = i32::from(red != json!([]));
+            let expected = json!({"step": "traceability", "exit": exit, "findings": found});
+            assert_eq!(step, Some(&expected), "{name}");
+        }
         Ok(())
     }
 

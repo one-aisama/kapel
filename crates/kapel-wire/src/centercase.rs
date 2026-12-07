@@ -2,12 +2,14 @@
 
 use crate::centerplan::with_cuts;
 use crate::linestart::{open_run, queued_runs};
+use crate::outcomeview::with_outcomes;
 use crate::safetyheld::SAFETY_NET_HELD;
 use crate::safetynet::SAFETY_NET;
 use kapel_journal::{Event, Recorded, State, state::STATUS_KIND};
 use kapel_metrics::kind::{PLAN_CHANGE, RUN_FINISHED, RUN_QUEUED};
 use kapel_model::UnitStatus;
-use kapel_plan::PlanFile;
+use kapel_plan::{ItemOutcome, PlanFile};
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -35,8 +37,14 @@ pub enum CaseKind {
     Edit,
     /// A counter signal whose action was refused: the case's unit field holds the counter id (R-090).
     CounterRefused,
+    /// A reached counter whose action is due: the case's unit field holds the counter id (R-090).
+    CounterDue,
     /// A hot spot that held a unit for want of a safety net: the case's unit field holds the spot path (R-111).
     SafetyNet,
+    /// A version the owner said no to: the case's unit field holds `version:<number>` (R-081).
+    DeclinedVersion,
+    /// A unit in the list behind a dependency that was dropped or deferred: it would wait for ever (R-031).
+    DependencyDropped,
 }
 
 impl CaseKind {
@@ -54,7 +62,10 @@ impl CaseKind {
             Self::Redirected => "redirected",
             Self::Edit => "edit",
             Self::CounterRefused => "counter_refused",
+            Self::CounterDue => "counter_due",
             Self::SafetyNet => "safety_net",
+            Self::DeclinedVersion => "declined_version",
+            Self::DependencyDropped => "dependency_dropped",
         }
     }
 }
@@ -69,8 +80,9 @@ pub struct Case {
 
 /// The open cases of the project: at most one per plan unit, in plan order,
 /// then one per item of the current wave that has no unit, in item order,
-/// then one per proposed edit and one per refused counter signal, in journal order,
-/// then one per held spot that the plan has no safety-net item for.
+/// then one per proposed edit and one per refused or due counter signal, in journal order,
+/// then one per held spot that the plan has no safety-net item for,
+/// then one per declined version, in journal order.
 pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case> {
     let state = State::from_events(events);
     let handled = |case: &Case| {
@@ -82,6 +94,9 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
         })
     };
     let no_rules = no_rules(events, project, plan);
+    let view = with_cuts(plan, events, project);
+    // A deferred item may have left the plan file; its units are still dependencies.
+    let known = with_outcomes(&view, events, project);
     let units = plan.units.iter();
     let cases = units.filter_map(|u| {
         let question = questions(events, project, &u.id).find(|case| !handled(case));
@@ -89,12 +104,20 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
             let status = state.status_in(project, &u.id)?;
             case_of(events, project, &u.id, status).filter(|case| !handled(case))
         });
-        first.or_else(|| {
+        let behind = || {
+            let dead = dead_deps(events, project, &known, &u.id).into_iter();
+            let mut cases = dead.map(|(_, seq)| Case {
+                unit: u.id.clone(),
+                kind: CaseKind::DependencyDropped,
+                seq,
+            });
+            cases.find(|case| !handled(case))
+        };
+        first.or_else(behind).or_else(|| {
             let mut own = no_rules.iter().filter(|case| case.unit == u.id);
             own.find(|case| !handled(case)).cloned()
         })
     });
-    let view = with_cuts(plan, events, project);
     let empty = view
         .items
         .iter()
@@ -128,12 +151,16 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
     });
     let signals = events.iter().map(Recorded::event);
     let signals = signals.filter(|e| e.kind == "counter_reached" && e.project == project);
-    let refused = signals.filter_map(|e| {
+    let counted = signals.filter_map(|e| {
         let data = e.data.as_ref()?;
-        data.get("result")?.as_str()?.starts_with("refused").then_some(())?;
+        let kind = match data.get("result")?.as_str()? {
+            "due" => CaseKind::CounterDue,
+            result if result.starts_with("refused") => CaseKind::CounterRefused,
+            _ => return None,
+        };
         Some(Case {
             unit: data.get("counter")?.as_str()?.to_string(),
-            kind: CaseKind::CounterRefused,
+            kind,
             seq: e.seq,
         })
     });
@@ -152,15 +179,70 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
             seq: e.seq,
         })
     });
+    let noes = events.iter().map(Recorded::event);
+    let noes = noes.filter(|e| e.kind == "version_declined" && e.project == project);
+    let declined = noes.filter_map(|e| {
+        let version = e.data.as_ref()?.get("version")?.as_str()?;
+        Some(Case {
+            unit: format!("version:{version}"),
+            kind: CaseKind::DeclinedVersion,
+            seq: e.seq,
+        })
+    });
     cases
         .chain(
             uncomposed
                 .chain(edits)
-                .chain(refused)
+                .chain(counted)
                 .chain(held)
+                .chain(declined)
                 .filter(|case| !handled(case)),
         )
         .collect()
+}
+
+/// The dependencies that keep a unit in the list for ever, each with the seq of the event that dropped it or
+/// deferred its item; `plan` has the cuts applied, so that a cut dependency stands as its last part (R-031).
+pub(crate) fn dead_deps(events: &[Recorded], project: &str, plan: &PlanFile, unit: &str) -> Vec<(String, u64)> {
+    let state = State::from_events(events);
+    // As in give-out: a deferral holds back only a unit that still waits.
+    let waiting = |id: &str| {
+        matches!(
+            state.status_in(project, id),
+            None | Some(UnitStatus::InList | UnitStatus::WaitsSlot)
+        )
+    };
+    let Some(own) = plan.units.iter().find(|u| u.id == unit).filter(|_| waiting(unit)) else {
+        return Vec::new();
+    };
+    let dead = own.deps.iter().filter_map(|dep| {
+        let seq = match state.status_in(project, dep) {
+            Some(UnitStatus::Done | UnitStatus::Merged) => None,
+            Some(UnitStatus::Dropped) => last_seq(events, |e| {
+                e.kind == STATUS_KIND && e.project == project && e.unit.as_deref() == Some(dep)
+            }),
+            _ if waiting(dep) => {
+                // A unit of the deferred item itself is held with it, not behind it.
+                let other = plan.units.iter().find(|u| u.id == *dep && u.item != own.item);
+                other.and_then(|u| deferral(events, project, &u.item))
+            }
+            _ => None,
+        };
+        Some((dep.clone(), seq?))
+    });
+    dead.collect()
+}
+
+/// The seq of the outcome that holds the item deferred; as in give-out, any later outcome lifts it.
+fn deferral(events: &[Recorded], project: &str, item: &str) -> Option<u64> {
+    let mut back = events.iter().rev().map(Recorded::event);
+    let latest = back.find_map(|e| {
+        let data = e.data.as_ref().filter(|d| d["item"] == item)?;
+        let outcome = ItemOutcome::deserialize(&data["outcome"]).ok()?;
+        let ours = e.kind == "item_outcome" && e.project == project;
+        ours.then_some((outcome, e.seq))
+    });
+    latest.filter(|(o, _)| *o == ItemOutcome::Defer).map(|(_, seq)| seq)
 }
 
 /// For each tool, its first request under no rule in a unit of the plan, handled or not (R-006).
@@ -221,6 +303,15 @@ fn case_of(events: &[Recorded], project: &str, unit: &str, status: UnitStatus) -
     if let Some(seq) = redirected.filter(undecided) {
         return case(CaseKind::Redirected, seq);
     }
+    // The owner's answer on a held unit is for the center to read (R-048).
+    if let Some(held) = last_seq(events, |e| ours(e, "unit_held")) {
+        let answer = last_seq(events, |e| {
+            e.seq > held && e.kind == "inbox_item_answered" && says(e, "unit_to_release", unit)
+        });
+        if let Some(answer) = answer.filter(undecided).filter(|_| !closed) {
+            return case(CaseKind::Answered, answer);
+        }
+    }
     // An asked question comes first: the unit waits for the answer, then for the center to read it.
     let asked = last_seq(events, |e| ours(e, "center_decision") && says(e, "outcome", "ask"));
     if let Some(asked) = asked {
@@ -252,7 +343,14 @@ fn case_of(events: &[Recorded], project: &str, unit: &str, status: UnitStatus) -
             case(CaseKind::RunFailed, moved.max(latest(RUN_FINISHED)?))
         }
         UnitStatus::InMergeQueue => {
-            let blocked = last_seq(events, |e| e.seq > moved && ours(e, "merge_blocked"))?;
+            // A files list is the owner's dirty checkout: the merge tries again by itself.
+            let dirty = |e: &Event| {
+                e.data
+                    .as_ref()
+                    .and_then(|d| d.get("files"))
+                    .is_some_and(Value::is_array)
+            };
+            let blocked = last_seq(events, |e| e.seq > moved && ours(e, "merge_blocked") && !dirty(e))?;
             case(CaseKind::MergeBlocked, blocked)
         }
         UnitStatus::WaitsAnswer => {
@@ -275,6 +373,7 @@ fn last_seq(events: &[Recorded], wanted: impl Fn(&Event) -> bool) -> Option<u64>
 mod tests {
     use super::*;
     use crate::base::draft_in;
+    use crate::centerfacts::case_prompt;
     use crate::runevents::{record_run_finished, record_run_queued, record_run_started};
     use crate::status::{record_move_in, status_event_in};
     use crate::testdir::TestDir;
@@ -560,6 +659,27 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
     }
 
     #[test]
+    fn a_merge_held_by_a_dirty_checkout_is_no_case() -> R {
+        let (_dir, mut core) = journal("dirty")?;
+        moves(&mut core, "U-1", &[InList, Running, AtGate, InMergeQueue])?;
+        let dirty = json!({"reason": "dirty checkout", "files": ["a.rs"]});
+        note(&mut core, "merge_blocked", "kapel", "U-1", dirty.clone())?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        let other = note(
+            &mut core,
+            "merge_blocked",
+            "kapel",
+            "U-1",
+            json!({"reason": "conflict"}),
+        )?;
+        let open = [format!("U-1 merge_blocked {other}")];
+        assert_eq!(cases(&core, "kapel")?, open);
+        note(&mut core, "merge_blocked", "kapel", "U-1", dirty)?;
+        assert_eq!(cases(&core, "kapel")?, open);
+        Ok(())
+    }
+
+    #[test]
     fn an_asked_unit_waits_then_is_answered_until_the_next_decision() -> R {
         let (_dir, mut core) = journal("asked")?;
         let stuck = moves(&mut core, "U-1", &[InList, Running, Stuck])?;
@@ -590,6 +710,50 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
         note(&mut core, "inbox_item_answered", "kapel", "U-1", release("U-1"))?;
         moves(&mut core, "U-1", &[InList, Running, AtGate, InMergeQueue, Merged])?;
         assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_held_unit_is_stuck_until_the_answer_and_then_answered_until_decided() -> R {
+        let (_dir, mut core) = journal("held")?;
+        let stuck = moves(&mut core, "U-1", &[InList, Running, Stuck])?;
+        let stuck = [format!("U-1 stuck {stuck}")];
+        let release = json!({"unit_to_release": "U-1"});
+        note(&mut core, "inbox_item_answered", "kapel", "", release.clone())?;
+        note(&mut core, "unit_held", "kapel", "U-1", json!({}))?;
+        assert_eq!(cases(&core, "kapel")?, stuck);
+        let answer = note(&mut core, "inbox_item_answered", "kapel", "", release.clone())?;
+        assert_eq!(cases(&core, "kapel")?, [format!("U-1 answered {answer}")]);
+        note(
+            &mut core,
+            "center_decision",
+            "kapel",
+            "U-1",
+            json!({"outcome": "rework"}),
+        )?;
+        assert_eq!(cases(&core, "kapel")?, stuck);
+        note(&mut core, "unit_held", "kapel", "U-1", json!({}))?;
+        note(&mut core, "inbox_item_answered", "kapel", "", release)?;
+        moves(&mut core, "U-1", &[InList, Running, AtGate, InMergeQueue, Merged])?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn each_declined_version_is_a_case_until_decided_or_given_up() -> R {
+        let (_dir, mut core) = journal("declined")?;
+        let data = json!({"version": "1.2.0", "reason": "slow"});
+        let first = note(&mut core, "version_declined", "kapel", "", data.clone())?;
+        let second = note(&mut core, "version_declined", "kapel", "", data)?;
+        let both = [first, second].map(|seq| format!("version:1.2.0 declined_version {seq}"));
+        assert_eq!(cases(&core, "kapel")?, both);
+        assert!(cases(&core, "other")?.is_empty());
+        for (kind, cause, left) in [("center_decision", first, &both[1..]), ("center_gave_up", second, &[])] {
+            let mut event = draft_in("kapel", kind, Role::Program, Some("version:1.2.0"), json!({}));
+            event.cause = Some(cause);
+            core.record(event)?;
+            assert_eq!(cases(&core, "kapel")?, left);
+        }
         Ok(())
     }
 
@@ -627,6 +791,52 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
         gave_up.cause = Some(other);
         core.record(gave_up)?;
         assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_behind_a_dropped_or_deferred_dependency_is_one_case_per_event() -> R {
+        let (_dir, mut core) = journal("dependency")?;
+        let text = "wave=1
+item=[{id='P',title='t',wave=1},{id='Q',title='t',wave=1}]
+unit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,deps=['U-2','U-3']},\
+{id='U-2',item='P',title='t',what='w',files=[],size=1},{id='U-3',item='Q',title='t',what='w',files=[],size=1}]";
+        let plan = parse_plan(text).map_err(|e| format!("{e:?}"))?;
+        let found = |core: &Core| open_cases(core.events_after(0), "kapel", &plan);
+        let behind = |seq| Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::DependencyDropped,
+            seq,
+        };
+        // The units of Q and P are all composed, so no other case is open.
+        assert!(found(&core).is_empty());
+        let gone = json!({"status": UnitStatus::Dropped});
+        let dropped = note(&mut core, STATUS_KIND, "kapel", "U-2", gone)?;
+        let deferred = json!({"item": "Q", "outcome": "defer"});
+        let deferred = note(&mut core, "item_outcome", "kapel", "", deferred)?;
+        for (seq, dep) in [(dropped, "U-2"), (deferred, "U-3")] {
+            let case = behind(seq);
+            assert_eq!(found(&core), std::slice::from_ref(&case));
+            let facts = case_prompt(core.events_after(0), "kapel", &plan, &case, &[], "/code");
+            let want = format!("Unit U-1 waits for {dep}, which is dropped or deferred");
+            assert!(facts.contains(&want), "{facts}");
+            assert!(facts.contains("withdraw, cut or ask"), "{facts}");
+            let mut decided = draft_in("kapel", "center_decision", Role::Center, Some("U-1"), json!({}));
+            decided.cause = Some(seq);
+            core.record(decided)?;
+        }
+        assert!(found(&core).is_empty());
+        let again = json!({"item": "Q", "outcome": "defer"});
+        let again = note(&mut core, "item_outcome", "kapel", "", again)?;
+        assert_eq!(found(&core), [behind(again)]);
+        moves(&mut core, "U-1", &[InList, Running])?;
+        assert!(found(&core).is_empty());
+        // A dependency that already runs will finish, though its item is deferred.
+        let (_dir, mut core) = journal("dependency-running")?;
+        moves(&mut core, "U-3", &[InList, Running])?;
+        let late = json!({"item": "Q", "outcome": "defer"});
+        note(&mut core, "item_outcome", "kapel", "", late)?;
+        assert!(found(&core).is_empty());
         Ok(())
     }
 }

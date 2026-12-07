@@ -1,48 +1,112 @@
 //! Tells the owner once about each failure of a gate step of a unit, or the Skeleton step, red or no result (R-017, R-058).
 
 use std::collections::BTreeSet;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use kapel_core::core::Core;
 use kapel_gate::steps::outcome_of;
 use kapel_gate::testoutcome::parse_outcomes;
 use kapel_model::RunOutcome;
+use kapel_runs::local::LIMITER_BUSY;
 use kapel_wire::inbox::record_item;
 use kapel_word::{InboxItem, InboxKind};
 
+use crate::findingsjournal::NOT_STARTED;
+
 const LINES: usize = 8;
 const CHARS: usize = 600;
+/// How long a step must be unable to start for a busy limiter before the owner is told.
+const BUSY_WAIT_MS: u64 = 30 * 60 * 1000;
 
 /// Raises the notification of this failure of `step` of `subject`, unless the journal ever held it,
-/// answered or withdrawn since or not. `tail` must already be free of secrets.
+/// answered or withdrawn since or not. `tail` must already be free of secrets. A busy run limiter is
+/// told only after [`BUSY_WAIT_MS`], once for each wait.
 pub(crate) fn tell(core: &mut Core, project: &str, subject: &str, step: &str, exit: Option<i32>, tail: &str) {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let now = u64::try_from(since.as_millis()).unwrap_or(u64::MAX);
+    tell_at(core, (project, subject, step), exit, tail, now);
+}
+
+/// [`tell`] at the time `now_ms`.
+fn tell_at(core: &mut Core, (project, subject, step): (&str, &str, &str), exit: Option<i32>, tail: &str, now_ms: u64) {
     let ended = match outcome_of(exit) {
         RunOutcome::Red => "Gate red",
         _ => "Gate has no result",
     };
-    let id = format!("gate/{project}/{subject}/{step}/{:016x}", fingerprint(ended, tail));
+    let mark = if exit.is_none() && is_busy(tail) {
+        let Some(since) = busy_since(core, project, subject, step) else {
+            return;
+        };
+        if now_ms.saturating_sub(since) < BUSY_WAIT_MS {
+            return;
+        }
+        format!("busy-{since}")
+    } else {
+        format!("{:016x}", fingerprint(ended, tail))
+    };
+    let id = format!("gate/{project}/{subject}/{step}/{mark}");
+    let title = format!("{ended}: {subject}, step {step}\n{}", last(tail));
+    raise(core, project, &id, &title, subject);
+}
+
+/// Raises the owner item `id` about `subject`, unless the journal ever held it; a failure is only printed.
+pub(crate) fn raise(core: &mut Core, project: &str, id: &str, title: &str, subject: &str) {
     let raised = core
         .events_after(0)
         .iter()
         .map(|recorded| recorded.event())
-        .any(|event| {
-            event.kind == "inbox_item_added" && event.data.as_ref().is_some_and(|data| data["id"] == id.as_str())
-        });
+        .any(|event| event.kind == "inbox_item_added" && event.data.as_ref().is_some_and(|data| data["id"] == id));
     if raised {
         return;
     }
-    let title = format!("{ended}: {subject}, step {step}\n{}", last(tail));
-    let item = InboxItem::new(&id, project, InboxKind::CenterQuestion, &title, subject);
+    let item = InboxItem::new(id, project, InboxKind::CenterQuestion, title, subject);
     if let Err(error) = item
         .map_err(|error| format!("{error:?}"))
         .and_then(|item| record_item(core, &item).map_err(|error| error.to_string()))
     {
-        eprintln!("kapel: cannot tell the owner about the gate of {subject}: {error}");
+        eprintln!("kapel: cannot tell the owner about {subject}: {error}");
     }
 }
 
+fn is_busy(output: &str) -> bool {
+    let text = output.strip_prefix(NOT_STARTED);
+    text.is_some_and(|text| text.starts_with(LIMITER_BUSY))
+}
+
+/// The journal time of the first busy end of `step` of `unit` since a gate run or a gate result of
+/// the unit last had a real outcome of the step.
+fn busy_since(core: &Core, project: &str, unit: &str, step: &str) -> Option<u64> {
+    let mut since = None;
+    for recorded in core.events_after(0) {
+        let event = recorded.event();
+        let Some(data) = event.data.as_ref() else {
+            continue;
+        };
+        if event.project != project || event.unit.as_deref() != Some(unit) {
+            continue;
+        }
+        let busy = data["step"] == step && data["output"].as_str().is_some_and(is_busy);
+        if event.kind == "gate_step_output" && busy {
+            since.get_or_insert(recorded.at_ms());
+        }
+        let failed = data["failed_steps"].as_array();
+        let red = failed.is_some_and(|names| names.iter().any(|name| name == step));
+        if event.kind == "gate_result" && (data["outcome"] == "green" || red) {
+            since = None;
+        }
+        // A step may run green in a gate that a later step ends red or with no result.
+        let mut tests = data["tests"].as_array().into_iter().flatten();
+        let ran = tests.any(|test| test["name"] == step && !test["exit"].is_null());
+        if event.kind == "gate_tests_finished" && ran {
+            since = None;
+        }
+    }
+    since
+}
+
 /// What makes two failures the same one: the names of the failing tests, or else how the step ended
-/// and its shown lines without the words that hold a digit. FNV-1a, so no Rust version changes it.
-fn fingerprint(ended: &str, output: &str) -> u64 {
+/// and its last lines, before the character cut, without the words that hold a digit. FNV-1a, so no Rust version changes it.
+pub(crate) fn fingerprint(ended: &str, output: &str) -> u64 {
     let mut names: BTreeSet<String> = parse_outcomes(output)
         .into_iter()
         .filter_map(|(name, pass)| (!pass).then_some(name))
@@ -59,8 +123,8 @@ fn fingerprint(ended: &str, output: &str) -> u64 {
         }
     }
     let text = if names.is_empty() {
-        let shown = last(output);
-        let words = shown.split_whitespace();
+        let lines = last_lines(output);
+        let words = lines.split_whitespace();
         let kept = words.filter(|word| !word.contains(|c: char| c.is_ascii_digit()));
         format!("{ended}\n{}", kept.collect::<Vec<_>>().join(" "))
     } else {
@@ -71,10 +135,15 @@ fn fingerprint(ended: &str, output: &str) -> u64 {
     })
 }
 
+/// The last [`LINES`] lines of `output`, of any length.
+fn last_lines(output: &str) -> String {
+    let lines: Vec<&str> = output.trim_end().lines().collect();
+    lines[lines.len().saturating_sub(LINES)..].join("\n")
+}
+
 /// The last lines of `output`, within both limits.
 fn last(output: &str) -> String {
-    let lines: Vec<&str> = output.trim_end().lines().collect();
-    let kept = lines[lines.len().saturating_sub(LINES)..].join("\n");
+    let kept = last_lines(output);
     let skip = kept.chars().count().saturating_sub(CHARS);
     kept.chars().skip(skip).collect()
 }
@@ -149,6 +218,18 @@ mod tests {
     }
 
     #[test]
+    fn a_long_output_is_told_once_though_its_timing_moves_the_cut() -> R {
+        let dir = TestDir::new("kapel-gatenotice", "cut")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for time in ["7s", "1234.567s"] {
+            let output = format!("{}after {time}", "word ".repeat(200));
+            tell(&mut core, "demo", "U-1", "test", Some(1), &output);
+        }
+        assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
+        Ok(())
+    }
+
+    #[test]
     fn a_no_result_end_says_so() -> R {
         let dir = TestDir::new("kapel-gatenotice", "no-result")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
@@ -163,6 +244,57 @@ mod tests {
         let expected = format!("Gate has no result: U-1, step test\n{}", "x".repeat(CHARS));
         assert_eq!(waiting.len(), 1);
         assert_eq!(waiting[0].title, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn a_busy_step_is_told_once_and_only_after_30_minutes() -> R {
+        let dir = TestDir::new("kapel-gatenotice", "busy")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let journal = FindingsJournal::default();
+        let text = format!("{LIMITER_BUSY} (exit 78)");
+        let missed = [Unstarted {
+            step: "test".to_owned(),
+            text: text.clone(),
+        }];
+        let output = format!("{NOT_STARTED}{text}");
+        let of = ("demo", "U-1", "test");
+        let waiting = |core: &Core| waiting_from_events(core.events_after(0));
+        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate(None), &missed));
+        journal.record(&mut core, "demo");
+        assert_eq!(waiting(&core).len(), 0);
+        let first = core.events_after(0).last().map_or(0, |recorded| recorded.at_ms());
+        tell_at(&mut core, of, None, &output, first + BUSY_WAIT_MS - 1);
+        assert_eq!(waiting(&core).len(), 0);
+        for later in [0, 1] {
+            tell_at(&mut core, of, None, &output, first + BUSY_WAIT_MS + later);
+        }
+        assert_eq!(waiting(&core).len(), 1);
+        let title = format!("Gate has no result: U-1, step test\n{output}");
+        assert_eq!(waiting(&core)[0].title, title);
+        let mut result = crate::recover::program_event("demo", "gate_result", Some("U-1"));
+        result.data = Some(serde_json::json!({"outcome": "green", "failed_steps": []}));
+        core.record(result)?;
+        assert_eq!(busy_since(&core, "demo", "U-1", "test"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_step_that_ran_in_a_gate_ends_its_wait() -> R {
+        let dir = TestDir::new("kapel-gatenotice", "ran")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let output = format!("{NOT_STARTED}{LIMITER_BUSY} (exit 78)");
+        let mut busy = crate::recover::program_event("demo", "gate_step_output", Some("U-1"));
+        busy.data = Some(serde_json::json!({"step": "test", "output": output}));
+        core.record(busy)?;
+        let first = core.events_after(0).last().map_or(0, |recorded| recorded.at_ms());
+        let mut ran = crate::recover::program_event("demo", "gate_tests_finished", Some("U-1"));
+        let tests = serde_json::json!([{"name": "test", "exit": 0}, {"name": "unit check", "exit": 1}]);
+        ran.data = Some(serde_json::json!({"tests": tests}));
+        core.record(ran)?;
+        let of = ("demo", "U-1", "test");
+        tell_at(&mut core, of, None, &output, first + BUSY_WAIT_MS);
+        assert_eq!(waiting_from_events(core.events_after(0)).len(), 0);
         Ok(())
     }
 

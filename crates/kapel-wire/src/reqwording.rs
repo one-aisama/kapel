@@ -28,9 +28,26 @@ pub enum ReqWordingError {
     Data { id: String, error: DataError },
 }
 
+/// Russian when most letters of the text are Cyrillic, else English.
+fn language_of(text: &str) -> &'static str {
+    let letters = || text.chars().filter(|c| c.is_alphabetic());
+    let cyrillic = letters().filter(|c| ('\u{0400}'..='\u{04FF}').contains(c)).count();
+    if cyrillic * 2 > letters().count() {
+        "russian"
+    } else {
+        "english"
+    }
+}
+
 /// The union of the lists of the project's system for the requirements language that fit no stack or
-/// one of the stacks; none when the project has no system or no list matches.
-pub fn lists(events: &[Recorded], project: &str, stacks: &[String]) -> Result<Option<Lists>, ReqWordingError> {
+/// one of the stacks; none when the project has no system or no list matches. The language `project`
+/// is the one the requirements text is written in (R-156).
+pub fn lists(
+    events: &[Recorded],
+    project: &str,
+    requirements: &str,
+    stacks: &[String],
+) -> Result<Option<Lists>, ReqWordingError> {
     let Some(name) = current_system(project, events) else {
         return Ok(None);
     };
@@ -41,7 +58,10 @@ pub fn lists(events: &[Recorded], project: &str, stacks: &[String]) -> Result<Op
     let Some(Value::Words(words)) = language.map(|e| &e.setting.current) else {
         return Ok(None);
     };
-    let language = words.first().map(|w| w.to_lowercase()).unwrap_or_default();
+    let mut language = words.first().map(|w| w.to_lowercase()).unwrap_or_default();
+    if language == "project" {
+        language = language_of(requirements).to_string();
+    }
     let store = systems_from_journal(events).map_err(ReqWordingError::Systems)?;
     let entry = store.get(&name).ok_or(ReqWordingError::Unknown(name))?;
     let stacks: Vec<String> = stacks.iter().map(|s| s.to_lowercase()).collect();
@@ -102,7 +122,7 @@ mod tests {
         element(id, ElementKind::Data, &text)
     }
 
-    fn open(dir: &TestDir, with_system: bool) -> Result<Core, Box<dyn std::error::Error>> {
+    fn open(dir: &TestDir, default: Option<&str>) -> Result<Core, Box<dyn std::error::Error>> {
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let who = |role| Who {
             role,
@@ -112,12 +132,14 @@ mod tests {
         };
         let card = register(1, "p", ProjectKind::New, &package()).map_err(|e| format!("{e:?}"))?;
         core.record(registration_event(&card, who(Role::Owner))?)?;
-        if with_system {
-            let language = "name = 'req_wording_language'\ngroup = 'requirements'\ndomain = 'words'\n\
-                            default = ['English']\nreason = 'one language'\n";
+        if let Some(default) = default {
+            let language = format!(
+                "name = 'req_wording_language'\ngroup = 'requirements'\ndomain = 'words'\n\
+                 default = ['{default}']\nreason = 'one language'\n"
+            );
             let mut web = system();
             web.package.elements = vec![
-                element("req_wording_language", ElementKind::Setting, language),
+                element("req_wording_language", ElementKind::Setting, &language),
                 wording("en", "english", "", "fast"),
                 wording("en-rust", "english", "stack = 'Rust'\n", "borrow"),
                 wording("ru", "russian", "", "bystro"),
@@ -138,13 +160,13 @@ mod tests {
     fn the_language_list_alone_then_a_stack_list_for_its_stack_and_no_second_language()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("reqwording", "lists")?;
-        let core = open(&dir, true)?;
+        let core = open(&dir, Some("English"))?;
         let events = core.events_after(0);
         let words = |v: &str| vec![v.to_string()];
-        let alone = lists(events, "p", &[])?;
+        let alone = lists(events, "p", "", &[])?;
         assert_eq!(alone.as_ref().map(|l| &l.vague), Some(&words("fast")));
-        assert_eq!(lists(events, "p", &words("go"))?, alone);
-        let rust = lists(events, "p", &words("rust"))?.ok_or("no lists")?;
+        assert_eq!(lists(events, "p", "", &words("go"))?, alone);
+        let rust = lists(events, "p", "", &words("rust"))?.ok_or("no lists")?;
         assert_eq!(rust.vague, ["fast", "borrow"]);
         assert_eq!(rust.how, ["fast-how", "borrow-how"]);
         Ok(())
@@ -153,8 +175,24 @@ mod tests {
     #[test]
     fn no_system_gives_none() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("reqwording", "none")?;
-        let core = open(&dir, false)?;
-        assert_eq!(lists(core.events_after(0), "p", &[])?, None);
+        let core = open(&dir, None)?;
+        assert_eq!(lists(core.events_after(0), "p", "", &[])?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn the_project_language_is_the_one_of_the_requirements_text() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("reqwording", "project")?;
+        let core = open(&dir, Some("project"))?;
+        // The requirements text, and the vague word of its language.
+        let cases = [
+            ("a task is added \u{0434}\u{0430}", "fast"),
+            ("\u{0437}\u{0430}\u{0434}\u{0430}\u{0447}\u{0430} API", "bystro"),
+        ];
+        for (text, vague) in cases {
+            let found = lists(core.events_after(0), "p", text, &[])?.ok_or("no lists")?;
+            assert_eq!(found.vague, [vague]);
+        }
         Ok(())
     }
 }

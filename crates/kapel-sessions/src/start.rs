@@ -11,6 +11,7 @@ use crate::stream::{NewEvent, new_event};
 use crate::workerinput::{InputError, WorkerInput, check_worker_input};
 use kapel_env::codeprompt::prompt_section_for;
 use kapel_env::coderules::CodeRules;
+use kapel_env::datadecl::TestMarkSpec;
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::{PlanFile, Unit};
 use serde_json::json;
@@ -130,6 +131,19 @@ pub fn start_executor(
     rules: &CodeRules,
     line_cap: Option<&mut RunCap>,
 ) -> Result<Started, Box<Refused>> {
+    start_executor_marked(req, project, unit_id, plan, statuses, (rules, &[]), line_cap)
+}
+
+/// [`start_executor`] whose task names the test marks the project's system declares (R-149).
+pub fn start_executor_marked(
+    req: WorkerRequest,
+    project: &str,
+    unit_id: &str,
+    plan: &PlanFile,
+    statuses: &HashMap<String, UnitStatus>,
+    (rules, marks): (&CodeRules, &[TestMarkSpec]),
+    line_cap: Option<&mut RunCap>,
+) -> Result<Started, Box<Refused>> {
     let record = admit(req, Role::Executor, project, unit_id)?;
     let checked = given_out(plan, statuses, unit_id)
         .map_err(StartError::Task)
@@ -141,7 +155,7 @@ pub fn start_executor(
         });
     match checked {
         Ok(unit) => Ok(Started {
-            prompt: prompt(plan, unit, rules),
+            prompt: prompt(plan, unit, rules, marks),
             write_roots: vec![PathBuf::from(&record.folder)],
             record,
         }),
@@ -153,13 +167,15 @@ pub fn start_executor(
 const HAND_IN: &str = "## Hand-in\n\n\
 Work in the current folder. When the check of the unit passes, commit all the work on the current branch; \
 do not create or switch branches. Leave the working tree clean, then end the turn. \
+A test with skeleton in its file or test name is a placeholder; when your unit builds real behaviour it checked, \
+delete it and add a real test in the same change. \
 The program reads the commit itself, so you do not need to report a hash. \
 If the owner's view needed for the unit is unclear or not described, do not guess; \
 end the turn with a final text whose first line is UNCLEAR: followed by the question.";
 
 /// The line naming the requirement ids among the parents of the unit's plan item, with the test mark the gate
 /// reads (R-149); nothing when there are none.
-fn requirements_line(plan: &PlanFile, unit: &Unit) -> String {
+fn requirements_line(plan: &PlanFile, unit: &Unit, marks: &[TestMarkSpec]) -> String {
     let is_requirement = |id: &&String| {
         let number = id.strip_prefix("R-").unwrap_or("");
         !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
@@ -170,18 +186,39 @@ fn requirements_line(plan: &PlanFile, unit: &Unit) -> String {
         .flat_map(|item| item.parent.iter().filter(is_requirement))
         .map(String::as_str)
         .collect();
-    let Some(first) = ids.first() else {
+    if ids.is_empty() {
         return String::new();
-    };
+    }
+    let ids = ids.join(", ");
+    let forms = mark_forms(unit, marks, &ids);
     format!(
-        "\nRequirements: {} (docs of the project). The gate wants, for each of them whose Check is a test, \
-a test of this unit with a comment line naming it: covers: {first}",
-        ids.join(", ")
+        "\nRequirements: {ids} (docs of the project). For each of them whose Check is a test, the commit of this \
+unit must add, in a test file, a comment line of exactly this form next to the test the unit adds or changes: \
+{forms}. \
+A mark that is already in the file does not count, so add the line again."
     )
 }
 
+/// The mark lines of the languages of the unit's files, of every declared mark when none of them fits;
+/// the usual `covers:` lines when the system declares no mark.
+fn mark_forms(unit: &Unit, marks: &[TestMarkSpec], ids: &str) -> String {
+    if marks.is_empty() {
+        return format!("`# covers: {ids}` in Python, `// covers: {ids}` in Rust and TypeScript");
+    }
+    let fits = |mark: &&TestMarkSpec| {
+        let mut extensions = unit.files.iter().filter_map(|f| f.rsplit_once('.'));
+        extensions.any(|(_, ext)| mark.extensions.iter().any(|x| x == ext))
+    };
+    let mut chosen: Vec<&TestMarkSpec> = marks.iter().filter(fits).collect();
+    if chosen.is_empty() {
+        chosen = marks.iter().collect();
+    }
+    let form = |mark: &&TestMarkSpec| format!("`{} {ids}` in {} (after its comment sign)", mark.marker, mark.language);
+    chosen.iter().map(form).collect::<Vec<_>>().join(", ")
+}
+
 /// The starting prompt of an executor: its unit, how to hand in, then the code rules of the project, if any.
-fn prompt(plan: &PlanFile, unit: &Unit, rules: &CodeRules) -> String {
+fn prompt(plan: &PlanFile, unit: &Unit, rules: &CodeRules, marks: &[TestMarkSpec]) -> String {
     let mut text = format!(
         "Unit {}: {}\n{}\nFiles: {}\nCheck: {}{}\n\n{HAND_IN}",
         unit.id,
@@ -189,7 +226,7 @@ fn prompt(plan: &PlanFile, unit: &Unit, rules: &CodeRules) -> String {
         unit.what,
         unit.files.join(", "),
         unit.check,
-        requirements_line(plan, unit)
+        requirements_line(plan, unit, marks)
     );
     if let Some(section) = prompt_section_for(rules, unit.size) {
         text.push_str("\n\n");
@@ -282,6 +319,8 @@ unit = [
     const TASK: &str = "Unit U-001: One\ndo one\nFiles: a.rs, b.rs\nCheck: run it\n\n## Hand-in\n\n\
 Work in the current folder. When the check of the unit passes, commit all the work on the current branch; \
 do not create or switch branches. Leave the working tree clean, then end the turn. \
+A test with skeleton in its file or test name is a placeholder; when your unit builds real behaviour it checked, \
+delete it and add a real test in the same change. \
 The program reads the commit itself, so you do not need to report a hash. \
 If the owner's view needed for the unit is unclear or not described, do not guess; \
 end the turn with a final text whose first line is UNCLEAR: followed by the question.";
@@ -319,6 +358,7 @@ end the turn with a final text whose first line is UNCLEAR: followed by the ques
         assert_eq!(got.error, error);
     }
 
+    // covers: R-054
     #[test]
     fn prompt_without_rules_is_the_task_and_the_folder_is_the_write_root() {
         let got = start(request(), "U-001", &rules(&[]), None).expect("started");
@@ -327,17 +367,43 @@ end the turn with a final text whose first line is UNCLEAR: followed by the ques
         assert_eq!(got.record.number, "S-1");
     }
 
-    // covers: R-005, R-149
+    // covers: R-005, R-058, R-149
     #[test]
     fn prompt_names_the_requirement_parents_of_the_item_and_the_test_mark() {
         let item = r#"item = [{ id = "P-001", title = "t", parent = ["P-000", "R-001", "R-002"], wave = 1 }]"#;
         let plan = parse_plan(&format!("{PLAN}{item}")).expect("plan");
         let statuses = HashMap::from([("U-001".to_string(), UnitStatus::Running)]);
         let got = start_executor(request(), "p", "U-001", &plan, &statuses, &rules(&[]), None).expect("started");
-        let line = "Requirements: R-001, R-002 (docs of the project). The gate wants, for each of them whose Check \
-is a test, a test of this unit with a comment line naming it: covers: R-001";
+        let line = "Requirements: R-001, R-002 (docs of the project). For each of them whose Check is a test, the \
+commit of this unit must add, in a test file, a comment line of exactly this form next to the test the unit adds or \
+changes: `# covers: R-001, R-002` in Python, `// covers: R-001, R-002` in Rust and TypeScript. A mark that is \
+already in the file does not count, so add the line again.";
         let want = TASK.replace("Check: run it", &format!("Check: run it\n{line}"));
         assert_eq!(got.prompt, want);
+    }
+
+    // covers: R-149
+    #[test]
+    fn prompt_names_the_marker_the_system_declares_for_the_languages_of_the_files() {
+        let item = r#"item = [{ id = "P-001", title = "t", parent = ["R-001"], wave = 1 }]"#;
+        let plan = parse_plan(&format!("{PLAN}{item}")).expect("plan");
+        let statuses = HashMap::from([("U-001".to_string(), UnitStatus::Running)]);
+        let mark = |language: &str, ext: &str, marker: &str| TestMarkSpec {
+            language: language.into(),
+            extensions: vec![ext.into()],
+            marker: marker.into(),
+        };
+        let (rust, go) = (mark("rust", "rs", "checks:"), mark("go", "go", "proves:"));
+        let rules = rules(&[]);
+        let named = |marks: &[TestMarkSpec]| {
+            let data = (&rules, marks);
+            let got = start_executor_marked(request(), "p", "U-001", &plan, &statuses, data, None);
+            got.expect("started").prompt
+        };
+        let prompt = named(&[rust, go.clone()]);
+        assert!(prompt.contains("changes: `checks: R-001` in rust (after its comment sign). A mark"));
+        assert!(!prompt.contains("covers:") && !prompt.contains("proves:"));
+        assert!(named(&[go]).contains("`proves: R-001` in go"));
     }
 
     #[test]

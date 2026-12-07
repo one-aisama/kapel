@@ -6,6 +6,7 @@ use kapel_model::Role;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeSet;
+use std::fmt;
 
 /// The kind of the event that sets the folders, with the data of [`ProjectFolders`].
 pub const FOLDERS_SET: &str = "project_folders_set";
@@ -32,6 +33,16 @@ pub enum FoldersError {
     NotOwner,
     Blank,
     Repeated(String),
+}
+
+impl fmt::Display for FoldersError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotOwner => f.write_str("only the owner may set the folders of a project"),
+            Self::Blank => f.write_str("a device or a folder of the project is blank"),
+            Self::Repeated(device) => write!(f, "the device {device} is listed more than once"),
+        }
+    }
 }
 
 fn check(folders: &ProjectFolders) -> Result<(), FoldersError> {
@@ -117,6 +128,8 @@ mod tests {
         let sound = folders(("a", "/p"), &[]);
         let refused = folders_event("p", who(Role::Center), &sound);
         assert_eq!(refused, Err(FoldersError::NotOwner));
+        let told = FoldersError::NotOwner.to_string();
+        assert_eq!(told, "only the owner may set the folders of a project");
         let repeated = |device: &str| FoldersError::Repeated(device.into());
         let cases = [
             (folders((" ", "/p"), &[]), FoldersError::Blank),

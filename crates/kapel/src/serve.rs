@@ -19,6 +19,7 @@ use crate::localconfig::{connection_dirs, local_pin};
 use crate::newcomer::newcomer;
 use crate::pagescreation::CreationParts;
 use crate::pageslive::HostLive;
+use crate::planwatch::PlanWatch;
 use crate::projectfiles::{ProjectFiles, known_requirements, load_project_or, read_local};
 use crate::recheck::Rechecker;
 use crate::remoteclone::RemoteRepo;
@@ -26,6 +27,7 @@ use crate::remoteserve::{Places, desk_alive, remote_driver, wire};
 use crate::remover::Remover;
 use crate::serving::Serving;
 use crate::stepkeeper::StepKeeper;
+use crate::windowdevice::WindowDevices;
 use crate::wire_devices::local_device_added;
 use crate::wire_register::{record_default_system, register_event};
 use kapel_core::core::Core;
@@ -106,19 +108,23 @@ pub(crate) fn pages_built<'a>(
     if let Some(claude) = local_check {
         live = live.with_local_check(claude, config_text.to_string());
     }
+    live.window = WindowDevices::from_env(&|name| std::env::var(name).ok());
     Ok(Box::new(Backend::new(
         live.with_newcomer(newcomer(serving.clone(), builds)),
     )))
 }
 
-/// The live facts of the drivers; `config_text` names the ssh devices when there is no driver.
+/// The live facts of the drivers; `config_text` gives the run limiter, and the ssh devices when there is no driver.
 fn live<'a>(drivers: impl IntoIterator<Item = &'a Driver>, config_text: &str) -> Result<HostLive, String> {
+    let limiter = kapel_runs::local::parse_limiter(config_text).map_err(named("the limiter of the local config"))?;
     let mut hosted = drivers.into_iter().filter_map(|driver| Some((driver, driver.host()?)));
     let Some((driver, host)) = hosted.next() else {
         let devices = parse_ssh_devices(config_text).map_err(named("the ssh devices of the local config"))?;
-        return Ok(HostLive::new(Arc::new(Host::new()?)).with_ssh_devices(devices));
+        let live = HostLive::new(Arc::new(Host::new()?)).with_limiter(limiter);
+        return Ok(live.with_ssh_devices(devices));
     };
-    let mut live = HostLive::new(host).with_ssh_devices(driver.ssh_devices().to_vec());
+    let live = HostLive::new(host).with_limiter(limiter);
+    let mut live = live.with_ssh_devices(driver.ssh_devices().to_vec());
     if let Some(loads) = driver.measured_loads() {
         live = live.with_loads(loads);
     }
@@ -264,6 +270,7 @@ impl Newcomers {
     pub fn tick(&mut self, core: &mut Core, served: &[Driver]) -> Vec<Driver> {
         let config = self.config.as_deref();
         crate::wire_register::apply_requests(core, &mut self.handled, config, &mut self.known_red);
+        self.hot_spots.config.clone_from(&self.config);
         self.hot_spots.tick(core);
         let count = registered(core.events_after(0));
         if count == std::mem::replace(&mut self.projects, count) {
@@ -388,6 +395,9 @@ fn build_hosted(
         config_text,
         claude,
     } = options;
+    // Before the files are loaded, so that an edit made while loading is seen as a change.
+    let (repo, local) = read_local(&project)?;
+    let watch = PlanWatch::new(repo.join(local.plan));
     let (files, rebuilt) = read_project(core, &project)?;
     let ProjectFiles {
         repo,
@@ -516,6 +526,11 @@ fn build_hosted(
         feed = feed.without_recovery();
     }
     feed = feed.with_steps(keeper);
+    let building = awaits_template(core, &name);
+    // A repository added by a command has no window that started its creation session (R-111).
+    if building && again.is_some() {
+        feed = feed.with_command_creation(creation.clone());
+    }
     let inputs = GiveOutInputs {
         // The driver takes the tip from the feed at every turn.
         base_tip: None,
@@ -526,8 +541,8 @@ fn build_hosted(
     let places = Places { remote, fleet };
     let (executor, feed, placer) = wire(harness, feed, places, (name.clone(), plan.clone(), rules));
     let stops = feed.stops();
-    let building = awaits_template(core, &name);
     let mut driver = Driver::new(plan, name, inputs, settings, Vec::new(), executor, Box::new(feed)).with_host(host);
+    driver = driver.with_plan_watch(watch);
     if let Some(placer) = placer {
         driver = driver.with_placer(placer);
     }
@@ -543,11 +558,16 @@ fn build_hosted(
     Ok(driver.with_ssh_devices(ssh_devices))
 }
 
-/// Whether the project is a new one whose template still has a step to pass.
+/// Whether the template of the project still has a step to pass. The program runs the template for a new
+/// project and for an existing one it added itself, which the journal shows as created.
 fn awaits_template(core: &Core, name: &str) -> bool {
     let events = core.events_after(0);
-    let new = |reg: &Registration| reg.card.name == name && reg.card.kind == ProjectKind::New;
-    registry(events).iter().any(new) && progress(name, events).next().is_some()
+    let created = || {
+        let mut all = events.iter().map(|r| r.event());
+        all.any(|e| e.kind == "project_created" && e.project == name)
+    };
+    let templated = |reg: &Registration| reg.card.name == name && (reg.card.kind == ProjectKind::New || created());
+    registry(events).iter().any(templated) && progress(name, events).next().is_some()
 }
 
 /// The files of the project folder; without its plan file the plan is rebuilt from the journal (R-031),
@@ -1076,6 +1096,30 @@ unclear = []
         assert!(turns.contains(r#"Started { unit: "U-1""#), "{turns}");
         let mut events = core.events_after(0).iter().map(|r| r.event());
         assert!(!events.any(|e| e.kind == "session_dropped" && e.who.session.as_deref() == Some("7")));
+        Ok(())
+    }
+
+    #[test]
+    fn a_template_is_awaited_for_a_new_project_and_an_added_existing_one() -> Outcome {
+        for (case, kind, added, awaited) in [
+            ("await-new", ProjectKind::New, false, true),
+            ("await-added", ProjectKind::Existing, true, true),
+            ("await-served", ProjectKind::Existing, false, false),
+        ] {
+            let dir = Dir(std::env::temp_dir().join(format!("kapel-serve-{case}-{}", std::process::id())));
+            std::fs::create_dir_all(&dir.0)?;
+            let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+            let who: Who = serde_json::from_value(serde_json::json!({"role": "program"}))?;
+            let made = register_event(core.events_after(0), "demo", kind, who)?;
+            core.record(made.ok_or("already registered")?.1)?;
+            if added {
+                let created = serde_json::json!(
+                    {"seq": 0, "kind": "project_created", "project": "demo", "who": {"role": "owner"}}
+                );
+                core.record(serde_json::from_value(created)?)?;
+            }
+            assert_eq!(awaits_template(&core, "demo"), awaited, "{case}");
+        }
         Ok(())
     }
 

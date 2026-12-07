@@ -17,7 +17,8 @@ fn walk(root: &Path, rel: &Path, files: &mut Vec<(PathBuf, String)>) {
             }
             continue;
         }
-        let wanted = name == "Cargo.lock" || (name.starts_with("requirements") && name.ends_with(".txt"));
+        let wanted = ["Cargo.lock", "uv.lock", "package-lock.json"].contains(&name.as_str())
+            || (name.starts_with("requirements") && name.ends_with(".txt"));
         // Only a regular file (never a link) of a wanted name and a fair size is opened.
         if wanted
             && meta.is_file()
@@ -29,7 +30,7 @@ fn walk(root: &Path, rel: &Path, files: &mut Vec<(PathBuf, String)>) {
     }
 }
 
-/// The Cargo.lock and requirements*.txt files under `folder` as (relative path, text); no
+/// The Cargo.lock, uv.lock, package-lock.json and requirements*.txt files under `folder` as (relative path, text); no
 /// links, no other entries, no file above 4 MiB, nothing under target or .git.
 pub fn collect(folder: &Path) -> Vec<(PathBuf, String)> {
     let mut files = Vec::new();
@@ -57,11 +58,15 @@ mod tests {
         fs::write(dir.join("docs/requirements-dev.txt"), "b").unwrap_or_default();
         fs::write(dir.join("target/Cargo.lock"), "c").unwrap_or_default();
         fs::write(dir.join("notes.txt"), "d").unwrap_or_default();
+        fs::write(dir.join("docs/uv.lock"), "e").unwrap_or_default();
+        fs::write(dir.join("docs/package-lock.json"), "f").unwrap_or_default();
         let mut found = collect(&dir);
         found.sort();
         let want = vec![
             (PathBuf::from("Cargo.lock"), "a".to_string()),
+            (PathBuf::from("docs/package-lock.json"), "f".to_string()),
             (PathBuf::from("docs/requirements-dev.txt"), "b".to_string()),
+            (PathBuf::from("docs/uv.lock"), "e".to_string()),
         ];
         assert_eq!(found, want);
     }

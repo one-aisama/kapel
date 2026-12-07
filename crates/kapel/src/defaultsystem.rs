@@ -25,6 +25,11 @@ const SETTINGS: &[(&str, Class, &str)] = &[
         include_str!("../../../templates/default-system/settings/weakening_check.toml"),
     ),
     (
+        "safety_nets",
+        Class::Quality,
+        include_str!("../../../templates/default-system/settings/safety_nets.toml"),
+    ),
+    (
         "mutants",
         Class::Quality,
         include_str!("../../../templates/default-system/settings/mutants.toml"),
@@ -356,6 +361,8 @@ pub fn elements() -> Vec<Element> {
         .chain(crate::defaultreq::elements())
         .chain(crate::defaultrel::elements())
         .chain(crate::defaultdata::elements())
+        .chain(crate::defaultlicence::elements())
+        .chain(crate::defaulttelemetry::elements())
         .collect()
 }
 
@@ -384,7 +391,7 @@ mod tests {
     fn the_requirements_settings_parse_with_their_norms() -> Result<(), String> {
         let language = declared("req_wording_language")?;
         assert_eq!(language.group, "requirements");
-        assert_eq!(language.default, Value::Words(vec!["english".into()]));
+        assert_eq!(language.default, Value::Words(vec!["project".into()]));
         assert_eq!(language.clause.as_deref(), Some("5.2.7"));
         let trace = declared("req_traceability")?;
         assert_eq!(trace.norm.as_deref(), Some("iso-iec-29148"));
@@ -405,6 +412,7 @@ mod tests {
     fn the_tests_settings_parse_and_carry_their_defaults() -> Result<(), String> {
         let expected = [
             ("weakening_check", "on", "kapel-gate-integrity"),
+            ("safety_nets", "on", "kapel-gate-integrity"),
             ("mutants", "sensitive_paths", "petrovic-mutants"),
             ("flaky_quarantine", "on", "se-at-google"),
             ("review_tests_question", "on", "iso-iec-29119-4"),
@@ -527,6 +535,9 @@ mod tests {
     }
 
     #[cfg(unix)]
+    const UV_LOCK: &str = "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = { virtual = \".\" }\n\n[[package]]\nname = \"flask\"\nversion = \"2.0.1\"\nsource = { registry = \"https://pypi.org/simple\" }\n";
+
+    #[cfg(unix)]
     fn audit(name: &str, file: &str, content: &str, list: Option<&str>, level: &str) -> Result<(i32, String), String> {
         use std::process::Command;
         let dir = std::env::temp_dir().join(format!("kapel-audit-{}-{name}", std::process::id()));
@@ -546,24 +557,25 @@ mod tests {
         command
             .arg(&script)
             .current_dir(&dir)
+            .env("KAPEL_TOOL_REPORT", dir.join("report"))
             .env("KAPEL_SETTING_DEPENDENCY_AUDIT", level);
         match list {
             Some(_) => command.env("KAPEL_ADVISORY_LIST", &advisories),
             None => command.env_remove("KAPEL_ADVISORY_LIST"),
         };
         let out = command.output().map_err(|x| x.to_string())?;
+        let report = std::fs::read_to_string(dir.join("report")).unwrap_or_default();
         let _ = std::fs::remove_dir_all(&dir);
         Ok((
             out.status.code().unwrap_or(-1),
-            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stdout).into_owned() + &report,
         ))
     }
 
     #[cfg(unix)]
     #[test]
     fn the_dependency_audit_refuses_by_level_and_never_runs_blind() -> Result<(), String> {
-        let lock =
-            "[[package]]\nname = \"serde\"\nversion = \"1.0.1\"\n\n[[package]]\nname = \"tiny\"\nversion = \"0.2.0\"\n";
+        let lock = "[[package]]\nname = \"serde\"\nversion = \"1.0.1\"\n\n[[package]]\nname = \"tiny\"\nversion = \"0.2.0\"\nsource = \"registry+x\"\n";
         let high = Some("tiny|0.2.0|high|TEST-1\n");
         let (code, out) = audit("high", "Cargo.lock", lock, high, "high")?;
         assert_eq!(code, 1);
@@ -576,7 +588,10 @@ mod tests {
         assert_eq!(audit("low-any", "Cargo.lock", lock, low, "any")?.0, 1);
         let (code, out) = audit("unset", "Cargo.lock", lock, None, "high")?;
         let note = "note: dependency audit not run: no advisory list prepared";
-        assert_eq!((code, out.trim()), (0, note));
+        assert_eq!((code, out), (69, format!("{note}\nmissing-tool: advisory-list\n")));
+        let own = "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n";
+        let local_only = audit("local-only", "Cargo.lock", own, None, "high")?;
+        assert_eq!(local_only, (0, "note: 0 packages checked\n".to_string()));
         let (code, out) = audit("unreadable", "Cargo.lock", lock, Some("<missing>"), "high")?;
         assert_eq!((code, out.trim()), (1, "finding: - | advisory list unreadable"));
         let (code, out) = audit(
@@ -596,6 +611,21 @@ mod tests {
         let crlf = "flask==2.0.1\r\n";
         let list = Some("flask|2.0.1|critical|TEST-4\n");
         assert_eq!(audit("crlf", "requirements.txt", crlf, list, "high")?.0, 1);
+        let (code, out) = audit("uv", "uv.lock", UV_LOCK, list, "high")?;
+        assert_eq!(code, 1);
+        assert!(out.contains("finding: ./uv.lock:7 | flask 2.0.1 is in"), "{out}");
+        let own = Some("app|*|critical|TEST-5\n");
+        assert_eq!(audit("uv-own", "uv.lock", UV_LOCK, own, "high")?.0, 0);
+        assert_eq!(audit("uv-unset", "uv.lock", UV_LOCK, None, "high")?.0, 69);
+        let npm = "{\n  \"packages\": {\n    \"\": {\n      \"version\": \"1.0.0\"\n    },\n    \"node_modules/own\": {\n      \"version\": \"1.0.0\",\n      \"link\": true\n    },\n    \"node_modules/a/node_modules/@s/b\": {\n      \"version\": \"2.0.0\",\n      \"dependencies\": {\n        \"version\": \"^9\"\n      }\n    }\n  }\n}\n";
+        let list = Some("own|*|critical|TEST-6\n@s/b|2.0.0|high|TEST-7\n");
+        let (code, out) = audit("npm", "package-lock.json", npm, list, "high")?;
+        let want = "finding: ./package-lock.json:10 | @s/b 2.0.0 is in advisory TEST-7\n";
+        assert_eq!((code, out.as_str()), (1, want));
+        assert_eq!(audit("npm-unset", "package-lock.json", npm, None, "high")?.0, 69);
+        let tabbed = npm.replace("  ", "\t");
+        let (code, out) = audit("npm-tabs", "package-lock.json", &tabbed, list, "high")?;
+        assert_eq!((code, out.as_str()), (1, want));
         Ok(())
     }
 
@@ -616,9 +646,45 @@ mod tests {
         let text = format!("old|1.0.0|{}\nfresh|2.0.0|{}\n", now - 90 * 86400, now - 3 * 86400);
         std::fs::write(&registry, text).map_err(|x| x.to_string())?;
         let mut command = Command::new("bash");
-        command.arg(&script).current_dir(&dir);
+        command
+            .arg(&script)
+            .current_dir(&dir)
+            .env("KAPEL_TOOL_REPORT", dir.join("report"))
+            .env_remove("KAPEL_REGISTRY_LIST_KEPT");
+        if list == Some("<kept>") {
+            command.env("KAPEL_REGISTRY_LIST_KEPT", "1");
+        }
+        if list == Some("<none>") {
+            std::fs::write(dir.join("Cargo.lock"), "[[package]]\nname = \"mine\"\n").map_err(|x| x.to_string())?;
+        }
+        if list == Some("<bare>") {
+            std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
+        }
+        if list == Some("<manifest>") {
+            std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
+            let manifest = "[dependency-groups]\ndev = [\"pytest\"]\n";
+            std::fs::write(dir.join("pyproject.toml"), manifest).map_err(|x| x.to_string())?;
+        }
+        if list.is_some_and(|l| l.starts_with("<setup")) {
+            std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
+            std::fs::write(dir.join("setup.py"), "raise SystemExit(1)\n").map_err(|x| x.to_string())?;
+        }
+        if list == Some("<setup-cfg>") {
+            let cfg = "[options]\ninstall_requires =\n    flask>=2\n    # x\n\n    uvicorn[standard]\npython_requires = >=3\n";
+            std::fs::write(dir.join("setup.cfg"), cfg).map_err(|x| x.to_string())?;
+        }
+        if list == Some("<uv>") {
+            std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
+            std::fs::write(dir.join("uv.lock"), UV_LOCK).map_err(|x| x.to_string())?;
+        }
+        if list.is_some_and(|l| l.starts_with("<npm")) {
+            std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
+            let npm = "{\n  \"packages\": {\n    \"node_modules/old\": {\n      \"version\": \"1.0.0\"\n    },\n    \"node_modules/fresh\": {\n      \"version\": \"2.0.0\"\n    },\n    \"node_modules/forked\": {\n      \"version\": \"1.0.0\",\n      \"resolved\": \"git+ssh://example.org/x\"\n    }\n  }\n}\n";
+            std::fs::write(dir.join("package-lock.json"), npm).map_err(|x| x.to_string())?;
+        }
         match list {
             Some("<missing>") => command.env("KAPEL_REGISTRY_LIST", dir.join("none")),
+            Some("<none>" | "<npm-unset>") => command.env_remove("KAPEL_REGISTRY_LIST"),
             Some(_) => command.env("KAPEL_REGISTRY_LIST", &registry),
             None => command.env_remove("KAPEL_REGISTRY_LIST"),
         };
@@ -627,10 +693,11 @@ mod tests {
             None => command.env_remove("KAPEL_SETTING_NEW_DEPENDENCY_MIN_AGE_DAYS"),
         };
         let out = command.output().map_err(|x| x.to_string())?;
+        let report = std::fs::read_to_string(dir.join("report")).unwrap_or_default();
         let _ = std::fs::remove_dir_all(&dir);
         Ok((
             out.status.code().unwrap_or(-1),
-            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stdout).into_owned() + &report,
         ))
     }
 
@@ -659,9 +726,97 @@ mod tests {
         assert!(out.contains("finding: - | the age limit 1.5 is not"), "{out}");
         let (code, out) = age("nolist", None, None)?;
         let note = "note: dependency age not checked: no registry list prepared";
-        assert_eq!((code, out.trim()), (0, note));
+        assert_eq!((code, out), (69, format!("{note}\nmissing-tool: registry-list\n")));
+        let no_deps = age("no-deps", Some("<none>"), None)?;
+        assert_eq!(no_deps, (0, "note: 0 packages checked\n".to_string()));
+        let (code, out) = age("kept", Some("<kept>"), Some("2"))?;
+        assert_eq!(code, 69);
+        assert!(
+            out.contains("note: gone 3.0.0 is not in the older kept") && out.contains("missing-tool: registry-list\n"),
+            "{out}"
+        );
+        let (code, out) = age("kept-finding", Some("<kept>"), None)?;
+        assert_eq!(code, 1);
+        assert!(
+            out.contains("fresh 2.0.0 is newer")
+                && !out.contains("finding: ./Cargo.lock:12")
+                && !out.contains("missing-tool"),
+            "{out}"
+        );
         let (code, out) = age("unreadable", Some("<missing>"), None)?;
         assert_eq!((code, out.trim()), (1, "finding: - | registry list unreadable"));
+        let (code, out) = age("uv", Some("<uv>"), None)?;
+        let want = "finding: ./uv.lock:7 | flask 2.0.1 is not in the registry list\n";
+        assert_eq!((code, out.as_str()), (1, want));
+        let (code, out) = age("npm", Some("<npm>"), None)?;
+        let want = "finding: ./package-lock.json:6 | fresh 2.0.0 is newer than 7 days\n";
+        assert_eq!((code, out.as_str()), (1, want));
+        assert_eq!(age("npm-unset", Some("<npm-unset>"), None)?.0, 69);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dependency_check_with_nothing_to_read_gives_no_result_and_says_why() -> Result<(), String> {
+        let note = "note: nothing to analyse: no Cargo.lock, uv.lock, package-lock.json or requirements*.txt";
+        let nothing = (69, format!("{note}\nmissing-tool: nothing-to-analyse\n"));
+        assert_eq!(audit("empty", "notes.txt", "x\n", None, "high")?, nothing);
+        assert_eq!(audit("empty-list", "notes.txt", "x\n", Some(""), "high")?, nothing);
+        assert_eq!(age("bare", Some("<bare>"), None)?, nothing);
+        for (name, file, text) in [
+            ("cargo", "Cargo.toml", "[dependencies]\nown = { path = \"../own\" }\n"),
+            ("py", "pyproject.toml", "[project]\ndependencies = []\n"),
+            ("npm-bare", "package.json", "{\"name\": \"x\", \"dependencies\": {}}\n"),
+        ] {
+            let (code, out) = audit(name, file, text, None, "high")?;
+            assert!(
+                code == 0 && out.starts_with("note: 0 packages checked"),
+                "{name}: {out}"
+            );
+        }
+        for (name, file, text, names) in [
+            ("cargo-dep", "Cargo.toml", "[dependencies]\nserde = \"1\"\n", "serde"),
+            (
+                "cargo-table",
+                "Cargo.toml",
+                "[dependencies.serde]\nversion = \"1\"\n",
+                "serde",
+            ),
+            (
+                "py-dep",
+                "pyproject.toml",
+                "[project]\ndependencies = [\n  \"uvicorn[standard]>=1\",\n  \"flask\",\n]\n",
+                "flask uvicorn",
+            ),
+            (
+                "py-group",
+                "pyproject.toml",
+                "[dependency-groups]\ndev = [\"pytest>=8\"]\n",
+                "pytest",
+            ),
+            (
+                "npm-dep",
+                "package.json",
+                "{\"devDependencies\": {\"a\": \"^1\", \"own\": \"file:../own\"}}\n",
+                "a",
+            ),
+        ] {
+            let want = format!("note: 0 packages checked: no lock file, unchecked: {names}\n");
+            assert_eq!(audit(name, file, text, None, "high")?, (0, want), "{name}");
+        }
+        let want = "note: 0 packages checked: no lock file, unchecked: pytest\n";
+        assert_eq!(age("manifest", Some("<manifest>"), None)?, (0, want.to_string()));
+        let only = "note: dependencies declared only in setup.py\nmissing-tool: nothing-to-analyse\n";
+        let only = (69, only.to_string());
+        assert_eq!(audit("setup-py", "setup.py", "x\n", None, "high")?, only);
+        assert_eq!(age("setup-py", Some("<setup>"), None)?, only);
+        let want = "note: 0 packages checked: no lock file, unchecked: flask uvicorn\n";
+        assert_eq!(age("setup-cfg", Some("<setup-cfg>"), None)?, (0, want.to_string()));
+        let inline = "[options]\ninstall_requires = requests==2\n";
+        let want = "note: 0 packages checked: no lock file, unchecked: requests\n";
+        assert_eq!(audit("cfg", "setup.cfg", inline, None, "high")?, (0, want.to_string()));
+        let (code, out) = audit("counted", "requirements.txt", "flask==2.0.1\n", Some(""), "high")?;
+        assert_eq!((code, out.as_str()), (0, "note: 1 packages checked\n"));
         Ok(())
     }
 
@@ -680,16 +835,20 @@ mod tests {
         let script = dir.join("check.sh");
         std::fs::write(&script, CHECKS[6].3).map_err(|x| x.to_string())?;
         for name in file.split(',') {
-            std::fs::write(dir.join(name), "").map_err(|x| x.to_string())?;
+            let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().ok_or("no parent")?).map_err(|x| x.to_string())?;
+            std::fs::write(path, "").map_err(|x| x.to_string())?;
         }
         if !program.is_empty() {
             let tool = dir.join(program);
             std::fs::create_dir_all(tool.parent().ok_or("no parent")?).map_err(|x| x.to_string())?;
-            crate::testdir::write_exec(
-                &tool,
-                &format!("#!/bin/sh\n[ -z '{args}' ] || [ \"$*\" = '{args}' ] || exit 2\necho '{line}'\nexit {exit}\n"),
-            )
-            .map_err(|x| x.to_string())?;
+            // With "log" the tool reports its arguments and fails only a run that holds `line`.
+            let body = if args == "log" {
+                format!("echo \"run: $*\" >>\"$KAPEL_TOOL_REPORT\"\ncase \"$*\" in *'{line}'*) exit {exit};; esac\n")
+            } else {
+                format!("[ -z '{args}' ] || [ \"$*\" = '{args}' ] || exit 2\necho '{line}'\nexit {exit}\n")
+            };
+            crate::testdir::write_exec(&tool, &format!("#!/bin/sh\n{body}")).map_err(|x| x.to_string())?;
         }
         std::os::unix::fs::symlink("/usr/bin/sed", dir.join("bin/sed")).map_err(|x| x.to_string())?;
         let out = Command::new("/bin/bash")
@@ -697,6 +856,8 @@ mod tests {
             .current_dir(&dir)
             .env("PATH", dir.join("bin"))
             .env("KAPEL_TOOL_REPORT", dir.join("report"))
+            .env("KAPEL_ESLINT", dir.join("prepared/eslint"))
+            .env("KAPEL_ESLINT_CONFIG", "default.mjs")
             .output()
             .map_err(|x| x.to_string())?;
         let report = std::fs::read_to_string(dir.join("report")).unwrap_or_default();
@@ -755,7 +916,9 @@ mod tests {
         assert_eq!(analyse("locked", "Cargo.toml,Cargo.lock", cargo, &locked, "", 0)?.0, 0);
         let (code, out) = analyse("no-cargo", "Cargo.toml", "", "", "", 0)?;
         assert_eq!((code, out.contains("missing-tool: cargo-clippy")), (69, true));
-        assert_eq!(analyse("none", "notes.txt", cargo, "", wrong, 101)?, (0, String::new()));
+        let none = analyse("none", "notes.txt", cargo, "", wrong, 101)?;
+        let want = "note: nothing to analyse: no Cargo.toml, pyproject.toml, setup.py, setup.cfg, requirements*.txt or package.json\n";
+        assert_eq!(none, (69, format!("{want}missing-tool: nothing-to-analyse\n")));
         let (code, out) = analyse("python", "pyproject.toml", "", "", "", 0)?;
         assert_eq!(code, 69);
         assert!(
@@ -776,6 +939,10 @@ mod tests {
             analyse("bandit-green", "requirements.txt", "bin/bandit", template, "", 0)?.0,
             0
         );
+        for (name, file) in [("setup-py", "setup.py"), ("requirements-dev", "requirements-dev.txt")] {
+            let (code, out) = analyse(name, file, "bin/bandit", "log", "-r .", 1)?;
+            assert!(code == 1 && out.starts_with("run: -q -r . "), "{name}: {out}");
+        }
         let (code, out) = analyse("ts-missing", "package.json", "", "", "", 0)?;
         assert_eq!(code, 69);
         assert!(
@@ -783,16 +950,48 @@ mod tests {
             "{out}"
         );
         let eslint = "node_modules/.bin/eslint";
-        let (code, out) = analyse(
-            "ts",
-            "package.json",
-            eslint,
-            ". -f unix",
-            "src/a.ts:4:2: Unexpected any [Error/no-explicit-any]",
-            1,
-        )?;
-        assert_eq!((code, out.trim()), (1, "finding: src/a.ts:4 | Unexpected any"));
-        assert_eq!(analyse("ts-green", "package.json", eslint, ". -f unix", "", 0)?.0, 0);
+        let own = ". --no-color -f stylish";
+        let dir = std::env::temp_dir().join(format!("kapel-static-{}-ts", std::process::id()));
+        let rows = format!(
+            "\n{}/src/a.ts\n  4:2  error  Unexpected any  no-explicit-any\n  9:1  warning  Parsing error: x\n\n2 problems",
+            dir.display()
+        );
+        let (code, out) = analyse("ts", "package.json", eslint, own, &rows, 1)?;
+        let found = "finding: src/a.ts:4 | Unexpected any\nfinding: src/a.ts:9 | Parsing error: x";
+        assert_eq!((code, out.trim()), (1, found));
+        assert_eq!(analyse("ts-green", "package.json", eslint, own, "", 0)?.0, 0);
+        let prepared = "prepared/eslint";
+        let default = ". --config default.mjs --no-color -f stylish";
+        assert_eq!(analyse("ts-default", "package.json", prepared, default, "", 0)?.0, 0);
+        for (name, files) in [
+            ("ts-flat", "package.json,eslint.config.js"),
+            ("ts-rc", "package.json,.eslintrc.json"),
+        ] {
+            assert_eq!(analyse(name, files, prepared, own, "", 0)?.0, 0, "{name}");
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bandit_skips_only_the_assert_rule_and_only_in_test_files() -> Result<(), String> {
+        let files = "pyproject.toml,app.py,test_util/code.py,test_a.py,pkg/b_test.py,conftest.py,tests/helper.py";
+        let report = "-f custom --msg-template finding: {relpath}:{line} | {test_id} {msg}";
+        let default = ".svn,CVS,.bzr,.hg,.git,__pycache__,.tox,.eggs,*.egg";
+        let code_run = format!("run: -q -r . -x {default},./test_a.py,*/tests/*,*/conftest.py,*_test.py {report}\n");
+        let test_run =
+            format!("run: -q --skip B101 {report} ./conftest.py ./pkg/b_test.py ./test_a.py ./tests/helper.py\n");
+        // Either run alone makes the check red, and both always run.
+        for (name, red, code) in [
+            ("split-code", "-r .", 1),
+            ("split-tests", "--skip", 1),
+            ("split-green", "none", 0),
+        ] {
+            let got = analyse(name, files, "bin/bandit", "log", red, 1)?;
+            assert_eq!(got, (code, format!("{code_run}{test_run}")), "{name}");
+        }
+        let got = analyse("split-none", "pyproject.toml,app.py", "bin/bandit", "log", "none", 1)?;
+        assert_eq!(got, (0, format!("run: -q -r . {report}\n")));
         Ok(())
     }
 
@@ -898,10 +1097,37 @@ mod tests {
                 assert_eq!(levels, [Some(1), Some(2), Some(3)]);
             }
             if let Some(rule) = held {
-                assert!(norm.clauses.iter().any(|c| c.elements == [rule]));
+                assert!(norm.clauses.iter().any(|c| c.elements.iter().any(|e| e == rule)));
                 let holder = package.elements.iter().find(|e| e.id == rule);
                 assert_eq!(holder.map(|e| e.kind), Some(ElementKind::Rule));
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_norm_clauses_name_existing_checks_and_the_security_group_counts_them() -> Result<(), String> {
+        let package = crate::wire_register::default_package()?;
+        let mut values = std::collections::BTreeMap::new();
+        for e in package.elements.iter().filter(|e| e.kind == ElementKind::Setting) {
+            let d = parse_declaration(&e.text).map_err(|x| format!("{}: {x:?}", e.id))?;
+            values.insert(d.name, d.default);
+        }
+        let marks = kapel_env::normmark::mark_norms(&package, &values);
+        for (norm, _) in &marks.norms {
+            for id in norm.clauses.iter().flat_map(|c| &c.elements) {
+                assert!(package.elements.iter().any(|e| &e.id == id), "{}: {id}", norm.name);
+            }
+        }
+        let security = marks.groups.get(&Some("security".to_string()));
+        assert_eq!(security.map(|c| c.held_by_checks), Some(4));
+        for name in ["reproducible-build", "wcag"] {
+            let found = marks.norms.iter().find(|(n, _)| n.name == name);
+            let (_, clauses) = found.ok_or(format!("{name} is missing"))?;
+            let checked = clauses.iter().any(|mark| {
+                matches!(mark, kapel_env::normmark::Mark::Held(h) if h.iter().any(|e| e.kind == ElementKind::Check))
+            });
+            assert!(checked, "{name}");
         }
         Ok(())
     }

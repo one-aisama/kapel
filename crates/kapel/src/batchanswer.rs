@@ -143,9 +143,9 @@ done
                 fingerprints.insert(file["fingerprint"].to_string());
             }
             assert_eq!(fingerprints.len(), judged);
-            // Each unit's finding became an edit proposal of that unit alone; a dropped answer gave none.
+            // Only the passed unit's finding became an edit proposal; a failed or dropped one gave none.
             let proposed = |unit: &str| first(&core, "edit_proposed", unit).map(|data| data["what"].clone());
-            let want = answer.map(|_| [Some(json!("name it")), Some(json!("split it")), None]);
+            let want = answer.map(|_| [Some(json!("name it")), None, None]);
             let got = units.map(proposed);
             assert_eq!(got, want.unwrap_or([None, None, None]));
         }

@@ -25,8 +25,6 @@ pub struct Live {
     link: RefCell<Box<dyn Link>>,
     /// The answers to asks with questions still open, by notification.
     answers: BTreeMap<String, work::Answers>,
-    /// The owner's words given from the card, by project and work; the link does not carry them.
-    words: BTreeMap<(String, String), String>,
 }
 
 impl Live {
@@ -35,7 +33,6 @@ impl Live {
         Self {
             link: RefCell::new(link),
             answers: BTreeMap::new(),
-            words: BTreeMap::new(),
         }
     }
 

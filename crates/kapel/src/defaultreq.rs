@@ -114,7 +114,7 @@ mod tests {
     }
 
     #[test]
-    fn the_russian_lists_parse_and_english_stays_the_default_language() -> Result<(), String> {
+    fn the_russian_lists_parse_and_the_default_language_is_the_project_one() -> Result<(), String> {
         let all = elements();
         let e = all.iter().find(|e| e.id == "data-wording-ru").ok_or("no element")?;
         let spec = parse_wording(&e.text).map_err(|x| format!("{x:?}"))?;
@@ -126,7 +126,7 @@ mod tests {
             .find(|e| e.id == "req_wording_language")
             .ok_or("no setting")?;
         let d = parse_declaration(&s.text).map_err(|x| format!("{x:?}"))?;
-        assert_eq!(d.default, Value::Words(vec!["english".into()]));
+        assert_eq!(d.default, Value::Words(vec!["project".into()]));
         Ok(())
     }
 

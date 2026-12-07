@@ -8,6 +8,7 @@ pub fn registry_url(dep: &Dep) -> String {
     match dep.eco {
         Eco::Cargo => format!("https://crates.io/api/v1/crates/{}", dep.name),
         Eco::PyPi => format!("https://pypi.org/pypi/{}/json", dep.name),
+        Eco::Npm => format!("https://registry.npmjs.org/{}", dep.name),
     }
 }
 
@@ -43,6 +44,11 @@ fn iso_secs(text: &str) -> Option<u64> {
 pub fn published_secs(dep: &Dep, body: &str) -> Option<u64> {
     let json: Value = serde_json::from_str(body).ok()?;
     let text = match dep.eco {
+        Eco::Npm => {
+            // An unpublished version keeps its time but is no longer among the versions.
+            json.get("versions")?.get(&dep.version)?;
+            json.get("time")?.get(&dep.version)?.as_str()?
+        }
         Eco::Cargo => json
             .get("versions")?
             .as_array()?
@@ -85,6 +91,15 @@ mod tests {
             "https://crates.io/api/v1/crates/serde"
         );
         assert_eq!(registry_url(&dep(Eco::PyPi, "1")), "https://pypi.org/pypi/serde/json");
+    }
+
+    #[test]
+    fn npm_time_of_a_version_that_is_still_listed() {
+        let body = r#"{"versions":{"1.0.0":{}},
+            "time":{"1.0.0":"1970-01-01T00:01:00.000Z","2.0.0":"1970-01-01T00:02:00.000Z"}}"#;
+        assert_eq!(published_secs(&dep(Eco::Npm, "1.0.0"), body), Some(60));
+        assert_eq!(published_secs(&dep(Eco::Npm, "2.0.0"), body), None);
+        assert_eq!(registry_url(&dep(Eco::Npm, "1")), "https://registry.npmjs.org/serde");
     }
 
     #[test]

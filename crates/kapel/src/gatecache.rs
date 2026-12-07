@@ -5,8 +5,10 @@ use kapel_journal::{Event, Recorded};
 use kapel_model::RunOutcome;
 use kapel_wire::gatefp::gate_env_key;
 use kapel_wire::settingslog::device_loss_retries;
-use kapel_wire::systemchecks::system_checks;
+use kapel_wire::systemchecks::system_checks_at;
 use serde_json::{Value, json};
+
+use crate::reviews::ReviewCtx;
 
 const KIND: &str = "unit_gate_ran";
 
@@ -35,15 +37,9 @@ pub struct GateInput {
 
 impl GateInput {
     /// None when the checks of the unit's system cannot be told: nothing is reused or stored then.
-    pub fn of(
-        project: &str,
-        env_version: &str,
-        unit: &str,
-        events: &[Recorded],
-        commands: Vec<String>,
-    ) -> Option<Self> {
-        let checks = system_checks(project, unit, events).ok()?;
-        let env_version = gate_env_key(env_version, &checks);
+    pub fn of(ctx: &ReviewCtx, base: &str, unit: &str, events: &[Recorded], commands: Vec<String>) -> Option<Self> {
+        let checks = system_checks_at(ctx.project, unit, events, ctx.repo, base).ok()?;
+        let env_version = gate_env_key(ctx.env_version, &checks);
         Some(Self { env_version, commands })
     }
 
@@ -76,5 +72,51 @@ impl GateInput {
         };
         let steps = steps.iter().map(step).collect::<Option<_>>()?;
         Some(Gate { steps })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::remoteclone::core_git;
+    use crate::testdir::TestDir;
+    use crate::wire_register::register_event;
+    use kapel_core::core::Core;
+    use kapel_device::card::Os;
+    use kapel_project::card::ProjectKind;
+    use kapel_project::systemuse::given_out_event;
+    use kapel_system::shipped::DEFAULT_SYSTEM;
+    use kapel_wire::projectlife::switch_project_system;
+
+    #[test]
+    fn the_env_key_covers_the_checks_for_a_user_interface() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-gatecache", "ui")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        crate::firststart::prepare(&mut core)?;
+        let owner: kapel_journal::Who = serde_json::from_value(json!({"role": "owner"}))?;
+        let registered = register_event(core.events_after(0), "p", ProjectKind::New, owner.clone())?;
+        core.record(registered.ok_or("registered twice")?.1)?;
+        switch_project_system(&mut core, "p", owner, DEFAULT_SYSTEM)?;
+        let given = given_out_event("p", "U-1", core.events_after(0)).ok_or("no system")?;
+        core.record(given)?;
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(repo.join(".kapel"))?;
+        core_git(&repo, &["init", "-q"])?;
+        let ctx = ReviewCtx {
+            repo: &repo,
+            project: "p",
+            env_version: "env-1",
+            system: Os::Linux,
+        };
+        let key = |text: &str| -> Result<String, Box<dyn std::error::Error>> {
+            std::fs::write(repo.join(".kapel/project.toml"), text)?;
+            core_git(&repo, &["add", "-A"])?;
+            let ident = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+            core_git(&repo, &[&ident[..], &["commit", "-q", "-m", "p"]].concat())?;
+            let input = GateInput::of(&ctx, "HEAD", "U-1", core.events_after(0), Vec::new());
+            Ok(input.ok_or("no checks")?.env_version)
+        };
+        assert_ne!(key("user_interface = false\n")?, key("user_interface = true\n")?);
+        Ok(())
     }
 }

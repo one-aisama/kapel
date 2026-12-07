@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::Event;
@@ -18,6 +19,7 @@ use kapel_wire::buildloop::Signal;
 use kapel_wire::fullrun::{
     FullRuns, fold, full_run_no_result, snapshot_green, snapshot_red, snapshot_taken, snapshot_unreproduced,
 };
+use kapel_wire::releasekeepwire::wanted;
 use kapel_wire::runevents::{last_full_run_ms, next_run_id, record_full_run_finished, record_full_run_started_on};
 use kapel_wire::settingslog::{device_loss_retries, settings_from_events};
 use kapel_wire::unitclone::create_unit_folder;
@@ -38,7 +40,7 @@ use crate::runneeds::needs_of_all;
 use crate::suite::{Suites, unrun};
 use crate::wire_guard::record_full_crashes;
 use crate::wire_toolmiss::record_missing_tools;
-use crate::wire_versions::{keep_fast, published, unversioned_green};
+use crate::wire_versions::{deferred, keep_fast, published, unversioned_green};
 
 /// A snapshot whose full run is going.
 struct Going {
@@ -74,8 +76,10 @@ pub struct FullRunner {
     bisecting: Option<Bisecting>,
     /// The commit whose version publish was refused with no journal fault: only a restart tries it again.
     unpublished: Option<String>,
-    /// The published versions whose files are still to be kept, as the limiter was busy.
-    unkept: Vec<Version>,
+    /// The published versions whose files are still to be kept, as their keeping was put off, each with the time of its next try.
+    unkept: Vec<(Version, Instant)>,
+    /// Whether the versions the previous process put off are back in `unkept`.
+    restored: bool,
     /// The unit being rolled back, its guilty merge commit, the run list entry of this try and the
     /// thread of the revert.
     rolling: Option<(String, String, Option<RunId>, JoinHandle<Ran>)>,
@@ -99,8 +103,18 @@ impl FullRunner {
         }
         if core.journal_fault().is_none() {
             let (name, repo) = (&parts.project.name, &parts.repo);
-            self.unkept
-                .retain(|&version| !keep_fast(core, name, repo, version, &parts.limiter));
+            if !self.restored && wanted(core.events_after(0), name, "fast") {
+                let versions = deferred(core.events_after(0), name).into_iter();
+                self.unkept.extend(versions.map(|version| (version, Instant::now())));
+            }
+            self.restored = true;
+            self.unkept.retain_mut(|(version, due)| {
+                if Instant::now() < *due {
+                    return true;
+                }
+                let wait = keep_fast(core, name, repo, *version, &parts.limiter);
+                wait.inspect(|wait| *due = Instant::now() + *wait).is_some()
+            });
         }
         if core.journal_fault().is_none()
             && let Some(commit) = unversioned_green(core.events_after(0), &parts.project.name)
@@ -176,7 +190,7 @@ impl FullRunner {
                 }
                 // A failed settle records `rollback_failed` itself.
                 Ok(ran) => match settle_rollback(core, ran, &unit) {
-                    Settled::Held(why) | Settled::Retry(why) => why,
+                    Settled::Held(why) | Settled::Retry(why) | Settled::Dirty(why, _) => why,
                     Settled::Signals(_) | Settled::Left => return,
                 },
                 Err(_) => {
@@ -591,7 +605,7 @@ fn green(
     head: &str,
     units: Vec<String>,
     reused: bool,
-    versions: (&mut Option<String>, &mut Vec<Version>),
+    versions: (&mut Option<String>, &mut Vec<(Version, Instant)>),
 ) -> Vec<Signal> {
     if let Err(error) = snapshot_green(core, &parts.project.name, number, head, &units, reused) {
         eprintln!("kapel: an event is not recorded: {error}");
@@ -609,7 +623,7 @@ fn publish(
     core: &mut Core,
     parts: &FeedParts,
     commit: &str,
-    (unpublished, unkept): (&mut Option<String>, &mut Vec<Version>),
+    (unpublished, unkept): (&mut Option<String>, &mut Vec<(Version, Instant)>),
 ) {
     let (name, repo) = (&parts.project.name, &parts.repo);
     if !published(core, &parts.plan, name, repo, commit, &parts.limiter, unkept) && core.journal_fault().is_none() {
@@ -647,7 +661,7 @@ mod tests {
     use crate::mergejob::tests::Temp;
     use crate::runmirror::RunMirror;
     use kapel_journal::state::STATUS_KIND;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
@@ -796,10 +810,15 @@ mod tests {
     }
 
     #[test]
-    fn a_release_check_that_finds_the_limiter_busy_is_run_again_on_a_later_pass() -> Outcome {
+    fn a_busy_release_check_waits_and_a_new_runner_on_the_journal_tries_it_again() -> Outcome {
         // Busy for the first call, then it runs the command it is given.
         let script = r#"echo >> "$0"; [ "$(wc -l < "$0")" -gt 1 ] || exit 78; exec "$@""#;
-        for (label, check, kept) in [("kept", "true", 1), ("red", "false", 0)] {
+        let cases = [
+            ("kept", "true", 1),
+            ("red", "false", 0),
+            ("missing", "echo 'file: dist/none'", 0),
+        ];
+        for (label, check, kept) in cases {
             let (temp, parts, mut core) = merged(&format!("fullrun-release-{label}"), PROJECT, script)?;
             let head = temp.git(&["rev-parse", "main"])?;
             let check = format!("#kapel step: release\n{check}");
@@ -808,10 +827,21 @@ mod tests {
             record(&mut core, program_event(&parts, STATUS_KIND, "U-1", done));
             snapshot_green(&mut core, "demo", 1, &head, &["U-1".to_owned()], false)?;
             let mut runner = FullRunner::default();
-            for (pass, count) in [(1, 0), (2, kept), (3, kept)] {
+            // Passes 1 and 2 are close together; a new runner takes over before the passes 3 and 4.
+            for (pass, count) in [(1, 0), (2, 0), (3, kept), (4, kept)] {
+                if pass > 2 {
+                    runner = FullRunner::default();
+                }
                 assert!(runner.advance(&mut core, &parts).is_empty());
                 assert_eq!(of_kind(&core, "release_files_kept").len(), count, "{label} {pass}");
-                assert_eq!(runner.unkept.len(), usize::from(pass == 1), "{label} {pass}");
+                assert_eq!(runner.unkept.len(), usize::from(pass < 3), "{label} {pass}");
+            }
+            assert_eq!(of_kind(&core, "release_files_deferred").len(), 1);
+            let failed = of_kind(&core, "release_files_failed");
+            assert_eq!(failed.len(), 1 - kept);
+            assert!(failed.iter().all(|data| data["reason"].is_string()), "{failed:?}");
+            if label == "missing" {
+                assert!(failed[0].to_string().contains("dist/none"), "{failed:?}");
             }
             // One busy call and one that ran the check: nothing is tried after it.
             assert_eq!(std::fs::read_to_string(temp.0.join("calls"))?.lines().count(), 2);

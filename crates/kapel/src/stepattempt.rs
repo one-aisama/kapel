@@ -11,6 +11,8 @@ use kapel_sessions::NewEvent;
 use crate::projectfiles::read_local;
 use crate::remoteclone::core_git;
 use crate::seedfolder::AS_KAPEL;
+use crate::skeletonignore::add_ignore_lines;
+use crate::skeletonrun::LIMITER_BUSY;
 use crate::wire_basereview::REVIEWER_FAILED;
 use crate::wire_steps::{REVIEW_FAILED, StepEnv, record_step_journaled, waits_for_word};
 
@@ -69,14 +71,14 @@ pub(crate) enum Attempt {
     NotWritten,
     /// Only the owner's word is missing.
     WaitsWord,
-    /// The reviewer could not give a verdict: the step may be tried again.
+    /// The reviewer gave no verdict or the run limiter was busy: the step may be tried again.
     Retry(String),
     /// The Base version review did not pass; the reasons.
     ReviewFailed(String),
     Refused(String),
-    /// A review session ran: its journal events for the keeper to record, and what the attempt gave.
+    /// A review session ran or known red was found: the journal events for the keeper to record, and what the attempt gave.
     Reviewed(Vec<NewEvent>, Box<Attempt>),
-    /// The runs missed tools: their names for the keeper to record, and what the attempt gave.
+    /// The runs missed tools: their names for the keeper to record, and what the attempt gave (maybe `Reviewed`).
     Missing(Vec<String>, Box<Attempt>),
 }
 
@@ -91,6 +93,11 @@ fn program() -> Who {
 
 /// Commits the project folder and tries to pass `step` on its files.
 pub(crate) fn attempt(project_dir: &Path, events: &[Recorded], step: Step, env: &StepEnv) -> Attempt {
+    if step == Step::Skeleton
+        && let Err(error) = add_ignore_lines(project_dir)
+    {
+        return Attempt::Refused(error);
+    }
     if let Err(error) = commit_folder(project_dir) {
         return Attempt::Refused(error);
     }
@@ -108,15 +115,19 @@ pub(crate) fn attempt(project_dir: &Path, events: &[Recorded], step: Step, env: 
         Err(_) if waits_for_word(project_dir, events, step).is_some() => Attempt::WaitsWord,
         Err(error) if error.starts_with(REVIEW_FAILED) => Attempt::ReviewFailed(error),
         Err(error) if error.contains(REVIEWER_FAILED) => Attempt::Retry(error),
+        Err(error) if error.lines().any(|line| line.ends_with(LIMITER_BUSY)) => Attempt::Retry(error),
         Err(error) => Attempt::Refused(error),
     };
-    // Only the Skeleton step runs gates, and it runs no review.
-    if !missing.is_empty() {
-        Attempt::Missing(missing, Box::new(given))
-    } else if journal.is_empty() {
+    let given = if journal.is_empty() {
         given
     } else {
         Attempt::Reviewed(journal, Box::new(given))
+    };
+    // A Skeleton step may miss a tool and still pass with events for the journal.
+    if missing.is_empty() {
+        given
+    } else {
+        Attempt::Missing(missing, Box::new(given))
     }
 }
 
@@ -238,6 +249,25 @@ mod tests {
                 "{answer}: {result:?}"
             );
         }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_skeleton_step_refused_by_a_busy_limiter_is_retried() -> Outcome {
+        let dir = project("attempt-busy")?;
+        let skeleton = "build = \"true\"\nlinter = \"true\"\ntests = \"true\"\n";
+        std::fs::write(dir.0.join(".kapel/template/skeleton.toml"), skeleton)?;
+        let env = StepEnv {
+            claude: "claude".into(),
+            limiter: Limiter {
+                prefix: ["sh", "-c", "exit 78"].map(str::to_owned).to_vec(),
+                ..Limiter::default()
+            },
+            review_timeout: Duration::from_secs(10),
+        };
+        let result = attempt(&dir.0, &[], Step::Skeleton, &env);
+        assert!(matches!(result, Attempt::Retry(_)), "{result:?}");
         Ok(())
     }
 

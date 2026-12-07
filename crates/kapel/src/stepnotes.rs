@@ -4,6 +4,8 @@ use crate::wire_steps::security_level_note;
 use kapel_journal::Recorded;
 use kapel_project::steplog;
 use kapel_project::template::Step;
+use kapel_wire::centerfacts::programs_note;
+use kapel_wire::checkcmd::device_programs;
 use kapel_wire::reqtopics::uncovered_topics;
 
 /// How the evidence of the Description step is written, with an example of its fields.
@@ -33,7 +35,9 @@ the numbers growing; an example of the format, not of the content:
 - Check: test: add a task and list it
 - Source: the description
 - Origin: derived
-```";
+```
+What the owner told about how the product works or looks gets `Origin: owner's view`, and you ask the owner \
+to confirm each such record; everything else is `Origin: derived`.";
 
 /// How the evidence of the View confirmation step is written.
 const RETELLING_EVIDENCE: &str = "
@@ -56,17 +60,23 @@ decision = { owner = { option = 0 } }
 
 const STRUCTURE_EVIDENCE: &str = "
 Write its evidence to the file .kapel/template/structure.toml with the tables system_in_environment and major_parts, \
-each with text (the diagram) and baseline (the baseline number of the requirements; the template's first one is 1).";
+each with text (the diagram) and baseline (the baseline number of the requirements; the template's first one is 1).
+Before the structure file, write the key `sensitive_paths` into .kapel/project.toml: the relative files, or folders \
+ending in a slash, whose change needs the closest checks; an empty list when there are none.";
 
 const SKELETON_EVIDENCE: &str = "
 Write the project skeleton and its evidence, the file .kapel/template/skeleton.toml with the keys build, linter, \
 tests (a command each) and timeout (seconds). The commands run in a sandbox on a fresh clone of the main branch. \
-Put the same commands as [[gate]] steps (name, run, heavy, timeout) in .kapel/project.toml. \
-Placeholder tests only check that the program starts, never behaviour the requirements define, and their file \
-is named with `skeleton` (for example tests/test_skeleton.py).";
+Write the key `languages` into .kapel/project.toml: the languages of the chosen stack in lower case \
+(rust, python, typescript). \
+A Python project writes its manifest pyproject.toml (the step refuses without it). \
+The placeholder test checks only that the program's package can be imported or its version or help printed, \
+never the exit code or output of a run without arguments or any other behaviour. Its file is named with \
+`skeleton` (for example tests/test_skeleton.py). The unit that builds the real behaviour deletes the \
+placeholder test file and adds real tests.";
 
 const PLAN_EVIDENCE: &str = r#"
-Write its evidence to the file plan/plan.toml with items and units; every item has a parent requirement. A check is a command the core runs, never a sentence. Units without a dependency between them are built at the same time, each in its own branch that does not hold the others' code; a unit that imports, calls, runs or tests what another unit writes, a check of the whole test suite included, names that unit in deps. An example of the format, not of the content:
+Write its evidence to the file plan/plan.toml with items and units. Every item names at least one existing requirement as parent. Every unit has a non-empty files list and a check command, and its size (estimated lines of code and tests) is at most 100, the largest the plan allows. Every requirement whose Check is a test has a plan item. When the scenarios name commands the product is run with, one unit wires them into the project's entry point (replacing the skeleton's placeholder entry point) and lists in deps every unit whose code it calls. A check is a command the core runs, never a sentence. Units without a dependency between them are built at the same time, each in its own branch that does not hold the others' code; a unit that imports, calls, runs or tests what another unit writes, a check of the whole test suite included, names that unit in deps. Each unit has kind (fix, feature or breaking) and, when users see the change, change (its line in the list of changes) and change_group (added, changed, deprecated, removed, fixed or security). An example of the format, not of the content:
 ```toml
 wave = 1
 [[item]]
@@ -82,6 +92,9 @@ what = "a task is added to the list"
 files = ["src/tasks.rs"]
 size = 60
 check = "cargo test"
+kind = "feature"
+change = "Tasks can be added"
+change_group = "added"
 [[unit]]
 id = "U-002"
 item = "P-001"
@@ -91,6 +104,9 @@ deps = ["U-001"]
 files = ["src/list.rs"]
 size = 40
 check = "cargo test"
+kind = "feature"
+change = "Tasks can be listed"
+change_group = "added"
 ```"#;
 
 /// The common text: how the session works without a shell.
@@ -142,8 +158,13 @@ pub(crate) fn step_note(project: &str, events: &[Recorded]) -> String {
     } else {
         String::new()
     };
+    let programs = if matches!(step, Step::Plan | Step::Skeleton) {
+        programs_note(&device_programs())
+    } else {
+        String::new()
+    };
     format!(
-        "\nThe current template step is \"{}\". Its check: {}{}{security}{topics}{NO_SHELL}\n\
+        "\nThe current template step is \"{}\". Its check: {}{}{programs}{security}{topics}{NO_SHELL}\n\
          Mark unclear points and ask the owner about them, never guess. The program checks the files, \
          and only the owner's word confirms the retelling: you record neither.",
         step.label(),
@@ -173,6 +194,9 @@ mod tests {
         assert_eq!((plan.items.len(), plan.units.len()), (1, 2));
         for unit in &plan.units {
             kapel_wire::checkcmd::startable(&unit.check)?;
+            assert_eq!(unit.kind, Some(kapel_plan::ChangeKind::Feature));
+            assert!(unit.change.is_some());
+            assert_eq!(unit.change_group, Some(kapel_plan::ChangeGroup::Added));
         }
         Ok(())
     }
@@ -193,6 +217,89 @@ mod tests {
             "only after the owner's word is in the journal",
         ] {
             assert!(note.contains(word), "{word}");
+        }
+    }
+
+    #[test]
+    fn the_requirements_note_tells_the_two_origins_and_asks_to_confirm_the_view() {
+        let note = evidence(Step::Requirements);
+        for words in [
+            "`Origin: owner's view`",
+            "confirm each such record",
+            "else is `Origin: derived`",
+        ] {
+            assert!(note.contains(words), "{words}");
+        }
+    }
+
+    #[test]
+    fn the_structure_note_asks_for_the_sensitive_paths_first() {
+        let note = evidence(Step::Structure);
+        for words in [
+            "Before the structure file",
+            "`sensitive_paths`",
+            ".kapel/project.toml",
+            "empty list",
+        ] {
+            assert!(note.contains(words), "{words}");
+        }
+    }
+
+    #[test]
+    fn the_skeleton_note_asks_for_the_languages_and_no_gate_steps() {
+        let note = evidence(Step::Skeleton);
+        assert!(note.contains("`languages`") && note.contains("(rust, python, typescript)"));
+        assert!(!note.contains("[[gate]]"));
+    }
+
+    #[test]
+    fn the_skeleton_note_asks_for_the_manifest_and_a_placeholder_of_the_start_only() {
+        let note = evidence(Step::Skeleton);
+        for words in [
+            "manifest pyproject.toml (the step refuses without it)",
+            "package can be imported or its version or help printed",
+            "never the exit code or output of a run without arguments or any other behaviour",
+            "deletes the placeholder test file and adds real tests",
+        ] {
+            assert!(note.contains(words), "{words}");
+        }
+    }
+
+    #[test]
+    fn the_plan_note_names_the_change_fields() {
+        let note = evidence(Step::Plan);
+        for words in [
+            "fix, feature or breaking",
+            "when users see the change",
+            "deprecated, removed, fixed or security",
+        ] {
+            assert!(note.contains(words), "{words}");
+        }
+    }
+
+    #[test]
+    fn the_plan_note_asks_for_tested_requirements_and_a_unit_that_wires_the_commands() {
+        let note = evidence(Step::Plan);
+        for words in [
+            "Every requirement whose Check is a test has a plan item",
+            "scenarios name commands the product is run with, one unit wires them",
+            "replacing the skeleton's placeholder entry point",
+            "lists in deps every unit whose code it calls",
+        ] {
+            assert!(note.contains(words), "{words}");
+        }
+    }
+
+    #[test]
+    fn the_plan_note_names_the_size_limit_and_what_every_unit_and_item_has() {
+        let note = evidence(Step::Plan);
+        let limit = kapel_plan::Settings::default().unit_size_limit;
+        assert!(note.contains(&format!("is at most {limit}, the largest the plan allows")));
+        for words in [
+            "Every item names at least one existing requirement as parent",
+            "Every unit has a non-empty files list and a check command",
+        ] {
+            assert!(note.contains(words), "{words}");
         }
     }
 
@@ -251,6 +358,20 @@ mod tests {
         let first = topics.first().ok_or("the default system has no topics")?;
         let note = step_note("demo", core.events_after(0));
         assert!(note.contains(first.as_str()) && note.contains("Not relevant: <topic>: <reason>"));
+        Ok(())
+    }
+
+    #[test]
+    fn the_plan_and_skeleton_notes_name_the_programs_of_the_device() -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, mut core) = demo("programs")?;
+        let want = programs_note(&device_programs());
+        assert!(want.contains("programs on this device: "));
+        for step in Step::all() {
+            let note = step_note("demo", core.events_after(0));
+            let named = matches!(step, Step::Plan | Step::Skeleton);
+            assert_eq!(note.contains(&want), named, "{step:?}");
+            core.record(steplog::step_event("demo", step, owner()))?;
+        }
         Ok(())
     }
 

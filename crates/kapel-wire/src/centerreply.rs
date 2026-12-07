@@ -1,17 +1,21 @@
 //! What follows the center's answer: apply the decision, ask again once, or give up (R-043, R-091).
 
 use crate::base::draft_in;
-use crate::buildloop::Signal;
+use crate::buildloop::{LoopError, Signal};
 use crate::centeracts;
 use crate::centeranswer::{ANSWER_FORMAT, Decision, parse_decision};
-use crate::centerapply::{ApplyError, apply_answer, apply_counter_answer, apply_rework, give_up, record_decision};
+use crate::centerapply::{
+    ApplyError, apply_answer, apply_correction, apply_rework, apply_text_answer, give_up, record_decision,
+};
 use crate::centerask::apply_ask;
 use crate::centercase::{Case, CaseKind};
 use crate::centercompose::apply_compose;
 use crate::centercutapply::apply_cut;
 use crate::centergap::{record_gaps, split_lines};
 use crate::centersafety::apply_safety_net;
+use crate::centerwait::apply_wait;
 use crate::centerwithdraw::apply_center_withdraw;
+use crate::counteract::hold_refused_cut;
 use crate::duplicate::{DuplicateError, mark};
 use crate::editfork::apply_mark;
 use crate::fixplan::with_fixes;
@@ -62,9 +66,13 @@ pub fn handle_answer(
         return gave_up(core, &format!("the center's turn failed: {text}"));
     }
     let none = |applied: Result<(), ApplyError>| applied.map(|()| Vec::new());
+    let mut cut = false;
     // The gaps, researches and acts of a well-formed answer are kept even when the rules then refuse its decision.
     let applied = split_lines(text)
-        .and_then(|(gaps, asked, end, acts, rest)| Ok((gaps, asked, end, acts, parse_decision(rest)?)))
+        .and_then(|(gaps, asked, end, acts, rest)| {
+            cut = rest.lines().next().map(str::trim_end) == Some("DECISION: cut");
+            Ok((gaps, asked, end, acts, parse_decision(rest)?))
+        })
         .map_err(ApplyError::Refused)
         .and_then(|(gaps, asked, end, acts, decision)| {
             record_gaps(core, project, session, &gaps)?;
@@ -90,11 +98,23 @@ pub fn handle_answer(
                 let reason = "a no_rule case accepts only answer";
                 Err(ApplyError::Refused(reason.to_string()))
             }
-            Decision::Answer { text } if case.kind == CaseKind::CounterRefused => {
-                none(apply_counter_answer(core, project, session, case, &text))
+            Decision::Answer { text }
+                if matches!(
+                    case.kind,
+                    CaseKind::CounterRefused | CaseKind::CounterDue | CaseKind::DeclinedVersion
+                ) =>
+            {
+                none(apply_text_answer(core, project, session, case, &text))
             }
-            _ if case.kind == CaseKind::CounterRefused => {
-                let reason = "a counter_refused case accepts only answer";
+            Decision::Compose { units } if case.kind == CaseKind::DeclinedVersion => {
+                none(apply_correction(core, project, session, plan, case, &units))
+            }
+            _ if matches!(case.kind, CaseKind::CounterRefused | CaseKind::CounterDue) => {
+                let reason = format!("a {} case accepts only answer", case.kind.name());
+                Err(ApplyError::Refused(reason))
+            }
+            _ if case.kind == CaseKind::DeclinedVersion => {
+                let reason = "a declined_version case accepts only compose or answer";
                 Err(ApplyError::Refused(reason.to_string()))
             }
             Decision::Edit(mark) if case.kind == CaseKind::Edit => {
@@ -115,6 +135,7 @@ pub fn handle_answer(
             | Decision::Withdraw { .. }
             | Decision::Duplicate { .. }
             | Decision::Compose { .. }
+            | Decision::Wait { .. }
                 if case.kind == CaseKind::Question =>
             {
                 let reason = "a question case accepts only answer or ask";
@@ -124,7 +145,11 @@ pub fn handle_answer(
                 let reason = "only a question case accepts answer";
                 Err(ApplyError::Refused(reason.to_string()))
             }
-            Decision::Rework { .. } | Decision::Cut { .. } | Decision::Withdraw { .. } | Decision::Duplicate { .. }
+            Decision::Rework { .. }
+            | Decision::Cut { .. }
+            | Decision::Withdraw { .. }
+            | Decision::Duplicate { .. }
+            | Decision::Wait { .. }
                 if case.kind == CaseKind::Uncomposed =>
             {
                 let reason = "an uncomposed case accepts only compose or ask";
@@ -137,6 +162,7 @@ pub fn handle_answer(
                     apply_rework(core, project, session, case, &note)
                 })
             }
+            Decision::Wait { after, reason } => none(apply_wait(core, project, session, plan, case, &after, &reason)),
             Decision::Withdraw { reason } => {
                 let outcome = (ItemOutcome::Withdraw, reason.as_str());
                 with_outcome(core, project, session, plan, case, outcome, |core| {
@@ -200,6 +226,14 @@ pub fn handle_answer(
                     Reply::GaveUp
                 }
             }
+        }
+        Err(ApplyError::Refused(reason)) if cut => {
+            // Before the give-up, so a stop between the two leaves the case open.
+            let held: Result<(), LoopError> = core.batch(|core| hold_refused_cut(core, project, &case.unit));
+            if let Err(e) = held {
+                kapel_journal::corelog::line(format_args!("kapel: cannot hold {}: {e:?}", case.unit));
+            }
+            gave_up(core, &reason)
         }
         Err(ApplyError::Failed(reason) | ApplyError::Refused(reason)) => gave_up(core, &reason),
     }
@@ -307,6 +341,7 @@ mod tests {
     use crate::centercase::open_cases;
     use crate::centerfacts::case_prompt;
     use crate::findings::record_findings;
+    use crate::inbox::waiting_from_events;
     use crate::research::pending;
     use crate::testdir::TestDir;
     use crate::wave::record_wave;
@@ -463,6 +498,28 @@ mod tests {
     }
 
     #[test]
+    fn a_wait_is_applied_and_a_question_case_refuses_it() -> R {
+        let (_dir, mut core, _, mut case) = stuck("wait", &[InList, Running, Stuck])?;
+        let second = "[[unit]]\nid='U-2'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n";
+        let plan = parse_plan(&format!("{PLAN}{second}")).map_err(|e| format!("{e:?}"))?;
+        let text = "DECISION: wait\n{\"after\":[\"U-2\"],\"reason\":\"later\"}";
+        let kind = case.kind;
+        case.kind = CaseKind::Question;
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, text);
+        assert!(matches!(&got, Reply::Retry(m) if m.contains("only answer or ask")));
+        case.kind = kind;
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, text);
+        assert_eq!(got, Reply::Done(Vec::new()));
+        let view = with_fixes(&plan, core.events_after(0), "web");
+        assert!(view.units.iter().any(|u| u.id == "U-1" && u.deps == ["U-2"]));
+        assert_eq!(
+            State::from_events(core.events_after(0)).status_in("web", "U-1"),
+            Some(InList)
+        );
+        Ok(())
+    }
+
+    #[test]
     fn an_uncomposed_case_refuses_a_rework_and_takes_a_compose() -> R {
         let (_dir, mut core, _, mut case) = stuck("uncomposed", &[])?;
         let plan = parse_plan("wave=1\nitem=[{id='P',title='t',wave=1}]\n").map_err(|e| format!("{e:?}"))?;
@@ -578,6 +635,71 @@ mod tests {
         let view = with_fixes(&plan, core.events_after(0), "web");
         assert!(view.units.iter().any(|u| u.id == "U-1-F1" && u.item == "P"));
         assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
+        Ok(())
+    }
+
+    #[test]
+    fn a_declined_version_case_shows_the_reason_and_takes_an_answer() -> R {
+        let (_dir, mut core, plan, _) = stuck("declined", &[])?;
+        let data = json!({"version": "1.2.0", "reason": "too slow"});
+        core.record(draft_in("web", "version_declined", Role::Program, None, data))?;
+        let case = open_cases(core.events_after(0), "web", &plan).pop().ok_or("no case")?;
+        let prompt = case_prompt(core.events_after(0), "web", &plan, &case, &[], "/code");
+        for part in [
+            "Case: declined_version\n",
+            "Version 1.2.0\n",
+            "The owner's reason: too slow\n",
+            "The owner said no to this version; decide whether something is to be corrected.",
+            "accepts only DECISION: answer",
+        ] {
+            assert!(prompt.contains(part), "{part}: {prompt}");
+        }
+        let rework = "DECISION: rework\n{\"note\": \"again\"}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, rework);
+        assert!(
+            matches!(&got, Reply::Retry(m) if m.contains("a declined_version case accepts only compose or answer"))
+        );
+        let answer = "DECISION: answer\n{\"text\": \"nothing to change\"}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, answer);
+        assert_eq!(got, Reply::Done(Vec::new()));
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        let decision = events.find(|e| e.kind == "center_decision").ok_or("no decision")?;
+        let want = json!({"outcome": "answer", "text": "nothing to change", "case": "declined_version"});
+        assert_eq!(decision.data, Some(want));
+        assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
+        Ok(())
+    }
+
+    #[test]
+    fn a_cut_refused_for_good_holds_a_due_unit_with_one_item() -> R {
+        let cut = "DECISION: cut\n{\"reason\": \"r\", \"parts\": []}";
+        let runs: [(&str, &[UnitStatus], usize); 3] = [
+            ("held-running", &[InList, Running], 3),
+            ("held-stuck", &[InList, Running, Stuck], 3),
+            ("held-not-due", &[InList, Running], 2),
+        ];
+        for (name, path, reds) in runs {
+            let (_dir, mut core, plan, case) = stuck(name, path)?;
+            for _ in 0..reds {
+                let red = json!({"outcome": "red", "failed_steps": ["test"]});
+                core.record(draft_in("web", "run_finished", Role::Program, Some("U-1"), json!({})))?;
+                core.record(draft_in("web", "gate_result", Role::Program, Some("U-1"), red))?;
+            }
+            let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, cut);
+            assert!(matches!(got, Reply::Retry(_)), "{name}: {got:?}");
+            assert_eq!(waiting_from_events(core.events_after(0)), [], "{name}");
+            let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, cut);
+            assert_eq!(got, Reply::GaveUp, "{name}");
+            let events = core.events_after(0);
+            let titles: Vec<_> = waiting_from_events(events).into_iter().map(|i| i.title).collect();
+            let status = State::from_events(events).status_in("web", "U-1");
+            if reds < 3 {
+                assert_eq!((status, titles), (Some(Running), Vec::new()), "{name}");
+                continue;
+            }
+            assert_eq!(status, Some(Stuck), "{name}");
+            assert_eq!(titles, ["Unit U-1 is held after 3 failed attempts"], "{name}");
+        }
         Ok(())
     }
 

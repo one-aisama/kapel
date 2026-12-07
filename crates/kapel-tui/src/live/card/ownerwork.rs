@@ -35,10 +35,7 @@ impl Live {
             outcome: "override".to_owned(),
             reason: text.to_owned(),
             title: Some(text.to_owned()),
-        })?;
-        self.words
-            .insert((project.to_owned(), work.to_owned()), text.to_owned());
-        Ok(())
+        })
     }
 
     /// Sends the owner's "did not help" mark on a check.
@@ -47,6 +44,22 @@ impl Live {
             project: project.to_owned(),
             check: check.to_owned(),
             reason: reason.to_owned(),
+        })
+    }
+
+    /// Sends the owner's report of a broken rule; a refusal keeps the words of the core.
+    pub(super) fn report_violation(
+        &mut self,
+        project: &str,
+        rule: &str,
+        place: &str,
+        text: &str,
+    ) -> Result<(), Refusal> {
+        self.act_saying(&Action::ReportViolation {
+            project: project.to_owned(),
+            rule: rule.to_owned(),
+            place: place.to_owned(),
+            text: text.to_owned(),
         })
     }
 
@@ -102,6 +115,49 @@ mod tests {
         };
         assert_eq!(*sent.borrow(), [change]);
         assert_eq!(app.toast, Some(t("card.view_sent")));
+    }
+
+    #[test]
+    fn the_keys_of_a_unit_page_send_the_violation_and_a_missing_part_does_not() {
+        let (source, sent) = live(
+            Err(LinkError::Transport { reason: String::new() }),
+            Ok(Done { seq: None }),
+        );
+        let mut app = App::new(Box::new(source));
+        app.open(Page::Work {
+            project: "p".to_owned(),
+            work: "U-1".to_owned(),
+        });
+        let typed = |app: &mut App, text: &str| {
+            press(app, &[KeyCode::Char('x')]);
+            press(app, &text.chars().map(KeyCode::Char).collect::<Vec<_>>());
+            press(app, &[KeyCode::Enter]);
+        };
+        for missing in ["", "size", "size  "] {
+            typed(&mut app, missing);
+            assert_eq!(app.toast.take(), Some(t("card.detail_violation_usage")));
+        }
+        assert!(sent.borrow().is_empty());
+        typed(&mut app, "size too long");
+        let report = Action::ReportViolation {
+            project: "p".to_owned(),
+            rule: "size".to_owned(),
+            place: "U-1".to_owned(),
+            text: "too long".to_owned(),
+        };
+        assert_eq!(*sent.borrow(), [report]);
+        assert_eq!(app.toast, Some(t("card.detail_violation_sent")));
+        let refused = LinkError::Refused {
+            reason: "known: size".to_owned(),
+        };
+        let (source, _) = live(Err(refused.clone()), Err(refused));
+        let mut app = App::new(Box::new(source));
+        app.open(Page::Work {
+            project: "p".to_owned(),
+            work: "U-1".to_owned(),
+        });
+        typed(&mut app, "nope broke");
+        assert_eq!(app.toast, Some("known: size".to_owned()));
     }
 
     #[test]

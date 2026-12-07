@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::DeviceDraft;
+
 /// One page the TUI asks for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "query", rename_all = "snake_case")]
@@ -64,6 +66,10 @@ pub enum Query {
     OutsideSessions,
     Processes,
     Devices,
+    /// Probes the device of the new device form; nothing is recorded (R-061).
+    CheckDevice {
+        draft: DeviceDraft,
+    },
     Connections,
     ConnectionRecords {
         project: String,
@@ -93,6 +99,7 @@ pub enum Query {
 #[cfg(test)]
 mod tests {
     use super::Query;
+    use crate::DeviceDraft;
 
     #[test]
     fn every_query_round_trips_through_one_json_line() -> Result<(), serde_json::Error> {
@@ -129,6 +136,15 @@ mod tests {
             Query::OutsideSessions,
             Query::Processes,
             Query::Devices,
+            Query::CheckDevice {
+                draft: DeviceDraft {
+                    name: "n".to_string(),
+                    address: "a".to_string(),
+                    user: "u".to_string(),
+                    key_path: "k".to_string(),
+                    work_folder: "w".to_string(),
+                },
+            },
             Query::Connections,
             Query::ConnectionRecords { project: project() },
             Query::Systems,
@@ -154,6 +170,12 @@ mod tests {
             assert_eq!(serde_json::from_str::<Query>(&line)?, query);
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_device_draft_with_a_key_is_refused() {
+        let line = r#"{"query":"check_device","draft":{"name":"n","address":"a","user":"u","key_path":"k","work_folder":"w","key":"x"}}"#;
+        assert!(serde_json::from_str::<Query>(line).is_err());
     }
 
     #[test]

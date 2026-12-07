@@ -20,9 +20,13 @@ A part may also state needs, a string holding a JSON object with the fields os, 
 DECISION: cut
 {"reason":"two things in one unit","parts":[{"title":"parser","what":"read the line","files":["src/parse.rs"],"size":60,"check":"cargo test"},{"title":"wiring","what":"call the parser","files":["src/lib.rs"],"size":40,"check":"cargo test"}]}
 
-Only for a case of kind uncomposed, which accepts only compose or ask: compose the units of the plan item, 1 or more, each with the fields of a part of a cut:
+Only for a case of kind uncomposed, which accepts only compose or ask, and for a case of kind declined_version, which accepts compose or answer: compose the units of the plan item (for a declined version, of its correction), 1 or more, each with the fields of a part of a cut:
 DECISION: compose
 {"units":[{"title":"parser","what":"read the line","files":["src/parse.rs"],"size":60,"check":"cargo test"}]}
+
+Make the unit wait for other units of the plan, where a rework of the unit is accepted: after lists 1 or more unit ids; the reason is not blank:
+DECISION: wait
+{"after":["U-2"],"reason":"it calls the parser that U-2 adds"}
 
 Withdraw the unit; the reason is not blank:
 DECISION: withdraw
@@ -37,7 +41,7 @@ DECISION: ask
 {"question":"which store?","options":["a file","the journal"],"recommended":1,"withdraw_item":false}
 Two more fields of ask may be added. "about" is what the question is about: "view" (the default), "stack", "money", "risk" or "security_loosening"; for security_loosening the owner answers yes or no, so the options may be left out. "change" proposes to change the item of this unit: "withdraw", "defer" or "override"; with it the options may be left out. "withdraw_item":true means "change":"withdraw" and is refused with another change.
 
-Only for a case of kind question, which accepts only answer or ask, and for a case of kind counter_refused, which accepts only answer: answer the executor's question or state what you decided about the refused counter action; the text is not blank:
+Only for a case of kind question, which accepts only answer or ask, for a case of kind counter_refused, which accepts only answer, for a case of kind counter_due, which accepts only answer, and for a case of kind declined_version, which accepts compose or answer: answer the executor's question, state what you decided about the refused counter action, state what you did about the due counter action or say why nothing is changed for the declined version; the text is not blank:
 DECISION: answer
 {"text":"keep the old name"}
 
@@ -107,6 +111,11 @@ pub enum Decision {
         reason: String,
         parts: Vec<Part>,
     },
+    /// The unit waits for the units of `after` (R-031).
+    Wait {
+        after: Vec<String>,
+        reason: String,
+    },
     Withdraw {
         reason: String,
     },
@@ -157,6 +166,13 @@ struct Compose {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Wait {
+    after: Vec<String>,
+    reason: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Withdraw {
     reason: String,
 }
@@ -199,6 +215,13 @@ pub fn parse_decision(text: &str) -> Result<Decision, String> {
             })
         }
         "DECISION: cut" => cut(object(rest)?),
+        "DECISION: wait" => {
+            let Wait { after, reason } = object(rest)?;
+            Ok(Decision::Wait {
+                after,
+                reason: filled("reason", reason)?,
+            })
+        }
         "DECISION: withdraw" => {
             let Withdraw { reason } = object(rest)?;
             Ok(Decision::Withdraw {
@@ -237,7 +260,7 @@ pub fn parse_decision(text: &str) -> Result<Decision, String> {
             Ok(Decision::Edit(mark))
         }
         other => Err(format!(
-            "the first line must be `DECISION: rework`, `DECISION: cut`, `DECISION: withdraw`, `DECISION: duplicate`, `DECISION: compose`, `DECISION: ask`, `DECISION: answer` or `DECISION: edit`, got `{other}`"
+            "the first line must be `DECISION: rework`, `DECISION: cut`, `DECISION: wait`, `DECISION: withdraw`, `DECISION: duplicate`, `DECISION: compose`, `DECISION: ask`, `DECISION: answer` or `DECISION: edit`, got `{other}`"
         )),
     }
 }
@@ -437,6 +460,8 @@ mod tests {
             "may leave its check out to inherit the check of the cut unit",
             "the rule is `R-` and three digits",
             "a gap in no numbered rule is not written as a GAP",
+            "for a case of kind counter_due, which accepts only answer",
+            "state what you did about the due counter action",
         ];
         for key in keys {
             assert!(ANSWER_FORMAT.contains(key), "{key}");
@@ -456,6 +481,7 @@ mod tests {
             "rework",
             "cut",
             "compose",
+            "wait",
             "withdraw",
             "duplicate",
             "ask",
@@ -464,6 +490,15 @@ mod tests {
         ];
         let want = variants.map(|v| format!("DECISION: {v}"));
         assert_eq!(read, want);
+    }
+
+    #[test]
+    fn a_wait_is_read_and_a_bad_one_refused() {
+        let (after, reason) = (vec!["U-2".to_string()], "later".to_string());
+        let text = "DECISION: wait\n{\"after\":[\"U-2\"],\"reason\":\"later\"}";
+        assert_eq!(parse_decision(text), Ok(Decision::Wait { after, reason }));
+        refused(&[&text.replace("later", " ")], "reason is blank");
+        refused(&[&text.replace("}", ",\"note\":\"x\"}")], "bad decision JSON");
     }
 
     #[test]

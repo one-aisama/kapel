@@ -15,7 +15,9 @@ use kapel_runs::local::{Limiter, Step};
 use kapel_sessions::{RejectReason, map_incoming, rejected_event};
 use kapel_system::connection::Connections;
 use kapel_wire::buildloop::Signal;
+use kapel_wire::gatepath::GateInput;
 use kapel_wire::guardcrash::guard_crashed_without_package;
+use kapel_wire::projectflag::project_flag;
 use kapel_wire::session::record_permission_answered;
 use kapel_wire::settingslog::settings_from_events;
 use kapel_wire::systemchecks::system_checks_when;
@@ -23,12 +25,14 @@ use serde_json::{Value, json};
 
 use crate::batchanswer;
 use crate::centerdesk::CenterDesk;
+use crate::commandcreation::start_command_creation;
 use crate::drive::Feed;
 use crate::fastdesk::FastDesk;
 use crate::findingsjournal::FindingsJournal;
 use crate::fullrunner::FullRunner;
 use crate::gatejob::{gate_steps, quarantined, spawn_gate_telling, with_system_checks};
 use crate::handin_end::{EndedTurn, HandInEnds, Read};
+use crate::handindiff::{DiffAnswer, DiffDesk};
 use crate::host::{Host, HostEvent, Seen, Tag};
 use crate::linebatch::LineBatch;
 use crate::localos::local_os;
@@ -38,6 +42,7 @@ use crate::mutantlist::ListAsk;
 use crate::mutantpick::MutantPick;
 use crate::mutantrun::MutantAsk;
 use crate::ownerstops::OwnerStops;
+use crate::pagescreation::CreationParts;
 use crate::pagescreation::continue_lost;
 use crate::placer::Placer;
 use crate::planguard::refusal;
@@ -46,7 +51,7 @@ use crate::remotefeed::{read_unit, source};
 use crate::researchdesk::ResearchDesk;
 use crate::resume::Resume;
 use crate::reviews::{ReviewCtx, Reviews};
-use crate::runneeds::needs_of;
+use crate::runneeds::needs_from;
 use crate::stepkeeper::StepKeeper;
 use crate::subdesk::SubDesk;
 use crate::suite::Suites;
@@ -77,6 +82,7 @@ pub struct LocalFeed {
     parts: FeedParts,
     reviews: Reviews,
     fast: FastDesk,
+    diffs: DiffDesk,
     /// Numbers of the sessions nudged, and of those whose end is handled.
     nudged: HashSet<String>,
     pub(crate) finished: HashSet<String>,
@@ -103,6 +109,8 @@ pub struct LocalFeed {
     fleet: BTreeMap<String, Arc<RemoteRepo>>,
     /// Keeps the template steps of a new project going (R-109).
     steps: Option<StepKeeper>,
+    /// A command's creation session still to be looked at, after the restart recovery (R-111).
+    creation: Option<CreationParts>,
 }
 
 impl LocalFeed {
@@ -111,6 +119,7 @@ impl LocalFeed {
             parts,
             reviews: Reviews::default(),
             fast: FastDesk::default(),
+            diffs: DiffDesk::default(),
             nudged: HashSet::new(),
             finished: HashSet::new(),
             stops: OwnerStops::default(),
@@ -130,6 +139,7 @@ impl LocalFeed {
             remote: None,
             fleet: BTreeMap::new(),
             steps: None,
+            creation: None,
         }
     }
 
@@ -176,6 +186,12 @@ impl LocalFeed {
     /// Records the template steps of the creation sessions with `keeper` (R-109, R-142).
     pub fn with_steps(mut self, keeper: StepKeeper) -> Self {
         self.steps = Some(keeper);
+        self
+    }
+
+    /// Starts, once the restart recovery is done, the creation session of a project a command added (R-111).
+    pub(crate) fn with_command_creation(mut self, parts: CreationParts) -> Self {
+        self.creation = Some(parts);
         self
     }
 
@@ -256,13 +272,36 @@ impl LocalFeed {
                     {
                         self.note(core, kind, unit, data);
                         signals.push(Signal::NoHandIn { unit: unit.clone() });
-                    } else if turn.closed.is_none() && self.fast.start(core, parts, number, unit, &commit, &base) {
-                        // The session stays open until the fast checks end (R-050).
-                        return;
                     } else {
-                        self.reviews.handed_in(unit, &commit, &base);
-                        let (session, unit) = (number.clone(), unit.clone());
-                        signals.push(Signal::HandedIn { session, unit, commit });
+                        let item = parts.plan.units.iter().find(|u| u.id == *unit).map(|u| &u.item);
+                        let item = parts.plan.items.iter().find(|i| Some(&i.id) == item);
+                        let input = GateInput {
+                            project: &parts.project.name,
+                            unit,
+                            repo: &parts.repo,
+                            base: &base,
+                            commit: &commit,
+                            env_version: &parts.project.env_version,
+                            parents: item.map_or(&[], |i| i.parent.as_slice()),
+                        };
+                        let (limits, open) = (&parts.plan.settings, turn.closed.is_none());
+                        match self
+                            .diffs
+                            .judge(core, &parts.project.name, &input, limits, number, open)
+                        {
+                            // The session stays open until its next turn ends (R-050).
+                            DiffAnswer::SendBack(message) => return parts.host.send(number, &message),
+                            DiffAnswer::Red(signal) => signals.push(signal),
+                            // The session stays open until the fast checks end (R-050).
+                            DiffAnswer::Pass if open && self.fast.start(core, parts, number, unit, &commit, &base) => {
+                                return;
+                            }
+                            DiffAnswer::Pass => {
+                                self.reviews.handed_in(unit, &commit, &base);
+                                let (session, unit) = (number.clone(), unit.clone());
+                                signals.push(Signal::HandedIn { session, unit, commit });
+                            }
+                        }
                     }
                 }
                 TurnEnd::Unclear(question) => {
@@ -372,18 +411,35 @@ impl Feed for LocalFeed {
 
     fn signals(&mut self, core: &mut Core) -> Vec<Signal> {
         let parts = &self.parts;
-        let mut signals = lostfeed::signals(core, &parts.project.name, &parts.host, &mut self.finished);
-        signals.extend(self.resume.signals(core, &parts.project.name, &parts.plan));
-        self.resume.reopen(&parts.units, &mut self.reviews);
+        let (name, host) = (&parts.project.name, &parts.host);
+        // The sessions of an archived project: closed, and nothing of theirs is handled (R-134).
+        let quiet = crate::archivequiet::close(core.events_after(0), name, host, &mut self.stopped);
+        let mut signals = Vec::new();
+        if quiet.is_none() {
+            signals = lostfeed::signals(core, name, host, &mut self.finished);
+            signals.extend(self.resume.signals(core, name, &parts.plan));
+            self.resume.reopen(&parts.units, &mut self.reviews);
+            // Recorded before the recovery, the session would be dropped by it.
+            if self.resume.recovered
+                && let Some(creation) = self.creation.take()
+            {
+                start_command_creation(&creation, core, name);
+            }
+        }
         self.stops.apply(&self.parts.host, &mut self.stopped, &mut self.held);
-        let (repo, host) = (&parts.repo, &parts.host);
-        crate::dropped::close(core, repo, &parts.project.name, host, &mut self.stopped);
-        crate::silent::sweep(core, &parts.project.name, host, crate::silent::now_ms());
+        if quiet.is_none() {
+            crate::dropped::close(core, &parts.repo, name, host, &mut self.stopped);
+            crate::silent::sweep(core, name, host, crate::silent::now_ms());
+        }
         let mut lines = LineBatch::default();
         for HostEvent { tag, seen } in self.parts.host.drain() {
             // Only further lines may come before the waiting events are written.
             if !matches!(seen, Seen::Line(_)) {
                 lines.flush(core);
+            }
+            if quiet.as_ref().is_some_and(|own| own.contains(&tag.record.number)) {
+                crate::archivequiet::keep_lines(&mut lines, &tag, &self.parts.project.name, &seen);
+                continue;
             }
             match seen {
                 Seen::Line(line) => {
@@ -532,6 +588,9 @@ impl Feed for LocalFeed {
             }
         }
         lines.flush(core);
+        if quiet.is_some() {
+            return Vec::new();
+        }
         if let Some(keeper) = &mut self.steps
             && let Err(error) = keeper.advance(core, &self.parts.project.name, &self.parts.host)
         {
@@ -572,7 +631,7 @@ impl Feed for LocalFeed {
                 pick: pick.clone(),
             }));
         let planned = parts.plan.units.iter();
-        let needs = planned.map(|u| (u.id.clone(), needs_of(&parts.plan, &u.id)));
+        let needs = planned.map(|u| (u.id.clone(), needs_from(u.needs.as_deref())));
         self.reviews.set_needs(needs.collect());
         let changed = self.reviews.changed(&parts.repo);
         let handed_steps = |events: &[Recorded], unit: &str| {
@@ -694,6 +753,7 @@ pub(crate) fn steps(parts: &FeedParts, unit: &str, events: &[Recorded]) -> Vec<S
 }
 
 /// [`steps`] without the system checks limited to paths that are not among the `changed` ones (R-145).
+/// `when: <key>` is read from the project file at the unit's base, as for the gate env key (R-157).
 pub(crate) fn steps_of_change(
     parts: &FeedParts,
     unit: &str,
@@ -701,7 +761,11 @@ pub(crate) fn steps_of_change(
     changed: Option<&[String]>,
 ) -> Vec<Step> {
     let check = check_of(parts, unit);
-    let flag = |key: &str| key == "user_interface" && parts.project.user_interface;
+    let base = base_of(&parts.units, unit);
+    let flag = |key: &str| match &base {
+        Some(base) => project_flag(&parts.repo, base, key),
+        None => key == "user_interface" && parts.project.user_interface,
+    };
     let system =
         system_checks_when(&parts.project.name, unit, events, &flag).map(|checks| touched::applying(checks, changed));
     let limit = check_timeout(parts, events);
@@ -1542,7 +1606,35 @@ mod tests {
         let given = json!({"seq": 0, "kind": "unit_given_out", "project": "demo", "unit": "U-1",
             "who": {"role": "program"}, "data": {"system": "web"}});
         core.record(serde_json::from_value(given)?)?;
-        for (has, want) in [(false, false), (true, true)] {
+        let git = |args: &[&str]| {
+            let mut git = std::process::Command::new("git");
+            git.arg("-C").arg(&dir.0);
+            git.args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args);
+            let done = git.output()?;
+            let text = String::from_utf8_lossy(&done.stdout).trim().to_owned();
+            done.status
+                .success()
+                .then_some(text)
+                .ok_or_else(|| std::io::Error::other("git failed"))
+        };
+        git(&["init", "-q"])?;
+        std::fs::create_dir_all(dir.0.join(".kapel"))?;
+        std::fs::create_dir_all(dir.0.join("units"))?;
+        // The loaded project, the file at the recorded base if there is one, and whether the check runs.
+        let cases = [
+            (false, None, false),
+            (true, None, true),
+            (false, Some(true), true),
+            (true, Some(false), false),
+        ];
+        for (has, at_base, want) in cases {
+            if let Some(there) = at_base {
+                let text = format!("user_interface = {there}\n");
+                std::fs::write(dir.0.join(".kapel/project.toml"), text)?;
+                git(&["add", ".kapel"])?;
+                git(&["commit", "-qm", "p"])?;
+                std::fs::write(dir.0.join("units/U-1.base"), git(&["rev-parse", "HEAD"])?)?;
+            }
             let project = format!(
                 r#"
                 name = "demo"

@@ -5,7 +5,7 @@ use crate::{
     answer, attemptpage, card, connect, connectionactions, conversationpage, create, declared, deviceactions, envpage,
     helpaction, jobs, journalpage, lifecycle, limits, mergepage, metrics, networked, newdefaults, notices, ownerword,
     planoutcome, projects, remarkaction, runpage, sessionactions, stepword, structure, systemactions, systempage, tree,
-    tuisettings, untested, usageaction, versions, viewaction, withdrawunit,
+    tuisettings, untested, usageaction, versions, viewaction, violationaction, withdrawunit,
 };
 use kapel_core::core::Core;
 use kapel_core::pages::{ActLater, Later, Pages, Refusal};
@@ -168,6 +168,12 @@ impl<L: Live> Backend<L> {
                 let job = self.live.folders_job(device, path)?;
                 Some(Box::new(move || job().map(Page::Folders)))
             }
+            Query::CheckDevice { draft } => {
+                // A refused draft gets no job: `page_at` answers the refusal.
+                connect::filled(draft).ok()?;
+                let job = self.live.check_device_job(draft)?;
+                Some(Box::new(move || job().map(Page::DeviceCheck)))
+            }
             Query::OutsideSessions => {
                 let all = unlisted_sessions(events).into_iter();
                 let jobs = all.map(|s| self.with_outside_job(events, s));
@@ -289,6 +295,10 @@ impl<L: Live> Backend<L> {
                 let cards = self.live.device_cards(events);
                 Page::Devices(connect::devices(events, &cards))
             }
+            (Query::CheckDevice { draft }, _) => {
+                connect::filled(draft)?;
+                Page::DeviceCheck(self.live.check_device(draft)?)
+            }
             (Query::Connections, _) => Page::Connections(connect::connections(events)),
             (Query::ConnectionRecords { .. }, Some(p)) => {
                 Page::ConnectionRecords(connect::connection_records(events, p))
@@ -334,7 +344,7 @@ fn start_system(
     instruction: &str,
 ) -> Result<Done, Refusal> {
     if let Some(name) = system {
-        let store = systems_from_journal(core.events_after(0)).map_err(|e| Refusal::Refused(format!("{e:?}")))?;
+        let store = systems_from_journal(core.events_after(0)).map_err(|e| Refusal::Refused(e.to_string()))?;
         let entry = store.get(name);
         let entry = entry.ok_or_else(|| Refusal::Refused(format!("no system {name}")))?;
         if entry.is_archived() {
@@ -433,6 +443,11 @@ impl<L: Live> Pages for Backend<L> {
                 model,
                 why,
             } => systempage::set_role_model(core, system, role, model, why, now_ms()),
+            Action::ConnectDevice { draft } => {
+                connect::filled(draft)?;
+                let seq = live.connect_device(core, draft)?;
+                Ok(Done { seq: Some(seq) })
+            }
             Action::WithdrawDevice { device } => deviceactions::withdraw(core, &mut self.list, live, device),
             Action::ReconnectDevice { device } => deviceactions::reconnect(core, live, device, now_ms()),
             Action::SetDevicePlaces { device, places } => deviceactions::places(core, device, *places),
@@ -542,6 +557,12 @@ impl<L: Live> Pages for Backend<L> {
                 let plan = plan.ok_or_else(|| Refusal::Unavailable("no plan for this project".to_string()))?;
                 remarkaction::remark(core, &plan, project, version.as_deref(), text)
             }
+            Action::ReportViolation {
+                project,
+                rule,
+                place,
+                text,
+            } => violationaction::report(core, live, project, rule, place, text),
             Action::ChangeView { project, text } => viewaction::change(core, project, text),
             Action::PlanItemOutcome {
                 project,

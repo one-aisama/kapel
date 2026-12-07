@@ -104,7 +104,7 @@ fn in_words(what: LifeWhat) -> String {
 
 /// The page of the named system, archived or not; an unknown name is an error.
 pub fn page(events: &[Recorded], name: &str) -> Result<SystemPage, String> {
-    let store = systems_from_journal(events).map_err(|error| format!("{error:?}"))?;
+    let store = systems_from_journal(events).map_err(|error| error.to_string())?;
     let entry = store.get(name).ok_or_else(|| format!("no system {name}"))?;
     let system = entry.system();
     let versions = package_history(entry).into_iter().map(|row| SystemVersion {

@@ -14,11 +14,14 @@ use kapel_runs::local::Limiter;
 use kapel_sessions::Registry;
 use sha2::{Digest, Sha256};
 
+use crate::basereviewrounds::STRUCTURE_FAILED;
 use crate::gatejob::SYSTEM_CHECK;
 use crate::gatenotice;
 use crate::host::Host;
+use crate::knownredstart::record_step_event;
 use crate::recover::program_event;
 use crate::remoteclone::RemoteRepo;
+use crate::rulesortstart::sort_after_step;
 use crate::stepattempt::Attempt;
 use crate::stepmail::{Creation, owner_words};
 use crate::steprun::Running;
@@ -99,8 +102,9 @@ impl StepKeeper {
             let due = self.sessions.iter().find(|(_, s)| ready(s));
             if let Some(number) = due.map(|(number, _)| number.clone()) {
                 // Changed requirements at the limit get their own item, as the reviewed text's item no longer counts.
-                if progress(project, core.events_after(0)).next() == Some(Step::BaseVersion) {
-                    raise_item(core, &self.folder, Step::BaseVersion)?;
+                let next = progress(project, core.events_after(0)).next();
+                if let Some(step @ (Step::BaseVersion | Step::Structure)) = next {
+                    raise_item(core, &self.folder, step)?;
                 }
                 self.start(core.events_after(0), project, number);
             }
@@ -182,7 +186,7 @@ impl StepKeeper {
             return;
         };
         // At the round limit no new reviewer run starts: the owner's word on the inbox item decides.
-        if step == Step::BaseVersion && waits_for_word(&self.folder, events, step).is_some() {
+        if matches!(step, Step::BaseVersion | Step::Structure) && waits_for_word(&self.folder, events, step).is_some() {
             return;
         }
         let (folder, env, refused) = (self.folder.clone(), Arc::clone(&self.env), session.refused.clone());
@@ -194,26 +198,32 @@ impl StepKeeper {
         self.running = Some(run);
     }
 
-    /// Journals a failed Base version review as one round.
+    /// Journals a failed review of the Base version or the Structure step as one round.
     fn record_failed_review(
         folder: &std::path::Path,
         core: &mut Core,
         project: &str,
+        step: Step,
         review: &str,
     ) -> Result<(), String> {
         let (repo, file) = crate::projectfiles::read_local(folder)?;
-        let text = std::fs::read(repo.join(file.requirements)).map_err(|error| error.to_string())?;
+        let (name, kind, key) = if step == Step::Structure {
+            let name = ".kapel/template/structure.toml".into();
+            (name, STRUCTURE_FAILED, "structure_sha256")
+        } else {
+            (file.requirements, "base_review_failed", "requirements_sha256")
+        };
+        let text = std::fs::read(repo.join(name)).map_err(|error| error.to_string())?;
         let who = Who {
             role: Role::Program,
             session: None,
             env: None,
             model: None,
         };
-        let data =
-            serde_json::json!({ "requirements_sha256": format!("{:x}", Sha256::digest(text)), "review": review });
+        let data = serde_json::json!({ key: format!("{:x}", Sha256::digest(text)), "review": review });
         let event = Event {
             seq: 0,
-            kind: "base_review_failed".into(),
+            kind: kind.into(),
             project: project.into(),
             who,
             unit: None,
@@ -234,6 +244,13 @@ impl StepKeeper {
         let (number, step, words) = (run.number.clone(), run.step, run.words);
         let (tip, outcome) = run.join()?;
         let outcome = match outcome {
+            Some(Attempt::Missing(tools, inner)) => {
+                record_missing_tools(core, project, &tools);
+                Some(*inner)
+            }
+            other => other,
+        };
+        let outcome = match outcome {
             Some(Attempt::Reviewed(journal, inner)) => {
                 for event in journal {
                     let seq = core.next_seq().map_err(|e| format!("{e:?}"))?;
@@ -241,23 +258,25 @@ impl StepKeeper {
                 }
                 Some(*inner)
             }
-            Some(Attempt::Missing(tools, inner)) => {
-                record_missing_tools(core, project, &tools);
-                Some(*inner)
-            }
             other => other,
         };
         let session = self.sessions.entry(number.clone()).or_default();
         match outcome {
             Some(Attempt::Done(event)) if progress(project, core.events_after(0)).next() == Some(step) => {
-                core.record(event).map_err(|error| format!("{error:?}"))?;
+                record_step_event(core, event)?;
+                sort_after_step(core, &self.folder, project, step);
                 if progress(project, core.events_after(0)).next().is_none() {
                     session.outbox.push(ALL_DONE.into());
                 } else {
+                    if progress(project, core.events_after(0)).next() == Some(Step::BaseVersion) {
+                        raise_item(core, &self.folder, Step::BaseVersion)?;
+                    }
                     self.start(core.events_after(0), project, number);
                 }
             }
-            Some(Attempt::Done(_) | Attempt::Reviewed(..) | Attempt::Missing(..)) | None => {}
+            Some(Attempt::Done(_) | Attempt::Reviewed(..) | Attempt::Missing(..)) => {}
+            // Nothing changed since the refusal and the turn has ended: the session is told it again.
+            None => session.again(project, core.events_after(0)),
             Some(Attempt::NotWritten) => session.not_written(project, core.events_after(0), step),
             Some(Attempt::WaitsWord) => {
                 raise_item(core, &self.folder, step)?;
@@ -265,7 +284,7 @@ impl StepKeeper {
             }
             Some(Attempt::Retry(text)) => session.retry(text, project, core.events_after(0), self.pause),
             Some(Attempt::ReviewFailed(text)) => {
-                Self::record_failed_review(&self.folder, core, project, &text)?;
+                Self::record_failed_review(&self.folder, core, project, step, &text)?;
                 raise_item(core, &self.folder, step)?;
                 session.refused(step, tip, words, text, project, core.events_after(0));
             }
@@ -382,6 +401,28 @@ mod tests {
     }
 
     #[test]
+    fn a_turn_without_a_change_is_told_the_refusal_again_at_most_three_times() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = Dir::new("keeper-again")?;
+        crate::remoteclone::core_git(&dir.0, &["init", "-q", "-b", "main"])?;
+        let mut core = Core::open(&dir.0.join("keeper.jsonl"))?;
+        let mut seeded = kapel_journal::read_all(&dir.0.join("journal.jsonl"))?.events;
+        core.record(seeded.remove(0).event().clone())?;
+        std::fs::write(dir.0.join(".kapel/template/description.toml"), "not = [valid")?;
+        // The journal is outside the commits, so that the main tip stays the same.
+        std::fs::write(dir.0.join(".gitignore"), "*.jsonl\n")?;
+        let host = Host::new()?;
+        let mut keeper = StepKeeper::new(dir.0.clone(), "claude".into(), Limiter::default());
+        for queued in [1, 2, 3, 3] {
+            assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::Description));
+            let outbox = &keeper.sessions["creation-1"].outbox;
+            assert_eq!(outbox.len(), queued);
+            assert!(outbox.iter().all(|text| text == &outbox[0]));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn an_owner_message_makes_the_keeper_try_a_refused_step_again() -> Result<(), Box<dyn std::error::Error>> {
         let dir = Dir::new("keeper-message")?;
         crate::remoteclone::core_git(&dir.0, &["init", "-q", "-b", "main"])?;
@@ -484,6 +525,80 @@ mod tests {
 
     #[test]
     #[cfg(target_os = "linux")]
+    fn the_base_version_waits_for_the_owners_yes_on_each_view_requirement() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::wire_rebaseline::tests::{based, stand_in};
+        use kapel_link::Reply;
+        use kapel_pages::{answer::answer, live::Live};
+        use kapel_wire::inbox::waiting_from_events;
+        struct NoLive;
+        impl Live for NoLive {}
+        let dir = Dir::new("keeper-view-base")?;
+        crate::remoteclone::core_git(&dir.0, &["init", "-q", "-b", "main"])?;
+        let view =
+            "### R-001 Add\n- What: a task is added\n- Check: test: add one\n- Source: notes\n- Origin: owner's view\n";
+        let derived =
+            "### R-002 Keep\n- What: a task is kept\n- Check: test: keep one\n- Source: notes\n- Origin: derived\n";
+        std::fs::write(dir.0.join("requirements.md"), format!("{view}{derived}"))?;
+        let mut core = Core::open(&dir.0.join("keeper.jsonl"))?;
+        // The journal up to the requirements: the view confirmation passes in the first turn.
+        for recorded in based(&dir, "old")?.iter().take(4) {
+            core.record(recorded.event().clone())?;
+        }
+        let retelling = std::fs::read_to_string(dir.0.join(".kapel/template/retelling.toml"))?;
+        let retelling: kapel_project::retelling::Retelling = toml::from_str(&retelling)?;
+        for (kind, target) in [
+            ("view", retelling.target()),
+            ("stack", kapel_project::stack::StackRecord::target().to_string()),
+        ] {
+            let word = serde_json::json!({"kind": kind, "text": "yes", "at_ms": 1, "verdict": "yes",
+                "subject": {"project": "demo", "target": target}});
+            core.record(kapel_wire::word::word_event(&serde_json::from_value(word)?))?;
+        }
+        let host = Host::new()?;
+        let mut keeper = StepKeeper::new(dir.0.clone(), stand_in(&dir.0, "pass")?.claude, Limiter::default());
+        let reviews = |core: &Core| {
+            core.events_after(0)
+                .iter()
+                .filter(|r| r.event().kind == "session_created")
+                .count()
+        };
+        let reply = |keeper: &mut StepKeeper, core: &mut Core, reply: Reply| {
+            let items = waiting_from_events(core.events_after(0));
+            assert_eq!(items.len(), 1);
+            let id = format!("inbox/{}", items[0].id);
+            answer(core, &mut NoLive, &id, &reply, 1).map_err(|e| format!("{e:?}"))?;
+            turn(keeper, core, &host)
+        };
+        assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::BaseVersion));
+        let items = waiting_from_events(core.events_after(0));
+        assert_eq!(items.len(), 1);
+        assert!(format!("{items:?}").contains("R-001") && !format!("{items:?}").contains("R-002"));
+        assert_eq!(reviews(&core), 0);
+        let no = Reply::No {
+            reason: "too wide".into(),
+        };
+        assert_eq!(reply(&mut keeper, &mut core, no)?, Some(Step::BaseVersion));
+        assert!(waiting_from_events(core.events_after(0)).is_empty());
+        assert!(
+            keeper.sessions["creation-1"]
+                .outbox
+                .iter()
+                .any(|t| t.contains("R-001") && t.contains("too wide"))
+        );
+        std::fs::write(
+            dir.0.join("requirements.md"),
+            format!("{}{derived}", view.replace("is added", "is noted")),
+        )?;
+        assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::BaseVersion));
+        assert_eq!(reviews(&core), 0);
+        let yes = Reply::Yes { text: "yes".into() };
+        assert_eq!(reply(&mut keeper, &mut core, yes)?, Some(Step::Skeleton));
+        assert_eq!(reviews(&core), 2);
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
     fn a_failed_reviewer_run_is_tried_again_after_the_pause() -> Result<(), Box<dyn std::error::Error>> {
         use crate::wire_rebaseline::tests::{based, stand_in};
         let dir = Dir::new("keeper-retry")?;
@@ -564,6 +679,64 @@ mod tests {
             .iter()
             .filter(|e| e.event().kind == "base_review_failed");
         assert_eq!(kinds.count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn structure_failures_up_to_the_limit_raise_one_item_and_a_yes_passes() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::basereviewrounds::structure_failed_rounds;
+        use crate::wire_rebaseline::tests::{based, stand_in};
+        use kapel_metrics::settings::Settings;
+        use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
+        let dir = Dir::new("keeper-structure-limit")?;
+        crate::remoteclone::core_git(&dir.0, &["init", "-q", "-b", "main"])?;
+        let sha = format!("{:x}", Sha256::digest(std::fs::read(dir.0.join("requirements.md"))?));
+        let mut core = Core::open(&dir.0.join("keeper.jsonl"))?;
+        for recorded in based(&dir, &sha)? {
+            core.record(recorded.event().clone())?;
+        }
+        let who = Who {
+            role: Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        };
+        core.record(kapel_project::steplog::step_event("demo", Step::Stack, who))?;
+        let mut settings = Settings::default();
+        let rounds = "base_review_rounds";
+        kapel_wire::settingslog::change_setting(&mut core, &mut settings, "demo", rounds, 2, "owner", "t", 1)?;
+        let claude = stand_in(&dir.0, "fail")?.claude;
+        let host = Host::new()?;
+        let mut keeper = StepKeeper::new(dir.0.clone(), claude, Limiter::default());
+        let items = |core: &Core| {
+            let events = core.events_after(0).iter();
+            events.filter(|r| r.event().kind == "inbox_item_added").count()
+        };
+        let file = dir.0.join(".kapel/template/structure.toml");
+        for (round, raised) in [(1, 0), (2, 1), (2, 1)] {
+            assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::Structure));
+            let failed = structure_failed_rounds(core.events_after(0), "demo");
+            assert_eq!((failed, items(&core)), (round, raised));
+            if raised == 0 {
+                let text = std::fs::read_to_string(&file)?;
+                std::fs::write(&file, format!("{text}\n"))?;
+            }
+        }
+        let (target, _) = waits_for_word(&dir.0, core.events_after(0), Step::Structure).ok_or("no item waits")?;
+        let text = std::fs::read_to_string(&file)?;
+        std::fs::write(&file, format!("{text}\n"))?;
+        assert!(waits_for_word(&dir.0, core.events_after(0), Step::Structure).is_none());
+        std::fs::write(&file, text)?;
+        let subject = Subject {
+            project: "demo".into(),
+            target,
+        };
+        let yes = OwnerWord::new(WordKind::View, "yes".into(), subject, 2, Some(Verdict::Yes), None, None)
+            .map_err(|e| format!("{e:?}"))?;
+        kapel_wire::word::record_word(&mut core, &yes)?;
+        assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::Skeleton));
+        assert_eq!(structure_failed_rounds(core.events_after(0), "demo"), 0);
         Ok(())
     }
 

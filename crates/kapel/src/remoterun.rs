@@ -27,7 +27,7 @@ pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str) -> Option<String> {
     let home = String::from_utf8(home.stdout).ok().filter(|home| !home.is_empty())?;
     let (root, project) = (&remote.device.root, &remote.project);
     let (cargo, build) = (format!("{root}/{project}.cargo"), format!("{root}/{project}.build"));
-    let wrap = sandbox_words(&home, folder, &cargo, &build)?;
+    let wrap = sandbox_words(&home, folder, &cargo, &build, None, None)?;
     let wrap = wrap.iter().map(|word| quote_sh(word)).collect::<Vec<_>>().join(" ");
     let make = format!("mkdir -p {} {}", quote_sh(&cargo), quote_sh(&build));
     let probe = ask(&format!(
@@ -54,7 +54,7 @@ pub fn run_step(remote: &RemoteRepo, folder: &str, step: &Step) -> Option<i32> {
         "cd {} && {words}timeout -k 5 {} {wrap} bash -c {}",
         quote_sh(folder),
         step.timeout_secs,
-        quote_sh(&step.run)
+        quote_sh(&format!("set -o pipefail; {}", step.run))
     );
     let limit = Duration::from_secs(step.timeout_secs.saturating_add(SHORT_SECS));
     let code = sshrun::run(&remote.device.target, &linux_script(&script), b"", limit)
@@ -287,6 +287,15 @@ mod tests {
             !runs[1].contains("limit") && runs[1].contains("&& timeout -k 5 60 "),
             "{log}"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_step_on_a_device_runs_with_pipefail() {
+        let dir = temp("pipefail");
+        run_step(&ending(&dir, 0), "/srv/root/proj-a/U-1", &step(false, 60));
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        assert!(log.contains("set -o pipefail; echo it"), "{log}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
