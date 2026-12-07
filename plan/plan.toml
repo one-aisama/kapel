@@ -35253,3 +35253,15 @@ files = ["crates/kapel/src/wire_versions.rs", "crates/kapel/src/fullrunner.rs", 
 size = 100
 check = "cargo test -p kapel"
 what = """A passing failure of keeping release files (busy limiter, failed temporary clone, device write failure) is retried every 30 s without limit and its reason is told only the first time. When the same failure of a version has lasted 30 minutes, raise one owner item with the reason, and from then on retry every 5 minutes. Record the reason with release_files_deferred and record it again only when the failure changes (compare with the digit-free fingerprint of the gate notification rule, reused from gatenotice); the 30 minutes count from the journal time of that record, so a restart keeps them. A busy limiter has its own plain reason. keep_fast tells the runner how long to wait for the next try. Tests: no item before 30 minutes, one item with the reason after, 5 minute retries then, a changed failure counts anew."""
+
+# ---------- units added by a sub-center for item P-092: SC-150: the release check refuses a Python project with uv.lock (planner's finding)
+
+[[unit]]
+id = "U-3190"
+item = "P-092"
+title = "The release SBOM lists the packages of uv.lock (R-159)"
+deps = []
+files = ["templates/default-system/checks/release-sbom.sh", "crates/kapel/src/defaultrel.rs"]
+size = 50
+check = "cargo test -p kapel defaultrel"
+what = """templates/default-system/checks/release-sbom.sh reads only Cargo.lock, package-lock.json or requirements.txt, so a Python project with uv.lock fails the release check. Read the [[package]] tables of uv.lock (name, version), leaving out the project's own package whose source is editable or virtual. Order of lock files: Cargo.lock, package-lock.json, uv.lock, requirements.txt; name uv.lock in the no-lock finding and the header comment. Do not change what happens with no lock file at all. Test next to the_sbom_script_lists_the_locked_packages_and_refuses_a_folder_without_lock in defaultrel.rs."""
