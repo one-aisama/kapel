@@ -33,6 +33,7 @@ fn kept_release(
     repo: &Path,
     version: Version,
     channel: &str,
+    limiter: &Limiter,
 ) -> Result<Option<Kept>, String> {
     let events = core.events_after(0);
     let named = |e: &&kapel_journal::Event| {
@@ -58,7 +59,7 @@ fn kept_release(
         .map_or(0, |t| t.as_nanos());
     let folder = std::env::temp_dir().join(format!("kapel-release-{}-{nanos}", std::process::id()));
     create_unit_folder(repo, &folder, "release", commit).map_err(|e| e.to_string())?;
-    let (limiter, sandbox) = (Limiter::default(), Sandbox::default());
+    let sandbox = Sandbox::default();
     let mut run = |check: &SystemCheck| {
         let step = Step {
             name: format!("release check {}", check.id),
@@ -66,7 +67,7 @@ fn kept_release(
             heavy: true,
             timeout_secs: 600,
         };
-        let ended = run_step(&folder, step, &limiter, &sandbox);
+        let ended = run_step(&folder, step, limiter, &sandbox);
         let output = ended.output.unwrap_or_default();
         if ended.exit == Some(0) { Ok(output) } else { Err(output) }
     };
@@ -120,13 +121,21 @@ fn snapshot_kinds(core: &Core, plan: &PlanFile, commit: &str) -> (Vec<Kind>, Vec
 /// Publishes the version of the green snapshot head `commit` of the `plan`; a commit that has one keeps it. A
 /// failure is printed, as the snapshot is already green (a journal fault stays set in the core). True when the
 /// commit now has a version. A new version is a release to the fast channel: when release_files asks for files there,
-/// they are kept from `repo`; a failure of that is printed and the version stays published.
-pub fn published(core: &mut Core, plan: &PlanFile, project: &str, repo: &Path, commit: &str) -> bool {
+/// they are kept from `repo`, with the release checks run through `limiter`; a failure of that is printed and the
+/// version stays published.
+pub fn published(
+    core: &mut Core,
+    plan: &PlanFile,
+    project: &str,
+    repo: &Path,
+    commit: &str,
+    limiter: &Limiter,
+) -> bool {
     let (kinds, entries) = snapshot_kinds(core, plan, commit);
     match publish_version_noted(core, project, commit, &kinds, &entries) {
         Ok(version) => {
             if wanted(core.events_after(0), project, "fast")
-                && let Err(why) = keep_fast(core, project, repo, version)
+                && let Err(why) = keep_fast(core, project, repo, version, limiter)
             {
                 eprintln!("kapel: files of version {version} not kept: {why}");
             }
@@ -140,8 +149,8 @@ pub fn published(core: &mut Core, plan: &PlanFile, project: &str, repo: &Path, c
     }
 }
 
-fn keep_fast(core: &mut Core, project: &str, repo: &Path, version: Version) -> Result<(), String> {
-    if let Some(kept) = kept_release(core, project, repo, version, "fast")? {
+fn keep_fast(core: &mut Core, project: &str, repo: &Path, version: Version, limiter: &Limiter) -> Result<(), String> {
+    if let Some(kept) = kept_release(core, project, repo, version, "fast", limiter)? {
         record(core, project, &version.to_string(), &kept).map_err(|e| format!("{e:?}"))?;
     }
     Ok(())
@@ -173,7 +182,7 @@ pub fn answer_version(
     let said_yes = latest_version_word(core.events_after(0), &project.name, version)
         .is_some_and(|w| w.verdict == Some(Verdict::Yes));
     let kept = if said_yes {
-        kept_release(core, &project.name, repo, version, "stable")?
+        kept_release(core, &project.name, repo, version, "stable", &Limiter::default())?
     } else {
         None
     };
@@ -289,7 +298,13 @@ mod tests {
             let mut core = Core::open(&dir.join("j.jsonl"))?;
             with_system(&mut core, project, value, &format!("#kapel step: release\n{script}"))?;
             let plan = kapel_plan::parse_plan("wave = 1\n").map_err(|e| format!("{e:?}"))?;
-            assert!(published(&mut core, &plan, project, &repo, &commit));
+            let calls = dir.join("calls");
+            let prefix = ["bash", "-c", "echo run >> \"$0\"; exec \"$@\""].map(str::to_owned);
+            let mut limiter = Limiter::default();
+            limiter.prefix = prefix.into_iter().chain([calls.display().to_string()]).collect();
+            assert!(published(&mut core, &plan, project, &repo, &commit, &limiter));
+            // A release check that runs goes through the given limiter; with the value stable none runs.
+            assert_eq!(calls.exists(), value == "all" && project == "p");
             let events = core.events_after(0).iter().map(Recorded::event);
             let kinds: Vec<&str> = events.map(|e| e.kind.as_str()).collect();
             let of = |kind: &str| kinds.iter().filter(|k| **k == kind).count();
@@ -298,7 +313,7 @@ mod tests {
                 let mut events = core.events_after(0).iter().map(Recorded::event);
                 let version = events.find_map(|e| e.data.as_ref()?["version"].as_str());
                 let version: Version = version.ok_or("no version")?.parse()?;
-                let refused = kept_release(&core, project, &repo, version, "fast");
+                let refused = kept_release(&core, project, &repo, version, "fast", &limiter);
                 assert!(
                     matches!(&refused, Err(why) if why.contains("cannot name a folder")),
                     "{refused:?}"
