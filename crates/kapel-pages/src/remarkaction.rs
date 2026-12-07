@@ -36,7 +36,7 @@ pub fn remark(
         return Err(refused(format!("no project {project}")));
     }
     let version = version.map(str::parse::<Version>).transpose();
-    let version = version.map_err(|e| refused(format!("bad version number: {e:?}")))?;
+    let version = version.map_err(|e| refused(e.to_string()))?;
     let all = events.iter().map(Recorded::event);
     let earlier = all.filter(|e| e.kind == REMARKED && e.project == project);
     let id = (earlier.count() + 1).to_string();
@@ -138,6 +138,9 @@ mod tests {
             matches!(&unknown, Err(Refusal::Refused(why)) if why == "there is no such version"),
             "{unknown:?}"
         );
+        let bad = remark(&mut core, &plan, "p", Some("new"), "broke");
+        let words = "A version is three numbers separated by dots, without leading zeros.";
+        assert!(matches!(&bad, Err(Refusal::Refused(why)) if why == words), "{bad:?}");
         assert_eq!(core.events_after(0).len(), before);
         // Without a live plan the action works on the plan rebuilt from the journal.
         record_plan_file(&mut core, "p", &plan)?;
