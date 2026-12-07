@@ -33268,3 +33268,15 @@ files = ["crates/kapel-tui/src/screen/slash.rs"]
 size = 50
 check = "cargo test -p kapel-tui"
 what = """Review note: the slash test of /word runs against the sample, which ignores target, verdict and text, so swapping yes and no would pass. Add a test with a recording source that checks '/word security_ban no t reason text' reaches the source with that target, verdict no and the text."""
+
+# ---------- units added by a sub-center for item P-092: SC-150: center added: weakening_check off also stops the weakened-tests review path
+
+[[unit]]
+id = "U-3008"
+item = "P-092"
+title = "With weakening_check off, no weakened-tests review is asked and the journal says it was off (R-157)"
+deps = ["U-2995"]
+files = ["crates/kapel/src/wire_weakening.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """kapel wire_weakening::next judges weakened tests whatever the setting weakening_check says. When codegate::weakening_check_on is false it must make no judgement (no diff read, no second reviewer asked) and answer Gated, and the journal must say the check was switched off for this commit: see codegate::record_switched_off and where gatepath::settle_unit_gate already records it, and do not record it twice if the gate path follows. Write a test that fails before the fix."""
