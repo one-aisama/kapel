@@ -23,9 +23,25 @@ pub fn startable(check: &str) -> Result<(), String> {
     if known_word(word) {
         return Ok(());
     }
-    Err(format!(
-        "The first word `{word}` of the check is not a program, so a check must be a command, and prose belongs to the text of the unit."
-    ))
+    let mut refusal = format!(
+        "The first word `{word}` of the check is not a program, so a check must be a command, and prose belongs to the text of the unit. Programs on this device: {}.",
+        device_programs()
+    );
+    let versioned = format!("{word}3");
+    if known_word(&versioned) {
+        refusal.push_str(&format!(" The device has no `{word}`: use `{versioned}` instead."));
+    }
+    Err(refusal)
+}
+
+/// The common build programs found on the PATH of this device, as one comma separated line.
+pub fn device_programs() -> String {
+    const COMMON: [&str; 15] = [
+        "python3", "python", "node", "npm", "cargo", "go", "make", "pytest", "pip", "pip3", "deno", "bun", "mvn",
+        "gradle", "dotnet",
+    ];
+    let found: Vec<&str> = COMMON.into_iter().filter(|name| known_word(name)).collect();
+    found.join(", ")
 }
 
 fn first_word(check: &str) -> &str {
@@ -128,6 +144,30 @@ mod tests {
     fn prose_with_unknown_first_word_is_refused() {
         let err = startable("Make sure the parser handles empty input").unwrap_err();
         assert!(err.contains("`Make`") && err.contains("prose"));
+    }
+
+    #[test]
+    fn refusal_names_the_programs_of_the_device() {
+        let line = device_programs();
+        assert!(line.split(", ").any(|name| name == "cargo"));
+        let err = startable("no-such-program-here test").unwrap_err();
+        assert!(err.contains(&format!("Programs on this device: {line}.")));
+        assert!(!err.contains("instead"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refusal_points_to_the_word_followed_by_3() -> std::io::Result<()> {
+        use crate::testdir::TestDir;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TestDir::new("checkcmd", "three")?;
+        let script = dir.join("tool3");
+        std::fs::write(&script, "#!/bin/sh\n")?;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
+        let word = dir.join("tool").to_string_lossy().into_owned();
+        let err = startable(&word).unwrap_err();
+        assert!(err.contains(&format!("use `{word}3` instead")));
+        Ok(())
     }
 
     #[test]
