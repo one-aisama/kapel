@@ -35433,3 +35433,15 @@ files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerfac
 size = 100
 check = "cargo test -p kapel-wire"
 what = """R-035. A new case kind give_out_refused: a plan unit still in the list whose give_out_refused record names a condition that waiting cannot change (size above the limit, no files, no check, no known requirement link, a horizontal cut without a contract; not own_base, usage, an unclear item or the environment version) opens one case, once per unit and set of those conditions. The facts name the conditions with their recorded reasons and say to cut, withdraw or ask; check that a cut of a unit still in the list is accepted. Write a test that fails before the change."""
+
+# ---------- units added by a sub-center for item P-098: SC-158: gate steps keep the exit status of a pipeline (decision of planning pass 4, item 5)
+
+[[unit]]
+id = "U-3206"
+item = "P-098"
+title = "Gate steps keep the exit status of a pipeline (R-058)"
+deps = []
+files = ["crates/kapel-runs/src/local.rs", "crates/kapel/src/remoterun.rs"]
+size = 40
+check = "cargo test -p kapel-runs -p kapel"
+what = """R-058, R-112. A gate step runs as bash -c without pipefail, so `runner | filter` exits 0 although the runner failed. Start the script of every step with `set -o pipefail`: in kapel-runs local.rs (the bash -c of a step, with and without the limiter, keeping the started marker working) and in kapel remoterun.rs (the bash -c of a step on a device). Windows steps (cmd.exe) are unchanged. Then check that no pipeline of the shipped checks in templates/default-system/checks or of a shipped gate step relies on the old behaviour (a pipeline whose status is read: last command of a script, if, &&, ||) and say in your result what you found. Write a test that fails before: a step `false | true` is red."""
