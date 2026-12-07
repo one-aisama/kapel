@@ -1,6 +1,6 @@
 //! An ordinary repository is prepared to be added as an existing project (R-111).
 
-use std::path::{MAIN_SEPARATOR_STR, Path};
+use std::path::{MAIN_SEPARATOR_STR, Path, PathBuf};
 
 use kapel_journal::Recorded;
 use kapel_plan::parse_plan;
@@ -28,6 +28,16 @@ pub fn adopt_unregistered(folder: &Path, events: &[Recorded]) -> Result<bool, St
 /// Gives the repository at `folder` its project files in one commit: `true` when it did, `false`
 /// for a folder that is a Kapel project already. A refusal comes before anything is written.
 pub fn adopt(folder: &Path) -> Result<bool, String> {
+    let Some((own, name)) = check_adoptable(folder)? else {
+        return Ok(false);
+    };
+    seed(&own, &name)?;
+    Ok(true)
+}
+
+/// The checks [`adopt`] makes before it writes; it only reads. Gives the folder and the project
+/// name to seed, `None` for a folder that is a Kapel project already.
+pub fn check_adoptable(folder: &Path) -> Result<Option<(PathBuf, String)>, String> {
     if !folder.is_dir() {
         return Err("this is not a folder".to_owned());
     }
@@ -36,7 +46,7 @@ pub fn adopt(folder: &Path) -> Result<bool, String> {
         .map_err(|error| format!("cannot open the folder: {error}"))?;
     if own.join(".kapel/project.toml").exists() {
         return match load_project(&own) {
-            Ok(_) => Ok(false),
+            Ok(_) => Ok(None),
             Err(error) => Err(without_folder(&error, &own)),
         };
     }
@@ -46,8 +56,7 @@ pub fn adopt(folder: &Path) -> Result<bool, String> {
         return Err("the folder name cannot be a project name".to_owned());
     }
     check_repository(&own)?;
-    seed(&own, &name)?;
-    Ok(true)
+    Ok(Some((own, name)))
 }
 
 fn without_folder(error: &str, own: &Path) -> String {
@@ -99,6 +108,9 @@ mod tests {
     use super::*;
     use crate::seedfolder::AS_KAPEL;
     use crate::testdir::TestDir;
+    use crate::wire_projectcli::register;
+    use kapel_core::channel::UnixListener;
+    use kapel_project::card::ProjectKind;
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
@@ -182,5 +194,20 @@ mod tests {
         let dir = repository("foreign")?;
         commit(&dir, "plan/plan.toml", "steps = []\n")?;
         refused(&dir, "not a Kapel plan")
+    }
+
+    #[test]
+    fn register_refuses_before_the_running_core_is_asked() -> Outcome {
+        let dir = repository("running")?;
+        std::fs::write(dir.join(".gitignore"), "target\n")?;
+        let beside = TestDir::new("kapel-adoptfolder", "socket")?;
+        let (journal, socket) = (beside.join("j.jsonl"), beside.join("s.sock"));
+        let listener = UnixListener::bind(&socket)?;
+        listener.set_nonblocking(true)?;
+        let answer = register(&journal, &socket, &dir, ProjectKind::Existing);
+        assert_eq!(answer, Err(".gitignore has uncommitted changes".to_owned()));
+        assert!(listener.accept().is_err(), "the core was reached");
+        assert!(!journal.exists() && !dir.join(".kapel").exists());
+        Ok(())
     }
 }

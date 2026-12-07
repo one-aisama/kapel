@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::adoptfolder::check_adoptable;
 use crate::knownredstart::{record_step_event, tell_start};
 use crate::localconfig::local_config_text;
 use crate::projectfiles::load_project_or;
@@ -72,6 +73,9 @@ pub fn register(journal: &Path, socket: &Path, project: &Path, kind: ProjectKind
     let text = folder
         .to_str()
         .ok_or_else(|| format!("{}: not a UTF-8 path", folder.display()))?;
+    if kind == ProjectKind::Existing {
+        check_adoptable(&folder)?;
+    }
     let args = serde_json::json!({"folder": text, "kind": kind});
     ask_core(socket, "register_project", &args).unwrap_or_else(|| {
         on_stopped_core(journal, socket, |core| {
