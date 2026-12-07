@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use crate::asvsgaps::{gaps, level_of, links};
 use crate::basereviewrounds::{STRUCTURE_FAILED, at_limit, failed_rounds, structure_failed_rounds};
-use crate::projectfiles::load_project_or;
+use crate::projectfiles::{load_project_or, read_local};
 use crate::wire_basereview::{requirements_ask, review_journaled, structure_ask};
 use crate::wire_rebaseline::view_waiting;
 use crate::wire_skeleton::{run_skeleton, signed_languages};
@@ -53,7 +53,7 @@ pub(crate) fn evidence_file<T>(
     parse(&text).map_err(|error| named(error.to_string()))
 }
 
-/// The form check of the requirements with the lists of the project's system for the chosen stack; the
+/// The form check of the requirements with the lists of the project's system for the chosen stack and the project's languages; the
 /// built-in check when the system gives no list (R-146).
 pub(crate) fn form_report(
     events: &[Recorded],
@@ -64,8 +64,9 @@ pub(crate) fn form_report(
     let record = evidence_file(repo, "stack.toml", toml::from_str::<StackRecord>).ok();
     let words = words_from_events(events);
     let chosen = record.as_ref().and_then(|record| record.chosen(project, &words));
-    let stacks: Vec<String> = chosen.map(|option| option.name.clone()).into_iter().collect();
-    let found = reqwording::lists(events, project, &stacks).map_err(|error| error.to_string())?;
+    let mut stacks = read_local(repo)?.1.languages;
+    stacks.extend(chosen.map(|option| option.name.clone()));
+    let found = reqwording::lists(events, project, requirements, &stacks).map_err(|error| error.to_string())?;
     Ok(match found {
         Some(lists) => {
             let vague: Vec<&str> = lists.vague.iter().map(String::as_str).collect();
@@ -1340,6 +1341,11 @@ decision = { owner = { option = 0 } }"#,
                 elements: vec![
                     element("req_wording_language", ElementKind::Setting, language),
                     element("en", ElementKind::Data, wording),
+                    element(
+                        "en-rust",
+                        ElementKind::Data,
+                        "kind = 'wording'\nlanguage = 'english'\nstack = 'rust'\nvague = ['task']\nhow = []",
+                    ),
                 ],
                 docs: vec![],
             },
@@ -1351,7 +1357,12 @@ decision = { owner = { option = 0 } }"#,
         };
         switch_project_system(&mut core, "demo", owner, "web")?;
         let error = record_step(&dir.0, core.events_after(0), who(), Step::Requirements, &env("claude")).err();
-        assert!(error.is_some_and(|error| error.contains("snappy")));
+        assert!(error.is_some_and(|error| error.contains("snappy") && !error.contains("\"task\"")));
+        let file = dir.0.join(".kapel/project.toml");
+        let text = std::fs::read_to_string(&file)?;
+        std::fs::write(&file, format!("languages = [\"rust\"]\n{text}"))?;
+        let error = record_step(&dir.0, core.events_after(0), who(), Step::Requirements, &env("claude")).err();
+        assert!(error.is_some_and(|error| error.contains("task")));
         Ok(())
     }
 
