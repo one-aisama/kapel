@@ -9,12 +9,15 @@ use crate::text::t;
 use crate::theme;
 
 /// Width reserved for the state at the right edge.
-const STATE: u16 = 12;
+const STATE: u16 = 20;
 
 fn work_cell(state: WorkState) -> Cell {
     let (key, style) = match state {
         WorkState::Active => ("card.work_active", theme::bright()),
         WorkState::Waiting => ("card.work_waiting", theme::text()),
+        WorkState::Stuck => ("card.work_stuck", theme::text()),
+        WorkState::WaitsAnswer => ("card.work_waits_answer", theme::text()),
+        WorkState::WaitsRun => ("card.work_waits_run", theme::text()),
         WorkState::Removed => ("card.work_removed", theme::dim()),
         WorkState::Postponed => ("card.work_postponed", theme::dim()),
         WorkState::New => ("card.work_new", theme::bright()),
@@ -220,6 +223,25 @@ mod tests {
             "card.work_postponed",
         ];
         assert_eq!(states, keys.map(t));
+    }
+
+    #[test]
+    fn stuck_and_held_works_show_labels_that_fit_the_column() {
+        let works = [
+            ("a", WorkState::Stuck),
+            ("b", WorkState::WaitsAnswer),
+            ("c", WorkState::WaitsRun),
+        ];
+        let rows = tree_rows(&[section("held", vec![], &works)]);
+        let states: Vec<_> = rows.iter().filter_map(Row::state).map(|c| c.text.clone()).collect();
+        let keys = [
+            "card.work_waiting",
+            "card.work_stuck",
+            "card.work_waits_answer",
+            "card.work_waits_run",
+        ];
+        assert_eq!(states, keys.map(t));
+        assert!(states.iter().all(|s| s.chars().count() < usize::from(STATE)));
     }
 
     #[test]
