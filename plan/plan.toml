@@ -33013,3 +33013,35 @@ files = ["crates/kapel/src/wire_versions.rs", "crates/kapel/src/fullrunner.rs"]
 size = 60
 check = "cargo test -p kapel"
 what = """R-152. Review note. Publishing a version runs its release checks with the limiter the full runner already holds (`parts.limiter`) instead of a default one; the answer to a stable release stays as it is. The test with release_files stable also shows that no release check ran at publication."""
+
+# ---------- units added by a sub-center for item P-067: SC-148 review notes of U-2932, U-2933, U-2934 (R-051)
+
+[[unit]]
+id = "U-2984"
+item = "P-067"
+title = "Release metrics: tests for a skipped version and a partial window; exact metric sources"
+deps = []
+files = ["crates/kapel-metrics/src/release.rs", "crates/kapel-metrics/src/catalogue.rs"]
+size = 70
+check = "cargo test -p kapel-metrics"
+what = """R-153. Review note. Add tests: a stable release that skips a published version counts that version's units too; a window holding only some releases counts only them; a release at exactly `now_ms` is counted (change the window if it is left out). In the catalogue, the sources of `commit_to_release` and `untested_requirement_share` name the event kinds they are really computed from where a constant exists, and the enum doc line says it holds the metrics of R-105 and R-153."""
+
+[[unit]]
+id = "U-2985"
+item = "P-067"
+title = "A requirements table that cannot be built leaves the other metrics shown"
+deps = ["U-2984"]
+files = ["crates/kapel-pages/src/backend.rs"]
+size = 50
+check = "cargo test -p kapel-pages"
+what = """R-153. Review note. In the metrics query an error of `table_of` no longer refuses the whole page: the line `untested_requirement_share` stays not checked and the other metrics are answered. Test it."""
+
+[[unit]]
+id = "U-2986"
+item = "P-067"
+title = "Metrics report test: stable channel and events of another project"
+deps = ["U-2985"]
+files = ["crates/kapel-wire/src/metricsreport.rs"]
+size = 50
+check = "cargo test -p kapel-wire"
+what = """R-153. Review note. Extend the release metrics test of the report: a stable release gives its time and count under the key stable, and release events of another project change nothing."""
