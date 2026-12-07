@@ -50,7 +50,7 @@ fn add_item(plan: &mut PlanFile, event: &Event, next: u32) {
     });
 }
 
-/// Adds the unit of a small edit once: vertical and without dependencies (R-051).
+/// Adds the unit of a small edit once: vertical, after its origin unit only (R-051).
 fn add_unit(units: &mut Vec<Unit>, event: &Event) {
     let data = event.data.clone().map(serde_json::from_value::<Unit>);
     let Some(Ok(unit)) = data else {
@@ -62,10 +62,17 @@ fn add_unit(units: &mut Vec<Unit>, event: &Event) {
         return;
     }
     units.push(Unit {
-        deps: Vec::new(),
+        deps: origin(&unit.id).into_iter().collect(),
         cut: CutKind::Vertical,
         ..unit
     });
+}
+
+/// The id before the last `-F<number>` of an edit unit id; none for an id without that form.
+fn origin(id: &str) -> Option<String> {
+    let (origin, number) = id.rsplit_once("-F")?;
+    let numbered = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+    numbered.then(|| origin.to_string())
 }
 
 /// Puts the parts of one cut in the place of the cut unit, or the composed units of an item at the end;
@@ -474,7 +481,7 @@ mod tests {
         };
         apply_mark(&mut core, "demo", "s-1", &base, "U-1-F1", &mark).map_err(|e| format!("{e:?}"))?;
         let view = with_cuts(&base, core.events_after(0), "demo");
-        assert_eq!(shape(&view), ["U-1:", "U-1-F1:"]);
+        assert_eq!(shape(&view), ["U-1:", "U-1-F1:U-1"]);
         assert_eq!(view.units[..1], base.units[..]);
         let made = &view.units[1];
         assert_eq!(
@@ -483,6 +490,11 @@ mod tests {
         );
         assert_eq!(with_cuts(&view, core.events_after(0), "demo"), view, "applying twice");
         assert_eq!(with_cuts(&base, core.events_after(0), "other"), base);
+        // It waits until its origin is done.
+        next_on_view(&mut core, &base)?;
+        assert_ne!(statuses(&core, "demo").get("U-1-F1"), Some(&UnitStatus::Running));
+        let done = json!({"status": "done"});
+        core.record(draft_in("demo", "status", Role::Program, Some("U-1"), done))?;
         let outcomes = next_on_view(&mut core, &base)?;
         assert!(matches!(&outcomes[..], [StepOutcome::Started { .. }]), "{outcomes:?}");
         assert_eq!(statuses(&core, "demo").get("U-1-F1"), Some(&UnitStatus::Running));
@@ -490,12 +502,26 @@ mod tests {
         let cut = json!({"outcome": "cut", "ids": ["U-1-F1-1", "U-1-F1-2"], "parts": [part.clone(), part]});
         core.record(draft_in("demo", "center_decision", Role::Center, Some("U-1-F1"), cut))?;
         let view = with_cuts(&base, core.events_after(0), "demo");
-        assert_eq!(shape(&view), ["U-1:", "U-1-F1-1:", "U-1-F1-2:U-1-F1-1"]);
+        assert_eq!(shape(&view), ["U-1:", "U-1-F1-1:U-1", "U-1-F1-2:U-1-F1-1"]);
         assert_eq!(
             with_cuts(&view, core.events_after(0), "demo"),
             view,
             "the cut edit twice"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn an_edit_unit_depends_on_the_id_before_its_last_number() -> R {
+        let dir = TestDir::new("centerplan", "origin")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for id in ["A-F1-F12", "E", "B-F", "C-Fx"] {
+            let data = json!({"id": id, "item": "P", "title": "t", "what": "w", "files": ["a.rs"], "size": 5,
+                "check": "c", "deps": ["B"]});
+            core.record(draft_in("kapel", "edit_unit_added", Role::Program, Some(id), data))?;
+        }
+        let view = with_cuts(&plan()?, core.events_after(0), "kapel");
+        assert_eq!(shape(&view)[3..], ["A-F1-F12:A-F1", "E:", "B-F:", "C-Fx:"]);
         Ok(())
     }
 }
