@@ -34998,3 +34998,52 @@ files = ["crates/kapel-merge/src/releasekeep.rs", "crates/kapel/src/wire_version
 size = 80
 check = "cargo test -p kapel-merge -p kapel"
 what = """R-152. Review note. Keeping release files treats a failure to store them as passing by matching the start of an error text written in kapel-merge, so it breaks silently when the text changes. Make `store` give a kind the caller can match: a passing write failure of the device (tried again later) apart from a refusal of the list of files itself, such as a clash or a link in the way (recorded as final). Test both."""
+
+# Item added by a sub-center for the center: SC-159: a merge held by a dirty checkout of main tells the owner and tries again (planning pass 2 item 2)
+[[item]]
+id = "P-101"
+title = "A dirty checkout of main holds merges visibly and only until it is clean"
+parent = ["R-041"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-101: SC-159: a merge held by a dirty checkout of main tells the owner and tries again (planning pass 2 item 2)
+
+[[unit]]
+id = "U-3167"
+item = "P-101"
+title = "The dirty checkout error names the files and can be asked again"
+deps = []
+files = ["crates/kapel-wire/src/mergerun.rs"]
+size = 80
+check = "cargo test -p kapel-wire mergerun"
+what = """In move_main, MergeRunError::DirtyMain carries the files (paths relative to the checkout) that stop the move, and its Display names them (the first 10, then how many more). For local edits: the tracked files git status lists (mind that the git helper may trim the output; test a first line with an unstaged change and a staged rename). For a failed read-tree: the paths changed between old and new that are untracked in the checkout; when no such file can be named, return the git error itself instead of DirtyMain. Add a pub fn that, given the repository, the main branch and those files, tells whether the checkout still stops a move: a tracked change exists, or one of the files is still an untracked file there; false when the branch is checked out nowhere. Tests first: both existing refusals name the file, and the new function turns false after the owner's edit is undone or the untracked file is removed."""
+
+[[unit]]
+id = "U-3168"
+item = "P-101"
+title = "Merges wait while the checkout is dirty and try again once it is clean"
+deps = ["U-3167"]
+files = ["crates/kapel/src/mergejob.rs", "crates/kapel/src/mergestack.rs"]
+size = 100
+check = "cargo test -p kapel merge"
+what = """Today a DirtyMain refusal becomes Settled::Held and the unit stays in the held set until a center Rework or a core restart. Give it its own settled outcome carrying the files. MergeStack records merge_blocked with data reason and files, holds the unit, and remembers the units and files held for the checkout. While any is remembered, no new merge starts (every one would run its gate and be refused the same way). Each step asks the function of mergerun.rs; once the checkout no longer stops a move, those units leave the held set and are merged again. Test first with a real temporary repository: an owner edit in the checkout of main holds the merge, nothing starts while it is there, and after it is undone the unit merges without a restart."""
+
+[[unit]]
+id = "U-3169"
+item = "P-101"
+title = "One owner notification names the files that hold the merges"
+deps = ["U-3168"]
+files = ["crates/kapel/src/mergestack.rs"]
+size = 80
+check = "cargo test -p kapel mergestack"
+what = """When a merge is first held for a dirty checkout of main, raise one inbox item for the owner (kind CenterQuestion, id built from the project name, as other program notices do) whose title says that merges wait for a clean checkout of main and names the files (the first few, then how many more). While such an item waits, no second one is added. Withdraw it when the checkout is clean again or a merge moves main (also after a core restart). Test first: two refusals give one item naming the file; it is withdrawn once the checkout is clean."""
+
+[[unit]]
+id = "U-3170"
+item = "P-101"
+title = "A merge held by a dirty checkout opens no center case"
+deps = ["U-3167"]
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 40
+check = "cargo test -p kapel-wire centercase"
+what = """A merge_blocked event opens a center case MergeBlocked for a unit in the merge queue. A merge_blocked event whose data has a files list is a dirty checkout of the owner: only the owner can clean it and the merge tries again by itself, so it opens no center case. Other merge_blocked events keep their case. Test first."""
