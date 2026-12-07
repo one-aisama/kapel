@@ -2,14 +2,13 @@
 
 use crate::app::{App, Edit, EditKind};
 use crate::data::journal::{ProjectEvent, ProjectJournal, ProjectNote};
-use crate::draw::rows::{Align, Row, Table, blank, c, cs, head, info, item, text};
+use crate::draw::rows::{Align, Row, Table, blank, c, cs, head, item, text};
 use crate::draw::view::View;
 use crate::pages::{Page, PageImpl, Win};
 use crate::text::{fill, t};
 use crate::theme;
 
 /// The time, the kind with the check and the unit of an event; its outcome, or else its role, at the right edge.
-/// Only the trigger of a check is selectable.
 fn event(entry: &ProjectEvent) -> Row {
     let last = entry.outcome.as_ref().unwrap_or(&entry.role);
     let unit = entry.unit.as_deref().unwrap_or("—");
@@ -18,8 +17,7 @@ fn event(entry: &ProjectEvent) -> Row {
         Some(check) => format!("{} · {check}", entry.kind),
         None => entry.kind.clone(),
     };
-    let row = if entry.check.is_some() { item } else { info };
-    row(vec![c(&entry.time), c(kind), c(unit), cs(last, theme::dim())]).t(&table)
+    item(vec![c(&entry.time), c(kind), c(unit), cs(last, theme::dim())]).t(&table)
 }
 
 /// The time and the unit of a note, then its file and words.
@@ -27,7 +25,7 @@ fn note(entry: &ProjectNote) -> Row {
     let unit = entry.unit.as_deref().unwrap_or("—");
     let words = format!("{}: {}", entry.file, entry.what);
     let table = Table::new(&[5, 8], &[], 0);
-    info(vec![c(&entry.time), c(unit), c(&words)]).t(&table)
+    item(vec![c(&entry.time), c(unit), c(&words)]).t(&table)
 }
 
 /// The notes in the order of the source and a word on earlier ones; nothing when there are none.
@@ -52,7 +50,8 @@ fn lines(journal: Option<&ProjectJournal>) -> Vec<Row> {
         Some(j) if !j.lines.is_empty() => {
             rows.extend(j.lines.iter().rev().map(event));
             if j.older {
-                rows.push(text(t("card.events_older")));
+                // Selectable, so that the list can scroll down to it.
+                rows.push(item(vec![cs(t("card.events_older"), theme::dim())]));
             }
         }
         _ => rows.push(text(t("card.no_events"))),
@@ -78,9 +77,14 @@ impl PageImpl for Journal {
         let Page::Project(name) = &win.page else {
             return;
         };
-        let lines = app.source.project_journal(name).map(|j| j.lines).unwrap_or_default();
-        let checks = lines.into_iter().rev().filter_map(|entry| entry.check);
-        let Some(check) = { checks }.nth(win.sel) else {
+        let Some(journal) = app.source.project_journal(name) else {
+            return;
+        };
+        // The selectable rows are the notes, then the events from the newest.
+        let Some(at) = win.sel.checked_sub(journal.notes.len()) else {
+            return;
+        };
+        let Some(check) = journal.lines.into_iter().rev().nth(at).and_then(|e| e.check) else {
             return;
         };
         // The window keeps the check while the owner types, as new events may move the rows.
@@ -114,10 +118,15 @@ impl PageImpl for Journal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::draw::body::body;
+    use crate::draw::modal::Marks;
     use crate::draw::rows::Kind;
+    use crate::draw::window::Frame;
     use crate::pages::processes::tests::drawn;
     use crate::shot::{press, render_grid, sample_app};
+    use ratatui::buffer::Buffer;
     use ratatui::crossterm::event::KeyCode;
+    use ratatui::layout::Rect;
 
     /// An event of a stub journal.
     fn stub(time: &str, unit: Option<&str>, outcome: Option<&str>) -> ProjectEvent {
@@ -136,7 +145,7 @@ mod tests {
         let journal = sample_app().source.project_journal("shop-bot");
         let rows = lines(journal.as_ref());
         let kinds: Vec<_> = rows.iter().map(|r| r.kind).collect();
-        assert_eq!(kinds, [Kind::Head, Kind::Info, Kind::Item, Kind::Info, Kind::Text]);
+        assert_eq!(kinds, [Kind::Head, Kind::Item, Kind::Item, Kind::Item, Kind::Item]);
         assert!(drawn(&rows)[1].contains("finished · style"));
         assert_eq!(rows[4].cells[0].text, t("card.events_older"));
         let shown = drawn(&rows);
@@ -169,7 +178,7 @@ mod tests {
             note_count: 0,
         };
         let rows = lines(Some(&one));
-        assert_eq!(rows.last().map(|r| r.kind), Some(Kind::Info));
+        assert_eq!(rows.last().map(|r| r.kind), Some(Kind::Item));
         assert!(drawn(&rows)[0].ends_with("checker"));
     }
 
@@ -204,6 +213,8 @@ mod tests {
         let mut app = sample_app();
         app.project_page("shop-bot", 6);
         press(&mut app, &[KeyCode::Enter]);
+        assert!(app.edit.is_none(), "the newest event has no check");
+        press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
         let label = app.edit.as_ref().map(|e| e.label.as_str());
         assert_eq!(label, Some("card.check_reason_entry"));
         press(&mut app, &[KeyCode::Char('x'), KeyCode::Enter]);
@@ -214,7 +225,10 @@ mod tests {
     fn a_blank_reason_sends_nothing() {
         let mut app = sample_app();
         app.project_page("shop-bot", 6);
-        press(&mut app, &[KeyCode::Enter, KeyCode::Char(' '), KeyCode::Enter]);
+        press(
+            &mut app,
+            &[KeyCode::Down, KeyCode::Enter, KeyCode::Char(' '), KeyCode::Enter],
+        );
         assert!(app.edit.is_none());
         assert_eq!(app.toast, None);
     }
@@ -225,6 +239,37 @@ mod tests {
         app.project_page("no-such-project", 6);
         press(&mut app, &[KeyCode::Enter]);
         assert!(app.edit.is_none());
+    }
+
+    #[test]
+    fn a_long_journal_with_one_check_scrolls_to_its_last_event() {
+        let mut lines_of: Vec<_> = (0..40).map(|k| stub(&format!("00:{k:02}"), None, None)).collect();
+        lines_of[39].check = Some("style".to_owned());
+        let journal = ProjectJournal {
+            lines: lines_of,
+            older: false,
+            notes: Vec::new(),
+            note_count: 0,
+        };
+        let view = View {
+            rows: lines(Some(&journal)),
+            ..View::default()
+        };
+        let area = Rect::new(0, 0, 60, 8);
+        let mut buf = Buffer::empty(area);
+        let frame = Frame { cx0: 1, cx1: 58 };
+        let last = view.nav_count() - 1;
+        body(
+            &mut buf,
+            &frame,
+            area,
+            &view,
+            last,
+            &mut Vec::new(),
+            &mut Marks::default(),
+        );
+        let shown: String = buf.content.iter().map(|cell| cell.symbol()).collect();
+        assert!(shown.contains("00:00"), "{shown}");
     }
 
     #[test]
