@@ -90,6 +90,7 @@
 | `crates/kapel-gate/src/fork.rs` | Small and obvious edit fork: decided by numbers, not by the mark alone (R-051). |
 | `crates/kapel-gate/src/knownred.rs` | Known red list: judge a failing run only by its new failures (R-112). |
 | `crates/kapel-gate/src/lib.rs` | Kapel gates: the fixed path of a unit, the same for every unit (R-050). |
+| `crates/kapel-gate/src/lintscope.rs` | Judge a red linter by the files the unit changes (R-112). |
 | `crates/kapel-gate/src/mark.rs` | Gate mark: the outcome of a gate run stored with the fingerprint of the tip (R-055, R-058). |
 | `crates/kapel-gate/src/path.rs` | The single order of steps of a unit: attempt steps and post-merge steps (R-050). |
 | `crates/kapel-gate/src/place.rs` | Findings of a check with their place, read from its output (R-145). |
