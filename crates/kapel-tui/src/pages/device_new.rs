@@ -1,11 +1,12 @@
 //! The new device form and the check of the device it describes (R-125).
 
 use crate::app::App;
+use crate::data::Refusal;
 use crate::data::devices::{DeviceCheck, DeviceDraft};
 use crate::draw::rows::{Row, blank, c, cs, head, item, kv, kv_styled, text};
 use crate::draw::view::{View, hints};
 use crate::pages::{PageImpl, Win};
-use crate::text::t;
+use crate::text::{fill, t};
 use crate::theme;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
@@ -87,10 +88,18 @@ fn found_rows(check: &DeviceCheck) -> Vec<Row> {
     rows
 }
 
+/// The words of a refusal: the reason of the core when it gave one.
+fn why(key: &str, refusal: Refusal) -> String {
+    match refusal {
+        Refusal::Said(reason) => fill(&format!("{key}_why"), &[("reason", &reason)]),
+        _ => t(key),
+    }
+}
+
 /// Connects the checked device and leaves the form; a refusal keeps the form.
 fn connect(app: &mut App) {
-    if app.source.connect_device(&app.pages.device_form.draft()).is_err() {
-        app.say(t("connect.connect_refused"));
+    if let Err(refusal) = app.source.connect_device(&app.pages.device_form.draft()) {
+        app.say(why("connect.connect_refused", refusal));
         return;
     }
     app.pages.device_form = DeviceForm::default();
@@ -156,10 +165,13 @@ impl PageImpl for DeviceNew {
             return;
         }
         let found = app.source.check_device(&app.pages.device_form.draft());
-        if found.is_err() {
-            app.say(t("connect.check_refused"));
-        }
-        app.pages.device_form.checked = found.ok();
+        app.pages.device_form.checked = match found {
+            Ok(check) => Some(check),
+            Err(refusal) => {
+                app.say(why("connect.check_refused", refusal));
+                None
+            }
+        };
     }
 
     fn form_key(&self, app: &mut App, win: &Win, key: KeyEvent) -> bool {
