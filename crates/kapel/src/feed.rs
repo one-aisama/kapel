@@ -372,18 +372,29 @@ impl Feed for LocalFeed {
 
     fn signals(&mut self, core: &mut Core) -> Vec<Signal> {
         let parts = &self.parts;
-        let mut signals = lostfeed::signals(core, &parts.project.name, &parts.host, &mut self.finished);
-        signals.extend(self.resume.signals(core, &parts.project.name, &parts.plan));
-        self.resume.reopen(&parts.units, &mut self.reviews);
+        let (name, host) = (&parts.project.name, &parts.host);
+        // The sessions of an archived project: closed, and nothing of theirs is handled (R-134).
+        let quiet = crate::archivequiet::close(core.events_after(0), name, host, &mut self.stopped);
+        let mut signals = Vec::new();
+        if quiet.is_none() {
+            signals = lostfeed::signals(core, name, host, &mut self.finished);
+            signals.extend(self.resume.signals(core, name, &parts.plan));
+            self.resume.reopen(&parts.units, &mut self.reviews);
+        }
         self.stops.apply(&self.parts.host, &mut self.stopped, &mut self.held);
-        let (repo, host) = (&parts.repo, &parts.host);
-        crate::dropped::close(core, repo, &parts.project.name, host, &mut self.stopped);
-        crate::silent::sweep(core, &parts.project.name, host, crate::silent::now_ms());
+        if quiet.is_none() {
+            crate::dropped::close(core, &parts.repo, name, host, &mut self.stopped);
+            crate::silent::sweep(core, name, host, crate::silent::now_ms());
+        }
         let mut lines = LineBatch::default();
         for HostEvent { tag, seen } in self.parts.host.drain() {
             // Only further lines may come before the waiting events are written.
             if !matches!(seen, Seen::Line(_)) {
                 lines.flush(core);
+            }
+            if quiet.as_ref().is_some_and(|own| own.contains(&tag.record.number)) {
+                crate::archivequiet::keep_lines(&mut lines, &tag, &self.parts.project.name, &seen);
+                continue;
             }
             match seen {
                 Seen::Line(line) => {
@@ -532,6 +543,9 @@ impl Feed for LocalFeed {
             }
         }
         lines.flush(core);
+        if quiet.is_some() {
+            return Vec::new();
+        }
         if let Some(keeper) = &mut self.steps
             && let Err(error) = keeper.advance(core, &self.parts.project.name, &self.parts.host)
         {

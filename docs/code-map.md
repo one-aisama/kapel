@@ -700,6 +700,7 @@
 | `crates/kapel-word/src/word.rs` | The owner's word: ten kinds and the verbatim word record (R-020). |
 | `crates/kapel/src/addedrefusal.rs` | Refuses findings of added reviewer questions that name no rule or requirement (R-147). |
 | `crates/kapel/src/adoptfolder.rs` | An ordinary repository is prepared to be added as an existing project (R-111). |
+| `crates/kapel/src/archivequiet.rs` | The feed of an archived project: its sessions are closed and only their stream lines are kept (R-134). |
 | `crates/kapel/src/asvsgaps.rs` | Application security level and the security rules not yet linked to it. |
 | `crates/kapel/src/basereviewrounds.rs` | Counts the failed Base version reviews of a project since its baseline step last passed (R-109, R-028). |
 | `crates/kapel/src/batchanswer.rs` | A batch reviewer's answer split into one answer for each of its units (R-057). |
