@@ -143,4 +143,46 @@ mod tests {
         assert_ne!(second, first);
         fs::remove_dir_all(root)
     }
+
+    #[test]
+    fn refuses_links_remakes_a_half_made_folder_and_skips_without_dependencies() -> std::io::Result<()> {
+        let root = std::env::temp_dir().join(format!("kapel-npmdeps-refusals-{}", std::process::id()));
+        fs::create_dir_all(root.join("project"))?;
+        assert_eq!(install(&root, "true"), (Ok(None), Vec::new()));
+        let manifest = root.join("project/package.json");
+        fs::write(&manifest, r#"{"name":"a","dependencies":{}}"#)?;
+        assert_eq!(install(&root, "true"), (Ok(None), Vec::new()));
+        fs::write(&manifest, r#"{"dependencies":{"a":"1"}}"#)?;
+        fs::write(root.join("project/package-lock.json"), "{}")?;
+        let (first, _) = install(&root, "true");
+        let Some(copy) = first.as_ref().ok().and_then(Option::as_deref).and_then(Path::parent) else {
+            return Err(std::io::Error::other("no install"));
+        };
+        let copy = copy.to_path_buf();
+
+        // Without the mark of completion the folder is emptied and filled again.
+        fs::remove_file(copy.join("done"))?;
+        fs::write(copy.join("stale"), "")?;
+        assert_eq!(install(&root, "true"), (first.clone(), vec!["ci".to_string()]));
+        assert!(!copy.join("stale").exists());
+
+        let guard = copy.with_extension("lock");
+        let lock = root.join("project/package-lock.json");
+        for path in [manifest, lock, root.join("deps"), copy, guard] {
+            let aside = root.join("aside");
+            fs::rename(&path, &aside)?;
+            std::os::unix::fs::symlink(&aside, &path)?;
+            let (result, seen) = install(&root, "true");
+            assert!(
+                result.is_err_and(|reason| reason.contains("link")),
+                "{}",
+                path.display()
+            );
+            assert!(seen.is_empty());
+            fs::remove_file(&path)?;
+            fs::rename(&aside, &path)?;
+        }
+        assert_eq!(install(&root, "true"), (first, Vec::new()));
+        fs::remove_dir_all(root)
+    }
 }
