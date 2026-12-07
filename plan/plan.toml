@@ -36001,3 +36001,25 @@ files = ["crates/kapel/src/stepattempt.rs", "crates/kapel/src/stepkeeper.rs"]
 size = 90
 check = "cargo test -p kapel"
 what = """The left-out paths of the restricted commit reach the step keeper with the attempt (for example a wrapping Attempt variant, as Missing wraps). The step itself passes or is refused as before. The keeper sends the session once per set of paths: `an existing project's creation changes no code; not committed: <paths>; write modified files back as they were`. When the session created files, one owner notification per set names them and asks the owner to remove them (it has no shell). Tests: message and notification, once; none when nothing is left out."""
+
+# ---------- units added by a sub-center for item P-095: SC-156: non-blocking review notes with a behaviour effect (R-051)
+
+[[unit]]
+id = "U-3258"
+item = "P-095"
+title = "A second unknown dependency of a unit opens a new case"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs"]
+size = 70
+check = "cargo test -p kapel-wire centercase"
+what = """R-031. A dependency_dropped case for an unknown dependency or a cycle takes the seq of the last wait decision, else 0, so after one handled case at seq 0 a second unknown dependency added later by a plan change counts as handled and the unit stays blocked with no case. Give such a case an identity that includes which dependency is dead (for example the seq of the plan change that added it), so each new dead dependency opens one case. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3259"
+item = "P-095"
+title = "A refusal that no longer holds opens no give-out case"
+deps = ["U-3258"]
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerfacts.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-035. The give_out_refused case is opened from the latest record even after the plan was fixed and the unit only waits for a slot. Open it only while the recorded fixed conditions still hold for the unit in the current plan view (or no later plan change touched the unit), and show the reasons of the latest refusal in the facts. Write a test that fails before the change."""
