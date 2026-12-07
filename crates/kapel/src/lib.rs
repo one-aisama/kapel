@@ -40,6 +40,7 @@ pub mod devreturn;
 pub mod drive;
 mod dropped;
 pub mod envcheck;
+mod existingcommit;
 mod existingprompt;
 pub mod fastdesk;
 pub mod fastjob;
