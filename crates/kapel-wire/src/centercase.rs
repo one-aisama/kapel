@@ -281,7 +281,7 @@ fn refused_case(events: &[Recorded], project: &str, unit: &str) -> Option<Case> 
         .map(Recorded::event)
         .filter(|e| e.kind == "give_out_refused" && e.project == project && e.unit.as_deref() == Some(unit));
     let set = |e| fixed_conditions(e).into_keys().collect::<Vec<_>>();
-    let now = set(ours.clone().last()?);
+    let now = set(ours.clone().next_back()?);
     let first = ours.clone().find(|e| !now.is_empty() && set(e) == now)?;
     Some(Case {
         unit: unit.to_string(),
