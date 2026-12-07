@@ -67,6 +67,7 @@ mod tests {
             restored_of: None,
             declined: false,
             kept: None,
+            changelog: None,
         }
     }
 
@@ -145,6 +146,7 @@ mod tests {
             commit: "0123456789".to_owned(),
             package_version: 3,
             commands: vec!["make".to_owned(), "make check".to_owned()],
+            folder: None,
         });
         let page = Page::ProjectVersions(VersionsPage {
             current_stable: None,
