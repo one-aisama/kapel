@@ -78,7 +78,7 @@ python=0
 if [ -f pyproject.toml ] || [ -f setup.py ] || [ -f setup.cfg ] || compgen -G 'requirements*.txt' >/dev/null; then python=1; fi
 if [ ! -f Cargo.toml ] && [ "$python" -eq 0 ] && [ ! -f package.json ]; then
   echo 'note: nothing to analyse: no Cargo.toml, pyproject.toml, setup.py, setup.cfg, requirements*.txt or package.json'
-  [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: nothing-to-analyse" >>"$KAPEL_TOOL_REPORT"
+  [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: nothing-to-analyse-static" >>"$KAPEL_TOOL_REPORT"
   exit 69
 fi
 [ -f Cargo.toml ] && rust_stack

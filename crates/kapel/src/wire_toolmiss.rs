@@ -1,7 +1,7 @@
 //! A tool a gate run reported as missing is journaled and told to the owner once per owner answer.
 
 use kapel_core::core::{Core, CoreError};
-use kapel_env::toolneed::{install_note, tool_setting};
+use kapel_env::toolneed::{install_note, nothing_to_install, tool_setting};
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
 use kapel_wire::inbox::record_item;
@@ -77,7 +77,9 @@ fn program_event(project: &str, kind: &str, data: Value) -> Event {
 
 /// The event and the item are written together, so a told tool always has its item.
 fn tell(core: &mut Core, project: &str, tool: &String) -> Result<(), CoreError> {
-    let note = install_note(std::slice::from_ref(tool)).unwrap_or_default();
+    let nothing = nothing_to_install(tool);
+    let note = install_note(std::slice::from_ref(tool)).filter(|_| !nothing);
+    let note = note.unwrap_or_default();
     let id = item_id(project, tool);
     let setting = tool_setting(tool);
     let answer = match setting {
@@ -87,7 +89,13 @@ fn tell(core: &mut Core, project: &str, tool: &String) -> Result<(), CoreError> 
         ),
         None => format!("To go on, {note} (the device card names the tool)"),
     };
-    let title = format!("The gate could not install {tool}. {answer}");
+    let title = match setting.filter(|_| nothing) {
+        Some(setting) => format!(
+            "The check had nothing to analyse, there is nothing to install. \
+             Switch this check off for the project: set {setting} to off with your reason"
+        ),
+        None => format!("The gate could not install {tool}. {answer}"),
+    };
     // The closed list of kinds (R-017) has the device as the nearest one for a missing tool.
     let item = InboxItem::new(&id, project, InboxKind::DeviceNeeded, &title, tool)
         .map_err(|e| CoreError::JournalFault(format!("{e:?}")))?;
@@ -214,6 +222,21 @@ mod tests {
             let answer = format!("set {setting} to off");
             assert!(waiting.iter().any(|item| item.title.contains(&answer)), "{answer}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_check_with_nothing_to_analyse_offers_no_install() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-toolmiss", "nothing")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        record_missing_tools(&mut core, "p", &["nothing-to-analyse-static".to_owned()]);
+        let waiting = waiting_from_events(core.events_after(0));
+        let title = &waiting.first().ok_or("no notification")?.title;
+        assert!(title.contains("set static_analysis to off with your reason"), "{title}");
+        assert!(
+            !title.contains("install:") && !title.contains("could not install"),
+            "{title}"
+        );
         Ok(())
     }
 

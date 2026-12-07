@@ -4,7 +4,7 @@ use crate::live::Live;
 use crate::viewaction::{asked_view, confirmed};
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
-use kapel_env::toolneed::tool_setting;
+use kapel_env::toolneed::{nothing_to_install, tool_setting};
 use kapel_journal::Recorded;
 use kapel_link::{Done, Reply};
 use kapel_model::Role;
@@ -199,8 +199,8 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
     if (confirms && picked.is_none()) || kind == InboxKind::PlanItemChange {
         reply = verdict_reply(reply)?;
     }
-    // The second answer on a missing tool or an unread history switches the check off; a refused change leaves the
-    // item waiting.
+    // The second answer on a missing tool or an unread history switches the check off, as does the only answer of a
+    // check with nothing to analyse; a refused change leaves the item waiting.
     let switched = if crate::notices::missing_tool(id, kind.machine_name()) {
         let setting = tool_setting(&item.subject);
         if setting.is_none() && matches!(reply, Reply::Choice { index: 1, .. }) {
@@ -211,7 +211,10 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
     } else {
         crate::notices::unread_history(id, kind.machine_name()).then_some("safety_nets")
     };
-    if let Reply::Choice { index: 1, text } = &reply
+    let nothing = crate::notices::missing_tool(id, kind.machine_name()) && nothing_to_install(&item.subject);
+    let off_index = u32::from(!nothing);
+    if let Reply::Choice { index, text } = &reply
+        && *index == off_index
         && let Some(setting) = switched
     {
         // Another item or an earlier try may have left it off; a blank reason still goes to be refused.
@@ -868,7 +871,8 @@ mod tests {
         let switched = json!({"seq": 0, "kind": "project_system_switched", "project": "p",
             "who": {"role": "owner"}, "data": {"system": "web"}});
         core.record(serde_json::from_value(switched)?)?;
-        for tool in ["zip", "bandit", "eslint", "advisory-list"] {
+        let nothing = "nothing-to-analyse-dependencies";
+        for tool in ["zip", "bandit", "eslint", "advisory-list", nothing] {
             let id = format!("tool/p/{tool}");
             let item = InboxItem::new(&id, "p", InboxKind::DeviceNeeded, "t", tool);
             kapel_wire::inbox::record_item(&mut core, &item.map_err(|e| format!("{e:?}"))?)?;
@@ -877,6 +881,7 @@ mod tests {
         assert_eq!(listed[0].kind, kapel_link::NotificationKind::Question);
         assert_eq!(listed[0].options, ["Install the tool"]);
         assert_eq!(listed[1].options, ["Install the tool", "Switch the check off"]);
+        assert_eq!(listed[4].options, ["Switch the check off"]);
         let choice = |index, text: &str| Reply::Choice {
             index,
             text: text.into(),
@@ -909,6 +914,18 @@ mod tests {
         assert_eq!(
             (&data["name"], &data["became"], &data["why"]),
             (&json!("static_analysis"), &json!("off"), &json!("no analyser here"))
+        );
+        let id = format!("inbox/tool/p/{nothing}");
+        assert!(answer(&mut core, &mut host, &id, &choice(0, " "), 4).is_err());
+        // The audit is switched on again, so that this answer is seen to switch it off.
+        crate::declared::set(&mut core, "p", "dependency_audit", "on", "back", 4).map_err(|e| format!("{e:?}"))?;
+        answer(&mut core, &mut host, &id, &choice(0, "no packages here"), 4).map_err(|e| format!("{e:?}"))?;
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        let change = events.rfind(|e| e.kind == "declared_setting_changed");
+        let data = change.and_then(|e| e.data.clone()).ok_or("no change")?;
+        assert_eq!(
+            (&data["name"], &data["became"], &data["why"]),
+            (&json!("dependency_audit"), &json!("off"), &json!("no packages here"))
         );
         assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
         for id in ["hot-spots-p-1", "hot-spots-p-2"] {

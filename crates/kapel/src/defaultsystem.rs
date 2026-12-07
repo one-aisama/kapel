@@ -636,7 +636,7 @@ mod tests {
         let tabbed = npm.replace("  ", "\t");
         let (code, out) = audit("npm-tabs", "package-lock.json", &tabbed, list, "high")?;
         assert_eq!((code, out.as_str()), (1, want));
-        let blind = (69, format!("{OLD_NOTE}missing-tool: nothing-to-analyse\n"));
+        let blind = (69, format!("{OLD_NOTE}missing-tool: nothing-to-analyse-dependencies\n"));
         let minified = "{\"lockfileVersion\":3,\"packages\":{\"node_modules/tiny\":{\"version\":\"0.2.0\"}}}";
         for (name, content) in [("v1", OLD_LOCK), ("minified", minified)] {
             assert_eq!(audit(name, "package-lock.json", content, list, "high")?, blind);
@@ -775,7 +775,7 @@ mod tests {
         let want = "finding: ./package-lock.json:6 | fresh 2.0.0 is newer than 7 days\n";
         assert_eq!((code, out.as_str()), (1, want));
         assert_eq!(age("npm-unset", Some("<npm-unset>"), None)?.0, 69);
-        let blind = (69, format!("{OLD_NOTE}missing-tool: nothing-to-analyse\n"));
+        let blind = (69, format!("{OLD_NOTE}missing-tool: nothing-to-analyse-dependencies\n"));
         assert_eq!(age("old-lock", Some("<old-lock-only>"), None)?, blind);
         let (code, out) = age("old-lock-finding", Some("<old-lock>"), None)?;
         assert_eq!(code, 1);
@@ -787,7 +787,7 @@ mod tests {
     #[test]
     fn a_dependency_check_with_nothing_to_read_gives_no_result_and_says_why() -> Result<(), String> {
         let note = "note: nothing to analyse: no Cargo.lock, uv.lock, package-lock.json or requirements*.txt";
-        let nothing = (69, format!("{note}\nmissing-tool: nothing-to-analyse\n"));
+        let nothing = (69, format!("{note}\nmissing-tool: nothing-to-analyse-dependencies\n"));
         assert_eq!(audit("empty", "notes.txt", "x\n", None, "high")?, nothing);
         assert_eq!(audit("empty-list", "notes.txt", "x\n", Some(""), "high")?, nothing);
         assert_eq!(age("bare", Some("<bare>"), None)?, nothing);
@@ -834,7 +834,7 @@ mod tests {
         }
         let want = "note: 0 packages checked: no lock file, unchecked: pytest\n";
         assert_eq!(age("manifest", Some("<manifest>"), None)?, (0, want.to_string()));
-        let only = "note: dependencies declared only in setup.py\nmissing-tool: nothing-to-analyse\n";
+        let only = "note: dependencies declared only in setup.py\nmissing-tool: nothing-to-analyse-dependencies\n";
         let only = (69, only.to_string());
         assert_eq!(audit("setup-py", "setup.py", "x\n", None, "high")?, only);
         assert_eq!(age("setup-py", Some("<setup>"), None)?, only);
@@ -969,7 +969,7 @@ mod tests {
         assert_eq!((code, out.contains("missing-tool: cargo-clippy")), (69, true));
         let none = analyse("none", "notes.txt", cargo, "", wrong, 101)?;
         let want = "note: nothing to analyse: no Cargo.toml, pyproject.toml, setup.py, setup.cfg, requirements*.txt or package.json\n";
-        assert_eq!(none, (69, format!("{want}missing-tool: nothing-to-analyse\n")));
+        assert_eq!(none, (69, format!("{want}missing-tool: nothing-to-analyse-static\n")));
         let (code, out) = analyse("python", "pyproject.toml", "", "", "", 0)?;
         assert_eq!(code, 69);
         assert!(

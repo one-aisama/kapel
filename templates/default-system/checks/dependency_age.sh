@@ -61,7 +61,7 @@ declares() {
 # With no file and no manifest to judge the check gives no result.
 nothing_to_analyse() {
   echo 'note: nothing to analyse: no Cargo.lock, uv.lock, package-lock.json or requirements*.txt'
-  [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: nothing-to-analyse" >>"$KAPEL_TOOL_REPORT"
+  [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: nothing-to-analyse-dependencies" >>"$KAPEL_TOOL_REPORT"
   exit 69
 }
 # Succeeds when a lock, requirements file or Python manifest declares packages or an explicit dependency list.
@@ -86,7 +86,7 @@ declared() {
 # setup.py is never run: what only it may declare cannot be judged.
 if [ -n "$(find . -name setup.py -type f -not -path '*/target/*' -not -path '*/.git/*' -not -path '*/node_modules/*')" ] && ! declared; then
   echo 'note: dependencies declared only in setup.py'
-  [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: nothing-to-analyse" >>"$KAPEL_TOOL_REPORT"
+  [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: nothing-to-analyse-dependencies" >>"$KAPEL_TOOL_REPORT"
   exit 69
 fi
 if [ -z "$(find . \( -name Cargo.lock -o -name uv.lock -o -name package-lock.json -o -name 'requirements*.txt' \) -type f -not -path '*/target/*' -not -path '*/.git/*')" ]; then
@@ -113,7 +113,7 @@ while IFS= read -r -d '' file; do
   unread=1
 done < <(find . -name package-lock.json -type f -not -path '*/target/*' -not -path '*/.git/*' -print0 | sort -z)
 unread_result() {
-  [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: nothing-to-analyse" >>"$KAPEL_TOOL_REPORT"
+  [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: nothing-to-analyse-dependencies" >>"$KAPEL_TOOL_REPORT"
   exit 69
 }
 if [ -z "$list" ]; then

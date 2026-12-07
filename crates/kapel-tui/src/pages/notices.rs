@@ -118,7 +118,7 @@ impl PageImpl for Notices {
             return app.say(t("notices.no_option"));
         };
         // Switching the check of a missing tool off is recorded with the owner's reason.
-        if notice.id.starts_with("inbox/tool/") && option == SWITCH_OFF {
+        if notice.id.starts_with("inbox/tool/") && word == SWITCH_OFF {
             if let Some(w) = app.win_mut() {
                 w.open = [notice.id].into();
             }
@@ -140,11 +140,11 @@ impl PageImpl for Notices {
         let Some(notice) = asked.filter(|_| !reason.is_empty()) else {
             return;
         };
-        let Some((_, word)) = answers(&notice).into_iter().nth(SWITCH_OFF) else {
+        let Some(option) = notice.options.iter().position(|word| word == SWITCH_OFF) else {
             return;
         };
-        let result = app.source.answer_with_reason(&notice.id, SWITCH_OFF, reason);
-        report(app, &notice, &word, result);
+        let result = app.source.answer_with_reason(&notice.id, option, reason);
+        report(app, &notice, SWITCH_OFF, result);
     }
 }
 
@@ -162,7 +162,7 @@ fn kind_word(notice: &Notice) -> String {
 }
 
 /// The option of a missing-tool item that switches the check off.
-const SWITCH_OFF: usize = 1;
+const SWITCH_OFF: &str = "Switch the check off";
 
 /// Says how the answer went and keeps the selection on an item.
 fn report(app: &mut App, notice: &Notice, word: &str, result: Result<(), Refusal>) {
@@ -293,6 +293,29 @@ mod tests {
         typed(&mut app, "y");
         assert_eq!(app.toast, Some(t("notices.need_digit_usage")));
         assert_ne!(t("notices.need_digit_usage"), t("notices.need_digit"));
+    }
+
+    #[test]
+    fn the_only_answer_of_a_check_with_nothing_to_analyse_asks_the_reason() {
+        let mut sample = Sample::default();
+        sample.notices.pending.insert(
+            0,
+            Notice {
+                id: "inbox/tool/p/nothing-to-analyse-static".to_owned(),
+                source: "shop-bot".to_owned(),
+                text: "nothing to analyse".to_owned(),
+                kind: NoticeKind::Question,
+                options: vec![SWITCH_OFF.to_owned()],
+                target: Target::Project("shop-bot".to_owned()),
+            },
+        );
+        let mut app = App::new(Box::new(sample));
+        ctrl(&mut app, 'w');
+        let rows = app.source.notices();
+        let row = rows.iter().position(|n| n.id.starts_with("inbox/tool/"));
+        press(&mut app, &vec![KeyCode::Down; row.unwrap_or(0)]);
+        typed(&mut app, "1");
+        assert!(render_text(&mut app, 160, 48).contains(&t("notices.reason_entry")));
     }
 
     #[test]

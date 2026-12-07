@@ -23,11 +23,16 @@ pub fn install_note(tools: &[String]) -> Option<String> {
     }
 }
 
+/// Whether the reported name tells of a check with nothing to read: only switching it off answers it.
+pub fn nothing_to_install(tool: &str) -> bool {
+    matches!(tool, "nothing-to-analyse-static" | "nothing-to-analyse-dependencies")
+}
+
 /// The project setting that switches off the shipped check reporting `tool`, None for an unknown tool.
 pub fn tool_setting(tool: &str) -> Option<&'static str> {
     match tool {
-        "bandit" | "eslint" | "cargo-clippy" => Some("static_analysis"),
-        "advisory-list" | "registry-list" => Some("dependency_audit"),
+        "bandit" | "eslint" | "cargo-clippy" | "nothing-to-analyse-static" => Some("static_analysis"),
+        "advisory-list" | "registry-list" | "nothing-to-analyse-dependencies" => Some("dependency_audit"),
         "cargo-metadata" | "npm-licence-data" | "python-licence-data" => Some("licence_check"),
         _ => None,
     }
@@ -84,14 +89,13 @@ mod tests {
                 } else {
                     None
                 };
-                // `nothing-to-analyse` is no tool: checks of different settings report it.
-                if let Some(name) = name.filter(|name| !name.starts_with('$') && *name != "nothing-to-analyse") {
+                if let Some(name) = name.filter(|name| !name.starts_with('$')) {
                     assert_eq!(tool_setting(name), setting, "{name}");
                     found += 1;
                 }
             }
         }
-        assert_eq!(found, 8);
+        assert_eq!(found, 15);
         Ok(())
     }
 
