@@ -34331,3 +34331,35 @@ files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/serve.rs"]
 size = 80
 check = "cargo test -p kapel"
 what = """R-152. Review note. `HostLive::version_answered` reads the local config file on each answer, so it can differ from the limiter of the full runner and its tests read the real config of the device. Give `HostLive` the limiter parsed once at start (the same value the full runner gets), with the default limiter in tests. Test through `HostLive` that a busy limiter releases nothing."""
+
+# ---------- units added by a sub-center for item P-097: SC-155: an added repository could record no template step; one review note
+
+[[unit]]
+id = "U-3106"
+item = "P-097"
+title = "The template steps of an added existing project are recorded (R-111, R-109)"
+deps = []
+files = ["crates/kapel-project/src/steplog.rs"]
+size = 45
+check = "cargo test -p kapel-project"
+what = """steplog::record in kapel-project refuses every step of a project of kind Existing with ExistingProject, so the template of an ordinary repository added by the program can never pass its first step. Accept an Existing project whose journal has a `project_created` event with its name (added by the program, which runs the template); an Existing project without that event is refused as now. Update the doc comments. Tests for both."""
+
+[[unit]]
+id = "U-3107"
+item = "P-097"
+title = "End to end: the first template steps of an added repository pass (R-111)"
+deps = ["U-3106"]
+files = ["crates/kapel/tests/existing_template.rs"]
+size = 100
+check = "cargo test -p kapel --test existing_template"
+what = """New test file crates/kapel/tests/existing_template.rs: an ordinary git repository with one committed source file is registered through the public path register_in with kind Existing (wire_register), a `project_created` event is recorded for it as the window path does, and the session's files are written (.kapel/template/description.toml, principles.toml, docs/requirements.md, .kapel/recovered.toml, retelling.toml). record_step (wire_steps) passes Description, Principles and Requirements, and View confirmation after the owner's view word; recovered_view_word then passes, so the Base version step would start its reviewer. Follow an existing test under crates/kapel/tests. Fix in crates/kapel/src only what this test shows is broken on this path, without changing the texts of stepnotes.rs."""
+
+[[unit]]
+id = "U-3108"
+item = "P-097"
+title = "A repository whose folder name is already a registered project is refused before anything is written (R-111)"
+deps = []
+files = ["crates/kapel/src/adoptfolder.rs", "crates/kapel/src/wire_register.rs", "crates/kapel/src/pageslive.rs"]
+size = 55
+check = "cargo test -p kapel"
+what = """Review note of U-3077: adopt writes and commits the project files before the duplicate-name check of the registration, so a second folder with a registered name gets a commit and is then refused. Before adopting a folder without .kapel/project.toml, in both callers (register_in in wire_register.rs and add_project in pageslive.rs) refuse with the short text `a project of this name is already registered` when the journal's registry has the folder's name; the folder is left untouched. A helper in adoptfolder.rs may do it. Test that the second folder has no new commit."""
