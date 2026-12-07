@@ -732,6 +732,8 @@ mod tests {
             .current_dir(&dir)
             .env("PATH", dir.join("bin"))
             .env("KAPEL_TOOL_REPORT", dir.join("report"))
+            .env("KAPEL_ESLINT", dir.join("prepared/eslint"))
+            .env("KAPEL_ESLINT_CONFIG", "default.mjs")
             .output()
             .map_err(|x| x.to_string())?;
         let report = std::fs::read_to_string(dir.join("report")).unwrap_or_default();
@@ -818,16 +820,25 @@ mod tests {
             "{out}"
         );
         let eslint = "node_modules/.bin/eslint";
-        let (code, out) = analyse(
-            "ts",
-            "package.json",
-            eslint,
-            ". -f unix",
-            "src/a.ts:4:2: Unexpected any [Error/no-explicit-any]",
-            1,
-        )?;
-        assert_eq!((code, out.trim()), (1, "finding: src/a.ts:4 | Unexpected any"));
-        assert_eq!(analyse("ts-green", "package.json", eslint, ". -f unix", "", 0)?.0, 0);
+        let own = ". --no-color -f stylish";
+        let dir = std::env::temp_dir().join(format!("kapel-static-{}-ts", std::process::id()));
+        let rows = format!(
+            "\n{}/src/a.ts\n  4:2  error  Unexpected any  no-explicit-any\n  9:1  warning  Parsing error: x\n\n2 problems",
+            dir.display()
+        );
+        let (code, out) = analyse("ts", "package.json", eslint, own, &rows, 1)?;
+        let found = "finding: src/a.ts:4 | Unexpected any\nfinding: src/a.ts:9 | Parsing error: x";
+        assert_eq!((code, out.trim()), (1, found));
+        assert_eq!(analyse("ts-green", "package.json", eslint, own, "", 0)?.0, 0);
+        let prepared = "prepared/eslint";
+        let default = ". --config default.mjs --no-color -f stylish";
+        assert_eq!(analyse("ts-default", "package.json", prepared, default, "", 0)?.0, 0);
+        for (name, files) in [
+            ("ts-flat", "package.json,eslint.config.js"),
+            ("ts-rc", "package.json,.eslintrc.json"),
+        ] {
+            assert_eq!(analyse(name, files, prepared, own, "", 0)?.0, 0, "{name}");
+        }
         Ok(())
     }
 
