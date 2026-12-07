@@ -153,7 +153,7 @@ pub fn connection_records(events: &[Recorded], project: &str) -> Vec<ConnectionR
 
 /// One row for every system, archived ones too, sorted by name.
 pub fn systems(events: &[Recorded]) -> Result<Vec<SystemRow>, String> {
-    let store = systems_from_journal(events).map_err(|error| format!("{error:?}"))?;
+    let store = systems_from_journal(events).map_err(|error| error.to_string())?;
     let rows = store.names().into_iter().filter_map(|name| {
         let entry = store.get(name)?;
         Some(SystemRow {
@@ -331,7 +331,7 @@ mod tests {
         ]);
         assert_eq!(serde_json::to_value(systems(core.events_after(0))?)?, expected);
         put(&mut core, "p", "system_created", "center", None, json!({}))?;
-        assert!(systems(core.events_after(0)).is_err_and(|error| error.contains("Replay")));
+        assert!(systems(core.events_after(0)).is_err_and(|error| error.starts_with("event ")));
         Ok(())
     }
 

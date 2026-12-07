@@ -84,10 +84,10 @@ pub(crate) fn register_existing(
         register_at(core, &new.name, ProjectKind::Existing, &new.device, new.folder.clone())?;
         let listed = std::slice::from_ref(&new.connection);
         set_project_connections(core, &new.name, who.clone(), listed, &new.connection)
-            .map_err(|e| format!("the connection {}: {e:?}", new.connection))?;
+            .map_err(|e| format!("the connection {}: {e}", new.connection))?;
         if current_system(&new.name, core.events_after(0)).as_ref() != Some(&new.system) {
             switch_project_system(core, &new.name, who, &new.system)
-                .map_err(|e| format!("the system {}: {e:?}", new.system))?;
+                .map_err(|e| format!("the system {}: {e}", new.system))?;
         }
         let mut events = core.events_after(0).iter().rev().map(|r| r.event());
         let registered = events.find(|e| e.kind == "project_registered");
