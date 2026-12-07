@@ -1,6 +1,6 @@
 //! The state of one creation session's template steps and the messages it waits for (R-109, R-124).
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use kapel_journal::Recorded;
@@ -9,6 +9,9 @@ use kapel_wire::word::words_from_events;
 
 use crate::host::Host;
 use crate::stepnotes::step_note;
+
+/// How many times in all one distinct refusal text is sent.
+const TELLINGS: u8 = 3;
 
 /// The number of owner words and owner messages of the project in the events.
 pub(crate) fn owner_words(project: &str, events: &[Recorded]) -> usize {
@@ -28,7 +31,10 @@ pub(crate) struct Creation {
     pub(crate) waiting: Option<Step>,
     /// The step, the main tip and the number of owner words of the last refused attempt.
     pub(crate) refused: Option<(Step, Vec<u8>, usize)>,
-    pub(crate) told: HashSet<String>,
+    /// How many times each refusal or failure text was sent.
+    pub(crate) told: HashMap<String, u8>,
+    /// The text of the last refusal.
+    last: Option<String>,
     /// When a failed reviewer run is tried again by itself.
     pub(crate) retry_at: Option<Instant>,
     /// The messages the session has not taken yet.
@@ -51,7 +57,7 @@ impl Creation {
         }
     }
 
-    /// The attempt on `step` at the main tip `tip` is refused with `text`; the same text is said only once.
+    /// The attempt on `step` at the main tip `tip` is refused with `text`, which is then told.
     pub(crate) fn refused(
         &mut self,
         step: Step,
@@ -62,7 +68,18 @@ impl Creation {
         events: &[Recorded],
     ) {
         self.refused = Some((step, tip, words));
-        if self.told.insert(text.clone()) {
+        self.last = Some(text);
+        self.again(project, events);
+    }
+
+    /// Sends the last refusal with the step note, at most `TELLINGS` times for one text.
+    pub(crate) fn again(&mut self, project: &str, events: &[Recorded]) {
+        let Some(text) = &self.last else {
+            return;
+        };
+        let times = self.told.entry(text.clone()).or_default();
+        if *times < TELLINGS {
+            *times += 1;
             let note = step_note(project, events);
             self.outbox.push(format!("{text}{note}"));
         }
@@ -72,7 +89,7 @@ impl Creation {
     pub(crate) fn retry(&mut self, text: String, project: &str, events: &[Recorded], pause: Duration) {
         self.refused = None;
         self.retry_at = Some(Instant::now() + pause);
-        if self.told.insert(text.clone()) {
+        if self.told.insert(text.clone(), 1).is_none() {
             let note = step_note(project, events);
             self.outbox.push(format!("{text}{note}"));
         }
@@ -140,11 +157,11 @@ mod tests {
             session.refused(step, tip.to_vec(), 1, "broken".into(), "demo", &[]);
         }
         assert_eq!(session.refused, Some((step, b"b".to_vec(), 1)));
-        assert_eq!(session.outbox.len(), 3);
+        assert_eq!(session.outbox.len(), 4);
         assert_eq!(session.outbox[2], format!("broken{}", step_note("demo", &[])));
         session.not_written("demo", &[], Step::Principles);
         session.waits(Step::Principles);
-        assert_eq!(session.outbox.len(), 5);
+        assert_eq!(session.outbox.len(), 6);
     }
 
     #[test]
