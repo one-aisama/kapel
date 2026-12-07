@@ -32362,3 +32362,15 @@ files = ["crates/kapel-link/src/projects.rs", "crates/kapel-pages/src/card.rs", 
 size = 100
 check = "cargo test -p kapel-link -p kapel-pages -p kapel-tui"
 what = """Part of R-111. Add a field with the latest hot spots (path and change count) to kapel_link::ProjectInfo (crates/kapel-link/src/projects.rs, default empty so older messages still read), fill it from the latest hot_spots_found event of the project in the card fold of crates/kapel-pages/src/card.rs, and show 'Hot spots' with paths and counts on the Information tab (crates/kapel-tui/src/pages/card/info.rs), with the texts in locales/tui/card.en.toml and the translation in card.ru.toml. Tests: the card lists them; a project without the event shows nothing."""
+
+# ---------- units added by a sub-center for item P-085: SC-140: review note of U-2837
+
+[[unit]]
+id = "U-2923"
+item = "P-085"
+title = "Sample data: the gap topic note does not repeat the gap word"
+deps = []
+files = ["crates/kapel-tui/src/sample/card.rs"]
+size = 20
+check = "cargo test -p kapel-tui sample"
+what = """R-148. Review note: in crates/kapel-tui/src/sample/card.rs the coverage sample gives the gap of topic Backups the note 'gap', so the sample window shows the word twice in the line. Make the note empty, as a topic nothing is known about has no note. Test first: no gap note of the sample coverage equals the gap word."""
