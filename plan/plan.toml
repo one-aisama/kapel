@@ -35523,3 +35523,45 @@ files = ["crates/kapel/src/wire_steps.rs"]
 size = 55
 check = "cargo test -p kapel -- plan_"
 what = """R-111, R-113: the plan coverage refusal asks a plan item for every tested requirement, also for behaviour an existing project's code already has. For a project whose registry card is of kind Existing (the lookup wire_basereview.rs uses), skip the requirement ids listed in .kapel/recovered.toml (kapel_reqs::recovered::parse). A requirement beyond the recovered ones still needs an item; a New project is unchanged. Tests: an Existing project with recovered R-001 and no item passes the Plan step; the same documents in a New project are refused; an Existing project's requirement not in recovered.toml without an item is refused."""
+
+# ---------- units added by a sub-center for item P-099: SC-157: the resolved lock is kept (planning pass 5, item 1) and the Skeleton text on dependencies
+
+[[unit]]
+id = "U-3214"
+item = "P-099"
+title = "The uv lock the gate resolved is kept with the venv and written into a clone without one"
+deps = ["U-3176"]
+files = ["crates/kapel-runs/src/pyuv.rs"]
+size = 60
+check = "cargo test -p kapel-runs"
+what = """pyuv.rs: `uv sync` without a lock writes uv.lock into the checked folder only on the first install; with a cached venv sync returns before uv runs, so later clones have no lock. Keep the resolved uv.lock in the store next to the venv (written before the done mark) and, when the folder has no uv.lock, copy it in on a cached venv too. Compute the venv's fingerprint before any copy. Never write over a file or through a link at <folder>/uv.lock. Test that fails before: a second folder without a lock gets it from the cache."""
+
+[[unit]]
+id = "U-3215"
+item = "P-099"
+title = "The npm lock the gate resolved is kept and written into a clone without one"
+deps = ["U-3153"]
+files = ["crates/kapel-runs/src/npmdeps.rs"]
+size = 60
+check = "cargo test -p kapel-runs"
+what = """npmdeps.rs: keep the package-lock.json npm wrote in the store copy and, when the folder has none, copy it into the folder, on a cached install too. Compute the fingerprint before any copy; never write over a file or through a link. Test that fails before: a second folder without a lock gets it."""
+
+[[unit]]
+id = "U-3216"
+item = "P-099"
+title = "A session install leaves no new lock file in the unit folder"
+deps = ["U-3160", "U-3214", "U-3215"]
+files = ["crates/kapel-runs/src/sessiondeps.rs"]
+size = 40
+check = "cargo test -p kapel-runs"
+what = """sessiondeps.rs: gate prepare writes a resolved uv.lock or package-lock.json into a folder that has none; in a session's unit folder that would make an untracked file the executor commits or a dirty tree. After installing, remove each of the two lock files that was not there before the call. Test that fails before."""
+
+[[unit]]
+id = "U-3217"
+item = "P-099"
+title = "The Skeleton step text says where dependencies are declared"
+deps = ["U-3132", "U-3204"]
+files = ["crates/kapel/src/stepnotes.rs"]
+size = 30
+check = "cargo test -p kapel stepnotes"
+what = """kapel stepnotes.rs, the Skeleton step note: third-party dependencies, the test runner included, are declared in the project's own list (Python: pyproject.toml or requirements*.txt; TypeScript: package.json, devDependencies included); the gate installs prebuilt packages from that list without package build scripts, and nothing else is installed."""
