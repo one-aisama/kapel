@@ -63,6 +63,8 @@ NOT_HELPED: {"check":"style","reason":"it reported a line that is correct"}
 
 A violation of a text rule that you found is recorded before the DECISION line, one line each, with the id of a rule of the project's system, the place and who broke it, none blank:
 VIOLATION: {"rule":"no-unwrap","place":"src/parse.rs","who":"executor"}
+If the rule cannot be checked mechanically, add both "clarified" (the new rule text) and "reason" (why it cannot be checked mechanically), none blank; never one without the other:
+VIOLATION: {"rule":"no-unwrap","place":"src/lib.rs","who":"executor","clarified":"no unwrap outside tests","reason":"which code is a test needs judgement"}
 "#;
 
 /// What an ask of the center is about (R-017).
