@@ -1,6 +1,7 @@
 //! Give-out of the next unit: usage threshold, give-out check, then the unit runs (R-091, R-039, R-016).
 
 use crate::pick::statuses;
+use crate::refusals::record_hold;
 use crate::safetynet::{SAFETY_NET, spots_without_net};
 use crate::status::{MoveRecordError, record_move_in};
 use crate::usageguard::{check_usage, give_out};
@@ -101,6 +102,7 @@ pub fn give_out_next(
     };
     give_out(plan, unit_id, &facts, &stop).map_err(GiveOutError::Refused)?;
     if let Some(hold) = safety_net_hold(core.events_after(0), project, plan, unit_id, &facts.statuses) {
+        record_hold(core, project, unit_id, &hold)?;
         return Err(GiveOutError::Refused(vec![hold]));
     }
     let proof = MoveProof {
@@ -116,6 +118,7 @@ mod tests {
     use super::*;
     use crate::base::draft_in;
     use crate::pick::enlist;
+    use crate::refusals::record_refusal;
     use crate::testdir::TestDir;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
@@ -229,15 +232,32 @@ mod tests {
         let spots = serde_json::json!({"spots": [{"path": "hot.rs", "changes": 9}], "commit": "abc"});
         core.record(draft_in("demo", HOT_SPOTS_FOUND, Role::Program, None, spots))?;
         enlist(&mut core, "demo", &plan).map_err(|e| format!("{e:?}"))?;
+        let waits = Refusal {
+            kind: RefusalKind::Condition(Condition::OwnBase),
+            reason: "Unit U-1 depends on U-0, which is not done.".into(),
+        };
+        record_refusal(&mut core, "demo", "U-1", &[waits])?;
+        let reasons = |core: &Core| -> Vec<String> {
+            core.events_after(0)
+                .iter()
+                .map(|r| r.event())
+                .filter(|e| e.kind == "give_out_refused")
+                .filter_map(|e| Some(e.data.as_ref()?["reasons"].to_string()))
+                .collect()
+        };
         let give = |core: &mut Core, id: &str| {
             let reading = UsageReading { percent: 10 };
             give_out_next(core, "demo", &plan, id, &inputs(), reading, &Settings::default(), &[])
         };
         let held = |result: Result<(), GiveOutError>| matches!(result, Err(GiveOutError::Refused(r)) if r[0].reason.contains("hot.rs"));
         assert!(held(give(&mut core, "U-1")));
+        let journaled = reasons(&core);
+        assert_eq!(journaled.len(), 2);
+        assert!(journaled[1].contains("hot.rs"));
         assert!(give(&mut core, "U-3").is_ok());
         assert!(give(&mut core, "U-2").is_ok());
         assert!(held(give(&mut core, "U-1")));
+        assert_eq!(reasons(&core).len(), 2);
         let proof = MoveProof {
             merged: true,
             full_run_green: true,
