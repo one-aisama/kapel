@@ -154,13 +154,13 @@
 | `crates/kapel-merge/src/version.rs` | Version numbers and the fast channel: each green snapshot gets the next patch number. |
 | `crates/kapel-merge/src/window.rs` | Check window rule: how many items are checked at once, and how it moves. |
 | `crates/kapel-metrics/src/branch.rs` | Share of green time of the main branch, with the not-checked state (R-105). |
-| `crates/kapel-metrics/src/catalogue.rs` | Catalogue of the 21 metrics of R-105 (name, definition, source event kinds) and the metric value type. |
+| `crates/kapel-metrics/src/catalogue.rs` | Catalogue of the 24 metrics of R-105 and R-153 (name, definition, source event kinds) and the metric value type. |
 | `crates/kapel-metrics/src/context.rs` | Permanent context size of agents: mean per role and the largest over all roles (R-105). |
 | `crates/kapel-metrics/src/cost.rs` | Cost of a merged unit in tokens by role, and the share of runs that did not end in a merge (R-105). |
 | `crates/kapel-metrics/src/datafield.rs` | Data fields of journal events: strings that are not blank, and the `no_data` list of fields not given. |
 | `crates/kapel-metrics/src/freshness.rs` | Code map freshness: merges and time since the latest code map build (R-105). |
 | `crates/kapel-metrics/src/helpshare.rs` | Did-not-help share of checks: the center's 'did not help' marks over a check's triggers (R-089, R-097, R-105). |
-| `crates/kapel-metrics/src/lib.rs` | Metrics computed from the journal: the catalogue of 21 metrics and the value type (R-105). |
+| `crates/kapel-metrics/src/lib.rs` | Metrics computed from the journal: the catalogue of 24 metrics and the value type (R-105, R-153). |
 | `crates/kapel-metrics/src/load.rs` | Device load: the share of a time window each device spent running agents (R-105). |
 | `crates/kapel-metrics/src/plan.rs` | Plan change reading, plan volatility, plan growth, items without a parent, owner appeals and guard triggers (R-105). |
 | `crates/kapel-metrics/src/projshare.rs` | Project share: the share of all finished runs that belongs to each project (R-105). |
@@ -195,7 +195,7 @@
 | `crates/kapel-pages/src/limits.rs` | The numeric settings of a project: the page rows and the owner's change, with their history (R-106). |
 | `crates/kapel-pages/src/live.rs` | The hook for what the journal does not hold: plans, asks, machines, folders, outside sessions (R-125, R-127). |
 | `crates/kapel-pages/src/mergepage.rs` | The Merge section of a project: its merge queue, merged units and red head, from the journal (R-107). |
-| `crates/kapel-pages/src/metrics.rs` | The metrics page of a project: the twenty-one metrics computed from its journal events (R-105). |
+| `crates/kapel-pages/src/metrics.rs` | The metrics page of a project: the twenty-four metrics computed from its journal events (R-105, R-153). |
 | `crates/kapel-pages/src/networked.rs` | The owner's record that a project is networked (R-144, R-088). |
 | `crates/kapel-pages/src/newdefaults.rs` | The defaults of a new session of a project, folded from the journal (R-004). |
 | `crates/kapel-pages/src/norms.rs` | The norms of a project's Norms page: what holds each clause, why one is off, and the counts by group (R-143). |
