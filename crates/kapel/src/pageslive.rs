@@ -725,7 +725,7 @@ impl Live for HostLive {
         let config = local_config_text(&|name| std::env::var(name).ok()).map_err(Refusal::Refused)?;
         let limiter =
             parse_limiter(&config).map_err(|e| Refusal::Refused(format!("the limiter of the local config: {e}")))?;
-        answer_version(core, &files.file, &files.repo, &files.plan, version, &limiter).map_err(Refusal::Refused)?;
+        answer_version(core, &files.file, &files.repo, version, &limiter).map_err(Refusal::Refused)?;
         Ok(())
     }
 

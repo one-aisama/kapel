@@ -7,7 +7,6 @@ use kapel_core::core::{Core, CoreError};
 use kapel_merge::ownerno::NoOnStable;
 use kapel_merge::version::Version;
 use kapel_model::Role;
-use kapel_plan::PlanFile;
 use kapel_reqs::releaselog::latest_version_word;
 use kapel_word::Verdict;
 use serde_json::json;
@@ -55,7 +54,6 @@ impl From<CoreError> for AnswerVersionError {
 /// Without the word nothing changes and nothing is recorded.
 pub fn answer_version(
     core: &mut Core,
-    _plan: &PlanFile,
     project: &str,
     version: Version,
     on_no: Option<NoOnStable>,
@@ -113,7 +111,6 @@ mod tests {
     use crate::versions::{publish_version, restore_version};
     use crate::word::record_word;
     use kapel_metrics::kind::PLAN_CHANGE;
-    use kapel_plan::parse_plan;
     use kapel_word::{OwnerWord, Subject, WordKind};
 
     type R = Result<(), Box<dyn std::error::Error>>;
@@ -145,10 +142,6 @@ mod tests {
         Ok(record_word(core, &word)?)
     }
 
-    fn plan() -> Result<PlanFile, Box<dyn std::error::Error>> {
-        parse_plan("wave=3\n").map_err(|e| format!("{e:?}").into())
-    }
-
     fn plan_events(core: &Core) -> Vec<serde_json::Value> {
         let all = core.events_after(0).iter().map(|r| r.event());
         all.filter(|e| e.kind == PLAN_CHANGE)
@@ -160,7 +153,7 @@ mod tests {
     fn no_word_is_refused_and_records_nothing() -> R {
         let (_dir, mut core, v) = setup("noword")?;
         let events = core.events_after(0).len();
-        let outcome = answer_version(&mut core, &plan()?, "p", v, None);
+        let outcome = answer_version(&mut core, "p", v, None);
         assert!(matches!(
             outcome,
             Err(AnswerVersionError::Release(ReleaseError::Refused(_)))
@@ -173,7 +166,7 @@ mod tests {
     fn yes_releases() -> R {
         let (_dir, mut core, v) = setup("yes")?;
         say(&mut core, v, Verdict::Yes, None)?;
-        assert!(matches!(answer_version(&mut core, &plan()?, "p", v, None), Ok(Answered::Released(r)) if r == v));
+        assert!(matches!(answer_version(&mut core, "p", v, None), Ok(Answered::Released(r)) if r == v));
         let channels = channels_from_journal(core.events_after(0), "p")?;
         assert_eq!(channels.stable, [v]);
         assert!(plan_events(&core).is_empty());
@@ -184,14 +177,14 @@ mod tests {
     fn no_keeps_the_version_in_fast_and_records_the_word_without_an_item() -> R {
         let (_dir, mut core, v) = setup("no")?;
         say(&mut core, v, Verdict::No, Some("broken"))?;
-        let outcome = answer_version(&mut core, &plan()?, "p", v, None);
+        let outcome = answer_version(&mut core, "p", v, None);
         let reason = "broken".to_string();
         assert!(matches!(outcome, Ok(a) if a == Answered::Declined { version: v, reason }));
         let channels = channels_from_journal(core.events_after(0), "p")?;
         assert_eq!((channels.fast.as_slice(), channels.stable.len()), (&[v][..], 0));
         assert!(plan_events(&core).is_empty());
         let events = core.events_after(0).len();
-        assert!(answer_version(&mut core, &plan()?, "p", v, None).is_err());
+        assert!(answer_version(&mut core, "p", v, None).is_err());
         assert_eq!(core.events_after(0).len(), events);
         Ok(())
     }
@@ -205,10 +198,10 @@ mod tests {
         let second = publish_version(&mut core, "p", "bbb", &[])?;
         for v in [first, second] {
             say(&mut core, v, Verdict::Yes, None)?;
-            answer_version(&mut core, &plan()?, "p", v, None).map_err(|e| format!("{e:?}"))?;
+            answer_version(&mut core, "p", v, None).map_err(|e| format!("{e:?}"))?;
         }
         say(&mut core, second, Verdict::No, Some("bad"))?;
-        let answer = answer_version(&mut core, &plan()?, "p", second, on_no).map_err(|e| format!("{e:?}"))?;
+        let answer = answer_version(&mut core, "p", second, on_no).map_err(|e| format!("{e:?}"))?;
         Ok((core, answer, dir))
     }
 
@@ -227,7 +220,7 @@ mod tests {
         assert_eq!(answer, want);
         say(&mut core, v(1), Verdict::No, Some("still bad"))?;
         let events = core.events_after(0).len();
-        let again = answer_version(&mut core, &plan()?, "p", v(1), Some(NoOnStable::Rollback));
+        let again = answer_version(&mut core, "p", v(1), Some(NoOnStable::Rollback));
         assert!(matches!(again, Ok(a) if a == want));
         assert_eq!(core.events_after(0).len(), events);
         let channels = channels_from_journal(core.events_after(0), "p")?;
@@ -246,7 +239,7 @@ mod tests {
         }
         for v in &stable {
             say(&mut core, *v, Verdict::Yes, None)?;
-            answer_version(&mut core, &plan()?, "p", *v, None).map_err(|e| format!("{e:?}"))?;
+            answer_version(&mut core, "p", *v, None).map_err(|e| format!("{e:?}"))?;
         }
         let [.., of, bad] = stable[..] else {
             return Err("two versions are needed".into());
@@ -257,14 +250,20 @@ mod tests {
             ..bad
         };
         say(&mut core, restored, Verdict::No, Some("bad"))?;
-        let answer = answer_version(&mut core, &plan()?, "p", restored, Some(NoOnStable::Rollback));
+        let answer = answer_version(&mut core, "p", restored, Some(NoOnStable::Rollback));
         Ok(answer.map_err(|e| format!("{e:?}"))?)
     }
 
     #[test]
     fn no_on_a_restored_version_never_returns_to_the_same_code() -> R {
         let answer = no_on_restored("samecode", &["bbb"])?;
-        assert!(matches!(answer, Answered::Declined { ref reason, .. } if reason == "bad"));
+        let version = Version {
+            major: 0,
+            minor: 1,
+            patch: 2,
+        };
+        let reason = "bad".to_string();
+        assert_eq!(answer, Answered::Declined { version, reason });
         Ok(())
     }
 
