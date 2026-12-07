@@ -35903,3 +35903,15 @@ files = ["crates/kapel/src/gatejob.rs"]
 size = 15
 check = "cargo test -p kapel gatejob"
 what = """R-112. The test a_red_step_that_names_no_failing_test_stays_red_and_one_without_an_exit_has_no_result passes an empty steps slice to judge_known while the run has one step, so a regression would fail with a slice panic instead of the assertion. Pass the matching one-step list. Test change only."""
+
+# ---------- units added by a sub-center for item P-094: SC-153: non-blocking review notes (R-051)
+
+[[unit]]
+id = "U-3249"
+item = "P-094"
+title = "Project registration commands refuse in plain words"
+deps = []
+files = ["crates/kapel/src/wire_register.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """The wire_register module still formats the registration, folders, project life and journal systems errors with the Debug format, so the owner can read internal names. All of these have Display texts now: use them. A test asserts one refusal in words."""
