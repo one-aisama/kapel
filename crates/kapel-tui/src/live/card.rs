@@ -287,6 +287,7 @@ mod tests {
             id: status.to_owned(),
             title: "t".to_owned(),
             status: status.to_owned(),
+            word: None,
         };
         let part = |name: &str, works, parts| Part {
             name: name.to_owned(),
@@ -448,6 +449,7 @@ mod tests {
                 id: "w".to_owned(),
                 title: title.to_owned(),
                 status: "running".to_owned(),
+                word: None,
             };
             let part = Part {
                 name: "top".to_owned(),
