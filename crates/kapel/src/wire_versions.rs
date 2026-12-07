@@ -240,13 +240,12 @@ pub fn unversioned_green(events: &[Recorded], project: &str) -> Option<String> {
     (!holds).then(|| green.to_owned())
 }
 
-/// Applies the owner's recorded word on `version` of the served `project` with its loaded `plan`; gives one
+/// Applies the owner's recorded word on `version` of the served `project`; gives one
 /// sentence for the owner. A yes runs the release checks through `limiter`; when it is busy nothing is released.
 pub fn answer_version(
     core: &mut Core,
     project: &LocalProject,
     repo: &Path,
-    plan: &PlanFile,
     version: &str,
     limiter: &Limiter,
 ) -> Result<String, String> {
@@ -266,7 +265,7 @@ pub fn answer_version(
     } else {
         None
     };
-    let answered = apply_answer(core, plan, &project.name, version, project.no_on_stable());
+    let answered = apply_answer(core, &project.name, version, project.no_on_stable());
     if let (Ok(Answered::Released(released)), Some(kept)) = (&answered, &kept) {
         record(core, &project.name, &released.to_string(), kept)
             .map_err(|e| format!("The kept files were not recorded: {e:?}"))?;
@@ -433,7 +432,6 @@ pub(crate) mod tests {
         let commit = String::from_utf8(made.stdout)?.trim().to_owned();
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         with_system(&mut core, "p", "stable", "#kapel step: release\ntrue")?;
-        let plan = kapel_plan::parse_plan("wave = 1\n").map_err(|e| format!("{e:?}"))?;
         let version = publish_version_noted(&mut core, "p", &commit, &[], &[])?;
         let subject = Subject {
             project: "p".into(),
@@ -451,7 +449,7 @@ pub(crate) mod tests {
             ..Limiter::default()
         };
         let before = core.events_after(0).len();
-        let answered = answer_version(&mut core, &project, &repo, &plan, &version.to_string(), &busy);
+        let answered = answer_version(&mut core, &project, &repo, &version.to_string(), &busy);
         let sentence = format!("The limiter is busy, so version {version} is not released yet; answer again later.");
         assert_eq!(answered, Err(sentence));
         assert_eq!(core.events_after(0).len(), before);

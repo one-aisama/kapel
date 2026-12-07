@@ -132,16 +132,8 @@ fn a_release_keeps_the_files_of_its_checks_unless_the_setting_is_off() -> R {
         .map_err(|e| format!("{e:?}"))?;
         record_word(&mut core, &yes)?;
 
-        let plan = kapel_plan::parse_plan("wave = 1\n").map_err(|e| format!("{e:?}"))?;
         let served = parse_project(PROJECT)?;
-        let said = answer_version(
-            &mut core,
-            &served,
-            &repo,
-            &plan,
-            &version.to_string(),
-            &Default::default(),
-        )?;
+        let said = answer_version(&mut core, &served, &repo, &version.to_string(), &Default::default())?;
         assert!(said.contains("released"), "{said}");
 
         let kept: Vec<_> = core
