@@ -40,7 +40,7 @@ pub use other::{
 };
 pub use page::Page;
 pub use projects::{
-    ContextUse, DeviceFolder, FinishedSession, Limit, ModelTokens, ProjectInfo, ProjectRow, ProjectSessions,
+    ContextUse, DeviceFolder, FinishedSession, HotSpot, Limit, ModelTokens, ProjectInfo, ProjectRow, ProjectSessions,
     ProjectState, SessionNode, SessionState, StatusCount,
 };
 pub use query::Query;

@@ -41,6 +41,7 @@ fn work(work: kapel_link::Work, word: &dyn Fn(&str) -> Option<String>) -> Work {
 
 fn section(part: Part, word: &dyn Fn(&str) -> Option<String>) -> Section {
     Section {
+        view: part.view,
         title: part.name,
         sections: part.parts.into_iter().map(|part| section(part, word)).collect(),
         works: part.works.into_iter().map(|w| work(w, word)).collect(),
@@ -161,6 +162,14 @@ impl CardSource for Live {
             sessions_total: None,
             jobs_total: None,
         })
+    }
+
+    fn hot_spots(&self, project: &str) -> Vec<(String, u32)> {
+        let project = project.to_owned();
+        match self.page(&Query::ProjectInfo { project }) {
+            Some(Page::ProjectInfo(info)) => info.hot_spots.into_iter().map(|s| (s.path, s.changes)).collect(),
+            _ => Vec::new(),
+        }
     }
 
     fn merge_state(&self, project: &str) -> Option<MergeState> {
@@ -352,6 +361,7 @@ mod tests {
                     center_models: Vec::new(),
                     tokens: vec![used("a", Some(3000)), used("b", Some(999)), used("c", None)],
                     limit: None,
+                    hot_spots: Vec::new(),
                 })),
                 Query::ProjectSettings { project } if project == "p" => Ok(Page::ProjectSettings(ProjectSettings {
                     archived: false,

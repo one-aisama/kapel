@@ -141,7 +141,7 @@ pub fn start_executor(
         });
     match checked {
         Ok(unit) => Ok(Started {
-            prompt: prompt(unit, rules),
+            prompt: prompt(plan, unit, rules),
             write_roots: vec![PathBuf::from(&record.folder)],
             record,
         }),
@@ -157,15 +157,39 @@ The program reads the commit itself, so you do not need to report a hash. \
 If the owner's view needed for the unit is unclear or not described, do not guess; \
 end the turn with a final text whose first line is UNCLEAR: followed by the question.";
 
+/// The line naming the requirement ids among the parents of the unit's plan item, with the test mark the gate
+/// reads (R-149); nothing when there are none.
+fn requirements_line(plan: &PlanFile, unit: &Unit) -> String {
+    let is_requirement = |id: &&String| {
+        let number = id.strip_prefix("R-").unwrap_or("");
+        !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
+    };
+    let item = plan.items.iter().find(|item| item.id == unit.item);
+    let ids: Vec<&str> = item
+        .into_iter()
+        .flat_map(|item| item.parent.iter().filter(is_requirement))
+        .map(String::as_str)
+        .collect();
+    let Some(first) = ids.first() else {
+        return String::new();
+    };
+    format!(
+        "\nRequirements: {} (docs of the project). The gate wants, for each of them whose Check is a test, \
+a test of this unit with a comment line naming it: covers: {first}",
+        ids.join(", ")
+    )
+}
+
 /// The starting prompt of an executor: its unit, how to hand in, then the code rules of the project, if any.
-fn prompt(unit: &Unit, rules: &CodeRules) -> String {
+fn prompt(plan: &PlanFile, unit: &Unit, rules: &CodeRules) -> String {
     let mut text = format!(
-        "Unit {}: {}\n{}\nFiles: {}\nCheck: {}\n\n{HAND_IN}",
+        "Unit {}: {}\n{}\nFiles: {}\nCheck: {}{}\n\n{HAND_IN}",
         unit.id,
         unit.title,
         unit.what,
         unit.files.join(", "),
-        unit.check
+        unit.check,
+        requirements_line(plan, unit)
     );
     if let Some(section) = prompt_section_for(rules, unit.size) {
         text.push_str("\n\n");
@@ -301,6 +325,19 @@ end the turn with a final text whose first line is UNCLEAR: followed by the ques
         assert_eq!(got.prompt, TASK);
         assert_eq!(got.write_roots, vec![std::env::temp_dir().join("wt")]);
         assert_eq!(got.record.number, "S-1");
+    }
+
+    // covers: R-005, R-149
+    #[test]
+    fn prompt_names_the_requirement_parents_of_the_item_and_the_test_mark() {
+        let item = r#"item = [{ id = "P-001", title = "t", parent = ["P-000", "R-001", "R-002"], wave = 1 }]"#;
+        let plan = parse_plan(&format!("{PLAN}{item}")).expect("plan");
+        let statuses = HashMap::from([("U-001".to_string(), UnitStatus::Running)]);
+        let got = start_executor(request(), "p", "U-001", &plan, &statuses, &rules(&[]), None).expect("started");
+        let line = "Requirements: R-001, R-002 (docs of the project). The gate wants, for each of them whose Check \
+is a test, a test of this unit with a comment line naming it: covers: R-001";
+        let want = TASK.replace("Check: run it", &format!("Check: run it\n{line}"));
+        assert_eq!(got.prompt, want);
     }
 
     #[test]

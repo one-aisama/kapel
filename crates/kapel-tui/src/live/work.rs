@@ -33,7 +33,7 @@ fn message(entry: ConversationEntry) -> Message {
 }
 
 /// The open ask as a question box: its first unanswered question, or the permission request.
-fn question(ask: OpenAsk, given: Option<&Answers>) -> Message {
+pub(super) fn question(ask: OpenAsk, given: Option<&Answers>) -> Message {
     let (text, options) = match unanswered(&ask.questions, given) {
         Some(open) => (open.question.clone(), open.options.clone()),
         None => (
@@ -71,7 +71,7 @@ impl Live {
     }
 
     /// The end of the conversation of the session; `None` when the query fails.
-    fn conversation_page(&self, id: &str) -> Option<Conversation> {
+    pub(super) fn conversation_page(&self, id: &str) -> Option<Conversation> {
         let query = Query::Conversation {
             session: id.to_owned(),
             before: None,

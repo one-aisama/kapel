@@ -107,6 +107,10 @@ impl Harness for RemoteHarness {
 }
 
 /// Notes that the session on Windows starts without its gift: a Windows launcher cannot quote the JSON of the gift.
+#[allow(
+    dead_code,
+    reason = "no launch path skips the gift now; the note is kept for one that does"
+)]
 pub(crate) fn note_gift_skipped(notes: &Notes, session: &str) {
     let reason = "the cmd launcher of Windows takes no quoted JSON";
     let data = json!({ "session": session, "reason": reason });

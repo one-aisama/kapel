@@ -67,9 +67,21 @@ pub fn run(
     let mut last = String::new();
     for (i, raw) in script.lines().enumerate() {
         let n = i + 1;
-        let line = raw.trim_end_matches('\r');
+        let mut line = raw.trim_end_matches('\r');
         if line.is_empty() {
             continue;
+        }
+        if let Some(rest) = line.strip_prefix("case-arg\t").filter(|_| rules.is_none()) {
+            let Some((pat, action)) = rest
+                .split_once('\t')
+                .filter(|(_, a)| is_action(a) || a.starts_with("save-input\t"))
+            else {
+                return Err(format!("line {n}: bad or missing case-arg action '{line}'"));
+            };
+            if !call.args.last().is_some_and(|a| a.contains(pat)) {
+                continue;
+            }
+            line = action;
         }
         let mut f = line.splitn(3, '\t');
         let op = f.next().unwrap_or("");
@@ -118,6 +130,11 @@ pub fn run(
                     break;
                 }
             },
+            ("save-input", Some(file)) => {
+                std::fs::File::create(file)
+                    .and_then(|mut f| std::io::copy(input, &mut f))
+                    .map_err(io_err)?;
+            }
             ("serve", _) => rules = Some(Vec::new()),
             ("on" | "then", _) => return Err(format!("line {n}: '{op}' outside serve '{line}'")),
             _ => {
@@ -179,16 +196,9 @@ fn act(
     Ok(None)
 }
 
-/// Adds the `on` or `then` line to the rules of `serve`.
-fn add_rule(rules: &mut Vec<Rule>, line: &str, n: usize) -> Result<(), String> {
-    let mut f = line.splitn(3, '\t');
-    let (op, pat, action) = (f.next(), f.next(), f.next());
-    let (new, action) = match (op, pat, action) {
-        (Some("on"), Some(pat), Some(action)) => (Some(pat), action),
-        (Some("then"), Some(_), _) if !rules.is_empty() => (None, &line[5..]),
-        _ => return Err(format!("line {n}: bad rule or 'then' without 'on' '{line}'")),
-    };
-    if ![
+/// Tells whether the line starts with an op that `act` knows.
+fn is_action(line: &str) -> bool {
+    [
         "print",
         "eprint",
         "sleep",
@@ -198,8 +208,19 @@ fn add_rule(rules: &mut Vec<Rule>, line: &str, n: usize) -> Result<(), String> {
         "save-line",
         "skip",
     ]
-    .contains(&action.split('\t').next().unwrap_or(""))
-    {
+    .contains(&line.split('\t').next().unwrap_or(""))
+}
+
+/// Adds the `on` or `then` line to the rules of `serve`.
+fn add_rule(rules: &mut Vec<Rule>, line: &str, n: usize) -> Result<(), String> {
+    let mut f = line.splitn(3, '\t');
+    let (op, pat, action) = (f.next(), f.next(), f.next());
+    let (new, action) = match (op, pat, action) {
+        (Some("on"), Some(pat), Some(action)) => (Some(pat), action),
+        (Some("then"), Some(_), _) if !rules.is_empty() => (None, &line[5..]),
+        _ => return Err(format!("line {n}: bad rule or 'then' without 'on' '{line}'")),
+    };
+    if !is_action(action) {
         return Err(format!("line {n}: unknown rule action '{line}'"));
     }
     match new {
@@ -378,6 +399,44 @@ mod tests {
             ("serve\non\tx\n", "line 2"),
         ] {
             assert!(go(script, "").0.is_err_and(|m| m.contains(line)), "{script}");
+        }
+    }
+
+    fn go_args(script: &str, input: &str) -> (Result<i32, String>, String) {
+        let call = Call {
+            exe: PathBuf::from("none"),
+            args: vec!["host".into(), "uname -s".into()],
+            cwd: PathBuf::new(),
+        };
+        let mut inp = std::io::Cursor::new(input.as_bytes().to_vec());
+        let mut o = Vec::new();
+        let r = run(script, &call, &mut inp, &mut o, &mut Vec::new());
+        (r, String::from_utf8_lossy(&o).into())
+    }
+
+    #[test]
+    fn case_arg_acts_only_on_a_matching_last_argument() {
+        let script = "case-arg\thost\tprint\tno\ncase-arg\thost\texit\t5\ncase-arg\tuname\tprint\tyes\ncase-arg\tuname\texit\t3\nprint\tafter\n";
+        assert_eq!(go_args(script, ""), (Ok(3), "yes\n".to_string()));
+    }
+
+    #[test]
+    fn save_input_copies_the_rest_and_continues() {
+        let dir = fresh_dir("saveinput");
+        let (plain, cased) = (dir.join("plain"), dir.join("cased"));
+        let script = format!("read\nsave-input\t{}\nprint\tok\n", plain.display());
+        assert_eq!(go_args(&script, "a\nb\nc"), (Ok(0), "ok\n".to_string()));
+        let script = format!("case-arg\tuname\tsave-input\t{}\n", cased.display());
+        assert_eq!(go_args(&script, "x\ny\n").0, Ok(0));
+        let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
+        assert_eq!((read(&plain).as_str(), read(&cased).as_str()), ("b\nc", "x\ny\n"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn case_arg_without_an_action_is_an_error() {
+        for script in ["case-arg\tuname\n", "case-arg\tabsent\n", "case-arg\tabsent\tfly\n"] {
+            assert!(go_args(script, "").0.is_err_and(|m| m.contains("line 1")), "{script}");
         }
     }
 

@@ -488,7 +488,7 @@ fn build_hosted(
     // The package of a pinned device is the desk's to check, off the turn: no install over ssh here (R-010).
     let env_check = match &remote {
         Some(_) => None,
-        None => Some(crate::envcheck::driver_check(units.clone(), file.clone())?),
+        None => Some(crate::envcheck::driver_check(core, units.clone(), file.clone())?),
     };
     // The unit folders of every admitted ssh device are removed, a pinned one's too (R-015, R-063).
     let mut admitted = crate::fleet::fleet(&config_text, core.events_after(0), &name)?;

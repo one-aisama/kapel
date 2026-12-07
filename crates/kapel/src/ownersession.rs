@@ -186,7 +186,7 @@ mod tests {
     use crate::wire_register::register_event;
     use kapel_claude::Incoming;
     use kapel_claude::session::Answer;
-    use kapel_device::Os;
+    use kapel_device::{DeviceId, Kind, Os, SshDevice, SshTarget};
     use kapel_journal::{Event, Who};
     use kapel_model::Role;
     use kapel_project::card::ProjectKind;
@@ -382,9 +382,19 @@ mod tests {
             effort: Effort::Low,
             pin: None,
         };
-        let device = crate::remoteclone::tests::Fixture::new("owner-gift", "")
-            .remote()
-            .device;
+        // The session is only built, never run: the device needs no ssh stand-in.
+        let target = SshTarget::new("builder", "host.example", dir.0.join("test-key"), None)
+            .map_err(|error| format!("{error:?}"))?;
+        let device = SshDevice {
+            id: DeviceId::new("dev-a").map_err(|error| format!("{error:?}"))?,
+            target,
+            root: dir.0.join("root").to_string_lossy().into_owned(),
+            projects: vec!["demo".into()],
+            env_version: "0.1".into(),
+            kind: Kind::Own,
+            limiter: Vec::new(),
+            busy_code: 78,
+        };
         let far = Far { device, os: Os::Linux };
         for (place, far) in [("local", None), (far.device.id.as_str(), Some(&far))] {
             let asked = NewSession {

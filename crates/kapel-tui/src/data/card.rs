@@ -38,6 +38,8 @@ pub enum PartState {
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Section {
     pub title: String,
+    /// The item of this part carries the owner's view (R-045).
+    pub view: bool,
     pub sections: Vec<Section>,
     pub works: Vec<Work>,
 }
@@ -332,6 +334,11 @@ pub trait CardSource {
     /// The information of the project with this name.
     fn card_info(&self, _project: &str) -> Option<CardInfo> {
         None
+    }
+
+    /// The hot spots of the project: each path with its number of changes.
+    fn hot_spots(&self, _project: &str) -> Vec<(String, u32)> {
+        Vec::new()
     }
 
     /// The merge section of the project with this name.
