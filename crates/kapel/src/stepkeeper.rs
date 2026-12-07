@@ -526,13 +526,20 @@ mod tests {
             "### R-002 Keep\n- What: a task is kept\n- Check: test: keep one\n- Source: notes\n- Origin: derived\n";
         std::fs::write(dir.0.join("requirements.md"), format!("{view}{derived}"))?;
         let mut core = Core::open(&dir.0.join("keeper.jsonl"))?;
-        // The journal up to the view confirmation: the Stack step passes in the first turn.
-        for recorded in based(&dir, "old")?.iter().take(5) {
+        // The journal up to the requirements: the view confirmation passes in the first turn.
+        for recorded in based(&dir, "old")?.iter().take(4) {
             core.record(recorded.event().clone())?;
         }
-        let word = serde_json::json!({"kind": "stack", "text": "yes", "at_ms": 1, "verdict": "yes",
-            "subject": {"project": "demo", "target": kapel_project::stack::StackRecord::target()}});
-        core.record(kapel_wire::word::word_event(&serde_json::from_value(word)?))?;
+        let retelling = std::fs::read_to_string(dir.0.join(".kapel/template/retelling.toml"))?;
+        let retelling: kapel_project::retelling::Retelling = toml::from_str(&retelling)?;
+        for (kind, target) in [
+            ("view", retelling.target()),
+            ("stack", kapel_project::stack::StackRecord::target().to_string()),
+        ] {
+            let word = serde_json::json!({"kind": kind, "text": "yes", "at_ms": 1, "verdict": "yes",
+                "subject": {"project": "demo", "target": target}});
+            core.record(kapel_wire::word::word_event(&serde_json::from_value(word)?))?;
+        }
         let host = Host::new()?;
         let mut keeper = StepKeeper::new(dir.0.clone(), stand_in(&dir.0, "pass")?.claude, Limiter::default());
         let reviews = |core: &Core| {
@@ -549,6 +556,10 @@ mod tests {
             turn(keeper, core, &host)
         };
         assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::BaseVersion));
+        let items = waiting_from_events(core.events_after(0));
+        assert_eq!(items.len(), 1);
+        assert!(format!("{items:?}").contains("R-001") && !format!("{items:?}").contains("R-002"));
+        assert_eq!(reviews(&core), 0);
         let no = Reply::No {
             reason: "too wide".into(),
         };
