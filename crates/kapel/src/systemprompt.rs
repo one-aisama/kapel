@@ -50,7 +50,10 @@ fn example() -> System {
             topic: Topic::Other,
         }],
         watchers: vec![part("watcher")],
-        counters: vec![part("counter")],
+        counters: vec![Part {
+            body: "threshold = 3\naction = \"what to do at the threshold\"".into(),
+            ..part("counter")
+        }],
         plan_template: "the template of a plan".into(),
         package: Package {
             version: Version(1),
@@ -82,6 +85,18 @@ mod tests {
             assert_eq!(system.validate(), Ok(()));
             assert!(shape.contains("\"roles\""), "{shape}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_example_counter_has_a_threshold_and_an_action() -> Result<(), Box<dyn std::error::Error>> {
+        let system = example();
+        let counter = system.counters.first().ok_or("no counter")?;
+        let body: toml::Table = toml::from_str(&counter.body)?;
+        let threshold = body.get("threshold").and_then(toml::Value::as_integer);
+        assert!(threshold.is_some_and(|n| n > 0), "{body}");
+        let action = body.get("action").and_then(toml::Value::as_str);
+        assert!(action.is_some_and(|a| !a.trim().is_empty()), "{body}");
         Ok(())
     }
 }
