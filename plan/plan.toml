@@ -35827,3 +35827,25 @@ files = ["crates/kapel-runs/src/sandbox.rs"]
 size = 40
 check = "cargo test -p kapel-runs sandbox"
 what = """Review note of U-3048: when /usr/bin or /usr/local/bin python3 is itself a link to a uv python, the venv links through it and the added bind can hide /usr or /usr/local inside the sandbox. Bind only a folder inside uv's python folder. Test."""
+
+# ---------- units added by a sub-center for item P-097: SC-155: an existing project got the new-project Skeleton and Plan notes, which tell it to write code
+
+[[unit]]
+id = "U-3242"
+item = "P-097"
+title = "The Skeleton note of an existing project asks for the repository's own commands and no new files (R-111)"
+deps = ["U-3217", "U-3174"]
+files = ["crates/kapel/src/stepnotes.rs"]
+size = 60
+check = "cargo test -p kapel stepnotes"
+what = """In stepnotes.rs: when the registry card of the project is of kind Existing and its journal has `project_created` (as in rulesortstart.rs), the Skeleton step text says: name the repository's real build, linter and test commands in .kapel/template/skeleton.toml and write the key languages; write no manifest, no placeholder test and no other project file; a requirements file, setup.py or setup.cfg counts as the Python manifest. A new project keeps today's text unchanged. Tests: the existing note has neither the pyproject.toml sentence nor `placeholder`; the new one has both."""
+
+[[unit]]
+id = "U-3243"
+item = "P-097"
+title = "The Plan note of an existing project asks no item for recovered behaviour and no entry-point rewrite (R-111, R-113)"
+deps = ["U-3242", "U-3213"]
+files = ["crates/kapel/src/stepnotes.rs"]
+size = 50
+check = "cargo test -p kapel stepnotes"
+what = """In stepnotes.rs, for the same kind of existing project, the Plan step text says: requirements listed in .kapel/recovered.toml need no plan item, there is no placeholder entry point to replace, and the first plan item touches at most one part of the project. The sentences about every requirement whose Check is a test and about replacing the placeholder entry point are left out for it. A new project keeps today's text unchanged. Tests for both kinds."""
