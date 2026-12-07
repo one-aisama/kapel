@@ -118,7 +118,7 @@ pub fn record(core: &mut Core, new: &NewProject) -> Result<u64, Refusal> {
         primary: on(&new.device, &new.folder),
         others: new.extra_devices.iter().map(|d| on(&d.device, &d.folder)).collect(),
     };
-    let folders = folders_event(&new.name, who.clone(), &folders).map_err(|e| Refusal::Refused(format!("{e:?}")))?;
+    let folders = folders_event(&new.name, who.clone(), &folders).map_err(|e| Refusal::Refused(e.to_string()))?;
     let store = systems_from_journal(events).map_err(|e| Refusal::Refused(e.to_string()))?;
     let Some(entry) = store.get(&new.system).filter(|entry| !entry.is_archived()) else {
         return Err(refused("no such system"));
@@ -129,7 +129,7 @@ pub fn record(core: &mut Core, new: &NewProject) -> Result<u64, Refusal> {
         return Err(refused("the name is registered"));
     }
     let seq = core.batch(|core| -> Result<u64, Box<dyn std::error::Error>> {
-        let reg = register_next(&existing, &new.name, ProjectKind::New, &package).map_err(|e| format!("{e:?}"))?;
+        let reg = register_next(&existing, &new.name, ProjectKind::New, &package).map_err(|e| e.to_string())?;
         let seq = core.record(registration_event(&reg, who.clone())?)?.event().seq;
         let set = set_connections(&new.name, core.events_after(0), who.clone(), &listed, &new.connection)?;
         core.record(set)?;
@@ -547,6 +547,18 @@ mod tests {
             assert!(matches!(create(&mut core, &mut spy, &bad), Err(Refusal::Refused(_))));
         }
         assert_eq!(core.events_after(0).len(), before);
+        for (device, folder, why) in [
+            ("d2", " ", "a device or a folder of the project is blank"),
+            ("d1", "/work/q", "the device d1 is listed more than once"),
+        ] {
+            let mut bad = new.clone();
+            bad.extra_devices = vec![DeviceFolder {
+                device: device.into(),
+                folder: folder.into(),
+            }];
+            let told = create(&mut core, &mut spy, &bad);
+            assert_eq!(told, Err(Refusal::Refused(why.to_string())));
+        }
         assert!(
             create(&mut core, &mut spy, &new)
                 .map_err(|e| format!("{e:?}"))?
