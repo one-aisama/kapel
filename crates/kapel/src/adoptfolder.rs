@@ -2,11 +2,28 @@
 
 use std::path::{MAIN_SEPARATOR_STR, Path};
 
+use kapel_journal::Recorded;
 use kapel_plan::parse_plan;
+use kapel_project::registry::registry;
 
 use crate::projectfiles::load_project;
 use crate::remoteclone::core_git;
 use crate::seedfolder::seed;
+
+/// [`adopt`], but a folder without project files whose name the registry of `events` holds is
+/// refused first, so nothing is written to it.
+pub fn adopt_unregistered(folder: &Path, events: &[Recorded]) -> Result<bool, String> {
+    if let Ok(own) = folder.canonicalize()
+        && !own.join(".kapel/project.toml").exists()
+        && let Some(name) = own.file_name()
+        && registry(events)
+            .iter()
+            .any(|old| name.to_str() == Some(old.card.name.as_str()))
+    {
+        return Err("a project of this name is already registered".to_owned());
+    }
+    adopt(folder)
+}
 
 /// Gives the repository at `folder` its project files in one commit: `true` when it did, `false`
 /// for a folder that is a Kapel project already. A refusal comes before anything is written.
