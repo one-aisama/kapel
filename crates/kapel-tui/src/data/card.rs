@@ -9,6 +9,9 @@ use crate::text::t;
 pub enum WorkState {
     Active,
     Waiting,
+    Stuck,
+    WaitsAnswer,
+    WaitsRun,
     Removed,
     Postponed,
     New,
@@ -40,8 +43,8 @@ pub struct Section {
 }
 
 impl Section {
-    /// Active when a live work is active, waiting when only waiting
-    /// or new works are live; removed and postponed works do not count.
+    /// Active when a live work is active, waiting when only waiting,
+    /// stuck or new works are live; removed and postponed works do not count.
     pub fn state(&self) -> PartState {
         let own = self.works.iter().map(|w| w.state);
         let subs = self.sections.iter().map(|s| s.state());
@@ -50,6 +53,7 @@ impl Section {
             match w {
                 WorkState::Active => return PartState::Active,
                 WorkState::Waiting | WorkState::New => state = PartState::Waiting,
+                WorkState::Stuck | WorkState::WaitsAnswer | WorkState::WaitsRun => state = PartState::Waiting,
                 WorkState::Removed | WorkState::Postponed => {}
             }
         }
@@ -433,6 +437,17 @@ mod tests {
         };
         sec.sections.push(sub);
         assert_eq!(sec.state(), PartState::Waiting);
+    }
+
+    #[test]
+    fn a_section_of_stuck_and_held_works_is_waiting() {
+        for state in [WorkState::Stuck, WorkState::WaitsAnswer, WorkState::WaitsRun] {
+            let sec = Section {
+                works: vec![work("a", state)],
+                ..Section::default()
+            };
+            assert_eq!(sec.state(), PartState::Waiting);
+        }
     }
 
     #[test]

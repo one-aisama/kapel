@@ -49,11 +49,11 @@ fn token_rows(tokens: &[TokenUse]) -> Vec<Row> {
     rows
 }
 
-/// How many works of the sections and their sub-sections are in this state.
-fn works_in(sections: &[Section], state: WorkState) -> usize {
+/// How many works of the sections and their sub-sections are in one of these states.
+fn works_in(sections: &[Section], states: &[WorkState]) -> usize {
     let of = |s: &Section| {
-        let own = s.works.iter().filter(|w| w.state == state).count();
-        own + works_in(&s.sections, state)
+        let own = s.works.iter().filter(|w| states.contains(&w.state)).count();
+        own + works_in(&s.sections, states)
     };
     sections.iter().map(of).sum()
 }
@@ -97,8 +97,14 @@ fn project_rows(
     if let Some(main) = main {
         rows.push(kv(&t("card.main_branch"), main));
     }
-    let works = |state| works_in(parts, state).to_string();
-    let (active, waiting) = (works(WorkState::Active), works(WorkState::Waiting));
+    let works = |states: &[WorkState]| works_in(parts, states).to_string();
+    let held = [
+        WorkState::Waiting,
+        WorkState::Stuck,
+        WorkState::WaitsAnswer,
+        WorkState::WaitsRun,
+    ];
+    let (active, waiting) = (works(&[WorkState::Active]), works(&held));
     let values = [("active", active.as_str()), ("waiting", waiting.as_str())];
     rows.push(kv(&t("card.works"), fill("card.works_value", &values)));
     let count = |state: JobState| {
@@ -200,6 +206,24 @@ mod tests {
             let expected = fill("card.jobs_value", &values);
             assert_eq!(texts(&block[3]), [t("card.jobs"), expected]);
         }
+    }
+
+    #[test]
+    fn stuck_and_held_works_are_counted_as_waiting() {
+        let states = [WorkState::Stuck, WorkState::WaitsAnswer, WorkState::WaitsRun];
+        let work = |state| crate::data::card::Work {
+            id: "a".to_owned(),
+            title: "a".to_owned(),
+            state,
+            note: None,
+        };
+        let part = Section {
+            works: states.map(work).to_vec(),
+            ..Section::default()
+        };
+        let rows = project_rows(None, None, &[part], &[], None, "p");
+        let values = [("active", "0"), ("waiting", "3")];
+        assert_eq!(texts(&rows[2])[1], fill("card.works_value", &values));
     }
 
     #[test]
