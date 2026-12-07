@@ -138,8 +138,9 @@ pub fn run_gate(folder: &Path, steps: &[Step], limiter: &Limiter) -> Gate {
 /// no lock.
 ///
 /// With [`Prepare::Dependencies`], the dependencies a Python project declares are installed
-/// into the project store before the steps, which get the venv; Linux only. If that fails, or
-/// there is no store, no step runs and the gate has no result.
+/// into the project store before the steps, which get the venv, and so are those of a
+/// `package.json`, whose `node_modules` the steps get; Linux only. If that fails, or there is no
+/// store, no step runs and the gate has no result.
 ///
 /// With [`Prepare::Lists`], the advisory and registry lists of the folder's dependencies are
 /// then fetched outside the sandbox, and `KAPEL_ADVISORY_LIST` and `KAPEL_REGISTRY_LIST` name
@@ -297,9 +298,9 @@ pub fn run_gate_telling(
     run
 }
 
-/// `sandbox` with the venv of the Python dependencies that `folder` declares, installed into the
-/// project store outside the sandbox; the error is why it cannot be had. A venv of the caller is
-/// kept.
+/// `sandbox` with the venv and the `node_modules` of the dependencies that `folder` declares,
+/// installed into the project store outside the sandbox; the error is why they cannot be had.
+/// Those of the caller are kept.
 fn with_dependencies(
     folder: &Path,
     sandbox: &Sandbox,
@@ -307,20 +308,58 @@ fn with_dependencies(
     cancel: Option<&AtomicBool>,
 ) -> Result<Sandbox, String> {
     let mut own = sandbox.clone();
-    let wanted = cfg!(target_os = "linux") && sandbox.prepare.contains(&Prepare::Dependencies);
-    let skipped = !wanted || own.venv.is_some() || is_set(cancel) || !may_install();
-    if skipped || matches!(fingerprint(folder), Ok(None)) {
+    let wanted = cfg!(target_os = "linux") && sandbox.prepare.contains(&Prepare::Dependencies) && !is_set(cancel);
+    let python = wanted && own.venv.is_none() && may_install() && !matches!(fingerprint(folder), Ok(None));
+    let node = wanted && own.node_modules.is_none() && declares_npm(folder);
+    if !python && !node {
         return Ok(own);
     }
-    let failed = |reason: &str| format!("the Python dependencies could not be installed: {reason}");
+    let failed = |kind: &str, reason: &str| format!("the {kind} dependencies could not be installed: {reason}");
     let store = store.filter(|store| out_of_reach(store.root(), folder, sandbox));
     let deps = store.map(|store| store.root().join("deps"));
-    let deps = deps.ok_or_else(|| failed("no project store out of reach of the steps"))?;
+    let kind = if python { "Python" } else { "npm" };
+    let deps = deps.ok_or_else(|| failed(kind, "no project store out of reach of the steps"))?;
     let deadline = Instant::now() + Duration::from_secs(PREPARE_TIMEOUT_SECS);
     let run = |command: &mut Command, deadline: Instant| (!is_set(cancel)).then(|| finish(command, deadline)).flatten();
-    let synced = pylist::sync(folder, &deps, &sandbox.host, deadline, run);
-    own.venv = synced.map_err(|reason| failed(&reason))?;
+    if python {
+        let synced = pylist::sync(folder, &deps, &sandbox.host, deadline, run);
+        own.venv = synced.map_err(|reason| failed("Python", &reason))?;
+    }
+    if node {
+        let installed = npm_install(folder, &deps, &sandbox.host, deadline, run);
+        own.node_modules = installed.map_err(|reason| failed("npm", &reason))?;
+    }
     Ok(own)
+}
+
+/// Whether the `package.json` of `folder` declares dependencies, or is one that the install has
+/// to refuse.
+fn declares_npm(folder: &Path) -> bool {
+    let path = folder.join("package.json");
+    let Ok(found) = fs::symlink_metadata(&path) else {
+        return false;
+    };
+    let read = found.is_file().then(|| fs::read(&path).ok()).flatten();
+    let json = read.and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    json.is_none_or(|json| {
+        let declares = |key: &str| json[key].as_object().is_some_and(|names| !names.is_empty());
+        declares("dependencies") || declares("devDependencies")
+    })
+}
+
+#[cfg(not(test))]
+use crate::npmdeps::install_deps as npm_install;
+
+/// The injected installer of a test, in the place of npm.
+#[cfg(test)]
+fn npm_install(
+    _: &Path,
+    deps: &Path,
+    _: &Host,
+    _: Instant,
+    _: impl FnMut(&mut Command, Instant) -> Option<Output>,
+) -> Result<Option<PathBuf>, String> {
+    INSTALL.get()("npm", deps).map(Some)
 }
 
 #[cfg(not(test))]
@@ -445,7 +484,11 @@ fn with_analysers(
             Err(reason) => reasons.push(format!("bandit could not be installed: {reason}")),
         }
     }
-    let own = folder.join("node_modules/.bin/eslint").is_file();
+    // The installed `node_modules` take the place of a missing or empty folder only.
+    let place = folder.join("node_modules");
+    let empty = fs::read_dir(&place).map_or(true, |mut entries| entries.next().is_none());
+    let modules = sandbox.node_modules.as_ref().filter(|_| empty).unwrap_or(&place);
+    let own = modules.join(".bin/eslint").is_file();
     if is_node(folder) && !own && on_path("node") && on_path("npm") {
         match install("eslint", &tools, &host, cancel) {
             Ok(copy) => {
@@ -641,7 +684,9 @@ fn of_project(folder: &Path, sandbox: &Sandbox) -> Option<(Sandbox, Option<InUse
     } else if own.prepare.contains(&Prepare::Lists) && (is_python(folder) || is_node(folder) || has_deps(folder)) {
         // Only the analyser and the kept lists need this store, so without it the gate still runs.
         made = made_store(folder, sandbox);
-    } else if own.prepare.contains(&Prepare::Dependencies) && matches!(fingerprint(folder), Ok(Some(_))) {
+    } else if own.prepare.contains(&Prepare::Dependencies)
+        && (matches!(fingerprint(folder), Ok(Some(_))) || declares_npm(folder))
+    {
         // Without it the install says that there is no store.
         made = made_store(folder, sandbox);
     }
@@ -1930,6 +1975,40 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
             "{:?}",
             got.unstarted
         );
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_steps_use_the_installed_node_modules() -> std::io::Result<()> {
+        let (units, data) = (Folder::new("npm")?, Folder::new("npm-data")?);
+        let unit = units.0.join("U-1");
+        std::fs::create_dir(&unit)?;
+        std::fs::write(unit.join("package.json"), r#"{"devDependencies":{"eslint":"9"}}"#)?;
+        for name in ["node", "npm"] {
+            std::fs::write(data.0.join(name), "")?;
+        }
+        let mut sandbox = Sandbox::default();
+        sandbox.host.path = format!("{}:/usr/bin:/bin", data.0.display()).into();
+        sandbox.host.data_home.clone_from(&data.0);
+        let steps = [step("eslint && node_modules/.bin/eslint", false)];
+        INSTALL.set(|_, _| Err("no registry".to_owned()));
+        let got = run_gate_report(&unit, &steps, &Limiter::default(), &sandbox);
+        let reason = "the npm dependencies could not be installed: no registry";
+        assert_eq!((got.gate.steps[0].exit, got.unstarted[0].text.as_str()), (None, reason));
+        // Any other install, such as that of an eslint of Kapel's own, would give a reason.
+        INSTALL.set(|tool, deps| {
+            if tool != "npm" {
+                return Err(tool.to_owned());
+            }
+            let modules = deps.join("fake/node_modules");
+            let bin = modules.join(".bin");
+            std::fs::create_dir_all(&bin).map_err(|error| error.to_string())?;
+            std::os::unix::fs::symlink("/bin/true", bin.join("eslint")).map_err(|error| error.to_string())?;
+            Ok(modules)
+        });
+        let got = run_gate_report(&unit, &steps, &Limiter::default(), &sandbox);
+        assert_eq!((got.gate.steps[0].exit, got.prepare_output), (Some(0), None));
         Ok(())
     }
 
