@@ -37,6 +37,7 @@ use crate::placer::Placer;
 use crate::remoteclone::RemoteRepo;
 use crate::retryfit::place_fit;
 use crate::retryplace::{self, LOCAL_DEVICE, device_name};
+use crate::reviewanswers;
 use crate::reviewjournal::accepted_hand_in;
 use crate::touched;
 use crate::verdictfile;
@@ -197,6 +198,8 @@ impl Reviews {
         let Some((accepted, reasons)) = text.and_then(parse_verdict) else {
             return Some(self.give_up(core, ctx, unit, "the reviewer gave no readable verdict"));
         };
+        let (project, commit) = (ctx.project, review.commit.as_str());
+        reviewanswers::record(core, project, unit, commit, reviewer, is_second, accepted, &reasons);
         if is_second {
             review.second = Some((accepted, reasons));
         } else {
@@ -864,6 +867,21 @@ mod tests {
         assert!(reviews.waits_for_review("U-1"));
         let signal = reviews.answer(&mut temp.1, &ctx(), "U-1", "2", Some("VERDICT: pass\nfine"));
         assert_eq!((signal, reviews.waits_for_review("U-1")), (None, false));
+        Ok(())
+    }
+
+    #[test]
+    fn an_answered_review_is_journaled_and_read_back_for_its_commit_only() -> R {
+        let (mut temp, mut reviews) = (Temp::new("answered")?, handed_in());
+        reviews.answer(&mut temp.1, &ctx(), "U-1", "2", Some("VERDICT: pass\nfine"));
+        let events = temp.1.events_after(0);
+        let want = reviewanswers::Answer {
+            session: "2".into(),
+            passed: true,
+            reasons: "fine".into(),
+        };
+        assert_eq!(reviewanswers::read(events, "p", "U-1", "c1"), (Some(want), None));
+        assert_eq!(reviewanswers::read(events, "p", "U-1", "c2"), (None, None));
         Ok(())
     }
 
