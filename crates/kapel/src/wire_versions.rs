@@ -32,11 +32,12 @@ const DEFERRED: &str = "release_files_deferred";
 const FAILED: &str = "release_files_failed";
 
 /// Why the files of a release were not had: a release check did not run as the limiter is busy, a release check is red,
-/// or another reason.
+/// a failure that may pass (the temporary copy or the stored files could not be written), or another reason.
 #[derive(Debug)]
 enum NotKept {
     Busy,
     Red(String),
+    Passing(String),
     Why(String),
 }
 
@@ -78,7 +79,7 @@ fn kept_release(
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |t| t.as_nanos());
     let folder = std::env::temp_dir().join(format!("kapel-release-{}-{nanos}", std::process::id()));
-    create_unit_folder(repo, &folder, "release", commit).map_err(|e| e.to_string())?;
+    create_unit_folder(repo, &folder, "release", commit).map_err(|e| NotKept::Passing(e.to_string()))?;
     let sandbox = Sandbox::default();
     let (mut busy, mut red) = (false, false);
     let mut run = |check: &SystemCheck| {
@@ -109,6 +110,8 @@ fn kept_release(
     kept.map_err(|why| match (busy, red) {
         (true, _) => NotKept::Busy,
         (false, true) => NotKept::Red(why),
+        // The disk of the stored files failed, not the version.
+        (false, false) if why.starts_with("cannot store released file") => NotKept::Passing(why),
         (false, false) => why.into(),
     })
 }
@@ -178,7 +181,7 @@ fn note(core: &mut Core, project: &str, kind: &str, data: serde_json::Value) {
 /// failure is printed, as the snapshot is already green (a journal fault stays set in the core). True when the
 /// commit now has a version. A new version is a release to the fast channel: when release_files asks for files there,
 /// they are kept from `repo`, with the release checks run through `limiter`; a failure of that is printed and the
-/// version stays published. A version whose checks found the limiter busy is added to `unkept` with the time of its next try.
+/// version stays published. A version whose keeping is put off is added to `unkept` with the time of its next try.
 pub fn published(
     core: &mut Core,
     plan: &PlanFile,
@@ -204,15 +207,18 @@ pub fn published(
     }
 }
 
-/// Keeps the files of the fast release of `version`, or prints why not; false when the limiter is busy, so that
-/// they are still to be kept.
+/// Keeps the files of the fast release of `version`, or prints why not; false when the limiter is busy or the failure
+/// may pass, so that they are still to be kept.
 pub fn keep_fast(core: &mut Core, project: &str, repo: &Path, version: Version, limiter: &Limiter) -> bool {
     let recorded = match kept_release(core, project, repo, version, "fast", limiter) {
         Ok(Some(kept)) => record(core, project, &version.to_string(), &kept).map_err(|e| format!("{e:?}")),
         Ok(None) => return true,
-        Err(NotKept::Busy) => {
+        Err(not @ (NotKept::Busy | NotKept::Passing(_))) => {
             let version = version.to_string();
             if !journaled(core.events_after(0), project, &[DEFERRED], &version) {
+                if let NotKept::Passing(why) = not {
+                    eprintln!("kapel: files of version {version} not kept yet: {why}");
+                }
                 note(core, project, DEFERRED, json!({"version": version}));
             }
             return false;
@@ -261,7 +267,7 @@ pub fn answer_version(
             NotKept::Busy => {
                 format!("The limiter is busy, so version {version} is not released yet; answer again later.")
             }
-            NotKept::Red(why) | NotKept::Why(why) => why,
+            NotKept::Red(why) | NotKept::Passing(why) | NotKept::Why(why) => why,
         })?
     } else {
         None
@@ -454,6 +460,20 @@ pub(crate) mod tests {
         let sentence = format!("The limiter is busy, so version {version} is not released yet; answer again later.");
         assert_eq!(answered, Err(sentence));
         assert_eq!(core.events_after(0).len(), before);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_clone_leaves_the_version_to_be_kept() -> R {
+        let dir = TestDir::new("kapel-wire-versions", "no-clone")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        with_system(&mut core, "p", "all", "#kapel step: release\ntrue")?;
+        let version = publish_version_noted(&mut core, "p", "abc", &[], &[])?;
+        let absent = dir.join("no-repo");
+        assert!(!keep_fast(&mut core, "p", &absent, version, &Limiter::default()));
+        assert_eq!(deferred(core.events_after(0), "p"), [version]);
+        assert!(!journaled(core.events_after(0), "p", &[FAILED], &version.to_string()));
         Ok(())
     }
 

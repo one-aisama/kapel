@@ -76,7 +76,7 @@ pub struct FullRunner {
     bisecting: Option<Bisecting>,
     /// The commit whose version publish was refused with no journal fault: only a restart tries it again.
     unpublished: Option<String>,
-    /// The published versions whose files are still to be kept, as the limiter was busy, each with the time of its next try.
+    /// The published versions whose files are still to be kept, as their keeping was put off, each with the time of its next try.
     unkept: Vec<(Version, Instant)>,
     /// Whether the versions the previous process put off are back in `unkept`.
     restored: bool,
@@ -112,9 +112,9 @@ impl FullRunner {
                 if Instant::now() < *due {
                     return true;
                 }
-                let busy = !keep_fast(core, name, repo, *version, &parts.limiter);
+                let put_off = !keep_fast(core, name, repo, *version, &parts.limiter);
                 *due = Instant::now() + RETRY;
-                busy
+                put_off
             });
         }
         if core.journal_fault().is_none()
