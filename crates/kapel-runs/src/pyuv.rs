@@ -147,6 +147,9 @@ mod tests {
             root.join("unit").display()
         );
         assert!(seen[0].starts_with(&expected) && !seen[0].contains("--frozen"));
+        // Same project, same venv path: the half-made venv is removed first.
+        let (result, seen) = fake(&root, 0);
+        assert!(matches!(result, Ok(Some(_))) && seen.len() == 1);
         fs::write(root.join("unit/uv.lock"), "")?;
         let (result, seen) = fake(&root, 0);
         assert!(seen[0].starts_with(&format!("{expected} --frozen")));
