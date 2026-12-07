@@ -173,7 +173,7 @@ pub(crate) fn prepare(
     })
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::host::Host;
@@ -196,6 +196,15 @@ mod tests {
         main_branch: "main",
     };
 
+    /// The folder and arguments the stand-in noted, then the first user line, once both are written.
+    fn noted(seen: &Path, user: &Path) -> std::io::Result<String> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !std::fs::read_to_string(user).is_ok_and(|line| line.ends_with('\n')) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(std::fs::read_to_string(seen)? + &std::fs::read_to_string(user)?)
+    }
+
     #[test]
     fn an_owner_session_gets_its_parameters_or_is_not_recorded() -> Result<(), Box<dyn std::error::Error>> {
         let (dir, folder) = sample("ownersession")?;
@@ -205,17 +214,10 @@ mod tests {
         let (registration, event) = registered.ok_or("already registered")?;
         core.record(event)?;
         assert_ne!(registration.package.version.0, 7);
-        let claude = dir.0.join("claude");
-        let script = r#"#!/bin/sh
-{ printf '%s\n' "$@"; while read -r line; do printf '%s\n' "$line"; case "$line" in *'"type":"user"'*) break ;; esac; done
-} > "$0.part" && mv "$0.part" "$0.seen"
-cat > /dev/null
-"#;
-        // A child writes the script: no handle of this process can keep it busy when it is run.
-        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
-        let mut sh = std::process::Command::new("sh");
-        sh.args(["-c", write, "sh", script]).arg(&claude);
-        assert!(sh.status()?.success());
+        let user = dir.0.join("user.line");
+        let script = format!("note-args\nread-note\t\"type\":\"user\"\t{}\ndrain\n", user.display());
+        let claude = crate::standin::install(&dir.0, "claude", &script)?;
+        let seen_file = PathBuf::from(format!("{}.seen", claude.display()));
         let parts = CreationParts {
             host: Arc::new(Host::new()?),
             claude: claude.to_string_lossy().into_owned(),
@@ -249,12 +251,7 @@ cat > /dev/null
         let seq = core.next_seq()?;
         let record = launch_owner(&parts, &mut core, DEMO, asked.clone(), "look at the tests")?;
         assert!(record.number.starts_with(&format!("owner-{seq}")), "{}", record.number);
-        let seen_file = dir.0.join("claude.seen");
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !seen_file.exists() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let seen = std::fs::read_to_string(&seen_file)?;
+        let seen = noted(&seen_file, &user)?;
         let lines: Vec<&str> = seen.lines().collect();
         for flag in [
             ["--model", "model-o"],
@@ -300,16 +297,12 @@ cat > /dev/null
         let owner: Who = serde_json::from_value(json!({"role": "owner"}))?;
         let switched = switch_system("demo", core.events_after(0), owner, "other", &store);
         core.record(switched.map_err(|e| format!("{e:?}"))?)?;
-        std::fs::remove_file(&seen_file)?;
+        std::fs::remove_file(&user)?;
         let seq = core.next_seq()?;
         let next = continue_owner(&parts, &mut core, DEMO, closed.clone(), "go on")?;
         assert!(next.number.starts_with(&format!("owner-{seq}")), "{}", next.number);
         assert_eq!(next, SessionRecord::resume(&closed, next.number.clone()));
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !seen_file.exists() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let seen = std::fs::read_to_string(&seen_file)?;
+        let seen = noted(&seen_file, &user)?;
         let lines: Vec<&str> = seen.lines().collect();
         for flag in [["--resume", "h-latest"], ["--model", "model-o"]] {
             assert!(lines.windows(2).any(|pair| pair == flag), "{flag:?}: {seen}");
@@ -319,17 +312,13 @@ cat > /dev/null
         let created = newest.find(|e| e.kind == "session_created");
         let data = created.and_then(|e| e.data.as_ref()).ok_or("no session record")?;
         assert_eq!(data["resumes"], json!(closed.number));
-        std::fs::remove_file(&seen_file)?;
+        std::fs::remove_file(&user)?;
         let edits = NewSession {
             permissions: Permissions::AcceptEdits,
             ..asked.clone()
         };
         let fresh = launch_owner(&parts, &mut core, DEMO, edits, "start anew")?;
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !seen_file.exists() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let seen = std::fs::read_to_string(&seen_file)?;
+        let seen = noted(&seen_file, &user)?;
         let lines: Vec<&str> = seen.lines().collect();
         let flag = ["--permission-mode", "acceptEdits"];
         assert!(lines.windows(2).any(|pair| pair == flag), "{seen}");

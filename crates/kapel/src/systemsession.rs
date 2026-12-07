@@ -113,7 +113,7 @@ fn launch_in(
     launch_recorded(parts, core, KAPEL_WIDE, launching).map(drop)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::host::Host;
@@ -123,24 +123,27 @@ mod tests {
     use kapel_system::record::LifeAuthor;
     use kapel_wire::systemauthored::apply_authored;
     use kapel_wire::systemlife::archive_system;
+    use std::path::PathBuf;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
+
+    /// The folder and arguments the stand-in noted, then the first user line, once both are written.
+    fn noted(seen: &Path, user: &Path) -> std::io::Result<String> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !std::fs::read_to_string(user).is_ok_and(|line| line.ends_with('\n')) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(std::fs::read_to_string(seen)? + &std::fs::read_to_string(user)?)
+    }
 
     #[test]
     fn a_system_session_runs_in_its_folder_and_a_failed_launch_is_recorded() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("kapel-systemsession", "launch")?;
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
-        let claude = dir.join("claude");
-        let script = r#"#!/bin/sh
-{ pwd -P; while read -r line; do printf '%s\n' "$line"; case "$line" in *'"type":"user"'*) break ;; esac; done
-} > "$0.part" && mv "$0.part" "$0.seen"
-cat > /dev/null
-"#;
-        // A child writes the script: no handle of this process can keep it busy when it is run.
-        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
-        let mut sh = std::process::Command::new("sh");
-        sh.args(["-c", write, "sh", script]).arg(&claude);
-        assert!(sh.status()?.success());
+        let user = dir.join("user.line");
+        let script = format!("note-args\nread-note\t\"type\":\"user\"\t{}\ndrain\n", user.display());
+        let claude = crate::standin::install(&dir, "claude", &script)?;
+        let seen_file = PathBuf::from(format!("{}.seen", claude.display()));
         let parts = CreationParts {
             host: Arc::new(Host::new()?),
             claude: claude.to_string_lossy().into_owned(),
@@ -157,16 +160,10 @@ cat > /dev/null
         let seq = launch_system_session(&parts, &mut core, &workshop, None, "a system for docs")?;
         let number = session_number(seq);
         let folder = workshop.join(&number);
-        let seen_file = dir.join("claude.seen");
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !seen_file.exists() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let seen = std::fs::read_to_string(&seen_file)?;
-        assert_eq!(
-            seen.lines().next().map(Path::new),
-            Some(folder.canonicalize()?.as_path())
-        );
+        let seen = noted(&seen_file, &user)?;
+        // Both sides canonical: on Windows only the canonical form has the long-path prefix.
+        let ran_in = Path::new(seen.lines().next().ok_or("nothing noted")?).canonicalize()?;
+        assert_eq!(ran_in, folder.canonicalize()?);
         assert!(seen.contains("a system for docs"), "{seen}");
         let mut events = core.events_after(seq).iter().map(|r| r.event());
         let event = events
