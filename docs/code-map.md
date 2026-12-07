@@ -542,6 +542,7 @@
 | `crates/kapel-wire/src/centerreply.rs` | What follows the center's answer: apply the decision, ask again once, or give up (R-043, R-091). |
 | `crates/kapel-wire/src/centerreports.rs` | What a new center session is told: the unread sub-center reports and what each sub-center leads (R-016). |
 | `crates/kapel-wire/src/centerrotation_tests.rs` | Test of the central session hand-over when a connection reaches its limit (R-141). |
+| `crates/kapel-wire/src/centersafety.rs` | The center's composition of a safety net: the plan item of a held hot spot and its units (R-111, R-014). |
 | `crates/kapel-wire/src/centerturn.rs` | Whose turn the central session is: keep it, start the next one on a free connection, or wait (R-141). |
 | `crates/kapel-wire/src/centerwithdraw.rs` | The center withdraws a unit; an item with the owner's view needs the owner's word (R-045, R-047, R-044). |
 | `crates/kapel-wire/src/checkcmd.rs` | Decides whether a unit's check is a command the core can start (R-058, R-051). |

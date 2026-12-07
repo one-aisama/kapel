@@ -10,6 +10,7 @@ use crate::centercase::{Case, CaseKind};
 use crate::centercompose::apply_compose;
 use crate::centercutapply::apply_cut;
 use crate::centergap::{record_gaps, split_lines};
+use crate::centersafety::apply_safety_net;
 use crate::centerwithdraw::apply_center_withdraw;
 use crate::duplicate::{DuplicateError, mark};
 use crate::editfork::apply_mark;
@@ -75,6 +76,13 @@ pub fn handle_answer(
             Ok(decision)
         })
         .and_then(|decision| match decision {
+            Decision::Compose { units } if case.kind == CaseKind::SafetyNet => {
+                none(apply_safety_net(core, project, session, plan, case, &units))
+            }
+            _ if case.kind == CaseKind::SafetyNet => {
+                let reason = "a safety_net case accepts only compose";
+                Err(ApplyError::Refused(reason.to_string()))
+            }
             Decision::Answer { text } if case.kind == CaseKind::NoRule => {
                 none(apply_proposal(core, project, session, case, &text))
             }
