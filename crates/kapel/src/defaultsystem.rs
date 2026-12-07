@@ -391,7 +391,7 @@ mod tests {
     fn the_requirements_settings_parse_with_their_norms() -> Result<(), String> {
         let language = declared("req_wording_language")?;
         assert_eq!(language.group, "requirements");
-        assert_eq!(language.default, Value::Words(vec!["english".into()]));
+        assert_eq!(language.default, Value::Words(vec!["project".into()]));
         assert_eq!(language.clause.as_deref(), Some("5.2.7"));
         let trace = declared("req_traceability")?;
         assert_eq!(trace.norm.as_deref(), Some("iso-iec-29148"));
