@@ -4,7 +4,7 @@ use crate::centerhandover::{center_links, start_next_center};
 use crate::centerturn::{CenterRef, CenterTurn, center_turn};
 use crate::connectionlife::{add_connection, set_project_connections};
 use crate::handovertext::handover_text;
-use crate::session::{record_incoming, registry_of};
+use crate::session::{record_created, record_incoming, registry_of};
 use crate::testdir::TestDir;
 use kapel_claude::{Incoming, Turn};
 use kapel_core::core::Core;
@@ -13,7 +13,7 @@ use kapel_journal::Who;
 use kapel_model::Role;
 use kapel_project::card::{ProjectCard, ProjectKind, Registration};
 use kapel_project::registry::registration_event;
-use kapel_sessions::{Effort, Permissions, RoleVariant, SessionRecord, SessionState, SystemRef};
+use kapel_sessions::{Effort, Permissions, RoleVariant, SessionRecord, SessionState, SystemRef, created_event};
 use kapel_system::connection::Connection;
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -71,15 +71,13 @@ fn limit(core: &mut Core, rec: &SessionRecord, resets_at: u64) -> R {
     Ok(())
 }
 
-#[test]
-fn center_moves_to_the_next_connection_on_a_limit_and_back_after_the_reset() -> R {
-    let dir = TestDir::new("centerrotation", "rotate")?;
-    let mut core = Core::open(&dir.join("j.jsonl"))?;
+/// Registers project "p" with connections a and b, `primary` first in turn.
+fn setup(core: &mut Core, primary: &str) -> R {
     for (name, login) in [("a", "work"), ("b", "home")] {
         let (harness, device) = ("claude_code".into(), "d1".into());
         let name = name.into();
         add_connection(
-            &mut core,
+            core,
             &Connection {
                 name,
                 harness,
@@ -106,7 +104,16 @@ fn center_moves_to_the_next_connection_on_a_limit_and_back_after_the_reset() -> 
         model: None,
     };
     core.record(registration_event(&Registration { card, package }, owner.clone())?)?;
-    set_project_connections(&mut core, "p", owner, &["a".into(), "b".into()], "a")?;
+    set_project_connections(core, "p", owner, &["a".into(), "b".into()], primary)?;
+
+    Ok(())
+}
+
+#[test]
+fn center_moves_to_the_next_connection_on_a_limit_and_back_after_the_reset() -> R {
+    let dir = TestDir::new("centerrotation", "rotate")?;
+    let mut core = Core::open(&dir.join("j.jsonl"))?;
+    setup(&mut core, "a")?;
 
     let first = CenterTurn::Start {
         connection: "a".into(),
@@ -135,5 +142,26 @@ fn center_moves_to_the_next_connection_on_a_limit_and_back_after_the_reset() -> 
     let wait = CenterTurn::Wait { until: Some(2000) };
     assert_eq!(center_turn(core.events_after(0), "p", 1500), wait);
     assert_eq!(center_turn(core.events_after(0), "p", 2500), start("a", "3"));
+    Ok(())
+}
+
+#[test]
+fn a_placeholder_center_does_not_block_the_next_one() -> R {
+    let dir = TestDir::new("centerrotation", "placeholder")?;
+    let mut core = Core::open(&dir.join("j.jsonl"))?;
+    setup(&mut core, "b")?;
+    record_created(&mut core, &center("main-p", "a"), "p")?;
+    let first = CenterTurn::Start {
+        connection: "b".into(),
+        after: None,
+    };
+    assert_eq!(center_turn(core.events_after(0), "p", 1000), first);
+    start_next_center(&mut core, "p", &center("1", "b"), None)?;
+    let mut end = created_event(&center("1", "b"), "p");
+    end.kind = "session_dropped".into();
+    let event = end.into_event(core.next_seq()?);
+    core.append(event)?;
+    record_created(&mut core, &center("main-p-2", "a"), "p")?;
+    start_next_center(&mut core, "p", &center("2", "b"), Some("1"))?;
     Ok(())
 }

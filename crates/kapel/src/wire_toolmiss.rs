@@ -30,7 +30,10 @@ pub fn record_missing_tools(core: &mut Core, project: &str, tools: &[String]) {
 fn tell(core: &mut Core, project: &str, tool: &String) -> Result<(), CoreError> {
     let note = install_note(std::slice::from_ref(tool)).unwrap_or_default();
     let id = format!("tool/{project}/{tool}");
-    let title = format!("A gate misses a tool, {note}");
+    let title = format!(
+        "The gate could not install {tool}. Either {note} (the device card names the tool), \
+         or switch this check off for the project: set static_analysis to off with your reason"
+    );
     // The closed list of kinds (R-017) has the device as the nearest one for a missing tool.
     let item = InboxItem::new(&id, project, InboxKind::DeviceNeeded, &title, tool)
         .map_err(|e| CoreError::JournalFault(format!("{e:?}")))?;
@@ -64,7 +67,25 @@ fn tell(core: &mut Core, project: &str, tool: &String) -> Result<(), CoreError> 
 mod tests {
     use super::*;
     use crate::testdir::TestDir;
+    use crate::wire_register::register_event;
+    use kapel_pages::declared;
+    use kapel_project::card::ProjectKind;
+    use kapel_project::systemuse::given_out_event;
+    use kapel_system::shipped::DEFAULT_SYSTEM;
     use kapel_wire::inbox::waiting_from_events;
+    use kapel_wire::projectlife::switch_project_system;
+    use kapel_wire::systemchecks::{SystemChecksError, system_checks};
+    #[cfg(target_os = "linux")]
+    use {
+        crate::gatejob::{spawn_gate, with_system_checks},
+        crate::remoteclone::core_git,
+        crate::reviews::{ReviewCtx, Reviews},
+        kapel_device::card::Os,
+        kapel_model::RunOutcome,
+        kapel_runs::local::Limiter,
+        kapel_wire::systemchecks::SystemCheck,
+        std::sync::{Arc, atomic::AtomicBool},
+    };
 
     #[test]
     fn two_runs_missing_the_same_tool_give_one_event_and_one_notification() -> Result<(), Box<dyn std::error::Error>> {
@@ -77,6 +98,96 @@ mod tests {
         let told: Vec<_> = events.filter(|e| e.kind == TOOL_MISSING).collect();
         assert_eq!(told.len(), 1);
         assert_eq!(told[0].data, Some(json!({"tool": "zip", "note": "install: zip"})));
+        assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn the_notification_names_both_answers_and_the_off_answer_removes_the_check()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-toolmiss", "off")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        crate::firststart::prepare(&mut core)?;
+        let owner: Who = serde_json::from_value(json!({"role": "owner"}))?;
+        let registered = register_event(core.events_after(0), "p", ProjectKind::New, owner.clone())?;
+        core.record(registered.ok_or("registered twice")?.1)?;
+        switch_project_system(&mut core, "p", owner, DEFAULT_SYSTEM)?;
+        let given = given_out_event("p", "U-1", core.events_after(0)).ok_or("no system")?;
+        core.record(given)?;
+        let analysed = |core: &Core| {
+            let checks = system_checks("p", "U-1", core.events_after(0))?;
+            Ok::<_, SystemChecksError>(checks.iter().any(|check| check.id == "static-analysis-gate"))
+        };
+        assert!(analysed(&core)?);
+        record_missing_tools(&mut core, "p", &["bandit".to_owned()]);
+        let waiting = waiting_from_events(core.events_after(0));
+        let title = &waiting.first().ok_or("no notification")?.title;
+        for answer in ["install: bandit", "device card", "set static_analysis to off", "reason"] {
+            assert!(title.contains(answer), "{title}");
+        }
+        let why = "no analyser on this device";
+        declared::set(&mut core, "p", "static_analysis", "off", why, 1).map_err(|e| format!("{e:?}"))?;
+        assert!(!analysed(&core)?);
+        let last = core.events_after(0).last().ok_or("empty journal")?.event();
+        let data = last.data.as_ref().ok_or("no data")?;
+        assert_eq!(last.kind, "declared_setting_changed");
+        assert_eq!(
+            (&data["became"], &data["why"], &data["who"]),
+            (&json!("off"), &json!(why), &json!("owner"))
+        );
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_unit_gate_that_misses_a_tool_is_not_red_and_tells_the_owner() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-toolmiss", "unitgate")?;
+        let (repo, units) = (dir.join("repo"), dir.join("units"));
+        std::fs::create_dir_all(&repo)?;
+        let git = |args: &[&str]| core_git(&repo, args);
+        git(&["init", "-q"])?;
+        let ident = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+        git(&[&ident[..], &["commit", "-q", "--allow-empty", "-m", "a"]].concat())?;
+        let commit = String::from_utf8(git(&["rev-parse", "HEAD"])?)?.trim().to_owned();
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let handed = json!({"seq": 0, "kind": "result_handed_in", "project": "p", "who": {"role": "executor"},
+            "data": {"unit": "U-1", "commit": commit, "session": "1"}});
+        core.record(serde_json::from_value(handed)?)?;
+        let mut reviews = Reviews::default();
+        reviews.handed_in("U-1", &commit, &commit);
+        let ctx = ReviewCtx {
+            repo: &repo,
+            project: "p",
+            env_version: "env-1",
+            system: Os::Linux,
+        };
+        let mut spawn = |_: &[Recorded], unit: &str, commit: &str, cancel: Arc<AtomicBool>| {
+            let check = SystemCheck {
+                id: "audit".to_owned(),
+                script: r#"echo 'missing-tool: bandit' > "$KAPEL_TOOL_REPORT"; exit 69"#.to_owned(),
+            };
+            let steps = with_system_checks(Vec::new(), "", Ok(vec![check]), 30);
+            let (unit, commit, project) = (unit.to_owned(), commit.to_owned(), "p".to_owned());
+            let limiter = Limiter::default();
+            spawn_gate(
+                repo.clone(),
+                units.clone(),
+                unit,
+                commit,
+                steps,
+                limiter,
+                project,
+                cancel,
+            )
+        };
+        let ended = |core: &Core| core.events_after(0).iter().find_map(|r| r.event().outcome);
+        while ended(&core).is_none() {
+            reviews.advance(&mut core, &ctx, &mut spawn);
+            std::thread::yield_now();
+        }
+        assert_eq!(ended(&core), Some(RunOutcome::NoResult));
+        let events = core.events_after(0).iter().map(Recorded::event);
+        assert_eq!(events.filter(|e| e.kind == TOOL_MISSING).count(), 1);
         assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
         Ok(())
     }

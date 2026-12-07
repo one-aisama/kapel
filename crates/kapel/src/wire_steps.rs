@@ -156,17 +156,18 @@ pub fn record_step(
     step: Step,
     env: &StepEnv,
 ) -> Result<Event, String> {
-    record_step_journaled(project_dir, events, who, step, env, &mut Vec::new())
+    record_step_journaled(project_dir, events, who, step, env, (&mut Vec::new(), &mut Vec::new()))
 }
 
-/// Like `record_step`; the events of a review session the step ran are pushed onto `journal` for the caller to record.
+/// Like `record_step`; the events of a review session the step ran are pushed onto `journal` for the caller to record,
+/// and the tools its runs missed onto `missing`.
 pub(crate) fn record_step_journaled(
     project_dir: &Path,
     events: &[Recorded],
     who: Who,
     step: Step,
     env: &StepEnv,
-    journal: &mut Vec<NewEvent>,
+    (journal, missing): (&mut Vec<NewEvent>, &mut Vec<String>),
 ) -> Result<Event, String> {
     let files = load_project_or(project_dir, |name| from_journal(events, name))?;
     let project = files.file.name.as_str();
@@ -293,7 +294,8 @@ pub(crate) fn record_step_journaled(
         Step::Skeleton => {
             let refused = |error: String| format!("step {} refused: {error}", step.label());
             let checks = skeleton_checks(project, events).map_err(|error| refused(error.to_string()))?;
-            let (skeleton, failed) = run_skeleton(&files, &env.limiter, &checks, &signed_languages(project, events))?;
+            let signed = signed_languages(project, events);
+            let (skeleton, failed) = run_skeleton(&files, &env.limiter, &checks, &signed, missing)?;
             if !failed.is_empty() {
                 let (ids, problems) = (failed.join(", "), skeleton.problems());
                 return Err(refused(format!("skeleton checks not green: {ids}; {problems:?}")));
@@ -634,7 +636,7 @@ decision = { owner = { option = 0 } }"#,
                 .is_some_and(|e| e.starts_with("step Plan refused: unit U-001: ") && e.contains("`Make`")),
             "{error:?}"
         );
-        plan("true")?;
+        plan("cargo test")?;
         record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude"))?;
         Ok(())
     }

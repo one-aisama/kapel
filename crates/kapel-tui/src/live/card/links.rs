@@ -128,6 +128,7 @@ mod tests {
                     center_models: Vec::new(),
                     tokens: Vec::new(),
                     limit: None,
+                    hot_spots: Vec::new(),
                 }),
                 _ => Page::ProjectSettings(ProjectSettings {
                     archived: false,

@@ -2,6 +2,7 @@
 
 use crate::base::draft_in;
 use crate::buildloop::Signal;
+use crate::centeracts;
 use crate::centeranswer::{ANSWER_FORMAT, Decision, parse_decision};
 use crate::centerapply::{ApplyError, apply_answer, apply_counter_answer, apply_rework, give_up, record_decision};
 use crate::centerask::apply_ask;
@@ -60,13 +61,14 @@ pub fn handle_answer(
         return gave_up(core, &format!("the center's turn failed: {text}"));
     }
     let none = |applied: Result<(), ApplyError>| applied.map(|()| Vec::new());
-    // The gaps and researches of a well-formed answer are kept even when the rules then refuse its decision.
+    // The gaps, researches and acts of a well-formed answer are kept even when the rules then refuse its decision.
     let applied = split_lines(text)
-        .and_then(|(gaps, asked, end, rest)| Ok((gaps, asked, end, parse_decision(rest)?)))
+        .and_then(|(gaps, asked, end, acts, rest)| Ok((gaps, asked, end, acts, parse_decision(rest)?)))
         .map_err(ApplyError::Refused)
-        .and_then(|(gaps, asked, end, decision)| {
+        .and_then(|(gaps, asked, end, acts, decision)| {
             record_gaps(core, project, session, &gaps)?;
             record_asked(core, project, session, plan, &asked)?;
+            centeracts::apply(core, project, case.seq, &acts)?;
             if let Some(reason) = end {
                 waveend::ask(core, project, session, &reason)?;
             }

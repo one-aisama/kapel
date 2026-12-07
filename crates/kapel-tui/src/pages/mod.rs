@@ -1,5 +1,6 @@
 //! The page and window types of the interface (R-120, R-129).
 
+pub mod addexisting;
 pub mod attempt;
 pub mod card;
 pub mod connect;
@@ -35,6 +36,8 @@ use std::collections::BTreeSet;
 pub enum FolderTarget {
     Main,
     Extra(String),
+    /// The folder of the existing project to add.
+    Existing,
 }
 
 /// A page of the interface; projects, works, devices and systems are named by string.
@@ -51,6 +54,7 @@ pub enum Page {
     SystemPicker(String),
     LinkPick(String),
     NewProject,
+    AddExisting,
     NewSession,
     PickLinks,
     PickDevices,
@@ -161,6 +165,7 @@ pub fn implementation(page: &Page) -> &'static dyn PageImpl {
         Page::Project(_) => &card::Card,
         Page::Norms(_) => &norms::Norms,
         Page::NewProject => &newproject::Newproject,
+        Page::AddExisting => &addexisting::AddExisting,
         Page::NewSession => &new_session::NewSession,
         Page::Folders(_) => &folders::Folders,
         Page::Connect => &connect::Connect,
@@ -192,6 +197,7 @@ mod tests {
             Page::SystemPicker(name()),
             Page::LinkPick(name()),
             Page::NewProject,
+            Page::AddExisting,
             Page::NewSession,
             Page::PickLinks,
             Page::PickDevices,

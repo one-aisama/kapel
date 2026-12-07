@@ -6,6 +6,7 @@ pub mod batchstart;
 pub mod buildloop;
 #[cfg(test)]
 mod buildloop_faults;
+pub mod centeracts;
 pub mod centeranswer;
 pub mod centerapply;
 pub mod centerask;
@@ -111,6 +112,7 @@ pub mod rulesortlog;
 pub mod run;
 pub mod runestimate;
 pub mod runevents;
+pub mod safetynet;
 pub mod scopequeue;
 pub mod scripting;
 pub mod session;

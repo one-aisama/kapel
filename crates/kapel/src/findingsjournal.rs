@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::feed::write;
 use crate::gatejob::SYSTEM_CHECK;
+use crate::gatenotice;
 use crate::recover::program_event;
 use crate::stepoutput::{run_step, tail};
 
@@ -271,7 +272,15 @@ impl FindingsJournal {
                     let mut event = program_event(project, "gate_step_output", Some(&end.unit));
                     event.data = Some(data);
                     event.commit = Some(end.commit);
-                    write(core, event);
+                    // The output of the recorded event has the secrets replaced.
+                    match core.record(event) {
+                        Ok(recorded) => {
+                            let data = recorded.event().data.clone().unwrap_or_default();
+                            let output = data["output"].as_str().unwrap_or_default();
+                            gatenotice::tell(core, project, &end.unit, &end.step, end.exit, output);
+                        }
+                        Err(error) => eprintln!("kapel: an event is not recorded: {error}"),
+                    }
                     continue;
                 }
             };

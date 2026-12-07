@@ -12,6 +12,14 @@ const RULES: &str = "## Common rules
 - You only read and decide; the program carries your decisions out.
 - You decide the cutting of your item and of over-size units.
 - Everything else goes to the center.
+- You have no shell: do not call Bash or PowerShell. You write no files.
+- You may call Read, Glob, Grep, Task and Agent (your helpers), and Kapel's tools mcp__kapel__plan, \
+mcp__kapel__task, mcp__kapel__code_map, mcp__kapel__file_skeleton, mcp__kapel__code_window and \
+mcp__kapel__code_search.
+- WebFetch and WebSearch wait for the owner's word.
+- mcp__kapel__task gives only the task of this session, never another unit's: call it without a unit. \
+The units of your scope are listed below.
+- You were given no unit, so mcp__kapel__result is refused.
 ";
 
 /// The number of the project's main center: its latest unended center with no starter, else the free number of a new one.
@@ -78,4 +86,33 @@ pub(crate) fn handover(events: &[Recorded], project: &str, plan: &PlanFile, ask:
         "\nCap of line runs: {cap}.\nThe program writes your final report from the journal.\n"
     ));
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_hand_over_says_what_a_sub_center_may_call() -> Result<(), kapel_plan::PlanError> {
+        let plan = kapel_plan::parse_plan("wave = 1")?;
+        let ask = SubcenterAsk {
+            items: Vec::new(),
+            areas: Vec::new(),
+            worktree_roots: Vec::new(),
+            line_cap: 1,
+        };
+        let text = handover(&[], "p", &plan, &ask);
+        for part in [
+            "You have no shell",
+            "Read, Glob, Grep, Task and Agent",
+            "mcp__kapel__plan, mcp__kapel__task, mcp__kapel__code_map",
+            "mcp__kapel__file_skeleton, mcp__kapel__code_window and mcp__kapel__code_search",
+            "WebFetch and WebSearch wait for the owner's word",
+            "only the task of this session, never another unit's",
+            "mcp__kapel__result is refused",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        Ok(())
+    }
 }

@@ -1,5 +1,6 @@
 //! The session the owner creates: its checks and its launch on this device (R-004).
 
+use crate::centerlaunch::gifted_launch;
 use crate::claudeargs::claude_flags;
 use crate::host::{Launching, Tag};
 use crate::localos::local_os;
@@ -23,6 +24,8 @@ use std::path::{Path, PathBuf};
 pub struct OwnerProject<'a> {
     pub name: &'a str,
     pub main_branch: &'a str,
+    /// The brief of the project's plan, which the session gets with its system (R-005).
+    pub plan: &'a str,
 }
 
 /// Launches the session of `project` with the owner's `parameters` on this device and records it;
@@ -94,7 +97,7 @@ fn launch(
 
 /// Builds, without launching it, the owner session of `project`; `resumed` is the closed session and its harness id.
 /// `far` is the ssh device the session runs on, whose folder the caller has checked; without it, this device.
-/// A windows device gets its launcher uploaded here.
+/// A windows device gets its launcher and the files it names uploaded here.
 pub(crate) fn prepare(
     parts: &CreationParts,
     events: &[Recorded],
@@ -116,7 +119,11 @@ pub(crate) fn prepare(
     }
     let last = events.last().map_or(0, |r| r.event().seq);
     let seq = last.checked_add(1).ok_or("the journal has no free sequence number")?;
-    let (project, main_branch) = (project.name, project.main_branch);
+    let OwnerProject {
+        name: project,
+        main_branch,
+        plan,
+    } = project;
     let registration = registry(events).into_iter().find(|reg| reg.card.name == project);
     let registration = registration.ok_or("the project is not registered")?;
     let system = current_system(project, events).unwrap_or_else(|| project.to_string());
@@ -139,12 +146,10 @@ pub(crate) fn prepare(
         resume_args = vec!["--resume".to_string(), harness];
     }
     on_connection(&mut started.record, project, events);
-    let mut launch = started
-        .launch(
-            far.map_or_else(local_os, |far| far.os),
-            owner_rules(started.record.role),
-        )
-        .map_err(|e| e.to_string())?;
+    let os = far.map_or_else(local_os, |far| far.os);
+    let rules = owner_rules(started.record.role);
+    let here = far.is_none().then(|| Path::new(&started.record.folder));
+    let (mut launch, notes) = gifted_launch(&started, events, os, rules, plan.to_string(), here)?;
     launch.args.extend(resume_args);
     let record = started.record;
     let (program, args, folder) = match far {
@@ -169,11 +174,11 @@ pub(crate) fn prepare(
         rule: guard_main(main_branch.to_string(), launch.rule),
         prompt: started.prompt,
         pin: parts.pin.clone(),
-        notes: Default::default(),
+        notes,
     })
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::host::Host;
@@ -181,6 +186,7 @@ mod tests {
     use crate::wire_register::register_event;
     use kapel_claude::Incoming;
     use kapel_claude::session::Answer;
+    use kapel_device::Os;
     use kapel_journal::{Event, Who};
     use kapel_model::Role;
     use kapel_project::card::ProjectKind;
@@ -194,7 +200,17 @@ mod tests {
     const DEMO: OwnerProject = OwnerProject {
         name: "demo",
         main_branch: "main",
+        plan: "wave 1",
     };
+
+    /// The folder and arguments the stand-in noted, then the first user line, once both are written.
+    fn noted(seen: &Path, user: &Path) -> std::io::Result<String> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !std::fs::read_to_string(user).is_ok_and(|line| line.ends_with('\n')) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(std::fs::read_to_string(seen)? + &std::fs::read_to_string(user)?)
+    }
 
     #[test]
     fn an_owner_session_gets_its_parameters_or_is_not_recorded() -> Result<(), Box<dyn std::error::Error>> {
@@ -205,17 +221,10 @@ mod tests {
         let (registration, event) = registered.ok_or("already registered")?;
         core.record(event)?;
         assert_ne!(registration.package.version.0, 7);
-        let claude = dir.0.join("claude");
-        let script = r#"#!/bin/sh
-{ printf '%s\n' "$@"; while read -r line; do printf '%s\n' "$line"; case "$line" in *'"type":"user"'*) break ;; esac; done
-} > "$0.part" && mv "$0.part" "$0.seen"
-cat > /dev/null
-"#;
-        // A child writes the script: no handle of this process can keep it busy when it is run.
-        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
-        let mut sh = std::process::Command::new("sh");
-        sh.args(["-c", write, "sh", script]).arg(&claude);
-        assert!(sh.status()?.success());
+        let user = dir.0.join("user.line");
+        let script = format!("note-args\nread-note\t\"type\":\"user\"\t{}\ndrain\n", user.display());
+        let claude = crate::standin::install(&dir.0, "claude", &script)?;
+        let seen_file = PathBuf::from(format!("{}.seen", claude.display()));
         let parts = CreationParts {
             host: Arc::new(Host::new()?),
             claude: claude.to_string_lossy().into_owned(),
@@ -249,12 +258,7 @@ cat > /dev/null
         let seq = core.next_seq()?;
         let record = launch_owner(&parts, &mut core, DEMO, asked.clone(), "look at the tests")?;
         assert!(record.number.starts_with(&format!("owner-{seq}")), "{}", record.number);
-        let seen_file = dir.0.join("claude.seen");
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !seen_file.exists() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let seen = std::fs::read_to_string(&seen_file)?;
+        let seen = noted(&seen_file, &user)?;
         let lines: Vec<&str> = seen.lines().collect();
         for flag in [
             ["--model", "model-o"],
@@ -300,16 +304,12 @@ cat > /dev/null
         let owner: Who = serde_json::from_value(json!({"role": "owner"}))?;
         let switched = switch_system("demo", core.events_after(0), owner, "other", &store);
         core.record(switched.map_err(|e| format!("{e:?}"))?)?;
-        std::fs::remove_file(&seen_file)?;
+        std::fs::remove_file(&user)?;
         let seq = core.next_seq()?;
         let next = continue_owner(&parts, &mut core, DEMO, closed.clone(), "go on")?;
         assert!(next.number.starts_with(&format!("owner-{seq}")), "{}", next.number);
         assert_eq!(next, SessionRecord::resume(&closed, next.number.clone()));
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !seen_file.exists() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let seen = std::fs::read_to_string(&seen_file)?;
+        let seen = noted(&seen_file, &user)?;
         let lines: Vec<&str> = seen.lines().collect();
         for flag in [["--resume", "h-latest"], ["--model", "model-o"]] {
             assert!(lines.windows(2).any(|pair| pair == flag), "{flag:?}: {seen}");
@@ -319,17 +319,13 @@ cat > /dev/null
         let created = newest.find(|e| e.kind == "session_created");
         let data = created.and_then(|e| e.data.as_ref()).ok_or("no session record")?;
         assert_eq!(data["resumes"], json!(closed.number));
-        std::fs::remove_file(&seen_file)?;
+        std::fs::remove_file(&user)?;
         let edits = NewSession {
             permissions: Permissions::AcceptEdits,
             ..asked.clone()
         };
         let fresh = launch_owner(&parts, &mut core, DEMO, edits, "start anew")?;
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !seen_file.exists() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let seen = std::fs::read_to_string(&seen_file)?;
+        let seen = noted(&seen_file, &user)?;
         let lines: Vec<&str> = seen.lines().collect();
         let flag = ["--permission-mode", "acceptEdits"];
         assert!(lines.windows(2).any(|pair| pair == flag), "{seen}");
@@ -360,6 +356,70 @@ cat > /dev/null
             matches!(&answer, Some(Answer::HookDeny(why)) if why.contains("'trunk'")),
             "{answer:?}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn an_owner_session_gets_its_system_and_plan_here_and_over_ssh() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, folder) = sample("ownergift")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let who: Who = serde_json::from_value(json!({"role": "owner"}))?;
+        let registered = register_event(core.events_after(0), "demo", ProjectKind::New, who)?;
+        core.record(registered.ok_or("already registered")?.1)?;
+        let part = |id: &str, body: &str| json!({"id": id, "description": "d", "location": "l", "body": body});
+        let hook = json!({"part": part("guard", "run-the-hook"), "moment": "before_action",
+            "action": "run_command", "enabled": true, "class": "quality", "topic": "other"});
+        let content = json!({"name": "demo", "logic": "l", "steps": [], "rules": [part("english", "write English")],
+            "utilities": [], "hooks": [hook], "watchers": [], "counters": [], "plan_template": "t",
+            "package": {"version": 1, "elements": [], "docs": []}});
+        let stored = json!({"seq": 0, "kind": "system_created", "project": "demo",
+            "who": {"role": "center", "session": "s1"}, "data": {"system": "demo", "content": content}});
+        core.record(serde_json::from_value::<Event>(stored)?)?;
+        let parts = CreationParts {
+            host: Arc::new(Host::new()?),
+            claude: "claude".into(),
+            model: "model-c".into(),
+            effort: Effort::Low,
+            pin: None,
+        };
+        let device = crate::remoteclone::tests::Fixture::new("owner-gift", "")
+            .remote()
+            .device;
+        let far = Far { device, os: Os::Linux };
+        for (place, far) in [("local", None), (far.device.id.as_str(), Some(&far))] {
+            let asked = NewSession {
+                device: place.into(),
+                folder: folder.to_string_lossy().into_owned(),
+                role: Role::Executor,
+                model: "model-o".into(),
+                effort: Effort::High,
+                permissions: Permissions::Default,
+                started_by: None,
+            };
+            let events = core.events_after(0);
+            let fresh = prepare(&parts, events, DEMO, asked, "look", None, far)?;
+            let mut init = created_event(&fresh.tag.record, "demo");
+            init.kind = "session_init".into();
+            init.data = json!({"harness_session": "h-1"});
+            let seq = core.next_seq()?;
+            core.record(init.into_event(seq))?;
+            let events = core.events_after(0);
+            let (asked, resumed) = continuation(events, fresh.tag.record.clone())?;
+            let next = prepare(&parts, events, DEMO, asked, "go on", Some(resumed), far)?;
+            for launching in [fresh, next] {
+                let args = launching.args.join("\n");
+                for part in [
+                    "--append-system-prompt",
+                    "write English",
+                    "wave 1",
+                    "--settings",
+                    "run-the-hook",
+                    "--mcp-config",
+                ] {
+                    assert!(args.contains(part), "{place}: {part}: {args}");
+                }
+            }
+        }
         Ok(())
     }
 }

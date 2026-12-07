@@ -1,6 +1,6 @@
 //! The owner session on an ssh device: its folder check and its remote command (R-004, R-005).
 //!
-//! The folder check and the upload of a windows launcher wait for the device: they are done while the launch
+//! The folder check and the upload of a windows launcher and its files wait for the device: they are done while the launch
 //! is built, which needs no core.
 
 use crate::claudeargs::claude_flags;
@@ -8,7 +8,8 @@ use crate::host::{Host, Launching};
 use crate::ownersession::{OwnerProject, continuation, prepare};
 use crate::pagescreation::{CreationParts, launch_recorded};
 use crate::pagessshfolders;
-use crate::remotelaunch::{linux_launch, login_launcher_text, windows_launch};
+use crate::remotelaunch::{linux_launch, login_launcher_text, windows_launch, windows_upload_all};
+use crate::winfiles;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_device::{Os, SshDevice};
@@ -32,8 +33,8 @@ impl Far {
     }
 
     /// The program and its arguments that run the session of `record` in its folder on this device;
-    /// `extra` goes after the session's flags. A windows device gets its launcher uploaded first
-    /// and runs its own `claude`, not the program named here. `host` has the login folders of the connections.
+    /// `extra` goes after the session's flags. A windows device gets the long arguments as files under
+    /// its root and its launcher uploaded first, and runs its own `claude`, not the program named here. `host` has the login folders of the connections.
     pub fn command(
         &self,
         host: &Host,
@@ -41,6 +42,12 @@ impl Far {
         record: &SessionRecord,
         extra: Vec<String>,
     ) -> Result<(String, Vec<String>), String> {
+        let (extra, files) = if self.os == Os::Windows {
+            // A windows launcher takes no quoted JSON: the long arguments go to files beside it.
+            winfiles::file_args(&extra, &self.device.root, &record.number)?
+        } else {
+            (extra, Vec::new())
+        };
         let flags = claude_flags(record, extra);
         let login = host.connection_dir(record.connection.as_deref());
         let login = login.as_deref();
@@ -50,7 +57,9 @@ impl Far {
         }
         let text = login_launcher_text(&record.folder, "claude", &flags, login)?;
         let path = format!("{}/{}.cmd", self.device.root, record.number);
-        windows_launch(&self.device.target, &path, &text).map_err(|why| {
+        let target = &self.device.target;
+        let uploaded = windows_upload_all(target, &files).and_then(|()| windows_launch(target, &path, &text));
+        uploaded.map_err(|why| {
             // Only the refusal of the path is passed on: a failed upload quotes what ssh printed.
             if why.starts_with("the launcher path") {
                 why
@@ -135,6 +144,7 @@ mod tests {
     const DEMO: OwnerProject = OwnerProject {
         name: "demo",
         main_branch: "main",
+        plan: "",
     };
 
     fn parameters(folder: &str) -> NewSession {
@@ -163,7 +173,7 @@ mod tests {
         // a linux folder check runs in the local sh.
         let script = r#"for last; do :; done
 case "$last" in
-*WriteAllText*) exec cat > "$0.launcher" ;;
+*WriteAllText*) printf '%s\n' "$last" >> "$0.uploads"; exec cat > "$0.launcher" ;;
 powershell*) exit 0 ;;
 *.cmd\") cat > /dev/null ;;
 *stand-claude*) { printf '%s\n' "$last"; while read -r line; do printf '%s\n' "$line"; case "$line" in *'"type":"user"'*) break ;; esac; done
@@ -258,6 +268,10 @@ esac"#;
         ] {
             assert!(launcher.contains(part), "{part}: {launcher}");
         }
+        let uploads = std::fs::read_to_string(fixture.0.join("ssh.uploads"))?;
+        let file = format!("C:/kapel/{}.mcp-config.json", next.number);
+        assert!(uploads.contains(&format!("WriteAllText('{file}'")), "{uploads}");
+        assert!(launcher.contains(&format!("\"--mcp-config\" \"{file}\"")), "{launcher}");
         Ok(())
     }
 
@@ -318,7 +332,10 @@ case "$last" in *stand-claude*) cat > /dev/null ;; *) exec sh -c "$last" ;; esac
     #[test]
     fn the_command_of_an_owner_session_has_a_linux_and_a_windows_form() -> Result<(), Box<dyn std::error::Error>> {
         let script = r#"for last; do :; done
-case "$last" in *WriteAllText*) printf '%s' "$last" > "$0.upload"; exec cat > "$0.launcher" ;; esac"#;
+case "$last" in
+*refused*settings.json*) echo what-ssh-printed >&2; exit 3 ;;
+*WriteAllText*) printf '%s' "$last" > "$0.upload"; exec cat > "$0.launcher" ;;
+esac"#;
         let fixture = Fixture::new("owner-command", script);
         let mut far = Far {
             device: fixture.remote().device,
@@ -342,6 +359,12 @@ case "$last" in *WriteAllText*) printf '%s' "$last" > "$0.upload"; exec cat > "$
         let start = "@echo off\r\ncd /d \"C:\\a b\" || exit /b 1\r\nclaude \"--output-format\"";
         assert!(launcher.starts_with(start), "{launcher}");
         assert!(launcher.contains("\"--resume\" \"h-1\""), "{launcher}");
+
+        far.device.root = "C:/refused".into();
+        let extra = vec!["--settings".to_string(), "{}".to_string()];
+        let refused = far.command(&host, "stand-claude", &record(r"C:\a b")?, extra);
+        let why = "the upload of the launcher to the device dev-a failed";
+        assert_eq!(refused.err().as_deref(), Some(why));
         Ok(())
     }
 

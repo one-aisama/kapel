@@ -1,6 +1,7 @@
-//! The GAP, RESEARCH and END_WAVE lines of a center answer; rule gaps become plan items in the journal (R-014, R-016).
+//! The GAP, RESEARCH, END_WAVE, SETTING and NOT_HELPED lines of a center answer; rule gaps become plan items in the journal (R-014, R-016).
 
 use crate::base::draft_in;
+use crate::centeracts::{self, Act};
 use crate::centerapply::ApplyError;
 use crate::plan::record_plan_change;
 use crate::research::{Research, is_requirement_id};
@@ -27,12 +28,13 @@ struct EndWave {
     reason: String,
 }
 
-/// The leading lines of an answer: its gaps, its researches, the reason to end the wave and the rest of the text.
-pub type Lines<'a> = (Vec<Gap>, Vec<Research>, Option<String>, &'a str);
+/// The leading lines of an answer: its gaps, its researches, the reason to end the wave, its acts and the rest of the text.
+pub type Lines<'a> = (Vec<Gap>, Vec<Research>, Option<String>, Vec<Act>, &'a str);
 
-/// Splits the leading `GAP: {..}`, `RESEARCH: {..}` and `END_WAVE: {..}` lines off an answer.
+/// Splits the leading `GAP: {..}`, `RESEARCH: {..}`, `END_WAVE: {..}`, `SETTING: {..}` and `NOT_HELPED: {..}` lines off an answer.
 pub fn split_lines(text: &str) -> Result<Lines<'_>, String> {
     let (mut gaps, mut researches, mut end, mut rest) = (Vec::new(), Vec::new(), None, text);
+    let mut acts = Vec::new();
     loop {
         let (tag, tail) = rest.split_once(':').unwrap_or_default();
         let (line, after) = tail.split_once('\n').unwrap_or((tail, ""));
@@ -41,21 +43,23 @@ pub fn split_lines(text: &str) -> Result<Lines<'_>, String> {
             "RESEARCH" => researches.push(research(line.trim())?),
             "END_WAVE" if end.is_some() => return Err("only one END_WAVE line is accepted".to_string()),
             "END_WAVE" => end = Some(object::<EndWave>(tag, line.trim())?.reason),
-            _ => return Ok((gaps, researches, end, rest)),
+            "SETTING" => acts.push(centeracts::setting(line.trim())?),
+            "NOT_HELPED" => acts.push(centeracts::not_helped(line.trim())?),
+            _ => return Ok((gaps, researches, end, acts, rest)),
         }
         rest = after;
     }
 }
 
-/// Like [`split_lines`], for an answer that may not ask for research or the end of the wave.
+/// Like [`split_lines`], for an answer that may not ask for research, the end of the wave or an act.
 pub fn split_gaps(text: &str) -> Result<(Vec<Gap>, &str), String> {
     match split_lines(text)? {
-        (gaps, researches, None, rest) if researches.is_empty() => Ok((gaps, rest)),
-        _ => Err("a RESEARCH or END_WAVE line is not accepted here".to_string()),
+        (gaps, researches, None, acts, rest) if researches.is_empty() && acts.is_empty() => Ok((gaps, rest)),
+        _ => Err("a RESEARCH, END_WAVE, SETTING or NOT_HELPED line is not accepted here".to_string()),
     }
 }
 
-fn object<T: DeserializeOwned>(tag: &str, body: &str) -> Result<T, String> {
+pub(crate) fn object<T: DeserializeOwned>(tag: &str, body: &str) -> Result<T, String> {
     // serde also reads a struct from an array, so the object form is checked here.
     if !body.starts_with('{') {
         return Err(format!("a {tag} line must hold one JSON object"));
@@ -149,7 +153,7 @@ mod tests {
         let example = |tag| ANSWER_FORMAT.lines().find(|l| l.starts_with(tag)).ok_or("none");
         let (gap, asked) = (example("GAP:")?, example("RESEARCH:")?);
         let text = format!("{asked}\n{gap}\n{asked}\nDECISION: rework\n{{}}");
-        let (gaps, researches, _, rest) = split_lines(&text)?;
+        let (gaps, researches, _, _, rest) = split_lines(&text)?;
         assert_eq!((gaps.len(), researches.len(), rest), (1, 2, "DECISION: rework\n{}"));
         assert!(split_gaps(&text).is_err());
         for body in [
@@ -169,14 +173,14 @@ mod tests {
     fn a_second_end_wave_line_is_refused_and_so_is_one_where_only_gaps_are_read() -> R {
         let line = "END_WAVE: {\"reason\":\"done\"}\n";
         let one = format!("{line}DECISION: rework\n{{}}");
-        let (_, _, end, rest) = split_lines(&one)?;
+        let (_, _, end, _, rest) = split_lines(&one)?;
         assert_eq!((end.as_deref(), rest), (Some("done"), "DECISION: rework\n{}"));
         let second = split_lines(&format!("{line}{one}")).err();
         assert_eq!(second.as_deref(), Some("only one END_WAVE line is accepted"));
         let gaps_only = split_gaps(&one).err();
         assert_eq!(
             gaps_only.as_deref(),
-            Some("a RESEARCH or END_WAVE line is not accepted here")
+            Some("a RESEARCH, END_WAVE, SETTING or NOT_HELPED line is not accepted here")
         );
         Ok(())
     }

@@ -108,7 +108,9 @@ impl PageImpl for Projects {
     }
 
     fn action(&self, app: &mut App, _win: &Win, key: char) {
-        if key == 'f'
+        if key == 'o' {
+            app.open(Page::AddExisting);
+        } else if key == 'f'
             && let Some(w) = app.win_mut()
         {
             w.filter = (w.filter + 1) % FILTERS.len();
@@ -186,6 +188,13 @@ mod tests {
         press(&mut app, &[KeyCode::Enter, KeyCode::Enter]);
         let top = app.win().map(|w| w.page.clone());
         assert_eq!(top, Some(Page::Project("crm-sync".to_owned())));
+    }
+
+    #[test]
+    fn o_opens_the_add_existing_form() {
+        let mut app = list();
+        press(&mut app, &[KeyCode::Char('o')]);
+        assert_eq!(app.win().map(|w| &w.page), Some(&Page::AddExisting));
     }
 
     #[test]

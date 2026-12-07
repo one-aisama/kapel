@@ -24,6 +24,7 @@ use crate::structurestale::stale;
 use crate::viewrebase::ViewRebase;
 use crate::wire_projectcli::raise_item;
 use crate::wire_steps::{StepEnv, waits_for_word};
+use crate::wire_toolmiss::record_missing_tools;
 
 /// How long a failed reviewer run waits before the keeper tries it again.
 const RETRY_PAUSE: Duration = Duration::from_secs(60);
@@ -40,6 +41,8 @@ pub struct StepKeeper {
     rebase: ViewRebase,
     announced: u32,
     taken_up: bool,
+    /// The creation session found at the start that no process runs: it is continued once for its mail.
+    lost: Option<String>,
     pub(crate) pause: Duration,
 }
 
@@ -59,6 +62,7 @@ impl StepKeeper {
             rebase: ViewRebase::default(),
             announced: 0,
             taken_up: false,
+            lost: None,
             pause: RETRY_PAUSE,
         }
     }
@@ -80,6 +84,7 @@ impl StepKeeper {
     pub fn advance(&mut self, core: &mut Core, project: &str, host: &Host) -> Result<(), String> {
         if !std::mem::replace(&mut self.taken_up, true) {
             self.take_up(core.events_after(0), project);
+            self.lost.take_if(|number| host.runs(number));
         }
         if let Some(run) = self.running.take_if(|run| run.is_finished()) {
             self.returned(core, project, run)?;
@@ -106,6 +111,25 @@ impl StepKeeper {
         self.keep_structure(core, project)
     }
 
+    /// The lost session and the messages it holds; given only once, so a refused continuation is not tried again.
+    pub(crate) fn lost_mail(&mut self) -> Option<(String, String)> {
+        if self.running.is_some() {
+            return None;
+        }
+        let held = |number: &String| self.sessions.get(number).is_some_and(|s| !s.outbox.is_empty());
+        let number = self.lost.take_if(|number| held(number))?;
+        let message = self.sessions.get(&number)?.outbox.join("\n");
+        Some((number, message))
+    }
+
+    /// Follows the session `new` that continues `old` and has taken its messages.
+    pub(crate) fn followed(&mut self, old: &str, new: String) {
+        if let Some(mut session) = self.sessions.remove(old) {
+            session.outbox.clear();
+            self.sessions.insert(new, session);
+        }
+    }
+
     /// After a core restart marks the latest creation session of an unfinished project due.
     fn take_up(&mut self, events: &[Recorded], project: &str) {
         if progress(project, events).next().is_none() {
@@ -118,6 +142,7 @@ impl StepKeeper {
             .find(|number| number.starts_with("creation-"));
         if let Some(number) = latest {
             self.turn_ended(number);
+            self.lost = Some(number.into());
         }
     }
 
@@ -213,6 +238,10 @@ impl StepKeeper {
                 }
                 Some(*inner)
             }
+            Some(Attempt::Missing(tools, inner)) => {
+                record_missing_tools(core, project, &tools);
+                Some(*inner)
+            }
             other => other,
         };
         let session = self.sessions.entry(number.clone()).or_default();
@@ -225,7 +254,7 @@ impl StepKeeper {
                     self.start(core.events_after(0), project, number);
                 }
             }
-            Some(Attempt::Done(_) | Attempt::Reviewed(..)) | None => {}
+            Some(Attempt::Done(_) | Attempt::Reviewed(..) | Attempt::Missing(..)) | None => {}
             Some(Attempt::NotWritten) => session.not_written(project, core.events_after(0), step),
             Some(Attempt::WaitsWord) => {
                 raise_item(core, &self.folder, step)?;

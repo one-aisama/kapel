@@ -1,10 +1,12 @@
 //! The live Sessions page: the sessions of the link as session rows (R-126).
 
 use kapel_link::projects::SessionDetails;
-use kapel_link::{ContextUse, FinishedSession, Page, ProjectSessions, Query, SessionNode};
+use kapel_link::{ContextUse, ConversationEntry, FinishedSession, Page, ProjectSessions, Query, SessionNode};
 
 use super::Live;
-use crate::data::sessions::{Place, SessionInfo, SessionState, SessionsSource};
+use super::work::question;
+use crate::data::sessions::{Peek, Place, Question, SessionInfo, SessionState, SessionsSource};
+use crate::data::work::Message;
 use crate::text::{fill, t};
 
 /// A session as its record tells it; the link carries no connection, and the age only for an
@@ -119,8 +121,13 @@ fn add_project(sessions: ProjectSessions, out: &mut Vec<SessionInfo>) {
         add_node(node, &project, None, out);
     }
     out.extend(sessions.finished.into_iter().map(|entry| finished(entry, &project)));
-    let lines = sessions.outside.into_iter().enumerate();
-    out.extend(lines.map(|(index, line)| outside(index, line, &project)));
+    add_outside(sessions.outside, &project, out);
+}
+
+/// Adds the outside sessions of one project.
+fn add_outside(lines: Vec<String>, project: &str, out: &mut Vec<SessionInfo>) {
+    let lines = lines.into_iter().enumerate();
+    out.extend(lines.map(|(index, line)| outside(index, line, project)));
 }
 
 impl SessionsSource for Live {
@@ -133,11 +140,46 @@ impl SessionsSource for Live {
         }
         out
     }
+
+    fn all_sessions(&self) -> Vec<SessionInfo> {
+        let mut out = self.sessions();
+        if let Some(Page::Sessions(projects)) = self.page(&Query::OutsideSessions) {
+            for sessions in projects {
+                add_outside(sessions.outside, &sessions.project, &mut out);
+            }
+        }
+        out
+    }
+
+    fn peek(&self, id: &str) -> Peek {
+        let Some(page) = self.conversation_page(id) else {
+            return Peek::default();
+        };
+        let mut newest_first = page.entries.into_iter().rev();
+        let last_answer = newest_first.find_map(|entry| match entry {
+            // The panel gives the answer one line.
+            ConversationEntry::Model { text } => Some(text.split_whitespace().collect::<Vec<_>>().join(" ")),
+            _ => None,
+        });
+        // The same box as in the work area, so the option numbers are those `answer` reads.
+        let asked = page.ask.map(|ask| {
+            let given = self.answers.get(&ask.notification);
+            question(ask, given)
+        });
+        let question = match asked {
+            Some(Message::Question { text, options, .. }) => Some(Question { text, options }),
+            _ => None,
+        };
+        Peek { last_answer, question }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use kapel_link::{Done, LinkError};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use kapel_link::{Action, Ask, Conversation, Done, Link, LinkError, OpenAsk, Reply};
 
     use super::super::tests::live;
     use super::*;
@@ -145,6 +187,7 @@ mod tests {
     use crate::draw::rows::Kind;
     use crate::pages::sessions::Sessions;
     use crate::pages::{PageImpl, Win};
+    use crate::shot::{render_text, typed};
     use crate::tree::tree;
 
     fn node(number: &str, context: Option<(u64, u64)>, children: Vec<SessionNode>) -> SessionNode {
@@ -310,6 +353,51 @@ mod tests {
         assert_eq!(shown, expected);
     }
 
+    /// A link that notes its queries and knows one outside session.
+    struct Noting(Rc<RefCell<Vec<Query>>>);
+
+    impl Link for Noting {
+        fn page(&mut self, query: &Query) -> Result<kapel_link::Page, LinkError> {
+            self.0.borrow_mut().push(query.clone());
+            let reason = "down".to_owned();
+            if *query != Query::OutsideSessions {
+                return Err(LinkError::Transport { reason });
+            }
+            Ok(Page::Sessions(vec![ProjectSessions {
+                project: "p".to_owned(),
+                active: Vec::new(),
+                finished: Vec::new(),
+                outside: vec!["fix in f".to_owned()],
+            }]))
+        }
+
+        fn act(&mut self, _action: &Action) -> Result<Done, LinkError> {
+            Ok(Done { seq: None })
+        }
+    }
+
+    #[test]
+    fn only_the_pages_that_show_outside_sessions_ask_for_them() {
+        use crate::pages::Page as Shown;
+        let asked: Rc<RefCell<Vec<Query>>> = Rc::default();
+        let mut app = App::new(Box::new(Live::new(Box::new(Noting(Rc::clone(&asked))))));
+        let outside = || asked.borrow().contains(&Query::OutsideSessions);
+        render_text(&mut app, 160, 48);
+        for page in [Shown::Projects, Shown::Processes, Shown::Settings] {
+            app.go(page);
+            render_text(&mut app, 160, 48);
+        }
+        assert!(!outside());
+        for page in [Shown::Sessions, Shown::Switch] {
+            asked.borrow_mut().clear();
+            app.go(page);
+            render_text(&mut app, 160, 48);
+            assert!(outside());
+        }
+        app.open_session("outside/p/0");
+        assert_eq!(app.cur_session().map(|s| s.name), Some("fix in f".to_owned()));
+    }
+
     #[test]
     fn a_failed_query_gives_no_sessions() {
         let error = LinkError::Transport {
@@ -317,5 +405,100 @@ mod tests {
         };
         let (source, _) = live(Err(error.clone()), Err(error));
         assert!(source.sessions().is_empty());
+    }
+
+    /// A link with one system session, its conversation and its open ask.
+    struct Asking {
+        questions: Vec<Ask>,
+        sent: Rc<RefCell<Vec<Action>>>,
+    }
+
+    impl Link for Asking {
+        fn page(&mut self, query: &Query) -> Result<Page, LinkError> {
+            let text = |text: &str| text.to_owned();
+            match query {
+                Query::Sessions => Ok(Page::Sessions(vec![ProjectSessions {
+                    project: String::new(),
+                    active: vec![node("1", None, Vec::new())],
+                    finished: Vec::new(),
+                    outside: Vec::new(),
+                }])),
+                Query::Conversation { session, .. } if session == "1" => Ok(Page::Conversation(Conversation {
+                    session: text("1"),
+                    entries: vec![
+                        ConversationEntry::Model { text: text("old") },
+                        ConversationEntry::Model {
+                            text: text("two\nlines"),
+                        },
+                        ConversationEntry::Owner { text: text("o") },
+                    ],
+                    first: 0,
+                    total: 3,
+                    open: true,
+                    busy: false,
+                    ask: Some(OpenAsk {
+                        notification: text("i"),
+                        tool: text("run"),
+                        line: text("ls"),
+                        questions: self.questions.clone(),
+                    }),
+                    continued_as: None,
+                })),
+                _ => Err(LinkError::Transport { reason: text("down") }),
+            }
+        }
+
+        fn act(&mut self, action: &Action) -> Result<Done, LinkError> {
+            self.sent.borrow_mut().push(action.clone());
+            Ok(Done { seq: None })
+        }
+    }
+
+    #[test]
+    fn an_answer_key_on_the_peek_panel_answers_the_open_ask() {
+        let asked = |question: &str, option: &str| Ask {
+            question: question.to_owned(),
+            options: vec![option.to_owned()],
+            multi: false,
+        };
+        let answers =
+            [("one?", "a"), ("two?", "b")].map(|(question, label)| (question.to_owned(), vec![label.to_owned()]));
+        let permission = Question {
+            text: "run ls".to_owned(),
+            options: vec![t("work.allow"), t("work.deny")],
+        };
+        let first = Question {
+            text: "one?".to_owned(),
+            options: vec!["a".to_owned()],
+        };
+        let cases = [
+            (Vec::new(), permission, "1", Reply::Allow),
+            (
+                vec![asked("one?", "a"), asked("two?", "b")],
+                first,
+                "11",
+                Reply::Answers {
+                    answers: answers.into(),
+                },
+            ),
+        ];
+        for (questions, shown, keys, reply) in cases {
+            let sent: Rc<RefCell<Vec<Action>>> = Rc::default();
+            let link = Asking {
+                questions,
+                sent: Rc::clone(&sent),
+            };
+            let mut app = App::new(Box::new(Live::new(Box::new(link))));
+            let expected = Peek {
+                last_answer: Some("two lines".to_owned()),
+                question: Some(shown),
+            };
+            assert_eq!(app.source.peek("1"), expected);
+            app.go(crate::pages::Page::Sessions);
+            typed(&mut app, " ");
+            typed(&mut app, keys);
+            let notification = "i".to_owned();
+            assert_eq!(*sent.borrow(), [Action::Answer { notification, reply }]);
+        }
     }
 }

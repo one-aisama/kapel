@@ -142,13 +142,13 @@ fn build(sessions: &[SessionInfo], projects: &[String], query: &str) -> (Vec<Row
 /// The page over the source of the app, filtered by the query of the window.
 fn page_of(app: &App, win: &Win) -> (Vec<Row>, Vec<String>) {
     let projects: Vec<String> = app.source.projects().into_iter().map(|p| p.name).collect();
-    build(&app.source.sessions(), &projects, &win.query)
+    build(&app.source.all_sessions(), &projects, &win.query)
 }
 
 /// The session under the cursor of the window.
 fn selected(app: &App, win: &Win) -> Option<SessionInfo> {
     let id = page_of(app, win).1.into_iter().nth(win.sel)?;
-    app.source.sessions().into_iter().find(|s| s.id == id)
+    app.source.all_sessions().into_iter().find(|s| s.id == id)
 }
 
 /// The panel of a peek: who and where, the last answer, the question with its answer keys.

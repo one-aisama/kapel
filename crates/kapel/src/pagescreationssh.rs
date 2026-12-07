@@ -5,14 +5,14 @@ use crate::claudeargs::claude_flags;
 use crate::host::{Launching, Tag};
 use crate::pagescreation::{CreationParts, center_start};
 use crate::pagessshfolders;
-use crate::remoteharness::note_gift_skipped;
-use crate::remotelaunch::{linux_launch, login_launcher_text, windows_launch};
+use crate::remotelaunch::{linux_launch, login_launcher_text, windows_launch, windows_upload_all};
+use crate::winfiles;
 use kapel_core::pages::Refusal;
 use kapel_device::{Os, SshDevice, SshRunError, run};
 use kapel_journal::Recorded;
 use kapel_link::NewProject;
 use kapel_project::folders::FolderError;
-use kapel_sessions::{Notes, author_rules};
+use kapel_sessions::author_rules;
 use std::time::Duration;
 
 /// How long the folder check on a windows device may take.
@@ -61,30 +61,31 @@ pub fn creation_launching_ssh(
         pagessshfolders::list(device, &new.folder)?;
     }
     let started = center_start(parts, events, new).map_err(Refusal::Refused)?;
-    // A windows launcher cannot quote the JSON of the gift, so a session there starts without it.
-    let (launch, notes) = if os == Os::Windows {
-        let launch = started.launch(os, author_rules());
-        let notes = Notes::default();
-        note_gift_skipped(&notes, started.record.number.as_str());
-        (launch.map_err(|e| Refusal::Refused(e.to_string()))?, notes)
-    } else {
-        gifted_launch(&started, events, os, author_rules(), String::new(), None).map_err(Refusal::Refused)?
-    };
+    let (launch, notes) =
+        gifted_launch(&started, events, os, author_rules(), String::new(), None).map_err(Refusal::Refused)?;
     let record = started.record;
-    let flags = claude_flags(&record, launch.args);
+    // A windows launcher takes no quoted JSON: the long arguments go to files under the device root.
+    let (args, files) = if os == Os::Windows {
+        winfiles::file_args(&launch.args, &device.root, record.number.as_str()).map_err(Refusal::Refused)?
+    } else {
+        (launch.args, Vec::new())
+    };
+    let flags = claude_flags(&record, args);
     let login = parts.host.connection_dir(record.connection.as_deref());
     let login = login.as_deref();
     let (program, args) = if os == Os::Windows {
         let text = login_launcher_text(&new.folder, "claude", &flags, login).map_err(Refusal::Refused)?;
         let path = format!("{}/{}.cmd", device.root, record.number);
-        windows_launch(&device.target, &path, &text).map_err(|why| {
-            // Only the refusal of the path is passed on: a failed upload quotes what ssh printed.
-            Refusal::Refused(if why.starts_with("the launcher path") {
-                why
-            } else {
-                format!("the upload of the launcher to the device {} failed", new.device)
-            })
-        })?
+        windows_upload_all(&device.target, &files)
+            .and_then(|()| windows_launch(&device.target, &path, &text))
+            .map_err(|why| {
+                // Only the refusal of the path is passed on: a failed upload quotes what ssh printed.
+                Refusal::Refused(if why.starts_with("the launcher path") {
+                    why
+                } else {
+                    format!("the upload of the launcher to the device {} failed", new.device)
+                })
+            })?
     } else {
         linux_launch(&device.target, &new.folder, &parts.claude, &flags, login)
     };
@@ -139,7 +140,8 @@ for last; do :; done
 printf '%s\n' "$last" >> "$0.commands"
 case "$last" in
 *absent*) exit 3 ;;
-*WriteAllText*) exec cat > "$0.launcher" ;;
+*WriteAllText*/denied/*) echo printed-by-ssh >&2; exit 5 ;;
+*WriteAllText*) name=${last#*C:/kapel/}; exec cat > "$0.${name%%\'*}" ;;
 powershell*) exit 0 ;;
 esac
 exec sh -c "$last"
@@ -223,28 +225,34 @@ exec sh -c "$last"
         let name = format!("{}.cmd", launching.tag.record.number);
         let run = format!("\"C:\\kapel\\{name}\"");
         assert_eq!(launching.args.last(), Some(&run));
-        let notes = launching.notes.take();
-        let [note] = notes.as_slice() else {
-            return Err(format!("{} notes", notes.len()).into());
-        };
-        assert_eq!(note.kind, "session_gift_skipped");
-        assert_eq!(note.data["session"], launching.tag.record.number.as_str());
-        assert!(note.data["reason"].is_string());
+        assert!(launching.notes.take().is_empty());
         guarded(&mut launching, r"C:\it's here\a.md");
         let commands = std::fs::read_to_string(dir.0.join("ssh.commands"))?;
         let commands: Vec<&str> = commands.lines().collect();
-        assert_eq!(commands.len(), 2, "{commands:?}");
         assert!(
             commands[0].contains(r"Test-Path -LiteralPath 'C:\it''s here'"),
             "{commands:?}"
         );
-        assert!(
-            commands[1].contains(&format!("WriteAllText('C:/kapel/{name}'")),
-            "{commands:?}"
-        );
-        let launcher = std::fs::read_to_string(dir.0.join("ssh.launcher"))?;
+        let last = commands.last().ok_or("no upload")?;
+        assert!(last.contains(&format!("WriteAllText('C:/kapel/{name}'")), "{last}");
+        let launcher = std::fs::read_to_string(dir.0.join(format!("ssh.{name}")))?;
         let start = "@echo off\r\ncd /d \"C:\\it's here\" || exit /b 1\r\nclaude \"--output-format\"";
         assert!(launcher.starts_with(start), "{launcher}");
+        let number = launching.tag.record.number.to_string();
+        for file in ["settings.json", "mcp-config.json"] {
+            let path = format!("C:/kapel/{number}.{file}");
+            assert!(launcher.contains(&format!("\"{path}\"")), "{launcher}");
+            let upload = format!("WriteAllText('{path}'");
+            assert!(commands.iter().any(|c| c.contains(&upload)), "{commands:?}");
+            let text = std::fs::read_to_string(dir.0.join(format!("ssh.{number}.{file}")))?;
+            assert!(serde_json::from_str::<serde_json::Value>(&text).is_ok(), "{text}");
+        }
+        let mut denied = device.clone();
+        denied.root = "C:/kapel/denied".into();
+        let here = on_windows(r"C:\work");
+        let error = creation_launching_ssh(&parts, core.events_after(0), &here, &denied, Os::Windows).err();
+        let why = "the upload of the launcher to the device far failed";
+        assert_eq!(error, Some(Refusal::Refused(why.into())));
         Ok(())
     }
 

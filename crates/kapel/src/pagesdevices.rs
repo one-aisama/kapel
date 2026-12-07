@@ -1,6 +1,6 @@
 //! The device cards and machines of the served core, rebuilt from the journal (R-120, R-137).
 
-use crate::devcard::cards_from_events;
+use crate::devcard::{cards_from_events, install_line};
 use crate::runmirror::RunMirror;
 use kapel_device::{DeviceCard, DeviceId, Load};
 use kapel_journal::Recorded;
@@ -8,9 +8,16 @@ use kapel_link::Machine;
 use kapel_wire::deviceplaces::places_set;
 use std::collections::BTreeMap;
 
-/// The cards of the devices as the served project knows them.
+/// The cards of the devices as the served project knows them; the system version ends with the install line.
 pub fn cards(events: &[Recorded], served: Option<&str>) -> Vec<DeviceCard> {
-    cards_from_events(events, served.unwrap_or_default())
+    let mut cards = cards_from_events(events, served.unwrap_or_default());
+    // The short card of the local device lists no programs, so nothing is known to be lacking there.
+    for card in cards.iter_mut().filter(|card| card.os_version != "local") {
+        if let Some(line) = install_line(events, card) {
+            card.os_version = format!("{}; {line}", card.os_version);
+        }
+    }
+    cards
 }
 
 /// The cores the latest `device_added` of the device records; a short card may record them or not.
@@ -213,6 +220,33 @@ mod tests {
         // A full card of the local device gives its figures like any other.
         core.record(device_event("device_added", &local, far))?;
         assert_eq!(shown(&mut core)?, [measured("far"), measured("local")]);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_devices_page_names_the_missing_tool_only_where_it_is_lacking() -> Result<(), Box<dyn std::error::Error>> {
+        let path = std::env::temp_dir().join(format!("kapel-pagesinstall-{}.jsonl", std::process::id()));
+        let _gone = std::fs::remove_file(&path);
+        let mut core = Core::open(&path)?;
+        for (device, programs) in [("bare", json!({})), ("full", json!({"zip": "3"}))] {
+            let id = DeviceId::new(device).map_err(|why| format!("{why:?}"))?;
+            let data = json!({"os": "linux", "os_version": "1", "memory_mib": 4096, "cores": 8, "cpu_model": "cpu-x",
+                "programs": programs, "env_version": "1", "projects": ["demo"], "kind": "own"});
+            core.record(device_event("device_added", &id, data))?;
+        }
+        let bare = DeviceId::new("bare").map_err(|why| format!("{why:?}"))?;
+        core.record(device_event("tool_missing", &bare, json!({"tool": "zip"})))?;
+        let page = pages(None)
+            .page(&mut core, &Query::Devices)
+            .map_err(|why| format!("{why:?}"))?;
+        let Page::Devices(rows) = page else {
+            return Err(format!("not the devices page: {page:?}").into());
+        };
+        let shown: Vec<_> = rows.into_iter().map(|row| (row.id, row.os_version)).collect();
+        let row = |id: &str, version: &str| (id.to_string(), version.to_string());
+        assert_eq!(shown, [row("bare", "1; install: zip"), row("full", "1")]);
+        std::fs::remove_file(&path)?;
         Ok(())
     }
 }

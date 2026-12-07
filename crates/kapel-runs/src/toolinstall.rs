@@ -1,0 +1,159 @@
+//! Gate tools: a pinned bandit installed into a venv of the project store (R-158).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::Instant;
+
+use crate::host::Host;
+use crate::prepare::isolated;
+
+/// The release 1.9.4 of `bandit` on the Python package index.
+const BANDIT: &str = "1.9.4";
+
+/// Written last: a copy without it is half made.
+const DONE: &str = "done";
+
+/// The bin folder of the pinned bandit under `store_tools_dir`, installed if no complete copy
+/// is there. `run` runs one command until the deadline, as `prepare::finish` does. The error
+/// is the reason.
+pub fn install_bandit(
+    store_tools_dir: &Path,
+    host: &Host,
+    deadline: Instant,
+    mut run: impl FnMut(&mut Command, Instant) -> Option<Output>,
+) -> Result<PathBuf, String> {
+    // The commands run in `/`: a relative folder would lie elsewhere for them.
+    if !store_tools_dir.is_absolute() {
+        return Err("the tools folder is not an absolute path".to_owned());
+    }
+    let venv = store_tools_dir.join(format!("bandit-{BANDIT}"));
+    if venv.is_symlink() {
+        return Err(format!("{} is a link", venv.display()));
+    }
+    let bin = venv.join(if cfg!(windows) { "Scripts" } else { "bin" });
+    if venv.join(DONE).is_file() {
+        return Ok(bin);
+    }
+    if venv.exists() {
+        fs::remove_dir_all(&venv).map_err(|error| format!("cannot remove a half made copy: {error}"))?;
+    }
+    fs::create_dir_all(store_tools_dir).map_err(|error| format!("cannot make the tools folder: {error}"))?;
+
+    let mut step = |program: &Path, args: &[&str], path: Option<&Path>| {
+        let name = program.display();
+        let program = program.to_str().ok_or_else(|| format!("{name} is not UTF-8"))?;
+        let mut command = isolated(program, host, deadline, None).ok_or("no time left for the install")?;
+        command.args(args).args(path);
+        let output = run(&mut command, deadline).ok_or_else(|| format!("{name} gave no result"))?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(format!("{name} {} failed: {}", args.join(" "), output.status))
+        }
+    };
+    let python = bin.join(if cfg!(windows) { "python.exe" } else { "python" });
+    let package = format!("bandit=={BANDIT}");
+    let uv = Path::new("uv");
+    if step(uv, &["--version"], None).is_ok() {
+        step(uv, &["--no-config", "venv"], Some(&venv))?;
+        let install = ["--no-config", "pip", "install", &package, "--python"];
+        step(uv, &install, Some(&python))?;
+    } else {
+        step(Path::new("python3"), &["-I", "-m", "venv"], Some(&venv))?;
+        let install = ["-I", "-m", "pip", "--isolated", "install", &package];
+        step(&python, &install, None)?;
+    }
+
+    fs::write(venv.join(DONE), "").map_err(|error| format!("cannot mark the copy done: {error}"))?;
+    Ok(bin)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::ExitStatus;
+    use std::time::Duration;
+
+    /// Installs into `tools` with a fake runner: a command line holding `failing` exits 1.
+    /// Returns the result and the command lines.
+    fn install(tools: &Path, failing: &str) -> (Result<PathBuf, String>, Vec<String>) {
+        let mut seen = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let result = install_bandit(tools, &Host::from_env(), deadline, |command, _| {
+            assert_eq!(command.get_current_dir(), Some(Path::new("/")));
+            let args: Vec<_> = command.get_args().map(|arg| arg.to_string_lossy()).collect();
+            // The first two arguments are those of `timeout`.
+            let line = args[3..].join(" ");
+            let code = i32::from(line.contains(failing));
+            if code == 0 && line.contains("venv ") {
+                fs::create_dir_all(tools.join("bandit-1.9.4")).ok()?;
+            }
+            seen.push(line);
+            Some(Output {
+                status: ExitStatus::from_raw(code << 8),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        });
+        (result, seen)
+    }
+
+    fn temp(test: &str) -> PathBuf {
+        let name = format!("kapel-toolinstall-{}-{test}", std::process::id());
+        std::env::temp_dir().join(name)
+    }
+
+    #[test]
+    fn uv_installs_once_and_a_half_made_copy_is_made_again() -> std::io::Result<()> {
+        let root = temp("uv");
+        let venv = root.join("bandit-1.9.4");
+        fs::create_dir_all(&venv)?;
+        fs::write(venv.join("left-over"), "")?;
+        let (result, seen) = install(&root, "never");
+        assert_eq!(result, Ok(venv.join("bin")));
+        assert!(!venv.join("left-over").exists());
+        let python = venv.join("bin/python");
+        let expected = [
+            "uv --version".to_owned(),
+            format!("uv --no-config venv {}", venv.display()),
+            format!("uv --no-config pip install bandit==1.9.4 --python {}", python.display()),
+        ];
+        assert_eq!(seen, expected);
+        assert_eq!(install(&root, "never"), (Ok(venv.join("bin")), Vec::new()));
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn without_uv_pip_installs_and_a_failure_leaves_no_done_mark() -> std::io::Result<()> {
+        let root = temp("pip");
+        let venv = root.join("bandit-1.9.4");
+        let (result, seen) = install(&root, "pip install");
+        assert!(result.is_err_and(|reason| reason.contains("failed")));
+        assert!(!venv.join(DONE).exists());
+        assert_eq!(seen.len(), 3);
+        let (result, seen) = install(&root, "uv ");
+        assert_eq!(result, Ok(venv.join("bin")));
+        let python = venv.join("bin/python");
+        let expected = [
+            "uv --version".to_owned(),
+            format!("python3 -I -m venv {}", venv.display()),
+            format!("{} -I -m pip --isolated install bandit==1.9.4", python.display()),
+        ];
+        assert_eq!(seen, expected);
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn a_linked_target_is_refused() -> std::io::Result<()> {
+        let root = temp("linked");
+        fs::create_dir_all(root.join("elsewhere"))?;
+        symlink(root.join("elsewhere"), root.join("bandit-1.9.4"))?;
+        let (result, seen) = install(&root, "never");
+        assert!(result.is_err_and(|reason| reason.contains("is a link")));
+        assert!(seen.is_empty());
+        fs::remove_dir_all(root)
+    }
+}

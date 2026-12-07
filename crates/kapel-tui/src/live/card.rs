@@ -13,6 +13,7 @@ mod versions;
 use kapel_link::{Action, ConnectionRow, DeviceFolder, ModelTokens, Page, Part, Query};
 
 use super::Live;
+use super::devices::local;
 use crate::data::Refusal;
 use crate::data::card::{
     CardInfo, CardSource, Coverage, DoneWork, Environment, Folder, Limit, Link, LinkState, MergeState, Metric, Section,
@@ -20,10 +21,13 @@ use crate::data::card::{
 };
 use crate::data::journal::ProjectJournal;
 
-/// A work of the link; of the statuses of a work in the tree only "in list" is waiting.
+/// A work of the link; a status that neither waits nor is stuck is in progress.
 fn work(work: kapel_link::Work, word: &dyn Fn(&str) -> Option<String>) -> Work {
     let state = match work.status.as_str() {
         "in_list" => WorkState::Waiting,
+        "stuck" => WorkState::Stuck,
+        "waits_answer" => WorkState::WaitsAnswer,
+        "waits_slot" | "waits_run" => WorkState::WaitsRun,
         _ => WorkState::Active,
     };
     let id = work.id;
@@ -37,16 +41,17 @@ fn work(work: kapel_link::Work, word: &dyn Fn(&str) -> Option<String>) -> Work {
 
 fn section(part: Part, word: &dyn Fn(&str) -> Option<String>) -> Section {
     Section {
+        view: part.view,
         title: part.name,
         sections: part.parts.into_iter().map(|part| section(part, word)).collect(),
         works: part.works.into_iter().map(|w| work(w, word)).collect(),
     }
 }
 
-/// Day and month of a time since the Unix epoch, in UTC.
+/// Day and month of a time since the Unix epoch, in local time.
 pub(super) fn date(at_ms: u64) -> String {
     // Days of the 400-year cycle that starts on the first of March.
-    let day = (at_ms / 86_400_000 + 719_468) % 146_097;
+    let day = (local(at_ms) / 86_400_000 + 719_468) % 146_097;
     let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
     let of_year = day - (365 * year + year / 4 - year / 100);
     let month = (5 * of_year + 2) / 153;
@@ -157,6 +162,14 @@ impl CardSource for Live {
             sessions_total: None,
             jobs_total: None,
         })
+    }
+
+    fn hot_spots(&self, project: &str) -> Vec<(String, u32)> {
+        let project = project.to_owned();
+        match self.page(&Query::ProjectInfo { project }) {
+            Some(Page::ProjectInfo(info)) => info.hot_spots.into_iter().map(|s| (s.path, s.changes)).collect(),
+            _ => Vec::new(),
+        }
     }
 
     fn merge_state(&self, project: &str) -> Option<MergeState> {
@@ -282,6 +295,8 @@ mod tests {
             parts,
         };
         let sub = part("sub", vec![work("in_list"), work("running")], Vec::new());
+        let held = ["stuck", "waits_answer", "waits_slot", "waits_run"].map(work);
+        let held = part("held", held.to_vec(), Vec::new());
         let finished = [("a", 0), ("b", 1_709_251_199_999), ("c", 1_796_256_000_000)];
         let finished = finished.map(|(name, at_ms)| FinishedWork {
             unit: format!("U-{name}"),
@@ -290,7 +305,7 @@ mod tests {
             outcome: "merged".to_owned(),
         });
         let page = Page::ProjectStructure(kapel_link::Structure {
-            parts: vec![part("top", Vec::new(), vec![sub])],
+            parts: vec![part("top", Vec::new(), vec![sub, held])],
             finished: finished.to_vec(),
         });
         let shown = live(Ok(page), Ok(Done { seq: None })).0.structure("p");
@@ -298,6 +313,9 @@ mod tests {
         assert_eq!((shown.parts[0].title.as_str(), sub.title.as_str()), ("top", "sub"));
         let states: Vec<_> = sub.works.iter().map(|w| w.state).collect();
         assert_eq!(states, [WorkState::Waiting, WorkState::Active]);
+        let states: Vec<_> = shown.parts[0].sections[1].works.iter().map(|w| w.state).collect();
+        let (answer, run) = (WorkState::WaitsAnswer, WorkState::WaitsRun);
+        assert_eq!(states, [WorkState::Stuck, answer, run, run]);
         let done = [("01.01", "a"), ("29.02", "b"), ("03.12", "c")];
         let done = done.map(|(date, name)| DoneWork {
             date: date.to_owned(),
@@ -343,6 +361,7 @@ mod tests {
                     center_models: Vec::new(),
                     tokens: vec![used("a", Some(3000)), used("b", Some(999)), used("c", None)],
                     limit: None,
+                    hot_spots: Vec::new(),
                 })),
                 Query::ProjectSettings { project } if project == "p" => Ok(Page::ProjectSettings(ProjectSettings {
                     archived: false,

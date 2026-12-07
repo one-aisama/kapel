@@ -306,8 +306,6 @@ mod tests {
         Ok(())
     }
 
-    // Unix only: the center launch runs the program through `sh -c "cd .. && exec .."` (claude_args), which Windows lacks.
-    #[cfg(unix)]
     #[test]
     fn a_started_research_stays_open_under_a_recorded_standing_center() -> R {
         let dir = TestDir::new("researchdesk", "start")?;
@@ -332,8 +330,6 @@ mod tests {
         Ok(())
     }
 
-    // Unix only: the center launch runs the program through `sh -c "cd .. && exec .."` (claude_args), which Windows lacks.
-    #[cfg(unix)]
     #[test]
     fn a_feed_answers_one_research_and_reports_one_that_ended_silent() -> R {
         use crate::centerdesk::CenterDesk;

@@ -7,7 +7,7 @@ use std::time::Duration;
 use kapel_device::sshconfig::SshDevice;
 use kapel_device::sshrun::{self, SshOutput};
 use kapel_device::{Os, command_line};
-use kapel_wire::unitclone::NO_PUSH;
+use kapel_wire::unitclone::{NO_PUSH, placeholder_exclude};
 
 use crate::remotefile;
 
@@ -111,6 +111,13 @@ pub fn create(remote: &RemoteRepo, repo: &Path, unit: &str, base: &str) -> Resul
     // Git may run in the folder here only because no agent has had it yet (R-077).
     for (key, value) in [("user.name", "Kapel executor"), ("user.email", "kapel@localhost")] {
         remote.checked(&["-C", &folder, "config", key, value], b"")?;
+    }
+    let text = placeholder_exclude(repo, base).map_err(|error| error.to_string())?;
+    let exclude = format!("{folder}/.git/info/exclude");
+    if remotefile::put(remote, &exclude, text.as_bytes()).is_err() {
+        // A clone made without git's templates has no info folder; this git command makes it.
+        remote.checked(&["-C", &folder, "update-server-info"], b"")?;
+        remotefile::put(remote, &exclude, text.as_bytes())?;
     }
     Ok(())
 }
@@ -306,6 +313,21 @@ PATH=${PATH#*:} exec git "$@""#,
         );
         assert!(Path::new(&remote.judge("U-2")).exists());
         assert!(!Path::new(&remote.judge("U-2")).join("kapel-base.bundle").exists());
+    }
+
+    #[test]
+    fn the_exclude_file_hides_the_sandbox_placeholders_with_and_without_git_templates() {
+        // An empty GIT_TEMPLATE_DIR gives a clone with no info folder.
+        let bare = format!("export GIT_TEMPLATE_DIR=; {LOCAL_SH}");
+        for (name, script) in [("exclude", LOCAL_SH), ("no-template", &bare)] {
+            let fixture = Fixture::new(name, script);
+            let base = fixture.commit();
+            let remote = fixture.remote();
+            create(&remote, &fixture.0.join("repo"), "U-1", &base).unwrap();
+            let folder = PathBuf::from(remote.folder("U-1"));
+            let exclude = std::fs::read_to_string(folder.join(".git/info/exclude")).unwrap();
+            assert!(exclude.lines().any(|line| line == "/.bashrc"), "{exclude}");
+        }
     }
 
     #[test]

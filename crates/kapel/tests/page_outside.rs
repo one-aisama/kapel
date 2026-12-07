@@ -104,10 +104,11 @@ fn the_sessions_page_lists_only_the_outside_session_apart() -> R {
     let every = Duration::from_millis(20);
     let server = std::thread::spawn(move || serve_loop(core, &path, stopped, every, Some(driver), live));
     let mut link = CoreLink::new(socket, LIMIT);
-    let mut outside = |project: &str| match link.page(&Query::ProjectSessions {
-        project: project.into(),
-    }) {
-        Ok(Page::ProjectSessions(sessions)) => Ok(sessions.outside),
+    let mut outside = |project: &str| match link.page(&Query::OutsideSessions) {
+        Ok(Page::Sessions(all)) => {
+            let found = all.into_iter().find(|sessions| sessions.project == project);
+            found.map(|sessions| sessions.outside).ok_or("no project".to_string())
+        }
         other => Err(format!("{other:?}")),
     };
     let started = Instant::now();

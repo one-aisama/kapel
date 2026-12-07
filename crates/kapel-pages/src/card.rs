@@ -1,8 +1,9 @@
 //! The State and Information tabs of a project card, folded from the journal (R-127).
 
+use kapel_journal::event::{HOT_SPOTS_FOUND, HotSpotsFound};
 use kapel_journal::{Recorded, State};
 use kapel_link::projects::{DeviceFolder, Limit, ModelTokens, StatusCount};
-use kapel_link::{NewProject, ProjectInfo, ProjectState};
+use kapel_link::{HotSpot, NewProject, ProjectInfo, ProjectState};
 use kapel_metrics::kind::{RUN_QUEUED, TOKENS_USED};
 use kapel_model::Role;
 use kapel_sessions::{Entry, Registry};
@@ -65,7 +66,17 @@ pub fn project_info(events: &[Recorded], project: &str, _now_ms: u64) -> Project
         status: data["status"].as_str().unwrap_or_default().to_owned(),
         resets_at: data["resets_at"].as_u64(),
     });
+    let found = events.iter().map(Recorded::event);
+    let found = found
+        .filter(|e| e.kind == HOT_SPOTS_FOUND)
+        .rfind(|e| e.project == project);
+    let found = found.and_then(|e| serde_json::from_value::<HotSpotsFound>(e.data.clone()?).ok());
+    let hot_spots = found.into_iter().flat_map(|f| f.spots).map(|spot| HotSpot {
+        path: spot.path,
+        changes: spot.changes,
+    });
     ProjectInfo {
+        hot_spots: hot_spots.collect(),
         folders,
         repository: None,
         center_models: models.into_iter().map(str::to_owned).collect(),
@@ -235,6 +246,25 @@ mod tests {
             resets_at: Some(99),
         };
         assert_eq!(info.limit, Some(limit));
+        Ok(())
+    }
+
+    #[test]
+    fn the_card_lists_the_latest_hot_spots_of_its_project_only() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-spots-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        for (project, path, changes) in [("p", "old.rs", 1), ("p", "new.rs", 7), ("q", "other.rs", 9)] {
+            let data = json!({"spots": [{"path": path, "changes": changes}], "commit": "c"});
+            let who = json!({"role": "program"});
+            put(&mut core, project, HOT_SPOTS_FOUND, None, who, data)?;
+        }
+        let spot = HotSpot {
+            path: "new.rs".into(),
+            changes: 7,
+        };
+        assert_eq!(project_info(core.events_after(0), "p", 0).hot_spots, [spot]);
+        assert!(project_info(core.events_after(0), "none", 0).hot_spots.is_empty());
         Ok(())
     }
 }

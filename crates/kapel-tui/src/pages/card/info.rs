@@ -1,7 +1,7 @@
 //! The Information tab of the project card: folders, repository, connections, use, totals and environment (R-127).
 
 use crate::app::App;
-use crate::data::card::{CardInfo, Environment, Folder, Link, Metric, TokenUse, VersionState, Versions};
+use crate::data::card::{CardInfo, Coverage, Environment, Folder, Link, Metric, TokenUse, VersionState, Versions};
 use crate::draw::rows::{Align, Row, Table, blank, c, cols, cs, head, info, kv, text};
 use crate::draw::view::{View, bar};
 use crate::pages::{Page, PageImpl, Win};
@@ -75,6 +75,19 @@ fn info_rows(card: &CardInfo) -> Vec<Row> {
     rows
 }
 
+/// One line per hot spot with its number of changes; no block without hot spots (R-111).
+fn hot_spot_rows(spots: &[(String, u32)]) -> Vec<Row> {
+    if spots.is_empty() {
+        return Vec::new();
+    }
+    let mut rows = vec![blank(), head(t("card.head_hot_spots"))];
+    rows.extend(spots.iter().map(|(path, changes)| {
+        let count = fill("card.hot_spot_changes", &[("count", &changes.to_string())]);
+        info(vec![c(path), cs(count, theme::dim())])
+    }));
+    rows
+}
+
 /// The package version of the environment, then one line per connected document and per rule.
 fn environment_rows(env: &Environment) -> Vec<Row> {
     let mut rows = vec![blank(), head(t("card.head_environment"))];
@@ -130,6 +143,32 @@ fn version_rows(versions: &Versions) -> Vec<Row> {
     rows
 }
 
+/// The requirements no test names with their share, then the topics with a gap (R-148, R-149).
+fn coverage_rows(coverage: &Coverage) -> Vec<Row> {
+    let mut rows = vec![blank(), head(t("card.head_coverage"))];
+    if coverage.traced {
+        let counts = [
+            ("untested", coverage.untested.len().to_string()),
+            ("total", coverage.total.to_string()),
+        ];
+        let counts = counts.each_ref().map(|(key, value)| (*key, value.as_str()));
+        let share = format!("{}%", coverage.share_percent);
+        let line = fill("card.untested_share", &counts);
+        rows.push(info(vec![c(line), cs(share, theme::bright())]));
+        rows.extend(coverage.untested.iter().map(|number| {
+            let state = cs(t("card.no_test"), theme::dim());
+            info(vec![c(format!("R-{number:03}")), state])
+        }));
+    } else {
+        rows.push(text(t("card.not_traced")));
+    }
+    rows.extend(coverage.gaps.iter().map(|(topic, note)| {
+        let name = format!("{topic} {note}");
+        info(vec![c(name.trim_end()), cs(t("card.gap"), theme::bright())])
+    }));
+    rows
+}
+
 /// The head, then per metric its name and one line per entry with the value at the right edge.
 fn metric_rows(metrics: &[Metric]) -> Vec<Row> {
     let mut rows = vec![blank(), head(t("card.head_metrics"))];
@@ -159,10 +198,14 @@ impl PageImpl for Info {
         let card = app.source.card_info(name);
         let none = || vec![text(t("card.no_info"))];
         let mut rows = card.map_or_else(none, |card| info_rows(&card));
+        rows.extend(hot_spot_rows(&app.source.hot_spots(name)));
         let env = app.source.environment(name);
         rows.extend(env.iter().flat_map(environment_rows));
         if let Some(versions) = app.source.versions(name) {
             rows.extend(version_rows(&versions));
+        }
+        if let Some(coverage) = app.source.coverage(name) {
+            rows.extend(coverage_rows(&coverage));
         }
         if let Some(metrics) = app.source.metrics(name) {
             rows.extend(metric_rows(&metrics));
@@ -225,6 +268,16 @@ mod tests {
         ] {
             assert!(lines.contains(&expected), "{expected}: {lines:?}");
         }
+    }
+
+    #[test]
+    fn hot_spots_are_listed_with_counts_and_absent_without_any() {
+        let rows = hot_spot_rows(&[("src/a.rs".to_owned(), 7)]);
+        let lines: Vec<_> = rows.iter().map(row_text).collect();
+        let count = fill("card.hot_spot_changes", &[("count", "7")]);
+        let expected = [String::new(), t("card.head_hot_spots"), format!("src/a.rs {count}")];
+        assert_eq!(lines, expected);
+        assert!(hot_spot_rows(&[]).is_empty());
     }
 
     #[test]
@@ -444,5 +497,34 @@ mod tests {
         ] {
             assert!(lines.contains(&expected), "{expected}: {lines:?}");
         }
+    }
+
+    #[test]
+    fn coverage_lists_the_untested_and_the_gaps_and_none_adds_nothing() {
+        let mut coverage = Coverage {
+            gaps: vec![("Security".to_owned(), "nothing known".to_owned())],
+            untested: vec![7],
+            total: 3,
+            share_percent: 33,
+            traced: true,
+        };
+        let lines: Vec<_> = coverage_rows(&coverage).iter().map(row_text).collect();
+        let share = fill("card.untested_share", &[("untested", "1"), ("total", "3")]);
+        let gap = format!("Security nothing known {}", t("card.gap"));
+        let expected = [
+            String::new(),
+            t("card.head_coverage"),
+            format!("{share} 33%"),
+            format!("R-007 {}", t("card.no_test")),
+            gap.clone(),
+        ];
+        assert_eq!(lines, expected);
+        coverage.traced = false;
+        let lines: Vec<_> = coverage_rows(&coverage).iter().map(row_text).collect();
+        assert_eq!(lines[2..], [t("card.not_traced"), gap]);
+        let mut app = sample_app();
+        app.project_page("crm-sync", 4);
+        assert!(app.source.coverage("crm-sync").is_none());
+        assert!(!lines_of(&app).contains(&t("card.head_coverage")));
     }
 }

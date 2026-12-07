@@ -17,6 +17,9 @@ fn label(state: WorkState) -> String {
     t(match state {
         WorkState::Active => "card.work_active",
         WorkState::Waiting => "card.work_waiting",
+        WorkState::Stuck => "card.work_stuck",
+        WorkState::WaitsAnswer => "card.work_waits_answer",
+        WorkState::WaitsRun => "card.work_waits_run",
         WorkState::Removed => "card.work_removed",
         WorkState::Postponed => "card.work_postponed",
         WorkState::New => "card.work_new",

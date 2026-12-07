@@ -3,15 +3,19 @@
 use crate::centeranswer::ANSWER_FORMAT;
 use crate::centercase::{Case, CaseKind};
 use crate::centerplan::with_cuts;
+use crate::declaredvalue::effective_settings;
 use crate::fixplan::with_fixes;
 use crate::outlinecheck;
 use crate::settingslog::settings_from_events;
 use crate::subcentercase::escalation;
+use kapel_env::class::Class;
+use kapel_env::declared::{Domain, Value as Declared};
 use kapel_gate::fork::SmallEditLimits;
 use kapel_gate::reviewtask::ParentText;
 use kapel_journal::{Event, Recorded};
 use kapel_plan::PlanFile;
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 const PREAMBLE: &str = "You are the center of this project's build; one unit waits for you. \
 You only read and decide, the program carries the decision out.
@@ -25,7 +29,7 @@ set withdraw_item true to ask to withdraw the item of this unit.
 ";
 
 /// The kinds of events about a unit that the center reads.
-const KINDS: [&str; 19] = [
+const KINDS: [&str; 20] = [
     "executor_question",
     "executor_question_answered",
     "gate_result",
@@ -45,6 +49,7 @@ const KINDS: [&str; 19] = [
     "cut_finer_due",
     "unit_stuck",
     "view_redirected",
+    "gate_step_output",
 ];
 /// The kinds journaled under a fixed project name: the project of such an event is not compared.
 const FIXED_PROJECT: [&str; 4] = [
@@ -55,6 +60,22 @@ const FIXED_PROJECT: [&str; 4] = [
 ];
 const LAST_EVENTS: usize = 20;
 const LINE_CHARS: usize = 2000;
+
+/// The line of one event, at most LINE_CHARS long; a step output loses its front, so that its end stays.
+fn event_line(e: &Event) -> String {
+    let mut data = e.data.clone().unwrap_or_default();
+    loop {
+        let line = format!("{} {data}", e.kind);
+        let over = line.chars().count().saturating_sub(LINE_CHARS);
+        let output = data["output"].as_str().unwrap_or_default();
+        if over == 0 || e.kind != "gate_step_output" || output.is_empty() {
+            return line.chars().take(LINE_CHARS).chain(['\n']).collect();
+        }
+        // JSON writes a character as at most 6, so this drops at most a few characters more than needed.
+        let kept: String = output.chars().skip(over.div_ceil(6)).collect();
+        data["output"] = Value::String(kept);
+    }
+}
 
 /// One line for each of the last events about the unit, in journal order.
 fn journal_lines(events: &[Recorded], project: &str, unit: &str) -> String {
@@ -72,15 +93,7 @@ fn journal_lines(events: &[Recorded], project: &str, unit: &str) -> String {
         named && KINDS.contains(&kind) && (e.project == project || FIXED_PROJECT.contains(&kind))
     };
     let back = events.iter().rev().map(Recorded::event);
-    let mut lines: Vec<String> = back
-        .filter(about)
-        .take(LAST_EVENTS)
-        .map(|e| {
-            let data = e.data.as_ref().unwrap_or(&Value::Null);
-            let line = format!("{} {data}", e.kind);
-            line.chars().take(LINE_CHARS).chain(['\n']).collect()
-        })
-        .collect();
+    let mut lines: Vec<String> = back.filter(about).take(LAST_EVENTS).map(event_line).collect();
     lines.reverse();
     lines.concat()
 }
@@ -169,6 +182,40 @@ fn counter_part(events: &[Recorded], project: &str) -> String {
     format!("Counter signals since your last call:\n{lines}")
 }
 
+/// The quality settings the center may change and the checks it may mark; empty when there are none (R-144, R-089).
+fn quality_part(events: &[Recorded], project: &str) -> String {
+    let mut text = String::new();
+    // Settings that cannot be told are not offered for a change.
+    let all = effective_settings(events, project).unwrap_or_default();
+    let quality = all.into_iter().map(|e| e.setting).filter(|s| s.class == Class::Quality);
+    let lines: String = quality
+        .map(|s| {
+            let value = match s.current {
+                Declared::Number(number) => number.to_string(),
+                Declared::Text(word) => word,
+                Declared::Words(words) => words.join(" "),
+            };
+            let allowed = match s.declaration.domain {
+                Domain::Values(list) => list.join(", "),
+                Domain::Number => "a number".to_string(),
+                Domain::Words => "a list of words".to_string(),
+            };
+            format!("{}: {value} (allowed: {allowed})\n", s.declaration.name)
+        })
+        .collect();
+    if !lines.is_empty() {
+        text += &format!("Quality settings you may change:\n{lines}");
+    }
+    let own = events.iter().filter(|r| r.event().project == project);
+    let own: Vec<Recorded> = own.cloned().collect();
+    let checks: BTreeSet<String> = kapel_metrics::check_counts(&own).triggers.into_iter().collect();
+    if !checks.is_empty() {
+        let ids: Vec<String> = checks.into_iter().collect();
+        text += &format!("Checks you may mark as did not help: {}\n", ids.join(", "));
+    }
+    text
+}
+
 /// The whole task of a fresh center session about one case.
 pub fn case_prompt(
     events: &[Recorded],
@@ -211,6 +258,7 @@ pub fn case_prompt(
     text += &edit_part(events, project, plan, case);
     text += &refused_part(events, case);
     text += &counter_part(events, project);
+    text += &quality_part(events, project);
     if let Some(said) = escalation(events, project, case) {
         text += &format!("A sub-center could not decide this case and escalated it:\n{said}\n");
     }
@@ -222,9 +270,19 @@ pub fn case_prompt(
 mod tests {
     use super::*;
     use crate::base::draft_in;
+    use crate::helpwire::record_trigger;
+    use crate::newprojectrecord::fixtures::{package, system};
+    use crate::projectlife::switch_project_system;
+    use crate::systemword::{Asked, create_system};
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
+    use kapel_env::change::Actor;
+    use kapel_env::class::{Element, ElementKind};
+    use kapel_journal::Who;
     use kapel_model::Role;
+    use kapel_project::card::{ProjectKind, register};
+    use kapel_project::registry::registration_event;
+    use kapel_system::record::Author;
     use serde_json::json;
 
     const PLAN: &str = "wave=1
@@ -409,6 +467,29 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
     }
 
     #[test]
+    fn a_failed_gate_step_shows_its_step_and_the_end_of_its_output() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "stepoutput")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let output = format!("{}the last words", "noise\n".repeat(1000));
+        let data = json!({"step": "clippy", "exit": 101, "output": output});
+        core.record(draft_in("mine", "gate_step_output", Role::Program, Some("U-1"), data))?;
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::Stuck,
+            seq: 1,
+        };
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        let line = text
+            .lines()
+            .find(|l| l.starts_with("gate_step_output "))
+            .ok_or("no line")?;
+        assert!(line.ends_with(r#"the last words","step":"clippy"}"#), "{line}");
+        assert!((1900..=LINE_CHARS).contains(&line.chars().count()), "{line}");
+        Ok(())
+    }
+
+    #[test]
     fn counter_signals_ride_on_the_next_call_of_the_project() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("centerfacts", "counters")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
@@ -445,6 +526,56 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
         )?;
         let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
         assert!(text.contains(&format!("{heading}counter c3: 1 of 1, action a\n")));
+        Ok(())
+    }
+
+    #[test]
+    fn only_quality_settings_and_triggered_checks_are_listed() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "quality")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let who = |role| Who {
+            role,
+            session: Some("s1".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "mine",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let mut web = system();
+        for (name, class) in [("tls", Class::Security), ("log", Class::Quality)] {
+            let text = format!(
+                "name = '{name}'\ngroup = 'net'\ndomain = {{ values = ['off', 'on'] }}\ndefault = 'off'\nreason = 'r'"
+            );
+            web.package.elements.push(Element {
+                id: name.into(),
+                kind: ElementKind::Setting,
+                class,
+                text,
+                ..package().elements.remove(0)
+            });
+        }
+        create_system(&mut core, asked, web).map_err(|e| format!("{e:?}"))?;
+        let card = register(1, "mine", ProjectKind::New, &package()).map_err(|e| format!("{e:?}"))?;
+        core.record(registration_event(&card, who(Role::Owner))?)?;
+        assert_eq!(quality_part(core.events_after(0), "mine"), "");
+        switch_project_system(&mut core, "mine", who(Role::Owner), "web")?;
+        for (project, check) in [("mine", "style"), ("mine", "style"), ("other", "leaks")] {
+            record_trigger(&mut core, project, check)?;
+        }
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::Stuck,
+            seq: 1,
+        };
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        let want = "Quality settings you may change:\nlog: off (allowed: off, on)\n\
+            Checks you may mark as did not help: style\nCode: /code\n";
+        assert!(text.contains(want), "{text}");
         Ok(())
     }
 }
