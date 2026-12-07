@@ -13,7 +13,7 @@ use kapel_merge::version::Version;
 use kapel_project::projectsystem::current_system;
 use std::path::Path;
 
-/// Runs the checks of the release step on a release of `version` of `project` to the stable channel: `run` runs one in
+/// Runs the checks of the release step on a release of `version` of `project` to `channel`: `run` runs one in
 /// the commit of the version and gives its output, or why it is not green; a check that is not green refuses the
 /// release with its output. Only when the setting release_files asks for files, `read` gives the content of each file
 /// an output names, the files are stored in `folder` and what is kept is returned; otherwise `None`.
@@ -21,11 +21,12 @@ pub fn run_release(
     events: &[Recorded],
     project: &str,
     version: Version,
+    channel: &str,
     folder: &Path,
     run: &mut dyn FnMut(&SystemCheck) -> Result<String, String>,
     read: &dyn Fn(&str) -> Option<Vec<u8>>,
 ) -> Result<Option<Kept>, String> {
-    let wanted = wanted(events, project, "stable");
+    let wanted = wanted(events, project, channel);
     let checks = step_checks(project, events, Step::Release).map_err(|e| e.to_string())?;
     let mut kept = Vec::new();
     for check in &checks {
@@ -138,15 +139,17 @@ mod tests {
         };
         let events = core.events_after(0);
         let folder = dir.join("released");
-        let kept = run_release(events, "p", version, &folder, &mut pack, &read)?.ok_or("nothing kept")?;
+        let kept = run_release(events, "p", version, "stable", &folder, &mut pack, &read)?.ok_or("nothing kept")?;
         let hash = format!("{:x}", Sha256::digest(b"app"));
         assert_eq!(kept.files, [("dist/app.tar".to_owned(), hash.clone())]);
         let stored = std::fs::read(folder.join("dist/app.tar"))?;
         assert_eq!(format!("{:x}", Sha256::digest(stored)), hash);
         assert_eq!(kept.folder, Some(folder.display().to_string()));
         assert_eq!((kept.build.commit.as_str(), kept.build.commands.len()), ("abc", 1));
+        let fast = run_release(events, "p", version, "fast", &folder, &mut pack, &read)?;
+        assert_eq!(fast, None);
         let mut red = |_: &SystemCheck| Err("tar failed".to_owned());
-        let refused = run_release(events, "p", version, &folder, &mut red, &read);
+        let refused = run_release(events, "p", version, "stable", &folder, &mut red, &read);
         assert!(
             matches!(&refused, Err(why) if why.contains("pack") && why.contains("tar failed")),
             "{refused:?}"
@@ -159,9 +162,12 @@ mod tests {
         ran.set(0);
         let events = core.events_after(0);
         let unused = dir.join("unused");
-        assert_eq!(run_release(events, "p", version, &unused, &mut pack, &read)?, None);
+        assert_eq!(
+            run_release(events, "p", version, "stable", &unused, &mut pack, &read)?,
+            None
+        );
         assert_eq!((ran.get(), unused.exists()), (1, false));
-        let refused = run_release(events, "p", version, &unused, &mut red, &read);
+        let refused = run_release(events, "p", version, "stable", &unused, &mut red, &read);
         assert!(refused.is_err(), "{refused:?}");
         Ok(())
     }
