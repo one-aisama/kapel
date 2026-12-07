@@ -700,7 +700,7 @@ mod tests {
             assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::Skeleton));
             let waiting = kapel_wire::inbox::waiting_from_events(core.events_after(0));
             assert_eq!(waiting.len(), 1);
-            assert_eq!(waiting[0].id, "gate/demo/skeleton/Skeleton");
+            assert!(waiting[0].id.starts_with("gate/demo/skeleton/Skeleton/"));
             let title = &waiting[0].title;
             assert!(title.starts_with("Gate red: skeleton, step Skeleton\n"), "{title}");
             assert!(title.contains("broken"), "{title}");
