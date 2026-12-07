@@ -23,7 +23,7 @@ type HandIn = (String, String, (Option<Answer>, Option<Answer>));
 /// What the feed remembers of its restart.
 #[derive(Default)]
 pub struct Resume {
-    recovered: bool,
+    pub(crate) recovered: bool,
     /// The hand-ins the recovery found, until the reviews take them.
     handed: Vec<HandIn>,
     /// The usage percent of the latest reading.

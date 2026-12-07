@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 
 use crate::batchanswer;
 use crate::centerdesk::CenterDesk;
+use crate::commandcreation::start_command_creation;
 use crate::drive::Feed;
 use crate::fastdesk::FastDesk;
 use crate::findingsjournal::FindingsJournal;
@@ -39,6 +40,7 @@ use crate::mutantlist::ListAsk;
 use crate::mutantpick::MutantPick;
 use crate::mutantrun::MutantAsk;
 use crate::ownerstops::OwnerStops;
+use crate::pagescreation::CreationParts;
 use crate::pagescreation::continue_lost;
 use crate::placer::Placer;
 use crate::planguard::refusal;
@@ -104,6 +106,8 @@ pub struct LocalFeed {
     fleet: BTreeMap<String, Arc<RemoteRepo>>,
     /// Keeps the template steps of a new project going (R-109).
     steps: Option<StepKeeper>,
+    /// A command's creation session still to be looked at, after the restart recovery (R-111).
+    creation: Option<CreationParts>,
 }
 
 impl LocalFeed {
@@ -131,6 +135,7 @@ impl LocalFeed {
             remote: None,
             fleet: BTreeMap::new(),
             steps: None,
+            creation: None,
         }
     }
 
@@ -177,6 +182,12 @@ impl LocalFeed {
     /// Records the template steps of the creation sessions with `keeper` (R-109, R-142).
     pub fn with_steps(mut self, keeper: StepKeeper) -> Self {
         self.steps = Some(keeper);
+        self
+    }
+
+    /// Starts, once the restart recovery is done, the creation session of a project a command added (R-111).
+    pub(crate) fn with_command_creation(mut self, parts: CreationParts) -> Self {
+        self.creation = Some(parts);
         self
     }
 
@@ -381,6 +392,12 @@ impl Feed for LocalFeed {
             signals = lostfeed::signals(core, name, host, &mut self.finished);
             signals.extend(self.resume.signals(core, name, &parts.plan));
             self.resume.reopen(&parts.units, &mut self.reviews);
+            // Recorded before the recovery, the session would be dropped by it.
+            if self.resume.recovered
+                && let Some(creation) = self.creation.take()
+            {
+                start_command_creation(&creation, core, name);
+            }
         }
         self.stops.apply(&self.parts.host, &mut self.stopped, &mut self.held);
         if quiet.is_none() {

@@ -90,10 +90,27 @@ mod tests {
                 config_text: String::new(),
                 claude: claude.to_string_lossy().into_owned(),
             };
-            build_driver(&mut core, options.clone())?;
-            build_driver(&mut core, options)?;
+            // Two serve starts, each with its turns: the first turn does the restart recovery.
+            for start in 1..=2 {
+                let mut driver = build_driver(&mut core, options.clone())?;
+                for outcome in (0..2).flat_map(|_| driver.turn(&mut core)) {
+                    outcome.map_err(|e| format!("{e:?}"))?;
+                }
+                let mut events = core.events_after(0).iter().map(|r| r.event());
+                // The second start rightly drops the session whose process ended with the first.
+                assert!(start == 2 || !events.any(|e| e.kind == "session_dropped"), "{case}");
+            }
             let events = core.events_after(0).iter().map(|r| r.event());
-            let sessions: Vec<_> = events.filter(|e| e.kind == "session_created").collect();
+            let events = core.events_after(0).iter().map(|r| r.event());
+            // The sample plan also has the build start sessions of its own.
+            let sessions: Vec<_> = events
+                .filter(|e| e.kind == "session_created")
+                .filter(|e| {
+                    e.data
+                        .as_ref()
+                        .is_some_and(|d| d["number"].as_str().is_some_and(|n| n.starts_with("creation-")))
+                })
+                .collect();
             assert_eq!(sessions.len(), launches, "{case}");
             for session in sessions {
                 let data = session.data.as_ref().ok_or("no data")?;

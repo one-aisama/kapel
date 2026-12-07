@@ -39,6 +39,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// What the start of a creation session works with.
+#[derive(Clone)]
 pub struct CreationParts {
     pub host: Arc<Host>,
     pub claude: String,
