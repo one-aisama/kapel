@@ -14,7 +14,28 @@ python_stack() {
     no_analyser bandit
     return
   fi
-  bandit -q -r . -f custom --msg-template "finding: {relpath}:{line} | {test_id} {msg}"
+  # Pytest checks with assert, so the test files run apart, with only B101 skipped.
+  local file tests=() skip='.svn,CVS,.bzr,.hg,.git,__pycache__,.tox,.eggs,*.egg'
+  local report=(-f custom --msg-template "finding: {relpath}:{line} | {test_id} {msg}")
+  shopt -s globstar nullglob dotglob
+  for file in ./**/*.py; do
+    case $file in
+      */tests/* | */conftest.py | *_test.py) tests+=("$file") ;;
+      *)
+        # By its full path: the pattern */test_*.py would also drop the code of a test_* folder.
+        [[ ${file##*/} == test_* ]] || continue
+        tests+=("$file")
+        skip+=,$file
+        ;;
+    esac
+  done
+  shopt -u globstar nullglob dotglob
+  local exclude=()
+  [ ${#tests[@]} -eq 0 ] || exclude=(-x "$skip,*/tests/*,*/conftest.py,*_test.py")
+  bandit -q -r . "${exclude[@]}" "${report[@]}"
+  [ $? -eq 0 ] || found=1
+  [ ${#tests[@]} -gt 0 ] || return
+  bandit -q --skip B101 "${report[@]}" "${tests[@]}"
   [ $? -eq 0 ] || found=1
 }
 typescript_stack() {

@@ -91,7 +91,8 @@ pub fn step(journal: &Path, socket: &Path, project: &Path, step_name: &str, env:
     on_stopped_core(journal, socket, |core| {
         let step: Step = serde_json::from_value(step_name.into()).map_err(|_| format!("unknown step {step_name}"))?;
         let (events, mut missing) = (core.events_after(0), Vec::new());
-        let to = (&mut Vec::new(), &mut missing);
+        let mut journal = Vec::new();
+        let to = (&mut journal, &mut missing);
         let result = record_step_journaled(project, events, who(Role::Program), step, env, to);
         if !missing.is_empty() {
             let files = load_project_or(project, |name| from_journal(core.events_after(0), name))?;
@@ -105,6 +106,10 @@ pub fn step(journal: &Path, socket: &Path, project: &Path, step_name: &str, env:
             }
         };
         let name = event.project.clone();
+        for event in journal {
+            let seq = core.next_seq().map_err(|e| format!("{e:?}"))?;
+            core.append(event.into_event(seq)).map_err(|e| format!("{e:?}"))?;
+        }
         record_step_event(core, event)?;
         sort_after_step(core, project, &name, step);
         let next = progress(&name, core.events_after(0)).next();

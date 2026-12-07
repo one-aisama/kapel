@@ -156,6 +156,7 @@ pub mod sessionnumbers;
 pub mod sessiontask;
 mod silent;
 mod skeletonignore;
+mod skeletonknown;
 mod skeletonrun;
 mod skeletonwire;
 pub mod standin;

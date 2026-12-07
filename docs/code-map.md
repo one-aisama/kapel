@@ -551,6 +551,7 @@
 | `crates/kapel-wire/src/centerrotation_tests.rs` | Test of the central session hand-over when a connection reaches its limit (R-141). |
 | `crates/kapel-wire/src/centersafety.rs` | The center's composition of a safety net: the plan item of a held hot spot and its units (R-111, R-014). |
 | `crates/kapel-wire/src/centerturn.rs` | Whose turn the central session is: keep it, start the next one on a free connection, or wait (R-141). |
+| `crates/kapel-wire/src/centerwait.rs` | The center makes a unit wait for other units: the decision and its plan change (R-031). |
 | `crates/kapel-wire/src/centerwithdraw.rs` | The center withdraws a unit; an item with the owner's view needs the owner's word (R-045, R-047, R-044). |
 | `crates/kapel-wire/src/checkcmd.rs` | Decides whether a unit's check is a command the core can start (R-058, R-051). |
 | `crates/kapel-wire/src/codegate.rs` | The weakened-test and weakened-type checks of a unit as gate steps and journal records (R-052, R-054). |
@@ -861,6 +862,7 @@
 | `crates/kapel/src/sessiontask.rs` | The start of one hosted session: what it is started with and what it shows (R-005, R-010). |
 | `crates/kapel/src/silent.rs` | Breaks off the working sessions that went silent past the threshold of their project (R-101). |
 | `crates/kapel/src/skeletonignore.rs` | The ignore lines of the stack's build leftovers, added to .gitignore before the Skeleton step commits (R-110). |
+| `crates/kapel/src/skeletonknown.rs` | The findings of the checks of an existing project, recorded as known at the Skeleton step (R-112). |
 | `crates/kapel/src/skeletonrun.rs` | The runs of the Skeleton step: one command in its own gate, and the skeleton checks of the system (R-145, R-110). |
 | `crates/kapel/src/skeletonwire.rs` | Puts the gate derived from the project's skeleton.toml into a loaded project (R-110). |
 | `crates/kapel/src/standin.rs` | Cross-platform interpreter that plays a stand-in claude from a script of answers. |

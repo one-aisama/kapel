@@ -23,8 +23,9 @@ use kapel_wire::versions::{VersionsError, publish_version_noted};
 use kapel_word::Verdict;
 use serde_json::json;
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::gatenotice::{fingerprint, raise};
 use crate::recover::program_event;
 use crate::stepoutput::run_step;
 
@@ -149,7 +150,10 @@ fn snapshot_kinds(core: &Core, plan: &PlanFile, commit: &str) -> (Vec<Kind>, Vec
 }
 
 /// The least time between two tries to keep the files of one version.
-pub const RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+const RETRY: Duration = Duration::from_secs(30);
+/// How long one failure lasts before the owner is told, and the time between two tries after that.
+const TELL_AFTER: Duration = Duration::from_secs(30 * 60);
+const SLOW_RETRY: Duration = Duration::from_secs(5 * 60);
 
 /// True when an event of one of `kinds` of `project` names `version`.
 fn journaled(events: &[Recorded], project: &str, kinds: &[&str], version: &str) -> bool {
@@ -159,13 +163,14 @@ fn journaled(events: &[Recorded], project: &str, kinds: &[&str], version: &str) 
     })
 }
 
-/// The versions of `project` whose keeping was put off and has no outcome yet.
+/// The versions of `project` whose keeping was put off and has no outcome yet, each once.
 pub fn deferred(events: &[Recorded], project: &str) -> Vec<Version> {
     let own = events.iter().map(Recorded::event).filter(|e| e.project == project);
     let put_off = own.filter(|e| e.kind == DEFERRED);
     let named = put_off.filter_map(|e| e.data.as_ref()?["version"].as_str());
     let open = named.filter(|v| !journaled(events, project, &["release_files_kept", FAILED], v));
-    open.filter_map(|v| v.parse().ok()).collect()
+    let once: std::collections::BTreeSet<Version> = open.filter_map(|v| v.parse().ok()).collect();
+    once.into_iter().collect()
 }
 
 /// Journals an event of `kind` about the files of a version; a failed write is only printed.
@@ -194,8 +199,10 @@ pub fn published(
     let (kinds, entries) = snapshot_kinds(core, plan, commit);
     match publish_version_noted(core, project, commit, &kinds, &entries) {
         Ok(version) => {
-            if wanted(core.events_after(0), project, "fast") && !keep_fast(core, project, repo, version, limiter) {
-                unkept.push((version, Instant::now() + RETRY));
+            if wanted(core.events_after(0), project, "fast")
+                && let Some(wait) = keep_fast(core, project, repo, version, limiter)
+            {
+                unkept.push((version, Instant::now() + wait));
             }
             true
         }
@@ -207,21 +214,47 @@ pub fn published(
     }
 }
 
-/// Keeps the files of the fast release of `version`, or prints why not; false when the limiter is busy or the failure
-/// may pass, so that they are still to be kept.
-pub fn keep_fast(core: &mut Core, project: &str, repo: &Path, version: Version, limiter: &Limiter) -> bool {
+/// Notes at `now_ms` that keeping the files of `version` failed for `why`, which may pass; gives the wait for the next
+/// try. The failure is recorded when it is not the one recorded last, and the owner is told once it has lasted.
+fn put_off(core: &mut Core, project: &str, version: &str, why: &str, now_ms: u64) -> Duration {
+    let mark = format!("{:016x}", fingerprint("", why));
+    let last = |core: &Core| {
+        let found = core.events_after(0).iter().rfind(|recorded| {
+            let event = recorded.event();
+            let named = event.data.as_ref().is_some_and(|data| data["version"] == version);
+            event.project == project && event.kind == DEFERRED && named
+        });
+        found.and_then(|recorded| Some((recorded.at_ms(), recorded.event().data.clone()?)))
+    };
+    if last(core).is_none_or(|(_, data)| data["mark"] != mark.as_str()) {
+        eprintln!("kapel: files of version {version} not kept yet: {why}");
+        let data = json!({"version": version, "reason": why, "mark": mark});
+        note(core, project, DEFERRED, data);
+    }
+    let Some((since, _)) = last(core) else { return RETRY };
+    if u128::from(now_ms.saturating_sub(since)) < TELL_AFTER.as_millis() {
+        return RETRY;
+    }
+    let id = format!("release/{project}/{version}/{since}");
+    let title = format!("Release files of version {version} are not kept for 30 minutes\n{why}");
+    raise(core, project, &id, &title, version);
+    SLOW_RETRY
+}
+
+/// Keeps the files of the fast release of `version`, or prints why not. When the limiter is busy or the failure may
+/// pass, they are still to be kept: gives how long to wait for the next try.
+pub fn keep_fast(core: &mut Core, project: &str, repo: &Path, version: Version, limiter: &Limiter) -> Option<Duration> {
     let recorded = match kept_release(core, project, repo, version, "fast", limiter) {
         Ok(Some(kept)) => record(core, project, &version.to_string(), &kept).map_err(|e| format!("{e:?}")),
-        Ok(None) => return true,
+        Ok(None) => return None,
         Err(not @ (NotKept::Busy | NotKept::Passing(_))) => {
-            let version = version.to_string();
-            if !journaled(core.events_after(0), project, &[DEFERRED], &version) {
-                if let NotKept::Passing(why) = not {
-                    eprintln!("kapel: files of version {version} not kept yet: {why}");
-                }
-                note(core, project, DEFERRED, json!({"version": version}));
-            }
-            return false;
+            let why = match not {
+                NotKept::Passing(why) => why,
+                _ => "the run limiter is busy".to_owned(),
+            };
+            let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+            let now = u64::try_from(since.as_millis()).unwrap_or(u64::MAX);
+            return Some(put_off(core, project, &version.to_string(), &why, now));
         }
         // Recorded, so that a restart does not run the release checks of this version again.
         Err(NotKept::Red(why) | NotKept::Why(why)) => {
@@ -233,7 +266,7 @@ pub fn keep_fast(core: &mut Core, project: &str, repo: &Path, version: Version, 
     if let Err(why) = recorded {
         eprintln!("kapel: files of version {version} not kept: {why}");
     }
-    true
+    None
 }
 
 /// The commit of the newest green snapshot of `project`, when no published or restored version holds it.
@@ -488,9 +521,45 @@ pub(crate) mod tests {
         with_system(&mut core, "p", "all", "#kapel step: release\ntrue")?;
         let version = publish_version_noted(&mut core, "p", "abc", &[], &[])?;
         let absent = dir.join("no-repo");
-        assert!(!keep_fast(&mut core, "p", &absent, version, &Limiter::default()));
+        let wait = keep_fast(&mut core, "p", &absent, version, &Limiter::default());
+        assert_eq!(wait, Some(RETRY));
         assert_eq!(deferred(core.events_after(0), "p"), [version]);
         assert!(!journaled(core.events_after(0), "p", &[FAILED], &version.to_string()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_failure_that_lasts_30_minutes_is_told_once_and_a_changed_one_counts_anew() -> R {
+        let dir = TestDir::new("kapel-wire-versions", "lasting")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let waiting = |core: &Core| kapel_wire::inbox::waiting_from_events(core.events_after(0));
+        let recorded = |core: &Core| {
+            let events = core.events_after(0).iter();
+            let times = events.filter(|r| r.event().kind == DEFERRED).map(Recorded::at_ms);
+            times.collect::<Vec<u64>>()
+        };
+        let lasted = u64::try_from(TELL_AFTER.as_millis())?;
+        assert_eq!(put_off(&mut core, "p", "0.1.0", "disk 1 full", 0), RETRY);
+        let first = recorded(&core)[0];
+        let before = put_off(&mut core, "p", "0.1.0", "disk 2 full", first + lasted - 1);
+        assert_eq!((before, waiting(&core).len()), (RETRY, 0));
+        for later in [0, 1] {
+            let wait = put_off(&mut core, "p", "0.1.0", "disk 3 full", first + lasted + later);
+            assert_eq!(wait, SLOW_RETRY);
+        }
+        assert_eq!((recorded(&core).len(), waiting(&core).len()), (1, 1));
+        assert!(waiting(&core)[0].title.ends_with("\ndisk 3 full"));
+        // The new record must be clearly later than the first one, so that their 30 minutes differ.
+        std::thread::sleep(Duration::from_millis(5));
+        assert_eq!(put_off(&mut core, "p", "0.1.0", "clone failed", first), RETRY);
+        let times = recorded(&core);
+        assert_eq!((times.len(), waiting(&core).len()), (2, 1));
+        let before = put_off(&mut core, "p", "0.1.0", "clone failed", times[1] + lasted - 1);
+        assert_eq!((before, waiting(&core).len()), (RETRY, 1));
+        let wait = put_off(&mut core, "p", "0.1.0", "clone failed", times[1] + lasted);
+        assert_eq!((wait, waiting(&core).len()), (SLOW_RETRY, 2));
+        assert!(waiting(&core)[1].title.ends_with("\nclone failed"));
+        assert_eq!(deferred(core.events_after(0), "p"), ["0.1.0".parse::<Version>()?]);
         Ok(())
     }
 

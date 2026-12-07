@@ -39,6 +39,7 @@ while read -r line; do
     case "$line" in
         *'separate review'*) answer='VERDICT: SEPARATE\nsaid so' ;;
         *VERDICT*) answer='VERDICT: pass\nfine' ;;
+        *'diff checks of commit'*) answer=kept ;;
         *)
             printf '#[test]\nfn a() {\n    assert!(true);\n}\n' > t.rs && git add -A &&
                 git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm work || exit 1

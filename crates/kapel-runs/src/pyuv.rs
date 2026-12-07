@@ -1,6 +1,7 @@
 //! Gate dependencies of a Python project: `uv sync` of prebuilt packages into the project store (R-077, R-110).
 
 use std::fs::{self, File};
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::thread;
@@ -18,7 +19,8 @@ const TAIL: usize = 4096;
 
 /// The venv with the dependencies of the project in `folder` under `deps`, made if no complete
 /// one is there; `Ok(None)` when the project declares none. Only prebuilt packages are taken and
-/// the project is not installed, so none of its code runs. `run` runs one command until the
+/// the project is not installed, so none of its code runs. The `uv.lock` of the install is kept
+/// beside the venv and written into a `folder` that has none. `run` runs one command until the
 /// deadline, as `prepare::finish` does. The error is the reason.
 pub fn sync(
     folder: &Path,
@@ -38,7 +40,9 @@ pub fn sync(
     let venv = deps.join(format!("py-{print}"));
     let [lock, log] = ["lock", "log"].map(|end| venv.with_extension(end));
     let cache = deps.join("uv-cache");
-    if let Some(link) = [deps, &venv, &lock, &cache].into_iter().find(|path| path.is_symlink()) {
+    let kept = venv.with_extension("uv-lock");
+    let written = [deps, &venv, &lock, &kept, &cache];
+    if let Some(link) = written.into_iter().find(|path| path.is_symlink()) {
         return Err(format!("{} is a link", link.display()));
     }
     let failed = |error: std::io::Error| format!("cannot prepare {}: {error}", venv.display());
@@ -53,6 +57,16 @@ pub fn sync(
         thread::sleep(Duration::from_millis(100));
     }
     if venv.join(DONE).is_file() {
+        match fs::read(&kept) {
+            // `create_new` writes neither over a file nor through a link.
+            Ok(bytes) => match File::create_new(folder.join("uv.lock")) {
+                Ok(mut file) => file.write_all(&bytes).map_err(failed)?,
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(failed(error)),
+            },
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(failed(error)),
+        }
         return Ok(Some(venv));
     }
     if venv.exists() {
@@ -84,6 +98,11 @@ pub fn sync(
         return Err(format!("uv sync failed: {status}\n{tail}"));
     }
     fs::create_dir_all(&venv).map_err(failed)?;
+    let _ = fs::remove_file(&kept);
+    let resolved = folder.join("uv.lock");
+    if resolved.is_file() {
+        fs::copy(resolved, &kept).map_err(failed)?;
+    }
     fs::write(venv.join(DONE), "").map_err(failed)?;
     Ok(Some(venv))
 }
@@ -154,6 +173,29 @@ mod tests {
         let (result, seen) = fake(&root, 0);
         assert!(seen[0].starts_with(&format!("{expected} --frozen")));
         assert_eq!(fake(&root, 0), (result, Vec::new()));
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn a_second_folder_without_a_lock_gets_it_from_the_cache() -> std::io::Result<()> {
+        let root = temp("kept")?;
+        let other = root.join("other");
+        fs::create_dir_all(&other)?;
+        fs::copy(root.join("unit/pyproject.toml"), other.join("pyproject.toml"))?;
+        let first = install(&root, |_, _| {
+            fs::write(root.join("unit/uv.lock"), "resolved").ok()?;
+            Some(Output {
+                status: ExitStatus::from_raw(0),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        });
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let host = Host::from_env();
+        let second = sync(&other, &root.join("deps"), &host, deadline, |_, _| None);
+        assert!(matches!(first, Ok(Some(_))));
+        assert_eq!(second, first);
+        assert_eq!(fs::read_to_string(other.join("uv.lock"))?, "resolved");
         fs::remove_dir_all(root)
     }
 

@@ -77,6 +77,12 @@ impl PageImpl for AddExisting {
         }
     }
 
+    fn clear_field(&self, app: &mut App, win: &Win) {
+        if win.sel == 0 {
+            app.pages.add_existing.folder = Some(String::new());
+        }
+    }
+
     fn form_key(&self, app: &mut App, win: &Win, key: KeyEvent) -> bool {
         let (draft, source) = (&mut app.pages.add_existing, app.source.as_ref());
         match (win.sel, key.code) {

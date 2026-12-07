@@ -34838,7 +34838,7 @@ what = """In kapel-runs, new module npmdeps.rs: when package.json declares depen
 id = "U-3152"
 item = "P-099"
 title = "Gate prepare installs the Python dependencies of a project and the steps use them"
-deps = ["U-3147", "U-3150"]
+deps = ["U-3147", "U-3223"]
 files = ["crates/kapel-runs/src/local.rs", "crates/kapel-runs/src/prepare.rs", "crates/kapel-runs/src/sandbox.rs"]
 size = 100
 check = "cargo test -p kapel-runs"
@@ -35184,7 +35184,7 @@ what = """add_unit in centerplan.rs adds the unit of a small edit with no depend
 id = "U-3183"
 item = "P-100"
 title = "End to end: edit units come only from queued commits and start after the origin"
-deps = ["U-3181", "U-3182", "U-3165"]
+deps = ["U-3224", "U-3182", "U-3165"]
 files = ["crates/kapel/tests/edit_converge.rs"]
 size = 90
 check = "cargo test -p kapel --test edit_converge"
@@ -35523,3 +35523,167 @@ files = ["crates/kapel/src/wire_steps.rs"]
 size = 55
 check = "cargo test -p kapel -- plan_"
 what = """R-111, R-113: the plan coverage refusal asks a plan item for every tested requirement, also for behaviour an existing project's code already has. For a project whose registry card is of kind Existing (the lookup wire_basereview.rs uses), skip the requirement ids listed in .kapel/recovered.toml (kapel_reqs::recovered::parse). A requirement beyond the recovered ones still needs an item; a New project is unchanged. Tests: an Existing project with recovered R-001 and no item passes the Plan step; the same documents in a New project are refused; an Existing project's requirement not in recovered.toml without an item is refused."""
+
+# ---------- units added by a sub-center for item P-099: SC-157: the resolved lock is kept (planning pass 5, item 1) and the Skeleton text on dependencies
+
+[[unit]]
+id = "U-3214"
+item = "P-099"
+title = "The uv lock the gate resolved is kept with the venv and written into a clone without one"
+deps = ["U-3176"]
+files = ["crates/kapel-runs/src/pyuv.rs"]
+size = 60
+check = "cargo test -p kapel-runs"
+what = """pyuv.rs: `uv sync` without a lock writes uv.lock into the checked folder only on the first install; with a cached venv sync returns before uv runs, so later clones have no lock. Keep the resolved uv.lock in the store next to the venv (written before the done mark) and, when the folder has no uv.lock, copy it in on a cached venv too. Compute the venv's fingerprint before any copy. Never write over a file or through a link at <folder>/uv.lock. Test that fails before: a second folder without a lock gets it from the cache."""
+
+[[unit]]
+id = "U-3215"
+item = "P-099"
+title = "The npm lock the gate resolved is kept and written into a clone without one"
+deps = ["U-3153"]
+files = ["crates/kapel-runs/src/npmdeps.rs"]
+size = 60
+check = "cargo test -p kapel-runs"
+what = """npmdeps.rs: keep the package-lock.json npm wrote in the store copy and, when the folder has none, copy it into the folder, on a cached install too. Compute the fingerprint before any copy; never write over a file or through a link. Test that fails before: a second folder without a lock gets it."""
+
+[[unit]]
+id = "U-3216"
+item = "P-099"
+title = "A session install leaves no new lock file in the unit folder"
+deps = ["U-3160", "U-3214", "U-3215"]
+files = ["crates/kapel-runs/src/sessiondeps.rs"]
+size = 40
+check = "cargo test -p kapel-runs"
+what = """sessiondeps.rs: gate prepare writes a resolved uv.lock or package-lock.json into a folder that has none; in a session's unit folder that would make an untracked file the executor commits or a dirty tree. After installing, remove each of the two lock files that was not there before the call. Test that fails before."""
+
+[[unit]]
+id = "U-3217"
+item = "P-099"
+title = "The Skeleton step text says where dependencies are declared"
+deps = ["U-3132", "U-3204"]
+files = ["crates/kapel/src/stepnotes.rs"]
+size = 30
+check = "cargo test -p kapel stepnotes"
+what = """kapel stepnotes.rs, the Skeleton step note: third-party dependencies, the test runner included, are declared in the project's own list (Python: pyproject.toml or requirements*.txt; TypeScript: package.json, devDependencies included); the gate installs prebuilt packages from that list without package build scripts, and nothing else is installed."""
+
+# ---------- units added by a sub-center for item P-092: SC-150: planning pass 5, center decisions on declared packages without a lock
+
+[[unit]]
+id = "U-3218"
+item = "P-092"
+title = "Declared packages without a lock are green with a note, never without a result (R-158)"
+deps = ["U-3129"]
+files = ["templates/default-system/checks/dependency_audit.sh", "templates/default-system/checks/dependency_age.sh", "crates/kapel/src/defaultsystem.rs"]
+size = 60
+check = "cargo test -p kapel defaultsystem"
+what = """Since the nothing-to-analyse change, dependency_audit.sh and dependency_age.sh exit 69 for a manifest that declares third-party packages without a lock file (pyproject with a dev dependency group naming pytest), which fails the Skeleton step of every new Python or TypeScript project. For a manifest (pyproject.toml, package.json, Cargo.toml) with declared packages and no lock: exit 0 with a note naming the unchecked packages; never 69. Tests that fail before the fix."""
+
+[[unit]]
+id = "U-3219"
+item = "P-092"
+title = "The dependency checks read a lock the gate prepared and say so (R-158)"
+deps = ["U-3218", "U-3152", "U-3153"]
+files = ["templates/default-system/checks/dependency_audit.sh", "templates/default-system/checks/dependency_age.sh", "crates/kapel/src/defaultsystem.rs"]
+size = 70
+check = "cargo test -p kapel defaultsystem"
+what = """Gate prepare writes the lock it resolved into the clone. dependency_audit.sh and dependency_age.sh judge a lock file that git does not track like any other and print the note 'unlocked: versions as prepared by the gate'. A manifest with declared packages and nothing prepared (no lock file at all) then gives no result (exit 69 with the reason and the missing-tool report line). Read what the gate prepare units for Python and node really write, and follow it; if they write no lock file, stop and say so."""
+
+[[unit]]
+id = "U-3220"
+item = "P-092"
+title = "Dependencies declared only in setup.py give no result with that reason (R-158)"
+deps = ["U-3218"]
+files = ["templates/default-system/checks/dependency_audit.sh", "templates/default-system/checks/dependency_age.sh", "crates/kapel/src/defaultsystem.rs"]
+size = 60
+check = "cargo test -p kapel defaultsystem"
+what = """setup.py is never run to learn dependencies. The dependency checks read install_requires of setup.cfg when present and treat those names like declared manifest packages; a Python project whose dependencies could only be in setup.py (setup.py present, no setup.cfg, pyproject.toml, requirements*.txt or lock) gives no result with the reason 'dependencies declared only in setup.py'."""
+
+# ---------- units added by a sub-center for item P-089: SC-146: nothing-to-analyse offers only switching off (center decision)
+
+[[unit]]
+id = "U-3221"
+item = "P-089"
+title = "The nothing-to-analyse item offers only switching the check off"
+deps = ["U-3138"]
+files = ["templates/default-system/checks/static_analysis.sh", "templates/default-system/checks/dependency_audit.sh", "templates/default-system/checks/dependency_age.sh", "crates/kapel/src/defaultsystem.rs", "crates/kapel-env/src/toolneed.rs", "crates/kapel/src/wire_toolmiss.rs", "crates/kapel-pages/src/notices.rs", "crates/kapel-pages/src/answer.rs", "crates/kapel-tui/src/pages/notices.rs"]
+size = 90
+check = "cargo test -p kapel-pages"
+what = """Center decision (Planning pass 5, item 2): for the missing-tool item 'nothing-to-analyse' there is nothing to install: offer only switching the check off with a reason. The three scripts static_analysis.sh, dependency_audit.sh and dependency_age.sh all report the same name, so the setting cannot be told: report 'nothing-to-analyse-static' from static_analysis.sh and 'nothing-to-analyse-dependencies' from the two dependency scripts, add both to the table of kapel-env toolneed.rs (static_analysis, dependency_audit), fix the tests that expect the old name. For these names the item title (wire_toolmiss.rs) says no install, notices.rs lists only 'Switch the check off', and answer.rs takes that one answer as the switch with the owner's reason; the window must still ask the reason (see kapel-tui live/notices.rs and pages/notices.rs: they ask it for choice index 1 today, so keep the answer at index 1 or make the window ask for the option named 'Switch the check off'). Tests that fail before."""
+
+# ---------- cut of U-3150 by the center: over size: about 264 added lines. U-3150 dropped; its draft is on unit/U-3150.
+
+[[unit]]
+id = "U-3222"
+item = "P-099"
+title = "The pip requirement list is written from the declared lists"
+deps = ["U-3176"]
+files = ["crates/kapel-runs/src/pyreqs.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """New module pyreqs.rs of kapel-runs: the `list` and `entry` functions of the draft pylist.rs (requirement specifiers with their --hash options from requirements*.txt and pyproject; the project itself and -r of a file already read are skipped; a relative .whl inside the folder is made absolute; every other option, URL or path is an error naming the line), with the refused-lines and pyproject tests. Under 150 added lines."""
+
+[[unit]]
+id = "U-3223"
+item = "P-099"
+title = "venv and pip install route for a project without uv or without pyproject.toml"
+deps = ["U-3222"]
+files = ["crates/kapel-runs/src/pylist.rs", "crates/kapel-runs/src/pyuv.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """New module pylist.rs of kapel-runs: `sync` of the draft, using pyreqs.rs: python3 -I -m venv and pip --isolated install --only-binary=:all: -r when uv is not on the host path; uv venv and uv pip install --only-binary :all: when uv is there but there is no pyproject.toml; same venv folder, done mark, lock and log as pyuv.rs (reuse them). Fake-runner test of both routes; the real local-wheel install test if it fits under 150 added lines, else a short one."""
+
+# ---------- cut of U-3181 by the center: an old test of the batch review outside the unit files expects the old behaviour. U-3181 dropped; its draft is on unit/U-3181.
+
+[[unit]]
+id = "U-3224"
+item = "P-100"
+title = "Only a commit that enters the merge queue makes edit proposals"
+deps = ["U-3164"]
+files = ["crates/kapel-wire/src/gated.rs", "crates/kapel/src/batchanswer.rs"]
+size = 40
+check = "cargo test -p kapel-wire gated"
+what = """gated() records the review findings only when the unit settled into the merge queue (CommitSettled::Settled(UnitStatus::InMergeQueue)). A commit with a red gate, a rejected review or one still waiting for a further system makes no edit_proposed, no project_note and no inbox item. The test a_batch_reviewer_gives_each_unit_its_own_verdict_and_a_dropped_one_none in crates/kapel/src/batchanswer.rs expects an edit proposal for the unit whose verdict is fail: change that expectation to no proposal, keeping the rest of the test. The draft already holds the change in gated.rs with its test."""
+
+# ---------- units added by a sub-center for item P-093: SC-149: a plan whose units can never start passes the Plan step
+
+[[unit]]
+id = "U-3225"
+item = "P-093"
+title = "The Plan step refuses unknown dependencies, dependency cycles and duplicate ids"
+deps = ["U-3203", "U-3213"]
+files = ["crates/kapel/src/wire_steps.rs"]
+size = 60
+check = "cargo test -p kapel -- plan_"
+what = """R-034, R-037: a plan with a dependency on an id that is no unit, a dependency cycle or two units of one id passes the Plan step, and those units and all behind them wait for ever. At the Plan step run kapel_plan::validate_plan and refuse for unknown dependencies, cycles and duplicate ids, naming each one with its unit (for example: unit U-003: dependency P-002 is not a unit of the plan). Other issues keep their current handling. Tests that fail before the fix: each of the three refuses; the valid sample plan passes."""
+
+# ---------- units added by a sub-center for item P-051: SC-160: non-blocking review notes of the hand-in diff checks (R-051)
+
+[[unit]]
+id = "U-3226"
+item = "P-051"
+title = "R-050: a diff send back is journalled"
+deps = []
+files = ["crates/kapel/src/handindiff.rs"]
+size = 60
+check = "cargo test -p kapel handindiff"
+what = """In crates/kapel/src/handindiff.rs the SendBack answer also records one program event diff_sent_back of the unit with the commit, the session number and the names of the failed steps, so the journal shows why the session went on. Add a test that fails before the change; also assert that a second session of the same unit gets its own send back, and that the steps inside a Red signal name the failed step."""
+
+[[unit]]
+id = "U-3227"
+item = "P-051"
+title = "R-050: a diff red signal with no failed step is refused"
+deps = []
+files = ["crates/kapel-wire/src/gated.rs", "crates/kapel-wire/src/buildloop.rs"]
+size = 40
+check = "cargo test -p kapel-wire"
+what = """In crates/kapel-wire/src/gated.rs diff_red refuses steps that are all green (no step with an exit other than 0) before it records anything, with a LoopError of buildloop.rs: such a signal would end the run red while the gate_result says green and the unit counter would not count it. Test that fails before the change: refused, no event recorded."""
+
+[[unit]]
+id = "U-3228"
+item = "P-051"
+title = "R-035: the size step name is shared, not written twice"
+deps = ["U-3226"]
+files = ["crates/kapel-wire/src/sizegate.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel/src/handindiff.rs"]
+size = 10
+check = "cargo test -p kapel handindiff"
+what = """Make SIZE_STEP of crates/kapel-wire/src/sizegate.rs public (the module too if needed) and use it in crates/kapel/src/handindiff.rs instead of the literal "unit size". Behaviour does not change; existing tests keep passing."""

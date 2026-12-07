@@ -96,7 +96,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn the_sbom_script_lists_the_locked_packages_and_refuses_a_folder_without_lock() -> Result<(), String> {
+    fn the_sbom_script_lists_the_locked_packages() -> Result<(), String> {
         use std::process::Command;
         let dir = std::env::temp_dir().join(format!("kapel-sbom-{}", std::process::id()));
         std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
@@ -107,9 +107,6 @@ mod tests {
                 .current_dir(&dir)
                 .output()
         };
-        let missing = run().map_err(|x| x.to_string())?;
-        assert_eq!(missing.status.code(), Some(1));
-        assert!(String::from_utf8_lossy(&missing.stdout).contains("no lock file"));
         let lock = "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"serde\"\nversion = \"1.0.200\"\n";
         std::fs::write(dir.join("Cargo.lock"), lock).map_err(|x| x.to_string())?;
         let out = run().map_err(|x| x.to_string())?;
@@ -119,6 +116,77 @@ mod tests {
         assert!(bom.contains("\"bomFormat\": \"CycloneDX\"") && bom.contains("\"specVersion\": \"1.5\""));
         assert!(bom.contains("\"name\": \"serde\", \"version\": \"1.0.200\""), "{bom}");
         assert!(bom.contains("\"name\": \"app\""), "{bom}");
+        assert!(!bom.contains("kapel:lock"), "{bom}");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_sbom_script_marks_a_folder_without_lock_as_unlocked() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("kapel-sbom-open-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        let write = |name: &str, text: &str| {
+            let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().unwrap_or(&dir)).map_err(|x| x.to_string())?;
+            std::fs::write(path, text).map_err(|x| x.to_string())
+        };
+        let run = || {
+            let out = std::process::Command::new("bash")
+                .arg("-c")
+                .arg(CHECKS[0].1)
+                .current_dir(&dir)
+                .output()
+                .map_err(|x| x.to_string())?;
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && said.starts_with("note: no lock file"), "{said}");
+            assert!(said.trim().ends_with("\nfile: sbom.json"), "{said}");
+            std::fs::read_to_string(dir.join("sbom.json")).map_err(|x| x.to_string())
+        };
+        let named = |name: &str| format!("{{\"type\": \"library\", \"name\": \"{name}\"}}");
+        let bom = run()?;
+        assert!(
+            bom.contains("{\"name\": \"kapel:lock\", \"value\": \"unlocked\"}"),
+            "{bom}"
+        );
+        assert!(!bom.contains("library"), "{bom}");
+        write(
+            "package.json",
+            r#"{"name":"app","version":"1.0.0","dependencies":{"left-pad":"^1","mine":"file:../mine"},"devDependencies":{"@types/node":"*"}}"#,
+        )?;
+        write(
+            "pyproject.toml",
+            "[project]\nname = \"app\"\ndependencies = [\n  \"uvicorn[standard]>=0.2\", # web]\n  \"anyio; python_version > '3'\",\n]\n",
+        )?;
+        write(
+            "Cargo.toml",
+            "[package]\nname = \"app\"\n[dependencies]\nserde = \"1\"\nlocal = { path = \"l\" }\nold = { package = \"rand\", version = \"1\" }\n[dev-dependencies.tempfile]\nversion = \"3\"\n",
+        )?;
+        let bom = run()?;
+        for name in [
+            "left-pad",
+            "@types/node",
+            "uvicorn",
+            "anyio",
+            "serde",
+            "rand",
+            "tempfile",
+        ] {
+            assert!(bom.contains(&named(name)), "{name}: {bom}");
+        }
+        assert_eq!(bom.matches("library").count(), 7, "{bom}");
+        write(
+            ".venv/lib/python3/site-packages/idna-3.7.dist-info/METADATA",
+            "Name: idna\nVersion: 3.7\n\nVersion: 0\n",
+        )?;
+        write(
+            "node_modules/@s/p/package.json",
+            "{\n  \"name\": \"@s/p\",\n  \"version\": \"2.0.1\"\n}\n",
+        )?;
+        let bom = run()?;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(bom.contains("\"name\": \"idna\", \"version\": \"3.7\""), "{bom}");
+        assert!(bom.contains("\"name\": \"@s/p\", \"version\": \"2.0.1\""), "{bom}");
+        assert_eq!(bom.matches("library").count(), 2, "{bom}");
         Ok(())
     }
 
