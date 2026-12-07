@@ -2,8 +2,27 @@
 # Reads Cargo.lock and requirements*.txt files and refuses dependencies named in the advisory list.
 # The list is a file named by KAPEL_ADVISORY_LIST with lines package|version|severity|id (version exact or *).
 list="${KAPEL_ADVISORY_LIST:-}"
+# Prints "package version line" for each dependency of a file.
+dependencies() {
+  case "$1" in
+    *Cargo.lock)
+      awk '{sub(/\r$/, "")} /^name = /{gsub(/"/, "", $3); n=$3; l=NR} /^version = /&&n!=""{gsub(/"/, "", $3); print n, $3, l; n=""}' "$1" ;;
+    *)
+      awk -F'==' '{sub(/\r$/, "")} /^[A-Za-z0-9_.-]+==/{v=$2; sub(/[ ;#].*/, "", v); print $1, v, NR}' "$1" ;;
+  esac
+}
+# 69 is the missing-tool exit code: no result.
+no_result() {
+  [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: advisory-list" >>"$KAPEL_TOOL_REPORT"
+  exit 69
+}
 if [ -z "$list" ]; then
-  echo 'note: dependency audit not run: no advisory list prepared'
+  while IFS= read -r -d '' file; do
+    if [ -f "$file" ] && [ -n "$(dependencies "$file")" ]; then
+      echo 'note: dependency audit not run: no advisory list prepared'
+      no_result
+    fi
+  done < <(find . \( -name Cargo.lock -o -name 'requirements*.txt' \) -not -path '*/target/*' -not -path '*/.git/*' -print0 | sort -z)
   exit 0
 fi
 if [ ! -r "$list" ] || [ -d "$list" ]; then
@@ -15,15 +34,6 @@ found=0
 report() {
   echo "finding: $1:$2 | $3 $4 is in advisory $5"
   found=1
-}
-# Prints "package version line" for each dependency of a file.
-dependencies() {
-  case "$1" in
-    *Cargo.lock)
-      awk '{sub(/\r$/, "")} /^name = /{gsub(/"/, "", $3); n=$3; l=NR} /^version = /&&n!=""{gsub(/"/, "", $3); print n, $3, l; n=""}' "$1" ;;
-    *)
-      awk -F'==' '{sub(/\r$/, "")} /^[A-Za-z0-9_.-]+==/{v=$2; sub(/[ ;#].*/, "", v); print $1, v, NR}' "$1" ;;
-  esac
 }
 while IFS= read -r -d '' file; do
   [ -f "$file" ] || continue
