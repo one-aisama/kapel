@@ -473,8 +473,6 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
         Ok(())
     }
 
-    // Unix only: the programs of a device are probed with `sh`.
-    #[cfg(unix)]
     #[test]
     fn a_run_waits_for_what_this_device_lacks() -> Outcome {
         let dir = temp("wait");
@@ -490,9 +488,29 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
             (r#"{"os":"windows"}"#, true),
             (r#"{"device":"dev-a"}"#, true),
             (r#"{"min_memory_mb":1025}"#, true),
+            // A bad name is refused before any program is asked.
+            (r#"{"programs":["not a name"]}"#, true),
+        ] {
+            let parsed = Requirements::from_json(needs).map_err(|e| format!("{e:?}"))?;
+            assert_eq!(harness.must_wait("U-1", &parsed), waits, "{needs}");
+        }
+        Ok(())
+    }
+
+    // Unix only: the programs of a device are probed with `sh`.
+    #[cfg(unix)]
+    #[test]
+    fn a_run_waits_for_a_program_this_device_lacks() -> Outcome {
+        let dir = temp("wait-programs");
+        let mut harness = harness(&dir, "claude")?;
+        harness.facts = Some(Facts {
+            os: Os::Linux,
+            memory_mb: 1024,
+            programs: BTreeMap::new(),
+        });
+        for (needs, waits) in [
             (r#"{"programs":["sh","claude"]}"#, false),
             (r#"{"programs":["sh","kapel-no-such-program"]}"#, true),
-            (r#"{"programs":["not a name"]}"#, true),
         ] {
             let parsed = Requirements::from_json(needs).map_err(|e| format!("{e:?}"))?;
             assert_eq!(harness.must_wait("U-1", &parsed), waits, "{needs}");

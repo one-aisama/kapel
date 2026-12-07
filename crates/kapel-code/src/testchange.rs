@@ -167,4 +167,21 @@ mod tests {
         assert_eq!(found, [Weakening::Skipped("t.py::skeleton".into())]);
         Ok(())
     }
+
+    #[test]
+    fn deleted_placeholder_replaced_by_an_existing_test_is_reported() -> Result<(), SignsError> {
+        let [placeholder] = at("tests/test_skeleton.py", PLACEHOLDER);
+        let [real] = at("tests/test_add.py", REAL);
+        let found = python_change(&[placeholder, real], &at("tests/test_add.py", REAL))?;
+        let deleted = Weakening::Deleted("tests/test_skeleton.py::starts".into());
+        assert_eq!(found, [deleted]);
+        Ok(())
+    }
+
+    #[test]
+    fn placeholder_named_by_the_test_only_is_not_weakening() -> Result<(), SignsError> {
+        let old = at("tests/test_run.py", "def test_skeleton():\n    assert run()\n");
+        assert!(python_change(&old, &at("tests/test_run.py", REAL))?.is_empty());
+        Ok(())
+    }
 }

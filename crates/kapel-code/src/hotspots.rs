@@ -4,6 +4,23 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
 
+/// How many of the latest commits `read_log` reads.
+const LOG_LIMIT: usize = 2000;
+
+/// Path segments that hold vendored or generated files.
+const SKIPPED_DIRS: [&str; 7] = [
+    "vendor",
+    "vendored",
+    "third_party",
+    "node_modules",
+    "generated",
+    "target",
+    "dist",
+];
+
+/// Parts of a file name that mark a generated or minified file.
+const SKIPPED_NAMES: [&str; 4] = [".generated.", "_generated.", ".min.", ".pb."];
+
 /// A file path and the number of commits that changed it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct HotSpot {
@@ -34,7 +51,36 @@ pub fn from_log(log: &str, top: usize) -> Vec<HotSpot> {
     spots
 }
 
-/// Runs `git log --name-only --pretty=format:` in the repository and returns its output.
+/// Like `from_log`, but counts only the files of the stack: the extension (without
+/// the dot) is in `extensions` and the path is not vendored or generated.
+pub fn from_log_of(log: &str, top: usize, extensions: &[String]) -> Vec<HotSpot> {
+    let kept: Vec<&str> = log.lines().filter(|line| is_stack_file(line, extensions)).collect();
+    from_log(&kept.join("\n"), top)
+}
+
+fn is_stack_file(path: &str, extensions: &[String]) -> bool {
+    let file = Path::new(path);
+    let (Some(name), Some(extension)) = (file.file_name(), file.extension()) else {
+        return false;
+    };
+    let name = name.to_string_lossy();
+    extensions.iter().any(|wanted| extension == wanted.as_str())
+        && !path.split('/').any(|part| SKIPPED_DIRS.contains(&part))
+        && !SKIPPED_NAMES.iter().any(|mark| name.contains(mark))
+}
+
+/// The arguments `read_log` gives to git.
+fn log_args() -> [String; 5] {
+    [
+        "log".to_string(),
+        "-n".to_string(),
+        LOG_LIMIT.to_string(),
+        "--name-only".to_string(),
+        "--pretty=format:".to_string(),
+    ]
+}
+
+/// Runs `git log -n 2000 --name-only --pretty=format:` in the repository and returns its output.
 pub fn read_log(repo: &Path) -> Result<String, String> {
     if repo.to_string_lossy().starts_with('-') {
         return Err("repository path starts with '-'".to_string());
@@ -42,7 +88,7 @@ pub fn read_log(repo: &Path) -> Result<String, String> {
     let output = Command::new("git")
         .arg("-C")
         .arg(repo)
-        .args(["log", "--name-only", "--pretty=format:"])
+        .args(log_args())
         .output()
         .map_err(|error| format!("cannot run git: {error}"))?;
     if !output.status.success() {
@@ -80,6 +126,35 @@ mod tests {
     fn empty_log_gives_none() {
         assert!(from_log("", 5).is_empty());
         assert!(from_log("\n\n", 5).is_empty());
+    }
+
+    #[test]
+    fn only_stack_files_count() {
+        let log = "Cargo.lock\nvendor/a.rs\nx/vendored/a.rs\nthird_party/a.rs\n\
+                   node_modules/a.rs\ngenerated/a.rs\ntarget/a.rs\ndist/a.rs\n\
+                   a.generated.rs\na_generated.rs\na.min.rs\na.pb.rs\nlogo.png\n\
+                   main.py\nMakefile\nsrc/vendor.rs\n";
+        let spots = from_log_of(log, 20, &["rs".to_string()]);
+        assert_eq!(
+            spots,
+            [HotSpot {
+                path: "src/vendor.rs".into(),
+                changes: 1
+            }]
+        );
+    }
+
+    #[test]
+    fn top_counts_only_kept_paths() {
+        let log = "Cargo.lock\nCargo.lock\nCargo.lock\nb.rs\nb.rs\na.ts\n";
+        let spots = from_log_of(log, 2, &["rs".to_string(), "ts".to_string()]);
+        let paths: Vec<&str> = spots.iter().map(|s| s.path.as_str()).collect();
+        assert_eq!(paths, ["b.rs", "a.ts"]);
+    }
+
+    #[test]
+    fn log_is_limited() {
+        assert_eq!(log_args()[1..3], ["-n", "2000"]);
     }
 
     #[test]

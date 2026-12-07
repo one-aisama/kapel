@@ -160,11 +160,12 @@ pub(crate) fn quarantined(events: &[Recorded], project: &str) -> FromJournal {
     }
 }
 
-/// Judges the red steps of `run` that name failing tests by the known red (R-112). A step with
-/// only known failures turns green and the steps after it run; each judgment is told as a note.
+/// Judges the red steps of `run` that name failing tests by the quarantined tests (R-150) and the
+/// known red (R-112). A step with only such failures turns green and the steps after it run; each
+/// judgment is told as a note.
 fn judge_known(
     run: &mut GateRun,
-    known: &KnownRed,
+    (quarantined, known): (&[String], &KnownRed),
     (folder, steps, limiter, sandbox): (&Path, &[Step], &Limiter, &Sandbox),
     (stop, started): (Option<&AtomicBool>, Option<&Sender<String>>),
     told: Option<(&Sender<Told>, &str, &str)>,
@@ -181,9 +182,10 @@ fn judge_known(
         if outcome_of(step.exit) != RunOutcome::Red || failing.is_empty() {
             return;
         }
-        let new = known.new_failures(&failing);
+        let mut new = known.new_failures(&failing);
+        new.retain(|name| !quarantined.contains(name));
         let (what, names) = if new.is_empty() {
-            ("only known failures", &failing)
+            ("only quarantined or known failures", &failing)
         } else {
             ("new failures", &new)
         };
@@ -203,7 +205,7 @@ fn judge_known(
         if !new.is_empty() {
             return;
         }
-        step.exit = known.step_exit(step.exit, &failing);
+        step.exit = Some(0);
         let rest = run_gate_telling(folder, &steps[at + 1..], limiter, sandbox, stop, started);
         run.gate.steps.truncate(at + 1);
         run.gate.steps.extend(rest.gate.steps);
@@ -216,6 +218,8 @@ fn judge_known(
     }
 }
 
+const NO_TABLE: &str = "mutants: wanted by the setting, but the project file has no [mutants] table; none run";
+
 /// [`spawn_gate`] whose owner can receive on the other end of `started` the name of each step
 /// just before it starts (R-104). The channel closes when the gate thread ends. Each of the
 /// `suites` among the steps runs in parts, and their times are kept in `units` (R-071). The
@@ -223,8 +227,9 @@ fn judge_known(
 /// list command gives a busy report with no step run, as a busy step does (R-072). With
 /// `mutants`, a green gate gets one more step that runs them in the same clone (R-056), unless
 /// `pick` says the unit gets none; the reason is then a note of the check `mutants` (R-154).
+/// Without `mutants`, a unit that a declared setting gives mutants gets a note that none ran.
 /// With quarantined tests, each step gets in `KAPEL_QUARANTINED` the file of their names (R-150).
-/// With a known red, the red steps are judged by [`judge_known`].
+/// With quarantined tests or a known red, the red steps are judged by [`judge_known`].
 #[allow(clippy::too_many_arguments, reason = "each is one input of the gate thread")]
 pub(crate) fn spawn_gate_telling(
     repo: PathBuf,
@@ -254,7 +259,7 @@ pub(crate) fn spawn_gate_telling(
             project: Some(project.clone()),
             ..crate::wingate::sandbox()
         };
-        if let Some(names) = from_journal.quarantined {
+        if let Some(names) = &from_journal.quarantined {
             let file = folder.join(".git").join("kapel-quarantined");
             let lines: String = names.iter().map(|name| format!("{name}\n")).collect();
             if let Err(error) = std::fs::write(&file, lines) {
@@ -282,15 +287,18 @@ pub(crate) fn spawn_gate_telling(
             return unrun(&steps, true);
         }
         let mut steps = expanded;
-        if findings.is_some() || from_journal.known.is_some() {
+        let out = from_journal.quarantined.unwrap_or_default();
+        let judged = !out.is_empty() || from_journal.known.is_some();
+        if findings.is_some() || judged {
             steps = findingsjournal::keeping_output(steps);
         }
         let (stop, started) = (Some(&*cancel), started.as_ref());
         let mut run = run_gate_telling(&folder, &steps, &limiter, &sandbox, stop, started);
-        if let Some(known) = &from_journal.known {
+        if judged {
+            let by = (out.as_slice(), &from_journal.known.unwrap_or_default());
             let at = (folder.as_path(), steps.as_slice(), &limiter, &sandbox);
             let told = findings.as_ref().map(|to| (to, unit.as_str(), commit.as_str()));
-            judge_known(&mut run, known, at, (stop, started), told);
+            judge_known(&mut run, by, at, (stop, started), told);
         }
         suites.keep_times(&folder, &units);
         if let Some(to) = &findings {
@@ -301,7 +309,12 @@ pub(crate) fn spawn_gate_telling(
         }
         let green = run.gate.outcome() == RunOutcome::Green;
         let changed = base_of(&units, &unit).and_then(|base| crate::touched::changed(&repo, &base, &commit));
-        let why = pick.skipped(changed.as_deref()).filter(|_| green && mutants.is_some());
+        let why = match (&mutants, pick.skipped(changed.as_deref())) {
+            (Some(_), why) => why,
+            (None, None) if pick.declared => Some(NO_TABLE.to_owned()),
+            (None, _) => None,
+        };
+        let why = why.filter(|_| green);
         if let Some(why) = why {
             // A feed that is gone journals nothing any more.
             if let Some(to) = &findings {
@@ -696,6 +709,7 @@ mod tests {
             let pick = MutantPick {
                 value: "sensitive_paths".to_owned(),
                 sensitive: vec![sensitive.to_owned()],
+                declared: true,
             };
             let (repo, steps) = (temp.0.join("repo"), vec![step("check", "true", false, 30)]);
             let (unit, commit) = ("U-1".to_owned(), commit.clone());
@@ -1079,6 +1093,8 @@ mod tests {
             quarantined(core.events_after(0), "demo").quarantined,
             Some(vec!["t1".to_owned()])
         );
+        assert!(MutantPick::read(core.events_after(0), "demo", &[]).declared);
+        assert!(!MutantPick::read(&[], "demo", &[]).declared);
         let all = effective_settings(core.events_after(0), "demo")?;
         let settings: Vec<_> = all.into_iter().map(|one| one.setting).collect();
         let off = Value::Text("off".to_owned());
@@ -1099,15 +1115,30 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn five_known_failures_are_green_and_a_sixth_is_red_and_named() -> Result<(), Box<dyn std::error::Error>> {
+    fn only_quarantined_or_known_failures_are_green_and_another_is_red_and_named()
+    -> Result<(), Box<dyn std::error::Error>> {
         let temp = Temp::new("knownred")?;
         let commit = temp.git(&["rev-parse", "HEAD"])?;
         let five = ["a", "b", "c", "d", "e"].map(str::to_owned);
-        for (extra, exits, note) in [
-            ("", [Some(0), Some(0)], "step test: only known failures: a, b, c, d, e"),
-            (" f", [Some(1), None], "step test: new failures: f"),
+        let one = Some(vec!["q".to_owned()]);
+        let known = Some(KnownRed::from_names(&five));
+        let green = [Some(0), Some(0)];
+        let red = [Some(1), None];
+        let only = "step test: only quarantined or known failures:";
+        for (quarantined, known, failing, exits, note) in [
+            (None, known.clone(), "a b c d e", green, format!("{only} a, b, c, d, e")),
+            (
+                None,
+                known.clone(),
+                "a b c d e f",
+                red,
+                "step test: new failures: f".to_owned(),
+            ),
+            (one.clone(), None, "q", green, format!("{only} q")),
+            (one.clone(), None, "q f", red, "step test: new failures: f".to_owned()),
+            (one, known, "q a", green, format!("{only} q, a")),
         ] {
-            let script = format!("for n in a b c d e{extra}; do echo \"test-outcome: $n | fail\"; done; exit 1");
+            let script = format!("for n in {failing}; do echo \"test-outcome: $n | fail\"; done; exit 1");
             let (to, from) = std::sync::mpsc::channel();
             let thread = spawn_gate_telling(
                 temp.0.join("repo"),
@@ -1123,10 +1154,7 @@ mod tests {
                 Some(to),
                 None,
                 MutantPick::default(),
-                FromJournal {
-                    quarantined: None,
-                    known: Some(KnownRed::from_names(&five)),
-                },
+                FromJournal { quarantined, known },
             );
             let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
             let got: Vec<_> = gate.steps.iter().map(|one| one.exit).collect();
@@ -1139,6 +1167,50 @@ mod tests {
                 })
                 .collect();
             assert_eq!(notes, [note]);
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_declared_setting_without_a_mutants_table_is_noted_and_an_undeclared_one_is_not()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new("notable")?;
+        let commit = temp.git(&["rev-parse", "HEAD"])?;
+        for (declared, want) in [(true, vec![NO_TABLE.to_owned()]), (false, Vec::new())] {
+            let (to, from) = std::sync::mpsc::channel();
+            let pick = MutantPick {
+                declared,
+                ..MutantPick::default()
+            };
+            let thread = spawn_gate_telling(
+                temp.0.join("repo"),
+                temp.0.join("units"),
+                "U-1".to_owned(),
+                commit.clone(),
+                vec![step("check", "true", false, 30)],
+                Limiter::default(),
+                "demo".to_owned(),
+                Arc::default(),
+                None,
+                Suites::default(),
+                Some(to),
+                None,
+                pick,
+                FromJournal::default(),
+            );
+            let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
+            assert_eq!(gate.outcome(), RunOutcome::Green);
+            let notes: Vec<_> = from
+                .try_iter()
+                .filter_map(|told| match told {
+                    Told::Findings(found) if found.check == "mutants" => {
+                        found.findings.into_iter().next().map(|one| one.text)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(notes, want, "{declared}");
         }
         Ok(())
     }

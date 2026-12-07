@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use crate::feed::write;
 use crate::gatejob::SYSTEM_CHECK;
 use crate::gatenotice;
+use crate::quarantineact::quarantine_unstable;
 use crate::recover::program_event;
 use crate::stepoutput::{run_step, tail};
 
@@ -256,6 +257,7 @@ impl FindingsJournal {
     /// Journals an event check_findings for each red check and gate_step_output for each red step
     /// sent so far; the journal replaces secrets.
     pub(crate) fn record(&self, core: &mut Core, project: &str) {
+        let mut tested = false;
         for told in self.receiver.try_iter() {
             let found = match told {
                 Told::Findings(found) => found,
@@ -265,6 +267,7 @@ impl FindingsJournal {
                     event.data = Some(data);
                     event.commit = Some(one.commit);
                     write(core, event);
+                    tested = true;
                     continue;
                 }
                 Told::Ended(end) => {
@@ -290,6 +293,9 @@ impl FindingsJournal {
             event.data = Some(data);
             event.commit = Some(found.commit);
             write(core, event);
+        }
+        if tested && let Err(error) = quarantine_unstable(core, project) {
+            eprintln!("kapel: no quarantine of unstable tests: {error}");
         }
     }
 }

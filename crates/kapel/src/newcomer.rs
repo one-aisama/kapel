@@ -48,7 +48,7 @@ pub(crate) fn newcomer(
     })
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::serve::{ServeOptions, build_driver, pages_built};
@@ -64,12 +64,7 @@ mod tests {
         let browsed = dir.join("fresh");
         std::fs::create_dir_all(&browsed)?;
         let folder = browsed.join("parent/project");
-        let claude = dir.join("claude");
-        // A child writes the script: no handle of this process can keep it busy when it is run.
-        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
-        let mut sh = std::process::Command::new("sh");
-        sh.args(["-c", write, "sh", "#!/bin/sh\nwhile read -r line; do :; done\n"]);
-        assert!(sh.arg(&claude).status()?.success());
+        let claude = crate::standin::install(&dir, "claude", "drain\n")?;
         let mut core = Core::open(&dir.join("journal.jsonl"))?;
         crate::firststart::prepare(&mut core)?;
         core.record(added_event(&Connection {
@@ -129,6 +124,8 @@ mod tests {
         Ok(())
     }
 
+    // Unix only: the stand-in ssh runs the remote command through a real shell (exec sh -c).
+    #[cfg(unix)]
     #[test]
     fn a_core_without_a_project_serves_a_project_created_on_an_ssh_device_at_once()
     -> Result<(), Box<dyn std::error::Error>> {

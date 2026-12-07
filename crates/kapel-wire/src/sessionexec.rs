@@ -4,6 +4,7 @@ use crate::buildloop::SubcenterAsk;
 use crate::centerapply::rework_note;
 use crate::linestart::{Executor, ExecutorStart, Rejected};
 use crate::rolemodel::system_role_models;
+use crate::rulegate;
 use crate::runestimate::unit_run_kind;
 use crate::sessionconn::on_connection;
 use crate::settingslog::settings_from_events;
@@ -43,14 +44,17 @@ fn setting_of_question(name: &str) -> String {
 }
 
 /// The added questions of the enabled `elements` whose setting `review_<name>_question` is on, and their
-/// security rules with ids.
+/// security rules with ids; an element of an optional setting only while that setting is on.
 pub fn additions_of(elements: &[Element], on: impl Fn(&str) -> bool) -> Additions {
     let mut added = Additions::default();
-    for element in elements.iter().filter(|e| e.kind == ElementKind::Rule && e.enabled) {
+    let rules = elements.iter().filter(|e| e.kind == ElementKind::Rule && e.enabled);
+    for element in rules.filter(|e| rulegate::applies(&e.id, &on)) {
         let text = element.text.trim().to_string();
         let id = element.id.clone();
         match element.id.strip_prefix("question-") {
-            Some(name) if on(&setting_of_question(name)) => added.questions.push(AddedQuestion { id, text }),
+            Some(name) if rulegate::setting_of(&id).is_some() || on(&setting_of_question(name)) => {
+                added.questions.push(AddedQuestion { id, text })
+            }
             Some(_) => {}
             None if element.class == Class::Security => added.security_rules.push((id, text)),
             None => {}
@@ -1705,6 +1709,25 @@ unit = [{ id = "U-001", item = "P-001", title = "One", files = [], size = 10, wh
         let off = additions_of(&elements, |name| name == "review_tests_question");
         assert_eq!(ids(&off), ["question-tests"]);
         assert_eq!(off.security_rules, on.security_rules);
+    }
+
+    #[test]
+    fn an_optional_rule_and_the_llm_question_reach_review_only_while_the_setting_is_on() {
+        let rule = |id: &str| Element {
+            id: id.into(),
+            kind: ElementKind::Rule,
+            class: Class::Security,
+            topic: Topic::Other,
+            enabled: true,
+            text: "text".into(),
+        };
+        let elements = [rule("question-llm"), rule("llm-output"), rule("personal-erase")];
+        let on = additions_of(&elements, |name| name == "llm_app");
+        let ids: Vec<_> = on.questions.iter().map(|q| q.id.as_str()).collect();
+        assert_eq!(ids, ["question-llm"]);
+        assert_eq!(on.security_rules, [("llm-output".to_string(), "text".to_string())]);
+        let off = additions_of(&elements, |name| name == "review_llm_question");
+        assert_eq!((off.questions, off.security_rules), (Vec::new(), Vec::new()));
     }
 
     #[test]

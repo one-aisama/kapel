@@ -1,10 +1,12 @@
 //! The Structure tab of a project: its parts, their works and the journal of finished works (R-127).
 
+use crate::jobs::jobs;
 use kapel_journal::state::STATUS_KIND;
 use kapel_journal::{Recorded, State};
-use kapel_link::{FinishedWork, Part, PartState, Structure, Work};
-use kapel_model::{ItemStatus, UnitStatus};
+use kapel_link::{FinishedWork, Job, JobKind, JobState, Part, PartState, Structure, Work};
+use kapel_model::{ItemStatus, Role, UnitStatus};
 use kapel_plan::{Item, ItemOutcome, PlanFile, Unit};
+use kapel_sessions::oldestopen::requests;
 use kapel_wire::itemstatus;
 use serde::Deserialize;
 use std::cmp::Reverse;
@@ -18,6 +20,8 @@ fn is_finished(status: UnitStatus) -> bool {
 pub fn structure(plan: &PlanFile, project: &str, events: &[Recorded]) -> Structure {
     let state = State::from_events(events);
     let statuses = itemstatus::of(plan, events, project);
+    let active = jobs(events, Some(project)).active;
+    let waits = |unit: &str| waits(events, &active, project, unit);
     let parts = plan.items.iter().map(|item| {
         let mut held = statuses.iter().filter(|(id, _)| *id == item.id);
         let held = held.find(|(_, s)| matches!(s, ItemStatus::Dropped | ItemStatus::Postponed));
@@ -25,12 +29,24 @@ pub fn structure(plan: &PlanFile, project: &str, events: &[Recorded]) -> Structu
             return held_part(item, *status, project, events);
         }
         let own = plan.units.iter().filter(|unit| unit.item == item.id);
-        part(item, own, project, &state)
+        part(item, own, project, &state, waits, word(item, project, events))
     });
     Structure {
         parts: parts.collect(),
         finished: finished(plan, project, events),
     }
+}
+
+/// The reason of the latest override the owner gave on the item.
+fn word(item: &Item, project: &str, events: &[Recorded]) -> Option<String> {
+    let newest_first = events.iter().rev().map(Recorded::event);
+    let mut own =
+        newest_first.filter(|e| e.kind == "item_outcome" && e.project == project && e.who.role == Role::Owner);
+    let data = own.find_map(|e| {
+        let data = e.data.as_ref()?;
+        (data["item"] == item.id.as_str() && data["outcome"] == "override").then_some(data)
+    })?;
+    data["reason"].as_str().map(str::to_string)
 }
 
 /// A withdrawn or deferred item stays visible as one work of its own, with the reason of its latest outcome (R-044).
@@ -45,6 +61,7 @@ fn held_part(item: &Item, status: ItemStatus, project: &str, events: &[Recorded]
         id: item.id.clone(),
         title,
         status: serde_json::json!(status).as_str().unwrap_or_default().to_string(),
+        word: word(item, project, events),
     };
     Part {
         name: item.title.clone(),
@@ -55,7 +72,40 @@ fn held_part(item: &Item, status: ItemStatus, project: &str, events: &[Recorded]
     }
 }
 
-fn part<'a>(item: &Item, units: impl Iterator<Item = &'a Unit>, project: &str, state: &State) -> Part {
+/// What an unfinished unit waits for: the answer to its executor's question, else the start of its latest run.
+fn waits(events: &[Recorded], active: &[Job], project: &str, unit: &str) -> Option<&'static str> {
+    let own = || {
+        let events = events.iter().map(Recorded::event).enumerate().rev();
+        events.filter(|(_, e)| e.project == project && e.unit.as_deref() == Some(unit))
+    };
+    let mut talk = own().filter(|(_, e)| matches!(e.kind.as_str(), "executor_question" | "executor_question_answered"));
+    // A question waits only while its request is open: a refusal or the end of the turn or session closes it too.
+    let open = talk.next().is_some_and(|(index, e)| {
+        let session = e.data.as_ref().and_then(|data| data["session"].as_str());
+        e.kind == "executor_question"
+            && session.is_some_and(|number| {
+                let asked = requests(events, number);
+                asked.iter().any(|r| r.note == Some(index) && !r.closed)
+            })
+    });
+    if open {
+        return Some("waits_answer");
+    }
+    let latest = own().find(|(_, e)| e.kind == "run_queued")?.1.run.as_deref()?;
+    let queued = active
+        .iter()
+        .any(|job| job.kind == JobKind::Run && job.id == latest && job.state == JobState::Waiting);
+    queued.then_some("waits_run")
+}
+
+fn part<'a>(
+    item: &Item,
+    units: impl Iterator<Item = &'a Unit>,
+    project: &str,
+    state: &State,
+    waits: impl Fn(&str) -> Option<&'static str>,
+    word: Option<String>,
+) -> Part {
     let mut works = Vec::new();
     let mut in_progress = false;
     for unit in units {
@@ -66,10 +116,13 @@ fn part<'a>(item: &Item, units: impl Iterator<Item = &'a Unit>, project: &str, s
         // Of the statuses of a work in the tree, only "in list" is not in progress (R-040).
         in_progress |= status.is_some_and(|status| status != UnitStatus::InList);
         let machine_name = serde_json::json!(status.unwrap_or(UnitStatus::InList));
+        let waits = waits(&unit.id).filter(|_| status != Some(UnitStatus::Stuck));
+        let shown = waits.or_else(|| machine_name.as_str());
         works.push(Work {
             id: unit.id.clone(),
             title: unit.title.clone(),
-            status: machine_name.as_str().unwrap_or_default().to_string(),
+            status: shown.unwrap_or_default().to_string(),
+            word: word.clone(),
         });
     }
     let state = match (in_progress, works.is_empty()) {
@@ -154,6 +207,7 @@ fn finished(plan: &PlanFile, project: &str, events: &[Recorded]) -> Vec<Finished
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::planoutcome::give;
     use kapel_core::core::Core;
     use serde_json::json;
     use std::path::PathBuf;
@@ -291,6 +345,96 @@ mod tests {
             .map(|p| (p.name.as_str(), p.view, p.works.len()))
             .collect();
         assert_eq!(marks, [("P-1", true, 0), ("P-2", false, 0), ("P-3", true, 1)]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_owner_word_on_a_work_is_on_the_page_of_a_reopened_core() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-structure-word-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let journal = dir.0.join("j.jsonl");
+        let mut core = Core::open(&journal)?;
+        let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
+        let data = json!({"card": card, "package": {"version": 1, "elements": [], "docs": []}});
+        let registration = json!({"seq": 0, "kind": "project_registered", "project": "p",
+            "who": {"role": "program"}, "data": data});
+        core.record(serde_json::from_value(registration)?)?;
+        let mut text = "wave = 1\n[[item]]\nid = 'P-1'\ntitle = 'I'\nwave = 1\n".to_string();
+        text += "[[unit]]\nid = 'U-1'\nitem = 'P-1'\ntitle = 'T'\nfiles = []\nsize = 1\nwhat = 'w'\n";
+        let plan = kapel_plan::parse_plan(&text).map_err(|e| format!("{e:?}"))?;
+        let shown = |core: &Core| {
+            let page = structure(&plan, "p", core.events_after(0));
+            let work = &page.parts[0].works[0];
+            (work.id.clone(), work.word.clone())
+        };
+        assert_eq!(shown(&core), ("U-1".to_string(), None));
+        for reason in ["first", "second"] {
+            give(&mut core, &plan, "p", "U-1", "override", reason, Some("n"), 1).map_err(|e| format!("{e:?}"))?;
+        }
+        drop(core);
+        let mut core = Core::open(&journal)?;
+        assert_eq!(shown(&core), ("U-1".to_string(), Some("second".to_string())));
+        give(&mut core, &plan, "p", "U-1", "defer", "later", Some("n"), 1).map_err(|e| format!("{e:?}"))?;
+        drop(core);
+        // The held item keeps the latest override, not the later defer.
+        let held = ("P-1".to_string(), Some("second".to_string()));
+        assert_eq!(shown(&Core::open(&journal)?), held);
+        Ok(())
+    }
+
+    #[test]
+    fn a_work_that_waits_for_an_answer_or_for_a_run_says_so() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-structure-waits-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut text = "wave = 1\n[[item]]\nid = 'P-1'\ntitle = 'I'\nwave = 1\n".to_string();
+        text += "[[unit]]\nid = 'U-1'\nitem = 'P-1'\ntitle = 'T'\nfiles = []\nsize = 1\nwhat = 'w'\n";
+        let plan = kapel_plan::parse_plan(&text).map_err(|e| format!("{e:?}"))?;
+        let note = |core: &mut Core, kind: &str, run: Option<&str>| -> R {
+            let who = json!({"role": "executor", "session": "1"});
+            let event = json!({"seq": 0, "kind": kind, "project": "p", "who": who,
+                "unit": "U-1", "run": run, "data": {"session": "1"}});
+            core.record(serde_json::from_value(event)?)?;
+            Ok(())
+        };
+        let shown = |core: &Core| {
+            let page = structure(&plan, "p", core.events_after(0));
+            page.parts[0].works[0].status.clone()
+        };
+        let ask = |core: &mut Core| -> R {
+            note(core, "executor_question", None)?;
+            note(core, "permission_request", None)
+        };
+        put(&mut core, "U-1", "running")?;
+        ask(&mut core)?;
+        assert_eq!(shown(&core), "waits_answer");
+        put(&mut core, "U-1", "stuck")?;
+        assert_eq!(shown(&core), "stuck");
+        put(&mut core, "U-1", "running")?;
+        note(&mut core, "executor_question_answered", None)?;
+        assert_eq!(shown(&core), "running");
+        // The answer then reaches the session, which closes the request.
+        note(&mut core, "permission_answered", None)?;
+        for close in ["permission_answered", "session_result", "session_dropped"] {
+            ask(&mut core)?;
+            assert_eq!(shown(&core), "waits_answer");
+            note(&mut core, close, None)?;
+            assert_eq!(shown(&core), "running", "{close}");
+        }
+        // The closed question hides no later queued run.
+        for end in ["run_started", "run_finished", "run_cancelled"] {
+            note(&mut core, "run_queued", Some(end))?;
+            assert_eq!(shown(&core), "waits_run");
+            note(&mut core, end, Some(end))?;
+            assert_eq!(shown(&core), "running", "{end}");
+        }
+        // A started run given back is queued again; a stuck unit stays stuck.
+        note(&mut core, "run_queued", Some("4"))?;
+        note(&mut core, "run_started", Some("4"))?;
+        note(&mut core, "run_returned", Some("4"))?;
+        assert_eq!(shown(&core), "waits_run");
+        put(&mut core, "U-1", "stuck")?;
+        assert_eq!(shown(&core), "stuck");
         Ok(())
     }
 }

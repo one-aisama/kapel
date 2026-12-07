@@ -460,6 +460,12 @@ impl Live for HostLive {
         said.map_err(Refusal::Refused)
     }
 
+    fn interrupt(&mut self, session: &str) -> Result<(), Refusal> {
+        let unknown = format!("session {session} is finished");
+        let interrupted = self.at_holder(&unknown, |host| host.interrupt(session));
+        interrupted.map_err(Refusal::Refused)
+    }
+
     fn machines(&mut self, events: &[Recorded]) -> Vec<Machine> {
         pagesdevices::machines(events, self.served_name(), &self.loads.snapshot())
     }
@@ -811,6 +817,27 @@ mod tests {
         assert!(live.conversation("creation-7").is_some_and(|talk| talk.open));
         live.close_sessions(&["creation-7".into()]);
         assert!(matches!(polled(&second, 1).as_slice(), [Seen::Closed(None)]));
+        Ok(())
+    }
+
+    #[test]
+    fn an_interrupt_reaches_the_holding_host_and_an_unknown_session_is_refused()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let second = Arc::new(Host::new()?);
+        let script = concat!(
+            "serve\n",
+            "on\t\"subtype\":\"interrupt\"\tprint\t{\"type\":\"echo\",\"got\":\"interrupt\"}\n",
+        );
+        second.launch(launching_script(script)?)?;
+        let mut live = HostLive::new(Arc::new(Host::new()?)).with_further(second.clone(), None, None);
+        let unknown = Refusal::Refused("session 8 is finished".into());
+        assert_eq!(live.interrupt("8"), Err(unknown));
+        assert_eq!(live.interrupt("7"), Ok(()));
+        let seen = polled(&second, 1);
+        assert!(matches!(
+            seen.as_slice(),
+            [Seen::Line(Incoming::Other(echo))] if echo["got"] == "interrupt"
+        ));
         Ok(())
     }
 

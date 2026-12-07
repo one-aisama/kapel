@@ -4,6 +4,15 @@ use kapel_link::{VersionRow, VersionsPage};
 
 use crate::data::card::{VersionLine, VersionState, Versions};
 
+/// The group headings and entries of a list of changes, without the version heading.
+fn changes(markdown: &str) -> Vec<String> {
+    markdown
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.starts_with("## ["))
+        .map(|l| l.strip_prefix("### ").unwrap_or(l).to_owned())
+        .collect()
+}
+
 fn line(waits: bool, row: VersionRow) -> VersionLine {
     let state = match (row.declined, row.stable, waits) {
         (true, _, _) => VersionState::Declined,
@@ -11,15 +20,15 @@ fn line(waits: bool, row: VersionRow) -> VersionLine {
         (false, false, true) => VersionState::Waits,
         (false, false, false) => VersionState::Fast,
     };
-    let (kept, build) = match row.kept {
+    let (kept, build, folder) = match row.kept {
         Some(record) => {
             let short: String = record.commit.chars().take(7).collect();
             let commands = record.commands.join("; ");
             let build = format!("{short} {} {commands}", record.package_version);
             let files = record.files.into_iter().map(|f| (f.path, f.sha256));
-            (files.collect(), Some(build))
+            (files.collect(), Some(build), record.folder)
         }
-        None => (Vec::new(), None),
+        None => (Vec::new(), None, None),
     };
     VersionLine {
         version: row.version,
@@ -28,6 +37,8 @@ fn line(waits: bool, row: VersionRow) -> VersionLine {
         restored_of: row.restored_of,
         kept,
         build,
+        changes: row.changelog.as_deref().map(changes).unwrap_or_default(),
+        folder,
     }
 }
 
@@ -67,6 +78,7 @@ mod tests {
             restored_of: None,
             declined: false,
             kept: None,
+            changelog: None,
         }
     }
 
@@ -145,7 +157,9 @@ mod tests {
             commit: "0123456789".to_owned(),
             package_version: 3,
             commands: vec!["make".to_owned(), "make check".to_owned()],
+            folder: Some("/kept/1".to_owned()),
         });
+        kept.changelog = Some("## [1] - today\n\n### Added\n\n- Search\n".to_owned());
         let page = Page::ProjectVersions(VersionsPage {
             current_stable: None,
             versions: vec![kept],
@@ -154,6 +168,9 @@ mod tests {
         let shown = live(Ok(page), Ok(Done { seq: None })).0.versions("p");
         assert_eq!(shown.as_ref().map(|v| v.release_files_off), Some(true));
         let line = shown.and_then(|v| v.rows.into_iter().next());
+        let listed = line.as_ref().map(|l| (l.changes.clone(), l.folder.clone()));
+        let expected = vec!["Added".to_owned(), "- Search".to_owned()];
+        assert_eq!(listed, Some((expected, Some("/kept/1".to_owned()))));
         assert_eq!(
             line.map(|l| (l.kept, l.build)),
             Some((

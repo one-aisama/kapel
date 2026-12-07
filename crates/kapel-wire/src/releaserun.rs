@@ -16,7 +16,8 @@ use std::path::Path;
 /// Runs the checks of the release step on a release of `version` of `project` to `channel`: `run` runs one in
 /// the commit of the version and gives its output, or why it is not green; a check that is not green refuses the
 /// release with its output. Only when the setting release_files asks for files, `read` gives the content of each file
-/// an output names, the files are stored in `folder` and what is kept is returned; otherwise `None`.
+/// an output names, the files are stored in `folder` and what is kept is returned, naming the folder only when it
+/// holds a file; otherwise `None`.
 pub fn run_release(
     events: &[Recorded],
     project: &str,
@@ -59,7 +60,7 @@ pub fn run_release(
         env_version,
         commands,
     };
-    let folder = Some(folder.display().to_string());
+    let folder = (!kept.is_empty()).then(|| folder.display().to_string());
     Ok(Some(Kept {
         folder,
         ..keep(&kept, build)
@@ -148,6 +149,10 @@ mod tests {
         assert_eq!((kept.build.commit.as_str(), kept.build.commands.len()), ("abc", 1));
         let fast = run_release(events, "p", version, "fast", &folder, &mut pack, &read)?;
         assert_eq!(fast, None);
+        let mut silent = |_: &SystemCheck| Ok("built\n".to_owned());
+        let empty = dir.join("empty");
+        let bare = run_release(events, "p", version, "stable", &empty, &mut silent, &read)?.ok_or("nothing kept")?;
+        assert_eq!((bare.files.len(), bare.folder, empty.exists()), (0, None, false));
         let mut red = |_: &SystemCheck| Err("tar failed".to_owned());
         let refused = run_release(events, "p", version, "stable", &folder, &mut red, &read);
         assert!(

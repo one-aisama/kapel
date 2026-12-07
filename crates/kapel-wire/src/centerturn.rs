@@ -4,7 +4,7 @@ use crate::connlimit::limited_connections;
 use kapel_journal::Recorded;
 use kapel_model::Role;
 use kapel_project::connections::project_connections;
-use kapel_sessions::{Entry, Registry};
+use kapel_sessions::{Entry, Registry, SessionState};
 
 /// A central session as the one that follows refers to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +35,24 @@ pub(crate) fn is_placeholder(entry: &Entry, project: &str) -> bool {
     let suffix = rest.and_then(|rest| rest.strip_prefix(project));
     let numbered = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
     entry.state.is_none() && suffix.is_some_and(|s| s.is_empty() || s.strip_prefix('-').is_some_and(numbered))
+}
+
+/// The number of the project's main center among those with no starter: the latest unended one, else the latest ended
+/// one; a placeholder only when there is no other.
+pub fn main_center(events: &[Recorded], project: &str) -> Option<String> {
+    let registry = Registry::from_events(events);
+    let created = events.iter().rev().map(Recorded::event);
+    created
+        .filter(|e| e.kind == "session_created" && e.project == project)
+        .filter_map(|e| registry.get(e.who.session.as_deref()?))
+        .filter(|e| e.project == project && e.record.role == Role::Center && e.record.started_by.is_none())
+        .min_by_key(|e| {
+            (
+                is_placeholder(e, project),
+                e.state.is_some_and(SessionState::is_terminal),
+            )
+        })
+        .map(|e| e.record.number.clone())
 }
 
 /// The turn of the central session of `project` at `now_secs`.

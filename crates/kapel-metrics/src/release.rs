@@ -58,7 +58,7 @@ pub fn release_metrics(events: &[Recorded], now_ms: u64) -> ReleaseMetrics {
             }
             _ => continue,
         };
-        if (now_ms.saturating_sub(PERIOD_MS)..now_ms).contains(&at) {
+        if (now_ms.saturating_sub(PERIOD_MS)..=now_ms).contains(&at) {
             counts[channel] += 1;
         }
         for unit in units {
@@ -123,5 +123,27 @@ mod tests {
         assert_eq!(metrics.releases, BTreeMap::from([("fast", two), ("stable", two)]));
         assert!(release_metrics(&events, at[8] + PERIOD_MS + 1).releases.is_empty());
         assert_eq!(release_metrics(&[], at[8]), ReleaseMetrics::default());
+        // A release at exactly `now_ms` is counted; a window holding only some releases counts only them.
+        assert_eq!(release_metrics(&events, at[8]).releases, metrics.releases);
+        let partial = release_metrics(&events, at[6] + PERIOD_MS).releases;
+        let one = MetricValue::Number(1.0);
+        assert_eq!(partial, BTreeMap::from([("fast", one), ("stable", two)]));
+        // A stable release that skips a published version counts the units of that version too.
+        let skipping = appended(
+            "release-skip",
+            vec![
+                event("work", Some("U-1"), Some("a"), json!({})),
+                event("work", Some("U-2"), Some("b"), json!({})),
+                green("m1", "U-1"),
+                publish("0.1.0", "m1"),
+                green("m2", "U-2"),
+                publish("0.1.1", "m2"),
+                release("0.1.1"),
+            ],
+        );
+        let at: Vec<u64> = skipping.iter().map(Recorded::at_ms).collect();
+        let both = MetricValue::Number((at[6] - at[0] + at[6] - at[1]) as f64 / 2.0);
+        let skipped = release_metrics(&skipping, at[6]);
+        assert_eq!(skipped.time_to_release.get("stable"), Some(&both));
     }
 }

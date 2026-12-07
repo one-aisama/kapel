@@ -25,6 +25,7 @@ fn kept_row(kept: Kept) -> KeptRow {
         commit: kept.build.commit,
         package_version: kept.build.env_version,
         commands: kept.build.commands,
+        folder: kept.folder,
     }
 }
 
@@ -41,6 +42,7 @@ pub fn page(events: &[Recorded], project: &str) -> Result<VersionsPage, Versions
             declined: latest_version_word(events, project, record.version)
                 .is_some_and(|w| w.verdict == Some(Verdict::No)),
             kept: kept_of(events, project, &version).map(kept_row),
+            changelog: held(events, project, &version, "changelog"),
             version,
         }
     });
@@ -114,6 +116,7 @@ mod tests {
             restored_of: None,
             declined: false,
             kept: None,
+            changelog: None,
         };
         assert_eq!(
             page.versions,
@@ -169,6 +172,7 @@ mod tests {
             restored_of: Some("0.1.0".into()),
             declined: false,
             kept: None,
+            changelog: None,
         };
         assert_eq!(page.versions.first(), Some(&restored));
         let stable: Vec<bool> = page.versions.iter().map(|row| row.stable).collect();
@@ -236,12 +240,9 @@ mod tests {
             env_version: 3,
             commands: vec!["make".into()],
         };
-        record(
-            &mut on,
-            "p",
-            "1.0.0",
-            &keep(&[("a.txt".into(), b"abc".to_vec())], build),
-        )?;
+        let mut kept = keep(&[("a.txt".into(), b"abc".to_vec())], build);
+        kept.folder = Some("out".into());
+        record(&mut on, "p", "1.0.0", &kept)?;
         let found = page(on.events_after(0), "p")?;
         let expected = KeptRow {
             files: vec![KeptFile {
@@ -251,6 +252,7 @@ mod tests {
             commit: "abc".into(),
             package_version: 3,
             commands: vec!["make".into()],
+            folder: Some("out".into()),
         };
         let kept: Vec<_> = found.versions.into_iter().map(|row| row.kept).collect();
         assert_eq!(kept, [None, Some(expected)]);
@@ -259,6 +261,23 @@ mod tests {
         assert!(found.release_files_off);
         let kept: Vec<_> = found.versions.into_iter().map(|row| row.kept).collect();
         assert_eq!(kept, [None, None]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_version_published_with_a_list_of_changes_answers_it_and_one_without_answers_none()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut core = project("changes", "off")?;
+        let listed = json!({"version": "1.0.0", "snapshot": 1, "commit": "aaa", "changelog": "## 1.0.0"});
+        let bare = json!({"version": "1.0.1", "snapshot": 2, "commit": "bbb"});
+        for data in [listed, bare] {
+            let who = json!({"role": "program"});
+            let event = json!({"seq": 0, "kind": "version_published", "project": "p", "who": who, "data": data});
+            core.record(serde_json::from_value(event)?)?;
+        }
+        let found = page(core.events_after(0), "p")?;
+        let lists: Vec<_> = found.versions.into_iter().map(|row| row.changelog).collect();
+        assert_eq!(lists, [None, Some("## 1.0.0".to_string())]);
         Ok(())
     }
 

@@ -193,6 +193,7 @@ networked_refused = "Не удалось изменить отметку «се�
 types_not_checked = "типы не проверяются: {language}"
 release_files_off = "Выпуски идут без файлов: настройка выключена."
 kept_build = "Сборка: {record}"
+kept_folder = "Файлы хранятся в {folder}"
 head_hot_spots = "Горячие точки"
 hot_spot_changes = "изменений: {count}"
 head_coverage = "Покрытие требований"

@@ -25,8 +25,9 @@ pub fn with_cuts(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFil
     with_items(&view, events, project)
 }
 
-/// Adds a journalled item whose id is new to the plan, to wait in the next wave until it is composed.
-fn add_item(plan: &mut PlanFile, event: &Event, wave: u32) {
+/// Adds a journalled item whose id is new to the plan, in the wave it names or else in `next`, to wait
+/// there until it is composed.
+fn add_item(plan: &mut PlanFile, event: &Event, next: u32) {
     let Some(data) = event.data.as_ref() else {
         return;
     };
@@ -40,7 +41,7 @@ fn add_item(plan: &mut PlanFile, event: &Event, wave: u32) {
         id,
         title,
         parent: field(data, "parent").unwrap_or_default(),
-        wave,
+        wave: field(data, "wave").unwrap_or(next),
         unclear: false,
         view: false,
     });
@@ -76,7 +77,9 @@ fn apply(units: &mut Vec<Unit>, event: &Event) {
     }
     let ids: Option<Vec<String>> = field(data, "ids");
     let parts: Option<Vec<Part>> = field(data, "parts");
-    let (Some(ids), Some(parts), Some(subject)) = (ids, parts, event.unit.as_ref()) else {
+    // A compose may name the item of its units; a cut always replaces the event's unit.
+    let named: Option<String> = field(data, "item").filter(|_| compose);
+    let (Some(ids), Some(parts), Some(subject)) = (ids, parts, named.as_ref().or(event.unit.as_ref())) else {
         return;
     };
     // The ids must be new to the plan, so that a cut can not be applied twice.
@@ -289,6 +292,35 @@ mod tests {
         drop(core);
         let replayed = Core::open(&path)?;
         assert_eq!(with_cuts(&base, replayed.events_after(0), "kapel"), view);
+        Ok(())
+    }
+
+    #[test]
+    fn a_record_that_names_the_wave_or_the_item_keeps_it() -> R {
+        let dir = TestDir::new("centerplan", "named")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for data in [
+            json!({"id": "N", "title": "named", "wave": 7}),
+            json!({"id": "M", "title": "next"}),
+        ] {
+            core.record(draft_in("kapel", "plan_item_added", Role::Center, None, data))?;
+        }
+        let part = json!({"title": "t", "what": "do", "files": ["a.rs"], "size": 5, "check": "c"});
+        for (id, item) in [("X", Some("N")), ("Y", None)] {
+            let mut data = json!({"outcome": "compose", "ids": [id], "parts": [part]});
+            if let Some(item) = item {
+                data["item"] = json!(item);
+            }
+            core.record(draft_in("kapel", "center_decision", Role::Center, Some("Q"), data))?;
+        }
+        let view = with_cuts(&plan()?, core.events_after(0), "kapel");
+        let waves: Vec<_> = view.items.iter().map(|i| (i.id.as_str(), i.wave)).collect();
+        assert_eq!(waves, [("N", 7), ("M", 2)]);
+        let items: Vec<_> = view.units[3..]
+            .iter()
+            .map(|u| (u.id.as_str(), u.item.as_str()))
+            .collect();
+        assert_eq!(items, [("X", "N"), ("Y", "Q")]);
         Ok(())
     }
 
