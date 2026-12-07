@@ -1,4 +1,4 @@
-//! The GAP, RESEARCH, END_WAVE, SETTING and NOT_HELPED lines of a center answer; rule gaps become plan items in the journal (R-014, R-016).
+//! The GAP, RESEARCH, END_WAVE, SETTING, NOT_HELPED and VIOLATION lines of a center answer; rule gaps become plan items in the journal (R-014, R-016).
 
 use crate::base::draft_in;
 use crate::centeracts::{self, Act};
@@ -31,7 +31,7 @@ struct EndWave {
 /// The leading lines of an answer: its gaps, its researches, the reason to end the wave, its acts and the rest of the text.
 pub type Lines<'a> = (Vec<Gap>, Vec<Research>, Option<String>, Vec<Act>, &'a str);
 
-/// Splits the leading `GAP: {..}`, `RESEARCH: {..}`, `END_WAVE: {..}`, `SETTING: {..}` and `NOT_HELPED: {..}` lines off an answer.
+/// Splits the leading `GAP: {..}`, `RESEARCH: {..}`, `END_WAVE: {..}`, `SETTING: {..}`, `NOT_HELPED: {..}` and `VIOLATION: {..}` lines off an answer.
 pub fn split_lines(text: &str) -> Result<Lines<'_>, String> {
     let (mut gaps, mut researches, mut end, mut rest) = (Vec::new(), Vec::new(), None, text);
     let mut acts = Vec::new();
@@ -45,6 +45,7 @@ pub fn split_lines(text: &str) -> Result<Lines<'_>, String> {
             "END_WAVE" => end = Some(object::<EndWave>(tag, line.trim())?.reason),
             "SETTING" => acts.push(centeracts::setting(line.trim())?),
             "NOT_HELPED" => acts.push(centeracts::not_helped(line.trim())?),
+            "VIOLATION" => acts.push(centeracts::violation(line.trim())?),
             _ => return Ok((gaps, researches, end, acts, rest)),
         }
         rest = after;
@@ -55,7 +56,7 @@ pub fn split_lines(text: &str) -> Result<Lines<'_>, String> {
 pub fn split_gaps(text: &str) -> Result<(Vec<Gap>, &str), String> {
     match split_lines(text)? {
         (gaps, researches, None, acts, rest) if researches.is_empty() && acts.is_empty() => Ok((gaps, rest)),
-        _ => Err("a RESEARCH, END_WAVE, SETTING or NOT_HELPED line is not accepted here".to_string()),
+        _ => Err("a RESEARCH, END_WAVE, SETTING, NOT_HELPED or VIOLATION line is not accepted here".to_string()),
     }
 }
 
@@ -180,7 +181,7 @@ mod tests {
         let gaps_only = split_gaps(&one).err();
         assert_eq!(
             gaps_only.as_deref(),
-            Some("a RESEARCH, END_WAVE, SETTING or NOT_HELPED line is not accepted here")
+            Some("a RESEARCH, END_WAVE, SETTING, NOT_HELPED or VIOLATION line is not accepted here")
         );
         Ok(())
     }
