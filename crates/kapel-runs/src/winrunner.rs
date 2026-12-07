@@ -34,14 +34,21 @@ pub struct Request {
 /// Any failure is an error and leaves no result file. Only Windows runs a step.
 pub fn run_request(path: &Path) -> io::Result<()> {
     let request: Request = serde_json::from_slice(&std::fs::read(path)?)?;
-    // An earlier result must not pass for the result of this run.
-    match std::fs::remove_file(&request.result) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
+    // An earlier result or marker must not pass for one of this run.
+    for left in [&request.result, &started_path(&request.result)] {
+        match std::fs::remove_file(left) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
     }
     let code = run(&request)?;
     // A write that failed half way must not leave a file behind; its own error is the one to report.
     std::fs::write(&request.result, result_text(code)).inspect_err(|_| drop(std::fs::remove_file(&request.result)))
+}
+
+/// The marker next to the result file at `result` that tells the step was started.
+pub(crate) fn started_path(result: &Path) -> PathBuf {
+    result.with_extension("started")
 }
 
 /// The exit code in the result file at `path`. A missing file, a partial or other text and a time out are no result.
@@ -85,7 +92,9 @@ fn run(request: &Request) -> io::Result<Option<i32>> {
         desktop: Some(&request.desktop),
     };
     let limit = std::time::Duration::from_secs(request.limit_secs);
-    match spawn(&token, &job, &std, &start)?.wait(limit)? {
+    let child = spawn(&token, &job, &std, &start)?;
+    std::fs::write(started_path(&request.result), "")?;
+    match child.wait(limit)? {
         Outcome::Exited(code) => Ok(Some(code.cast_signed())),
         Outcome::TimedOut => Ok(None),
     }
@@ -164,12 +173,20 @@ mod tests {
     }
 
     #[test]
+    fn the_started_marker_lies_next_to_the_result() {
+        let result = Path::new("run").join("result").join("code");
+        assert_eq!(started_path(&result), result.with_file_name("code.started"));
+    }
+
+    #[test]
     fn a_failed_run_leaves_no_result() -> io::Result<()> {
         let (folder, mut request) = prepared("failed", "tool")?;
         request.run_sid = "no sid".to_string();
         std::fs::write(&request.result, "0\n")?;
+        std::fs::write(started_path(&request.result), "")?;
         assert!(run_request(&written(&folder, &request)?).is_err());
         assert!(!request.result.exists());
+        assert!(!started_path(&request.result).exists());
         std::fs::remove_dir_all(folder)
     }
 
@@ -194,6 +211,7 @@ mod tests {
             run_request(&written(&folder, &request)?)?;
             assert_eq!(std::fs::read_to_string(&request.result)?, result_text(code));
             assert_eq!(read_result(&request.result), code);
+            assert!(started_path(&request.result).exists());
             assert!(code.is_none() || std::fs::read_to_string(&request.output)?.contains("made"));
             std::fs::remove_dir_all(folder)?;
         }
