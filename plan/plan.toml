@@ -32556,3 +32556,25 @@ files = ["crates/kapel-wire/src/centeracts.rs", "crates/kapel-wire/src/centerans
 size = 55
 check = "cargo test -p kapel-wire -- center"
 what = """R-087. The VIOLATION line takes the optional pair "clarified":"<new rule text>","reason":"why it cannot be checked mechanically" (both or neither, else the answer is refused). With the pair the violation is recorded with Checkability::NotMechanical, which records rule_clarified and adds no item. Name the pair in ANSWER_FORMAT. Test: a clarified violation gives rule_clarified and no item; one field without the other is refused."""
+
+# ---------- cut of U-2920 by the center: the example system shown to system-writing sessions has a counter body the new check refuses. U-2920 dropped; its draft is on unit/U-2920.
+
+[[unit]]
+id = "U-2941"
+item = "P-090"
+title = "The example system shows a counter with a threshold and an action"
+deps = []
+files = ["crates/kapel/src/systemprompt.rs"]
+size = 20
+check = "cargo test -p kapel -- system"
+what = """R-090. crates/kapel/src/systemprompt.rs, fn example(), gives the example counter the body "its text". Give it a TOML body with threshold (a number above 0) and action (a text), so a session that copies the example stays valid once the check exists. Test: the example's counter body parses to a threshold above 0 and a non-blank action. Do not add the check itself."""
+
+[[unit]]
+id = "U-2942"
+item = "P-090"
+title = "A system counter without a threshold and an action is refused"
+deps = ["U-2941"]
+files = ["crates/kapel-system/src/system.rs", "crates/kapel-system/src/edit.rs", "crates/kapel-system/src/store.rs", "crates/kapel-system/src/copy.rs", "crates/kapel-system/src/replay.rs", "crates/kapel-system/src/authored.rs", "crates/kapel-system/Cargo.toml", "Cargo.lock"]
+size = 98
+check = "cargo test -p kapel-system"
+what = """R-090. The body of a counter part is TOML with threshold and action, checked with kapel_env::counter::Counter::new, in edit::apply, in the creation of a system and in a copy of a system; replay of stored systems does not run the check, an old journal still opens. Tests: an edit adding a counter without an action is refused with the counter's id and reason; one with threshold and action passes; a stored system with an old counter body still replays."""
