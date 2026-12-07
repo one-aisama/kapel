@@ -62,6 +62,7 @@ mod tests {
             commit: None,
             package_version: None,
             cause: None,
+            check: None,
         };
         let page = JournalPage {
             lines: vec![line(Some("U-1"), Some("red")), line(None, None)],

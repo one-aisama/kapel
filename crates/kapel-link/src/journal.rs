@@ -22,6 +22,9 @@ pub struct JournalLine {
     pub commit: Option<String>,
     pub package_version: Option<String>,
     pub cause: Option<u64>,
+    /// The check of a `check_triggered` event.
+    #[serde(default)]
+    pub check: Option<String>,
 }
 
 /// One project note as the page shows it.
@@ -70,6 +73,7 @@ mod tests {
             commit: text(),
             package_version: text(),
             cause: Some(1),
+            check: text(),
         };
         let bare = JournalLine {
             unit: None,
@@ -83,6 +87,7 @@ mod tests {
             commit: None,
             package_version: None,
             cause: None,
+            check: None,
             ..full.clone()
         };
         let page = Page::Journal(JournalPage {
