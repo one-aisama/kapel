@@ -34499,3 +34499,25 @@ files = ["crates/kapel-link/src/work.rs", "crates/kapel-pages/src/jobs.rs", "cra
 size = 95
 check = "cargo test -p kapel-pages -p kapel-link -p kapel-tui"
 what = """R-120, R-127. The link Job gets an optional field 'under' (the id of the row it belongs to; serde default, skipped when none). jobs() sets it on an active run queued with data merge_gate true whose unit has an open merge row, lists that run right after the merge row, and gives the merge row the run's state while the run is active so the window's sort by state keeps them together. The window shows such a row with a leading mark before its unit. Write a test that fails before the change."""
+
+# ---------- units added by a sub-center for item P-089: SC-146: the missing-tool answer switches off the wrong check (planner finding)
+
+[[unit]]
+id = "U-3122"
+item = "P-089"
+title = "A missing-tool item names the check and the setting whose tool is missing"
+deps = []
+files = ["crates/kapel-env/src/toolneed.rs", "crates/kapel/src/wire_toolmiss.rs"]
+size = 70
+check = "cargo test -p kapel wire_toolmiss"
+what = """The missing-tool item always says 'set static_analysis to off', but tools are also reported missing by dependency_audit.sh (advisory-list), dependency_age.sh (registry-list, setting dependency_audit) and licence_check.sh (setting licence_check). Put one table tool to setting next to install_note in kapel-env toolneed.rs (bandit, eslint, cargo-clippy: static_analysis; advisory-list, registry-list: dependency_audit; every name licence_check.sh reports: licence_check; read templates/default-system/checks for the full list; an unknown tool has no setting). wire_toolmiss.rs: the tool_missing event data carries 'setting' and the item title names it; an unknown tool's title offers no switch. Tests, including one that every missing-tool name of the shipped checks is in the table."""
+
+[[unit]]
+id = "U-3123"
+item = "P-089"
+title = "Switch the check off sets the setting of the missing tool"
+deps = ["U-3122"]
+files = ["crates/kapel-pages/src/answer.rs", "crates/kapel-pages/src/notices.rs"]
+size = 60
+check = "cargo test -p kapel-pages"
+what = """kapel-pages answer.rs switches static_analysis off for every missing-tool item. Take the setting of the item's tool from the table of kapel-env toolneed.rs; refuse the switch for a tool without a setting; notices.rs offers 'Switch the check off' only when there is a setting. Tests that fail before: an advisory-list item switches dependency_audit off, a bandit item static_analysis, a blank reason is refused."""
