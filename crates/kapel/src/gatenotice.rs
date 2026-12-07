@@ -94,20 +94,28 @@ fn is_busy(output: &str) -> bool {
 }
 
 /// The journal time of the first busy end of `step` of `unit` since a gate run or a gate result of
-/// the unit last had a real outcome of the step.
-fn busy_since(core: &Core, project: &str, unit: &str, step: &str) -> Option<u64> {
+/// the unit last had a real outcome of the step. The unit `skeleton` stands for the Skeleton step of
+/// the project, whose events name no unit; its own real end or pass ends the wait.
+pub(crate) fn busy_since(core: &Core, project: &str, unit: &str, step: &str) -> Option<u64> {
     let mut since = None;
     for recorded in core.events_after(0) {
         let event = recorded.event();
         let Some(data) = event.data.as_ref() else {
             continue;
         };
-        if event.project != project || event.unit.as_deref() != Some(unit) {
+        let skeleton = unit == "skeleton";
+        let named = (!skeleton).then_some(unit);
+        if event.project != project || event.unit.as_deref() != named {
             continue;
         }
         let busy = data["step"] == step && data["output"].as_str().is_some_and(is_busy);
         if event.kind == "gate_step_output" && busy {
             since.get_or_insert(recorded.at_ms());
+        }
+        let ended = event.kind == "gate_step_output" && data["step"] == step && !busy;
+        let passed = event.kind == "project_step_done" && data["step"] == "skeleton";
+        if skeleton && (ended || passed) {
+            since = None;
         }
         let failed = data["failed_steps"].as_array();
         let red = failed.is_some_and(|names| names.iter().any(|name| name == step));
@@ -345,6 +353,41 @@ mod tests {
         let of = ("demo", "U-1", "test");
         tell_at(&mut core, of, None, &output, first + BUSY_WAIT_MS);
         assert_eq!(waiting_from_events(core.events_after(0)).len(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_busy_skeleton_step_is_told_after_30_minutes_once_for_each_wait() -> R {
+        use crate::stepkeeper::{tell_busy_skeleton, tell_skeleton};
+        let dir = TestDir::new("kapel-gatenotice", "busy-skeleton")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let output = format!("{NOT_STARTED}{LIMITER_BUSY}");
+        let of = ("demo", "skeleton", "Skeleton");
+        let waiting = |core: &Core| waiting_from_events(core.events_after(0)).len();
+        let green = kapel_project::template::Step::Skeleton;
+        let who = crate::recover::program_event("demo", "x", None).who;
+        // The wait is ended by a red end, a refusal without check results and a pass.
+        for (end, told) in [("refused: [Red(Build)]", 2), ("cannot pull the folder", 3), ("", 4)] {
+            let before = waiting(&core);
+            tell_busy_skeleton(&mut core, "demo", "build: busy");
+            assert_eq!(waiting(&core), before);
+            let first = busy_since(&core, "demo", "skeleton", "Skeleton").ok_or("no wait")?;
+            tell_at(&mut core, of, None, &output, first + BUSY_WAIT_MS - 1);
+            assert_eq!(waiting(&core), before);
+            for later in [0, 1] {
+                tell_busy_skeleton(&mut core, "demo", "build: busy");
+                tell_at(&mut core, of, None, &output, first + BUSY_WAIT_MS + later);
+            }
+            assert_eq!(waiting(&core), before + 1);
+            if end.is_empty() {
+                core.record(kapel_project::steplog::step_event("demo", green, who.clone()))?;
+            } else {
+                tell_skeleton(&mut core, "demo", end);
+            }
+            assert_eq!(busy_since(&core, "demo", "skeleton", "Skeleton"), None);
+            assert_eq!(waiting(&core), told, "{end}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         Ok(())
     }
 

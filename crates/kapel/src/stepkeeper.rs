@@ -10,12 +10,13 @@ use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
 use kapel_project::steplog::progress;
 use kapel_project::template::Step;
-use kapel_runs::local::Limiter;
+use kapel_runs::local::{LIMITER_BUSY, Limiter};
 use kapel_sessions::Registry;
 use sha2::{Digest, Sha256};
 
 use crate::basereviewrounds::STRUCTURE_FAILED;
 use crate::existingcommit::LeftOut;
+use crate::findingsjournal::NOT_STARTED;
 use crate::gatejob::SYSTEM_CHECK;
 use crate::gatenotice;
 use crate::host::Host;
@@ -24,6 +25,7 @@ use crate::recover::program_event;
 use crate::remoteclone::RemoteRepo;
 use crate::rulesortstart::sort_after_step;
 use crate::skeletonknown::event_of;
+use crate::skeletonrun;
 use crate::stepattempt::Attempt;
 use crate::stepmail::{Creation, owner_words};
 use crate::steprun::Running;
@@ -320,7 +322,12 @@ impl StepKeeper {
                 raise_item(core, &self.folder, step)?;
                 session.waits(step);
             }
-            Some(Attempt::Retry(text)) => session.retry(text, project, core.events_after(0), self.pause),
+            Some(Attempt::Retry(text)) => {
+                if step == Step::Skeleton && text.lines().any(|line| line.ends_with(skeletonrun::LIMITER_BUSY)) {
+                    tell_busy_skeleton(core, project, &text);
+                }
+                session.retry(text, project, core.events_after(0), self.pause);
+            }
             Some(Attempt::ReviewFailed(text)) => {
                 Self::record_failed_review(&self.folder, core, project, step, &text)?;
                 raise_item(core, &self.folder, step)?;
@@ -338,8 +345,8 @@ impl StepKeeper {
 }
 
 /// Tells the owner once that a gate of the Skeleton step was not green; the end of `text` holds the failing output.
-/// A refusal without check results is no gate end and tells nothing.
-fn tell_skeleton(core: &mut Core, project: &str, text: &str) {
+/// A refusal without check results is no gate end and tells nothing; it only ends a busy wait.
+pub(crate) fn tell_skeleton(core: &mut Core, project: &str, text: &str) {
     // The notes with the outputs start on the second line, so only the first one names the problems of the parts;
     // a system check of the skeleton is named by the line that starts its note.
     let head = text.lines().next().unwrap_or_default();
@@ -352,18 +359,38 @@ fn tell_skeleton(core: &mut Core, project: &str, text: &str) {
     } else if head.contains("NoOutcome(") || check(": no result") {
         None
     } else {
+        if gatenotice::busy_since(core, project, "skeleton", "Skeleton").is_some() {
+            record_skeleton_end(core, project, None, text);
+        }
         return;
     };
+    if let Some(output) = record_skeleton_end(core, project, exit, text) {
+        gatenotice::tell(core, project, "skeleton", "Skeleton", exit, &output);
+    }
+}
+
+/// Records that the run limiter was busy for the Skeleton step; the owner is told only after a long wait.
+pub(crate) fn tell_busy_skeleton(core: &mut Core, project: &str, text: &str) {
+    let text = format!("{NOT_STARTED}{LIMITER_BUSY}\n{text}");
+    if let Some(output) = record_skeleton_end(core, project, None, &text) {
+        gatenotice::tell(core, project, "skeleton", "Skeleton", None, &output);
+    }
+}
+
+/// Journals the end of a Skeleton attempt and gives the output as the journal holds it.
+fn record_skeleton_end(core: &mut Core, project: &str, exit: Option<i32>, text: &str) -> Option<String> {
     // The journal replaces the secrets in the whole text, so the notice cuts a text that holds none (R-102).
     let mut event = program_event(project, "gate_step_output", None);
     event.data = Some(serde_json::json!({"step": "Skeleton", "exit": exit, "output": text}));
     match core.record(event) {
         Ok(recorded) => {
             let data = recorded.event().data.clone().unwrap_or_default();
-            let output = data["output"].as_str().unwrap_or_default();
-            gatenotice::tell(core, project, "skeleton", "Skeleton", exit, output);
+            data["output"].as_str().map(str::to_owned)
         }
-        Err(error) => eprintln!("kapel: an event is not recorded: {error}"),
+        Err(error) => {
+            eprintln!("kapel: an event is not recorded: {error}");
+            None
+        }
     }
 }
 
@@ -962,6 +989,31 @@ mod tests {
             assert!(title.starts_with("Gate red: skeleton, step Skeleton\n"), "{title}");
             assert!(title.contains("broken"), "{title}");
         }
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_busy_skeleton_attempt_is_journaled_and_not_told_at_once() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::wire_skeleton::tests::commit_skeleton;
+        use kapel_project::steplog::step_event;
+        let dir = Dir::new("keeper-skeleton-busy")?;
+        commit_skeleton(&dir.0, ["true", "true", "true"])?;
+        let mut core = Core::open(&dir.0.join("keeper.jsonl"))?;
+        let mut seeded = kapel_journal::read_all(&dir.0.join("journal.jsonl"))?.events;
+        core.record(seeded.remove(0).event().clone())?;
+        let who = program_event("demo", "x", None).who;
+        for step in Step::all().into_iter().take_while(|step| *step != Step::Skeleton) {
+            core.record(step_event("demo", step, who.clone()))?;
+        }
+        let limiter = Limiter {
+            prefix: ["sh", "-c", "exit 78"].map(str::to_owned).to_vec(),
+            ..Limiter::default()
+        };
+        let mut keeper = StepKeeper::new(dir.0.clone(), "claude".into(), limiter);
+        assert_eq!(turn(&mut keeper, &mut core, &Host::new()?)?, Some(Step::Skeleton));
+        assert!(gatenotice::busy_since(&core, "demo", "skeleton", "Skeleton").is_some());
+        assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
         Ok(())
     }
 
