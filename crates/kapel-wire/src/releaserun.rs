@@ -8,10 +8,26 @@ use crate::versions::commit_of;
 use kapel_env::checkscope::Step;
 use kapel_gate::releasefiles::files;
 use kapel_journal::Recorded;
-use kapel_merge::releasekeep::{BuildRecord, Kept, keep, store};
+use kapel_merge::releasekeep::{BuildRecord, Kept, StoreError, keep, store};
 use kapel_merge::version::Version;
 use kapel_project::projectsystem::current_system;
 use std::path::Path;
+use thiserror::Error;
+
+/// Why a release was not run or its files were not kept.
+#[derive(Debug, Error)]
+pub enum ReleaseError {
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error("{0}")]
+    Other(String),
+}
+
+impl From<String> for ReleaseError {
+    fn from(why: String) -> Self {
+        Self::Other(why)
+    }
+}
 
 /// Runs the checks of the release step on a release of `version` of `project` to `channel`: `run` runs one in
 /// the commit of the version and gives its output, or why it is not green; a check that is not green refuses the
@@ -26,7 +42,7 @@ pub fn run_release(
     folder: &Path,
     run: &mut dyn FnMut(&SystemCheck) -> Result<String, String>,
     read: &dyn Fn(&str) -> Option<Vec<u8>>,
-) -> Result<Option<Kept>, String> {
+) -> Result<Option<Kept>, ReleaseError> {
     let wanted = wanted(events, project, channel);
     let checks = step_checks(project, events, Step::Release).map_err(|e| e.to_string())?;
     let mut kept = Vec::new();
@@ -44,11 +60,11 @@ pub fn run_release(
         return Ok(None);
     }
     let commit = commit_of(events, project, version).ok_or_else(|| format!("version {version} has no commit"))?;
-    let name = current_system(project, events).ok_or("the project has no system")?;
+    let name = current_system(project, events).ok_or_else(|| "the project has no system".to_owned())?;
     let systems = systems_from_journal(events).map_err(|e| format!("{e:?}"))?;
     let env_version = systems
         .get(&name)
-        .ok_or("the system is not known")?
+        .ok_or_else(|| "the system is not known".to_owned())?
         .system()
         .package
         .version
@@ -156,9 +172,25 @@ mod tests {
         let mut red = |_: &SystemCheck| Err("tar failed".to_owned());
         let refused = run_release(events, "p", version, "stable", &folder, &mut red, &read);
         assert!(
-            matches!(&refused, Err(why) if why.contains("pack") && why.contains("tar failed")),
+            matches!(&refused, Err(ReleaseError::Other(why)) if why.contains("pack") && why.contains("tar failed")),
             "{refused:?}"
         );
+        let mut twice = |_: &SystemCheck| Ok("file: dist/app.tar\nfile: dist/app.tar\n".to_owned());
+        let clash = run_release(events, "p", version, "stable", &empty, &mut twice, &read);
+        assert!(
+            matches!(clash, Err(ReleaseError::Store(StoreError::Refused(_)))),
+            "{clash:?}"
+        );
+        #[cfg(unix)]
+        {
+            let dangling = dir.join("dangling");
+            std::os::unix::fs::symlink(dir.join("missing/gone"), &dangling)?;
+            let failed = run_release(events, "p", version, "stable", &dangling, &mut pack, &read);
+            assert!(
+                matches!(failed, Err(ReleaseError::Store(StoreError::Write(_)))),
+                "{failed:?}"
+            );
+        }
 
         let all = effective_settings(events, "p")?;
         let settings: Vec<_> = all.into_iter().map(|e| e.setting).collect();
