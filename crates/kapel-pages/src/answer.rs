@@ -198,19 +198,25 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
     if (confirms && picked.is_none()) || kind == InboxKind::PlanItemChange {
         reply = verdict_reply(reply)?;
     }
-    // The second answer on a missing tool switches the check off; a refused change leaves the item waiting.
+    // The second answer on a missing tool or an unread history switches the check off; a refused change leaves the
+    // item waiting.
+    let switched = if crate::notices::missing_tool(id, kind.machine_name()) {
+        Some("static_analysis")
+    } else {
+        crate::notices::unread_history(id, kind.machine_name()).then_some("safety_nets")
+    };
     if let Reply::Choice { index: 1, text } = &reply
-        && crate::notices::missing_tool(id, kind.machine_name())
+        && let Some(setting) = switched
     {
         // Another item or an earlier try may have left it off; a blank reason still goes to be refused.
         let settings = kapel_wire::declaredvalue::effective_settings(core.events_after(0), &item.project);
         let off = kapel_env::declared::Value::Text("off".into());
         let stands = settings.is_ok_and(|all| {
             let mut all = all.iter().map(|e| &e.setting);
-            all.any(|s| s.declaration.name == "static_analysis" && s.current == off)
+            all.any(|s| s.declaration.name == setting && s.current == off)
         });
         if !stands || text.trim().is_empty() {
-            crate::declared::set(core, &item.project, "static_analysis", "off", text, now_ms)?;
+            crate::declared::set(core, &item.project, setting, "off", text, now_ms)?;
         }
         reply = Reply::Text { text: text.clone() };
     }
@@ -835,12 +841,15 @@ mod tests {
         std::fs::create_dir_all(&dir.0)?;
         let mut core = Core::open(&dir.0.join("j.jsonl"))?;
         let mut host = Host::default();
-        let text = "name = 'static_analysis'\ngroup = 'g'\ndomain = { values = ['off', 'on'] }\n\
-                    default = 'on'\nreason = 'r'\nnorm = 'n'\nclause = '1'";
-        let element = json!({"id": "static_analysis", "kind": "setting", "class": "quality", "topic": "other",
-            "enabled": true, "text": text});
+        let elements = ["static_analysis", "safety_nets"].map(|name| {
+            let text = format!(
+                "name = '{name}'\ngroup = 'g'\ndomain = {{ values = ['off', 'on'] }}\n\
+                 default = 'on'\nreason = 'r'\nnorm = 'n'\nclause = '1'"
+            );
+            json!({"id": name, "kind": "setting", "class": "quality", "topic": "other", "enabled": true, "text": text})
+        });
         let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
-        let package = json!({"version": 1, "elements": [element], "docs": []});
+        let package = json!({"version": 1, "elements": elements, "docs": []});
         let system = json!({"name": "web", "logic": "l", "plan_template": "t", "steps": [], "rules": [],
             "utilities": [], "hooks": [], "watchers": [], "counters": [], "package": package});
         kapel_wire::systemauthored::apply_authored(&mut core, "system-1", None, &system.to_string())
@@ -879,6 +888,26 @@ mod tests {
         assert_eq!(
             (&data["name"], &data["became"], &data["why"]),
             (&json!("static_analysis"), &json!("off"), &json!("no analyser here"))
+        );
+        assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
+        for id in ["hot-spots-p-1", "hot-spots-p-2"] {
+            let item = InboxItem::new(id, "p", InboxKind::CenterQuestion, "t", "p");
+            kapel_wire::inbox::record_item(&mut core, &item.map_err(|e| format!("{e:?}"))?)?;
+        }
+        let before = core.events_after(0).len();
+        let again = choice(0, "read the history again");
+        answer(&mut core, &mut host, "inbox/hot-spots-p-1", &again, 5).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(core.events_after(0).len(), before + 2);
+        assert!(answer(&mut core, &mut host, "inbox/hot-spots-p-2", &choice(1, " "), 6).is_err());
+        assert_eq!(core.events_after(0).len(), before + 2);
+        let without = choice(1, "no history to read");
+        answer(&mut core, &mut host, "inbox/hot-spots-p-2", &without, 7).map_err(|e| format!("{e:?}"))?;
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        let change = events.rfind(|e| e.kind == "declared_setting_changed");
+        let data = change.and_then(|e| e.data.clone()).ok_or("no change")?;
+        assert_eq!(
+            (&data["name"], &data["became"], &data["why"]),
+            (&json!("safety_nets"), &json!("off"), &json!("no history to read"))
         );
         assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
         Ok(())
