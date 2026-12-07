@@ -11,10 +11,14 @@ pub fn kind_of(name: &str) -> Option<RunKind> {
     serde_json::from_value(Value::String(name.to_owned())).ok()
 }
 
-/// What a run of the unit needs by the plan; the default when the plan names nothing readable (R-067).
+/// What a run of the unit needs by the plan.
 pub fn needs_of(plan: &PlanFile, unit: &str) -> Requirements {
     let planned = plan.units.iter().find(|u| u.id == unit);
-    let text = planned.and_then(|u| u.needs.as_deref());
+    needs_from(planned.and_then(|u| u.needs.as_deref()))
+}
+
+/// The needs written in this text of a planned unit; the default when it is absent or unreadable (R-067).
+pub fn needs_from(text: Option<&str>) -> Requirements {
     text.and_then(|text| Requirements::from_json(text).ok())
         .unwrap_or_default()
 }
@@ -90,6 +94,14 @@ needs = "much"
         assert!(retry.os.is_some());
         assert_eq!(retry.programs, ["cc"]);
         Ok(())
+    }
+
+    #[test]
+    fn a_needs_text_is_parsed_and_is_the_default_when_absent_or_unreadable() {
+        assert_eq!(needs_from(Some(r#"{"programs":["cc"]}"#)).programs, ["cc"]);
+        for text in [None, Some("much")] {
+            assert_eq!(needs_from(text), Requirements::default());
+        }
     }
 
     #[test]
