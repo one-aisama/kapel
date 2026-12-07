@@ -619,6 +619,15 @@ mod tests {
         let own = Some("app|*|critical|TEST-5\n");
         assert_eq!(audit("uv-own", "uv.lock", UV_LOCK, own, "high")?.0, 0);
         assert_eq!(audit("uv-unset", "uv.lock", UV_LOCK, None, "high")?.0, 69);
+        let npm = "{\n  \"packages\": {\n    \"\": {\n      \"version\": \"1.0.0\"\n    },\n    \"node_modules/own\": {\n      \"version\": \"1.0.0\",\n      \"link\": true\n    },\n    \"node_modules/a/node_modules/@s/b\": {\n      \"version\": \"2.0.0\",\n      \"dependencies\": {\n        \"version\": \"^9\"\n      }\n    }\n  }\n}\n";
+        let list = Some("own|*|critical|TEST-6\n@s/b|2.0.0|high|TEST-7\n");
+        let (code, out) = audit("npm", "package-lock.json", npm, list, "high")?;
+        let want = "finding: ./package-lock.json:10 | @s/b 2.0.0 is in advisory TEST-7\n";
+        assert_eq!((code, out.as_str()), (1, want));
+        assert_eq!(audit("npm-unset", "package-lock.json", npm, None, "high")?.0, 69);
+        let tabbed = npm.replace("  ", "\t");
+        let (code, out) = audit("npm-tabs", "package-lock.json", &tabbed, list, "high")?;
+        assert_eq!((code, out.as_str()), (1, want));
         Ok(())
     }
 

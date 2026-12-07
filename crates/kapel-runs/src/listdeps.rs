@@ -1,10 +1,11 @@
-//! Dependencies read from Cargo.lock, uv.lock and requirements texts for the gate lists.
+//! Dependencies read from Cargo.lock, uv.lock, package-lock.json and requirements texts for the gate lists.
 
 /// The package ecosystem a dependency belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Eco {
     Cargo,
     PyPi,
+    Npm,
 }
 
 /// One dependency with its exact version.
@@ -64,6 +65,25 @@ pub fn requirements_deps(text: &str) -> Vec<Dep> {
     deps
 }
 
+/// The `node_modules` entries of a package-lock.json text that have a version and are no link.
+fn npm_lock_deps(text: &str) -> Vec<Dep> {
+    let lock: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+    let packages = lock["packages"].as_object().into_iter().flatten();
+    packages
+        .filter_map(|(path, entry)| {
+            let (_, folder) = path.rsplit_once("node_modules/")?;
+            if entry["link"] == true {
+                return None;
+            }
+            // An alias is installed under another folder name and states its own.
+            let name = entry["name"].as_str().unwrap_or(folder).to_string();
+            let version = entry["version"].as_str()?.to_string();
+            let eco = Eco::Npm;
+            Some(Dep { eco, name, version })
+        })
+        .collect()
+}
+
 /// All dependencies of the (file name, text) pairs of a folder, sorted without duplicates.
 pub fn all_deps(folder_files: &[(&str, &str)]) -> Vec<Dep> {
     let mut deps = Vec::new();
@@ -71,6 +91,8 @@ pub fn all_deps(folder_files: &[(&str, &str)]) -> Vec<Dep> {
         let base = file.rsplit('/').next().unwrap_or(file);
         if base == "Cargo.lock" {
             deps.extend(cargo_lock_deps(text));
+        } else if base == "package-lock.json" {
+            deps.extend(npm_lock_deps(text));
         } else if base == "uv.lock" {
             deps.extend(lock_deps(text, Eco::PyPi, "{ registry = "));
         } else if base.starts_with("requirements") && base.ends_with(".txt") {
@@ -109,6 +131,20 @@ mod tests {
         let uv = "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = { editable = \".\" }\ndependencies = [\n    { name = \"flask\" },\n]\n\n[[package]]\nname = \"flask\"\nversion = \"3.0.0\"\nsource = { registry = \"https://pypi.org/simple\" }\n";
         let (eco, name, version) = (Eco::PyPi, "flask".to_string(), "3.0.0".to_string());
         assert_eq!(all_deps(&[("a/uv.lock", uv)]), [Dep { eco, name, version }]);
+    }
+
+    #[test]
+    fn package_lock_gives_installed_packages_only() {
+        let lock = r#"{"packages":{"":{"name":"app","version":"1.0.0"},
+            "packages/own":{"version":"1.0.0"},
+            "node_modules/own":{"resolved":"packages/own","link":true,"version":"1.0.0"},
+            "node_modules/bare":{},
+            "node_modules/a/node_modules/@s/b":{"version":"2.0.0"},
+            "node_modules/alias":{"name":"real","version":"3.0.0"}}}"#;
+        let deps = all_deps(&[("web/package-lock.json", lock)]);
+        let pairs: Vec<_> = deps.iter().map(|d| (d.name.as_str(), d.version.as_str())).collect();
+        assert_eq!(pairs, [("@s/b", "2.0.0"), ("real", "3.0.0")]);
+        assert!(deps.iter().all(|d| d.eco == Eco::Npm));
     }
 
     #[test]
