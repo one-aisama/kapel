@@ -269,15 +269,15 @@ fn move_main(repo: &Path, main_branch: &str, old: &str, new: &str) -> Result<(),
             Err(other) => other,
         });
     }
-    if let Some(folder) = &checkout {
-        if let Err(error) = follow_move(folder, old, new) {
-            git(repo, &["-c", NO_HOOKS, "update-ref", &main_ref, old, new])?;
-            let in_the_way = in_the_way(folder, old, new)?;
-            return Err(match in_the_way.is_empty() {
-                true => error,
-                false => MergeRunError::DirtyMain(in_the_way),
-            });
-        }
+    if let Some(folder) = &checkout
+        && let Err(error) = follow_move(folder, old, new)
+    {
+        git(repo, &["-c", NO_HOOKS, "update-ref", &main_ref, old, new])?;
+        let in_the_way = in_the_way(folder, old, new)?;
+        return Err(match in_the_way.is_empty() {
+            true => error,
+            false => MergeRunError::DirtyMain(in_the_way),
+        });
     }
     Ok(())
 }
