@@ -312,6 +312,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let blank = |step: &str| format!("the step {step} of the new project is blank");
         let connection = "no connection is chosen, connect an IDE on the Connect page".to_string();
@@ -347,6 +348,7 @@ mod tests {
             (
                 NewProject {
                     system: String::new(),
+                    idea: String::new(),
                     ..full
                 },
                 blank("system"),
@@ -399,6 +401,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let action = Action::CreateProject { project: new.clone() };
         let mut backend = Backend::new(Slow);
@@ -479,6 +482,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: "web".into(),
+            idea: String::new(),
         };
         let before = core.events_after(0).len();
         let why = "the folder cannot be used: no".to_string();
@@ -507,6 +511,7 @@ mod tests {
                 folder: "/work/q".into(),
             }],
             system: "web".into(),
+            idea: String::new(),
         };
         add(&mut core, "conn-a")?;
         add(&mut core, "conn-b")?;

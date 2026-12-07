@@ -104,6 +104,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: DEFAULT_SYSTEM.into(),
+            idea: String::new(),
         };
         assert!(!browsed.join("parent").exists());
         let done = pages.act(&mut core, &Action::CreateProject { project: new });
@@ -179,6 +180,7 @@ mod tests {
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: DEFAULT_SYSTEM.into(),
+            idea: String::new(),
         };
         let done = pages.act(&mut core, &Action::CreateProject { project: new });
         assert!(done.is_ok(), "{done:?}");
