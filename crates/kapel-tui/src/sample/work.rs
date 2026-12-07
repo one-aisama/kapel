@@ -87,6 +87,16 @@ impl WorkSource for Sample {
         Ok(())
     }
 
+    fn give_word(&mut self, _project: &str, kind: &str, _target: &str, _yes: bool, _text: &str) -> Result<(), Refusal> {
+        let kinds = [
+            "device_admission",
+            "security_ban",
+            "security_class_change",
+            "project_weight",
+        ];
+        kinds.contains(&kind).then_some(()).ok_or(Refusal::Invalid)
+    }
+
     fn answer(&mut self, id: &str, option: usize) -> Result<(), Refusal> {
         let found = self.work.conversations.get_mut(id);
         let mut newest_first = found.ok_or(Refusal::NotFound)?.iter_mut().rev();

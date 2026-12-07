@@ -87,6 +87,18 @@ pub trait WorkSource {
         Err(Refusal::Unavailable)
     }
 
+    /// Gives the owner's yes or no of this kind about the target in the project (R-125).
+    fn give_word(
+        &mut self,
+        _project: &str,
+        _kind: &str,
+        _target: &str,
+        _yes: bool,
+        _text: &str,
+    ) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
     /// Runs a command of the session itself.
     fn session_command(&mut self, _id: &str, _command: &str, _args: &str) -> Result<(), Refusal> {
         Err(Refusal::Unavailable)
