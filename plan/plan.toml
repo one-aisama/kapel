@@ -33959,3 +33959,52 @@ files = ["crates/kapel/src/planwatch.rs", "crates/kapel/src/drive.rs", "crates/k
 size = 100
 check = "cargo test -p kapel"
 what = """R-031, R-098; second live check from the window: an edit of the plan file was read only after a core restart. New module crates/kapel/src/planwatch.rs: holds the path of the project's plan file and what was last read; its poll gives the newly parsed plan only when the file's content changed (look at the modification time and length first); a file that does not parse or is gone keeps the old plan and prints the error once per content. In crates/kapel/src/drive.rs the driver, at its turn, takes a changed plan as its new base and records the changes with kapel_wire::planjournal::record_plan_file, so the existing replan follows; crates/kapel/src/serve.rs gives the driver the watch where it builds it, and take_over takes the fresh one. Tests: the watch (changed, unchanged, broken); a unit added to the file of a running driver is given out without a rebuild."""
+
+# Item added by a sub-center for the center: SC-154: points 11 to 13 of the second live check from the window
+[[item]]
+id = "P-096"
+title = "Sessions are told what the gate runs and accepts: programs, the requirement mark, the limiter"
+parent = ["R-058", "R-149"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-096: SC-154: points 11 to 13 of the second live check from the window
+
+[[unit]]
+id = "U-3072"
+item = "P-096"
+title = "a refused check names the programs the device has"
+deps = []
+files = ["crates/kapel-wire/src/checkcmd.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """In a live build the refusal of a unit check starting with python was repeated 25 times: it did not say what is there. Add a public function in checkcmd.rs that returns the common build programs found on the PATH of this device, as one comma separated line, from a fixed list (python3, python, node, npm, cargo, go, make, pytest, pip, pip3, deno, bun, mvn, gradle, dotnet), using the same decision as known_word. The refusal of a first word that is no program adds: Programs on this device: <line>. When the refused word followed by 3 is found (python, pip) it also says: use `python3` instead. Tests."""
+
+[[unit]]
+id = "U-3073"
+item = "P-096"
+title = "the plan and center texts name the programs of the device"
+deps = ["U-3072", "U-3046", "U-3047"]
+files = ["crates/kapel/src/stepnotes.rs", "crates/kapel-wire/src/centerfacts.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """Use the public function of checkcmd.rs that lists the programs of the device (added by the unit before this one). The step note of the Plan and Skeleton steps in stepnotes.rs and the case prompt of the center in centerfacts.rs say: A check or gate command starts with a program of this device; programs on this device: <line>. Nothing is added when the list is empty. Tests for both texts."""
+
+[[unit]]
+id = "U-3074"
+item = "P-096"
+title = "the executor task gives the exact form of the requirement mark"
+deps = []
+files = ["crates/kapel-sessions/src/start.rs"]
+size = 40
+check = "cargo test -p kapel-sessions"
+what = """In a live build 33 gates were red on traceability although the executor task named the ids. The gate (trace_findings) reads only the lines the unit's change ADDS, in files of a test mark's language, for the text covers: followed by the ids. Reword requirements_line in start.rs: for every listed requirement whose Check is a test, this unit's commit must add, in a test file, a comment line of exactly the form `covers: R-001, R-002` (give all listed ids; show it with # for Python and // for Rust and TypeScript); a mark that is already in the file does not count, so add the line again next to the test this unit adds or changes. Test the wording with two ids."""
+
+[[unit]]
+id = "U-3075"
+item = "P-096"
+title = "the project's own build, lint and test steps run through the run limiter"
+deps = []
+files = ["crates/kapel-project/src/skeletongate.rs"]
+size = 40
+check = "cargo test -p kapel-project"
+what = """In a live build the project's own gate steps ran outside the run limiter: the session writes [[gate]] steps with heavy = false, and merge_owner replaces each derived step (heavy = true) by the owner's. merge_owner keeps every step that took a derived step's place heavy (the owner's run and timeout stay); the other owner steps keep their own mark. Test: an owner step test with heavy = false comes out heavy, an extra owner step stays as written."""
