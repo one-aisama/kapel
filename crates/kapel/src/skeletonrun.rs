@@ -15,6 +15,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// How much of the end of an output a note holds: lines, then characters.
 const NOTE: (usize, usize) = (20, 1500);
 
+/// Ends the first line of the note of a step that did not run because the run limiter was busy (R-072).
+pub(crate) const LIMITER_BUSY: &str = "no result; the run limiter was busy";
+
 /// Runs `step` as the only step of a gate on a fresh clone of `tip` in the folder of `unit`; no exit code is no result.
 /// The tools the step reports as missing are added to `missing`. A step that is not green also gives a note.
 pub(crate) fn run_alone(
@@ -26,6 +29,7 @@ pub(crate) fn run_alone(
     missing: &mut Vec<String>,
 ) -> (RunOutcome, Option<String>) {
     let name = step.name.clone();
+    let mut busy = false;
     let (outcome, log, why) = match run_telling(files, limiter, tip, &unit, step) {
         Ok((run, log)) => {
             let unstarted = run.unstarted.into_iter().map(|u| u.text);
@@ -35,17 +39,21 @@ pub(crate) fn run_alone(
                 run.missing_tools.iter().map(|t| format!("missing tool {t}")).collect()
             };
             missing.extend(run.missing_tools);
+            busy = run.limiter_busy;
             let exit = run.gate.steps.first().and_then(|step| step.exit);
             (outcome_of(exit), log, why)
         }
         Err(error) => (outcome_of(None), String::new(), vec![error]),
     };
     let word = match outcome {
+        _ if busy => LIMITER_BUSY,
         RunOutcome::Green => return (outcome, None),
         RunOutcome::Red => "red",
         _ => "no result",
     };
-    let why: String = why.iter().map(|text| format!("; {}", text.trim_end())).collect();
+    // A busy run has no reason of its own, so the fixed text ends the line.
+    let why = why.iter().filter(|_| !busy);
+    let why: String = why.map(|text| format!("; {}", text.trim_end())).collect();
     (outcome, Some(format!("{name}: {word}{why}\n{}", end_of(&log))))
 }
 
