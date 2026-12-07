@@ -221,8 +221,8 @@ pub fn answer_version(
     Ok(
         match answered.map_err(|e| format!("Version {version} was not answered: {e:?}"))? {
             Answered::Released(v) => format!("Version {v} is released to the stable channel."),
-            Answered::Corrected { version, item, .. } => {
-                format!("Version {version} is kept; correction item {item} is added.")
+            Answered::Declined { version, .. } => {
+                format!("Version {version} is kept; your no is recorded and the center decides on a correction.")
             }
             Answered::NoSetting { version } => {
                 format!("Version {version} is stable and the project has no on_stable_no setting; nothing was done.")
