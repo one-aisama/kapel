@@ -36057,3 +36057,25 @@ files = ["crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/pick.rs", 
 size = 100
 check = "cargo test -p kapel-wire buildloop"
 what = """R-119. stick_idle takes the time of the journal's latest event as now, and drive sends Next only when the journal changes, so in a quiet journal no unit ever ages and a silent unit is never stuck. Give the loop the real time through the loop context or the core (never a constant; tests set it) and make the serving loop run the idle check also when nothing was journaled, at most once a minute. Write a test that fails before the change."""
+
+# ---------- units added by a sub-center for item P-095: SC-156: planner gap G1, a unit behind a dead dependency cannot be freed (follow-up of U-3233)
+
+[[unit]]
+id = "U-3263"
+item = "P-095"
+title = "The center removes a dead dependency"
+deps = []
+files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/centerwait.rs"]
+size = 95
+check = "cargo test -p kapel-wire center"
+what = """R-031. A new decision `DECISION: undepend` with {"deps":["U-..."],"reason":"..."} (unknown fields and a blank reason refused, added to the answer format text). Accepted only for a case of kind dependency_dropped and only for dependencies that dead_deps names for that unit, otherwise refused with the reason. Recorded as the center's decision {outcome: undepend, deps, reason} and its plan change in one batch, the way wait is recorded. Today no decision removes a dependency and a cut keeps it, so such a unit can only be withdrawn or asked. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3264"
+item = "P-095"
+title = "The plan view drops a removed dependency and the case offers the removal"
+deps = ["U-3263", "U-3259"]
+files = ["crates/kapel-wire/src/centerplan.rs", "crates/kapel-wire/src/centerfacts.rs"]
+size = 70
+check = "cargo test -p kapel-wire center"
+what = """R-031. centerplan: a recorded undepend decision takes those dependencies out of the unit in the plan view (a unit that was cut afterwards: its first part). centerfacts: the dependency case offers undepend first and says that a cut keeps the unit's dependencies. Test: a unit behind a dropped unit becomes ready after the removal and no second case opens."""
