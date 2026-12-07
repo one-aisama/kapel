@@ -16,6 +16,7 @@ use kapel_sessions::{RejectReason, map_incoming, rejected_event};
 use kapel_system::connection::Connections;
 use kapel_wire::buildloop::Signal;
 use kapel_wire::guardcrash::guard_crashed_without_package;
+use kapel_wire::projectflag::project_flag;
 use kapel_wire::session::record_permission_answered;
 use kapel_wire::settingslog::settings_from_events;
 use kapel_wire::systemchecks::system_checks_when;
@@ -708,6 +709,7 @@ pub(crate) fn steps(parts: &FeedParts, unit: &str, events: &[Recorded]) -> Vec<S
 }
 
 /// [`steps`] without the system checks limited to paths that are not among the `changed` ones (R-145).
+/// `when: <key>` is read from the project file at the unit's base, as for the gate env key (R-157).
 pub(crate) fn steps_of_change(
     parts: &FeedParts,
     unit: &str,
@@ -715,7 +717,11 @@ pub(crate) fn steps_of_change(
     changed: Option<&[String]>,
 ) -> Vec<Step> {
     let check = check_of(parts, unit);
-    let flag = |key: &str| key == "user_interface" && parts.project.user_interface;
+    let base = base_of(&parts.units, unit);
+    let flag = |key: &str| match &base {
+        Some(base) => project_flag(&parts.repo, base, key),
+        None => key == "user_interface" && parts.project.user_interface,
+    };
     let system =
         system_checks_when(&parts.project.name, unit, events, &flag).map(|checks| touched::applying(checks, changed));
     let limit = check_timeout(parts, events);
@@ -1556,7 +1562,35 @@ mod tests {
         let given = json!({"seq": 0, "kind": "unit_given_out", "project": "demo", "unit": "U-1",
             "who": {"role": "program"}, "data": {"system": "web"}});
         core.record(serde_json::from_value(given)?)?;
-        for (has, want) in [(false, false), (true, true)] {
+        let git = |args: &[&str]| {
+            let mut git = std::process::Command::new("git");
+            git.arg("-C").arg(&dir.0);
+            git.args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args);
+            let done = git.output()?;
+            let text = String::from_utf8_lossy(&done.stdout).trim().to_owned();
+            done.status
+                .success()
+                .then_some(text)
+                .ok_or_else(|| std::io::Error::other("git failed"))
+        };
+        git(&["init", "-q"])?;
+        std::fs::create_dir_all(dir.0.join(".kapel"))?;
+        std::fs::create_dir_all(dir.0.join("units"))?;
+        // The loaded project, the file at the recorded base if there is one, and whether the check runs.
+        let cases = [
+            (false, None, false),
+            (true, None, true),
+            (false, Some(true), true),
+            (true, Some(false), false),
+        ];
+        for (has, at_base, want) in cases {
+            if let Some(there) = at_base {
+                let text = format!("user_interface = {there}\n");
+                std::fs::write(dir.0.join(".kapel/project.toml"), text)?;
+                git(&["add", ".kapel"])?;
+                git(&["commit", "-qm", "p"])?;
+                std::fs::write(dir.0.join("units/U-1.base"), git(&["rev-parse", "HEAD"])?)?;
+            }
             let project = format!(
                 r#"
                 name = "demo"
