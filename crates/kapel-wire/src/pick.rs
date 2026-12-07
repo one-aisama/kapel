@@ -43,6 +43,8 @@ pub struct LoopContext<'a> {
     pub inputs: &'a GiveOutInputs,
     pub settings: &'a Settings,
     pub running_subcenters: &'a [String],
+    /// The real time in ms since the Unix epoch, against which a unit's idle time is measured (R-119).
+    pub now_ms: u64,
 }
 
 /// The unit that was given out, if any, and the ready units that were refused on the way.
@@ -217,6 +219,7 @@ mod tests {
             inputs: &inputs,
             settings: &Settings::default(),
             running_subcenters: &[],
+            now_ms: 0,
         };
         let first = give_out_ready(&mut core, &ctx, UsageReading { percent: 10 }).unwrap();
         assert_eq!(first.unit.as_deref(), Some("U-1"));
@@ -245,6 +248,7 @@ mod tests {
             inputs: &inputs,
             settings: &Settings::default(),
             running_subcenters: &[],
+            now_ms: 0,
         };
         give_out_ready(&mut core, &ctx, UsageReading { percent: 10 }).unwrap();
         let moves: Vec<_> = core
@@ -281,6 +285,7 @@ mod tests {
             inputs: &inputs,
             settings: &Settings::default(),
             running_subcenters: &[],
+            now_ms: 0,
         };
         let picked = give_out_ready(&mut core, &ctx, UsageReading { percent: 10 }).unwrap();
         assert_eq!(picked.unit.as_deref(), Some("U-2"));
@@ -311,6 +316,7 @@ mod tests {
             inputs: &inputs,
             settings: &Settings::default(),
             running_subcenters: &[],
+            now_ms: 0,
         };
         let picked = give_out_ready(&mut core, &ctx, UsageReading { percent: 99 }).unwrap();
         assert_eq!(picked.unit, None);

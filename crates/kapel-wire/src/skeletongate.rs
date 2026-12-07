@@ -89,6 +89,7 @@ mod tests {
             inputs: &inputs,
             settings: &Settings::default(),
             running_subcenters: &[],
+            now_ms: 0,
         };
         let reading = UsageReading { percent: 10 };
         let done = step(core, &ctx, &mut StandIn(None), reading, Signal::Next);
@@ -154,6 +155,7 @@ mod tests {
                 inputs: &inputs,
                 settings: &Settings::default(),
                 running_subcenters: &[],
+                now_ms: 0,
             };
             let reading = UsageReading { percent: 10 };
             let picked = give_out_ready(&mut core, &ctx, reading).map_err(|e| format!("{e:?}"))?;

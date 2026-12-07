@@ -114,6 +114,7 @@ fn a_switch_leaves_the_unit_at_work_under_the_old_system() -> Fallible {
         inputs: &inputs,
         settings: &Settings::default(),
         running_subcenters: &[],
+        now_ms: 0,
     };
     let send = |core: &mut Core, signal| -> Fallible<Vec<StepOutcome>> {
         let reading = UsageReading { percent: 10 };

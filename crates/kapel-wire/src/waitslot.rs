@@ -91,6 +91,7 @@ mod tests {
             inputs: &inputs,
             settings: &Settings::default(),
             running_subcenters: &[],
+            now_ms: 0,
         };
         let reading = UsageReading { percent: 10 };
         let first = give_out_ready(&mut core, &ctx, reading).unwrap();

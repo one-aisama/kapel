@@ -479,6 +479,7 @@ mod tests {
             inputs: &inputs,
             settings: &settings,
             running_subcenters: &[],
+            now_ms: 0,
         };
         let reading = || UsageReading { percent: 10 };
         let proof = MoveProof {

@@ -122,6 +122,7 @@ fn a_failed_write_leaves_only_whole_batches_and_launches_no_unqueued_session() -
         inputs: &inputs,
         settings: &Settings::default(),
         running_subcenters: &[],
+        now_ms: 0,
     };
     // Name, whether the merge fails, the index of the signal under test, and for a failure of each of its writes in
     // turn how many first events of the unharmed list remain: it ends on a batch boundary (the give-out of Next and

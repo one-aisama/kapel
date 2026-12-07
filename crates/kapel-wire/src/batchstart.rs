@@ -347,6 +347,7 @@ unit = [
             inputs: &inputs,
             settings: &Settings::default(),
             running_subcenters: &[],
+            now_ms: 0,
         };
         let mut hand_in = |session: &str, unit: &str| {
             let before = core.events_after(0).len();
@@ -412,6 +413,7 @@ unit = [
                 inputs: &inputs,
                 settings: &Settings::default(),
                 running_subcenters: &[],
+                now_ms: 0,
             };
             let mut send = |core: &mut Core, signal| {
                 let reading = UsageReading { percent: 10 };

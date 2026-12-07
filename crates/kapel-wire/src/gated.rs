@@ -192,6 +192,7 @@ mod tests {
                 inputs: &self.inputs,
                 settings: &self.settings,
                 running_subcenters: &[],
+                now_ms: 0,
             };
             let reading = UsageReading { percent: 10 };
             step(&mut self.core, &ctx, &mut StandIn(None), reading, signal)
