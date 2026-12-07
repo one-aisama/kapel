@@ -35,10 +35,15 @@ pub fn install_deps(
         return Ok(None);
     }
     let lock = read(&folder.join("package-lock.json"))?;
-    if !deps_dir.is_absolute() {
-        return Err("the dependencies folder is not an absolute path".to_owned());
+    // The manifest's length keeps its end apart from the lock; stable across Rust versions.
+    let mut hash = Sha256::new();
+    hash.update((manifest.len() as u64).to_le_bytes());
+    hash.update(&manifest);
+    if let Some(lock) = &lock {
+        hash.update([1]);
+        hash.update(lock);
     }
-    let name = format!("node-{}", fingerprint(&manifest, lock.as_deref()));
+    let name = format!("node-{}", &format!("{:x}", hash.finalize())[..16]);
     let copy = deps_dir.join(&name);
     let guard = deps_dir.join(format!("{name}.lock"));
     let log = deps_dir.join(format!("{name}.log"));
@@ -94,32 +99,13 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {
     }
 }
 
-/// SHA-256 of the manifest and the lock, with the manifest's length: stable across Rust versions.
-fn fingerprint(manifest: &[u8], lock: Option<&[u8]>) -> String {
-    let mut all = Sha256::new();
-    all.update((manifest.len() as u64).to_le_bytes());
-    all.update(manifest);
-    if let Some(lock) = lock {
-        all.update([1]);
-        all.update(lock);
-    }
-    all.finalize()
-        .iter()
-        .take(8)
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::io::Write;
-    use std::os::unix::process::ExitStatusExt;
-    use std::process::ExitStatus;
     use std::time::Duration;
 
-    /// Installs with a fake runner whose `npm` exits with `code`; returns the npm verbs.
-    fn install(root: &Path, code: i32) -> (Result<Option<PathBuf>, String>, Vec<String>) {
+    /// Installs with a fake runner whose `npm` ends as the program `npm` does; returns the npm verbs.
+    fn install(root: &Path, npm: &str) -> (Result<Option<PathBuf>, String>, Vec<String>) {
         let mut seen = Vec::new();
         let deadline = Instant::now() + Duration::from_secs(60);
         let (project, deps) = (root.join("project"), root.join("deps"));
@@ -133,13 +119,8 @@ mod tests {
             assert_eq!(args[2..].join(" "), flags);
             seen.push(args[1].to_string());
             // What a real npm would print goes to the log.
-            let log = copy.with_extension("log");
-            File::options().append(true).open(log).ok()?.write_all(b"boom").ok()?;
-            Some(Output {
-                status: ExitStatus::from_raw(code << 8),
-                stdout: Vec::new(),
-                stderr: Vec::new(),
-            })
+            fs::write(copy.with_extension("log"), "boom").ok()?;
+            Command::new(npm).output().ok()
         });
         (result, seen)
     }
@@ -149,19 +130,15 @@ mod tests {
         let root = std::env::temp_dir().join(format!("kapel-npmdeps-{}", std::process::id()));
         fs::create_dir_all(root.join("project"))?;
         fs::write(root.join("project/package.json"), r#"{"devDependencies":{"a":"1"}}"#)?;
-        let (result, seen) = install(&root, 1);
+        let (result, seen) = install(&root, "false");
         assert!(result.is_err_and(|reason| reason.contains("npm install failed") && reason.contains("boom")));
         assert_eq!(seen, ["install"]);
-        let (first, seen) = install(&root, 0);
+        let (first, seen) = install(&root, "true");
         assert_eq!(seen, ["install"]);
-        assert!(
-            first
-                .as_ref()
-                .is_ok_and(|path| path.as_ref().is_some_and(|path| path.ends_with("node_modules")))
-        );
-        assert_eq!(install(&root, 0), (first.clone(), Vec::new()));
+        assert!(matches!(&first, Ok(Some(path)) if path.ends_with("node_modules")));
+        assert_eq!(install(&root, "true"), (first.clone(), Vec::new()));
         fs::write(root.join("project/package-lock.json"), "{}")?;
-        let (second, seen) = install(&root, 0);
+        let (second, seen) = install(&root, "true");
         assert_eq!(seen, ["ci"]);
         assert_ne!(second, first);
         fs::remove_dir_all(root)
