@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 /// How long one run of the listing may take.
 const LIMIT: Duration = Duration::from_secs(5);
 /// How long a listing is used before the program runs again.
-const KEEP: Duration = Duration::from_secs(5);
+const KEEP: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 struct Kept {
@@ -219,6 +219,24 @@ mod tests {
         let outside = OutsideListing::new(program);
         assert!(outside.lines(Path::new("/work/p"), &Registry::default()).is_empty());
         assert_eq!(fs::read_to_string(runs)?, "agents --json\n");
+        Ok(())
+    }
+
+    #[test]
+    fn a_listing_is_reused_while_younger_than_30_s_and_then_read_again() -> R {
+        let outside = OutsideListing::new(PathBuf::new());
+        let mut runs = 0;
+        // The kept listing is dated back instead of waiting.
+        for (age, expected) in [(0, 1), (29, 1), (30, 2)] {
+            if let Some((at, _)) = outside.kept.lock().map_err(|_| "poisoned")?.listings.get_mut("") {
+                *at = Instant::now().checked_sub(Duration::from_secs(age)).ok_or("clock")?;
+            }
+            outside.open("", &Registry::default(), || {
+                runs += 1;
+                Ok(Vec::new())
+            });
+            assert_eq!(runs, expected, "at the age of {age} s");
+        }
         Ok(())
     }
 
