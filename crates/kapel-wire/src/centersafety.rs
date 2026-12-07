@@ -50,8 +50,8 @@ pub fn apply_safety_net(
             .ok_or_else(|| ApplyError::Failed("no free item id".to_string()))?;
         let numbered = (1..).map(|n: u32| format!("{item}-{n}"));
         let ids: Vec<String> = numbered.filter(free).take(parts.len()).collect();
-        let started = wave_events(events, project).filter(|w| w.kind == WaveEventKind::Started);
-        let wave = started.last().map_or(plan.wave, |w| w.wave);
+        let started = wave_events(events, project).rfind(|w| w.kind == WaveEventKind::Started);
+        let wave = started.map_or(plan.wave, |w| w.wave);
         let title = format!("{SAFETY_NET} {path}");
         let parent = ["R-111".to_string()];
         let data = json!({"id": item, "title": title, "parent": parent, "wave": wave});
