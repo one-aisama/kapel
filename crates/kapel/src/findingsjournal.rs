@@ -37,6 +37,9 @@ const COPY_BYTES: u64 = 16 * 1024;
 /// How much of the end of the output of a red step is journaled.
 const ENDED_BYTES: u64 = 4 * 1024;
 
+/// Stands for the output of a red step that cannot be read.
+const UNREADABLE: &str = "the output of the step could not be read";
+
 /// How much of the end of the output of a step is read for test outcomes.
 const OUTCOME_BYTES: u64 = 256 * 1024;
 
@@ -185,9 +188,9 @@ pub(crate) fn tell(
     })));
 }
 
-/// Sends the end of the output of each step of `gate` that ended red or with no result, as far as
-/// its kept output is a regular file in the clone `folder`; a step that did not start has the
-/// text of the limiter in place of the output.
+/// Sends the end of the output of each step of `gate` that ended red or with no result, kept in the
+/// clone `folder`; a step that did not start has the text of the limiter in place of the output, and
+/// one whose kept output is no regular file that can be read has [`UNREADABLE`].
 pub(crate) fn tell_ends(
     to: &Sender<Told>,
     (unit, commit): (&str, &str),
@@ -200,10 +203,8 @@ pub(crate) fn tell_ends(
             .find(|missed| step.exit.is_none() && missed.step == step.name);
         let tail = match missed {
             Some(missed) => format!("step did not start: {}", missed.text),
-            None => match tail(&folder.join(output_of(cfg!(windows), index)), ENDED_BYTES) {
-                Ok(tail) => tail,
-                Err(_) => continue,
-            },
+            None => tail(&folder.join(output_of(cfg!(windows), index)), ENDED_BYTES)
+                .unwrap_or_else(|_| UNREADABLE.to_owned()),
         };
         let (unit, commit, step, exit) = (unit.to_owned(), commit.to_owned(), step.name.clone(), step.exit);
         // A feed that is gone journals nothing any more.

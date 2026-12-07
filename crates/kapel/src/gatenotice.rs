@@ -110,4 +110,22 @@ mod tests {
         assert_eq!(waiting[0].title, expected);
         Ok(())
     }
+
+    #[test]
+    fn a_red_step_with_unreadable_output_is_still_told() -> R {
+        let dir = TestDir::new("kapel-gatenotice", "unreadable")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let journal = FindingsJournal::default();
+        // First no output file at all, then a folder in its place.
+        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate(Some(1)), &[]));
+        std::fs::create_dir_all(dir.join(".git").join("kapel-step-output-0"))?;
+        tell_ends(&journal.sender(), ("U-2", "abc"), &dir, (&gate(Some(1)), &[]));
+        journal.record(&mut core, "demo");
+        let waiting = waiting_from_events(core.events_after(0));
+        let mut titles: Vec<&str> = waiting.iter().map(|item| item.title.as_str()).collect();
+        titles.sort_unstable();
+        let told = |unit| format!("Gate red: {unit}, step test\nthe output of the step could not be read");
+        assert_eq!(titles, [told("U-1"), told("U-2")]);
+        Ok(())
+    }
 }
