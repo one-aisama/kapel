@@ -90,6 +90,17 @@ fn viewed(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFile {
     planview::view(plan, events, project, &requirements).plan
 }
 
+/// Every project with empty session lists, for the outside lines alone.
+fn unlisted_sessions(events: &[Recorded], now_ms: u64) -> Vec<ProjectSessions> {
+    let all = tree::all_sessions(events, now_ms).into_iter();
+    let empty = |s| ProjectSessions {
+        active: Vec::new(),
+        finished: Vec::new(),
+        ..s
+    };
+    all.map(empty).collect()
+}
+
 pub(crate) fn registered(events: &[Recorded], project: &str) -> bool {
     registry(events).iter().any(|reg| reg.card.name == project)
 }
@@ -155,13 +166,8 @@ impl<L: Live> Backend<L> {
                 let job = self.live.folders_job(device, path)?;
                 Some(Box::new(move || job().map(Page::Folders)))
             }
-            Query::ProjectSessions { project } if registered(events, project) => {
-                let sessions = tree::project_sessions(events, project, now_ms);
-                let job = self.with_outside_job(events, sessions)?;
-                Some(Box::new(move || Ok(Page::ProjectSessions(job()))))
-            }
-            Query::Sessions => {
-                let all = tree::all_sessions(events, now_ms).into_iter();
+            Query::OutsideSessions => {
+                let all = unlisted_sessions(events, now_ms).into_iter();
                 let jobs = all.map(|s| self.with_outside_job(events, s));
                 let jobs: Vec<_> = jobs.collect::<Option<_>>()?;
                 Some(Box::new(move || {
@@ -204,7 +210,7 @@ impl<L: Live> Backend<L> {
             (Query::Projects, _) => Page::Projects(projects::project_rows(events, now_ms)),
             (Query::ProjectState { .. }, Some(p)) => Page::ProjectState(card::project_state(events, p, now_ms)),
             (Query::ProjectSessions { .. }, Some(p)) => {
-                Page::ProjectSessions(self.with_outside(events, tree::project_sessions(events, p, now_ms)))
+                Page::ProjectSessions(tree::project_sessions(events, p, now_ms))
             }
             (Query::ProjectStructure { .. }, Some(p)) => {
                 // Without a live plan the journal's own records of it are the plan (R-031).
@@ -252,9 +258,10 @@ impl<L: Live> Backend<L> {
             (Query::Journal { unit, before_seq, .. }, p) => {
                 Page::Journal(journalpage::page(events, p, unit.as_deref(), *before_seq))
             }
-            (Query::Sessions, _) => {
-                let all = tree::all_sessions(events, now_ms);
-                Page::Sessions(all.into_iter().map(|s| self.with_outside(events, s)).collect())
+            (Query::Sessions, _) => Page::Sessions(tree::all_sessions(events, now_ms)),
+            (Query::OutsideSessions, _) => {
+                let all = unlisted_sessions(events, now_ms).into_iter();
+                Page::Sessions(all.map(|s| self.with_outside(events, s)).collect())
             }
             (Query::Processes, _) => {
                 let mut machines = self.live.machines(events);
@@ -1145,7 +1152,7 @@ mod tests {
     }
 
     #[test]
-    fn the_outside_sessions_of_the_hook_appear_on_the_sessions_pages() -> R {
+    fn the_outside_sessions_of_the_hook_appear_only_on_their_own_query() -> R {
         let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-backend-outside-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;
         let mut core = Core::open(&dir.0.join("j.jsonl"))?;
@@ -1160,13 +1167,19 @@ mod tests {
         let mut backend = Backend::new(Outsiders);
         let one = backend.page_at(&core, &Query::ProjectSessions { project: "p".into() }, 0);
         assert!(
-            matches!(&one, Ok(Page::ProjectSessions(s)) if s.outside == expected),
+            matches!(&one, Ok(Page::ProjectSessions(s)) if s.outside.is_empty()),
             "{one:?}"
         );
         let all = backend.page_at(&core, &Query::Sessions, 0);
         assert!(
-            matches!(&all, Ok(Page::Sessions(s)) if s.len() == 1 && s[0].outside == expected),
+            matches!(&all, Ok(Page::Sessions(s)) if s.len() == 1 && s[0].outside.is_empty()),
             "{all:?}"
+        );
+        let outside = backend.page_at(&core, &Query::OutsideSessions, 0);
+        assert!(
+            matches!(&outside, Ok(Page::Sessions(s)) if s.len() == 1 && s[0].outside == expected
+                && s[0].active.is_empty() && s[0].finished.is_empty()),
+            "{outside:?}"
         );
         Ok(())
     }
@@ -1241,7 +1254,7 @@ mod tests {
             path: "/x".into(),
         };
         let one = Query::ProjectSessions { project: "p".into() };
-        for (query, jobs) in [(folders.clone(), 1), (one.clone(), 1), (Query::Sessions, 2)] {
+        for (query, jobs) in [(folders.clone(), 1), (Query::OutsideSessions, 2)] {
             let expected = backend.page_at(&core, &query, 5);
             assert!(expected.is_ok(), "{expected:?}");
             let before = backend.live.0.load(Ordering::SeqCst);
@@ -1251,10 +1264,11 @@ mod tests {
             assert_eq!(backend.live.0.load(Ordering::SeqCst), before + jobs);
         }
         assert!(backend.page_later(&mut core, &folders).is_some());
-        let unknown = Query::ProjectSessions { project: "nope".into() };
-        assert!(backend.page_later(&mut core, &unknown).is_none());
+        for query in [one, Query::Sessions] {
+            assert!(backend.page_later(&mut core, &query).is_none());
+        }
         assert!(backend.page_later(&mut core, &Query::Projects).is_none());
-        for query in [folders, one, Query::Sessions] {
+        for query in [folders, Query::OutsideSessions] {
             assert!(Backend::new(NoLive).page_later(&mut core, &query).is_none());
         }
         Ok(())
