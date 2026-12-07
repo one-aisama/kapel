@@ -43,8 +43,15 @@ fn kept_release(
     let commit = own.filter(named).find_map(|e| e.data.as_ref()?["commit"].as_str());
     let Some(commit) = commit else { return Ok(None) };
     let checks = step_checks(project, events, ReleaseStep::Release).map_err(|e| e.to_string())?;
-    if checks.is_empty() && !wanted(events, project, channel) {
+    let wanted = wanted(events, project, channel);
+    if checks.is_empty() && !wanted {
         return Ok(None);
+    }
+    // The name is one folder under `released`: not a path that leads elsewhere.
+    if wanted && Path::new(project).file_name() != Some(project.as_ref()) {
+        return Err(format!(
+            "project name {project:?} cannot name a folder of released files"
+        ));
     }
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -261,8 +268,14 @@ mod tests {
     #[test]
     fn publishing_keeps_the_files_only_with_the_value_all_and_a_green_check() -> R {
         let pack = "mkdir -p dist && echo app > dist/app.tar && echo 'file: dist/app.tar'";
-        for (value, script, count) in [("stable", pack, 0), ("all", pack, 1), ("all", "false", 0)] {
-            let dir = TestDir::new("kapel-wire-versions", &format!("fast-{value}-{count}"))?;
+        let cases = [
+            ("stable", pack, "p", 0),
+            ("all", pack, "p", 1),
+            ("all", "false", "p", 0),
+            ("all", pack, "../p", 0),
+        ];
+        for (case, (value, script, project, count)) in cases.into_iter().enumerate() {
+            let dir = TestDir::new("kapel-wire-versions", &format!("fast-{case}"))?;
             let repo = dir.join("repo");
             std::fs::create_dir_all(&repo)?;
             let git = "git init -q -b main && git -c user.name=t -c user.email=t@localhost \
@@ -274,20 +287,30 @@ mod tests {
             assert!(made.status.success(), "{made:?}");
             let commit = String::from_utf8(made.stdout)?.trim().to_owned();
             let mut core = Core::open(&dir.join("j.jsonl"))?;
-            with_system(&mut core, value, &format!("#kapel step: release\n{script}"))?;
+            with_system(&mut core, project, value, &format!("#kapel step: release\n{script}"))?;
             let plan = kapel_plan::parse_plan("wave = 1\n").map_err(|e| format!("{e:?}"))?;
-            assert!(published(&mut core, &plan, "p", &repo, &commit));
+            assert!(published(&mut core, &plan, project, &repo, &commit));
             let events = core.events_after(0).iter().map(Recorded::event);
             let kinds: Vec<&str> = events.map(|e| e.kind.as_str()).collect();
             let of = |kind: &str| kinds.iter().filter(|k| **k == kind).count();
             assert_eq!((of("version_published"), of("release_files_kept")), (1, count));
+            if project != "p" {
+                let mut events = core.events_after(0).iter().map(Recorded::event);
+                let version = events.find_map(|e| e.data.as_ref()?["version"].as_str());
+                let version: Version = version.ok_or("no version")?.parse()?;
+                let refused = kept_release(&core, project, &repo, version, "fast");
+                assert!(
+                    matches!(&refused, Err(why) if why.contains("cannot name a folder")),
+                    "{refused:?}"
+                );
+            }
         }
         Ok(())
     }
 
-    /// Gives project `p` a system with the release check `check` and release_files defaulting to `value`.
+    /// Gives `project` a system with the release check `check` and release_files defaulting to `value`.
     #[cfg(target_os = "linux")]
-    fn with_system(core: &mut Core, value: &str, check: &str) -> R {
+    fn with_system(core: &mut Core, project: &str, value: &str, check: &str) -> R {
         let setting = format!(
             "name = 'release_files'\ngroup = 'release'\ndomain = {{ values = ['off', 'stable', 'all'] }}\n\
              default = '{value}'\nreason = 'norm'"
@@ -328,14 +351,14 @@ mod tests {
         };
         let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
         let asked = Asked {
-            project: "p",
+            project,
             actor: &Actor::Center,
             author: &author,
         };
         create_system(core, asked, web).map_err(|e| format!("{e:?}"))?;
-        let card = register(1, "p", ProjectKind::New, &package).map_err(|e| format!("{e:?}"))?;
+        let card = register(1, project, ProjectKind::New, &package).map_err(|e| format!("{e:?}"))?;
         core.record(registration_event(&card, who(Role::Owner))?)?;
-        switch_project_system(core, "p", who(Role::Owner), "web")?;
+        switch_project_system(core, project, who(Role::Owner), "web")?;
         Ok(())
     }
 }
