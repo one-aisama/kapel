@@ -34986,3 +34986,15 @@ files = ["crates/kapel/tests/edit_converge.rs"]
 size = 90
 check = "cargo test -p kapel --test edit_converge"
 what = """Extend the end-to-end test of edit unit convergence: an edit unit that the center cuts has parts whose review findings end in the project's notes, with no new edit proposal or edit unit from them (R-051)."""
+
+# ---------- units added by a sub-center for item P-066: SC-148 review note of U-3146 (R-051)
+
+[[unit]]
+id = "U-3166"
+item = "P-066"
+title = "A failure to store released files is told apart by its kind, not by its text"
+deps = ["U-3146"]
+files = ["crates/kapel-merge/src/releasekeep.rs", "crates/kapel/src/wire_versions.rs"]
+size = 80
+check = "cargo test -p kapel-merge -p kapel"
+what = """R-152. Review note. Keeping release files treats a failure to store them as passing by matching the start of an error text written in kapel-merge, so it breaks silently when the text changes. Make `store` give a kind the caller can match: a passing write failure of the device (tried again later) apart from a refusal of the list of files itself, such as a clash or a link in the way (recorded as final). Test both."""
