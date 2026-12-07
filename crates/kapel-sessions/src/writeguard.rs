@@ -259,8 +259,7 @@ mod tests {
         for path in ["/d/work/unit/a", "/c/work/other/a"] {
             assert!(matches!(check(path), Err(WriteRefused::Outside(_))), "{path}");
         }
-        let got = on(Os::Linux, "/c/work/unit/a", "C:/work/unit");
-        assert!(matches!(got, Err(WriteRefused::Outside(_))));
+        assert_eq!(on(Os::Linux, "/c/work/unit/a", "/c/work/unit"), Ok(()));
     }
 
     #[test]

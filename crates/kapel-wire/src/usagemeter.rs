@@ -1,6 +1,7 @@
 //! The used percent of a connection and of a project's connections, read from the journal (R-039, R-141).
 
 use crate::connlimit::limited_connections;
+use crate::gateresult::LOCAL_DEVICE;
 use crate::usageaction::{AtThreshold, usage_action};
 use kapel_claude::limit::rejection_in_force;
 use kapel_journal::Recorded;
@@ -57,7 +58,7 @@ pub fn default_login_percent(events: &[Recorded], runs_default: impl Fn(&str) ->
         };
         let counts = match data["connection"].as_str() {
             Some(connection) => runs_default(connection),
-            None => event.device.as_deref().is_none_or(|device| device == "local"),
+            None => event.device.as_deref().is_none_or(|device| device == LOCAL_DEVICE),
         };
         if counts {
             latest.insert(data["kind"].as_str(), (at, data));
