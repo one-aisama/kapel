@@ -1160,9 +1160,10 @@ mod tests {
         let known = KnownRed::from_names(&["a".to_owned()]);
         for (exit, output) in [(Some(101), "error: no test ran\n"), (None, "test-outcome: a | fail\n")] {
             std::fs::write(folder.join(".git/kapel-step-output-0"), output)?;
-            let mut run = unrun(&[step("test", "true", false, 30)], false);
+            let steps = [step("test", "true", false, 30)];
+            let mut run = unrun(&steps, false);
             run.gate.steps[0].exit = exit;
-            let at = (folder.as_path(), &[][..], &Limiter::default(), &Sandbox::default());
+            let at = (folder.as_path(), &steps[..], &Limiter::default(), &Sandbox::default());
             judge_known(&mut run, (&[], Some(&known), None), at, (None, None), None, None);
             assert_eq!(run.gate.steps[0].exit, exit);
         }
