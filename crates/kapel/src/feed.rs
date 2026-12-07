@@ -15,6 +15,7 @@ use kapel_runs::local::{Limiter, Step};
 use kapel_sessions::{RejectReason, map_incoming, rejected_event};
 use kapel_system::connection::Connections;
 use kapel_wire::buildloop::Signal;
+use kapel_wire::gatepath::GateInput;
 use kapel_wire::guardcrash::guard_crashed_without_package;
 use kapel_wire::projectflag::project_flag;
 use kapel_wire::session::record_permission_answered;
@@ -30,6 +31,7 @@ use crate::findingsjournal::FindingsJournal;
 use crate::fullrunner::FullRunner;
 use crate::gatejob::{gate_steps, quarantined, spawn_gate_telling, with_system_checks};
 use crate::handin_end::{EndedTurn, HandInEnds, Read};
+use crate::handindiff::{DiffAnswer, DiffDesk};
 use crate::host::{Host, HostEvent, Seen, Tag};
 use crate::linebatch::LineBatch;
 use crate::localos::local_os;
@@ -78,6 +80,7 @@ pub struct LocalFeed {
     parts: FeedParts,
     reviews: Reviews,
     fast: FastDesk,
+    diffs: DiffDesk,
     /// Numbers of the sessions nudged, and of those whose end is handled.
     nudged: HashSet<String>,
     pub(crate) finished: HashSet<String>,
@@ -112,6 +115,7 @@ impl LocalFeed {
             parts,
             reviews: Reviews::default(),
             fast: FastDesk::default(),
+            diffs: DiffDesk::default(),
             nudged: HashSet::new(),
             finished: HashSet::new(),
             stops: OwnerStops::default(),
@@ -257,13 +261,36 @@ impl LocalFeed {
                     {
                         self.note(core, kind, unit, data);
                         signals.push(Signal::NoHandIn { unit: unit.clone() });
-                    } else if turn.closed.is_none() && self.fast.start(core, parts, number, unit, &commit, &base) {
-                        // The session stays open until the fast checks end (R-050).
-                        return;
                     } else {
-                        self.reviews.handed_in(unit, &commit, &base);
-                        let (session, unit) = (number.clone(), unit.clone());
-                        signals.push(Signal::HandedIn { session, unit, commit });
+                        let item = parts.plan.units.iter().find(|u| u.id == *unit).map(|u| &u.item);
+                        let item = parts.plan.items.iter().find(|i| Some(&i.id) == item);
+                        let input = GateInput {
+                            project: &parts.project.name,
+                            unit,
+                            repo: &parts.repo,
+                            base: &base,
+                            commit: &commit,
+                            env_version: &parts.project.env_version,
+                            parents: item.map_or(&[], |i| i.parent.as_slice()),
+                        };
+                        let (limits, open) = (&parts.plan.settings, turn.closed.is_none());
+                        match self
+                            .diffs
+                            .judge(core, &parts.project.name, &input, limits, number, open)
+                        {
+                            // The session stays open until its next turn ends (R-050).
+                            DiffAnswer::SendBack(message) => return parts.host.send(number, &message),
+                            DiffAnswer::Red(signal) => signals.push(signal),
+                            // The session stays open until the fast checks end (R-050).
+                            DiffAnswer::Pass if open && self.fast.start(core, parts, number, unit, &commit, &base) => {
+                                return;
+                            }
+                            DiffAnswer::Pass => {
+                                self.reviews.handed_in(unit, &commit, &base);
+                                let (session, unit) = (number.clone(), unit.clone());
+                                signals.push(Signal::HandedIn { session, unit, commit });
+                            }
+                        }
                     }
                 }
                 TurnEnd::Unclear(question) => {
