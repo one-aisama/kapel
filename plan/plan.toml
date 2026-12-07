@@ -34947,3 +34947,42 @@ files = ["crates/kapel-sessions/src/start.rs"]
 size = 30
 check = "cargo test -p kapel-sessions"
 what = """kapel-sessions start.rs: the executor's task says in one or two sentences that a new dependency is added to the project's declared list (pyproject.toml, requirements*.txt, package.json and its lock file) and is installed by the gate prepare; the executor never installs packages itself. Update the expected task texts in the tests."""
+
+# Item added by a sub-center for the center: SC-159: edit units of cut parts converge (planning pass 2 item 3, R-051)
+[[item]]
+id = "P-100"
+title = "Edit units converge also after cuts"
+parent = ["R-051"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-100: SC-159: edit units of cut parts converge (planning pass 2 item 3, R-051)
+
+[[unit]]
+id = "U-3163"
+item = "P-100"
+title = "Findings of a part cut from an edit unit go to the notes"
+deps = []
+files = ["crates/kapel-wire/src/findings.rs", "crates/kapel-wire/src/centercutapply.rs"]
+size = 70
+check = "cargo test -p kapel-wire findings"
+what = """Today findings.rs knows an edit unit only by an edit_unit_added event with the exact unit id, so the parts of a cut edit unit (made by centercutapply.rs, journaled as center_decision with outcome cut and the part ids) make new edit units from their reviews. Add a small pub(crate) helper in centercutapply.rs that gives the cut lineage of a unit (the unit itself and every unit it was cut from, over any number of cuts, per project), walking the journal the way cuts_in_a_row does; reuse it in cuts_in_a_row if that stays simple. In record_findings, when any unit of the lineage has an edit_unit_added event, the finding lines are project_note events: no edit_proposed and no inbox item. Test first (it must fail before the change): an edit unit is cut into parts, one part is cut again; the review findings of each such part are notes only."""
+
+[[unit]]
+id = "U-3164"
+item = "P-100"
+title = "The edit unit limit counts an original unit with all its cut parts"
+deps = ["U-3163"]
+files = ["crates/kapel-wire/src/findings.rs"]
+size = 70
+check = "cargo test -p kapel-wire findings"
+what = """The setting edit_units_per_unit is counted per exact unit id in record_findings, so each part of a cut original unit gets the limit again. Count the edit_proposed events over the whole cut family: the original unit (the root of the lineage helper in centercutapply.rs) and all units cut from it, directly or further down. The overflow inbox item is one per original unit. Proposal and note ids stay unique per unit id as they are today. Test first: U-1 is cut into U-1-1 and U-1-2, each review has 2 findings, the limit is 3: 3 edit_proposed, 1 project_note, one inbox item."""
+
+[[unit]]
+id = "U-3165"
+item = "P-100"
+title = "End to end: parts of a cut edit unit end in the notes"
+deps = ["U-3164"]
+files = ["crates/kapel/tests/edit_converge.rs"]
+size = 90
+check = "cargo test -p kapel --test edit_converge"
+what = """Extend the end-to-end test of edit unit convergence: an edit unit that the center cuts has parts whose review findings end in the project's notes, with no new edit proposal or edit unit from them (R-051)."""
