@@ -35,6 +35,8 @@ use std::collections::BTreeSet;
 pub enum FolderTarget {
     Main,
     Extra(String),
+    /// The folder of the existing project to add.
+    Existing,
 }
 
 /// A page of the interface; projects, works, devices and systems are named by string.
