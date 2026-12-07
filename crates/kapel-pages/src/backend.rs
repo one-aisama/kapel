@@ -168,6 +168,12 @@ impl<L: Live> Backend<L> {
                 let job = self.live.folders_job(device, path)?;
                 Some(Box::new(move || job().map(Page::Folders)))
             }
+            Query::CheckDevice { draft } => {
+                // A refused draft gets no job: `page_at` answers the refusal.
+                connect::filled(draft).ok()?;
+                let job = self.live.check_device_job(draft)?;
+                Some(Box::new(move || job().map(Page::DeviceCheck)))
+            }
             Query::OutsideSessions => {
                 let all = unlisted_sessions(events).into_iter();
                 let jobs = all.map(|s| self.with_outside_job(events, s));
@@ -288,6 +294,10 @@ impl<L: Live> Backend<L> {
             (Query::Devices, _) => {
                 let cards = self.live.device_cards(events);
                 Page::Devices(connect::devices(events, &cards))
+            }
+            (Query::CheckDevice { draft }, _) => {
+                connect::filled(draft)?;
+                Page::DeviceCheck(self.live.check_device(draft)?)
             }
             (Query::Connections, _) => Page::Connections(connect::connections(events)),
             (Query::ConnectionRecords { .. }, Some(p)) => {

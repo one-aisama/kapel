@@ -64,6 +64,29 @@ pub struct DeviceRow {
     pub kind: String,
 }
 
+/// The new device form as the owner filled it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceDraft {
+    pub name: String,
+    pub address: String,
+    pub user: String,
+    /// The path of the key file, never the key itself.
+    pub key_path: String,
+    pub work_folder: String,
+}
+
+/// What the probe of a drafted device found (R-061).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceCheck {
+    pub os: String,
+    pub memory_mib: u64,
+    pub processor: String,
+    /// The names of the programs found on the device.
+    pub programs: Vec<String>,
+}
+
 /// A system projects are built by.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
