@@ -7,7 +7,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// Tells the center how to write the final text that [`parse_decision`] reads.
-pub const ANSWER_FORMAT: &str = r#"Your final text is your decision: the first line is `DECISION: <variant>` (only GAP, RESEARCH and END_WAVE lines may come before it), then one JSON object and nothing after it.
+pub const ANSWER_FORMAT: &str = r#"Your final text is your decision: the first line is `DECISION: <variant>` (only GAP, RESEARCH, END_WAVE and SETTING lines may come before it), then one JSON object and nothing after it.
 
 The check of a unit, of a cut part and of an edit is one command that the program starts as it is (for example `cargo test -p parser`), never a sentence; prose belongs in what. A cut part may leave its check out to inherit the check of the cut unit.
 
@@ -54,6 +54,9 @@ RESEARCH: {"question":"which parsers read this format?","relies_on":"R-016"}
 
 The end of the started wave is asked for before the DECISION line, with at most one line holding a reason that is not blank:
 END_WAVE: {"reason":"the rest of the wave waits for the next plan"}
+
+A quality setting of the project is changed before the DECISION line, one line each, with the name of the setting, the value (a text, a number or a list of words) and a reason that is not blank; a security setting is changed only by the owner:
+SETTING: {"name":"mutants","value":"off","reason":"the runs are too slow on this device"}
 "#;
 
 /// What an ask of the center is about (R-017).
