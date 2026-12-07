@@ -1,4 +1,4 @@
-//! The metrics page of a project: the twenty-one metrics computed from its journal events (R-105).
+//! The metrics page of a project: the twenty-four metrics computed from its journal events (R-105, R-153).
 
 use kapel_core::pages::Refusal;
 use kapel_journal::{KAPEL_WIDE, Recorded};
