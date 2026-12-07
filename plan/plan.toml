@@ -31894,3 +31894,25 @@ files = ["crates/kapel/src/wire_toolmiss.rs"]
 size = 90
 check = "cargo test -p kapel wire_toolmiss"
 what = """The one owner notification of crates/kapel/src/wire_toolmiss.rs record_missing_tools says that the gate could not install the tool and offers two answers: install the tool (the device card names it), or switch this check off for the project with the owner's word and a reason through the existing settings-off path (the static_analysis setting; security class, only the owner's word, R-088; find how declared settings are overridden by the owner and reuse it, do not make a new path). Switched off, the gate passes without that step and the journal shows that it was off (the existing override event is enough if it records the reason; test it). Units do not merge while the step is no result and the owner has not answered (no change of the gate rule). Test: the notification names both answers; after the owner's off answer the system check is not among the gate steps and the journal holds the reason."""
+
+# ---------- units added by a sub-center for item P-064: SC-137: wire the tool names into the paths the owner sees
+
+[[unit]]
+id = "U-2879"
+item = "P-064"
+title = "Device page shows the install line of a card"
+deps = []
+files = ["crates/kapel/src/pagesdevices.rs"]
+size = 60
+check = "cargo test -p kapel pagesdevices"
+what = """crate::devcard::install_line (crates/kapel/src/devcard.rs) is called only by its test. Show it on the real path: where crates/kapel/src/pagesdevices.rs builds the device card page or row for the owner, add the line when it is Some, in an existing free text field of the page (no new protocol message if one fits). Test through the page query that fails before: after a tool_missing event the card of a device without the tool names it; a device with the tool does not."""
+
+[[unit]]
+id = "U-2880"
+item = "P-064"
+title = "Environment install names the tools the device lacks"
+deps = []
+files = ["crates/kapel/src/envcheck.rs"]
+size = 80
+check = "cargo test -p kapel envcheck"
+what = """InstallPlan::with_tools (crates/kapel-env/src/package.rs) and devicecheck::tool_event have no caller. In crates/kapel/src/envcheck.rs, where plan_install is used for a device, fill the plan with the tools the project's tool_missing journal events name and the device card's programs lack, and journal tool_event once per device and tool list. A missing tool never withholds work. Test on the real call path that fails before."""
