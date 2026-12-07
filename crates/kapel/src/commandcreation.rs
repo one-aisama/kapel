@@ -101,7 +101,6 @@ mod tests {
                 assert!(start == 2 || !events.any(|e| e.kind == "session_dropped"), "{case}");
             }
             let events = core.events_after(0).iter().map(|r| r.event());
-            let events = core.events_after(0).iter().map(|r| r.event());
             // The sample plan also has the build start sessions of its own.
             let sessions: Vec<_> = events
                 .filter(|e| e.kind == "session_created")
