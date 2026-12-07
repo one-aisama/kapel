@@ -523,6 +523,7 @@
 | `crates/kapel-wire/src/batchstart.rs` | Starting one reviewer for a group of handed-in small units (R-057). |
 | `crates/kapel-wire/src/buildloop.rs` | Build loop: one step answers give-out and line start, gate and review result, rework, merge outcome, full run (R-091). |
 | `crates/kapel-wire/src/buildloop_faults.rs` | Tests: a journal write that fails part way through a build loop step leaves only whole batches (R-091, R-099). |
+| `crates/kapel-wire/src/centeracts.rs` | The leading lines of a center answer by which the center acts on the project (R-144, R-155). |
 | `crates/kapel-wire/src/centeranswer.rs` | The final text of a center session, parsed into its decision (R-043). |
 | `crates/kapel-wire/src/centerapply.rs` | The center's decision on a case, or its give-up, written to the journal (R-119, R-091, R-099). |
 | `crates/kapel-wire/src/centerask.rs` | The center asks the owner about a unit: the decision, the inbox item and the wait (R-018, R-019, R-017). |
@@ -530,7 +531,7 @@
 | `crates/kapel-wire/src/centercompose.rs` | The center's composition of the units of a plan item, carried out in the journal (R-014, R-031). |
 | `crates/kapel-wire/src/centercutapply.rs` | The center's cut of a unit into finer ones, carried out in the journal (R-035, R-043, R-048, R-031). |
 | `crates/kapel-wire/src/centerfacts.rs` | The task text of a center session: the preamble, the case, its unit, what the journal says and the answer format (R-091). |
-| `crates/kapel-wire/src/centergap.rs` | The GAP, RESEARCH and END_WAVE lines of a center answer; rule gaps become plan items in the journal (R-014, R-016). |
+| `crates/kapel-wire/src/centergap.rs` | The GAP, RESEARCH, END_WAVE and SETTING lines of a center answer; rule gaps become plan items in the journal (R-014, R-016). |
 | `crates/kapel-wire/src/centerhandover.rs` | The checks before a next central session of a project starts (R-141). |
 | `crates/kapel-wire/src/centerplan.rs` | The plan with the center's cuts and the journalled items and edit units: a view from the journal (R-031, R-051). |
 | `crates/kapel-wire/src/centerreply.rs` | What follows the center's answer: apply the decision, ask again once, or give up (R-043, R-091). |

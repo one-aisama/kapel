@@ -6,6 +6,7 @@ pub mod batchstart;
 pub mod buildloop;
 #[cfg(test)]
 mod buildloop_faults;
+pub mod centeracts;
 pub mod centeranswer;
 pub mod centerapply;
 pub mod centerask;
