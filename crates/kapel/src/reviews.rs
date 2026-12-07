@@ -37,7 +37,7 @@ use crate::placer::Placer;
 use crate::remoteclone::RemoteRepo;
 use crate::retryfit::place_fit;
 use crate::retryplace::{self, LOCAL_DEVICE, device_name};
-use crate::reviewanswers;
+use crate::reviewanswers::{self, Answer};
 use crate::reviewjournal::accepted_hand_in;
 use crate::touched;
 use crate::verdictfile;
@@ -172,6 +172,16 @@ impl Reviews {
             old.cancel.store(true, Ordering::Relaxed);
             self.cancelled.push((unit.to_owned(), old.commit));
         }
+    }
+
+    /// Gives the pending review of a unit the answers journaled before a restart; a second one was asked for.
+    pub fn restore(&mut self, unit: &str, (first, second): (Option<Answer>, Option<Answer>)) {
+        let (Some(review), Some(first)) = (self.pending.get_mut(unit), first) else {
+            return;
+        };
+        review.answer = Some((first.session, first.passed, first.reasons));
+        review.asked = second.is_some();
+        review.second = second.map(|answer| (answer.passed, answer.reasons));
     }
 
     /// The changed paths of each pending unit whose paths can be told, for the checks of its gate (R-145).
