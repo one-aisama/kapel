@@ -1,18 +1,21 @@
 //! The session the owner creates: its checks and its launch on this device (R-004).
 
+use crate::centerlaunch::gifted_launch;
 use crate::claudeargs::claude_flags;
 use crate::host::{Launching, Tag};
 use crate::localos::local_os;
 use crate::ownersessionssh::Far;
 use crate::pagescreation::{CreationParts, launch_recorded};
+use crate::remoteharness::note_gift_skipped;
 use crate::sessionnumbers::next_name;
 use kapel_core::core::Core;
+use kapel_device::Os;
 use kapel_journal::Recorded;
 use kapel_project::folders::ensure_folder;
 use kapel_project::projectsystem::current_system;
 use kapel_project::registry::registry;
 use kapel_sessions::workerinput::WorkerInput;
-use kapel_sessions::{NewSession, SessionRecord, StartItem, SystemRef, WorkerRequest};
+use kapel_sessions::{NewSession, Notes, SessionRecord, StartItem, SystemRef, WorkerRequest};
 use kapel_sessions::{guard_main, owner_rules, start_owner};
 use kapel_wire::sessionconn::on_connection;
 use kapel_wire::systemgift::started_version;
@@ -23,6 +26,8 @@ use std::path::{Path, PathBuf};
 pub struct OwnerProject<'a> {
     pub name: &'a str,
     pub main_branch: &'a str,
+    /// The brief of the project's plan, which the session gets with its system (R-005).
+    pub plan: &'a str,
 }
 
 /// Launches the session of `project` with the owner's `parameters` on this device and records it;
@@ -116,7 +121,11 @@ pub(crate) fn prepare(
     }
     let last = events.last().map_or(0, |r| r.event().seq);
     let seq = last.checked_add(1).ok_or("the journal has no free sequence number")?;
-    let (project, main_branch) = (project.name, project.main_branch);
+    let OwnerProject {
+        name: project,
+        main_branch,
+        plan,
+    } = project;
     let registration = registry(events).into_iter().find(|reg| reg.card.name == project);
     let registration = registration.ok_or("the project is not registered")?;
     let system = current_system(project, events).unwrap_or_else(|| project.to_string());
@@ -139,12 +148,17 @@ pub(crate) fn prepare(
         resume_args = vec!["--resume".to_string(), harness];
     }
     on_connection(&mut started.record, project, events);
-    let mut launch = started
-        .launch(
-            far.map_or_else(local_os, |far| far.os),
-            owner_rules(started.record.role),
-        )
-        .map_err(|e| e.to_string())?;
+    let os = far.map_or_else(local_os, |far| far.os);
+    let rules = owner_rules(started.record.role);
+    // A windows launcher cannot quote the JSON of the gift, so a session there starts without it.
+    let (mut launch, notes) = if os == Os::Windows {
+        let notes = Notes::default();
+        note_gift_skipped(&notes, &started.record.number);
+        (started.launch(os, rules).map_err(|e| e.to_string())?, notes)
+    } else {
+        let here = far.is_none().then(|| Path::new(&started.record.folder));
+        gifted_launch(&started, events, os, rules, plan.to_string(), here)?
+    };
     launch.args.extend(resume_args);
     let record = started.record;
     let (program, args, folder) = match far {
@@ -169,7 +183,7 @@ pub(crate) fn prepare(
         rule: guard_main(main_branch.to_string(), launch.rule),
         prompt: started.prompt,
         pin: parts.pin.clone(),
-        notes: Default::default(),
+        notes,
     })
 }
 
@@ -194,6 +208,7 @@ mod tests {
     const DEMO: OwnerProject = OwnerProject {
         name: "demo",
         main_branch: "main",
+        plan: "wave 1",
     };
 
     #[test]
@@ -360,6 +375,70 @@ cat > /dev/null
             matches!(&answer, Some(Answer::HookDeny(why)) if why.contains("'trunk'")),
             "{answer:?}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn an_owner_session_gets_its_system_and_plan_here_and_over_ssh() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, folder) = sample("ownergift")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let who: Who = serde_json::from_value(json!({"role": "owner"}))?;
+        let registered = register_event(core.events_after(0), "demo", ProjectKind::New, who)?;
+        core.record(registered.ok_or("already registered")?.1)?;
+        let part = |id: &str, body: &str| json!({"id": id, "description": "d", "location": "l", "body": body});
+        let hook = json!({"part": part("guard", "run-the-hook"), "moment": "before_action",
+            "action": "run_command", "enabled": true, "class": "quality", "topic": "other"});
+        let content = json!({"name": "demo", "logic": "l", "steps": [], "rules": [part("english", "write English")],
+            "utilities": [], "hooks": [hook], "watchers": [], "counters": [], "plan_template": "t",
+            "package": {"version": 1, "elements": [], "docs": []}});
+        let stored = json!({"seq": 0, "kind": "system_created", "project": "demo",
+            "who": {"role": "center", "session": "s1"}, "data": {"system": "demo", "content": content}});
+        core.record(serde_json::from_value::<Event>(stored)?)?;
+        let parts = CreationParts {
+            host: Arc::new(Host::new()?),
+            claude: "claude".into(),
+            model: "model-c".into(),
+            effort: Effort::Low,
+            pin: None,
+        };
+        let device = crate::remoteclone::tests::Fixture::new("owner-gift", "")
+            .remote()
+            .device;
+        let far = Far { device, os: Os::Linux };
+        for (place, far) in [("local", None), (far.device.id.as_str(), Some(&far))] {
+            let asked = NewSession {
+                device: place.into(),
+                folder: folder.to_string_lossy().into_owned(),
+                role: Role::Executor,
+                model: "model-o".into(),
+                effort: Effort::High,
+                permissions: Permissions::Default,
+                started_by: None,
+            };
+            let events = core.events_after(0);
+            let fresh = prepare(&parts, events, DEMO, asked, "look", None, far)?;
+            let mut init = created_event(&fresh.tag.record, "demo");
+            init.kind = "session_init".into();
+            init.data = json!({"harness_session": "h-1"});
+            let seq = core.next_seq()?;
+            core.record(init.into_event(seq))?;
+            let events = core.events_after(0);
+            let (asked, resumed) = continuation(events, fresh.tag.record.clone())?;
+            let next = prepare(&parts, events, DEMO, asked, "go on", Some(resumed), far)?;
+            for launching in [fresh, next] {
+                let args = launching.args.join("\n");
+                for part in [
+                    "--append-system-prompt",
+                    "write English",
+                    "wave 1",
+                    "--settings",
+                    "run-the-hook",
+                    "--mcp-config",
+                ] {
+                    assert!(args.contains(part), "{place}: {part}: {args}");
+                }
+            }
+        }
         Ok(())
     }
 }

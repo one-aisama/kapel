@@ -32,6 +32,7 @@ use kapel_plan::PlanFile;
 use kapel_project::archive::archived;
 use kapel_project::projectfolders::project_folders;
 use kapel_runs::list::RunList;
+use kapel_sessions::brief_of;
 use kapel_sessions::{NewSession, OwnerReply, Registry, SessionRecord};
 use kapel_wire::planrebuild::from_journal;
 use std::path::{Path, PathBuf};
@@ -196,19 +197,25 @@ impl HostLive {
     }
 
     /// What a job of an owner session needs; without it the direct hook starts or refuses, with no wait.
-    fn far_start(&self, events: &[Recorded], project: &str, device: &str) -> Option<(Arc<CreationParts>, Far, String)> {
+    fn far_start(
+        &self,
+        events: &[Recorded],
+        project: &str,
+        device: &str,
+    ) -> Option<(Arc<CreationParts>, Far, (String, String))> {
         let far = self.owner_far(events, device)?;
-        let main_branch = self.main_branch(events, project).ok()?;
-        Some((self.creation_of(project)?.clone(), far, main_branch))
+        let files = self.owner_files(events, project).ok()?;
+        Some((self.creation_of(project)?.clone(), far, files))
     }
 
-    /// The main branch of the served `project`; refused when its files cannot be loaded (R-077).
-    fn main_branch(&self, events: &[Recorded], project: &str) -> Result<String, Refusal> {
+    /// The main branch and the plan's brief of the served `project`; refused when its files cannot be loaded (R-077).
+    fn owner_files(&self, events: &[Recorded], project: &str) -> Result<(String, String), Refusal> {
         let Some(folder) = self.folder(project) else {
             return Err(Refusal::Unavailable("this core does not serve the project".to_string()));
         };
         let files = load_project_or(folder, |name| from_journal(events, name));
-        Ok(files.map_err(Refusal::Refused)?.file.main_branch)
+        let files = files.map_err(Refusal::Refused)?;
+        Ok((files.file.main_branch, brief_of(&files.plan, None)))
     }
 
     /// The listing of the folders of `path` on `device`, owning all it needs.
@@ -322,10 +329,11 @@ impl HostLive {
         let Some(parts) = self.creation_of(project) else {
             return Err(Refusal::Unavailable("no live session host".to_string()));
         };
-        let main_branch = &self.main_branch(core.events_after(0), project)?;
+        let (main_branch, plan) = &self.owner_files(core.events_after(0), project)?;
         let owned = OwnerProject {
             name: project,
             main_branch,
+            plan,
         };
         let record = launching(parts, core, owned)?;
         created_seq(core, &record)
@@ -607,12 +615,13 @@ impl Live for HostLive {
         message: &str,
     ) -> Option<Job<SessionEnd>> {
         let new = asked_session(parameters.clone());
-        let (parts, far, main_branch) = self.far_start(events, project, &new.device)?;
+        let (parts, far, (main_branch, plan)) = self.far_start(events, project, &new.device)?;
         let (events, project, message) = (events.to_vec(), project.to_string(), message.to_string());
         Some(Box::new(move || {
             let owned = OwnerProject {
                 name: &project,
                 main_branch: &main_branch,
+                plan: &plan,
             };
             let launching = owner_launching_ssh(&parts, &events, owned, new, &message, &far);
             owner_end(parts, project, launching)
@@ -627,13 +636,14 @@ impl Live for HostLive {
         closed: &SessionRecord,
         message: &str,
     ) -> Option<Job<SessionEnd>> {
-        let (parts, far, main_branch) = self.far_start(events, project, &closed.device)?;
+        let (parts, far, (main_branch, plan)) = self.far_start(events, project, &closed.device)?;
         let (events, project, message) = (events.to_vec(), project.to_string(), message.to_string());
         let closed = closed.clone();
         Some(Box::new(move || {
             let owned = OwnerProject {
                 name: &project,
                 main_branch: &main_branch,
+                plan: &plan,
             };
             let launching = continuation_launching_ssh(&parts, &events, owned, closed, &message, &far);
             owner_end(parts, project, launching)
