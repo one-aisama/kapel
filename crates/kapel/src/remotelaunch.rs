@@ -137,11 +137,43 @@ fn upload_within(target: &SshTarget, path: &str, text: &str, limit: Duration) ->
     let output = sshrun::run(target, &command, text.as_bytes(), limit).map_err(|error| error.to_string())?;
     if output.code != 0 {
         return Err(format!(
-            "the upload of the launcher failed ({}): {}",
-            output.code, output.stderr
+            "the upload of {} failed ({}): {}",
+            file_name(path),
+            output.code,
+            output.stderr
         ));
     }
     Ok(())
+}
+
+/// The last part of a path on a Windows device.
+fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// Uploads the `files` of a session, then its launcher, and returns what runs the launcher.
+///
+/// A failure names the file that failed and the device. Only the refusal of a path is passed on as it is:
+/// a failed upload quotes what ssh printed.
+pub fn windows_session_launch(
+    target: &SshTarget,
+    device: &str,
+    files: &[(String, String)],
+    launcher_path: &str,
+    text: &str,
+) -> Result<(String, Vec<String>), String> {
+    let hidden = |why: String, file: String| {
+        if why.starts_with("the launcher path") {
+            why
+        } else {
+            format!("the upload of {file} to the device {device} failed")
+        }
+    };
+    for (path, text) in files {
+        windows_upload(target, path, text).map_err(|why| hidden(why, file_name(path).to_string()))?;
+    }
+    windows_launch(target, launcher_path, text)
+        .map_err(|why| hidden(why, format!("the launcher {}", file_name(launcher_path))))
 }
 
 /// Uploads the `(path, text)` files in order and stops at the first error.
@@ -332,7 +364,7 @@ mod tests {
 
         let error = windows_upload_all(&target, &files).err().unwrap_or_default();
 
-        assert!(error.contains("failed (3): no"), "{error}");
+        assert!(error.contains("the upload of bad.cmd failed (3): no"), "{error}");
         let ran = std::fs::read_to_string(stand.0.join("commands.txt"))?;
         assert_eq!(ran.lines().count(), 2);
         assert!(!ran.contains("c.cmd"), "{ran}");
