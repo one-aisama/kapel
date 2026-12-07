@@ -393,7 +393,12 @@ mod tests {
                     docs: vec![],
                 },
             };
-            let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
+            let session = Some("s7".into());
+            let author = Author::new(Who {
+                session,
+                ..who(Role::Center)
+            })
+            .map_err(|e| format!("{e:?}"))?;
             let asked = Asked {
                 project: "demo",
                 actor: &Actor::Center,
