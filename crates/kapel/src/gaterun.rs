@@ -89,13 +89,25 @@ fn queue(
 ) -> Result<RunId, CoreError> {
     core.batch(|core| {
         let run = next_run_id(core.events_after(0));
-        let data = json!({"kind": run_kind, "unit": unit, mark: true});
+        let mut data = json!({"kind": run_kind, "unit": unit, mark: true});
+        if let Some(session) = handed_in_by(core.events_after(0), project, unit) {
+            data["session"] = session;
+        }
         core.record(event(project, kind::RUN_QUEUED, run, data.clone()))?;
         let mut started = event(project, kind::RUN_STARTED, run, data);
         started.device = Some(device.to_owned());
         core.record(started)?;
         Ok(run)
     })
+}
+
+/// The session of the latest hand-in of `unit`: the one that started its gate runs (R-016).
+fn handed_in_by(events: &[Recorded], project: &str, unit: &str) -> Option<Value> {
+    let mut own = events.iter().rev().map(Recorded::event);
+    let handed = own.find(|e| {
+        e.kind == "result_handed_in" && e.project == project && e.data.as_ref().is_some_and(|d| d["unit"] == unit)
+    })?;
+    handed.data.as_ref()?.get("session").cloned()
 }
 
 /// Records that the gate run finished with `outcome`.
@@ -240,6 +252,35 @@ mod tests {
         let gate = begin(&mut core, "p", "U-4", "d")?;
         end_left_bisects(&mut core, "p")?;
         assert_eq!(running(&core), [revert, merge, rollback, gate]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_run_names_the_session_of_the_latest_hand_in_of_its_unit() -> R {
+        let mut core = open_core("session")?;
+        for (project, unit, session) in [
+            ("p", "U-1", "1"),
+            ("p", "U-1", "2"),
+            ("p", "U-2", "3"),
+            ("q", "U-1", "4"),
+        ] {
+            let mut handed = program_event(project, "result_handed_in", None);
+            handed.data = Some(json!({"unit": unit, "session": session}));
+            core.record(handed)?;
+        }
+        let gate = begin(&mut core, "p", "U-1", "d")?;
+        end(&mut core, "p", gate, RunOutcome::Green)?;
+        let merge = begin_merge(&mut core, "p", "U-1", "d")?;
+        let never = begin(&mut core, "p", "U-3", "d")?;
+        let sessions = |run: RunId| -> Vec<Option<Value>> {
+            let events = core.events_after(0).iter().map(Recorded::event);
+            let own = events.filter(|e| e.run == Some(run.0.to_string()));
+            own.map(|e| e.data.as_ref().and_then(|d| d.get("session").cloned()))
+                .collect()
+        };
+        assert_eq!(sessions(gate), vec![Some(json!("2")); 3]);
+        assert_eq!(sessions(merge), vec![Some(json!("2")); 2]);
+        assert_eq!(sessions(never), [None, None]);
         Ok(())
     }
 }
