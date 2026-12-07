@@ -19,6 +19,7 @@ pub mod outcome;
 pub mod parts;
 pub mod prepare;
 pub mod pydeps;
+pub mod pyreqs;
 pub mod pyuv;
 pub mod run;
 pub mod sandbox;
