@@ -5,6 +5,16 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+use crate::gatenotice::stable_hash;
+
+/// A content of the plan file that does not parse.
+#[derive(Debug)]
+pub struct Broken {
+    pub error: String,
+    /// The same for the same content, across restarts.
+    pub fingerprint: u64,
+}
+
 /// The path of the plan file and what was last read there.
 pub struct PlanWatch {
     path: PathBuf,
@@ -38,9 +48,9 @@ impl PlanWatch {
         Ok((self.stamp()?, fs::read_to_string(&self.path)?))
     }
 
-    /// The plan of the file when its content changed. A file that is gone or does not parse gives `None`,
-    /// and its error is printed once.
-    pub fn poll(&mut self) -> Option<PlanFile> {
+    /// The plan of the file, or why it does not parse, when its content changed. A file that is gone gives
+    /// `None`, and its error is printed once.
+    pub fn poll(&mut self) -> Option<Result<PlanFile, Broken>> {
         if self.stamp.is_some() && self.stamp().ok() == self.stamp {
             return None;
         }
@@ -58,13 +68,15 @@ impl PlanWatch {
         if self.text.as_ref() == Some(&text) {
             return None;
         }
-        let parsed = parse_plan(&text);
+        let parsed = parse_plan(&text).map_err(|PlanError::Parse(e)| {
+            eprintln!("kapel serve: the plan file {} does not parse: {e}", self.path.display());
+            Broken {
+                error: e.to_string(),
+                fingerprint: stable_hash(&text),
+            }
+        });
         self.text = Some(text);
-        parsed
-            .map_err(|PlanError::Parse(e)| {
-                eprintln!("kapel serve: the plan file {} does not parse: {e}", self.path.display());
-            })
-            .ok()
+        Some(parsed)
     }
 }
 
@@ -79,14 +91,14 @@ mod tests {
         let mut watch = PlanWatch::new(path.clone());
         assert!(watch.poll().is_none());
         fs::write(&path, "wave = 12")?;
-        assert_eq!(watch.poll().map(|p| p.wave), Some(12));
+        assert_eq!(watch.poll().and_then(Result::ok).map(|p| p.wave), Some(12));
         assert!(watch.poll().is_none());
         fs::write(&path, "wave = [broken")?;
-        assert!(watch.poll().is_none());
+        assert!(matches!(watch.poll(), Some(Err(_))));
         fs::remove_file(&path)?;
         assert!(watch.poll().is_none());
         fs::write(&path, "wave = 3")?;
-        assert_eq!(watch.poll().map(|p| p.wave), Some(3));
+        assert_eq!(watch.poll().and_then(Result::ok).map(|p| p.wave), Some(3));
         fs::remove_file(&path)
     }
 }

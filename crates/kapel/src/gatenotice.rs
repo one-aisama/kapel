@@ -105,7 +105,7 @@ fn busy_since(core: &Core, project: &str, unit: &str, step: &str) -> Option<u64>
 }
 
 /// What makes two failures the same one: the names of the failing tests, or else how the step ended
-/// and its last lines, before the character cut, without the words that hold a digit. FNV-1a, so no Rust version changes it.
+/// and its last lines, before the character cut, without the words that hold a digit.
 pub(crate) fn fingerprint(ended: &str, output: &str) -> u64 {
     let mut names: BTreeSet<String> = parse_outcomes(output)
         .into_iter()
@@ -130,6 +130,11 @@ pub(crate) fn fingerprint(ended: &str, output: &str) -> u64 {
     } else {
         names.into_iter().collect::<Vec<_>>().join("\n")
     };
+    stable_hash(&text)
+}
+
+/// FNV-1a of `text`, so no Rust version changes it.
+pub(crate) fn stable_hash(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     })
