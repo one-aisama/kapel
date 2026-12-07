@@ -14,6 +14,22 @@ const BYTE_EXACT: [&str; 4] = ["-c", "core.autocrlf=false", "-c", "core.eol=lf"]
 /// hold that case.
 pub const NO_PUSH: &str = "remote.origin.pushurl=kapel-queue-only://push-refused";
 
+/// The names that the Bash sandbox of the harness puts into the working folder of a session.
+const PLACEHOLDERS: [&str; 12] = [
+    ".bash_profile",
+    ".bashrc",
+    ".claude",
+    ".gitconfig",
+    ".gitmodules",
+    ".idea",
+    ".mcp.json",
+    ".profile",
+    ".ripgreprc",
+    ".vscode",
+    ".zprofile",
+    ".zshrc",
+];
+
 /// Why the unit folder could not be made; a failing git is never ignored.
 #[derive(Debug, thiserror::Error)]
 pub enum CloneError {
@@ -66,7 +82,26 @@ fn clone_and_checkout(repo: &Path, folder: &Path, unit: &str, base: &str) -> Res
     let mut checkout = Command::new("git");
     checkout.arg("-C").arg(folder);
     checkout.args(["checkout", "-q", "-b", &format!("unit/{unit}"), base, "--"]);
-    run(&mut checkout).map(drop)
+    run(&mut checkout)?;
+    let info = folder.join(".git").join("info");
+    std::fs::create_dir_all(&info)?;
+    std::fs::write(info.join("exclude"), placeholder_exclude(&repo, base)?)?;
+    Ok(())
+}
+
+/// The text of the exclude file of a unit folder: one anchored line for each sandbox placeholder
+/// that `base` of `repo` does not hold at its top, so git lists none of them as untracked.
+pub fn placeholder_exclude(repo: &Path, base: &str) -> Result<String, CloneError> {
+    if base.is_empty() || base.starts_with('-') {
+        return Err(CloneError::BadBase(base.to_string()));
+    }
+    let mut list = Command::new("git");
+    list.arg("-C").arg(repo).args(["ls-tree", "--name-only", base]);
+    let held = run(&mut list)?;
+    let absent = PLACEHOLDERS
+        .iter()
+        .filter(|name| !held.lines().any(|line| line == **name));
+    Ok(absent.map(|name| format!("/{name}\n")).collect())
 }
 
 /// The ext transport is off by default, because its address is a command to run. It is allowed by
@@ -256,6 +291,33 @@ mod tests {
         assert_eq!(read(&folder, &["rev-parse", "HEAD"])?, base);
         assert!(folder.join("lib.rs").exists());
         assert!(!folder.join("main_only.rs").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn sandbox_placeholders_are_not_untracked_in_a_new_unit_folder() -> Outcome {
+        let repo = repository("clone-placeholders")?;
+        fs::write(repo.join("lib.rs"), "start\n")?;
+        let base = commit(&repo)?;
+        let work = TestDir::new("unitclone", "placeholders")?;
+        let folder = work.join("U-1");
+        create_unit_folder(&repo, &folder, "U-1", &base)?;
+        fs::write(folder.join(".bashrc"), "")?;
+        fs::create_dir(folder.join(".claude"))?;
+        fs::write(folder.join(".claude/x"), "")?;
+        fs::write(folder.join("new.rs"), "new\n")?;
+        assert_eq!(read(&folder, &["status", "--porcelain"])?, "?? new.rs");
+        Ok(())
+    }
+
+    #[test]
+    fn a_name_that_the_base_holds_is_not_excluded() -> Outcome {
+        let repo = repository("clone-held")?;
+        fs::write(repo.join(".gitmodules"), "")?;
+        let base = commit(&repo)?;
+        let text = placeholder_exclude(&repo, &base)?;
+        assert!(!text.lines().any(|line| line == "/.gitmodules"), "{text}");
+        assert!(text.lines().any(|line| line == "/.bashrc"), "{text}");
         Ok(())
     }
 

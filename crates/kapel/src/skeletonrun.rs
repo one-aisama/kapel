@@ -12,7 +12,15 @@ use kapel_wire::systemchecks::SystemCheck;
 use kapel_wire::unitclone::create_unit_folder;
 
 /// Runs `step` as the only step of a gate on a fresh clone of `tip` in the folder of `unit`; no exit code is no result.
-pub(crate) fn run_alone(files: &ProjectFiles, limiter: &Limiter, tip: &str, unit: String, step: Step) -> RunOutcome {
+/// The tools the step reports as missing are added to `missing`.
+pub(crate) fn run_alone(
+    files: &ProjectFiles,
+    limiter: &Limiter,
+    tip: &str,
+    unit: String,
+    step: Step,
+    missing: &mut Vec<String>,
+) -> RunOutcome {
     let thread = spawn_gate(
         files.repo.clone(),
         files.units.clone(),
@@ -23,10 +31,10 @@ pub(crate) fn run_alone(files: &ProjectFiles, limiter: &Limiter, tip: &str, unit
         files.file.name.clone(),
         Default::default(),
     );
-    let exit = thread
-        .join()
-        .ok()
-        .and_then(|run| run.gate.steps.first().and_then(|step| step.exit));
+    let exit = thread.join().ok().and_then(|run| {
+        missing.extend(run.missing_tools);
+        run.gate.steps.first().and_then(|step| step.exit)
+    });
     outcome_of(exit)
 }
 
@@ -60,8 +68,9 @@ pub(crate) fn failed_checks(
     tip: &str,
     secs: u64,
     checks: &[SystemCheck],
+    missing: &mut Vec<String>,
 ) -> Vec<String> {
-    let green = |(index, check): &(usize, &SystemCheck)| {
+    let mut green = |(index, check): &(usize, &SystemCheck)| {
         let step = Step {
             name: format!("{SYSTEM_CHECK}{}", check.id),
             run: check.script.clone(),
@@ -70,7 +79,7 @@ pub(crate) fn failed_checks(
         };
         // The id of a check is free text, so the folder is named by its place.
         let unit = format!("skeleton-check-{index}");
-        run_alone(files, limiter, tip, unit, step) == RunOutcome::Green
+        run_alone(files, limiter, tip, unit, step, missing) == RunOutcome::Green
     };
     let numbered = checks.iter().enumerate();
     let failed = numbered.filter(|check| !green(check));

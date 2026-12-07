@@ -431,6 +431,7 @@ impl Pending {
                         return Err("the gate thread panicked".to_owned());
                     };
                     gatetests::finished(core, ctx, unit, &self.commit, &run.gate);
+                    crate::wire_toolmiss::record_missing_tools(core, ctx.project, &run.missing_tools);
                     if is_busy(&run) {
                         self.slot_busy(core, ctx, unit);
                         return Ok(None);

@@ -24,6 +24,7 @@ use crate::structurestale::stale;
 use crate::viewrebase::ViewRebase;
 use crate::wire_projectcli::raise_item;
 use crate::wire_steps::{StepEnv, waits_for_word};
+use crate::wire_toolmiss::record_missing_tools;
 
 /// How long a failed reviewer run waits before the keeper tries it again.
 const RETRY_PAUSE: Duration = Duration::from_secs(60);
@@ -237,6 +238,10 @@ impl StepKeeper {
                 }
                 Some(*inner)
             }
+            Some(Attempt::Missing(tools, inner)) => {
+                record_missing_tools(core, project, &tools);
+                Some(*inner)
+            }
             other => other,
         };
         let session = self.sessions.entry(number.clone()).or_default();
@@ -249,7 +254,7 @@ impl StepKeeper {
                     self.start(core.events_after(0), project, number);
                 }
             }
-            Some(Attempt::Done(_) | Attempt::Reviewed(..)) | None => {}
+            Some(Attempt::Done(_) | Attempt::Reviewed(..) | Attempt::Missing(..)) | None => {}
             Some(Attempt::NotWritten) => session.not_written(project, core.events_after(0), step),
             Some(Attempt::WaitsWord) => {
                 raise_item(core, &self.folder, step)?;

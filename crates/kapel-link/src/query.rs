@@ -60,6 +60,8 @@ pub enum Query {
         project: String,
     },
     Sessions,
+    /// The sessions outside Kapel of every project; asked only while a page shows them.
+    OutsideSessions,
     Processes,
     Devices,
     Connections,
@@ -124,6 +126,7 @@ mod tests {
             },
             Query::Norms { project: project() },
             Query::Sessions,
+            Query::OutsideSessions,
             Query::Processes,
             Query::Devices,
             Query::Connections,

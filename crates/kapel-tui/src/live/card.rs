@@ -21,10 +21,13 @@ use crate::data::card::{
 };
 use crate::data::journal::ProjectJournal;
 
-/// A work of the link; of the statuses of a work in the tree only "in list" is waiting.
+/// A work of the link; a status that neither waits nor is stuck is in progress.
 fn work(work: kapel_link::Work, word: &dyn Fn(&str) -> Option<String>) -> Work {
     let state = match work.status.as_str() {
         "in_list" => WorkState::Waiting,
+        "stuck" => WorkState::Stuck,
+        "waits_answer" => WorkState::WaitsAnswer,
+        "waits_slot" | "waits_run" => WorkState::WaitsRun,
         _ => WorkState::Active,
     };
     let id = work.id;
@@ -291,6 +294,8 @@ mod tests {
             parts,
         };
         let sub = part("sub", vec![work("in_list"), work("running")], Vec::new());
+        let held = ["stuck", "waits_answer", "waits_slot", "waits_run"].map(work);
+        let held = part("held", held.to_vec(), Vec::new());
         let finished = [("a", 0), ("b", 1_709_251_199_999), ("c", 1_796_256_000_000)];
         let finished = finished.map(|(name, at_ms)| FinishedWork {
             unit: format!("U-{name}"),
@@ -299,7 +304,7 @@ mod tests {
             outcome: "merged".to_owned(),
         });
         let page = Page::ProjectStructure(kapel_link::Structure {
-            parts: vec![part("top", Vec::new(), vec![sub])],
+            parts: vec![part("top", Vec::new(), vec![sub, held])],
             finished: finished.to_vec(),
         });
         let shown = live(Ok(page), Ok(Done { seq: None })).0.structure("p");
@@ -307,6 +312,9 @@ mod tests {
         assert_eq!((shown.parts[0].title.as_str(), sub.title.as_str()), ("top", "sub"));
         let states: Vec<_> = sub.works.iter().map(|w| w.state).collect();
         assert_eq!(states, [WorkState::Waiting, WorkState::Active]);
+        let states: Vec<_> = shown.parts[0].sections[1].works.iter().map(|w| w.state).collect();
+        let (answer, run) = (WorkState::WaitsAnswer, WorkState::WaitsRun);
+        assert_eq!(states, [WorkState::Stuck, answer, run, run]);
         let done = [("01.01", "a"), ("29.02", "b"), ("03.12", "c")];
         let done = done.map(|(date, name)| DoneWork {
             date: date.to_owned(),

@@ -10,7 +10,8 @@ use crate::rulesortstart::tell_sorting;
 use crate::wire_rebaseline::record_rebaseline;
 use crate::wire_register::{ask_core, register_in};
 use crate::wire_secrets::secrets;
-use crate::wire_steps::{StepEnv, record_step, waits_for_word};
+use crate::wire_steps::{StepEnv, record_step_journaled, waits_for_word};
+use crate::wire_toolmiss::record_missing_tools;
 use kapel_core::channel::UnixStream;
 use kapel_core::core::Core;
 use kapel_core::failures::core_stopped_cleanly;
@@ -87,7 +88,14 @@ pub fn register(journal: &Path, socket: &Path, project: &Path, kind: ProjectKind
 pub fn step(journal: &Path, socket: &Path, project: &Path, step_name: &str, env: &StepEnv) -> Result<String, String> {
     on_stopped_core(journal, socket, |core| {
         let step: Step = serde_json::from_value(step_name.into()).map_err(|_| format!("unknown step {step_name}"))?;
-        let event = match record_step(project, core.events_after(0), who(Role::Program), step, env) {
+        let (events, mut missing) = (core.events_after(0), Vec::new());
+        let to = (&mut Vec::new(), &mut missing);
+        let result = record_step_journaled(project, events, who(Role::Program), step, env, to);
+        if !missing.is_empty() {
+            let files = load_project_or(project, |name| from_journal(core.events_after(0), name))?;
+            record_missing_tools(core, &files.file.name, &missing);
+        }
+        let event = match result {
             Ok(event) => event,
             Err(refusal) => {
                 raise_item(core, project, step).map_err(|e| format!("{refusal}; no inbox item: {e}"))?;

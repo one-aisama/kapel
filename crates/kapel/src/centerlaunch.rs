@@ -187,7 +187,7 @@ fn host_center(
     Ok(record)
 }
 
-/// The launch of a center or creation session on a device of `os` under `rules`: it gets the gift of its system and the
+/// The launch of a center, creation or owner session on a device of `os` under `rules`: it gets the gift of its system for its role and the
 /// plan tool over `plan`, and with a `folder` of this device the code tools and the read guard (R-005, R-093).
 pub(crate) fn gifted_launch(
     started: &Started,
@@ -197,7 +197,7 @@ pub(crate) fn gifted_launch(
     plan: String,
     folder: Option<&Path>,
 ) -> Result<(Launch, Notes), String> {
-    let gift = system_gift(events, &started.record.system.name, Role::Center)?;
+    let gift = system_gift(events, &started.record.system.name, started.record.role)?;
     let notes = Notes::default();
     let brief = SessionBrief {
         unit: None,
