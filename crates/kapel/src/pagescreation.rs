@@ -572,7 +572,7 @@ mod tests {
         };
         let refused = add(&mut core, &dir.0);
         assert!(
-            matches!(&refused, Err(Refusal::Refused(why)) if why.starts_with("cannot add: ") && !why.contains(&*dir.0.to_string_lossy())),
+            matches!(&refused, Err(Refusal::Refused(why)) if why == "the folder is not a git repository"),
             "{refused:?}"
         );
         add(&mut core, &folder).map_err(|e| format!("{e:?}"))?;
