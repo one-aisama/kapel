@@ -34181,3 +34181,35 @@ files = ["crates/kapel/src/wire_versions.rs", "crates/kapel/src/pageslive.rs", "
 size = 80
 check = "cargo test -p kapel"
 what = """R-152, R-072. Review note. `answer_version` takes the limiter of the served project (the one the full runner uses) instead of a default one, so the busy-limiter sentence can be shown and heavy release checks obey the limiter. A busy limiter releases nothing and says to answer again. Update the callers. Test with a busy limiter: not released, sentence names the busy limiter."""
+
+# ---------- units added by a sub-center for item P-081: SC-152: non-blocking review notes (R-051)
+
+[[unit]]
+id = "U-3092"
+item = "P-081"
+title = "Lock files and quoted paths of the history are handled in hot spots"
+deps = []
+files = ["crates/kapel-code/src/hotspots.rs"]
+size = 40
+check = "cargo test -p kapel-code"
+what = """R-111, R-051. In crates/kapel-code/src/hotspots.rs: read_log runs git with -c core.quotepath=false, so a path with non-ASCII letters keeps its extension; from_log_of never counts a lock file whatever its extension (names package-lock.json, pnpm-lock.yaml, npm-shrinkwrap.json, or a name ending in .lock). Tests: both."""
+
+[[unit]]
+id = "U-3093"
+item = "P-081"
+title = "A failed read of the history is tried again after a minute"
+deps = []
+files = ["crates/kapel/src/hotspotsstart.rs"]
+size = 55
+check = "cargo test -p kapel"
+what = """R-111, R-051. In crates/kapel/src/hotspotsstart.rs a read that failed is not final for the core run: the reader tries the project again once 60 s have passed (a testable clock or interval), so units do not wait 'hot spots not read yet' until a restart. A read that succeeded is not repeated. Tests: no retry before the interval, one after it."""
+
+[[unit]]
+id = "U-3094"
+item = "P-081"
+title = "A changed plan whose record failed is recorded on a later turn"
+deps = []
+files = ["crates/kapel/src/drive.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-098, R-051. In crates/kapel/src/drive.rs: when record_plan_file fails for a changed plan file, the driver keeps the change and tries the record again on a later turn instead of waiting for the next core start. Test the retry, and check in the existing driver test of the plan watch that plan_change events are recorded."""
