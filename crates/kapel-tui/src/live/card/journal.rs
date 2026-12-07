@@ -12,6 +12,7 @@ fn event(line: JournalLine) -> ProjectEvent {
         unit: line.unit,
         role: line.role,
         outcome: line.outcome,
+        check: line.check,
     }
 }
 
@@ -62,7 +63,7 @@ mod tests {
             commit: None,
             package_version: None,
             cause: None,
-            check: None,
+            check: outcome.map(|_| "fmt".to_owned()),
         };
         let page = JournalPage {
             lines: vec![line(Some("U-1"), Some("red")), line(None, None)],
@@ -84,6 +85,7 @@ mod tests {
             unit: unit.map(str::to_owned),
             role: "executor".to_owned(),
             outcome: outcome.map(str::to_owned),
+            check: outcome.map(|_| "fmt".to_owned()),
         };
         let expected = ProjectJournal {
             lines: vec![event(Some("U-1"), Some("red")), event(None, None)],

@@ -85,6 +85,7 @@ mod tests {
             unit: unit.map(str::to_owned),
             role: "checker".to_owned(),
             outcome: outcome.map(str::to_owned),
+            check: None,
         }
     }
 
