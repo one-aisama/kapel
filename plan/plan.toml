@@ -32460,3 +32460,35 @@ files = ["crates/kapel/src/ownersession.rs"]
 size = 20
 check = "cargo test -p kapel -- ownersession"
 what = """R-133. main does not compile its tests on Windows: the test an_owner_session_gets_its_system_and_plan_here_and_over_ssh in crates/kapel/src/ownersession.rs takes its ssh device from crate::remoteclone::tests::Fixture, and that module is cfg(unix) while the ownersession tests are now cfg(test). The test only builds the session and never runs ssh, so build the SshDevice value directly in the test (fields as in remote_stand_in of crates/kapel/src/serve.rs; paths inside the test's temp folder, no stand-in program needed) and drop the use of the Fixture. Do not gate the test or the module on unix. Check the rest of the test by reading for assumptions that fail on Windows (the local case runs with the Windows system there; paths with backslashes). Do not edit remoteclone.rs."""
+
+# ---------- units added by a sub-center for item P-067: SC-148 scope G (re-audit G12): the three missing delivery metrics
+
+[[unit]]
+id = "U-2932"
+item = "P-067"
+title = "kapel-metrics: time from commit to release per channel and releases per period"
+deps = []
+files = ["crates/kapel-metrics/src/release.rs", "crates/kapel-metrics/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-metrics"
+what = """R-153. New module `release` computing from `&[Recorded]` of one project. A version is released to the fast channel by `version_published` (data version, commit) and to stable by `version_released` (data version). The units of a published version are data `units` of the `snapshot_green` event of its commit. The first commit of a unit is the earliest event of that unit that has `commit` set. A stable release of version V holds the units of every published version up to V (publication order) that no earlier stable release held. Give (a) per channel (keys fast and stable) the mean milliseconds from first commit to release over the units with a known first commit; (b) per channel the number of releases in the 30 days before a given `now_ms`. A channel with no data is absent. Test on a sample journal with 2 units released at known times against reference numbers."""
+
+[[unit]]
+id = "U-2933"
+item = "P-067"
+title = "Metrics catalogue and report: time to release, releases per period, share of untested requirements"
+deps = ["U-2932"]
+files = ["crates/kapel-metrics/src/catalogue.rs", "crates/kapel-metrics/src/lib.rs", "crates/kapel-wire/src/metricsreport.rs", "crates/kapel-pages/src/metrics.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel/tests/page_metrics.rs"]
+size = 90
+check = "cargo test -p kapel-metrics -p kapel-wire -p kapel-pages -p kapel"
+what = """R-153. Add three metrics at the end of `MetricId` (24 in all), each with a definition saying exactly how it is computed: `commit_to_release` (mean time in milliseconds from the first journal event naming a commit of a unit to the release of its version, per channel), `releases_per_period` (releases per channel in the last 30 days) and `untested_requirement_share` (share of requirements of the main branch that no test names, R-149). None of the names is an outside definition's name. The report of kapel-wire adds the rows from `kapel_metrics::release`; the untested share needs the main branch files, so the journal report gives NotChecked for it (NoData for an empty journal). Update the counts and doc lines that say twenty-one."""
+
+[[unit]]
+id = "U-2934"
+item = "P-067"
+title = "The metrics page fills the share of untested requirements"
+deps = ["U-2933"]
+files = ["crates/kapel-pages/src/metrics.rs", "crates/kapel-pages/src/backend.rs"]
+size = 70
+check = "cargo test -p kapel-pages"
+what = """R-153, R-149. For the metrics query the backend builds the requirements-to-tests table the same way the coverage page does (`live.main_texts` and `kapel_wire::reqtrace::table_of`) and the line `untested_requirement_share` shows part = untested requirements, whole = all requirements of the table. Without main branch files or with traceability off it stays not checked and the other metrics are unchanged. Test both cases."""
