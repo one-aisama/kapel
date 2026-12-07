@@ -153,6 +153,8 @@ pub fn start_executor(
 const HAND_IN: &str = "## Hand-in\n\n\
 Work in the current folder. When the check of the unit passes, commit all the work on the current branch; \
 do not create or switch branches. Leave the working tree clean, then end the turn. \
+A test with skeleton in its file or test name is a placeholder; when your unit builds real behaviour it checked, \
+delete it and add a real test in the same change. \
 The program reads the commit itself, so you do not need to report a hash. \
 If the owner's view needed for the unit is unclear or not described, do not guess; \
 end the turn with a final text whose first line is UNCLEAR: followed by the question.";
@@ -282,6 +284,8 @@ unit = [
     const TASK: &str = "Unit U-001: One\ndo one\nFiles: a.rs, b.rs\nCheck: run it\n\n## Hand-in\n\n\
 Work in the current folder. When the check of the unit passes, commit all the work on the current branch; \
 do not create or switch branches. Leave the working tree clean, then end the turn. \
+A test with skeleton in its file or test name is a placeholder; when your unit builds real behaviour it checked, \
+delete it and add a real test in the same change. \
 The program reads the commit itself, so you do not need to report a hash. \
 If the owner's view needed for the unit is unclear or not described, do not guess; \
 end the turn with a final text whose first line is UNCLEAR: followed by the question.";
@@ -319,6 +323,7 @@ end the turn with a final text whose first line is UNCLEAR: followed by the ques
         assert_eq!(got.error, error);
     }
 
+    // covers: R-054
     #[test]
     fn prompt_without_rules_is_the_task_and_the_folder_is_the_write_root() {
         let got = start(request(), "U-001", &rules(&[]), None).expect("started");
