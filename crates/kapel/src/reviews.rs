@@ -42,6 +42,7 @@ use crate::reviewanswers::{self, Answer};
 use crate::reviewjournal::accepted_hand_in;
 use crate::touched;
 use crate::verdictfile;
+use crate::wire_toolmiss::{note_missed_steps, withdraw_found_tools};
 use crate::wire_weakening::{Next, next, second_reviewer};
 
 /// The ssh devices, by id.
@@ -459,6 +460,8 @@ impl Pending {
                     };
                     gatetests::finished(core, ctx, unit, &self.commit, &run.gate);
                     crate::wire_toolmiss::record_unit_missing_tools(core, ctx.project, unit, &run.missing_tools);
+                    note_missed_steps(core, ctx.project, &run.missing_tools, &run.gate);
+                    withdraw_found_tools(core, ctx.project, &run.gate);
                     if is_busy(&run) {
                         self.slot_busy(core, ctx, unit);
                         return Ok(None);
@@ -1006,6 +1009,30 @@ mod tests {
         assert!(kinds.contains(&"guard_crashed".to_owned()));
         assert!(kinds.contains(&"package_restored".to_owned()));
         assert_ne!(reviews.pending["U-1"].gate, Some(green()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_gate_notes_the_steps_of_a_missed_tool_and_its_green_repeat_withdraws_the_item() -> R {
+        let (mut temp, mut reviews) = (Temp::new("toolback")?, handed_in());
+        temp.hand_in()?;
+        let mut runs = 0;
+        let mut spawn = |_: &[Recorded], _: &str, _: &str, _: Arc<AtomicBool>| {
+            runs += 1;
+            let mut run = green_run();
+            if runs == 1 {
+                run.gate.steps[0].exit = None;
+                run.missing_tools = vec!["bandit".to_owned()];
+            }
+            std::thread::spawn(move || run)
+        };
+        while reviews.pending.get("U-1").is_some_and(|p| p.gate.is_none()) {
+            reviews.advance(&mut temp.1, &ctx(), &mut spawn);
+            std::thread::yield_now();
+        }
+        let kinds: Vec<_> = temp.1.events_after(0).iter().map(|r| r.event().kind.as_str()).collect();
+        assert!(kinds.contains(&"tool_missing_steps"));
+        assert!(kinds.contains(&"inbox_item_withdrawn"));
         Ok(())
     }
 
