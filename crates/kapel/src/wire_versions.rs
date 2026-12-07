@@ -5,7 +5,7 @@ use kapel_env::checkscope::Step as ReleaseStep;
 use kapel_journal::Recorded;
 use kapel_merge::changelog::{Entry, Group};
 use kapel_merge::growth::Kind;
-use kapel_merge::releasekeep::Kept;
+use kapel_merge::releasekeep::{Kept, StoreError};
 use kapel_merge::version::Version;
 use kapel_plan::PlanFile;
 use kapel_plan::{ChangeGroup, ChangeKind};
@@ -14,7 +14,7 @@ use kapel_reqs::releaselog::latest_version_word;
 use kapel_runs::local::{Limiter, Step};
 use kapel_runs::sandbox::Sandbox;
 use kapel_wire::releasekeepwire::{record, wanted};
-use kapel_wire::releaserun::run_release;
+use kapel_wire::releaserun::{ReleaseError, run_release};
 use kapel_wire::skeletonchecks::step_checks;
 use kapel_wire::systemchecks::SystemCheck;
 use kapel_wire::unitclone::create_unit_folder;
@@ -109,10 +109,10 @@ fn kept_release(
     drop(std::fs::remove_dir_all(&folder));
     kept.map_err(|why| match (busy, red) {
         (true, _) => NotKept::Busy,
-        (false, true) => NotKept::Red(why),
+        (false, true) => NotKept::Red(why.to_string()),
         // The disk of the stored files failed, not the version.
-        (false, false) if why.starts_with("cannot store released file") => NotKept::Passing(why),
-        (false, false) => why.into(),
+        (false, false) if matches!(why, ReleaseError::Store(StoreError::Write(_))) => NotKept::Passing(why.to_string()),
+        (false, false) => why.to_string().into(),
     })
 }
 
@@ -460,6 +460,23 @@ pub(crate) mod tests {
         let sentence = format!("The limiter is busy, so version {version} is not released yet; answer again later.");
         assert_eq!(answered, Err(sentence));
         assert_eq!(core.events_after(0).len(), before);
+        // A store that fails to write may pass; a list that clashes does not.
+        std::os::unix::fs::symlink(dir.join("missing/gone"), dir.join("released"))?;
+        let one = "#kapel step: release\ntouch a && echo 'file: a'";
+        let twice = "#kapel step: release\ntouch a && echo 'file: a' && echo 'file: a'";
+        for (name, script, passing) in [("q", one, true), ("r", twice, false)] {
+            let mut core = Core::open(&dir.join(format!("{name}.jsonl")))?;
+            with_system(&mut core, name, "stable", script)?;
+            let version = publish_version_noted(&mut core, name, &commit, &[], &[])?;
+            let failed = kept_release(&core, name, &repo, version, "stable", &Limiter::default());
+            assert!(
+                matches!(
+                    (&failed, passing),
+                    (Err(NotKept::Passing(_)), true) | (Err(NotKept::Why(_)), false)
+                ),
+                "{failed:?}"
+            );
+        }
         Ok(())
     }
 

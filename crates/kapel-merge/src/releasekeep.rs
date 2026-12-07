@@ -5,6 +5,18 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
+use thiserror::Error;
+
+/// Why files were not stored.
+#[derive(Debug, Error)]
+pub enum StoreError {
+    /// The device failed; the same files may be stored later.
+    #[error("{0}")]
+    Write(String),
+    /// The list of files cannot be stored as it is.
+    #[error("{0}")]
+    Refused(String),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BuildRecord {
@@ -38,14 +50,14 @@ pub fn keep(files: &[(String, Vec<u8>)], build: BuildRecord) -> Kept {
 /// Writes each file under `folder` at its relative path. All paths are checked first.
 /// Refused: a path given twice or being a parent of another, and a symbolic link
 /// at any existing part of a path under `folder`.
-pub fn store(folder: &Path, files: &[(String, Vec<u8>)]) -> Result<(), String> {
+pub fn store(folder: &Path, files: &[(String, Vec<u8>)]) -> Result<(), StoreError> {
     let mut seen: Vec<PathBuf> = Vec::new();
     for (path, _) in files {
         let mut parts = Path::new(path).components();
         let inside = parts.all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
         let named = Path::new(path).file_name().is_some();
         if !inside || !named {
-            return Err(format!("bad path of a released file: {path:?}"));
+            return Err(StoreError::Refused(format!("bad path of a released file: {path:?}")));
         }
         // Without `.` parts, so that `./a` and `a` are the same path.
         let plain: PathBuf = Path::new(path)
@@ -56,7 +68,7 @@ pub fn store(folder: &Path, files: &[(String, Vec<u8>)]) -> Result<(), String> {
             .iter()
             .any(|other| other.starts_with(&plain) || plain.starts_with(other))
         {
-            return Err(format!("released file paths clash at {path:?}"));
+            return Err(StoreError::Refused(format!("released file paths clash at {path:?}")));
         }
         refuse_link(folder, &plain)?;
         seen.push(plain);
@@ -66,22 +78,31 @@ pub fn store(folder: &Path, files: &[(String, Vec<u8>)]) -> Result<(), String> {
         let parent = target.parent().unwrap_or(folder);
         fs::create_dir_all(parent)
             .and_then(|()| fs::write(&target, content))
-            .map_err(|error| format!("cannot store released file {path:?}: {error}"))?;
+            .map_err(|error| StoreError::Write(format!("cannot store released file {path:?}: {error}")))?;
     }
     Ok(())
 }
 
-fn refuse_link(folder: &Path, path: &Path) -> Result<(), String> {
+fn refuse_link(folder: &Path, path: &Path) -> Result<(), StoreError> {
     let mut target = folder.to_path_buf();
     for part in path.components() {
         target.push(part);
         match fs::symlink_metadata(&target) {
             Ok(found) if found.is_symlink() => {
-                return Err(format!("a link is in the way of released file {path:?}"));
+                return Err(StoreError::Refused(format!(
+                    "a link is in the way of released file {path:?}"
+                )));
             }
             Ok(_) => {}
             Err(error) if error.kind() == ErrorKind::NotFound => break,
-            Err(error) => return Err(format!("cannot check released file {path:?}: {error}")),
+            Err(error) => {
+                let why = format!("cannot check released file {path:?}: {error}");
+                // A file in the way or a name too long stays so; anything else is the device.
+                return Err(match error.kind() {
+                    ErrorKind::NotADirectory | ErrorKind::InvalidFilename => StoreError::Refused(why),
+                    _ => StoreError::Write(why),
+                });
+            }
         }
     }
     Ok(())
@@ -145,7 +166,8 @@ mod tests {
                 (first.to_string(), b"a".to_vec()),
                 (second.to_string(), b"b".to_vec()),
             ];
-            assert!(store(&folder, &files).is_err(), "{first:?} {second:?}");
+            let refused = store(&folder, &files);
+            assert!(matches!(refused, Err(StoreError::Refused(_))), "{first:?} {second:?}");
             assert!(!folder.exists(), "{first:?} {second:?}");
         }
     }
@@ -162,11 +184,22 @@ mod tests {
         std::os::unix::fs::symlink(outside.join("missing"), folder.join("file")).unwrap();
         for bad in ["dir/x", "dir", "file"] {
             let files = [("good".to_string(), b"a".to_vec()), (bad.to_string(), b"b".to_vec())];
-            assert!(store(&folder, &files).is_err(), "{bad:?}");
+            let refused = store(&folder, &files);
+            assert!(matches!(refused, Err(StoreError::Refused(_))), "{bad:?}");
             assert!(!folder.join("good").exists(), "{bad:?}");
             assert_eq!(fs::read_dir(&outside).unwrap().count(), 0, "{bad:?}");
         }
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_write_may_pass() {
+        let folder = std::env::temp_dir().join(format!("kapel-device-{}", std::process::id()));
+        std::os::unix::fs::symlink(folder.join("missing/gone"), &folder).unwrap();
+        let failed = store(&folder, &[("a".to_string(), b"a".to_vec())]);
+        fs::remove_file(&folder).unwrap();
+        assert!(matches!(failed, Err(StoreError::Write(_))), "{failed:?}");
     }
 
     #[test]
