@@ -1,5 +1,6 @@
 //! The live project card: the structure and information of a project and the choice of its system (R-127).
 
+mod coverage;
 mod environment;
 mod journal;
 mod limits;
@@ -14,7 +15,7 @@ use kapel_link::{Action, ConnectionRow, DeviceFolder, ModelTokens, Page, Part, Q
 use super::Live;
 use crate::data::Refusal;
 use crate::data::card::{
-    CardInfo, CardSource, DoneWork, Environment, Folder, Limit, Link, LinkState, MergeState, Metric, Section,
+    CardInfo, CardSource, Coverage, DoneWork, Environment, Folder, Limit, Link, LinkState, MergeState, Metric, Section,
     Structure, TokenUse, Versions, Work, WorkState,
 };
 use crate::data::journal::ProjectJournal;
@@ -190,6 +191,14 @@ impl CardSource for Live {
         let project = project.to_owned();
         match self.page(&Query::ProjectVersions { project })? {
             Page::ProjectVersions(page) => Some(versions::versions(page)),
+            _ => None,
+        }
+    }
+
+    fn coverage(&self, project: &str) -> Option<Coverage> {
+        let project = project.to_owned();
+        match self.page(&Query::ProjectCoverage { project })? {
+            Page::ProjectCoverage(page) => Some(coverage::coverage(page)),
             _ => None,
         }
     }
