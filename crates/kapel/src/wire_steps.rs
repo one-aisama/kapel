@@ -263,6 +263,7 @@ pub(crate) fn record_step_journaled(
                     &crate::sessionnumbers::next_name("review", events),
                     project,
                     (&role.model, role.effort),
+                    events,
                     requirements,
                     env.review_timeout,
                     journal,
