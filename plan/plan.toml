@@ -32981,3 +32981,35 @@ files = ["crates/kapel/src/viewdesk.rs"]
 size = 30
 check = "cargo test -p kapel viewdesk"
 what = """R-133. In the tests of crates/kapel/src/viewdesk.rs the test named for starting the session in its own folder only compares the recorded folder. Add note-args to the stand-in script and check that the working folder it noted is that folder (compare canonical forms of both sides). Verify on Windows with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; run in the unit worktree; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel viewdesk`; never connect to the Windows machine yourself."""
+
+# ---------- units added by a sub-center for item P-066: SC-148 review notes of U-2926, U-2927, U-2928 (R-051)
+
+[[unit]]
+id = "U-2981"
+item = "P-066"
+title = "Storing released files writes nothing when two paths clash or a link is in the way"
+deps = []
+files = ["crates/kapel-merge/src/releasekeep.rs"]
+size = 60
+check = "cargo test -p kapel-merge"
+what = """R-152. Review note. `store` refuses before writing anything a list in which one path is given twice or is a parent of another (such as `a` and `a/b`), and a path whose existing part under the folder is a symbolic link. Tests for each refusal; nothing is written."""
+
+[[unit]]
+id = "U-2982"
+item = "P-066"
+title = "A release names a folder only when files are in it, and refuses a project name that is not one path part"
+deps = ["U-2981"]
+files = ["crates/kapel-wire/src/releaserun.rs", "crates/kapel/src/wire_versions.rs"]
+size = 60
+check = "cargo test -p kapel-wire -p kapel"
+what = """R-152. Review note. When files are wanted but no release check names a file, `Kept.folder` is none. The folder `released/<project>/<version>` is built only from a project name that is a single normal path component; another name refuses the release when files are wanted. Tests for both."""
+
+[[unit]]
+id = "U-2983"
+item = "P-066"
+title = "Release checks of the fast channel run through the limiter of the full run"
+deps = ["U-2982"]
+files = ["crates/kapel/src/wire_versions.rs", "crates/kapel/src/fullrunner.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-152. Review note. Publishing a version runs its release checks with the limiter the full runner already holds (`parts.limiter`) instead of a default one; the answer to a stable release stays as it is. The test with release_files stable also shows that no release check ran at publication."""
