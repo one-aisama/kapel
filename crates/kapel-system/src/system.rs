@@ -62,7 +62,7 @@ impl fmt::Display for SystemError {
     }
 }
 
-fn create_words(error: &CreateError) -> &'static str {
+pub(crate) fn create_words(error: &CreateError) -> &'static str {
     match error {
         CreateError::MissingClass => "the class is missing",
         CreateError::SecurityTopicNotQuality => "a security topic cannot have the quality class",

@@ -1,8 +1,12 @@
 //! The guard class rules checked again on a replayed system change (R-088).
 
+use std::fmt;
+
 use kapel_env::change::{Actor, Change, ChangeError, apply_change};
 use kapel_env::class::{Class, CreateError, create_element};
 use kapel_env::package::Package;
+
+use crate::system::create_words;
 
 /// The element whose replayed change breaks the class rules.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +27,24 @@ pub enum Rule {
     AddedDisabled,
     /// A hook stands where no live change puts it: kept ones keep their order, added ones follow them.
     Reordered,
+}
+
+impl fmt::Display for Breach {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.element, self.rule)
+    }
+}
+
+impl fmt::Display for Rule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused(error) => error.fmt(f),
+            Self::Reshaped => f.write_str("the kind or topic differs"),
+            Self::Create(error) => f.write_str(create_words(error)),
+            Self::AddedDisabled => f.write_str("a new element is switched off"),
+            Self::Reordered => f.write_str("the hook stands out of order"),
+        }
+    }
 }
 
 /// Checks every element of `was` against its namesake in `became`, and every added element as a live addition.
@@ -137,6 +159,21 @@ mod tests {
     }
 
     const NO_WORD: Rule = Rule::Refused(ChangeError::OwnerWordRequired);
+
+    #[test]
+    fn breaches_read_as_plain_words() {
+        let rows = [
+            (NO_WORD, "x: the owner's word is required"),
+            (Rule::Reshaped, "x: the kind or topic differs"),
+            (Rule::Create(CreateError::EmptyId), "x: the id is empty"),
+            (Rule::AddedDisabled, "x: a new element is switched off"),
+            (Rule::Reordered, "x: the hook stands out of order"),
+        ];
+        for (rule, text) in rows {
+            let element = "x".into();
+            assert_eq!(Breach { element, rule }.to_string(), text);
+        }
+    }
 
     #[test]
     fn owner_word_must_be_present_and_filled() {
