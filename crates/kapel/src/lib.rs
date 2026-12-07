@@ -98,6 +98,7 @@ pub mod pagessshfolders;
 pub mod pagessshfolderswin;
 pub mod placer;
 pub mod planguard;
+pub mod planwatch;
 pub mod poolcheck;
 pub mod poolcores;
 pub mod projectfiles;

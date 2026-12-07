@@ -19,6 +19,7 @@ use crate::localconfig::{connection_dirs, local_pin};
 use crate::newcomer::newcomer;
 use crate::pagescreation::CreationParts;
 use crate::pageslive::HostLive;
+use crate::planwatch::PlanWatch;
 use crate::projectfiles::{ProjectFiles, known_requirements, load_project_or, read_local};
 use crate::recheck::Rechecker;
 use crate::remoteclone::RemoteRepo;
@@ -388,6 +389,9 @@ fn build_hosted(
         config_text,
         claude,
     } = options;
+    // Before the files are loaded, so that an edit made while loading is seen as a change.
+    let (repo, local) = read_local(&project)?;
+    let watch = PlanWatch::new(repo.join(local.plan));
     let (files, rebuilt) = read_project(core, &project)?;
     let ProjectFiles {
         repo,
@@ -528,6 +532,7 @@ fn build_hosted(
     let stops = feed.stops();
     let building = awaits_template(core, &name);
     let mut driver = Driver::new(plan, name, inputs, settings, Vec::new(), executor, Box::new(feed)).with_host(host);
+    driver = driver.with_plan_watch(watch);
     if let Some(placer) = placer {
         driver = driver.with_placer(placer);
     }
