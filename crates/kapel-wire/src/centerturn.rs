@@ -247,9 +247,9 @@ mod tests {
             ),
             (
                 "placeholder-after",
-                start("a", Some(("1", Some("a")))),
+                start("a", Some(("center-1", Some("a")))),
                 [
-                    ran("1", Some("a"), true),
+                    ran("center-1", Some("a"), true),
                     vec![created(&session("main-p-2", None), "p")],
                 ]
                 .concat(),
