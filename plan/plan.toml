@@ -32815,3 +32815,85 @@ files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/mutantpick.rs", "crate
 size = 75
 check = "cargo test -p kapel"
 what = """Without a [mutants] table in the project file the setting `mutants` silently does nothing. In the gate thread of crates/kapel/src/gatejob.rs: when the gate is green, there is no mutants table, the project's system declares the setting mutants and the pick says this unit gets mutants (MutantPick::skipped is None for its changed paths), send one note of the check `mutants` (the same Told::Findings way the skip reason is sent): `mutants: wanted by the setting, but the project file has no [mutants] table; none run`. The outcome of the gate does not change. Without a declared setting no note (MutantPick::read gives `all` then: crates/kapel/src/mutantpick.rs needs to tell the two apart, in the smallest way). Tests: the note appears for a declared `all` without a table and not without a declared setting."""
+
+# ---------- units added by a sub-center for item P-081: SC-152: safety nets of an existing project (R-111), what SC-115 left open
+
+[[unit]]
+id = "U-2965"
+item = "P-081"
+title = "kapel-code: hot spots read the last 2000 commits and count only stack files"
+deps = []
+files = ["crates/kapel-code/src/hotspots.rs"]
+size = 80
+check = "cargo test -p kapel-code"
+what = """R-111, decision 'Safety nets of an existing project'. In crates/kapel-code/src/hotspots.rs: read_log passes -n 2000 to git log (a named constant); new pub fn from_log_of(log, top, extensions: &[String]) -> Vec<HotSpot>: counts only paths whose file extension is in extensions and which are not vendored or generated (a path segment vendor, vendored, third_party, node_modules, generated, target or dist; a file name holding '.generated.', '_generated.', '.min.' or '.pb.'). Filtering happens before the top cut. from_log stays. Tests: lock files, vendored, generated, binary and other-language paths are left out; the top cut counts only kept paths; a repository read gives at most the limit (test the argument or the constant without making 2000 commits)."""
+
+[[unit]]
+id = "U-2966"
+item = "P-081"
+title = "The recorded hot spots are the files of the project's stack"
+deps = ["U-2965"]
+files = ["crates/kapel/src/hotspotsstart.rs"]
+size = 55
+check = "cargo test -p kapel"
+what = """R-111, decision 'Safety nets of an existing project'. In crates/kapel/src/hotspotsstart.rs count only the stack files: the extensions of the enabled signs elements of the project's current system (see signed_languages in wire_skeleton.rs; parse_signs), or builtin_rust() when it has none; use kapel_code::hotspots::from_log_of, top 20. Adjust the existing test (it commits plan.toml twice, which is no stack file) so it shows that stack files are ranked and others left out."""
+
+[[unit]]
+id = "U-2967"
+item = "P-081"
+title = "Hot spots are read off the core's serving thread, not at registration"
+deps = ["U-2966"]
+files = ["crates/kapel/src/hotspotsstart.rs", "crates/kapel/src/wire_register.rs", "crates/kapel/src/serve.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-111, decision 'Safety nets of an existing project'. Registration no longer reads the history: remove the record_hot_spots call from register_at in crates/kapel/src/wire_register.rs. In crates/kapel/src/hotspotsstart.rs make a reader with a tick(core): for each registered existing project whose primary folder is on device 'local' and which has no hot_spots_found event, start one thread (read_log and rev-parse HEAD, as now), at most once per project per core run; a later tick records the finished result (never join an unfinished thread); a failure is printed and records nothing. Follow the pattern of knownredstart.rs (Started, record_ended). Keep the choice of files as it is. Own the reader in Newcomers (crates/kapel/src/serve.rs), tick it every turn, also for projects registered before the core started. Tests: registration records no hot spots; ticking until finished records them; a new project is never read."""
+
+[[unit]]
+id = "U-2968"
+item = "P-081"
+title = "A unit waits while the hot spots of its project are not read yet"
+deps = ["U-2967"]
+files = ["crates/kapel-wire/src/giveout.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-111, decision 'Safety nets of an existing project'. In the give-out of crates/kapel-wire/src/giveout.rs: a unit of an existing project whose primary folder (kapel_project projectfolders::project_folders) is on device 'local' and which has no hot_spots_found event is refused with the reason 'Unit <id> waits: hot spots not read yet.' (same condition and journaling as the safety-net hold, record_hold). A project without a local folder is not held. Tests: held before the event, given out after an event with no spots; a project without a local folder is given out."""
+
+[[unit]]
+id = "U-2969"
+item = "P-081"
+title = "A safety-net hold names its spot in the journal and a safety-net item covers it"
+deps = ["U-2968"]
+files = ["crates/kapel-wire/src/safetyheld.rs", "crates/kapel-wire/src/giveout.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-111, decision 'Safety nets of an existing project'. New module crates/kapel-wire/src/safetyheld.rs with pub const SAFETY_NET_HELD = "safety_net_held": when the give-out (giveout.rs) holds a unit for its safety net, record for each open spot one event of that kind (role program, unit = the held unit, data {"spot": path}), once per project and spot. A unit whose plan item title starts with SAFETY_NET is never held (as a unit titled so already is not). A spot is covered when a unit titled 'Safety net: <path>' is done (as now), or when the plan item titled 'Safety net: <path>' has at least one done unit and all its units are done or dropped. Tests: two holds on one spot record one event; units of a safety-net item are not held; the spot is covered only when all its units are finished."""
+
+[[unit]]
+id = "U-2970"
+item = "P-081"
+title = "A safety-net hold opens a center case"
+deps = ["U-2969"]
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerfacts.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-111, decision 'Safety nets of an existing project'. New CaseKind::SafetyNet (name safety_net) in crates/kapel-wire/src/centercase.rs: open_cases gives one case per spot of a safetyheld::SAFETY_NET_HELD event of the project, case.unit = the spot path, seq = the seq of the first such event, until the plan view (with_cuts) has an item titled 'Safety net: <path>' or the case is handled (center_decision or center_gave_up as for the others). In crates/kapel-wire/src/centerfacts.rs the task text of this case names the file, the held unit and says: answer DECISION: compose with the units that add tests at this file; each test must fail if the file's present behaviour changes; the program adds the plan item 'Safety net: <path>'; only compose is accepted. Tests: one case for two held units of one spot, gone once the item is in the view or the center gave up; the prompt holds those parts."""
+
+[[unit]]
+id = "U-2971"
+item = "P-081"
+title = "The plan view keeps the wave and the item that a record names"
+deps = []
+files = ["crates/kapel-wire/src/centerplan.rs"]
+size = 50
+check = "cargo test -p kapel-wire"
+what = """R-111, R-014. In crates/kapel-wire/src/centerplan.rs: a plan_item_added event whose data has a number 'wave' adds the item in that wave (without it, the next wave, as now); a center_decision with outcome compose whose data has a string 'item' puts the composed units under that item (without it, under the event's unit, as now). Tests: both with and without the field."""
+
+[[unit]]
+id = "U-2972"
+item = "P-081"
+title = "The center's answer on a safety-net case adds the plan item and its units"
+deps = ["U-2970", "U-2971"]
+files = ["crates/kapel-wire/src/centersafety.rs", "crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-111, R-014, decision 'Safety nets of an existing project'. New module crates/kapel-wire/src/centersafety.rs, used by crates/kapel-wire/src/centerreply.rs for a CaseKind::SafetyNet case: only compose is accepted (any other decision is refused with that reason). Check the parts as apply_compose does (centercompose.rs). In one batch record: a plan_item_added event of role center with data {id, title: 'Safety net: <path>' (the SAFETY_NET prefix and case.unit), parent: ['R-111'], wave: the wave now running}; the center_decision (record_decision) with outcome compose, ids, parts and 'item': id; a plan change of role center for the item and each unit (record_plan_change). Append to each part's what: 'A test here must fail if the present behaviour of <path> changes.' The item id and unit ids must be free in the plan view and the journal. Tests: the item is in the view in the current wave with its units, the case is gone, the records carry role center; rework is refused."""
