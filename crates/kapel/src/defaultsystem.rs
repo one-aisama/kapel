@@ -793,16 +793,20 @@ mod tests {
         let script = dir.join("check.sh");
         std::fs::write(&script, CHECKS[6].3).map_err(|x| x.to_string())?;
         for name in file.split(',') {
-            std::fs::write(dir.join(name), "").map_err(|x| x.to_string())?;
+            let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().ok_or("no parent")?).map_err(|x| x.to_string())?;
+            std::fs::write(path, "").map_err(|x| x.to_string())?;
         }
         if !program.is_empty() {
             let tool = dir.join(program);
             std::fs::create_dir_all(tool.parent().ok_or("no parent")?).map_err(|x| x.to_string())?;
-            crate::testdir::write_exec(
-                &tool,
-                &format!("#!/bin/sh\n[ -z '{args}' ] || [ \"$*\" = '{args}' ] || exit 2\necho '{line}'\nexit {exit}\n"),
-            )
-            .map_err(|x| x.to_string())?;
+            // With "log" the tool reports its arguments and fails only a run that holds `line`.
+            let body = if args == "log" {
+                format!("echo \"run: $*\" >>\"$KAPEL_TOOL_REPORT\"\ncase \"$*\" in *'{line}'*) exit {exit};; esac\n")
+            } else {
+                format!("[ -z '{args}' ] || [ \"$*\" = '{args}' ] || exit 2\necho '{line}'\nexit {exit}\n")
+            };
+            crate::testdir::write_exec(&tool, &format!("#!/bin/sh\n{body}")).map_err(|x| x.to_string())?;
         }
         std::os::unix::fs::symlink("/usr/bin/sed", dir.join("bin/sed")).map_err(|x| x.to_string())?;
         let out = Command::new("/bin/bash")
@@ -919,6 +923,29 @@ mod tests {
         ] {
             assert_eq!(analyse(name, files, prepared, own, "", 0)?.0, 0, "{name}");
         }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bandit_skips_only_the_assert_rule_and_only_in_test_files() -> Result<(), String> {
+        let files = "pyproject.toml,app.py,test_util/code.py,test_a.py,pkg/b_test.py,conftest.py,tests/helper.py";
+        let report = "-f custom --msg-template finding: {relpath}:{line} | {test_id} {msg}";
+        let default = ".svn,CVS,.bzr,.hg,.git,__pycache__,.tox,.eggs,*.egg";
+        let code_run = format!("run: -q -r . -x {default},./test_a.py,*/tests/*,*/conftest.py,*_test.py {report}\n");
+        let test_run =
+            format!("run: -q --skip B101 {report} ./conftest.py ./pkg/b_test.py ./test_a.py ./tests/helper.py\n");
+        // Either run alone makes the check red, and both always run.
+        for (name, red, code) in [
+            ("split-code", "-r .", 1),
+            ("split-tests", "--skip", 1),
+            ("split-green", "none", 0),
+        ] {
+            let got = analyse(name, files, "bin/bandit", "log", red, 1)?;
+            assert_eq!(got, (code, format!("{code_run}{test_run}")), "{name}");
+        }
+        let got = analyse("split-none", "pyproject.toml,app.py", "bin/bandit", "log", "none", 1)?;
+        assert_eq!(got, (0, format!("run: -q -r . {report}\n")));
         Ok(())
     }
 
