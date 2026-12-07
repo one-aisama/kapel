@@ -40,7 +40,7 @@ use crate::runneeds::needs_of_all;
 use crate::suite::{Suites, unrun};
 use crate::wire_guard::record_full_crashes;
 use crate::wire_toolmiss::record_missing_tools;
-use crate::wire_versions::{RETRY, deferred, keep_fast, published, unversioned_green};
+use crate::wire_versions::{deferred, keep_fast, published, unversioned_green};
 
 /// A snapshot whose full run is going.
 struct Going {
@@ -112,9 +112,8 @@ impl FullRunner {
                 if Instant::now() < *due {
                     return true;
                 }
-                let put_off = !keep_fast(core, name, repo, *version, &parts.limiter);
-                *due = Instant::now() + RETRY;
-                put_off
+                let wait = keep_fast(core, name, repo, *version, &parts.limiter);
+                wait.inspect(|wait| *due = Instant::now() + *wait).is_some()
             });
         }
         if core.journal_fault().is_none()

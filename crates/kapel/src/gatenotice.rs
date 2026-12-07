@@ -45,23 +45,26 @@ fn tell_at(core: &mut Core, (project, subject, step): (&str, &str, &str), exit: 
         format!("{:016x}", fingerprint(ended, tail))
     };
     let id = format!("gate/{project}/{subject}/{step}/{mark}");
+    let title = format!("{ended}: {subject}, step {step}\n{}", last(tail));
+    raise(core, project, &id, &title, subject);
+}
+
+/// Raises the owner item `id` about `subject`, unless the journal ever held it; a failure is only printed.
+pub(crate) fn raise(core: &mut Core, project: &str, id: &str, title: &str, subject: &str) {
     let raised = core
         .events_after(0)
         .iter()
         .map(|recorded| recorded.event())
-        .any(|event| {
-            event.kind == "inbox_item_added" && event.data.as_ref().is_some_and(|data| data["id"] == id.as_str())
-        });
+        .any(|event| event.kind == "inbox_item_added" && event.data.as_ref().is_some_and(|data| data["id"] == id));
     if raised {
         return;
     }
-    let title = format!("{ended}: {subject}, step {step}\n{}", last(tail));
-    let item = InboxItem::new(&id, project, InboxKind::CenterQuestion, &title, subject);
+    let item = InboxItem::new(id, project, InboxKind::CenterQuestion, title, subject);
     if let Err(error) = item
         .map_err(|error| format!("{error:?}"))
         .and_then(|item| record_item(core, &item).map_err(|error| error.to_string()))
     {
-        eprintln!("kapel: cannot tell the owner about the gate of {subject}: {error}");
+        eprintln!("kapel: cannot tell the owner about {subject}: {error}");
     }
 }
 
@@ -103,7 +106,7 @@ fn busy_since(core: &Core, project: &str, unit: &str, step: &str) -> Option<u64>
 
 /// What makes two failures the same one: the names of the failing tests, or else how the step ended
 /// and its last lines, before the character cut, without the words that hold a digit. FNV-1a, so no Rust version changes it.
-fn fingerprint(ended: &str, output: &str) -> u64 {
+pub(crate) fn fingerprint(ended: &str, output: &str) -> u64 {
     let mut names: BTreeSet<String> = parse_outcomes(output)
         .into_iter()
         .filter_map(|(name, pass)| (!pass).then_some(name))
