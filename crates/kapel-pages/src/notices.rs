@@ -20,6 +20,11 @@ pub(crate) fn acknowledged(kind: &str) -> bool {
     )
 }
 
+/// Whether the inbox item tells of a tool a gate run could not install: the owner picks one of two answers.
+pub(crate) fn missing_tool(id: &str, kind: &str) -> bool {
+    id.starts_with("tool/") && kind == "device_needed"
+}
+
 /// The open inbox items first, then one item for every session that needs the owner. An item for a held request of
 /// such a session is not listed apart: the oldest of them gives the session's row its title. The items of an archived
 /// project are not listed until it is returned (R-134).
@@ -37,6 +42,10 @@ pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
             let mut listed: Vec<String> = options.map_or_else(Vec::new, |o| {
                 o.iter().filter_map(Value::as_str).map(String::from).collect()
             });
+            let tool = missing_tool(&item.id, &item.kind);
+            if tool {
+                listed = vec!["Install the tool".into(), "Switch the check off".into()];
+            }
             let seen = listed.is_empty() && acknowledged(&item.kind);
             if seen {
                 listed.push("Seen".into());
@@ -46,7 +55,7 @@ pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
                 project: item.project,
                 kind: match item.kind.as_str() {
                     "usage_threshold" => NotificationKind::Usage,
-                    _ if seen => NotificationKind::Question,
+                    _ if seen || tool => NotificationKind::Question,
                     "view_question" | "center_question" | "stack_choice" | "plan_item_change" => {
                         NotificationKind::Question
                     }
