@@ -30,7 +30,7 @@ use kapel_project::steplog;
 use kapel_project::structure::Structure;
 use kapel_project::template::Step;
 use kapel_reqs::doc::{self, Heading};
-use kapel_reqs::{form, tracegate};
+use kapel_reqs::{form, recovered, tracegate};
 use kapel_runs::local::Limiter;
 use kapel_sessions::NewEvent;
 use kapel_wire::checkcmd::startable;
@@ -212,8 +212,23 @@ fn unordered_overlaps(units: &[Unit]) -> Vec<String> {
     refused
 }
 
-/// A line for each requirement checked by a test that is the parent of no plan item (R-023, R-149).
-fn unplanned(requirements: &str, items: &[kapel_plan::Item]) -> Vec<String> {
+/// The requirement ids recovered from the code of a project of kind Existing; none for another project, and
+/// none when the file cannot be read, so each requirement then needs an item (R-111, R-113).
+fn recovered_ids(events: &[Recorded], project: &str, repo: &Path) -> Vec<String> {
+    let existing = registry(events)
+        .iter()
+        .any(|found| found.card.name == project && found.card.kind == ProjectKind::Existing);
+    if !existing {
+        return Vec::new();
+    }
+    let text = std::fs::read_to_string(repo.join(".kapel/recovered.toml")).unwrap_or_default();
+    let items = recovered::parse(&text).unwrap_or_default();
+    items.into_iter().map(|item| item.id).collect()
+}
+
+/// A line for each requirement checked by a test that is the parent of no plan item (R-023, R-149); the
+/// `recovered` ones need none.
+fn unplanned(requirements: &str, items: &[kapel_plan::Item], recovered: &[String]) -> Vec<String> {
     let planned = |id: &str| items.iter().any(|item| item.parent.iter().any(|parent| parent == id));
     let orphans: Vec<u32> = doc::parse(requirements)
         .iter()
@@ -221,7 +236,10 @@ fn unplanned(requirements: &str, items: &[kapel_plan::Item]) -> Vec<String> {
             Heading::Requirement { number, .. } => Some(u32::from(number)),
             Heading::Malformed(_) => None,
         })
-        .filter(|number| !planned(&format!("R-{number:03}")))
+        .filter(|number| {
+            let id = format!("R-{number:03}");
+            !planned(&id) && !recovered.contains(&id)
+        })
         .collect();
     // With no added test text every requirement checked by a test is lacking.
     let tested = tracegate::lacking(requirements, &orphans, &[], "");
@@ -496,7 +514,8 @@ pub(crate) fn record_step_journaled(
             let event = record(Evidence::Plan {
                 items: files.plan.items.len(),
             })?;
-            let mut refused = unplanned(&files.requirements, &files.plan.items);
+            let recovered = recovered_ids(events, project, &files.repo);
+            let mut refused = unplanned(&files.requirements, &files.plan.items, &recovered);
             refused.extend(never_given_out(&files.plan, events, project, &files.requirements));
             if !refused.is_empty() {
                 return Err(format!("step {} refused: {}", step.label(), refused.join("; ")));
@@ -899,6 +918,34 @@ decision = { owner = { option = 0 } }"#,
         let plan = FILES[1].1.replace("\"R-001\"", "\"R-001\", \"R-002\", \"R-004\"");
         std::fs::write(dir.0.join(FILES[1].0), plan)?;
         record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn plan_step_asks_no_item_for_a_recovered_requirement_of_an_existing_project() -> Outcome {
+        let recovered = "[[req]]\nid = \"R-001\"\ntext = \"t\"\nmark = \"confirmed\"\ncode = [\"a.rs\"]\n";
+        let more = format!("{}\n### R-002 More\n- What: more\n- Check: test: two\n", FILES[2].1);
+        let plan = FILES[1].1.replace("\"R-001\"", "\"R-002\"");
+        let refused = |id: &str| Some(format!("step Plan refused: {id} has no plan item"));
+        let cases = [
+            (ProjectKind::Existing, &plan, None),
+            (ProjectKind::New, &plan, refused("R-001")),
+            (ProjectKind::Existing, &FILES[1].1.to_owned(), refused("R-002")),
+        ];
+        for (index, (kind, plan, expected)) in cases.into_iter().enumerate() {
+            let mut dir = Dir::of(&format!("recovered-{index}"), kind)?;
+            // The program added the project: only then the template runs for an existing one.
+            let created = serde_json::json!({"seq": 0, "kind": "project_created", "project": "demo", "who": who()});
+            dir.1.append(serde_json::from_value(created)?)?;
+            for step in Step::all().into_iter().take_while(|step| *step != Step::Plan) {
+                dir.1.append(step_event("demo", step, who()))?;
+            }
+            std::fs::write(dir.0.join(".kapel/recovered.toml"), recovered)?;
+            std::fs::write(dir.0.join(FILES[2].0), &more)?;
+            std::fs::write(dir.0.join(FILES[1].0), plan)?;
+            let error = record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude")).err();
+            assert_eq!(error, expected);
+        }
         Ok(())
     }
 
