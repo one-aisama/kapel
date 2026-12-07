@@ -163,13 +163,14 @@ fn journaled(events: &[Recorded], project: &str, kinds: &[&str], version: &str) 
     })
 }
 
-/// The versions of `project` whose keeping was put off and has no outcome yet.
+/// The versions of `project` whose keeping was put off and has no outcome yet, each once.
 pub fn deferred(events: &[Recorded], project: &str) -> Vec<Version> {
     let own = events.iter().map(Recorded::event).filter(|e| e.project == project);
     let put_off = own.filter(|e| e.kind == DEFERRED);
     let named = put_off.filter_map(|e| e.data.as_ref()?["version"].as_str());
     let open = named.filter(|v| !journaled(events, project, &["release_files_kept", FAILED], v));
-    open.filter_map(|v| v.parse().ok()).collect()
+    let once: std::collections::BTreeSet<Version> = open.filter_map(|v| v.parse().ok()).collect();
+    once.into_iter().collect()
 }
 
 /// Journals an event of `kind` about the files of a version; a failed write is only printed.
@@ -548,11 +549,17 @@ pub(crate) mod tests {
         }
         assert_eq!((recorded(&core).len(), waiting(&core).len()), (1, 1));
         assert!(waiting(&core)[0].title.ends_with("\ndisk 3 full"));
+        // The new record must be clearly later than the first one, so that their 30 minutes differ.
+        std::thread::sleep(Duration::from_millis(5));
         assert_eq!(put_off(&mut core, "p", "0.1.0", "clone failed", first), RETRY);
         let times = recorded(&core);
         assert_eq!((times.len(), waiting(&core).len()), (2, 1));
+        let before = put_off(&mut core, "p", "0.1.0", "clone failed", times[1] + lasted - 1);
+        assert_eq!((before, waiting(&core).len()), (RETRY, 1));
         let wait = put_off(&mut core, "p", "0.1.0", "clone failed", times[1] + lasted);
-        assert_eq!(wait, SLOW_RETRY);
+        assert_eq!((wait, waiting(&core).len()), (SLOW_RETRY, 2));
+        assert!(waiting(&core)[1].title.ends_with("\nclone failed"));
+        assert_eq!(deferred(core.events_after(0), "p"), ["0.1.0".parse::<Version>()?]);
         Ok(())
     }
 
