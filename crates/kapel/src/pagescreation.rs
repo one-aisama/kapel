@@ -148,7 +148,7 @@ pub fn launch_creation(parts: &CreationParts, core: &mut Core, new: &NewProject)
 /// Builds, without launching it, the launch of the creation session of `new` on this device.
 fn creation_launching(parts: &CreationParts, events: &[Recorded], new: &NewProject) -> Result<Launching, String> {
     let started = creation_start(parts, events, new)?;
-    built(parts, events, started, Vec::new())
+    built(parts, &new.name, events, started, Vec::new())
 }
 
 /// Whether `closed` is a creation session of this device: its continuation is a creation session again.
@@ -177,7 +177,7 @@ pub(crate) fn continue_creation(
         record,
     };
     let resume = vec!["--resume".to_string(), harness];
-    let launching = built(parts, events, started, resume)?;
+    let launching = built(parts, project, events, started, resume)?;
     launch_recorded(parts, core, project, launching)
 }
 
@@ -207,12 +207,21 @@ pub(crate) fn continue_lost(
 /// The launch of the creation session `started` on this device; `extra` ends the arguments of the harness.
 fn built(
     parts: &CreationParts,
+    project: &str,
     events: &[Recorded],
     started: Started,
     extra: Vec<String>,
 ) -> Result<Launching, String> {
     let here = Some(Path::new(&started.record.folder));
-    let (mut launch, notes) = gifted_launch(&started, events, local_os(), author_rules(), String::new(), here)?;
+    let (mut launch, notes) = gifted_launch(
+        &started,
+        project,
+        events,
+        local_os(),
+        author_rules(),
+        String::new(),
+        here,
+    )?;
     launch.args.extend(extra);
     let record = started.record;
     Ok(Launching {

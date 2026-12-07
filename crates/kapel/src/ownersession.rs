@@ -149,7 +149,7 @@ pub(crate) fn prepare(
     let os = far.map_or_else(local_os, |far| far.os);
     let rules = owner_rules(started.record.role);
     let here = far.is_none().then(|| Path::new(&started.record.folder));
-    let (mut launch, notes) = gifted_launch(&started, events, os, rules, plan.to_string(), here)?;
+    let (mut launch, notes) = gifted_launch(&started, project, events, os, rules, plan.to_string(), here)?;
     launch.args.extend(resume_args);
     let record = started.record;
     let (program, args, folder) = match far {
