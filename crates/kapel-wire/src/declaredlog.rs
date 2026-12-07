@@ -44,6 +44,21 @@ pub fn override_setting(
     actor: &Actor,
     reason: &str,
 ) -> Result<(), DeclaredLogError> {
+    override_setting_in(core, project, settings, name, value, actor, reason, None)
+}
+
+/// `override_setting` for a change made in a session, which the event then names.
+#[allow(clippy::too_many_arguments, reason = "the facts of one override and its session")]
+pub(crate) fn override_setting_in(
+    core: &mut Core,
+    project: &str,
+    settings: &[Setting],
+    name: &str,
+    value: Value,
+    actor: &Actor,
+    reason: &str,
+    session: Option<&str>,
+) -> Result<(), DeclaredLogError> {
     let mut accepted = check_override(settings, name, value, actor, reason).map_err(DeclaredLogError::Refused)?;
     let mut overrides = replay_overrides(core.events_after(0), project)?;
     if let Some(previous) = overrides.values.remove(&accepted.name) {
@@ -59,7 +74,9 @@ pub fn override_setting(
     if let Some(word) = word {
         data["owner_word"] = json!(word);
     }
-    core.record(draft_in(project, KIND, role, None, data))?;
+    let mut event = draft_in(project, KIND, role, None, data);
+    event.who.session = session.map(str::to_string);
+    core.record(event)?;
     Ok(())
 }
 
