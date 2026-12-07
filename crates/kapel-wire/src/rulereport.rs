@@ -78,19 +78,37 @@ pub fn apply(
             continue;
         }
         let violation = Violation::new(&rule, &place, who, FoundBy::Review).map_err(RuleReportError::Violation)?;
-        record_violation(core, project, &violation)?;
-        let mut items: Vec<(Item, bool)> = plan.items.iter().map(|i| (i.clone(), true)).collect();
-        items.extend(rule_items(core.events_after(0), project).into_iter().map(|i| (i, true)));
-        let new_id = (1..)
-            .map(|n| format!("RULE-{n}"))
-            .find(|id| items.iter().all(|(i, _)| i.id != *id))
-            .unwrap_or_default();
-        let step = follow_up(&violation, &Checkability::Mechanical, &items, &new_id, wave);
-        if let FollowUp::AddItem(item) = step.map_err(RuleReportError::FollowUp)? {
+        record_one(core, project, plan, wave, &violation, &Checkability::Mechanical)?;
+    }
+    Ok(())
+}
+
+/// Records one violation and what follows it: the rule's conversion item, once, or its clarification.
+pub(crate) fn record_one(
+    core: &mut Core,
+    project: &str,
+    plan: &PlanFile,
+    wave: u32,
+    violation: &Violation,
+    how: &Checkability,
+) -> Result<(), RuleReportError> {
+    record_violation(core, project, violation)?;
+    let mut items: Vec<(Item, bool)> = plan.items.iter().map(|i| (i.clone(), true)).collect();
+    items.extend(rule_items(core.events_after(0), project).into_iter().map(|i| (i, true)));
+    let new_id = (1..)
+        .map(|n| format!("RULE-{n}"))
+        .find(|id| items.iter().all(|(i, _)| i.id != *id))
+        .unwrap_or_default();
+    match follow_up(violation, how, &items, &new_id, wave).map_err(RuleReportError::FollowUp)? {
+        FollowUp::AddItem(item) => {
             let data = json!({"item": item.id, "title": item.title, "parent": item.parent, "wave": item.wave});
             core.record(draft_in(project, "rule_item_added", Role::Program, None, data))?;
             record_item_added(core, project, plan, &item)?;
         }
+        FollowUp::ClarifyRule(event) => {
+            core.record(draft_in(project, &event.kind, Role::Center, None, event.data))?;
+        }
+        FollowUp::AlreadyPlanned { .. } => {}
     }
     Ok(())
 }
@@ -175,6 +193,27 @@ mod tests {
         let (kinds, items) = run("unknown", &["VIOLATED: nope | a.rs"])?;
         assert_eq!(kinds, ["rule_report_unknown"]);
         assert!(items.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_rule_that_cannot_be_checked_is_clarified_and_gets_no_item() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("rulereport", "clarified")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let plan = parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?;
+        let violation =
+            Violation::new("no-unwrap", "a.rs", "reviewer-1", FoundBy::Review).map_err(|e| format!("{e:?}"))?;
+        let how = Checkability::NotMechanical {
+            clarified_text: "new text".into(),
+            reason: "needs judgement".into(),
+        };
+        record_one(&mut core, "demo", &plan, 1, &violation, &how)?;
+        assert_eq!(kinds(&core), ["rule_violated", "rule_clarified"]);
+        assert!(rule_items(core.events_after(0), "demo").is_empty());
+        let last = core.events_after(0).last().ok_or("no event")?.event();
+        assert_eq!(last.who.role, Role::Center);
+        let want = json!({"rule": "no-unwrap", "clarified_text": "new text", "reason": "needs judgement"});
+        assert_eq!(last.data, Some(want));
         Ok(())
     }
 }
