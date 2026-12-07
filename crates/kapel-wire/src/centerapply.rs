@@ -18,6 +18,7 @@ use kapel_model::{Role, UnitStatus};
 use kapel_plan::{MoveProof, PlanFile};
 use kapel_reqs::remark::Parent;
 use serde_json::{Value, json};
+use std::fmt;
 
 /// What an executor is told when the center gave up on its question (R-006).
 pub(crate) const NO_ANSWER: &str = "the center gave no answer; decide within your unit or end the turn";
@@ -29,6 +30,14 @@ pub enum ApplyError {
     Refused(String),
     /// A journal or move error.
     Failed(String),
+}
+
+impl fmt::Display for ApplyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused(why) | Self::Failed(why) => f.write_str(why),
+        }
+    }
 }
 
 impl From<CoreError> for ApplyError {
