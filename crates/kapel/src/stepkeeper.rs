@@ -18,6 +18,7 @@ use crate::basereviewrounds::STRUCTURE_FAILED;
 use crate::gatejob::SYSTEM_CHECK;
 use crate::gatenotice;
 use crate::host::Host;
+use crate::knownredstart::record_step_event;
 use crate::recover::program_event;
 use crate::remoteclone::RemoteRepo;
 use crate::stepattempt::Attempt;
@@ -258,7 +259,7 @@ impl StepKeeper {
         let session = self.sessions.entry(number.clone()).or_default();
         match outcome {
             Some(Attempt::Done(event)) if progress(project, core.events_after(0)).next() == Some(step) => {
-                core.record(event).map_err(|error| format!("{error:?}"))?;
+                record_step_event(core, event)?;
                 if progress(project, core.events_after(0)).next().is_none() {
                     session.outbox.push(ALL_DONE.into());
                 } else {
