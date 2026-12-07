@@ -6,6 +6,7 @@ use kapel_journal::{Recorded, State};
 use kapel_link::{FinishedWork, Job, JobKind, JobState, Part, PartState, Structure, Work};
 use kapel_model::{ItemStatus, UnitStatus};
 use kapel_plan::{Item, ItemOutcome, PlanFile, Unit};
+use kapel_sessions::oldestopen::requests;
 use kapel_wire::itemstatus;
 use serde::Deserialize;
 use std::cmp::Reverse;
@@ -61,14 +62,23 @@ fn held_part(item: &Item, status: ItemStatus, project: &str, events: &[Recorded]
 /// What an unfinished unit waits for: the answer to its executor's question, else the start of its latest run.
 fn waits(events: &[Recorded], active: &[Job], project: &str, unit: &str) -> Option<&'static str> {
     let own = || {
-        let events = events.iter().rev().map(Recorded::event);
-        events.filter(|e| e.project == project && e.unit.as_deref() == Some(unit))
+        let events = events.iter().map(Recorded::event).enumerate().rev();
+        events.filter(|(_, e)| e.project == project && e.unit.as_deref() == Some(unit))
     };
-    let mut talk = own().filter(|e| matches!(e.kind.as_str(), "executor_question" | "executor_question_answered"));
-    if talk.next().is_some_and(|e| e.kind == "executor_question") {
+    let mut talk = own().filter(|(_, e)| matches!(e.kind.as_str(), "executor_question" | "executor_question_answered"));
+    // A question waits only while its request is open: a refusal or the end of the turn or session closes it too.
+    let open = talk.next().is_some_and(|(index, e)| {
+        let session = e.data.as_ref().and_then(|data| data["session"].as_str());
+        e.kind == "executor_question"
+            && session.is_some_and(|number| {
+                let asked = requests(events, number);
+                asked.iter().any(|r| r.note == Some(index) && !r.closed)
+            })
+    });
+    if open {
         return Some("waits_answer");
     }
-    let latest = own().find(|e| e.kind == "run_queued")?.run.as_deref()?;
+    let latest = own().find(|(_, e)| e.kind == "run_queued")?.1.run.as_deref()?;
     let queued = active
         .iter()
         .any(|job| job.kind == JobKind::Run && job.id == latest && job.state == JobState::Waiting);
@@ -331,8 +341,9 @@ mod tests {
         text += "[[unit]]\nid = 'U-1'\nitem = 'P-1'\ntitle = 'T'\nfiles = []\nsize = 1\nwhat = 'w'\n";
         let plan = kapel_plan::parse_plan(&text).map_err(|e| format!("{e:?}"))?;
         let note = |core: &mut Core, kind: &str, run: Option<&str>| -> R {
-            let event = json!({"seq": 0, "kind": kind, "project": "p", "who": {"role": "program"},
-                "unit": "U-1", "run": run, "data": {}});
+            let who = json!({"role": "executor", "session": "1"});
+            let event = json!({"seq": 0, "kind": kind, "project": "p", "who": who,
+                "unit": "U-1", "run": run, "data": {"session": "1"}});
             core.record(serde_json::from_value(event)?)?;
             Ok(())
         };
@@ -340,14 +351,27 @@ mod tests {
             let page = structure(&plan, "p", core.events_after(0));
             page.parts[0].works[0].status.clone()
         };
+        let ask = |core: &mut Core| -> R {
+            note(core, "executor_question", None)?;
+            note(core, "permission_request", None)
+        };
         put(&mut core, "U-1", "running")?;
-        note(&mut core, "executor_question", None)?;
+        ask(&mut core)?;
         assert_eq!(shown(&core), "waits_answer");
         put(&mut core, "U-1", "stuck")?;
         assert_eq!(shown(&core), "stuck");
         put(&mut core, "U-1", "running")?;
         note(&mut core, "executor_question_answered", None)?;
         assert_eq!(shown(&core), "running");
+        // The answer then reaches the session, which closes the request.
+        note(&mut core, "permission_answered", None)?;
+        for close in ["permission_answered", "session_result", "session_dropped"] {
+            ask(&mut core)?;
+            assert_eq!(shown(&core), "waits_answer");
+            note(&mut core, close, None)?;
+            assert_eq!(shown(&core), "running", "{close}");
+        }
+        // The closed question hides no later queued run.
         for end in ["run_started", "run_finished", "run_cancelled"] {
             note(&mut core, "run_queued", Some(end))?;
             assert_eq!(shown(&core), "waits_run");
