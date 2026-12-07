@@ -129,6 +129,7 @@ mod tests {
         Ok(())
     }
 
+    // Unix only: the stand-in ssh runs the remote command through a real shell (exec sh -c).
     #[test]
     fn a_core_without_a_project_serves_a_project_created_on_an_ssh_device_at_once()
     -> Result<(), Box<dyn std::error::Error>> {
