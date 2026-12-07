@@ -117,7 +117,7 @@ pub(crate) fn apply_answer(
 }
 
 /// Records the center's answer with its text as the decision that closes `case`:
-/// a refused counter signal or a declined version (R-090, R-081).
+/// a refused or due counter signal, or a declined version (R-090, R-081).
 pub(crate) fn apply_text_answer(
     core: &mut Core,
     project: &str,
@@ -482,6 +482,29 @@ mod tests {
         let want = json!({"outcome": "answer", "text": "keep it", "case": "counter_refused"});
         assert_eq!((decision.unit.as_deref(), decision.cause), (Some("c1"), Some(case.seq)));
         assert_eq!(decision.data, Some(want));
+        assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
+        Ok(())
+    }
+
+    #[test]
+    fn a_due_counter_is_a_case_with_its_action_until_the_center_answers() -> R {
+        let dir = TestDir::new("centerapply", "due")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let data = json!({"counter": "c1", "count": 3, "threshold": 2, "action": "cut finer", "result": "due"});
+        core.record(draft_in("web", "counter_reached", Role::Program, None, data))?;
+        let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = open_cases(core.events_after(0), "web", &plan).pop().ok_or("no case")?;
+        assert_eq!(case.kind, CaseKind::CounterDue);
+        let text = crate::centerfacts::case_prompt(core.events_after(0), "web", &plan, &case, &[], "/code");
+        let said =
+            "Counter c1 reached its threshold: count 3, threshold 2.\nCarry out its recorded action: cut finer\n";
+        assert!(text.contains(said), "{text}");
+        let rework = "DECISION: rework\n{\"note\": \"again\"}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, rework);
+        assert!(matches!(&got, Reply::Retry(m) if m.contains("a counter_due case accepts only answer")));
+        let answer = "DECISION: answer\n{\"text\": \"cut it\"}";
+        let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, answer);
+        assert_eq!(got, Reply::Done(Vec::new()));
         assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
         Ok(())
     }
