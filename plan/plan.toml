@@ -36079,3 +36079,117 @@ files = ["crates/kapel-wire/src/centerplan.rs", "crates/kapel-wire/src/centerfac
 size = 70
 check = "cargo test -p kapel-wire center"
 what = """R-031. centerplan: a recorded undepend decision takes those dependencies out of the unit in the plan view (a unit that was cut afterwards: its first part). centerfacts: the dependency case offers undepend first and says that a cut keeps the unit's dependencies. Test: a unit behind a dropped unit becomes ready after the removal and no second case opens."""
+
+# ---------- units added by a sub-center for item P-097: SC-155: center decisions of planning pass 8, remote ordinary folders and the Stack step of an existing project
+
+[[unit]]
+id = "U-3265"
+item = "P-097"
+title = "An ordinary folder on an ssh device is refused in plain words (R-111)"
+deps = []
+files = ["crates/kapel/src/pagescreation.rs"]
+size = 55
+check = "cargo test -p kapel pagescreation"
+what = """In pagescreation.rs register_existing, for an ssh device: a folder that exists but has no .kapel/project.toml (the script answers nothing) is refused with `an ordinary repository is added from this device; on <device id> add a folder that is a Kapel project`, instead of the multi-line parse error of an empty text. Other refusals are unchanged. Remote adoption is not built. Test that fails before."""
+
+[[unit]]
+id = "U-3266"
+item = "P-097"
+title = "The Stack step of an existing project records the repository's own stack as its one option (R-111, R-029)"
+deps = ["U-3213"]
+files = ["crates/kapel-project/src/stack.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_projectcli.rs"]
+size = 100
+check = "cargo test -p kapel-project -p kapel"
+what = """stack.rs requires 2 or 3 options. For a project of kind Existing that runs the template (journal has `project_created`), exactly one option, the repository's stack, is also valid; the other findings stay. The owner's item for it is a yes or no question that names the stack, not a choice among options (see the stack item in wire_steps.rs waits_for_word and raise_item in wire_projectcli.rs); a yes passes the step. A new project still needs 2 or 3. Tests: existing with one option passes after a yes and asks Yes/No; new with one option is refused."""
+
+[[unit]]
+id = "U-3267"
+item = "P-097"
+title = "The Stack note of an existing project asks for the repository's own stack (R-111)"
+deps = ["U-3266", "U-3243"]
+files = ["crates/kapel/src/stepnotes.rs"]
+size = 40
+check = "cargo test -p kapel stepnotes"
+what = """In stepnotes.rs, for an existing project that runs the template (as its Skeleton and Plan notes decide it), the Stack step text says: write .kapel/template/stack.toml with one option, the stack the repository already uses; recommended is 0 and decision `{ owner = { option = 0 } }`; the owner answers yes or no. A new project keeps today's text. Tests for both."""
+
+# ---------- units added by a sub-center for item P-094: SC-161: owner items that clear themselves and the open notes of the gate notification work
+
+[[unit]]
+id = "U-3268"
+item = "P-094"
+title = "The plan file notice is withdrawn when the plan parses again"
+deps = []
+files = ["crates/kapel/src/drive.rs", "crates/kapel/src/gatenotice.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """Decision: an owner item raised by a condition is withdrawn when the condition clears (like the dirty checkout notice, see mergestack.rs). In drive.rs read_changed_plan raises plan/<project>/<fingerprint> for a plan file that does not parse and never withdraws it. Withdraw every waiting item with the id prefix plan/<project>/ when the file parses again (a good content from the watch), and also at the first turn after a restart (the project was loaded, so the file parsed). Do not fold the journal for this on every turn; remember whether a check is due. A withdrawn notice must be raised again if the same broken content returns (today gatenotice::raise refuses any id the journal ever held): raise again when the earlier item of this id was withdrawn, not when it waits or was answered; keep raise unchanged for other callers. Adjust the existing test that expects the item to stay. Test first."""
+
+[[unit]]
+id = "U-3269"
+item = "P-094"
+title = "A busy Skeleton step tells the owner only after 30 minutes"
+deps = ["U-3268"]
+files = ["crates/kapel/src/stepkeeper.rs", "crates/kapel/src/gatenotice.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """Decision: a busy Skeleton step follows the 30-minute rule of a busy run limiter (gatenotice.rs). In stepkeeper.rs a Skeleton attempt refused for a busy limiter comes back as Attempt::Retry (stepattempt.rs, a line ending with skeletonrun LIMITER_BUSY); a red or other end calls tell_skeleton. Check what happens today for a busy Skeleton step and make it so: nothing is told at once; each busy retry records the gate_step_output of step Skeleton with an output gatenotice recognises as busy (findingsjournal NOT_STARTED followed by kapel_runs LIMITER_BUSY) and exit null, and the owner is told once when the wait lasted 30 minutes, once per wait. busy_since filters on event.unit, which Skeleton events do not have: handle the skeleton subject. A later real (not busy) end of the Skeleton step ends the wait, so a new busy wait counts anew. Test first (give the time as gatenotice tell_at does)."""
+
+[[unit]]
+id = "U-3270"
+item = "P-094"
+title = "Multi-system step names end a busy wait without their system prefix"
+deps = ["U-3269"]
+files = ["crates/kapel/src/gatenotice.rs"]
+size = 40
+check = "cargo test -p kapel gatenotice"
+what = """In gatenotice.rs busy_since a red gate_result ends the busy wait of a step only when failed_steps holds the step name. In a gate of several systems the names are prefixed with the system name and a colon and a space (kapel-gate systemstore.rs gate_mark, for example 'windows: test'). Match such a name without its prefix; strip only a known system name (kapel_gate required::system_name values). Test first."""
+
+[[unit]]
+id = "U-3271"
+item = "P-094"
+title = "A missing tool notice is withdrawn once its steps run green"
+deps = []
+files = ["crates/kapel/src/wire_toolmiss.rs"]
+size = 100
+check = "cargo test -p kapel wire_toolmiss"
+what = """Decision: an owner item raised by a condition is withdrawn when the condition clears; for a missing tool that means the tool is installed. In wire_toolmiss.rs add: (1) a function noting for a gate run which steps of that run did not end green when it reported a tool missing (journal a program event with the tool and those step names; do not change the data of tool_missing); (2) a function that, given a later gate run of the project, withdraws each waiting item tool/<project>/<tool> whose noted step names all ended with exit 0 in that run (reason: the check ran with the tool). An item with no noted steps stays. After a withdrawal a tool that goes missing again is told again (waits_for_answer must treat inbox_item_withdrawn of the item like an answer). Callers are a separate unit; mark the new functions so the build stays clean until then only if needed. Test first."""
+
+[[unit]]
+id = "U-3272"
+item = "P-094"
+title = "Gate runs withdraw missing tool notices and waiting units run again"
+deps = ["U-3271"]
+files = ["crates/kapel/src/reviews.rs", "crates/kapel/src/fullrunner.rs", "crates/kapel/src/toolregate.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """Use the two functions of wire_toolmiss.rs: where a unit gate (reviews.rs) and a full run (fullrunner.rs) record missing tools, also note the steps of that run, and offer every finished gate run to the withdrawal. A unit that waits at the gate for the tool must not stay stuck when the item is withdrawn: toolregate.rs answered() also counts an inbox_item_withdrawn of tool/<project>/<tool> (the data key is item_id) like the owner's answer, so its gate is queued again. Test first."""
+
+[[unit]]
+id = "U-3273"
+item = "P-094"
+title = "The release files notice is withdrawn once the files are kept"
+deps = []
+files = ["crates/kapel/src/wire_versions.rs"]
+size = 70
+check = "cargo test -p kapel wire_versions"
+what = """Decision: an owner item raised by a condition is withdrawn when the condition clears. In wire_versions.rs put_off raises release/<project>/<version>/<since> after 30 minutes of failing to keep the release files. Withdraw the waiting items with the prefix release/<project>/<version>/ once the files of that version are recorded as kept (keep_fast and the stable release in answer_version), and when keep_fast finds that no files are wanted any more. A permanent failure (red or other) leaves the item. Test first."""
+
+[[unit]]
+id = "U-3274"
+item = "P-094"
+title = "Research sessions are told they have no shell"
+deps = []
+files = ["crates/kapel/src/centerlaunch.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """A research session runs with the center role but its prompt does not carry the sentence of the other center prompts. In centerlaunch.rs launch_research add kapel_wire::centerfacts::NO_SHELL to the prompt after the question. Test first."""
+
+[[unit]]
+id = "U-3275"
+item = "P-094"
+title = "A cancelled gate raises no unreadable output notice"
+deps = []
+files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/findingsjournal.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """In gatejob.rs the gate thread calls findingsjournal::tell_ends after the run. When the cancel flag was set, the cancelled step has no result and no kept output, so the owner is told 'the output of the step could not be read'. For a cancelled gate tell no step end that has no result (a step that did end red may still be told). Test first."""

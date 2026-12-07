@@ -1,4 +1,4 @@
-//! Stack tools: what of the device's Python tools a sandbox shows (R-077, R-053).
+//! Stack tools: what of the device's Python tools and node a sandbox shows (R-077, R-053, R-158).
 
 use std::ffi::OsStr;
 use std::fs;
@@ -42,7 +42,8 @@ pub fn stack_tools(path: &OsStr, home: &Path, cargo_homes: &[PathBuf]) -> Shown 
     let kept = bins.iter().chain(cargo_homes);
     let mut guarded: Vec<PathBuf> = kept.filter_map(|folder| fs::canonicalize(folder).ok()).collect();
     guarded.push(home);
-    for name in NAMES {
+    // node is shown too, for the `#!/usr/bin/env node` of installed tools.
+    for name in NAMES.into_iter().chain(["node"]) {
         let Some(found) = found_on(path, name) else {
             continue;
         };
@@ -57,15 +58,17 @@ pub fn stack_tools(path: &OsStr, home: &Path, cargo_homes: &[PathBuf]) -> Shown 
             }
             continue;
         }
-        let bind = if name.starts_with("python") {
+        let bind = if name.starts_with("python") || name == "node" {
             let bin = real.parent().filter(|folder| folder.ends_with("bin"));
             let install = bin.and_then(Path::parent).filter(|install| {
                 install.join("lib").is_dir() && !guarded.iter().any(|kept| kept.starts_with(install))
             });
-            let Some(install) = install else {
-                continue;
-            };
-            install.to_path_buf()
+            match install {
+                Some(install) => install.to_path_buf(),
+                // node is one program: without a folder to show, the file alone runs.
+                None if name == "node" => real.clone(),
+                None => continue,
+            }
         } else {
             real.clone()
         };
@@ -159,6 +162,33 @@ mod tests {
             links: vec![(link, real)],
         };
         assert_eq!(temp.shown("home/links"), expected);
+        Ok(())
+    }
+
+    #[test]
+    fn a_user_node_gives_the_installation() -> std::io::Result<()> {
+        let temp = Temp::new("node")?;
+        temp.tool("home/node/22/bin/node")?;
+        let install = temp.0.join("home/node/22");
+        fs::create_dir_all(install.join("lib"))?;
+        let expected = Shown {
+            binds: vec![install],
+            links: Vec::new(),
+        };
+        assert_eq!(temp.shown("home/node/22/bin"), expected);
+        Ok(())
+    }
+
+    #[test]
+    fn a_node_in_the_user_bin_never_shows_the_folder_around_it() -> std::io::Result<()> {
+        let temp = Temp::new("localnode")?;
+        let node = temp.tool("home/.local/bin/node")?;
+        fs::create_dir_all(temp.0.join("home/.local/lib"))?;
+        let expected = Shown {
+            binds: vec![node],
+            links: Vec::new(),
+        };
+        assert_eq!(temp.shown("home/.local/bin"), expected);
         Ok(())
     }
 

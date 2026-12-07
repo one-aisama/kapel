@@ -55,11 +55,23 @@ typescript_stack() {
   # stylish is a formatter that every eslint release has built in; unix left the core in eslint 9.
   out=$("$eslint" . "${config[@]}" --no-color -f stylish 2>&1)
   local code=$?
+  local rows
   # A file name stands on its own line, above the indented rows of its findings.
-  printf '%s\n' "${out//"$PWD/"/}" | sed -nE -e '/^[^[:space:]]/{' -e h -e d -e '}' \
+  rows=$(printf '%s\n' "${out//"$PWD/"/}" | sed -nE -e '/^[^[:space:]]/{' -e h -e d -e '}' \
     -e 's/^ +([0-9]+):[0-9]+ +(error|warning) +(.*)$/\1 \3/' -e t\ row -e d -e :row \
-    -e 's/  +[^ ]+$//' -e G -e 's/^([0-9]+) (.*)\n(.*)$/finding: \3:\1 | \2/p'
-  [ "$code" -eq 0 ] || found=1
+    -e 's/  +[^ ]+$//' -e G -e 's/^([0-9]+) (.*)\n(.*)$/finding: \3:\1 | \2/p')
+  [ -z "$rows" ] || printf '%s\n' "$rows"
+  [ "$code" -ne 0 ] || return 0
+  found=1
+  [ -z "$rows" ] || return 0
+  # A run with no finding row, such as a broken config, says why with its last three lines.
+  local line end=()
+  while IFS= read -r line; do
+    [[ $line =~ [^[:space:]] ]] || continue
+    end+=("$line")
+    [ ${#end[@]} -le 3 ] || end=("${end[@]:1}")
+  done <<<"$out"
+  echo "finding: eslint | exit code $code: ${end[*]}"
 }
 rust_stack() {
   local out locked=

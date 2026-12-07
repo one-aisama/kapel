@@ -20,6 +20,8 @@ pub enum Prepare {
     CargoFetch,
     /// The advisory and registry lists; the gate fetches them itself, after the other prepares.
     Lists,
+    /// The Python dependencies of the project; the gate installs them itself, before the steps.
+    Dependencies,
 }
 
 impl Prepare {
@@ -35,7 +37,7 @@ impl Prepare {
     }
 
     fn start(self, folder: &Path, host: &Host, secs: u64, log: Option<&Path>) -> Option<i32> {
-        if self == Self::Lists {
+        if matches!(self, Self::Lists | Self::Dependencies) {
             return Some(0);
         }
         if !cfg!(any(target_os = "linux", windows)) || !folder.is_absolute() || secs == 0 {
@@ -48,7 +50,7 @@ impl Prepare {
         };
         match self {
             Self::CargoFetch => cargo_fetch(folder, host, deadline, log),
-            Self::Lists => Some(0),
+            Self::Lists | Self::Dependencies => Some(0),
         }
     }
 }

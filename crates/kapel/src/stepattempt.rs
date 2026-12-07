@@ -85,6 +85,8 @@ pub(crate) enum Attempt {
     Reviewed(Vec<NewEvent>, Box<Attempt>),
     /// The runs missed tools: their names for the keeper to record, and what the attempt gave (maybe `Reviewed`).
     Missing(Vec<String>, Box<Attempt>),
+    /// The commit of an existing project left paths out: them, and what the attempt gave (maybe wrapped).
+    LeftOut(LeftOut, Box<Attempt>),
 }
 
 fn program() -> Who {
@@ -103,9 +105,20 @@ pub(crate) fn attempt(project_dir: &Path, events: &[Recorded], step: Step, env: 
     {
         return Attempt::Refused(error);
     }
-    if let Err(error) = commit_folder(project_dir, events) {
-        return Attempt::Refused(error);
+    let left = match commit_folder(project_dir, events) {
+        Ok(left) => left,
+        Err(error) => return Attempt::Refused(error),
+    };
+    let given = committed(project_dir, events, step, env);
+    if left.is_empty() {
+        given
+    } else {
+        Attempt::LeftOut(left, Box::new(given))
     }
+}
+
+/// Tries to pass `step` on the committed files.
+fn committed(project_dir: &Path, events: &[Recorded], step: Step, env: &StepEnv) -> Attempt {
     if cfg!(windows) && step == Step::Skeleton {
         return Attempt::Refused("the skeleton step needs the sandbox: not on Windows".into());
     }

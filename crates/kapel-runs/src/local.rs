@@ -24,9 +24,9 @@ use crate::listfetch::Request;
 use crate::listfetch::curl_fetch;
 use crate::listfetch::{Lists, fetch_lists, has_deps, put};
 use crate::listkeep::{keep, kept};
-use crate::prepare::Prepare;
-#[cfg(not(test))]
-use crate::prepare::finish;
+use crate::prepare::{Prepare, finish};
+use crate::pydeps::fingerprint;
+use crate::pylist;
 use crate::sandbox::{BuildDir, Sandbox};
 use crate::stacktools::absent_tool;
 use crate::store::ProjectStore;
@@ -137,6 +137,10 @@ pub fn run_gate(folder: &Path, steps: &[Step], limiter: &Limiter) -> Gate {
 /// last step. A caller that names both the cargo home and the build folder gets no store, so
 /// no lock.
 ///
+/// With [`Prepare::Dependencies`], the dependencies a Python project declares are installed
+/// into the project store before the steps, which get the venv; Linux only. If that fails, or
+/// there is no store, no step runs and the gate has no result.
+///
 /// With [`Prepare::Lists`], the advisory and registry lists of the folder's dependencies are
 /// then fetched outside the sandbox, and `KAPEL_ADVISORY_LIST` and `KAPEL_REGISTRY_LIST` name
 /// those that could be made. Each fetched list is kept in the project store, made for it if need
@@ -236,23 +240,33 @@ pub fn run_gate_telling(
     };
     let store = in_use.as_ref().map(|(store, _lock)| store);
     mark_build(sandbox, store);
-    if let Err(failed) = prepared(folder, sandbox, store) {
-        if let Some(first) = run.gate.steps.first_mut() {
-            first.exit = failed.red;
-            // Without a red code the gate has no result, so it has to say why.
-            if failed.red.is_none() {
-                let text = failed.output.clone();
-                run.unstarted.push(Unstarted {
-                    step: first.name.clone(),
-                    text: text
-                        .filter(|text| !text.trim().is_empty())
-                        .unwrap_or_else(|| UNPREPARED_TEXT.to_owned()),
-                });
+    let ready = prepared(folder, sandbox, store).and_then(|()| {
+        with_dependencies(folder, sandbox, store, cancel).map_err(|reason| Unprepared {
+            red: None,
+            output: Some(reason),
+        })
+    });
+    let sandbox = match ready {
+        Ok(ready) => ready,
+        Err(failed) => {
+            if let Some(first) = run.gate.steps.first_mut() {
+                first.exit = failed.red;
+                // Without a red code the gate has no result, so it has to say why.
+                if failed.red.is_none() {
+                    let text = failed.output.clone();
+                    run.unstarted.push(Unstarted {
+                        step: first.name.clone(),
+                        text: text
+                            .filter(|text| !text.trim().is_empty())
+                            .unwrap_or_else(|| UNPREPARED_TEXT.to_owned()),
+                    });
+                }
             }
+            run.prepare_output = failed.output;
+            return run;
         }
-        run.prepare_output = failed.output;
-        return run;
-    }
+    };
+    let sandbox = &sandbox;
     let (mut listed, lists, mut reasons) = with_lists(folder, sandbox, store, cancel);
     reasons.extend(with_analysers(folder, &mut listed, store, cancel));
     reasons.extend(with_clippy(folder, sandbox, cancel));
@@ -281,6 +295,48 @@ pub fn run_gate_telling(
     run.missing_tools.dedup();
     mark_build(sandbox, store);
     run
+}
+
+/// `sandbox` with the venv of the Python dependencies that `folder` declares, installed into the
+/// project store outside the sandbox; the error is why it cannot be had. A venv of the caller is
+/// kept.
+fn with_dependencies(
+    folder: &Path,
+    sandbox: &Sandbox,
+    store: Option<&ProjectStore>,
+    cancel: Option<&AtomicBool>,
+) -> Result<Sandbox, String> {
+    let mut own = sandbox.clone();
+    let wanted = cfg!(target_os = "linux") && sandbox.prepare.contains(&Prepare::Dependencies);
+    let skipped = !wanted || own.venv.is_some() || is_set(cancel) || !may_install();
+    if skipped || matches!(fingerprint(folder), Ok(None)) {
+        return Ok(own);
+    }
+    let failed = |reason: &str| format!("the Python dependencies could not be installed: {reason}");
+    let store = store.filter(|store| out_of_reach(store.root(), folder, sandbox));
+    let deps = store.map(|store| store.root().join("deps"));
+    let deps = deps.ok_or_else(|| failed("no project store out of reach of the steps"))?;
+    let deadline = Instant::now() + Duration::from_secs(PREPARE_TIMEOUT_SECS);
+    let run = |command: &mut Command, deadline: Instant| (!is_set(cancel)).then(|| finish(command, deadline)).flatten();
+    let synced = pylist::sync(folder, &deps, &sandbox.host, deadline, run);
+    own.venv = synced.map_err(|reason| failed(&reason))?;
+    Ok(own)
+}
+
+#[cfg(not(test))]
+fn may_install() -> bool {
+    true
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Set by a test whose dependencies need no network; no other test installs any.
+    static MAY_INSTALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn may_install() -> bool {
+    MAY_INSTALL.get()
 }
 
 /// `sandbox` with the variables of the lists had for `folder`, the folder made for them, and why
@@ -585,6 +641,9 @@ fn of_project(folder: &Path, sandbox: &Sandbox) -> Option<(Sandbox, Option<InUse
     } else if own.prepare.contains(&Prepare::Lists) && (is_python(folder) || is_node(folder) || has_deps(folder)) {
         // Only the analyser and the kept lists need this store, so without it the gate still runs.
         made = made_store(folder, sandbox);
+    } else if own.prepare.contains(&Prepare::Dependencies) && matches!(fingerprint(folder), Ok(Some(_))) {
+        // Without it the install says that there is no store.
+        made = made_store(folder, sandbox);
     }
     Some((own, made))
 }
@@ -763,7 +822,11 @@ fn prepared(folder: &Path, sandbox: &Sandbox, store: Option<&ProjectStore>) -> R
         counter = Some((file, fingerprint));
     }
     // The lists are fetched after this, and a failed fetch of them is no failed prepare.
-    for prepare in sandbox.prepare.iter().filter(|prepare| **prepare != Prepare::Lists) {
+    for prepare in sandbox
+        .prepare
+        .iter()
+        .filter(|prepare| !matches!(prepare, Prepare::Lists | Prepare::Dependencies))
+    {
         let (code, output) = prepare_once(*prepare, folder, &host, store);
         match code {
             Some(0) => {}
@@ -1800,6 +1863,73 @@ mod tests {
             text: UNPREPARED_TEXT.to_owned(),
         };
         assert_eq!((run.gate.steps[0].exit, run.unstarted), (None, vec![unstarted]));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_steps_use_the_installed_python_dependencies() -> std::io::Result<()> {
+        let (units, data) = (Folder::new("deps")?, Folder::new("deps-data")?);
+        let unit = units.0.join("U-1");
+        std::fs::create_dir_all(unit.join("wheels"))?;
+        let mut sandbox = Sandbox::default();
+        sandbox.host.data_home.clone_from(&data.0);
+        let mut folders: Vec<_> = std::env::split_paths(&sandbox.host.path).collect();
+        folders.push(sandbox.host.home.join(".local/bin"));
+        let uv = folders.iter().any(|folder| folder.join("uv").is_file());
+        sandbox.host.path = std::env::join_paths(folders).map_err(io::Error::other)?;
+        let modules = ["-I", "-c", "import venv, ensurepip"];
+        let pip = Command::new("/usr/bin/python3").args(modules).status()?.success();
+        if usable_wrap(&unit, &sandbox).is_none() || !(uv || pip) {
+            eprintln!("skipped: bwrap is unusable, or there is neither uv nor pip");
+            return Ok(());
+        }
+        let wheel = r#"
+import sys, zipfile
+info = "pytest-1.0.dist-info/"
+files = {
+    "pytest/__init__.py": "def main():\n    print('stand-in')\n",
+    "pytest/__main__.py": "import pytest\npytest.main()\n",
+    info + "METADATA": "Metadata-Version: 2.1\nName: pytest\nVersion: 1.0\n",
+    info + "WHEEL": "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+    info + "entry_points.txt": "[console_scripts]\npytest = pytest:main\n",
+}
+files[info + "RECORD"] = "".join(name + ",,\n" for name in [*files, info + "RECORD"])
+with zipfile.ZipFile(sys.argv[1], "w") as wheel:
+    for name, text in files.items():
+        wheel.writestr(name, text)
+"#;
+        let name = "wheels/pytest-1.0-py3-none-any.whl";
+        let made = Command::new("python3")
+            .args(["-I", "-c", wheel])
+            .arg(unit.join(name))
+            .status()?;
+        assert!(made.success());
+        let mut steps = vec![step("python3 -m pytest", false)];
+        if uv {
+            let project = format!(
+                "[project]\nname = \"app\"\nversion = \"1\"\nrequires-python = \">=3.8\"\n\
+                 dependencies = [\"pytest\"]\n[tool.uv.sources]\npytest = {{ path = \"{name}\" }}\n"
+            );
+            std::fs::write(unit.join("pyproject.toml"), project)?;
+            steps.push(step("uv run pytest", false));
+        } else {
+            std::fs::write(unit.join("requirements.txt"), format!("{name}\n"))?;
+        }
+        MAY_INSTALL.set(true);
+        let got = run_gate_report(&unit, &steps, &Limiter::default(), &sandbox);
+        let exits: Vec<_> = got.gate.steps.iter().map(|step| step.exit).collect();
+        assert_eq!(exits, vec![Some(0); steps.len()], "{:?}", got.prepare_output);
+        // A new store has neither the venv nor a cache, and the wheel is gone.
+        sandbox.project = Some("other".to_owned());
+        std::fs::remove_file(unit.join(name))?;
+        let got = run_gate_report(&unit, &steps, &Limiter::default(), &sandbox);
+        assert!(got.gate.steps.iter().all(|step| step.exit.is_none()));
+        assert!(
+            got.unstarted[0].text.contains("could not be installed"),
+            "{:?}",
+            got.unstarted
+        );
         Ok(())
     }
 
