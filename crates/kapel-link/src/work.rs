@@ -18,6 +18,9 @@ pub struct Work {
     pub id: String,
     pub title: String,
     pub status: String,
+    /// The owner's latest override of the plan item of this work (R-045).
+    #[serde(default)]
+    pub word: Option<String>,
 }
 
 /// A part of the project structure with its sub-parts.
@@ -150,6 +153,7 @@ mod tests {
                 id: "w".to_string(),
                 title: "a\nb".to_string(),
                 status: "s".to_string(),
+                word: Some("o".to_string()),
             }],
             parts: Vec::new(),
         };
