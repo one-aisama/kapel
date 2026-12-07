@@ -7,7 +7,7 @@ use kapel_plan::{CutKind, Item, PlanFile, Unit};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-/// The plan as it stands after the project's recorded cuts, composes, added items and edit units, applied in
+/// The plan as it stands after the project's recorded cuts, composes, waits, added items and edit units, applied in
 /// journal order, with the owner items of the plan changes appended.
 pub fn with_cuts(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFile {
     let mut view = plan.clone();
@@ -16,6 +16,9 @@ pub fn with_cuts(plan: &PlanFile, events: &[Recorded], project: &str) -> PlanFil
     for event in events.iter().map(Recorded::event).filter(|e| e.project == project) {
         match event.kind.as_str() {
             "wave_started" => running = event.data.as_ref().and_then(|d| field(d, "wave")).unwrap_or(running),
+            "center_decision" if event.data.as_ref().is_some_and(|d| d["outcome"] == "wait") => {
+                add_wait(&mut view.units, events, event);
+            }
             "center_decision" => apply(&mut view.units, event),
             "plan_item_added" => add_item(&mut view, event, running.saturating_add(1)),
             "edit_unit_added" => add_unit(&mut view.units, event),
@@ -114,6 +117,39 @@ fn apply(units: &mut Vec<Unit>, event: &Event) {
         end.change_group = old.change_group;
     }
     units.splice(at..at, made);
+}
+
+/// Adds to the waiting unit the dependencies of its wait that are in the plan (R-031). A rolled-back unit
+/// whose fix is already placed is followed to it, as the fixes redirect the other dependencies (R-079).
+fn add_wait(units: &mut [Unit], events: &[Recorded], event: &Event) {
+    let after: Option<Vec<String>> = event.data.as_ref().and_then(|d| field(d, "after"));
+    let mut deps = Vec::new();
+    for mut dep in after.unwrap_or_default() {
+        while let Some(fix) = placed_fix(units, events, &event.project, &dep) {
+            dep = fix;
+        }
+        if units.iter().any(|u| u.id == dep) {
+            deps.push(dep);
+        }
+    }
+    if let Some(unit) = units.iter_mut().find(|u| Some(&u.id) == event.unit.as_ref()) {
+        for dep in deps {
+            if dep != unit.id && !unit.deps.contains(&dep) {
+                unit.deps.push(dep);
+            }
+        }
+    }
+}
+
+/// The unit that stands for the fix of `unit` in the plan: the fix, or the last of its parts when it was cut.
+fn placed_fix(units: &[Unit], events: &[Recorded], project: &str, unit: &str) -> Option<String> {
+    let mut ours = events.iter().map(Recorded::event).filter(|e| e.project == project);
+    let needed = ours.find(|e| e.kind == "fix_unit_needed" && e.unit.as_deref() == Some(unit))?;
+    let fix: String = field(needed.data.as_ref()?, "fix")?;
+    let parts = format!("{fix}-");
+    let whole = units.iter().find(|u| u.id == fix);
+    let found = whole.or_else(|| units.iter().rfind(|u| u.id.starts_with(&parts)));
+    found.map(|u| u.id.clone())
 }
 
 /// The units of the parts, each after the one before it; the first has `deps`.
@@ -360,6 +396,43 @@ mod tests {
             .map(|u| (u.id.as_str(), u.item.as_str()))
             .collect();
         assert_eq!(items, [("X", "N"), ("Y", "Q")]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_wait_adds_dependencies_that_follow_a_rolled_back_unit_to_its_fix() -> R {
+        let dir = TestDir::new("centerplan", "wait")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let mut base = plan()?;
+        base.units[2].deps = Vec::new();
+        let wait = json!({"outcome": "wait", "after": ["B", "Z", "C", "B"]});
+        core.record(draft_in(
+            "kapel",
+            "center_decision",
+            Role::Center,
+            Some("C"),
+            wait.clone(),
+        ))?;
+        let view = with_cuts(&base, core.events_after(0), "kapel");
+        assert_eq!(shape(&view), ["A:", "B:A", "C:B"]);
+        assert_eq!(with_cuts(&view, core.events_after(0), "kapel"), view, "applying twice");
+        assert_eq!(with_cuts(&base, core.events_after(0), "other"), base);
+
+        let fix = json!({"fix": "B-fix"});
+        core.record(draft_in("kapel", "fix_unit_needed", Role::Program, Some("B"), fix))?;
+        let fixed = ["A:", "B:A", "B-fix:A", "C:B-fix"];
+        assert_eq!(shape(&with_fixes(&view, core.events_after(0), "kapel")), fixed);
+        assert_eq!(shape(&with_fixes(&base, core.events_after(0), "kapel")), fixed);
+
+        let part = json!({"title": "p", "what": "do", "files": ["a.rs"], "size": 5, "check": "c"});
+        let cut = json!({"outcome": "cut", "ids": ["B-fix-1", "B-fix-2"], "parts": [part.clone(), part]});
+        core.record(draft_in("kapel", "center_decision", Role::Center, Some("B-fix"), cut))?;
+        core.record(draft_in("kapel", "center_decision", Role::Center, Some("C"), wait))?;
+        let cut_fix = ["A:", "B:A", "B-fix-1:A", "B-fix-2:B-fix-1", "C:B-fix-2"];
+        let view = with_fixes(&view, core.events_after(0), "kapel");
+        assert_eq!(shape(&view), cut_fix);
+        assert_eq!(shape(&with_fixes(&base, core.events_after(0), "kapel")), cut_fix);
+        assert_eq!(with_fixes(&view, core.events_after(0), "kapel"), view, "applying twice");
         Ok(())
     }
 
