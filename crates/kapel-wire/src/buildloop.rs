@@ -1,22 +1,27 @@
 //! Build loop: one step answers give-out and line start, gate and review result, rework, merge outcome, full run (R-091).
 
+use crate::base::draft_in;
 use crate::batchstart::review_waiting;
 use crate::counter::{on_merge_failed, record_counter};
-use crate::counteract::counteract;
+use crate::counteract::{counteract, hold_at_limit};
 use crate::gated::{diff_red, end_run, gated, no_hand_in, unclear};
 use crate::gatepath::{GateInput, GatePathError};
 use crate::gateresult::settle_at_gate;
 use crate::giveout::GiveOutError;
 use crate::handin::accept_hand_in;
+use crate::idleunits::idle_units;
+use crate::inbox::waiting_from_events;
 use crate::linestart::{Executor, LineStart, StartLineError, open_run, start_line};
 use crate::mergeapply::{apply_merge, finish_and_give_out};
-use crate::pick::{LoopContext, enlist, give_out_ready, record_system};
+use crate::pick::{LoopContext, enlist, give_out_ready, record_system, statuses};
 use crate::projectlife::{ProjectLifeError, leave_merge_queue};
 use crate::runevents::{record_codemap_built, record_merge_finished};
-use crate::settingslog::SettingsLogError;
+use crate::settingslog::{SettingsLogError, settings_from_events};
+use crate::silence::last_movement;
 use crate::status::{MoveRecordError, record_move_in};
 use crate::subcenterstart::start_subcenter_step;
 use crate::systemgate::SystemLogError;
+use crate::unitcounter::unit_counter;
 use crate::usageguard::check_usage;
 use crate::weakreview::start_weakening_review;
 use kapel_core::core::{Core, CoreError};
@@ -26,10 +31,12 @@ use kapel_gate::review::Verdict;
 use kapel_gate::steps::{Gate, StepResult};
 use kapel_journal::{Recorded, State};
 use kapel_merge::queue::{Admitted, Failed};
-use kapel_model::{Role, UnitStatus};
+use kapel_metrics::kind;
+use kapel_model::{Role, RunOutcome, UnitStatus};
 use kapel_plan::{MoveProof, Refusal, RefusalKind, UsageReading};
 use kapel_project::archiveeffects::gives_out;
 use kapel_runs::run::RunId;
+use serde_json::json;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -261,6 +268,10 @@ pub fn step(
     signal: Signal,
 ) -> Result<Vec<StepOutcome>, LoopError> {
     let mut outcomes = review_waiting(core, ctx.plan, ctx.project, executor)?;
+    // Only a `Next` looks for idle units: any other signal may be the movement of one.
+    if matches!(signal, Signal::Next) {
+        core.batch(|core| stick_idle(core, ctx.project))?;
+    }
     match signal {
         Signal::Next => {
             let picked = core.batch(|core| give_out_ready(core, ctx, reading))?;
@@ -372,6 +383,50 @@ pub fn step(
         outcomes.push(StepOutcome::Idle);
     }
     Ok(outcomes)
+}
+
+/// Moves each idle running unit to Stuck, the facts for the analysis journaled first (R-119). The clock is the
+/// journal's own: the time of its latest event. A unit that waits by design is left: one with no open run, one
+/// whose hand-in waits for its review or gate, and one the owner is asked about.
+fn stick_idle(core: &mut Core, project: &str) -> Result<(), LoopError> {
+    let events = core.events_after(0);
+    let Some(now) = events.last().map(Recorded::at_ms) else {
+        return Ok(());
+    };
+    let minutes = settings_from_events(events, project)?
+        .get("no_movement_minutes")
+        .unwrap_or(60);
+    let mut known: Vec<_> = statuses(core, project).into_iter().collect();
+    known.sort_by(|a, b| a.0.cmp(&b.0));
+    let asked = waiting_from_events(events);
+    for id in idle_units(events, project, &known, now, minutes) {
+        let events = core.events_after(0);
+        let of_unit = || {
+            let own = events.iter().map(Recorded::event).rev();
+            own.filter(|e| e.project == project && e.unit.as_deref() == Some(&id))
+        };
+        let handed_in = of_unit()
+            .find(|e| e.kind == "result_handed_in" || e.kind == kind::RUN_STARTED)
+            .is_some_and(|e| e.kind == "result_handed_in");
+        let owner = asked
+            .iter()
+            .any(|i| i.project == project && i.waits_unit.as_deref() == Some(&id));
+        if handed_in || owner || !is_running(events, project, &id) || open_run(events, project, &id).is_none() {
+            continue;
+        }
+        let counter = unit_counter(events, project, &id)?.counter;
+        let last: Vec<_> = of_unit().take(5).map(|e| e.kind.clone()).collect();
+        let idle = last_movement(events, project, &id).map_or(0, |at| now.saturating_sub(at) / 60_000);
+        let steps = counter.since_cut.concat();
+        let facts =
+            json!({"failures": counter.failures, "failed_steps": steps, "last_events": last, "minutes_idle": idle});
+        core.record(draft_in(project, "stuck_facts", Role::Program, Some(&id), facts))?;
+        end_run(core, project, &id, RunOutcome::NoResult, UnitStatus::Stuck)?;
+        let reason = json!({"reason": "no_movement_time"});
+        core.record(draft_in(project, "unit_stuck", Role::Program, Some(&id), reason))?;
+        hold_at_limit(core, project, &id, "no_movement_time")?;
+    }
+    Ok(())
 }
 
 /// Refuses a signal that would start a session in an archived project (R-134).
@@ -563,7 +618,9 @@ pub(crate) mod tests {
     use crate::centercase::{Case, CaseKind};
     use crate::centerfacts::case_prompt;
     use crate::giveout::GiveOutInputs;
+    use crate::inbox::record_item;
     use crate::linestart::{ExecutorStart, Rejected};
+    use crate::runevents::record_run_finished;
     use crate::settingslog::change_setting;
     use crate::status::status_event_in;
     use crate::testdir::TestDir;
@@ -585,6 +642,7 @@ pub(crate) mod tests {
     use kapel_system::record::Author;
     use kapel_system::store::SystemStore;
     use kapel_system::system::System;
+    use kapel_word::{InboxItem, InboxKind};
     use serde_json::json;
 
     pub(crate) const PLAN: &str = r#"
@@ -630,6 +688,80 @@ pub(crate) mod tests {
                 device: "dev-a".into(),
             })
         }
+    }
+
+    #[test]
+    fn a_unit_idle_over_the_threshold_is_stuck_with_facts_for_the_center() -> Result<(), Box<dyn std::error::Error>> {
+        for (minutes, before, idle) in [
+            (61, "", false),
+            (0, "", true),
+            (0, "handed_in", false),
+            (0, "asked", false),
+            (0, "no_run", false),
+        ] {
+            let dir = TestDir::new("buildloop", &format!("idle{minutes}{before}"))?;
+            let mut core = Core::open(&dir.join("j.jsonl"))?;
+            let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+            let inputs = GiveOutInputs {
+                base_tip: Some("abc".into()),
+                env_version_checked: true,
+                known_requirements: vec!["R-1".into()],
+            };
+            let ctx = LoopContext {
+                plan: &plan,
+                project: "demo",
+                inputs: &inputs,
+                settings: &Settings::default(),
+                running_subcenters: &[],
+            };
+            let reading = UsageReading { percent: 10 };
+            step(&mut core, &ctx, &mut StandIn(None), reading, Signal::Next).map_err(|e| format!("{e:?}"))?;
+            if before == "handed_in" {
+                let handed = draft_in("demo", "result_handed_in", Role::Executor, Some("U-1"), json!({}));
+                core.record(handed)?;
+            }
+            if before == "asked" {
+                let mut item = InboxItem::new("q-1", "demo", InboxKind::CenterQuestion, "t", "U-1")
+                    .map_err(|e| format!("{e:?}"))?;
+                item.waits_unit = Some("U-1".into());
+                record_item(&mut core, &item)?;
+            }
+            if before == "no_run" {
+                let (run, device) = open_run(core.events_after(0), "demo", "U-1").ok_or("no run")?;
+                record_run_finished(&mut core, "demo", run, "U-1", Some(&device), RunOutcome::NoResult)?;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let mut settings = Settings::default();
+            change_setting(
+                &mut core,
+                &mut settings,
+                "demo",
+                "no_movement_minutes",
+                minutes,
+                "owner",
+                "w",
+                1,
+            )?;
+            step(&mut core, &ctx, &mut StandIn(None), reading, Signal::Next).map_err(|e| format!("{e:?}"))?;
+            let events = core.events_after(0);
+            let kinds = |kind: &str| events.iter().filter(|r| r.event().kind == kind).count();
+            let status = core.units().iter().find(|u| u.id == "U-1").and_then(|u| u.status);
+            assert_eq!(status == Some(UnitStatus::Stuck), idle);
+            assert_eq!(open_run(events, "demo", "U-1").is_none(), idle || before == "no_run");
+            assert_eq!(
+                (kinds("unit_stuck"), kinds("stuck_facts")),
+                (usize::from(idle), usize::from(idle))
+            );
+            let case = Case {
+                unit: "U-1".into(),
+                kind: CaseKind::Stuck,
+                seq: 0,
+            };
+            let prompt = case_prompt(events, "demo", &plan, &case, &[], "/code");
+            assert_eq!(prompt.contains("no_movement_time"), idle);
+            assert_eq!(prompt.contains("stuck_facts {\"failed_steps\":[],\"failures\":0"), idle);
+        }
+        Ok(())
     }
 
     #[test]

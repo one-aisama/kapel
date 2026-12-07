@@ -84,24 +84,31 @@ impl Drop for Dir {
     }
 }
 
-#[test]
-fn findings_of_edit_units_and_of_parts_of_a_cut_one_end_in_the_notes() -> Result<(), Box<dyn std::error::Error>> {
-    // Declared first: it is removed after the driver has killed its sessions.
-    let dir = Dir(std::env::temp_dir().join(format!("kapel-edit-converge-{}", std::process::id())));
+fn count(core: &Core, kind: &str) -> usize {
+    let events = core.events_after(0).iter().map(|r| r.event());
+    events.filter(|e| e.kind == kind).count()
+}
+
+/// A fresh temp project of `project`, its journal and the options that serve it.
+fn start(name: &str, project: &str) -> Result<(Dir, Core, ServeOptions), Box<dyn std::error::Error>> {
+    let dir = Dir(std::env::temp_dir().join(format!("kapel-{name}-{}", std::process::id())));
     let mut sh = Command::new("sh");
-    sh.args(["-c", SETUP, "sh"]).arg(&dir.0).args([PROJECT, PLAN, CLAUDE]);
+    sh.args(["-c", SETUP, "sh"]).arg(&dir.0).args([project, PLAN, CLAUDE]);
     assert!(sh.status()?.success());
-    let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+    let core = Core::open(&dir.0.join("journal.jsonl"))?;
     let options = ServeOptions {
         project: dir.0.join("repo"),
         config_text: "usage_assumed_percent = 10".into(),
         claude: dir.0.join("claude").to_string_lossy().into_owned(),
     };
+    Ok((dir, core, options))
+}
+
+#[test]
+fn findings_of_edit_units_and_of_parts_of_a_cut_one_end_in_the_notes() -> Result<(), Box<dyn std::error::Error>> {
+    // Declared first: it is removed after the driver has killed its sessions.
+    let (_dir, mut core, options) = start("edit-converge", PROJECT)?;
     let mut driver = build_driver(&mut core, options)?;
-    let count = |core: &Core, kind: &str| {
-        let events = core.events_after(0).iter().map(|r| r.event());
-        events.filter(|e| e.kind == kind).count()
-    };
     let done = |core: &Core| {
         let units = core.units();
         units.iter().filter(|u| u.status == Some(UnitStatus::Done)).count()
@@ -136,10 +143,51 @@ fn findings_of_edit_units_and_of_parts_of_a_cut_one_end_in_the_notes() -> Result
         .filter_map(|e| e.data.as_ref()?["origin_unit"].as_str())
         .collect();
     assert_eq!(origins, ["U-1"; 3], "{events:#?}");
+    // Each edit unit is given out, and only after its origin unit has merged.
+    let at = |kind: &str, unit: Option<&str>| {
+        let found = events.iter().position(|e| e.kind == kind && e.unit.as_deref() == unit);
+        found.ok_or_else(|| format!("no {kind} of {unit:?}: {events:#?}"))
+    };
+    let merged = at("merged", Some("U-1"))?;
+    for added in events.iter().filter(|e| e.kind == "edit_unit_added") {
+        assert!(at("run_started", added.unit.as_deref())? > merged, "{events:#?}");
+    }
     let notices = events.iter().filter(|e| {
         let id = e.data.as_ref().and_then(|d| d["id"].as_str());
         e.kind == "inbox_item_added" && id.is_some_and(|id| id.starts_with("edit-notes-"))
     });
     assert_eq!(notices.count(), 1, "{events:#?}");
+    Ok(())
+}
+
+#[test]
+fn a_red_gate_whose_review_has_findings_adds_no_edit_unit() -> Result<(), Box<dyn std::error::Error>> {
+    // Red for every commit of the unit and of any part of it.
+    let red = PROJECT.replace(r#"run = "test -f a.txt""#, r#"run = "! ls U-1* >/dev/null 2>&1""#);
+    let (_dir, mut core, options) = start("edit-red", &red)?;
+    let mut driver = build_driver(&mut core, options)?;
+    let reached = |core: &Core| count(core, "gate_result") >= 1 && count(core, "review_verdict") >= 1;
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while !reached(&core) && Instant::now() < deadline {
+        driver.turn(&mut core);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(reached(&core), "journal: {:#?}", core.events_after(0));
+    for _ in 0..40 {
+        driver.turn(&mut core);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let events: Vec<_> = core.events_after(0).iter().map(|r| r.event()).collect();
+    let data = |kind: &str| events.iter().find(|e| e.kind == kind).and_then(|e| e.data.clone());
+    assert!(
+        data("gate_result").is_some_and(|d| d["outcome"] == "red"),
+        "{events:#?}"
+    );
+    let reviewed = data("review_answered").map(|d| d.to_string());
+    assert!(reviewed.is_some_and(|text| text.contains("FINDING:")), "{events:#?}");
+    for kind in ["edit_proposed", "edit_unit_added", "project_note", "merged"] {
+        assert_eq!(count(&core, kind), 0, "{kind}: {events:#?}");
+    }
     Ok(())
 }

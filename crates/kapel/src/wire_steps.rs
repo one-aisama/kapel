@@ -17,8 +17,10 @@ use kapel_env::declared::Value;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::outcome::RunOutcome;
 use kapel_plan::Unit;
+use kapel_project::card::ProjectKind;
 use kapel_project::description::Description;
 use kapel_project::projectsystem::current_system;
+use kapel_project::registry::registry;
 use kapel_project::retelling::Retelling;
 use kapel_project::skeletongate::derive_gate;
 use kapel_project::stack::StackRecord;
@@ -26,7 +28,8 @@ use kapel_project::stepcheck::Evidence;
 use kapel_project::steplog;
 use kapel_project::structure::Structure;
 use kapel_project::template::Step;
-use kapel_reqs::form;
+use kapel_reqs::doc::{self, Heading};
+use kapel_reqs::{form, tracegate};
 use kapel_runs::local::Limiter;
 use kapel_sessions::NewEvent;
 use kapel_wire::checkcmd::startable;
@@ -206,6 +209,25 @@ fn unordered_overlaps(units: &[Unit]) -> Vec<String> {
         }
     }
     refused
+}
+
+/// A line for each requirement checked by a test that is the parent of no plan item (R-023, R-149).
+fn unplanned(requirements: &str, items: &[kapel_plan::Item]) -> Vec<String> {
+    let planned = |id: &str| items.iter().any(|item| item.parent.iter().any(|parent| parent == id));
+    let orphans: Vec<u32> = doc::parse(requirements)
+        .iter()
+        .filter_map(|block| match block.heading {
+            Heading::Requirement { number, .. } => Some(u32::from(number)),
+            Heading::Malformed(_) => None,
+        })
+        .filter(|number| !planned(&format!("R-{number:03}")))
+        .collect();
+    // With no added test text every requirement checked by a test is lacking.
+    let tested = tracegate::lacking(requirements, &orphans, &[], "");
+    tested
+        .iter()
+        .map(|number| format!("R-{number:03} has no plan item"))
+        .collect()
 }
 
 /// The Base version and Structure steps start a review, and only when the step is the next one.
@@ -398,8 +420,11 @@ pub(crate) fn record_step_journaled(
             let refused = |error: String| format!("step {} refused: {error}", step.label());
             let checks = skeleton_checks(project, events).map_err(|error| refused(error.to_string()))?;
             let signed = signed_languages(project, events);
+            let existing = registry(events)
+                .iter()
+                .any(|found| found.card.name == project && found.card.kind == ProjectKind::Existing);
             let (mut skeleton, mut failed, notes, outputs, tip) =
-                run_skeleton(&files, &env.limiter, &checks, &signed, missing)?;
+                run_skeleton(&files, &env.limiter, &checks, &signed, existing, missing)?;
             // A refusal tells the problems as the runs gave them, with nothing excused.
             let ran = skeleton.clone();
             let known = excuse(&files, events, &mut skeleton, &mut failed, &outputs, &tip);
@@ -443,9 +468,15 @@ pub(crate) fn record_step_journaled(
             if !refused.is_empty() {
                 return Err(format!("step {} refused: {}", step.label(), refused.join("; ")));
             }
-            record(Evidence::Plan {
+            // After the step's own check: an empty plan or a step out of order is refused as such.
+            let event = record(Evidence::Plan {
                 items: files.plan.items.len(),
-            })
+            })?;
+            let unplanned = unplanned(&files.requirements, &files.plan.items);
+            if !unplanned.is_empty() {
+                return Err(format!("step {} refused: {}", step.label(), unplanned.join("; ")));
+            }
+            Ok(event)
         }
     }
 }
@@ -603,7 +634,7 @@ roles.reviewer = { model = "model-b", effort = "high" }"#,
         ),
         (
             "plan.toml",
-            "wave = 1\n[[item]]\nid = \"P-001\"\ntitle = \"list\"\nwave = 1",
+            "wave = 1\n[[item]]\nid = \"P-001\"\ntitle = \"list\"\nparent = [\"R-001\"]\nwave = 1",
         ),
         (
             "requirements.md",
@@ -821,6 +852,28 @@ decision = { owner = { option = 0 } }"#,
             let error = record_step(&dir.0, &dir.events()?, who(), step, &env("claude")).err();
             assert!(error.as_ref().is_some_and(|e| e.contains(expected)), "{error:?}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_tested_requirement_without_a_plan_item_refuses_the_plan_step() -> Outcome {
+        let mut dir = Dir::new("unplanned")?;
+        walk(&mut dir, Step::Plan)?;
+        let block = |id: &str, check: &str| format!("\n### {id} More\n- What: more\n- Check: {check}\n");
+        let more = [
+            block("R-002", "test: two"),
+            block("R-003", "inspection: look"),
+            block("R-004", "test: four"),
+        ];
+        std::fs::write(dir.0.join(FILES[2].0), format!("{}{}", FILES[2].1, more.concat()))?;
+        let error = record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude")).err();
+        assert_eq!(
+            error.as_deref(),
+            Some("step Plan refused: R-002 has no plan item; R-004 has no plan item")
+        );
+        let plan = FILES[1].1.replace("\"R-001\"", "\"R-001\", \"R-002\", \"R-004\"");
+        std::fs::write(dir.0.join(FILES[1].0), plan)?;
+        record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude"))?;
         Ok(())
     }
 
@@ -1222,6 +1275,9 @@ decision = { owner = { option = 0 } }"#,
         ];
         for (index, (elements, passes)) in cases.into_iter().enumerate() {
             let (dir, events) = skeleton_dir(&format!("step-signs-{index}"), ProjectKind::New, elements)?;
+            // A Python tip needs its manifest to pass the step.
+            std::fs::write(dir.0.join("pyproject.toml"), "")?;
+            crate::wire_skeleton::tests::commit_skeleton(&dir.0, ["true", "true", "true"])?;
             let file = dir.0.join(".kapel/project.toml");
             let text = std::fs::read_to_string(&file)?;
             std::fs::write(&file, format!("languages = [\"python\", \"go\"]\n{text}"))?;
@@ -1230,6 +1286,21 @@ decision = { owner = { option = 0 } }"#,
             let error = error.unwrap_or_default();
             assert_eq!(error.contains("signs:go"), !passes, "{error}");
             assert!(!error.contains("signs:python"), "{error}");
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_an_existing_project_passes_the_skeleton_step_with_requirements_txt_alone() -> Outcome {
+        for (index, kind) in [ProjectKind::New, ProjectKind::Existing].into_iter().enumerate() {
+            let (dir, events) = skeleton_dir(&format!("step-manifest-{index}"), kind, vec![])?;
+            std::fs::write(dir.0.join("requirements.txt"), "")?;
+            std::fs::write(dir.0.join("tool.py"), "")?;
+            crate::wire_skeleton::tests::commit_skeleton(&dir.0, ["true", "true", "true"])?;
+            let error = record_step(&dir.0, &events, who(), Step::Skeleton, &env("claude")).err();
+            let error = error.unwrap_or_default();
+            assert_eq!(error.contains("manifest:python"), kind == ProjectKind::New, "{error}");
         }
         Ok(())
     }

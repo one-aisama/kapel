@@ -64,14 +64,32 @@ nothing_to_analyse() {
   [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: nothing-to-analyse" >>"$KAPEL_TOOL_REPORT"
   exit 69
 }
+# Succeeds when a lock, requirements file or Python manifest declares packages or an explicit dependency list.
+declared() {
+  while IFS= read -r -d '' file; do
+    case "$file" in
+      *Cargo.lock) grep -q '^source = ' "$file" && return 0 ;;
+      */uv.lock) grep -qE '^source = (\{ (registry|git|url) |"(registry|git)\+)' "$file" && return 0 ;;
+      # An old lock lists no node_modules entry: it is reported as unread further down.
+      */package-lock.json)
+        { grep -q 'node_modules/' "$file" || ! grep -qE '"lockfileVersion": *[23]' "$file"; } && return 0 ;;
+      */pyproject.toml|*/setup.cfg)
+        [ -n "$(declares "$file")" ] && return 0
+        awk '{sub(/\r$/, "")} /^[ \t]*\[/{s=$0; sub(/[#;].*/, "", s); gsub(/[][ \t]/, "", s); if (s=="tool.poetry.dependencies") f=1; next}
+          (s=="project"&&/^[ \t]*dependencies[ \t]*=/) || (s=="options"&&/^install_requires[ \t]*[=:]/){f=1}
+          END{exit !f}' "$file" && return 0 ;;
+      *) grep -qE '^[[:space:]]*([A-Za-z0-9]|(-e|--editable)[ =]+[a-z+]+:)' "$file" && return 0 ;;
+    esac
+  done < <(find . \( -name Cargo.lock -o -name uv.lock -o -name package-lock.json -o -name 'requirements*.txt' -o -name pyproject.toml -o -name setup.cfg \) -type f -not -path '*/target/*' -not -path '*/.git/*' -not -path '*/node_modules/*' -print0)
+  return 1
+}
+# setup.py is never run: what only it may declare cannot be judged.
+if [ -n "$(find . -name setup.py -type f -not -path '*/target/*' -not -path '*/.git/*' -not -path '*/node_modules/*')" ] && ! declared; then
+  echo 'note: dependencies declared only in setup.py'
+  [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: nothing-to-analyse" >>"$KAPEL_TOOL_REPORT"
+  exit 69
+fi
 if [ -z "$(find . \( -name Cargo.lock -o -name uv.lock -o -name package-lock.json -o -name 'requirements*.txt' \) -type f -not -path '*/target/*' -not -path '*/.git/*')" ]; then
-  # setup.py is never run: what only it may declare cannot be judged.
-  if [ -n "$(find . -name setup.py -type f -not -path '*/target/*' -not -path '*/.git/*' -not -path '*/node_modules/*')" ] &&
-    [ -z "$(find . \( -name setup.cfg -o -name pyproject.toml \) -type f -not -path '*/target/*' -not -path '*/.git/*' -not -path '*/node_modules/*')" ]; then
-    echo 'note: dependencies declared only in setup.py'
-    [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: nothing-to-analyse" >>"$KAPEL_TOOL_REPORT"
-    exit 69
-  fi
   manifests=0
   unchecked=''
   while IFS= read -r -d '' file; do
@@ -87,6 +105,17 @@ if [ -z "$(find . \( -name Cargo.lock -o -name uv.lock -o -name package-lock.jso
   fi
   exit 0
 fi
+# Only lock files of version 2 or 3, written line by line, list the node_modules entries: the others cannot be read.
+unread=0
+while IFS= read -r -d '' file; do
+  grep -qE '^[[:space:]]*"lockfileVersion": *[23]' "$file" && continue
+  echo "note: $file has no list of node_modules entries, its packages were not checked"
+  unread=1
+done < <(find . -name package-lock.json -type f -not -path '*/target/*' -not -path '*/.git/*' -print0 | sort -z)
+unread_result() {
+  [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: nothing-to-analyse" >>"$KAPEL_TOOL_REPORT"
+  exit 69
+}
 if [ -z "$list" ]; then
   while IFS= read -r -d '' file; do
     if [ -f "$file" ] && [ -n "$(dependencies "$file")" ]; then
@@ -94,6 +123,7 @@ if [ -z "$list" ]; then
       no_result
     fi
   done < <(find . \( -name Cargo.lock -o -name uv.lock -o -name package-lock.json -o -name 'requirements*.txt' \) -not -path '*/target/*' -not -path '*/.git/*' -print0 | sort -z)
+  [ "$unread" = 0 ] || unread_result
   echo 'note: 0 packages checked'
   exit 0
 fi
@@ -136,5 +166,6 @@ while IFS= read -r -d '' file; do
   done < <(dependencies "$file")
 done < <(find . \( -name Cargo.lock -o -name uv.lock -o -name package-lock.json -o -name 'requirements*.txt' \) -not -path '*/target/*' -not -path '*/.git/*' -print0 | sort -z)
 [ "$found" = 0 ] && [ "$unjudged" = 1 ] && no_result
+[ "$found" = 0 ] && [ "$unread" = 1 ] && unread_result
 [ "$found" = 1 ] || echo "note: $checked packages checked"
 exit "$found"

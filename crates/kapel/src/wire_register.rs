@@ -61,7 +61,7 @@ pub fn register_event(
         return Ok(None);
     }
     let registration = register_next(&existing, name, kind, &default_package()?)
-        .map_err(|e| format!("the registration of {name}: {e:?}"))?;
+        .map_err(|e| format!("the registration of {name}: {e}"))?;
     let event = registration_event(&registration, who).map_err(|e| format!("the registration event: {e}"))?;
     Ok(Some((registration, event)))
 }
@@ -73,11 +73,11 @@ pub fn record_default_system(core: &mut Core, name: &str, who: Who) -> Result<()
     if current_system(name, events).is_some() {
         return Ok(());
     }
-    let store = systems_from_journal(events).map_err(|e| format!("the systems of the journal: {e:?}"))?;
+    let store = systems_from_journal(events).map_err(|e| format!("the systems of the journal: {e}"))?;
     if store.get(DEFAULT_SYSTEM).is_none_or(|entry| entry.is_archived()) {
         return Ok(());
     }
-    switch_project_system(core, name, who, DEFAULT_SYSTEM).map_err(|e| format!("the default system of {name}: {e:?}"))
+    switch_project_system(core, name, who, DEFAULT_SYSTEM).map_err(|e| format!("the default system of {name}: {e}"))
 }
 
 /// Registers the project of `folder` on `core` as a new card with the default system and its local folder; a repeat
@@ -112,7 +112,7 @@ fn record_created_by_command(core: &mut Core, name: String, folder: String) -> R
     let created = json!({"seq": 0, "kind": "project_created", "project": new.name,
         "who": {"role": "owner"}, "data": data});
     let created = serde_json::from_value::<Event>(created).map_err(|e| e.to_string())?;
-    core.record(created).map(drop).map_err(|e| format!("{e:?}"))
+    core.record(created).map(drop).map_err(|e| e.to_string())
 }
 
 /// [`register_in`] of the project `name`, whose folder on `device` is `folder`.
@@ -131,7 +131,7 @@ pub(crate) fn register_at(
     };
     let (registration, event) = register_event(core.events_after(0), name, kind, who())?
         .ok_or_else(|| format!("{name} is already registered"))?;
-    core.record(event).map_err(|e| format!("{e:?}"))?;
+    core.record(event).map_err(|e| e.to_string())?;
     record_default_system(core, name, who())?;
     let primary = DeviceFolder {
         device: device.into(),
@@ -141,8 +141,8 @@ pub(crate) fn register_at(
         primary,
         others: Vec::new(),
     };
-    core.record(folders_event(name, who(), &folders).map_err(|e| format!("{e:?}"))?)
-        .map_err(|e| format!("{e:?}"))?;
+    core.record(folders_event(name, who(), &folders).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
     let card = registration.card;
     Ok(format!(
         "project {} {}: {:?}, package version {}",
@@ -298,6 +298,13 @@ mod tests {
                 .any(|e| e.id == "req_characteristics")
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_blank_name_is_refused_in_words() {
+        let refused = register_event(&[], " ", ProjectKind::New, owner()).map(|_| ());
+        let words = "the registration of  : the name of the project is blank";
+        assert_eq!(refused, Err(words.into()));
     }
 
     fn owner() -> Who {

@@ -38,7 +38,12 @@ pub fn project_info(events: &[Recorded], project: &str, _now_ms: u64) -> Project
     let own: Vec<&Entry> = registry.list().into_iter().filter(|e| e.project == project).collect();
     let mut created = events.iter().map(Recorded::event);
     let created = created.find(|e| e.kind == "project_created" && e.project == project);
-    let created = created.and_then(|e| serde_json::from_value::<NewProject>(e.data.clone()?).ok());
+    let created = created.and_then(|e| {
+        let mut data = e.data.clone()?;
+        // A repository added from the command line also records who added it.
+        data.as_object_mut()?.remove("from");
+        serde_json::from_value::<NewProject>(data).ok()
+    });
     let mut folders: Vec<DeviceFolder> = Vec::new();
     let first = created.iter().flat_map(|new| {
         let primary = (new.device.clone(), new.folder.clone());
@@ -265,6 +270,23 @@ mod tests {
         };
         assert_eq!(project_info(core.events_after(0), "p", 0).hot_spots, [spot]);
         assert!(project_info(core.events_after(0), "none", 0).hot_spots.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn the_card_of_a_command_project_equals_the_card_without_from() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-from-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut data = json!({"name": "demo", "connection": "c", "device": "d", "folder": "f",
+            "extra_connections": [], "extra_devices": [], "system": "web"});
+        let who = json!({"role": "owner"});
+        put(&mut core, "window", "project_created", None, who.clone(), data.clone())?;
+        data["from"] = json!("command");
+        put(&mut core, "command", "project_created", None, who, data)?;
+        let window = project_info(core.events_after(0), "window", 0);
+        assert_eq!(window.folders.len(), 1);
+        assert_eq!(project_info(core.events_after(0), "command", 0), window);
         Ok(())
     }
 }

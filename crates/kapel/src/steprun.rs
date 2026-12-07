@@ -48,7 +48,7 @@ impl Running {
                 return (Vec::new(), Some(Attempt::Refused(error)));
             }
             // This commit shows whether the files changed since a refusal; the attempt reports its failure.
-            drop(commit_folder(&folder));
+            drop(commit_folder(&folder, &events));
             // Without a tip the attempt still runs and says what is wrong with the repository.
             let tip = core_git(&folder, &["rev-parse", "HEAD"]).unwrap_or_default();
             let same = refused == Some((step, tip.clone(), words));

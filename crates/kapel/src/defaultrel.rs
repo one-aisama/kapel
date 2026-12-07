@@ -155,7 +155,7 @@ mod tests {
         )?;
         write(
             "pyproject.toml",
-            "[project]\nname = \"app\"\ndependencies = [\n  \"uvicorn[standard]>=0.2\", # web]\n  \"anyio; python_version > '3'\",\n]\n",
+            "[project]\nname = \"app\"\ndependencies = [\n  \"uvicorn[standard]>=0.2\", # web]\n  \"anyio; python_version > '3'\",\n]\n[tool.poetry.dependencies]\njsonpath = \"^0.8\"\nxpath = { version = \"1\" }\nmine = { path = \"../mine\" }\nnear = {version = \"1\", path = \"../near\"}\n",
         )?;
         write(
             "Cargo.toml",
@@ -167,13 +167,15 @@ mod tests {
             "@types/node",
             "uvicorn",
             "anyio",
+            "jsonpath",
+            "xpath",
             "serde",
             "rand",
             "tempfile",
         ] {
             assert!(bom.contains(&named(name)), "{name}: {bom}");
         }
-        assert_eq!(bom.matches("library").count(), 7, "{bom}");
+        assert_eq!(bom.matches("library").count(), 9, "{bom}");
         write(
             ".venv/lib/python3/site-packages/idna-3.7.dist-info/METADATA",
             "Name: idna\nVersion: 3.7\n\nVersion: 0\n",
