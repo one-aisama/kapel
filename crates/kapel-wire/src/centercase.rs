@@ -222,7 +222,8 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
 
 /// The dependencies that keep a unit in the list for ever, each with the seq of the event that made it so and
 /// the fact about it; `plan` has the cuts applied, so that a cut dependency stands as its last part (R-031).
-/// An unknown dependency or a cycle has the seq of the last wait on the unit or on it, else 0.
+/// An unknown dependency or a cycle has the latest seq of the plan change that added it to the unit, of the
+/// removal of the dependency and of the last wait on the unit or on it, else 0: a new dead one is a new case.
 pub(crate) fn dead_deps(
     events: &[Recorded],
     project: &str,
@@ -263,7 +264,11 @@ pub(crate) fn dead_deps(
             let wait = e.data.as_ref().is_some_and(|d| d["outcome"] == "wait");
             e.kind == "center_decision" && e.project == project && about && wait
         });
-        seq.unwrap_or(0)
+        let removed = last_seq(events, |e| {
+            let gone = e.data.as_ref().is_some_and(|d| d["change"] == "removed");
+            e.kind == PLAN_CHANGE && e.project == project && e.unit.as_deref() == Some(dep) && gone
+        });
+        seq.max(removed).max(added(events, project, unit, dep)).unwrap_or(0)
     };
     let dead = own.deps.iter().filter_map(|dep| {
         let unknown = state.status_in(project, dep).is_none() && !plan.units.iter().any(|u| u.id == *dep);
@@ -288,6 +293,17 @@ pub(crate) fn dead_deps(
         Some((dep.clone(), seq?, "dropped or deferred"))
     });
     dead.collect()
+}
+
+/// The seq of the plan change since which the unit's entry has listed the dependency without a break.
+fn added(events: &[Recorded], project: &str, unit: &str, dep: &str) -> Option<u64> {
+    let changes = events.iter().map(Recorded::event);
+    let changes = changes.filter(|e| e.kind == PLAN_CHANGE && e.project == project && e.unit.as_deref() == Some(unit));
+    changes.fold(None, |since, e| {
+        let deps = e.data.as_ref().and_then(|d| d["entry"]["deps"].as_array());
+        let listed = deps.is_some_and(|deps| deps.iter().any(|d| d == dep));
+        listed.then(|| since.unwrap_or(e.seq))
+    })
 }
 
 /// The seq of the outcome that holds the item deferred; as in give-out, any later outcome lifts it.
@@ -459,6 +475,7 @@ mod tests {
     use crate::centeranswer::Part;
     use crate::centercutapply::apply_cut;
     use crate::centerfacts::case_prompt;
+    use crate::planjournal::record_plan_file;
     use crate::runevents::{record_run_finished, record_run_queued, record_run_started};
     use crate::status::{record_move_in, status_event_in};
     use crate::testdir::TestDir;
@@ -955,6 +972,33 @@ unit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,deps=['U-9']},\
         moves(&mut core, "U-3", &[InList, Running])?;
         let left = open_cases(core.events_after(0), "kapel", &plan);
         assert!(left.iter().all(|c| c.unit == "U-1"), "{left:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn each_new_unknown_dependency_is_a_new_case() -> R {
+        let (_dir, mut core) = journal("dependency-second")?;
+        let plan = |deps: &str, title: &str| {
+            let unit = format!("id='U-1',item='P',title='{title}',what='w',files=[],size=1,deps=[{deps}]");
+            parse_plan(&format!("wave=1\nunit=[{{{unit}}}]")).map_err(|e| format!("{e:?}"))
+        };
+        for (deps, dep) in [("'U-9'", "U-9"), ("'U-9','U-8'", "U-8")] {
+            let changed = plan(deps, "t")?;
+            record_plan_file(&mut core, "kapel", &changed)?;
+            let found = open_cases(core.events_after(0), "kapel", &changed);
+            let [case] = found.as_slice() else {
+                return Err(format!("{dep}: {found:?}").into());
+            };
+            let prompt = case_prompt(core.events_after(0), "kapel", &changed, case, &[], "/code");
+            assert!(prompt.contains(&format!("{dep}: unknown dependency")), "{prompt}");
+            let mut decided = draft_in("kapel", "center_decision", Role::Center, Some("U-1"), json!({}));
+            decided.cause = Some(case.seq);
+            core.record(decided)?;
+            // Another change of the entry does not make the dependency new.
+            let retitled = plan(deps, "other")?;
+            record_plan_file(&mut core, "kapel", &retitled)?;
+            assert_eq!(open_cases(core.events_after(0), "kapel", &retitled), []);
+        }
         Ok(())
     }
 
