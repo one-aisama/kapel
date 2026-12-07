@@ -1,5 +1,6 @@
 //! The leading lines of a center answer by which the center acts on the project (R-087, R-089, R-144, R-155).
 
+use crate::base::draft_in;
 use crate::centerapply::ApplyError;
 use crate::centergap::object;
 use crate::declaredlog::{DeclaredLogError, override_setting};
@@ -7,12 +8,13 @@ use crate::declaredvalue::effective_settings;
 use crate::helpwire::{HelpError, mark_not_helped};
 use crate::rulereport::record_one;
 use crate::systemword::systems_from_journal;
+use crate::violation::record_violation;
 use kapel_core::core::Core;
 use kapel_env::change::Actor;
 use kapel_env::class::ElementKind;
 use kapel_env::declared::Value;
 use kapel_env::declaredchange::Refusal;
-use kapel_env::rulefollowup::Checkability;
+use kapel_env::rulefollowup::{Checkability, FollowUp, RULE_CLARIFIED, follow_up};
 use kapel_env::violation::{FoundBy, RULE_VIOLATED, Violation};
 use kapel_metrics::kind::CHECK_MARKED;
 use kapel_model::Role;
@@ -79,7 +81,8 @@ pub(crate) fn violation(body: &str) -> Result<Act, String> {
 }
 
 /// Applies the acts of the case `cause` in order; a value already in force and a mark already recorded for the
-/// case, and a rule and place the center already recorded, are skipped, so a repeated answer records nothing twice.
+/// case, a rule and place the center already recorded, and a clarified text already recorded for the rule, are
+/// skipped, so a repeated answer records nothing twice.
 pub fn apply(core: &mut Core, project: &str, plan: &PlanFile, cause: u64, acts: &[Act]) -> Result<(), ApplyError> {
     for act in acts {
         match act {
@@ -152,7 +155,16 @@ fn violated_once(core: &mut Core, project: &str, plan: &PlanFile, found: &Violat
                     && d["found_by"] == FoundBy::CenterAnalysis.name()
             })
     });
-    if recorded {
+    let told = clarified.as_ref().is_some_and(|text| {
+        events.iter().map(|r| r.event()).any(|e| {
+            e.kind == RULE_CLARIFIED
+                && e.project == project
+                && e.data
+                    .as_ref()
+                    .is_some_and(|d| d["rule"] == rule.as_str() && d["clarified_text"] == text.as_str())
+        })
+    });
+    if recorded && (clarified.is_none() || told) {
         return Ok(());
     }
     let how = match (clarified, reason) {
@@ -162,8 +174,20 @@ fn violated_once(core: &mut Core, project: &str, plan: &PlanFile, found: &Violat
         },
         _ => Checkability::Mechanical,
     };
+    let failed = |e: String| ApplyError::Failed(e);
     core.batch(|core| {
-        record_one(core, project, plan, plan.wave, &violation, &how).map_err(|e| ApplyError::Failed(e.to_string()))
+        if told {
+            return record_violation(core, project, &violation).map_err(|e| failed(e.to_string()));
+        }
+        if !recorded {
+            return record_one(core, project, plan, plan.wave, &violation, &how).map_err(|e| failed(e.to_string()));
+        }
+        let next = follow_up(&violation, &how, &[], "", plan.wave).map_err(|e| failed(format!("{e:?}")))?;
+        if let FollowUp::ClarifyRule(event) = next {
+            let draft = draft_in(project, &event.kind, Role::Center, None, event.data);
+            core.record(draft).map_err(|e| failed(e.to_string()))?;
+        }
+        Ok(())
     })
 }
 
@@ -356,6 +380,21 @@ mod tests {
             let got = split_lines(&line).err();
             assert!(got.as_ref().is_some_and(|e| e.contains("together")), "{got:?}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_later_clarification_of_a_recorded_violation_is_recorded_once() -> R {
+        let (_dir, mut core) = project("later")?;
+        let plain = example("VIOLATION:")?;
+        let line = "VIOLATION: {\"rule\":\"no-unwrap\",\"place\":\"src/parse.rs\",\"who\":\"executor\",\"clarified\":\"new text\",\"reason\":\"judgement\"}";
+        let clarified = split_lines(line)?.3;
+        for acts in [&plain, &clarified, &clarified] {
+            apply(&mut core, "p", &plan()?, 1, acts).map_err(|e| format!("{e:?}"))?;
+        }
+        let kinds = core.events_after(0).iter().map(|r| r.event().kind.as_str());
+        assert_eq!(kinds.clone().filter(|k| *k == RULE_CLARIFIED).count(), 1);
+        assert_eq!(kinds.filter(|k| *k == RULE_VIOLATED).count(), 1);
         Ok(())
     }
 }
