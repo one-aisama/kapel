@@ -4,6 +4,8 @@ use crate::wire_steps::security_level_note;
 use kapel_journal::Recorded;
 use kapel_project::steplog;
 use kapel_project::template::Step;
+use kapel_wire::centerfacts::programs_note;
+use kapel_wire::checkcmd::device_programs;
 use kapel_wire::reqtopics::uncovered_topics;
 
 /// How the evidence of the Description step is written, with an example of its fields.
@@ -156,8 +158,13 @@ pub(crate) fn step_note(project: &str, events: &[Recorded]) -> String {
     } else {
         String::new()
     };
+    let programs = if matches!(step, Step::Plan | Step::Skeleton) {
+        programs_note(&device_programs())
+    } else {
+        String::new()
+    };
     format!(
-        "\nThe current template step is \"{}\". Its check: {}{}{security}{topics}{NO_SHELL}\n\
+        "\nThe current template step is \"{}\". Its check: {}{}{programs}{security}{topics}{NO_SHELL}\n\
          Mark unclear points and ask the owner about them, never guess. The program checks the files, \
          and only the owner's word confirms the retelling: you record neither.",
         step.label(),
@@ -325,6 +332,20 @@ mod tests {
         let first = topics.first().ok_or("the default system has no topics")?;
         let note = step_note("demo", core.events_after(0));
         assert!(note.contains(first.as_str()) && note.contains("Not relevant: <topic>: <reason>"));
+        Ok(())
+    }
+
+    #[test]
+    fn the_plan_and_skeleton_notes_name_the_programs_of_the_device() -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, mut core) = demo("programs")?;
+        let want = programs_note(&device_programs());
+        assert!(want.contains("programs on this device: "));
+        for step in Step::all() {
+            let note = step_note("demo", core.events_after(0));
+            let named = matches!(step, Step::Plan | Step::Skeleton);
+            assert_eq!(note.contains(&want), named, "{step:?}");
+            core.record(steplog::step_event("demo", step, owner()))?;
+        }
         Ok(())
     }
 
