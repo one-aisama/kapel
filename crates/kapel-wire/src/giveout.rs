@@ -12,6 +12,7 @@ use kapel_metrics::settings::Settings;
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::{Condition, GiveOutFacts, MoveProof, PlanFile, Refusal, RefusalKind, UsageReading};
 use kapel_project::card::ProjectKind;
+use kapel_project::projectfolders::project_folders;
 use kapel_project::registry::registry;
 use std::collections::HashMap;
 
@@ -43,7 +44,8 @@ impl From<MoveRecordError> for GiveOutError {
     }
 }
 
-/// Refuses a unit of an existing project that touches a hot spot without a done safety-net unit (R-111).
+/// Refuses a unit of an existing project while its hot spots are not read from a local folder, or when it
+/// touches a hot spot without a done safety-net unit (R-111).
 fn safety_net_hold(
     events: &[Recorded],
     project: &str,
@@ -55,14 +57,24 @@ fn safety_net_hold(
     let existing = registry(events)
         .iter()
         .any(|reg| reg.card.name == project && reg.card.kind == ProjectKind::Existing);
-    if !existing || unit.title.starts_with(SAFETY_NET) {
+    if !existing {
         return None;
     }
     let latest = events
         .iter()
         .rev()
         .map(|r| r.event())
-        .find(|e| e.project == project && e.kind == HOT_SPOTS_FOUND)?;
+        .find(|e| e.project == project && e.kind == HOT_SPOTS_FOUND);
+    let Some(latest) = latest else {
+        let local = project_folders(project, events).is_some_and(|f| f.primary.device == "local");
+        return local.then(|| Refusal {
+            kind: RefusalKind::Condition(Condition::OwnBase),
+            reason: format!("Unit {unit_id} waits: hot spots not read yet."),
+        });
+    };
+    if unit.title.starts_with(SAFETY_NET) {
+        return None;
+    }
     let found: HotSpotsFound = serde_json::from_value(latest.data.clone()?).ok()?;
     let spots: Vec<String> = found.spots.into_iter().map(|s| s.path).collect();
     let covered: Vec<String> = plan
@@ -124,6 +136,7 @@ mod tests {
     use kapel_env::package::{Package, Version};
     use kapel_journal::Who;
     use kapel_plan::parse_plan;
+    use kapel_project::projectfolders::{DeviceFolder, ProjectFolders, folders_event};
     use kapel_project::registry::{register_next, registration_event};
 
     const PLAN: &str = "wave = 1\nitem = [{ id = \"P-1\", title = \"t\", parent = [\"R-1\"], wave = 1 }]\n\
@@ -192,6 +205,76 @@ mod tests {
         assert_eq!(status, Some(UnitStatus::InList));
     }
 
+    fn who(role: Role) -> Who {
+        Who {
+            role,
+            session: None,
+            env: None,
+            model: None,
+        }
+    }
+
+    fn register_existing(core: &mut Core, role: Role) -> Result<(), Box<dyn std::error::Error>> {
+        let package = Package {
+            version: Version(1),
+            elements: vec![Element {
+                id: "a".into(),
+                kind: ElementKind::Guard,
+                class: Class::Quality,
+                topic: Topic::Other,
+                enabled: true,
+                text: "x".into(),
+            }],
+            docs: vec![],
+        };
+        let reg = register_next(&[], "demo", ProjectKind::Existing, &package).map_err(|e| format!("{e:?}"))?;
+        core.record(registration_event(&reg, who(role))?)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_waits_until_the_hot_spots_of_a_local_folder_are_read() -> Result<(), Box<dyn std::error::Error>> {
+        for (device, waits) in [("local", true), ("other", false)] {
+            let dir = TestDir::new("giveout", device)?;
+            let mut core = Core::open(&dir.join("journal.jsonl"))?;
+            register_existing(&mut core, Role::Program)?;
+            let folders = ProjectFolders {
+                primary: DeviceFolder {
+                    device: device.into(),
+                    folder: "/p".into(),
+                },
+                others: vec![],
+            };
+            let set = folders_event("demo", who(Role::Owner), &folders).map_err(|e| format!("{e:?}"))?;
+            core.record(set)?;
+            let plan = parse_plan(&PLAN.replace("DEPS", "")).map_err(|e| format!("{e:?}"))?;
+            enlist(&mut core, "demo", &plan).map_err(|e| format!("{e:?}"))?;
+            let give = |core: &mut Core| {
+                let reading = UsageReading { percent: 10 };
+                give_out_next(
+                    core,
+                    "demo",
+                    &plan,
+                    "U-1",
+                    &inputs(),
+                    reading,
+                    &Settings::default(),
+                    &[],
+                )
+            };
+            if waits {
+                let reason = "Unit U-1 waits: hot spots not read yet.";
+                assert!(matches!(give(&mut core), Err(GiveOutError::Refused(r)) if r[0].reason == reason));
+                let last = core.events_after(0).last().map(|r| r.event().kind.clone());
+                assert_eq!(last.as_deref(), Some("give_out_refused"));
+                let spots = serde_json::json!({"spots": [], "commit": "abc"});
+                core.record(draft_in("demo", HOT_SPOTS_FOUND, Role::Program, None, spots))?;
+            }
+            assert!(give(&mut core).is_ok());
+        }
+        Ok(())
+    }
+
     #[test]
     fn a_unit_on_a_hot_spot_waits_for_its_safety_net() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("giveout", "safetynet")?;
@@ -209,26 +292,7 @@ mod tests {
             unit("U-3", "t", "calm.rs"),
         ];
         let plan = parse_plan(&text.concat()).map_err(|e| format!("{e:?}"))?;
-        let who = Who {
-            role: Role::Program,
-            session: None,
-            env: None,
-            model: None,
-        };
-        let package = Package {
-            version: Version(1),
-            elements: vec![Element {
-                id: "a".into(),
-                kind: ElementKind::Guard,
-                class: Class::Quality,
-                topic: Topic::Other,
-                enabled: true,
-                text: "x".into(),
-            }],
-            docs: vec![],
-        };
-        let reg = register_next(&[], "demo", ProjectKind::Existing, &package).map_err(|e| format!("{e:?}"))?;
-        core.record(registration_event(&reg, who)?)?;
+        register_existing(&mut core, Role::Program)?;
         let spots = serde_json::json!({"spots": [{"path": "hot.rs", "changes": 9}], "commit": "abc"});
         core.record(draft_in("demo", HOT_SPOTS_FOUND, Role::Program, None, spots))?;
         enlist(&mut core, "demo", &plan).map_err(|e| format!("{e:?}"))?;
