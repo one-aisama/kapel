@@ -11,6 +11,7 @@ use serde_json::json;
 
 /// Quarantines each unstable test of `project` that was never quarantined, with a drafted plan item
 /// of the project's current wave; does nothing unless the setting `flaky_quarantine` is on.
+/// A refused test does not stop the others: the first refusal is returned after all were tried.
 pub(crate) fn quarantine_unstable(core: &mut Core, project: &str) -> Result<(), String> {
     let events = core.events_after(0);
     let settings = effective_settings(events, project).unwrap_or_default();
@@ -30,6 +31,7 @@ pub(crate) fn quarantine_unstable(core: &mut Core, project: &str) -> Result<(), 
         })
     });
     let wave = last_wave(events, project).map_or(1, |last| last.wave);
+    let mut refused = Ok(());
     for test in unstable {
         let id = format!("unstable-{}", core.next_seq().map_err(|e| format!("{e:?}"))?);
         let parent = ["R-150".to_owned()];
@@ -41,13 +43,13 @@ pub(crate) fn quarantine_unstable(core: &mut Core, project: &str) -> Result<(), 
         }
         let known = std::slice::from_ref(&id);
         // One write: a refused quarantine leaves no draft behind.
-        core.batch(|core| {
+        let written = core.batch(|core| {
             core.record(event)?;
             record_quarantine(core, project, &test, &id, known, on)
-        })
-        .map_err(|e| e.to_string())?;
+        });
+        refused = refused.and(written.map_err(|e| e.to_string()));
     }
-    Ok(())
+    refused
 }
 
 #[cfg(test)]
@@ -96,28 +98,32 @@ mod tests {
         set(&mut core, "on")?;
         quarantine_unstable(&mut core, "demo")?;
         quarantine_unstable(&mut core, "demo")?;
-        let of_kind = |kind: &str| -> Vec<_> {
+        let of_kind = |core: &Core, kind: &str| -> Vec<_> {
             let events = core.events_after(0).iter().map(|recorded| recorded.event());
             events
                 .filter(|e| e.kind == kind)
                 .filter_map(|e| e.data.clone())
                 .collect()
         };
-        let drafts = of_kind("plan_change");
-        let quarantines = of_kind("test_quarantined");
+        let drafts = of_kind(&core, "plan_change");
+        let quarantines = of_kind(&core, "test_quarantined");
         assert_eq!((drafts.len(), quarantines.len()), (1, 1));
         assert_eq!(drafts[0]["title"], "Fix unstable test: t1");
         assert_eq!(drafts[0]["parent"], json!(["R-150"]));
         assert_eq!(quarantines[0]["item"], drafts[0]["item"]);
-        // A blank test name is refused by the quarantine, after its draft.
-        for pass in [true, false] {
+        // A blank test name is refused and sorts first; the test after it is still quarantined.
+        for (test, pass) in [(" ", true), (" ", false), ("t2", true), ("t2", false)] {
             let mut event = program_event("demo", "test_outcome", None);
-            event.data = Some(json!({"test": " ", "input": "abc", "pass": pass}));
+            event.data = Some(json!({"test": test, "input": "abc", "pass": pass}));
             core.record(event)?;
         }
-        let before = core.events_after(0).len();
         assert!(quarantine_unstable(&mut core, "demo").is_err());
-        assert_eq!(core.events_after(0).len(), before);
+        let drafts = of_kind(&core, "plan_change");
+        let quarantines = of_kind(&core, "test_quarantined");
+        assert_eq!((drafts.len(), quarantines.len()), (2, 2));
+        assert_eq!(drafts[1]["title"], "Fix unstable test: t2");
+        assert_eq!(quarantines[1]["test"], "t2");
+        assert_eq!(quarantines[1]["item"], drafts[1]["item"]);
         Ok(())
     }
 }
