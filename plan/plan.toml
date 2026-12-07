@@ -35891,3 +35891,15 @@ files = ["templates/default-system/checks/ui_accessibility.sh", "crates/kapel/sr
 size = 30
 check = "cargo test -p kapel defaultsystem"
 what = """R-058, review note. templates/default-system/checks/ui_accessibility.sh runs the project's declared command through a nested bash -c, which does not inherit pipefail, so a piped command can lose its failure. Run it with pipefail. Test in kapel defaultsystem.rs that a declared command 'false | true' is red."""
+
+# ---------- units added by a sub-center for item P-091: SC-156: non-blocking review note of U-3120 (R-051)
+
+[[unit]]
+id = "U-3248"
+item = "P-091"
+title = "The unjudged-step test passes the run's own step list"
+deps = ["U-3120"]
+files = ["crates/kapel/src/gatejob.rs"]
+size = 15
+check = "cargo test -p kapel gatejob"
+what = """R-112. The test a_red_step_that_names_no_failing_test_stays_red_and_one_without_an_exit_has_no_result passes an empty steps slice to judge_known while the run has one step, so a regression would fail with a slice panic instead of the assertion. Pass the matching one-step list. Test change only."""
