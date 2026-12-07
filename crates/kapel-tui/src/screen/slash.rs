@@ -15,7 +15,7 @@ use ratatui::style::Style;
 
 /// The commands: the name, the key of the arguments, the key of the description and whether
 /// the harness runs it.
-const CMDS: [(&str, &str, &str, bool); 16] = [
+const CMDS: [(&str, &str, &str, bool); 18] = [
     ("/menu", "", "shell.cmd_menu", false),
     ("/project", "shell.arg_name", "shell.cmd_project", false),
     ("/project", "shell.arg_structure", "shell.cmd_structure", false),
@@ -32,6 +32,8 @@ const CMDS: [(&str, &str, &str, bool); 16] = [
     ("/context", "", "shell.cmd_context", true),
     ("/usage", "", "shell.cmd_usage", true),
     ("/model", "shell.arg_model", "shell.cmd_model", true),
+    ("/interrupt", "", "shell.cmd_interrupt", false),
+    ("/close", "", "shell.cmd_close", false),
 ];
 
 /// The words that name the card tabs after the first one, in their order.
@@ -116,6 +118,10 @@ pub fn run(app: &mut App) {
         word_command(app);
         return;
     }
+    if name == "/interrupt" || name == "/close" {
+        stop_command(app, name);
+        return;
+    }
     close(app);
     match (name, args) {
         ("/menu", _) => app.go_home(),
@@ -144,6 +150,26 @@ fn session_command(app: &mut App, name: &str) {
             close(app);
             app.scroll = 0;
             app.home = false;
+        }
+        Err(refusal) => input::refused(app, refusal),
+    }
+}
+
+/// Interrupts or closes the current session; a refused command stays in the input line.
+fn stop_command(app: &mut App, name: &str) {
+    let Some(id) = app.session.clone() else {
+        app.say(t("shell.no_session"));
+        return;
+    };
+    let (done, said) = if name == "/close" {
+        (app.source.close_session(&id), "shell.closed")
+    } else {
+        (app.source.interrupt_session(&id), "shell.interrupted")
+    };
+    match done {
+        Ok(()) => {
+            close(app);
+            app.say(t(said));
         }
         Err(refusal) => input::refused(app, refusal),
     }
@@ -368,6 +394,19 @@ mod tests {
             let app = entered(typed, 0);
             assert_eq!(app.input, typed);
             assert_eq!(app.toast, Some(t(said)), "{typed}");
+        }
+    }
+
+    #[test]
+    fn interrupt_and_close_say_the_result_or_that_there_is_no_session() {
+        for (typed, said) in [("/interrupt", "shell.interrupted"), ("/close", "shell.closed")] {
+            let app = entered(typed, 0);
+            assert!(app.input.is_empty());
+            assert_eq!(app.toast, Some(t(said)), "{typed}");
+            let mut none = App::new(Box::new(Offline));
+            none.input = typed.to_owned();
+            none.handle_key(KeyEvent::from(KeyCode::Enter));
+            assert_eq!(none.toast, Some(t("shell.no_session")), "{typed}");
         }
     }
 

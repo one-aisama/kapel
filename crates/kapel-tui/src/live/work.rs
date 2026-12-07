@@ -146,6 +146,14 @@ impl WorkSource for Live {
         })
     }
 
+    fn interrupt_session(&mut self, id: &str) -> Result<(), Refusal> {
+        self.act_saying(&Action::InterruptSession { session: id.to_owned() })
+    }
+
+    fn close_session(&mut self, id: &str) -> Result<(), Refusal> {
+        self.act_saying(&Action::CloseSession { session: id.to_owned() })
+    }
+
     fn session_command(&mut self, id: &str, command: &str, args: &str) -> Result<(), Refusal> {
         let open = self.conversation_page(id).is_none_or(|page| page.open);
         let action = Action::SessionCommand {
@@ -625,6 +633,25 @@ mod tests {
         let (mut source, _) = live(Ok(page(0)), refused);
         let done = source.give_word("p", "security_ban", "net", true, "");
         assert_eq!(done, Err(Refusal::Said(reason)));
+    }
+
+    #[test]
+    fn an_interrupt_and_a_close_are_sent_and_a_refusal_gives_the_reason() {
+        let (mut source, sent) = live(Ok(page(0)), Ok(Done { seq: None }));
+        assert_eq!(source.interrupt_session("1"), Ok(()));
+        assert_eq!(source.close_session("1"), Ok(()));
+        let session = "1".to_owned();
+        let expected = [
+            Action::InterruptSession {
+                session: session.clone(),
+            },
+            Action::CloseSession { session },
+        ];
+        assert_eq!(*sent.borrow(), expected);
+        let reason = "no".to_owned();
+        let refused = Err(LinkError::Refused { reason: reason.clone() });
+        let (mut source, _) = live(Ok(page(0)), refused);
+        assert_eq!(source.close_session("1"), Err(Refusal::Said(reason)));
     }
 
     #[test]
