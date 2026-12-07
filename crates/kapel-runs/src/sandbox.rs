@@ -43,6 +43,8 @@ pub struct Sandbox {
     /// A bin folder of tools the gate installed: its parent is shown read-only and it leads
     /// a step's `PATH`.
     pub tools: Option<PathBuf>,
+    /// One more folder of tools the gate installed, shown read-only.
+    pub shown: Option<PathBuf>,
 }
 
 impl Default for Sandbox {
@@ -57,6 +59,7 @@ impl Default for Sandbox {
             project: None,
             windows: None,
             tools: None,
+            shown: None,
         }
     }
 }
@@ -153,7 +156,24 @@ impl Sandbox {
                 real_build = Some(real);
             }
         }
+        // Whether a folder of tools must not be shown: a step can write it, or it holds secrets.
+        let refused = |real: &Path| {
+            let overlaps = |other: &Path| real.starts_with(other) || other.starts_with(real);
+            overlaps(&real_folder)
+                || real_build.as_deref().is_some_and(overlaps)
+                || holds_home(real)
+                || meets_cargo(real)
+        };
         // After the writable binds, so that nothing can make the tools writable again.
+        if let Some(shown) = &self.shown {
+            // A trailing slash would make symlink_metadata follow a link.
+            let shown: PathBuf = shown.components().collect();
+            let real = fs::canonicalize(&shown).ok()?;
+            if !shown.is_absolute() || !fs::symlink_metadata(&shown).ok()?.is_dir() || refused(&real) {
+                return None;
+            }
+            bind(&mut words, "--ro-bind", &shown);
+        }
         if let Some(tools) = &self.tools {
             if !tools.is_absolute() {
                 return None;
@@ -166,16 +186,19 @@ impl Sandbox {
                     return None;
                 }
             }
-            let real = fs::canonicalize(parent).ok()?;
-            let overlaps = |other: &Path| real.starts_with(other) || other.starts_with(&real);
-            if overlaps(&real_folder)
-                || real_build.as_deref().is_some_and(overlaps)
-                || holds_home(&real)
-                || meets_cargo(&real)
-            {
+            if refused(&fs::canonicalize(parent).ok()?) {
                 return None;
             }
             bind(&mut words, "--ro-bind", parent);
+            if let Some((install, named)) = managed_python(&tools) {
+                if refused(&install) {
+                    return None;
+                }
+                bind(&mut words, "--ro-bind", &install);
+                if named != install {
+                    words.extend(["--ro-bind".into(), install.into(), named.into()]);
+                }
+            }
         }
         setenv(&mut words, "PATH", &self.host.path);
         setenv(&mut words, "HOME", HOME);
@@ -208,6 +231,22 @@ impl Sandbox {
         push(&mut words, &["--"]);
         Some(words)
     }
+}
+
+/// The install folder of the uv-managed python that the venv `bin` links to, and the name the
+/// link gives that folder (uv may name it through a link of its own).
+fn managed_python(bin: &Path) -> Option<(PathBuf, PathBuf)> {
+    let mut named = bin.join("python");
+    let real = fs::canonicalize(&named).ok()?;
+    while named.starts_with(bin) {
+        named = bin.join(fs::read_link(&named).ok()?);
+    }
+    let install = real.parent()?.parent()?;
+    // Only uv's layout, `python/<version>/bin`: another parent could hold the user's files.
+    if real.starts_with("/usr") || install.parent()?.file_name()? != "python" {
+        return None;
+    }
+    Some((install.to_path_buf(), named.parent()?.parent()?.to_path_buf()))
 }
 
 fn push(words: &mut Vec<OsString>, more: &[&str]) {
@@ -430,6 +469,38 @@ mod tests {
         sandbox.host.home = temp.0.join("elsewhere");
         sandbox.host.cargo_home = installed;
         assert_eq!(sandbox.command_line(&folder), None);
+        sandbox.tools = None;
+        for shown in [folder.join("tools"), link, sandbox.host.cargo_home.clone()] {
+            sandbox.shown = Some(shown.clone());
+            assert_eq!(sandbox.command_line(&folder), None, "{}", shown.display());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_uv_managed_python_of_the_tools_is_shown_read_only() -> std::io::Result<()> {
+        use std::os::unix::fs::symlink;
+        let temp = Temp::new("managed")?;
+        let root = fs::canonicalize(&temp.0)?;
+        let install = root.join("uv/python/cpython-3.12.1");
+        let named = root.join("uv/python/cpython-3.12");
+        let bin = root.join("installed/bin");
+        fs::create_dir_all(install.join("bin"))?;
+        fs::create_dir_all(&bin)?;
+        fs::write(install.join("bin/python3"), "")?;
+        symlink(&install, &named)?;
+        symlink(named.join("bin/python3"), bin.join("python3"))?;
+        symlink("python3", bin.join("python"))?;
+        let sandbox = Sandbox {
+            tools: Some(bin),
+            ..Sandbox::default()
+        };
+        let words = sandbox.command_line(&root.join("unit")).unwrap_or_default();
+        let line = words.join(" ".as_ref()).to_string_lossy().into_owned();
+        for shown in [&install, &named] {
+            let bound = format!(" --ro-bind {} {} ", install.display(), shown.display());
+            assert!(line.contains(&bound), "{line}");
+        }
         Ok(())
     }
 

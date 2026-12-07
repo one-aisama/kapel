@@ -14,6 +14,7 @@ const RULES: &str = "## Common rules
 - You decide the cutting of your item and of over-size units.
 - Everything else goes to the center.
 - You have no shell: do not call Bash or PowerShell. You write no files.
+- You may not call AskUserQuestion: a question goes to the center instead.
 - You may call Read, Glob, Grep, Task and Agent (your helpers), and Kapel's tools mcp__kapel__plan, \
 mcp__kapel__code_map, mcp__kapel__file_skeleton, mcp__kapel__code_window and mcp__kapel__code_search.
 - WebFetch and WebSearch wait for the owner's word.
@@ -98,6 +99,7 @@ mod tests {
         let text = handover(&[], "p", &plan, &ask);
         for part in [
             "You have no shell",
+            "You may not call AskUserQuestion: a question goes to the center instead",
             "Read, Glob, Grep, Task and Agent",
             "mcp__kapel__plan, mcp__kapel__code_map",
             "mcp__kapel__file_skeleton, mcp__kapel__code_window and mcp__kapel__code_search",

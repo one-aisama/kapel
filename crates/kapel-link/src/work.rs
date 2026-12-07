@@ -18,6 +18,9 @@ pub struct Work {
     pub id: String,
     pub title: String,
     pub status: String,
+    /// The owner's latest override of the plan item of this work (R-045).
+    #[serde(default)]
+    pub word: Option<String>,
 }
 
 /// A part of the project structure with its sub-parts.
@@ -92,6 +95,9 @@ pub struct Job {
     /// Why a waiting run waits; absent when no reason is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waits: Option<String>,
+    /// The session that started the run; absent when not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
 }
 
 /// An entry of the journal of finished jobs.
@@ -150,6 +156,7 @@ mod tests {
                 id: "w".to_string(),
                 title: "a\nb".to_string(),
                 status: "s".to_string(),
+                word: Some("o".to_string()),
             }],
             parts: Vec::new(),
         };
@@ -183,6 +190,7 @@ mod tests {
                 device: None,
                 since_ms: 5,
                 waits: None,
+                session: None,
             }],
             journal: vec![FinishedJob {
                 project: "p".to_string(),

@@ -182,8 +182,9 @@ mod tests {
             id: "fails".into(),
             reason: "counter has no action at its threshold".into(),
         };
-        assert_eq!(put("threshold = 3"), Err(EditError::Invalid(error)));
-        assert!(put("threshold = 3\naction = \"cut\"").is_ok());
+        let counted = "threshold = 3\nevent = \"gate\"\nwindow_days = 0";
+        assert_eq!(put(counted), Err(EditError::Invalid(error)));
+        assert!(put(&format!("{counted}\naction = \"cut\"")).is_ok());
     }
 
     #[test]

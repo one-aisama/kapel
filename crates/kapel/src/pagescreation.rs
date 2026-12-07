@@ -4,6 +4,7 @@ use crate::centerlaunch::CenterParts;
 use crate::centerlaunch::gifted_launch;
 use crate::claudeargs::claude_flags;
 use crate::connectionstart::apply_choice;
+use crate::existingprompt::existing_prompt;
 use crate::host::{Host, Launching, Tag};
 use crate::localos::local_os;
 use crate::ownersession::continuation;
@@ -53,7 +54,10 @@ pub(crate) fn register_existing(
     far: Option<&SshDevice>,
     new: &mut NewProject,
 ) -> Result<u64, Refusal> {
-    let no_project = |why: String| Refusal::Refused(format!("the folder {} is not a project: {why}", new.folder));
+    let no_project = |why: String| {
+        let why = why.replace(&format!("{}/", new.folder), "");
+        Refusal::Refused(format!("cannot add: {}", why.replace(&new.folder, "the folder")))
+    };
     let (folder, name) = match far {
         None => {
             let files = load_project(Path::new(&new.folder)).map_err(no_project)?;
@@ -148,7 +152,7 @@ pub fn launch_creation(parts: &CreationParts, core: &mut Core, new: &NewProject)
 /// Builds, without launching it, the launch of the creation session of `new` on this device.
 fn creation_launching(parts: &CreationParts, events: &[Recorded], new: &NewProject) -> Result<Launching, String> {
     let started = creation_start(parts, events, new)?;
-    built(parts, events, started, Vec::new())
+    built(parts, &new.name, events, started, Vec::new())
 }
 
 /// Whether `closed` is a creation session of this device: its continuation is a creation session again.
@@ -177,7 +181,7 @@ pub(crate) fn continue_creation(
         record,
     };
     let resume = vec!["--resume".to_string(), harness];
-    let launching = built(parts, events, started, resume)?;
+    let launching = built(parts, project, events, started, resume)?;
     launch_recorded(parts, core, project, launching)
 }
 
@@ -207,12 +211,21 @@ pub(crate) fn continue_lost(
 /// The launch of the creation session `started` on this device; `extra` ends the arguments of the harness.
 fn built(
     parts: &CreationParts,
+    project: &str,
     events: &[Recorded],
     started: Started,
     extra: Vec<String>,
 ) -> Result<Launching, String> {
     let here = Some(Path::new(&started.record.folder));
-    let (mut launch, notes) = gifted_launch(&started, events, local_os(), author_rules(), String::new(), here)?;
+    let (mut launch, notes) = gifted_launch(
+        &started,
+        project,
+        events,
+        local_os(),
+        author_rules(),
+        String::new(),
+        here,
+    )?;
     launch.args.extend(extra);
     let record = started.record;
     Ok(Launching {
@@ -253,11 +266,16 @@ pub(crate) fn launch_recorded(
 fn prompt(events: &[Recorded], new: &NewProject) -> String {
     let devices = new.extra_devices.iter();
     let devices: Vec<String> = devices.map(|d| format!("{} ({})", d.device, d.folder)).collect();
+    let mut registered = registry(events).into_iter();
+    let existing = registered.any(|reg| reg.card.name == new.name && reg.card.kind == ProjectKind::Existing);
+    let opening = if existing {
+        existing_prompt(&new.name, &new.folder)
+    } else {
+        format!("Create the new project \"{}\" in the folder {}.", new.name, new.folder)
+    };
     format!(
-        "Create the new project \"{}\" in the folder {}. It is built by the system \"{}\".\n\
+        "{opening} It is built by the system \"{}\".\n\
          Additional connections: {}.\nAdditional devices: {}.{}",
-        new.name,
-        new.folder,
         new.system,
         listed(&new.extra_connections),
         listed(&devices),
@@ -554,7 +572,7 @@ mod tests {
         };
         let refused = add(&mut core, &dir.0);
         assert!(
-            matches!(&refused, Err(Refusal::Refused(why)) if why.contains("is not a project")),
+            matches!(&refused, Err(Refusal::Refused(why)) if why == "the folder is not a git repository"),
             "{refused:?}"
         );
         add(&mut core, &folder).map_err(|e| format!("{e:?}"))?;
@@ -618,6 +636,47 @@ mod tests {
         let done = prompt(core.events_after(0), &new);
         assert!(!done.contains("template step"), "{done}");
         assert!(!done.contains(".kapel/template"), "{done}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_prompt_of_an_existing_project_asks_to_recover_it_and_a_new_one_to_create_it()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, folder) = sample("creationkind")?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let who: Who = serde_json::from_value(json!({"role": "owner"}))?;
+        for (name, kind) in [("fresh", ProjectKind::New), ("old", ProjectKind::Existing)] {
+            let registered = register_event(core.events_after(0), name, kind, who.clone())?;
+            core.record(registered.ok_or("already registered")?.1)?;
+        }
+        let mut new = NewProject {
+            name: "old".into(),
+            connection: "conn-a".into(),
+            device: "local".into(),
+            folder: folder.to_string_lossy().into_owned(),
+            extra_connections: vec!["conn-b".into()],
+            extra_devices: Vec::new(),
+            system: "web".into(),
+        };
+        let old = prompt(core.events_after(0), &new);
+        for part in [
+            "change no code",
+            "system \"web\"",
+            "conn-b",
+            "devices: none",
+            "template step",
+        ] {
+            assert!(old.contains(part), "{part}: {old}");
+        }
+        assert!(!old.contains("Create the new project"), "{old}");
+        new.name = "fresh".into();
+        let fresh = prompt(core.events_after(0), &new);
+        let opening = format!(
+            "Create the new project \"fresh\" in the folder {}. It is built",
+            new.folder
+        );
+        assert!(fresh.starts_with(&opening), "{fresh}");
+        assert!(!fresh.contains("recovered.toml"), "{fresh}");
         Ok(())
     }
 }

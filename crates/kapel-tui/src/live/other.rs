@@ -156,6 +156,7 @@ fn system(row: SystemRow) -> SystemInfo {
         archived: row.archived,
         used_by: row.projects,
         parts: Vec::new(),
+        packages: Vec::new(),
         history: Vec::new(),
         sessions: Vec::new(),
         pending_security: false,
@@ -164,15 +165,14 @@ fn system(row: SystemRow) -> SystemInfo {
 
 /// Fills in the figures of the page of a system; the link carries no time of a change.
 fn read_page(info: &mut SystemInfo, page: SystemPage) {
-    let parts = page.sections.into_iter().map(|section| {
-        let lines = section.items.into_iter().map(|item| item.description);
-        (section.title, lines.collect())
-    });
+    let parts = page.sections.into_iter().map(|section| (section.title, section.items));
     info.parts = parts.collect();
     let mut records = page.history;
     records.sort_by_key(|record| std::cmp::Reverse(record.seq));
     let of_records = records.iter().filter_map(|record| record.session.clone());
-    let of_versions = page.package_history.into_iter().rev().map(|row| row.session);
+    info.packages = page.package_history;
+    info.packages.sort_by_key(|row| std::cmp::Reverse(row.version));
+    let of_versions = info.packages.iter().map(|row| row.session.clone());
     for session in of_records.chain(of_versions) {
         if !session.is_empty() && !info.sessions.contains(&session) {
             info.sessions.push(session);
@@ -513,8 +513,8 @@ mod tests {
                 session: session.map(str::to_owned),
                 what: what.to_owned(),
             };
-            let version = |session: &str| SystemVersion {
-                version: 1,
+            let version = |version, session: &str| SystemVersion {
+                version,
                 session: session.to_owned(),
                 location: "l".to_owned(),
                 description: "d".to_owned(),
@@ -531,7 +531,7 @@ mod tests {
                         title: "t".to_owned(),
                         items: vec![item("x"), item("y")],
                     }],
-                    package_history: vec![version("s1"), version("s3")],
+                    package_history: vec![version(1, "s3"), version(2, "s1")],
                     history: vec![
                         record(1, Some("s1"), "old"),
                         record(2, None, "mid"),
@@ -558,12 +558,26 @@ mod tests {
             archived,
             used_by: owned(used_by),
             parts: Vec::new(),
+            packages: Vec::new(),
             history: Vec::new(),
             sessions: Vec::new(),
             pending_security: false,
         };
         let mut paged = info("a", false, &["p"]);
-        paged.parts = vec![("t".to_owned(), owned(&["x", "y"]))];
+        let item = |description: &str| SystemItem {
+            id: "i".to_owned(),
+            description: description.to_owned(),
+            location: "l".to_owned(),
+        };
+        paged.parts = vec![("t".to_owned(), vec![item("x"), item("y")])];
+        paged.packages = [(2, "s1"), (1, "s3")]
+            .map(|(version, session)| SystemVersion {
+                version,
+                session: session.to_owned(),
+                location: "l".to_owned(),
+                description: "d".to_owned(),
+            })
+            .to_vec();
         paged.history = ["new", "mid", "old"]
             .map(|what| (String::new(), what.to_owned()))
             .to_vec();

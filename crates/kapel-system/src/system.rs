@@ -3,12 +3,12 @@
 use std::collections::BTreeSet;
 
 use kapel_env::class::{Class, CreateError, Element, ElementKind, Topic, create_element};
-use kapel_env::counter::Counter;
 use kapel_env::package::{Package, PackageError, Version};
 use kapel_model::Role;
 use serde::{Deserialize, Serialize};
 
 use crate::content::{Hook, Part, PartError};
+use crate::counterbody;
 
 /// One saved system. Its guards, checks, docs and version live in the package.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,28 +39,22 @@ pub enum SystemError {
         id: String,
         error: CreateError,
     },
-    /// A counter body without a threshold and an action (R-090).
+    /// A counter body that is refused (R-090).
     Counter {
         id: String,
         reason: String,
     },
 }
 
-/// Checks that the body of a counter part is TOML with a threshold and an action (R-090).
+/// Checks that the body of a counter part reads as a counter body (R-090).
 /// New content only: `validate` leaves it out, so that stored systems still replay.
 pub(crate) fn check_counter(part: &Part) -> Result<(), SystemError> {
-    #[derive(Deserialize)]
-    struct Body {
-        threshold: u32,
-        action: Option<String>,
-    }
-    let refused = |reason: String| SystemError::Counter {
-        id: part.id.clone(),
-        reason,
-    };
-    let body: Body = toml::from_str(&part.body).map_err(|e| refused(e.message().into()))?;
-    let counter = Counter::new(&part.id, body.threshold, body.action.as_deref());
-    counter.map(drop).map_err(|e| refused(e.to_string()))
+    counterbody::parse(&part.id, &part.body)
+        .map(drop)
+        .map_err(|reason| SystemError::Counter {
+            id: part.id.clone(),
+            reason,
+        })
 }
 
 impl System {

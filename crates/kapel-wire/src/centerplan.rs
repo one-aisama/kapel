@@ -104,7 +104,16 @@ fn apply(units: &mut Vec<Unit>, event: &Event) {
             dep.clone_from(last);
         }
     }
-    units.splice(at..at, chain(&old.item, old.deps, &ids, parts));
+    let mut made = chain(&old.item, old.deps, &ids, parts);
+    for unit in &mut made {
+        unit.kind = old.kind;
+    }
+    // The list of changes has the line of the cut unit once, when its last part is done (R-151).
+    if let Some(end) = made.last_mut() {
+        end.change = old.change;
+        end.change_group = old.change_group;
+    }
+    units.splice(at..at, made);
 }
 
 /// The units of the parts, each after the one before it; the first has `deps`.
@@ -150,7 +159,7 @@ mod tests {
     use kapel_core::core::Core;
     use kapel_metrics::settings::Settings;
     use kapel_model::{Role, UnitStatus};
-    use kapel_plan::{UsageReading, parse_plan};
+    use kapel_plan::{ChangeGroup, ChangeKind, UsageReading, parse_plan};
     use serde_json::json;
 
     type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -220,6 +229,36 @@ mod tests {
         );
         assert_eq!((view.units[1].cut, made.cut), (CutKind::Vertical, CutKind::Chained));
         assert_eq!((&made.contract, made.size_limit), (&None, None));
+        Ok(())
+    }
+
+    #[test]
+    fn parts_keep_the_kind_and_only_the_last_one_the_change_line() -> R {
+        let dir = TestDir::new("centerplan", "kind")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let part = json!({"title": "t", "what": "do", "files": ["a.rs"], "size": 5, "check": "c"});
+        for (unit, ids) in [("B", ["B1", "B2"]), ("B2", ["B3", "B4"])] {
+            let data = json!({"outcome": "cut", "ids": ids, "parts": [part, part]});
+            core.record(draft_in("kapel", "center_decision", Role::Center, Some(unit), data))?;
+        }
+        let mut base = plan()?;
+        base.units[1].kind = Some(ChangeKind::Breaking);
+        base.units[1].change = Some("Dropped x".to_string());
+        base.units[1].change_group = Some(ChangeGroup::Removed);
+        let view = with_cuts(&base, core.events_after(0), "kapel");
+        let got: Vec<_> = view.units[1..4]
+            .iter()
+            .map(|u| (u.id.as_str(), u.kind, u.change.as_deref(), u.change_group))
+            .collect();
+        let kind = Some(ChangeKind::Breaking);
+        assert_eq!(
+            got,
+            [
+                ("B1", kind, None, None),
+                ("B3", kind, None, None),
+                ("B4", kind, Some("Dropped x"), Some(ChangeGroup::Removed)),
+            ]
+        );
         Ok(())
     }
 

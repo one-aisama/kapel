@@ -1,18 +1,9 @@
 #kapel setting: dependency_audit
 # Reads the registry-sourced packages of the Cargo.lock and requirements*.txt files and refuses dependencies missing from the registry list or too new.
-# Without a prepared list the check is skipped with a note. The list is a file named by KAPEL_REGISTRY_LIST with lines package|version|published (seconds since 1970).
+# With dependencies and no prepared list the check gives no result. The list is a file named by KAPEL_REGISTRY_LIST with lines package|version|published (seconds since 1970).
+# KAPEL_REGISTRY_LIST_KEPT=1 marks an older kept list: a package it lacks cannot be judged.
 list="${KAPEL_REGISTRY_LIST:-}"
 days="${KAPEL_SETTING_NEW_DEPENDENCY_MIN_AGE_DAYS:-7}"
-if [ -z "$list" ]; then
-  echo 'note: dependency age not checked: no registry list prepared'
-  exit 0
-fi
-if [ ! -r "$list" ] || [ -d "$list" ]; then
-  echo 'finding: - | registry list unreadable'
-  exit 1
-fi
-now=$(date +%s)
-found=0
 # Prints "package version line" for each dependency of a file.
 dependencies() {
   case "$1" in
@@ -22,6 +13,27 @@ dependencies() {
       awk -F'==' '{sub(/\r$/, "")} /^[A-Za-z0-9_.-]+==/{v=$2; sub(/[ ;#].*/, "", v); print $1, v, NR}' "$1" ;;
   esac
 }
+# 69 is the missing-tool exit code: no result.
+no_result() {
+  [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: registry-list" >>"$KAPEL_TOOL_REPORT"
+  exit 69
+}
+if [ -z "$list" ]; then
+  while IFS= read -r -d '' file; do
+    if [ -f "$file" ] && [ -n "$(dependencies "$file")" ]; then
+      echo 'note: dependency age not checked: no registry list prepared'
+      no_result
+    fi
+  done < <(find . \( -name Cargo.lock -o -name 'requirements*.txt' \) -not -path '*/target/*' -not -path '*/.git/*' -print0 | sort -z)
+  exit 0
+fi
+if [ ! -r "$list" ] || [ -d "$list" ]; then
+  echo 'finding: - | registry list unreadable'
+  exit 1
+fi
+now=$(date +%s)
+found=0
+unjudged=0
 while IFS= read -r -d '' file; do
   [ -f "$file" ] || continue
   while read -r name version line; do
@@ -36,7 +48,10 @@ while IFS= read -r -d '' file; do
         break
       fi
     done < <(tr -d '\r' < "$list")
-    if [ -z "$published" ]; then
+    if [ -z "$published" ] && [ "$KAPEL_REGISTRY_LIST_KEPT" = 1 ]; then
+      echo "note: $name $version is not in the older kept registry list"
+      unjudged=1
+    elif [ -z "$published" ]; then
       echo "finding: $file:$line | $name $version is not in the registry list"
       found=1
     elif [ -n "${published//[0-9]/}" ]; then
@@ -48,4 +63,5 @@ while IFS= read -r -d '' file; do
     fi
   done < <(dependencies "$file")
 done < <(find . \( -name Cargo.lock -o -name 'requirements*.txt' \) -not -path '*/target/*' -not -path '*/.git/*' -print0 | sort -z)
+[ "$found" = 0 ] && [ "$unjudged" = 1 ] && no_result
 exit "$found"

@@ -98,30 +98,40 @@ fn registry_text(deps: &[Dep], fetch: &dyn Fn(Request) -> Option<String>) -> Opt
     Some(text)
 }
 
-/// Reads the dependency files of `folder`, gets the pages through `fetch` and writes the two
-/// list files into `dest`.
-pub fn fetch_lists(folder: &Path, dest: &Path, fetch: &dyn Fn(Request) -> Option<String>) -> Lists {
+/// The dependencies that the dependency files of `folder` name.
+fn deps_of(folder: &Path) -> Vec<Dep> {
     let files = collect(folder);
     // `all_deps` looks at the file name only, so no path separator of the system matters.
     let pairs: Vec<(&str, &str)> = files
         .iter()
         .filter_map(|(path, text)| Some((path.file_name()?.to_str()?, text.as_str())))
         .collect();
-    let deps = all_deps(&pairs);
+    all_deps(&pairs)
+}
+
+/// Whether `folder` has a dependency that the lists would tell of.
+pub(crate) fn has_deps(folder: &Path) -> bool {
+    !deps_of(folder).is_empty()
+}
+
+/// Writes a new file at `path`. A link planted there is removed, never followed.
+pub(crate) fn put(path: PathBuf, bytes: &[u8]) -> Option<PathBuf> {
+    drop(fs::remove_file(&path));
+    let mut file = OpenOptions::new().write(true).create_new(true).open(&path).ok()?;
+    file.write_all(bytes).ok().map(|()| path)
+}
+
+/// Reads the dependency files of `folder`, gets the pages through `fetch` and writes the two
+/// list files into `dest`.
+pub fn fetch_lists(folder: &Path, dest: &Path, fetch: &dyn Fn(Request) -> Option<String>) -> Lists {
+    let deps = deps_of(folder);
     if deps.is_empty() {
         return Lists {
             advisory: None,
             registry: None,
         };
     }
-    let write = |name: &str, text: Option<String>| {
-        let path = dest.join(name);
-        let text = text?;
-        // A link planted at the path is removed, never followed.
-        drop(fs::remove_file(&path));
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&path).ok()?;
-        file.write_all(text.as_bytes()).ok().map(|()| path)
-    };
+    let write = |name: &str, text: Option<String>| put(dest.join(name), text?.as_bytes());
     Lists {
         advisory: write("advisory.txt", advisory_text(&deps, fetch)),
         registry: write("registry.txt", registry_text(&deps, fetch)),

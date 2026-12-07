@@ -165,6 +165,16 @@ impl Host {
         answer.recv().map_err(|_| format!("session {number} is finished"))?
     }
 
+    /// Asks a session to stop its running turn (R-125); blocks until the session task has written
+    /// the request or failed to.
+    pub fn interrupt(&self, number: &str) -> Result<(), String> {
+        let (outcome, answer) = mpsc::channel();
+        let order = Order::To(number.into(), Command::Interrupt(outcome));
+        self.orders.send(order).map_err(|_| ENDED.to_string())?;
+        // A command for no session, or for an ended one, is dropped and its reply channel with it.
+        answer.recv().map_err(|_| format!("session {number} is finished"))?
+    }
+
     /// Answers the session's oldest open request with the owner's reply (R-139); blocks until the
     /// session task has answered. After an error the request, if any, stays open.
     pub fn answer(&self, number: &str, reply: kapel_sessions::OwnerReply) -> Result<(), String> {

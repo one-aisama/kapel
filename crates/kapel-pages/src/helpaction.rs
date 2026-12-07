@@ -10,7 +10,7 @@ use kapel_wire::helpwire::{HelpError, mark_not_helped};
 pub fn mark(core: &mut Core, project: &str, check: &str, reason: &str) -> Result<Done, Refusal> {
     mark_not_helped(core, project, check, reason, Role::Owner, None).map_err(|error| match error {
         HelpError::Journal(e) => Refusal::Unavailable(e.to_string()),
-        other => Refusal::Refused(format!("{other:?}")),
+        other => Refusal::Refused(other.to_string()),
     })?;
     Ok(Done {
         seq: core.events_after(0).last().map(|r| r.event().seq),
@@ -41,7 +41,7 @@ mod tests {
         record_trigger(&mut core, "shop", "lint")?;
         assert!(matches!(
             mark(&mut core, "shop", "lint", "  "),
-            Err(Refusal::Refused(_))
+            Err(Refusal::Refused(why)) if why == "a mark needs a reason"
         ));
         assert_eq!(core.events_after(0).len(), before + 1);
 

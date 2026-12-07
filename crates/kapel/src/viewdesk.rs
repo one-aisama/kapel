@@ -133,7 +133,10 @@ mod tests {
     fn a_view_center_starts_in_its_own_folder_with_the_view_and_the_requirements()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("kapel-viewdesk", "launch")?;
-        let script = format!("serve\non\t\tsave-line\t{}\n", dir.join("claude.in").display());
+        let script = format!(
+            "note-args\nserve\non\t\tsave-line\t{}\n",
+            dir.join("claude.in").display()
+        );
         let claude = crate::standin::install(&dir, "claude", &script)?;
         let project = "name='demo'\nplan='p'\nrequirements='r'\nmain_branch='main'\nunits_folder='units'\n\
             required_systems=['linux']\nenv_version='3'\nroles.executor={model='a',effort='low'}\n\
@@ -168,6 +171,13 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(wanted.iter().all(|part| seen().contains(part)), "{}", seen());
+        // The stand-in notes its working folder as the first line, before it reads any input.
+        let noted = std::fs::read_to_string(format!("{}.seen", claude.display()))?;
+        let started_in = noted.lines().next().ok_or("no folder noted")?;
+        assert_eq!(
+            std::fs::canonicalize(started_in)?,
+            std::fs::canonicalize(&record.folder)?
+        );
         parts.host.close(&record.number);
         Ok(())
     }

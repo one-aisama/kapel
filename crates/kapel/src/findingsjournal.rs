@@ -37,8 +37,14 @@ const COPY_BYTES: u64 = 16 * 1024;
 /// How much of the end of the output of a red step is journaled.
 const ENDED_BYTES: u64 = 4 * 1024;
 
+/// Stands for the output of a red step that cannot be read.
+const UNREADABLE: &str = "the output of the step could not be read";
+
 /// How much of the end of the output of a step is read for test outcomes.
 const OUTCOME_BYTES: u64 = 256 * 1024;
+
+/// How the journaled output of a step that did not start begins.
+pub(crate) const NOT_STARTED: &str = "step did not start: ";
 
 /// `steps` where each step sends both its streams to its own file of [`output_of`]; its exit code stays.
 pub(crate) fn keeping_output(steps: Vec<Step>) -> Vec<Step> {
@@ -185,24 +191,28 @@ pub(crate) fn tell(
     })));
 }
 
-/// Sends the end of the output of each step of `gate` that ended red or with no result, as far as
-/// its kept output is a regular file in the clone `folder`; a step that did not start has the
-/// text of the limiter in place of the output.
+/// Sends the end of the output of each step of `gate` that ended red or with no result, kept in the
+/// clone `folder`; a step that did not start has the text of the limiter in place of the output, and
+/// one whose kept output is no regular file that can be read has [`UNREADABLE`]. A step with no
+/// result and no output after the first one that is not green is taken as never run and not sent.
 pub(crate) fn tell_ends(
     to: &Sender<Told>,
     (unit, commit): (&str, &str),
     folder: &Path,
     (gate, unstarted): (&Gate, &[Unstarted]),
 ) {
+    let first = gate.steps.iter().position(|step| step.exit != Some(0));
     for (index, step) in gate.steps.iter().enumerate().filter(|(_, step)| step.exit != Some(0)) {
         let missed = unstarted
             .iter()
             .find(|missed| step.exit.is_none() && missed.step == step.name);
         let tail = match missed {
-            Some(missed) => format!("step did not start: {}", missed.text),
+            Some(missed) => format!("{NOT_STARTED}{}", missed.text),
             None => match tail(&folder.join(output_of(cfg!(windows), index)), ENDED_BYTES) {
                 Ok(tail) => tail,
-                Err(_) => continue,
+                // The gate stopped before this step: it is planned only.
+                Err(_) if step.exit.is_none() && first != Some(index) => continue,
+                Err(_) => UNREADABLE.to_owned(),
             },
         };
         let (unit, commit, step, exit) = (unit.to_owned(), commit.to_owned(), step.name.clone(), step.exit);

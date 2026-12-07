@@ -33189,7 +33189,7 @@ what = """Add templates/default-system/tools/eslint/ with package.json (exact ve
 id = "U-3000"
 item = "P-092"
 title = "The prepare step gives a TypeScript project the pinned eslint when node is present (R-158)"
-deps = ["U-2997", "U-2999"]
+deps = ["U-2997", "U-3049"]
 files = ["crates/kapel-runs/src/local.rs", "crates/kapel-runs/src/sandbox.rs"]
 size = 100
 check = "cargo test -p kapel-runs"
@@ -33275,7 +33275,7 @@ what = """Review note: the slash test of /word runs against the sample, which ig
 id = "U-3008"
 item = "P-092"
 title = "With weakening_check off, no weakened-tests review is asked and the journal says it was off (R-157)"
-deps = ["U-2995"]
+deps = ["U-3040"]
 files = ["crates/kapel/src/wire_weakening.rs"]
 size = 60
 check = "cargo test -p kapel"
@@ -33312,3 +33312,1106 @@ files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card.rs
 size = 100
 check = "cargo test -p kapel-tui"
 what = """On the page of a work (pages/work.rs) and of a finished work (pages/work/finished.rs) a key (x, with a key hint) asks for one text entry '<rule id> <what happened>' and calls a new CardSource method report_violation(project, rule, place = the unit id, text) (default refuses; Live sends Action::ReportViolation and shows the words of a refusal, which name the known ids; sample accepts). A missing part says the usage and sends nothing. Locales card en and ru. Test that fails before: the keys on a unit page send the action."""
+
+# Item added by a sub-center for the center: SC-149: creation steps and plan gaps of the re-audit
+[[item]]
+id = "P-093"
+title = "Creation steps ask and check what the requirements chain needs"
+parent = ["R-026", "R-027", "R-028", "R-029", "R-140", "R-146", "R-151", "R-154", "R-156"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-093: SC-149: creation steps and plan gaps of the re-audit
+
+[[unit]]
+id = "U-3012"
+item = "P-093"
+title = "The base version reviewer runs on the project's connection"
+deps = []
+files = ["crates/kapel/src/wire_basereview.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_rebaseline.rs"]
+size = 90
+check = "cargo test -p kapel basereview"
+what = """R-140: the Base version review session (first baseline and re-baseline) is started without a connection and not under the project's login. Give its session record the connection of the project for this device (kapel_wire::sessionconn::on_connection), name it in the journaled session_created event, apply the connection's chosen model and effort (connectionstart::apply_choice, as other sessions do) and run the reviewer program under the login folder of that connection (kapel_wire::connectionlife::connection_dirs from the journal; the variable is set the same way host.rs log_in does it for a local session). Test: a project with a connection and a login folder; the stand-in reviewer sees CLAUDE_CONFIG_DIR and the journaled event names the connection."""
+
+[[unit]]
+id = "U-3013"
+item = "P-093"
+title = "The first baseline waits for the owner's word on each view requirement"
+deps = ["U-3012"]
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_projectcli.rs", "crates/kapel/src/stepkeeper.rs", "crates/kapel/src/wire_rebaseline.rs"]
+size = 100
+check = "cargo test -p kapel -- view base"
+what = """R-026: the Base version step makes the first baseline without the owner's yes on the requirements with Origin "owner's view". Use kapel_reqs::view::waiting: while any such record has no yes on its current text, no reviewer starts and the step does not pass. Records with no View word at all are asked in Notifications, one yes/no item each (wire_rebaseline::raise_waiting); a record the owner said no to is not asked again for the same text, the step is refused naming it and the owner's reason so the creation session changes it. The step keeper must raise the items also when the Base version step becomes next right after the step before it passed (not only when a session is due). Requirements of other origins raise no item. Test: one view and one derived requirement: one item, no review; after yes the step passes."""
+
+[[unit]]
+id = "U-3014"
+item = "P-093"
+title = "A stack word that names another option refuses the recorded decision"
+deps = []
+files = ["crates/kapel-project/src/stack.rs"]
+size = 80
+check = "cargo test -p kapel-project stack"
+what = """R-029: the owner may choose any offered option or say pick it yourself. In the stack record: the latest stack word (not a no) whose text equals the name of an offered option means the owner chose that option, so the record is chosen only when its decision is the owner's decision on that option; a word whose text is `Pick it yourself` means the record is chosen only with a pick_it_yourself decision; any other text (a plain yes) accepts the recorded decision as now. Add a public method that says in one plain sentence what the record must say when it disagrees with the word (for example: the owner chose Go: write decision = { owner = { option = 1 } }), none otherwise. Tests for each case."""
+
+[[unit]]
+id = "U-3015"
+item = "P-093"
+title = "The stack question carries its options and their comparison"
+deps = ["U-3013", "U-3014"]
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/wire_projectcli.rs"]
+size = 90
+check = "cargo test -p kapel stack"
+what = """R-029: the stack notification is a bare yes or no titled with the context and the recommended name. Raise it as a StackChoice item whose options are the names of the offered options followed by `Pick it yourself` (build the item directly: the question constructor stops at three options), recommended = the record's recommendation, and whose title holds the context and one line per option, `name: comparison`, the recommended one marked. A refusal of the Stack step because of StackRecord's disagreement sentence tells that sentence to the creation session and raises no new item. Test the item's options and title, and the disagreement case."""
+
+[[unit]]
+id = "U-3016"
+item = "P-093"
+title = "A fresh agent reviews the structure"
+deps = ["U-3015"]
+files = ["crates/kapel/src/wire_basereview.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/stepattempt.rs"]
+size = 100
+check = "cargo test -p kapel structure"
+what = """R-027: only the requirements are reviewed by a fresh agent; the structure is not. At the Structure step, after the file is complete and only when the step is next, a fresh reviewer with no tools (same way and same conditions as the requirements review: is it more complex than needed now, do not touch style) judges the two diagrams against the requirements; its session is journaled like the base version review and runs on the project's connection. A fail refuses the step with the reasons; a reviewer that gives no verdict is retried as for the base version. Test with a stand-in reviewer: fail refuses with reasons, pass records the step and the session."""
+
+[[unit]]
+id = "U-3017"
+item = "P-093"
+title = "The structure review has a round limit and the owner can accept"
+deps = ["U-3016"]
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/stepkeeper.rs", "crates/kapel/src/basereviewrounds.rs"]
+size = 100
+check = "cargo test -p kapel structure"
+what = """R-027, R-048: a structure review that keeps failing must reach the owner as the base version review does. Count its failed rounds in the journal (an event kind of its own, bound to the hash of the structure file), with the same setting base_review_rounds; at the limit no new reviewer starts and a yes/no item asks the owner to accept the structure as it is, with the last reasons; a yes bound to that hash passes the step, a changed file needs a new review. Test: failures up to the limit raise one item; yes passes the step."""
+
+[[unit]]
+id = "U-3018"
+item = "P-093"
+title = "The wording lists follow the language of the requirements by default"
+deps = ["U-3017"]
+files = ["crates/kapel-wire/src/reqwording.rs", "crates/kapel/src/wire_steps.rs", "crates/kapel/src/defaultsystem.rs", "crates/kapel/src/defaultreq.rs", "templates/default-system/settings/req_wording_language.toml"]
+size = 90
+check = "cargo test -p kapel-wire reqwording"
+what = """R-156: the setting req_wording_language defaults to english instead of the language of the project's requirements. Make the shipped default the word `project`, meaning: take the language from the requirements text (russian when most of its letters are Cyrillic, written as a code point range in the source, else english); a named language works as before. Also pass the project's `languages` (project file) to the list choice together with the chosen stack option's name, so per-stack lists apply when the option is named differently (R-146). Tests for both languages and for the languages list."""
+
+[[unit]]
+id = "U-3019"
+item = "P-093"
+title = "The creation step texts ask for view origins, languages, sensitive paths and change fields"
+deps = []
+files = ["crates/kapel/src/stepnotes.rs"]
+size = 80
+check = "cargo test -p kapel stepnotes"
+what = """In the step notes: (1) requirements: what the owner told about how the product works or looks gets `Origin: owner's view` and the owner is asked to confirm each such record; everything else is `Origin: derived` (R-026). (2) structure: also write `sensitive_paths` (relative files or folders ending in a slash whose change needs the closest checks; an empty list when none) into .kapel/project.toml before the structure file (R-154). (3) skeleton: write `languages` of the chosen stack, lower case (rust, python, typescript), into .kapel/project.toml (R-146), and drop the sentence asking to copy the commands as [[gate]] steps (the gate is derived from skeleton.toml). (4) plan: each unit has kind (fix, feature or breaking) and, when users see the change, change and change_group (the groups of Keep a Changelog as the plan parser spells them); put them in the example, which must still parse (R-151, R-159). Test each text."""
+
+[[unit]]
+id = "U-3020"
+item = "P-093"
+title = "Cut parts keep the kind of change of the cut unit"
+deps = []
+files = ["crates/kapel-wire/src/centerplan.rs"]
+size = 50
+check = "cargo test -p kapel-wire centerplan"
+what = """R-151: the parts of a cut lose kind, change and change_group, so they count as fix and only the patch number grows. Every part of a cut gets the kind of the cut unit; the change line and its group go to the last part only, so the list of changes has it once. Composed units stay as they are. Test."""
+
+[[unit]]
+id = "U-3021"
+item = "P-093"
+title = "The owner's choice on the stack question is recorded"
+deps = []
+files = ["crates/kapel-pages/src/answer.rs"]
+size = 70
+check = "cargo test -p kapel-pages answer"
+what = """R-029: an item of a template step is answered only by yes or no and its options are dropped. For a StackChoice item with options a choice reply keeps the options and records the owner's stack word with the chosen option's name as its text and no verdict (an index outside the options is refused); yes and no replies work as now. Test both a choice and a no."""
+
+[[unit]]
+id = "U-3022"
+item = "P-093"
+title = "A committed change of the requirements makes a new baseline by itself"
+deps = []
+files = ["crates/kapel/src/viewrebase.rs"]
+size = 90
+check = "cargo test -p kapel viewrebase"
+what = """R-028: a requirement change that is not a confirmed view change makes no baseline unless the command line is run. The re-baseline desk also starts when a baseline exists, the requirements text differs from the last baseline's and the requirements file has no uncommitted change in git (so a file being edited is not reviewed): what = `requirements changed`, why = the subject of the last commit that touched the file. A pending confirmed view keeps its own what and why. The same text is tried once, as now. Test: a committed edit gives baseline two with that why; an uncommitted edit gives none."""
+
+# Item added by a sub-center for the center: SC-153: follow-ups of SC-144 and SC-147
+[[item]]
+id = "P-094"
+title = "Follow-ups of the new project path and center paths"
+parent = ["R-087", "R-090"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-094: SC-153: follow-ups of SC-144 and SC-147
+
+[[unit]]
+id = "U-3023"
+item = "P-094"
+title = "A red gate step with unreadable output is still told"
+deps = []
+files = ["crates/kapel/src/findingsjournal.rs", "crates/kapel/src/gatenotice.rs"]
+size = 45
+check = "cargo test -p kapel"
+what = """In tell_ends (findingsjournal) a step that ended red or with no result is skipped when its kept output cannot be read, so no event and no notification follow. Send it all the same, with a text in place of the output saying that the output of the step could not be read, so gate_step_output is journaled and the owner notification is raised. Test: a red step with no output file (and one whose output is not a regular file) raises the notification with that text."""
+
+[[unit]]
+id = "U-3024"
+item = "P-094"
+title = "A different failure of the same gate step is told again"
+deps = ["U-3023"]
+files = ["crates/kapel/src/gatenotice.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """gatenotice::tell raises one notification per project, unit and step, ever. Keep that for the same failure, and tell a different failure of the same step again. The notification id gets a stable fingerprint of the failure (the fingerprint must not depend on the Rust version; no new dependency is needed): the sorted names of the failing tests when the output names them (cargo lines 'test NAME ... FAILED', the indented names of a 'failures:' block, lines 'test-outcome: NAME | fail'); otherwise whether it was red or no result plus the shown last lines with every word that holds a digit dropped, so timings, commit ids and folder numbers do not make a repeat look new. Tests: the same failure with another timing is told once; other failing tests are told again; a failure seen earlier is not told a third time. Applies to the Skeleton step notification too."""
+
+[[unit]]
+id = "U-3025"
+item = "P-094"
+title = "The sub-center prompt names AskUserQuestion as not callable"
+deps = []
+files = ["crates/kapel-wire/src/subcenterhandoff.rs"]
+size = 10
+check = "cargo test -p kapel-wire"
+what = """The common rules in the sub-center hand-over text must say that the sub-center may not call AskUserQuestion (it goes to the center instead). Extend the existing prompt test."""
+
+[[unit]]
+id = "U-3026"
+item = "P-094"
+title = "A system counter declares what it counts and over which window"
+deps = []
+files = ["crates/kapel-system/src/counterbody.rs", "crates/kapel-system/src/lib.rs", "crates/kapel-system/src/system.rs", "crates/kapel-system/src/edit.rs", "crates/kapel-system/src/authored.rs", "crates/kapel/src/systemprompt.rs"]
+size = 100
+check = "cargo test -p kapel-system -p kapel"
+what = """R-090. The TOML body of a system counter part must declare, besides threshold and action: event (the journal event kind it counts, not blank), an optional filter (a table of event data keys to the string values they must have) and window_days (0 means the whole journal). Put the parsed body in a new public module counterbody of kapel-system with a parse function that returns the refusal reason; check_counter uses it. Replay of stored systems stays unchecked. Update the example counter of the system prompt, its text and every test body to the new form. Tests: a body without event or window_days is refused; a full one with a filter is read."""
+
+[[unit]]
+id = "U-3027"
+item = "P-094"
+title = "The shipped system and restore run the counter check"
+deps = ["U-3026"]
+files = ["crates/kapel-system/src/shipped.rs", "crates/kapel-system/src/restore.rs", "crates/kapel-system/src/store.rs"]
+size = 70
+check = "cargo test -p kapel-system"
+what = """R-090. shipped::created and SystemStore::restore_previous do not run check_counter. Both must refuse a counter that is not complete (the shipped record through the same store error as creation; restore with a refusal that names the counter, leaving the store unchanged). Replay of stored journals must still not check counters. Tests for both refusals."""
+
+[[unit]]
+id = "U-3028"
+item = "P-094"
+title = "The program counts system counters and records a reached threshold"
+deps = ["U-3026"]
+files = ["crates/kapel-wire/src/systemcounters.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-090. New module systemcounters in kapel-wire: for each counter of the project's current system whose body parses (kapel-system counterbody; others are skipped), count the project's journal events of the declared kind whose data matches the filter, that are inside the window (window_days back from a given now in milliseconds, 0 = all) and later than the last counter_reached of this counter. At the threshold record one counter_reached event with data counter (the id prefixed 'system:'), threshold, count, action, to = center, result = due. Use kapel-env Counter/countersignal where it fits; nothing goes to the owner's inbox. Tests: below threshold nothing; at threshold one record; repeated call records nothing; old events outside the window and non-matching data are not counted."""
+
+[[unit]]
+id = "U-3029"
+item = "P-094"
+title = "A reached system counter is a center case with its action"
+deps = ["U-3028"]
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerfacts.rs", "crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/centerapply.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-090. A counter_reached event with result = due becomes an open center case (a new case kind, for example counter_due) until handled, like the refused counter case. Its case text names the counter, the count, the threshold and the recorded action, and asks the center to carry the action out. The center's answer closes the case the same way it closes a refused counter case. No inbox item for the owner. Tests: the case appears with the action in its text and is closed by an answer."""
+
+[[unit]]
+id = "U-3030"
+item = "P-094"
+title = "The core counts system counters before it picks a center case"
+deps = ["U-3029"]
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-090. Call the kapel-wire systemcounters count for the project in the center desk before it reads the open cases, so a reached threshold is recorded and becomes a case by itself. A failure of the count is written to stderr and does not stop the desk. Test through the desk: events at the threshold of a counter of the current system produce the counter_reached record."""
+
+[[unit]]
+id = "U-3031"
+item = "P-094"
+title = "The center may name the project's own code rules in a violation"
+deps = []
+files = ["crates/kapel/src/wire_rules.rs", "crates/kapel-wire/src/centeracts.rs"]
+size = 90
+check = "cargo test -p kapel -p kapel-wire"
+what = """R-087. The center path accepts only rule ids of the project's system. When the code rules are checked at start (check_rules in wire_rules), journal the ids of the rules that come from the project's code_rules files (not the built-in ones) in an event project_code_rules, only when the list differs from the last recorded one (an empty list is recorded only after a non-empty one). violated_once in centeracts adds the ids of the last such event of the project to the known ids. Tests: the event is written once; a violation of an own rule is accepted; an unknown id is still refused and the list of known ids names the own ones."""
+
+[[unit]]
+id = "U-3032"
+item = "P-094"
+title = "Refused check marks and violations are told in plain words"
+deps = ["U-3031"]
+files = ["crates/kapel-env/src/helpcount.rs", "crates/kapel-env/src/violation.rs", "crates/kapel-env/src/change.rs", "crates/kapel-env/src/declaredchange.rs", "crates/kapel-wire/src/helpwire.rs", "crates/kapel-wire/src/declaredlog.rs", "crates/kapel-wire/src/centeracts.rs", "crates/kapel-pages/src/helpaction.rs"]
+size = 100
+check = "cargo test -p kapel-env -p kapel-wire -p kapel-pages"
+what = """Refusal texts that the owner or the center reads must use plain words, never Debug names such as MoreMarksThanTriggers or OwnerWordRequired. Give Display to MarkError, ViolationError and HelpError (and fix any Display of the declared setting refusal or the guard change error that prints Debug names), and use it in helpaction and in centeracts instead of the Debug format. Tests assert the texts in words and that no variant name appears."""
+
+[[unit]]
+id = "U-3033"
+item = "P-094"
+title = "Refused owner words and answers are told in plain words"
+deps = ["U-3032"]
+files = ["crates/kapel-word/src/word.rs", "crates/kapel-word/src/inbox.rs", "crates/kapel-wire/src/itemoutcome.rs", "crates/kapel-pages/src/answer.rs", "crates/kapel-pages/src/ownerword.rs", "crates/kapel-pages/src/planoutcome.rs", "crates/kapel-pages/src/stepword.rs", "crates/kapel-pages/src/declared.rs"]
+size = 100
+check = "cargo test -p kapel-word -p kapel-wire -p kapel-pages"
+what = """Refusals shown to the owner must use plain words, never Debug names such as OwnerWordRequired. Give Display to the errors of kapel-word (word and inbox errors) that reach a refusal, and use it in the answer, ownerword, planoutcome, stepword and declared pages instead of the Debug format (also the step name in 'waits for no word', and the item outcome error). A test per refusal family asserts the words."""
+
+[[unit]]
+id = "U-3034"
+item = "P-094"
+title = "Refused remarks, withdrawals and view changes are told in plain words"
+deps = ["U-3096", "U-3029"]
+files = ["crates/kapel-wire/src/owneritems.rs", "crates/kapel-wire/src/withdraw.rs", "crates/kapel-wire/src/status.rs", "crates/kapel-wire/src/centerapply.rs", "crates/kapel-pages/src/remarkaction.rs", "crates/kapel-pages/src/withdrawunit.rs", "crates/kapel-pages/src/viewaction.rs"]
+size = 100
+check = "cargo test -p kapel-wire -p kapel-pages"
+what = """Refusals shown to the owner must use plain words, never Debug names. Give Display to the errors behind the remark, unit withdrawal and view change pages (owner item, withdrawal, move record, center apply errors as far as they reach a refusal) and use it in remarkaction, withdrawunit and viewaction instead of the Debug format. Tests assert the words."""
+
+[[unit]]
+id = "U-3035"
+item = "P-094"
+title = "System errors have plain word texts"
+deps = ["U-3027"]
+files = ["crates/kapel-system/src/system.rs", "crates/kapel-system/src/store.rs", "crates/kapel-system/src/replay.rs", "crates/kapel-system/src/record.rs", "crates/kapel-wire/src/systemword.rs"]
+size = 100
+check = "cargo test -p kapel-system -p kapel-wire"
+what = """Give Display with plain words (naming the system, part or rule concerned, never Debug names) to SystemError, StoreError, ReplayError and AuthorError of kapel-system and to LiveError of the kapel-wire systemword module; nested errors are told in words too. Tests assert the texts."""
+
+[[unit]]
+id = "U-3036"
+item = "P-094"
+title = "Refused system actions are told in plain words"
+deps = ["U-3100", "U-3034"]
+files = ["crates/kapel-pages/src/systemactions.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/create.rs", "crates/kapel-pages/src/norms.rs", "crates/kapel-pages/src/connect.rs", "crates/kapel-pages/src/systempage.rs", "crates/kapel-pages/src/envpage.rs", "crates/kapel/src/pagescreation.rs"]
+size = 80
+check = "cargo test -p kapel-pages -p kapel"
+what = """Use the plain word texts of the system errors in every refusal or notice the owner sees: systemactions, backend, create, norms, connect, systempage and envpage pages and the connection and system messages of pagescreation, instead of the Debug format. A test asserts one refusal in words."""
+
+[[unit]]
+id = "U-3037"
+item = "P-094"
+title = "A failed gift upload to a Windows device names the gift file"
+deps = []
+files = ["crates/kapel/src/ownersessionssh.rs", "crates/kapel/src/pagescreationssh.rs", "crates/kapel/src/remotelaunch.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """When the upload of the files of a Windows session fails, the owner reads 'the upload of the launcher failed' even when a gift file failed. The failure text must name the file that failed (its file name only, no ssh output where it is hidden today): the gift file for a gift, the launcher for the launcher. Apply to owner sessions and creation sessions. Tests against the stand-in ssh."""
+
+# ---------- units added by a sub-center for item P-066: SC-148 review note of U-2983 (R-051)
+
+[[unit]]
+id = "U-3038"
+item = "P-066"
+title = "A fast-channel release check that finds the limiter busy is run again later"
+deps = []
+files = ["crates/kapel/src/wire_versions.rs", "crates/kapel/src/fullrunner.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-152, R-072. Review note. When publishing with release_files all and a release check does not run because the limiter is busy (`StepOutput.limiter_busy`), it is not reported as a red check: the full runner remembers the version whose files are still to be kept and tries again on a later pass, without blocking, until the check runs (green: the files are kept and recorded once; red: the reason is printed and nothing more is tried). The stable answer gives the owner a sentence saying the limiter is busy instead of a red check. Test with a limiter that is busy once and then free."""
+
+# ---------- cut of U-2987 by the center: gate red: a test of seed in the kapel crate lists the committed files and is outside the unit's files. U-2987 dropped; its draft is on unit/U-2987.
+
+[[unit]]
+id = "U-3039"
+item = "P-092"
+title = "A new project holds the decision record template and the sample performance requirement (R-161)"
+deps = []
+files = ["crates/kapel-project/src/projectseed.rs", "templates/default-system/project/decision-record.md", "templates/default-system/project/performance-requirement.md", "crates/kapel/src/seedfolder.rs"]
+size = 50
+check = "cargo test -p kapel-project -p kapel"
+what = """seed_files gives two more files: docs/decisions/0000-template.md and docs/samples/performance-requirement.md, texts under templates/default-system/project/ read with include_str!; the sample is not put into docs/requirements.md. Also update the expected file list of the test a_repository_keeps_its_branch_files_and_uncommitted_work in seedfolder.rs. Draft: the dropped unit's code is on branch unit/U-2987 (`git show unit/U-2987:<path>`); it is complete except that test."""
+
+# ---------- cut of U-2995 by the center: gate red: six tests in reviews.rs rely on the old silent pass and the file was not in the unit. U-2995 dropped; its draft is on unit/U-2995.
+
+[[unit]]
+id = "U-3040"
+item = "P-092"
+title = "An unreadable diff leaves the weakened-tests check without a result (R-054)"
+deps = []
+files = ["crates/kapel/src/wire_weakening.rs", "crates/kapel/src/reviews.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """weakening_lines returns Result and next() returns an error 'the weakened-tests check has no result: <reason>' when the unit's diff cannot be read, so the unit does not pass. Six tests in reviews.rs use a nonexistent repository with made-up commits and expect Gated: give their context a real small test repository (a shared helper), without weakening what they assert and without changing product code of reviews.rs. Draft: the dropped unit's code is on branch unit/U-2995 (`git show unit/U-2995:<path>`)."""
+
+# ---------- units added by a sub-center for item P-093: SC-149: two blockers of the live check of a new Python project
+
+[[unit]]
+id = "U-3041"
+item = "P-093"
+title = "A not relevant line counts wherever it stands outside a requirement field"
+deps = []
+files = ["crates/kapel-reqs/src/topics.rs"]
+size = 30
+check = "cargo test -p kapel-reqs topics"
+what = """R-148: a `Not relevant: <topic>: <reason>` (or `Gap:`) line written after the last requirement is ignored, because a requirement block only ends at a `## ` heading. Such a line that starts at column 0 counts as a loose line wherever it stands in the requirements file, also after the last requirement block or between blocks. Requirement fields (lines starting with `- `) are unchanged. Test that fails before the fix: the line after the last requirement marks the topic not relevant."""
+
+[[unit]]
+id = "U-3042"
+item = "P-093"
+title = "A creation session that ends its turn without a change is told the refusal again"
+deps = []
+files = ["crates/kapel/src/stepmail.rs", "crates/kapel/src/stepkeeper.rs"]
+size = 70
+check = "cargo test -p kapel -- stepmail stepkeeper"
+what = """R-109, R-124: when the creation session ends its turn and nothing changed (same main tip and owner words), the keeper does not run the attempt and sends nothing, and a refusal with an already told text is never sent again, so the project stalls. Keep the last refusal text; when an attempt is refused, or skipped as unchanged after a turn end, send that refusal with the step note again, at most 3 times in all for one distinct text (so two silent sessions cannot loop for ever). The failed reviewer retry keeps its say-once rule. Test that fails before the fix: refused, then a turn ends with no change: the message is queued again, and not a fourth time."""
+
+[[unit]]
+id = "U-3043"
+item = "P-093"
+title = "A Skeleton step refused by a busy limiter is tried again"
+deps = []
+files = ["crates/kapel/src/skeletonrun.rs", "crates/kapel/src/stepattempt.rs"]
+size = 60
+check = "cargo test -p kapel -- skeletonrun stepattempt"
+what = """R-072, R-109: a run limiter that is busy is no result, but the Skeleton step ends as refused and is never retried. A skeleton part or system check that did not run because the limiter was busy (the run report's limiter_busy) says so in its note with one fixed text, and the step attempt with that text is a Retry (the keeper tries again after its pause, as for a reviewer that gave no verdict), not a refusal and no owner notice. Test that fails before the fix: a limiter that exits with its busy code gives Retry."""
+
+# Item added by a sub-center for the center: SC-154: units given out without dependencies, and a stuck unit that loops between center and executor
+[[item]]
+id = "P-095"
+title = "A plan states its dependencies and a unit without movement is held at its limit"
+parent = ["R-037", "R-048"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-095: SC-154: units given out without dependencies, and a stuck unit that loops between center and executor
+
+[[unit]]
+id = "U-3044"
+item = "P-095"
+title = "the unit counter counts a run with nothing handed in"
+deps = []
+files = ["crates/kapel-wire/src/unitcounter.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """In a live build one unit got 33 executor sessions: unit_counter counts only red gates, rejected reviews and failed merges, so a run that ends with the event executor_gave_up or executor_unclear (both precede run_finished) never reaches the threshold. Count each such run as one failed attempt of the unit (failed step names no_hand_in and unclear; at most one failure per run). An owner's answer restarts the failures: an inbox_item_answered event whose data.unit_to_release is this unit and whose data.item_id is the id of an inbox_item_added of this project clears the failures, the since_cut list and the pending action (cuts stay). Tests: three runs with executor_gave_up give CutFiner with the default threshold; one with unclear counts too; after the owner's answer the action is Continue; an answer about another project's item changes nothing."""
+
+[[unit]]
+id = "U-3045"
+item = "P-095"
+title = "at its limit a unit without a result is held and the owner is told once"
+deps = ["U-3044"]
+files = ["crates/kapel-wire/src/gated.rs", "crates/kapel-wire/src/counteract.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """After a run ends through no_hand_in or unclear in gated.rs, read unit_counter. When its action is not Continue the unit is held: its status is Stuck (for unclear too, instead of WaitsAnswer; the question event is still recorded), one program event unit_held (data: reason no_hand_in or unclear, failures) is recorded, and one inbox item is recorded for the owner (kind CenterQuestion, waits_unit the unit, subject the unit, a title naming the unit and the number of runs without a result, options: cut it finer, defer it, answer and run it again), unless an item of this hold still waits. For a due cut also record cut_finer_due as counteract does. Test, red before this change: a loop of NoHandIn, then apply_rework of the stuck case, then give-out, repeated ten times, queues no more runs than the threshold (3 by default), and the journal holds exactly one unit_held and one inbox_item_added; the later reworks are refused."""
+
+[[unit]]
+id = "U-3046"
+item = "P-095"
+title = "the owner's answer on a held unit reaches the center and the center asks no second time"
+deps = ["U-3045"]
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerask.rs", "crates/kapel-wire/src/centerfacts.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """A held unit (event unit_held) has its one stuck case. When the owner answers the held item (inbox_item_answered with data.unit_to_release equal to the unit, after the unit_held event) and no center_decision of the unit follows the answer and the unit is not done, merged or dropped, the open case of the unit is Answered (centercase.rs, case_of). Before the answer the stuck case stays as it is. While the held item waits, apply_ask of a case of that unit is refused with a reason that says the owner already has the question and the center may cut the unit or withdraw it. Add unit_held to the facts the center reads in centerfacts.rs. Tests for each of the three."""
+
+[[unit]]
+id = "U-3047"
+item = "P-095"
+title = "the plan step makes the plan state its dependencies"
+deps = []
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/stepnotes.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """In a live build a plan of six units had no deps at all: the unit that ran the whole test suite was given out together with the units that wrote the code and tests. (1) The Plan step in wire_steps.rs refuses a plan where two units name overlapping files (the same path, or one path a folder that holds the other) and neither depends on the other, directly or through other units; the refusal names both units and the path and says to add the one it builds on to deps. (2) The plan text PLAN_EVIDENCE in stepnotes.rs says: units without a dependency between them are built at the same time, each in its own branch that does not hold the others' code; a unit that imports, calls, runs or tests what another unit writes, a check of the whole test suite included, names that unit in deps. Its example shows two units where the second names the first in deps. Tests: a plan with a folder holding another unit's file and no dependency is refused; with a direct or transitive dependency it passes."""
+
+# ---------- cut of U-2999 by the center: center item first (second live check, finding G7): the bandit venv fix goes before the eslint install in the same file. U-2999 dropped; cut before work.
+
+[[unit]]
+id = "U-3048"
+item = "P-092"
+title = "The installed bandit runs inside the gate sandbox (R-158)"
+deps = ["U-2998"]
+files = ["crates/kapel-runs/src/toolinstall.rs", "crates/kapel-runs/src/sandbox.rs", "crates/kapel-runs/src/local.rs"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """The bandit venv made by uv links its python to a uv-managed interpreter under the user's data folder, which the gate sandbox does not show, so the step is red with 'cannot execute: required file not found'. Build the venv from the system python3 under /usr when it exists (uv venv --python <that path>, or python3 -I -m venv without uv). If the device has only a uv-managed python, the sandbox shows that interpreter's install folder read-only (resolve the venv python link). An existing copy whose python is not reachable in the sandbox is made again. Write tests that fail before the fix."""
+
+[[unit]]
+id = "U-3049"
+item = "P-092"
+title = "A pinned eslint with the default security rules can be installed into the project store (R-158)"
+deps = ["U-3048"]
+files = ["crates/kapel-runs/src/toolinstall.rs", "templates/default-system/tools/eslint/"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """Add templates/default-system/tools/eslint/ with package.json (exact versions of eslint, typescript-eslint, typescript), package-lock.json generated by the real npm (npm install --package-lock-only, never by hand; it holds integrity hashes) and a minimal eslint.config.mjs with security rules for js and ts files (no-eval, no-implied-eval, no-new-func, no-script-url; no type-aware rules). kapel-runs toolinstall gets install_eslint: writes these files into <tools>/eslint-<version>, runs npm ci --ignore-scripts --no-audit --no-fund there with an isolated environment, marks done last; refuses a link, remakes a half made copy. Tests with a fake runner."""
+
+# ---------- units added by a sub-center for item P-094: SC-153: center added from the second live check (limiter wait items, center shell)
+
+[[unit]]
+id = "U-3050"
+item = "P-094"
+title = "A busy run limiter is an owner item only after 30 minutes, with the reason"
+deps = ["U-3024"]
+files = ["crates/kapel-runs/src/local.rs", "crates/kapel-runs/src/winstep.rs", "crates/kapel/src/gatenotice.rs", "crates/kapel/src/findingsjournal.rs"]
+size = 100
+check = "cargo test -p kapel-runs -p kapel"
+what = """Live check: every wait for the run limiter raised an owner item 'Gate has no result: ... step did not start:' with an empty reason, about 100 items. A busy limiter is not a notification. In kapel-runs, a step that did not start because the limiter was busy gets a text that begins with a public constant saying the run limiter is busy (with the exit code, then what the limiter printed, if anything); on Windows too where busy is known. Any other step that did not start never has an empty reason (say that nothing was printed). In the gate notification, a busy step raises no item until the same step of the same unit has not been able to start for 30 minutes (journal times of its gate_step_output records; a gate result of that unit with a real outcome of the step ends the wait), then it is raised once, with the reason. gate_step_output is still journaled each time. Do not change the gatejob or feed modules. Tests: a busy step gives no item at first and one item after 30 minutes with the reason."""
+
+[[unit]]
+id = "U-3051"
+item = "P-094"
+title = "Every center prompt says the center has no shell"
+deps = ["U-3029"]
+files = ["crates/kapel-wire/src/centerfacts.rs", "crates/kapel-wire/src/wavereview.rs", "crates/kapel-wire/src/reportcase.rs", "crates/kapel/src/viewdesk.rs"]
+size = 40
+check = "cargo test -p kapel-wire -p kapel"
+what = """Live check: center sessions still call Bash (44 requests under no rule). Every prompt of a center session (unit case, wave review, report case, view retelling) says that it has no shell: do not call Bash or PowerShell. Say it in one shared constant. Do not forbid AskUserQuestion for the center. Tests assert the sentence in the prompts."""
+
+# ---------- units added by a sub-center for item P-093: SC-149: creation-step findings of the second live check
+
+[[unit]]
+id = "U-3052"
+item = "P-093"
+title = "The skeleton note asks for the manifest and a placeholder that checks only the start"
+deps = ["U-3019"]
+files = ["crates/kapel/src/stepnotes.rs"]
+size = 30
+check = "cargo test -p kapel stepnotes"
+what = """In the Skeleton step note: a Python project writes its manifest pyproject.toml (the step refuses without it); the placeholder test checks only that the program's package can be imported or its version or help printed, never the exit code or output of a run without arguments or any other behaviour; the unit that builds the real behaviour deletes the placeholder test file and adds real tests (R-146, R-054). Test the text."""
+
+[[unit]]
+id = "U-3053"
+item = "P-093"
+title = "A Python skeleton without its manifest is refused"
+deps = []
+files = ["crates/kapel/src/wire_skeleton.rs"]
+size = 60
+check = "cargo test -p kapel wire_skeleton"
+what = """R-146, R-158: a Python skeleton with no pyproject.toml passes static analysis and dependency checks with nothing to analyse. When the project's languages name python (any letter case) or the main tip holds a tracked .py file, and the tip has no pyproject.toml at its root, the Skeleton step names the failed id `manifest:python (pyproject.toml is missing)` among the not green checks. Test with and without the file."""
+
+[[unit]]
+id = "U-3054"
+item = "P-093"
+title = "The Skeleton step adds the stack's ignore lines"
+deps = ["U-3043"]
+files = ["crates/kapel/src/skeletonignore.rs", "crates/kapel/src/stepattempt.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel skeletonignore"
+what = """The generated .gitignore lacks the stack's build leftovers, so executors are told `tree not clean` over __pycache__. Before the Skeleton step commits the folder, the program appends the lines .gitignore lacks, by the project's languages and the files present: python: __pycache__/ and .venv/ ; rust: target/ ; typescript: node_modules/ . Existing lines are kept, nothing is added twice. A new module with the lines, called from the step attempt. Test."""
+
+[[unit]]
+id = "U-3055"
+item = "P-093"
+title = "A changed text withdraws the older acceptance question"
+deps = ["U-3017"]
+files = ["crates/kapel/src/wire_projectcli.rs"]
+size = 70
+check = "cargo test -p kapel wire_projectcli"
+what = """When the requirements or the structure file changes, the older `accept it as it is?` item (subject base-version/<hash> or the structure review's equivalent) stays open next to the new one and accepting it moves nothing. When the step keeper raises items for these steps (also when there is nothing new to raise), withdraw every open item of the project whose subject has the same prefix and another hash (kapel_wire::inbox::withdrawn_event, reason: the text changed). Test: after a change only the item of the current text, if any, stays open."""
+
+[[unit]]
+id = "U-3056"
+item = "P-093"
+title = "The executor is told to replace the skeleton placeholder test"
+deps = []
+files = ["crates/kapel-sessions/src/start.rs"]
+size = 25
+check = "cargo test -p kapel-sessions start"
+what = """R-054: a deleted test whose file or name holds `skeleton` is not weakening when the same change adds a new test with a check, but the executor does not know it and leaves the placeholder, which then contradicts the new behaviour. Add one sentence to the executor's task: a test with skeleton in its file or test name is a placeholder; when your unit builds real behaviour it checked, delete it and add a real test in the same change. Test the task text."""
+
+# ---------- units added by a sub-center for item P-089: SC-146: window findings of the second live check SC-L5 (center)
+
+[[unit]]
+id = "U-3057"
+item = "P-089"
+title = "The missing tool notification offers its two answers in the core (SC-L5 G8)"
+deps = []
+files = ["crates/kapel-pages/src/notices.rs", "crates/kapel-pages/src/answer.rs"]
+size = 95
+check = "cargo test -p kapel-pages"
+what = """An open inbox item of a missing tool (id tool/<project>/<tool>, kind device_needed, kapel wire_toolmiss.rs) lists only 'Seen'. kapel-pages notices.rs: give it the options 'Install the tool' and 'Switch the check off' as a question. answer.rs: choice 0 records the owner's answer and closes the item as an acknowledged one; choice 1 takes the reply text as the owner's reason, refuses a blank one, and switches the setting static_analysis of the project off with that reason the same way declared::set does for the Norms page, then closes the item. Tests that fail before."""
+
+[[unit]]
+id = "U-3058"
+item = "P-089"
+title = "Switching a check off from Notifications asks the reason (SC-L5 G8)"
+deps = ["U-3057"]
+files = ["crates/kapel-tui/src/live/notices.rs", "crates/kapel-tui/src/data/notices.rs", "crates/kapel-tui/src/pages/notices.rs", "crates/kapel-tui/src/sample/notices.rs", "locales/tui/notices.en.toml", "locales/tui/notices.ru.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """For the missing-tool item (id inbox/tool/...) choosing the second answer ('Switch the check off') opens a text entry for the reason and sends it as the text of Reply::Choice with that index; a blank reason sends nothing. The footer or prompt says a reason is asked. Files live/notices.rs, data/notices.rs, pages/notices.rs, locales notices en and ru. Test that fails before."""
+
+[[unit]]
+id = "U-3059"
+item = "P-089"
+title = "Notifications show the whole text of an item (SC-L5 G8)"
+deps = ["U-3058"]
+files = ["crates/kapel-tui/src/pages/notices.rs"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """pages/notices.rs puts the first line of an item into one table cell, so a long text is cut off. Wrap the text at word boundaries so that all of it is readable at 80 columns and wider (use the real width if the page can know it). Test that fails before: the end of a long title is on the 80x24 screen."""
+
+[[unit]]
+id = "U-3060"
+item = "P-089"
+title = "The Notifications footer names the keys of the selected item (SC-L5 G10)"
+deps = ["U-3059"]
+files = ["crates/kapel-tui/src/pages/notices.rs"]
+size = 40
+check = "cargo test -p kapel-tui"
+what = """The footer always offers 1-9 and y/n; a view question wants a digit (a confirmation was lost this way) and a release takes only y or n. Show the digit hint only for an item answered by digits and the y/n hints only for an item answered by y/n, following the selected row. Test that fails before."""
+
+[[unit]]
+id = "U-3061"
+item = "P-089"
+title = "A free message answers the open part of a several-part question (SC-L5 16)"
+deps = []
+files = ["crates/kapel-tui/src/live/work.rs"]
+size = 60
+check = "cargo test -p kapel-tui"
+what = """live/work.rs send() turns a typed message into Reply::Text for a waiting question; the core refuses one text for several questions. With several questions, record the text as the answer of the first unanswered one (as answer() does with an option) and send Reply::Answers once all are answered; one question keeps today's path. Test that fails before."""
+
+[[unit]]
+id = "U-3062"
+item = "P-089"
+title = "A new project carries the owner's idea into the creation session's first prompt (SC-L5 15)"
+deps = ["U-2910", "U-3061"]
+files = ["crates/kapel-link/src/action.rs", "crates/kapel/src/pagescreation.rs", "crates/kapel/src/pagescreationssh.rs", "crates/kapel-pages/src/create.rs", "crates/kapel-tui/src/live/newproject.rs"]
+size = 70
+check = "cargo test -p kapel pagescreation"
+what = """Add `idea: String` (serde default, may be empty) to kapel-link NewProject; kapel pagescreation.rs prompt() (and the ssh creation if it builds its own) adds 'The owner's idea: <text>' when it is not blank. Every other place that builds NewProject only gets the new field (those files may be touched for that). Test that fails before: the first prompt holds the idea."""
+
+[[unit]]
+id = "U-3063"
+item = "P-089"
+title = "The new project form has an optional idea field (SC-L5 15)"
+deps = ["U-3062"]
+files = ["crates/kapel-tui/src/pages/newproject.rs", "crates/kapel-tui/src/data/newproject.rs", "crates/kapel-tui/src/live/newproject.rs", "crates/kapel-tui/src/sample/newproject.rs", "locales/tui/newproject.en.toml", "locales/tui/newproject.ru.toml"]
+size = 90
+check = "cargo test -p kapel-tui"
+what = """pages/newproject.rs and data/newproject.rs: an optional text field 'idea' in the form (typed like the name), sent in NewProject.idea by live/newproject.rs; empty is allowed. Locales newproject en and ru. Test that fails before: the typed idea reaches the action."""
+
+[[unit]]
+id = "U-3064"
+item = "P-089"
+title = "Ctrl+U clears a form field instead of typing u (SC-L5)"
+deps = ["U-2912", "U-3063"]
+files = ["crates/kapel-tui/src/keys.rs", "crates/kapel-tui/src/pages/mod.rs", "crates/kapel-tui/src/pages/newproject.rs", "crates/kapel-tui/src/pages/device_new.rs", "crates/kapel-tui/src/pages/harness_new.rs", "crates/kapel-tui/src/pages/new_session.rs"]
+size = 70
+check = "cargo test -p kapel-tui"
+what = """In a form field Ctrl+U types 'u'. A character with Ctrl must never enter a form field or a text entry as text; Ctrl+U clears the focused field or entry. Find the places: keys.rs and the form_key of the form pages. Test that fails before."""
+
+[[unit]]
+id = "U-3065"
+item = "P-089"
+title = "The norm clauses name the checks that hold them (SC-L5)"
+deps = []
+files = ["templates/default-system/norms/nist-sp-800-218.toml", "templates/default-system/norms/reproducible-build.toml", "templates/default-system/norms/wcag.toml", "crates/kapel/src/defaultsystem.rs"]
+size = 50
+check = "cargo test -p kapel defaultsystem"
+what = """The Norms page says 'text only' and 'held by checks 0' while checks run, because the clauses of templates/default-system/norms do not name the check elements (ids in kapel defaultsystem.rs and defaultrel.rs). Name them: nist-sp-800-218 PW.4.4 and RV.1.2 the dependency audit checks, PW.5.1 the secret search checks (keep sec-secrets), PW.7.2 the static analysis check, reproducible-build the locked-build check, wcag the ui accessibility check. Test that fails before: with default settings the security group counts clauses held by checks and every element a clause names exists."""
+
+# ---------- units added by a sub-center for item P-066: Center item for SC-148 from the second live window check: a no to a release makes no work item; a correction goes through the center
+
+[[unit]]
+id = "U-3066"
+item = "P-066"
+title = "A declined version is a case of the center, closed by an answer when nothing is to correct"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerfacts.rs", "crates/kapel-wire/src/centerapply.rs", "crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/centeranswer.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-081. New case kind `declined_version`: one open case per journal event `version_declined` (data version, reason) of the project, with the case unit `version:<number>`; a decision or a give-up on it closes it as for the other cases without a unit. Its prompt gives the version and the owner's reason and says: the owner said no to this version; decide whether something is to be corrected. This case accepts `answer` (the text says why nothing is changed) and records the decision. Say so in ANSWER_FORMAT. Nothing records `version_declined` yet; test with a hand-written event."""
+
+[[unit]]
+id = "U-3067"
+item = "P-066"
+title = "The center composes the correction of a declined version as a plan item with the version as parent"
+deps = ["U-3066"]
+files = ["crates/kapel-wire/src/centerapply.rs", "crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/centeranswer.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-081. The `declined_version` case also accepts `compose`: in one batch the program adds the plan item `fix-<number>` (title `Correct version <number>`, parent the version, view true, through `owneritems::record_owner_item`, role center) and the composed units under it, with the same checks of the units as for an uncomposed item; a refused unit records nothing. Say in ANSWER_FORMAT that this case accepts compose or answer. Test that the effective plan has the item with parent `version:<number>` and its units."""
+
+[[unit]]
+id = "U-3068"
+item = "P-066"
+title = "An owner no to a release records the word and creates no work item"
+deps = ["U-3067", "U-3038"]
+files = ["crates/kapel-wire/src/versionanswer.rs", "crates/kapel/src/wire_versions.rs", "crates/kapel/tests/owner_remark.rs"]
+size = 90
+check = "cargo test -p kapel-wire -p kapel"
+what = """R-081, R-082. Where `answer_version` now adds the correction item, it adds no plan item: it records the event `version_declined` (data version, reason; role program), once per owner word, and answers `Declined { version, reason }` instead of `Corrected`. The version stays where it is. The owner's sentence says the no is recorded and the center decides on a correction. Rollback and missing-setting paths are unchanged. Update the tests that expected the item (the versionanswer tests and owner_remark.rs: only the remark item is in the plan, and the declined event holds the reason)."""
+
+# ---------- units added by a sub-center for item P-081: SC-152: the real path of a safety-net hold, and the plan file read without a restart (second live check from the window)
+
+[[unit]]
+id = "U-3069"
+item = "P-081"
+title = "The safety-net item takes the parents of the held unit's item"
+deps = ["U-2972"]
+files = ["crates/kapel-wire/src/centersafety.rs"]
+size = 55
+check = "cargo test -p kapel-wire"
+what = """R-111, R-014, R-032. A safety-net item with parent R-111 is rejected by plan intake (kapel_wire::planview) in a project whose requirements have no R-111, so its units never run. In crates/kapel-wire/src/centersafety.rs: the parent of the item (and of its plan change) is the parent list of the plan item of the held unit (the unit of the safety_net_held event whose seq is case.seq, looked up in the plan view). Test: with requirements that hold only the held unit's parent, planview::view accepts the item and its units and rejects nothing."""
+
+[[unit]]
+id = "U-3070"
+item = "P-081"
+title = "end to end: a safety-net hold gets a center session and its test unit runs"
+deps = ["U-3069"]
+files = ["crates/kapel/tests/safety_net.rs"]
+size = 100
+check = "cargo test -p kapel --test safety_net"
+what = """R-111. Live check: a unit of an existing project held for a safety net got no center case, no item and no session, also after a restart. New test file crates/kapel/tests/safety_net.rs (linux, follow tests/compose.rs: sample project and stand-in claude, real build_driver and turns): an existing project whose history makes the file of its one unit a hot spot; after some turns the journal holds the hold, a safety_net_held event and a center session for that case; the stand-in answers DECISION: compose; the safety-net item is accepted (no rejection) and its unit is given out. Also: a journal that already holds only the refusal (a core restarted after the hold) opens the case. Fix in the code whatever the test shows is broken on this path (the case's unit field holds a file path, which has slashes)."""
+
+[[unit]]
+id = "U-3071"
+item = "P-081"
+title = "A running core reads a changed plan file without a restart"
+deps = []
+files = ["crates/kapel/src/planwatch.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/serve.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-031, R-098; second live check from the window: an edit of the plan file was read only after a core restart. New module crates/kapel/src/planwatch.rs: holds the path of the project's plan file and what was last read; its poll gives the newly parsed plan only when the file's content changed (look at the modification time and length first); a file that does not parse or is gone keeps the old plan and prints the error once per content. In crates/kapel/src/drive.rs the driver, at its turn, takes a changed plan as its new base and records the changes with kapel_wire::planjournal::record_plan_file, so the existing replan follows; crates/kapel/src/serve.rs gives the driver the watch where it builds it, and take_over takes the fresh one. Tests: the watch (changed, unchanged, broken); a unit added to the file of a running driver is given out without a rebuild."""
+
+# Item added by a sub-center for the center: SC-154: points 11 to 13 of the second live check from the window
+[[item]]
+id = "P-096"
+title = "Sessions are told what the gate runs and accepts: programs, the requirement mark, the limiter"
+parent = ["R-058", "R-149"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-096: SC-154: points 11 to 13 of the second live check from the window
+
+[[unit]]
+id = "U-3072"
+item = "P-096"
+title = "a refused check names the programs the device has"
+deps = []
+files = ["crates/kapel-wire/src/checkcmd.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """In a live build the refusal of a unit check starting with python was repeated 25 times: it did not say what is there. Add a public function in checkcmd.rs that returns the common build programs found on the PATH of this device, as one comma separated line, from a fixed list (python3, python, node, npm, cargo, go, make, pytest, pip, pip3, deno, bun, mvn, gradle, dotnet), using the same decision as known_word. The refusal of a first word that is no program adds: Programs on this device: <line>. When the refused word followed by 3 is found (python, pip) it also says: use `python3` instead. Tests."""
+
+[[unit]]
+id = "U-3073"
+item = "P-096"
+title = "the plan and center texts name the programs of the device"
+deps = ["U-3072", "U-3046", "U-3047"]
+files = ["crates/kapel/src/stepnotes.rs", "crates/kapel-wire/src/centerfacts.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """Use the public function of checkcmd.rs that lists the programs of the device (added by the unit before this one). The step note of the Plan and Skeleton steps in stepnotes.rs and the case prompt of the center in centerfacts.rs say: A check or gate command starts with a program of this device; programs on this device: <line>. Nothing is added when the list is empty. Tests for both texts."""
+
+[[unit]]
+id = "U-3074"
+item = "P-096"
+title = "the executor task gives the exact form of the requirement mark"
+deps = []
+files = ["crates/kapel-sessions/src/start.rs"]
+size = 40
+check = "cargo test -p kapel-sessions"
+what = """In a live build 33 gates were red on traceability although the executor task named the ids. The gate (trace_findings) reads only the lines the unit's change ADDS, in files of a test mark's language, for the text covers: followed by the ids. Reword requirements_line in start.rs: for every listed requirement whose Check is a test, this unit's commit must add, in a test file, a comment line of exactly the form `covers: R-001, R-002` (give all listed ids; show it with # for Python and // for Rust and TypeScript); a mark that is already in the file does not count, so add the line again next to the test this unit adds or changes. Test the wording with two ids."""
+
+[[unit]]
+id = "U-3075"
+item = "P-096"
+title = "the project's own build, lint and test steps run through the run limiter"
+deps = []
+files = ["crates/kapel-project/src/skeletongate.rs"]
+size = 40
+check = "cargo test -p kapel-project"
+what = """In a live build the project's own gate steps ran outside the run limiter: the session writes [[gate]] steps with heavy = false, and merge_owner replaces each derived step (heavy = true) by the owner's. merge_owner keeps every step that took a derived step's place heavy (the owner's run and timeout stay); the other owner steps keep their own mark. Test: an owner step test with heavy = false comes out heavy, an extra owner step stays as written."""
+
+# Item added by a sub-center for the center: SC-155: adding an existing project and archiving (second live check, G5 and G9)
+[[item]]
+id = "P-097"
+title = "An ordinary repository is added as an existing project; an archive stops the project at once"
+parent = ["R-111", "R-109", "R-134"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-097: SC-155: adding an existing project and archiving (second live check, G5 and G9)
+
+[[unit]]
+id = "U-3076"
+item = "P-097"
+title = "The program prepares an ordinary repository to be added as an existing project (R-111)"
+deps = []
+files = ["crates/kapel/src/adoptfolder.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """New module adoptfolder.rs: `adopt(folder) -> Result<bool, String>`. A folder that has .kapel/project.toml is left as it is (Ok(false)), but must load with load_project; its error is given without the folder path. A folder without it must be the top of a git repository with at least one commit on a branch; then seedfolder::seed writes the missing project files and commits them, the name being the folder name, and the answer is Ok(true). Refuses, before anything is written, with a short whole sentence (under 90 characters, no path): not a folder; not a git repository; the repository has no commit yet; the folder is inside another git repository; detached HEAD; .gitignore, plan/plan.toml or docs/requirements.md has uncommitted changes; an existing plan/plan.toml that is not a Kapel plan. Tests on temp repositories: an ordinary one gets the files and one commit and the code is untouched; each refusal writes nothing."""
+
+[[unit]]
+id = "U-3077"
+item = "P-097"
+title = "kapel register of kind existing accepts an ordinary repository (R-111)"
+deps = ["U-3076"]
+files = ["crates/kapel/src/wire_register.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """In wire_register.rs register_in: for ProjectKind::Existing call adoptfolder::adopt(folder) before the project is loaded, so both the stopped-core path and the running core accept an ordinary git repository; a refusal of adopt is the error. Test: register_in of an ordinary repository records the registration and the folder has .kapel/project.toml."""
+
+[[unit]]
+id = "U-3078"
+item = "P-097"
+title = "The creation session of an added existing project is told to recover it from the code (R-111)"
+deps = ["U-3077"]
+files = ["crates/kapel/src/existingprompt.rs", "crates/kapel/src/pagescreation.rs", "crates/kapel/src/lib.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """New module existingprompt.rs: the first prompt text for a project whose registration is ProjectKind::Existing: it is an existing project, change no code; read the code and its history; recover the description and the requirements from the code; besides docs/requirements.md write .kapel/recovered.toml, an array of tables `req` with id, text, mark (confirmed, assumed or gap) and code (a list of relative file paths, not needed for a gap), with a short example; the retelling is the recovered view the owner confirms; for stack, structure, skeleton and plan record what the repository already uses (skeleton: its real build, linter and test commands). pagescreation.rs prompt() uses that text instead of 'Create the new project' for such a project and keeps the rest (system, connections, devices, step_note). The prompt of a new project does not change. In register_existing of pagescreation.rs the refusal reads `cannot add: <why>` without the folder path. Tests for both prompts."""
+
+[[unit]]
+id = "U-3079"
+item = "P-097"
+title = "The owner's yes on the retelling confirms the recovered view for the first baseline (R-111)"
+deps = ["U-3078"]
+files = ["crates/kapel/src/wire_basereview.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """In wire_basereview.rs recovered_view_word: the recovered file .kapel/recovered.toml is still required and checked. While the project has no baseline yet (kapel_project::steplog::baseline is None), a view word of the owner, not No, on the target of the current .kapel/template/retelling.toml (kapel_project::retelling::Retelling::target) also passes, besides the word on recovered@<hash>. After a baseline only the recovered@ word counts, as now. Nothing asks the owner for the recovered@ word, so without this the Base version step of an existing project can never pass. Tests: passes with the retelling word before a baseline; refused with no word, with a No, and after a baseline with only the retelling word."""
+
+[[unit]]
+id = "U-3080"
+item = "P-097"
+title = "A driver of an added existing project reads the project anew after its template (R-111, R-109)"
+deps = ["U-3079"]
+files = ["crates/kapel/src/serve.rs"]
+size = 45
+check = "cargo test -p kapel"
+what = """In serve.rs awaits_template: also true for a project of kind Existing that has a `project_created` event in the journal (an ordinary repository added by the program, which runs the template) and still has a step to pass. An existing project without that event stays as now. Test for the three cases."""
+
+[[unit]]
+id = "U-3081"
+item = "P-097"
+title = "Adding an ordinary repository from the window starts the existing-project template (R-111)"
+deps = ["U-3080"]
+files = ["crates/kapel/src/pageslive.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """In pageslive.rs add_project, for the device local: call adoptfolder::adopt on the folder first (a refusal is Refusal::Refused with its text as is). Register as now. When adopt answered true: record the event `project_created` of the project with the NewProject as data and the owner as who (the shape of kapel-pages create.rs, which center_start needs), then start the creation session with start_creation_session (it also takes the newcomer hook; do not call the hook twice); a session that does not start is journaled and told as `added, but its session did not start: <why>`. A folder that already was a Kapel project behaves as now. Remote devices do not change. Test: add_project of an ordinary repository records the registration and project_created and launches a creation session."""
+
+[[unit]]
+id = "U-3082"
+item = "P-097"
+title = "An archived project's sessions are closed and its feed starts nothing (R-134)"
+deps = []
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/drive.rs", "crates/kapel/src/archivequiet.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Observed live: after the archive the running core still nudged an executor, started center sessions, published a version and added an inbox item until it was restarted. In drive.rs turn: after the feed's signals, when kapel_project::archiveeffects::gives_out is false for the project, return no results and do nothing more (no env check, plan records, give-outs, runs or sub-center handling). In feed.rs signals of LocalFeed, when the project is archived: close on the host every session the journal's registry lists for this project, whatever its state, and remember them as stopped; drain the host and journal the stream lines, but handle no result and no end of those sessions (no nudge, no next step, no center case); then return no signals before the template keeper, reviews, gates, merges, full runs and releases, rollbacks, center, research and sub-center desks. Sessions of other projects or of systems on the same host are handled as now. Put the logic in a new module archivequiet.rs if it keeps feed.rs small. Test: a feed of an archived project with a running session closes it and records no further program or center event."""
+
+[[unit]]
+id = "U-3083"
+item = "P-097"
+title = "The notifications of an archived project leave the list (R-134)"
+deps = []
+files = ["crates/kapel-pages/src/notices.rs"]
+size = 45
+check = "cargo test -p kapel-pages"
+what = """In kapel-pages notices.rs notifications(): items (inbox items and session rows) whose project is archived (kapel_project::archive::archived) are not listed. Nothing is erased: after the project is returned they are listed again. Test for both."""
+
+# ---------- units added by a sub-center for item P-091: SC-151: non-blocking review notes
+
+[[unit]]
+id = "U-3084"
+item = "P-091"
+title = "The gates of other required systems run the checks for a user interface too (R-157)"
+deps = []
+files = ["crates/kapel/src/reviews.rs", "crates/kapel/src/gatecache.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """Review note of U-2955. In crates/kapel/src/reviews.rs the place that still calls system_checks (the verdict and other required systems path) and in crates/kapel/src/gatecache.rs (the gate env key), every `when` key is false, so a project with a user interface gets no accessibility check in the gates of other required systems and the env key does not cover it. Use system_checks_at(project, unit, events, repo, base) with the base of the hand-in, as the retry path of reviews.rs does. Test: the env key of a unit differs between a project file with user_interface true and one without it when the system has a `when: user_interface` check (or the equivalent for the other systems' steps)."""
+
+[[unit]]
+id = "U-3085"
+item = "P-091"
+title = "The needs of the plan units are mapped once per turn, not searched per unit"
+deps = ["U-3084"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/runneeds.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """Review note of U-2956. crates/kapel/src/feed.rs loops over every plan unit and calls needs_of, which searches the plan again, on every turn of the core. Build the map from each planned unit's own `needs` text directly (move the parsing into a function of crates/kapel/src/runneeds.rs that takes the text, and let needs_of use it). Behaviour is unchanged. Test: the function gives the parsed needs and the default for absent or unreadable text."""
+
+[[unit]]
+id = "U-3086"
+item = "P-091"
+title = "A retried full run keeps this device's system in its needs (R-067)"
+deps = ["U-3085"]
+files = ["crates/kapel/src/runneeds.rs", "crates/kapel/src/fullrunner.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """Review note of U-2958. needs_of_all in crates/kapel/src/runneeds.rs keeps the first operating system any unit names, while merge gate retries replace it with this device's (on_local_os). Apply on_local_os to the needs of full run, bisection and revert tries too. Test: units naming another system give needs of this device's system and keep the programs."""
+
+[[unit]]
+id = "U-3087"
+item = "P-091"
+title = "The plan item and the quarantine of an unstable test are written together (R-150)"
+deps = []
+files = ["crates/kapel/src/quarantineact.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """Review note of U-2962. crates/kapel/src/quarantineact.rs records the plan_change draft and then the quarantine as two writes; when the second fails a later call drafts a second item for the same test. Make them one write (core.batch, as crates/kapel/src/gaterun.rs queue does) so that either both are journaled or none. Test: a refused quarantine inside the batch leaves no draft, or the equivalent that the current code would fail."""
+
+[[unit]]
+id = "U-3088"
+item = "P-091"
+title = "The note of quarantined failures is filed under its own check name (R-150)"
+deps = ["U-3087"]
+files = ["crates/kapel/src/gatejob.rs"]
+size = 45
+check = "cargo test -p kapel"
+what = """Review note of U-2963. In crates/kapel/src/gatejob.rs judge_known files every note under the check `known red`, also when the reason is the quarantine. File it under `quarantine` when any of the excused tests is quarantined. KnownRed::step_exit in crates/kapel-gate/src/knownred.rs has no product caller any more: use it again where gatejob sets the exit if that stays correct, otherwise remove it with its asserts (the gate may refuse removed tests: then keep it). Test: a gate green by quarantine names the check quarantine."""
+
+[[unit]]
+id = "U-3089"
+item = "P-091"
+title = "A disabled rule does not count as a named rule of a finding (R-147)"
+deps = ["U-3088"]
+files = ["crates/kapel/src/addedrefusal.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """Review note of U-2959. In crates/kapel/src/addedrefusal.rs the known rule ids include disabled rules. Count only enabled rules that are not questions. Test it against a real system with an enabled rule, a disabled rule and a `question-` element: only the enabled rule is known."""
+
+# ---------- units added by a sub-center for item P-066: SC-148 review notes of U-3038 (R-051)
+
+[[unit]]
+id = "U-3090"
+item = "P-066"
+title = "Release files still to keep are retried at spaced times and found again after a restart"
+deps = ["U-3068"]
+files = ["crates/kapel/src/fullrunner.rs", "crates/kapel/src/wire_versions.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-152, R-072. Review note. A busy limiter is not tried again on every feed pass: wait at least 30 seconds between tries of the same version. A restart does not forget: when release_files asks for fast-channel files, a published version whose keeping was put off (journal one event `release_files_deferred` with the version when the limiter is first busy) and that has neither `release_files_kept` nor a red outcome journaled (`release_files_failed`, record it when the check is red) is put back in the list at start. Tests: two passes close together try once; a new runner on the same journal tries the deferred version."""
+
+[[unit]]
+id = "U-3091"
+item = "P-066"
+title = "The stable release runs its checks through the configured limiter"
+deps = ["U-3090"]
+files = ["crates/kapel/src/wire_versions.rs", "crates/kapel/src/pageslive.rs", "crates/kapel/src/wire_rollback.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-152, R-072. Review note. `answer_version` takes the limiter of the served project (the one the full runner uses) instead of a default one, so the busy-limiter sentence can be shown and heavy release checks obey the limiter. A busy limiter releases nothing and says to answer again. Update the callers. Test with a busy limiter: not released, sentence names the busy limiter."""
+
+# ---------- units added by a sub-center for item P-081: SC-152: non-blocking review notes (R-051)
+
+[[unit]]
+id = "U-3092"
+item = "P-081"
+title = "Lock files and quoted paths of the history are handled in hot spots"
+deps = []
+files = ["crates/kapel-code/src/hotspots.rs"]
+size = 40
+check = "cargo test -p kapel-code"
+what = """R-111, R-051. In crates/kapel-code/src/hotspots.rs: read_log runs git with -c core.quotepath=false, so a path with non-ASCII letters keeps its extension; from_log_of never counts a lock file whatever its extension (names package-lock.json, pnpm-lock.yaml, npm-shrinkwrap.json, or a name ending in .lock). Tests: both."""
+
+[[unit]]
+id = "U-3093"
+item = "P-081"
+title = "A failed read of the history is tried again after a minute"
+deps = []
+files = ["crates/kapel/src/hotspotsstart.rs"]
+size = 55
+check = "cargo test -p kapel"
+what = """R-111, R-051. In crates/kapel/src/hotspotsstart.rs a read that failed is not final for the core run: the reader tries the project again once 60 s have passed (a testable clock or interval), so units do not wait 'hot spots not read yet' until a restart. A read that succeeded is not repeated. Tests: no retry before the interval, one after it."""
+
+[[unit]]
+id = "U-3094"
+item = "P-081"
+title = "A changed plan whose record failed is recorded on a later turn"
+deps = []
+files = ["crates/kapel/src/drive.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """R-098, R-051. In crates/kapel/src/drive.rs: when record_plan_file fails for a changed plan file, the driver keeps the change and tries the record again on a later turn instead of waiting for the next core start. Test the retry, and check in the existing driver test of the plan watch that plan_change events are recorded."""
+
+# ---------- cut of U-3033 by the center: over size. U-3033 dropped; its draft is on unit/U-3033.
+
+[[unit]]
+id = "U-3095"
+item = "P-094"
+title = "Owner word and inbox errors have plain word texts"
+deps = ["U-3032"]
+files = ["crates/kapel-word/src/word.rs", "crates/kapel-word/src/inbox.rs"]
+size = 100
+check = "cargo test -p kapel-word"
+what = """Give Display with plain words (never Debug names) to the word and record errors in kapel-word word.rs and to the inbox and answer errors in inbox.rs, with a word test per error family."""
+
+[[unit]]
+id = "U-3096"
+item = "P-094"
+title = "Refused owner words and answers are told in plain words"
+deps = ["U-3095"]
+files = ["crates/kapel-wire/src/itemoutcome.rs", "crates/kapel-pages/src/answer.rs", "crates/kapel-pages/src/ownerword.rs", "crates/kapel-pages/src/planoutcome.rs", "crates/kapel-pages/src/stepword.rs", "crates/kapel-pages/src/declared.rs"]
+size = 80
+check = "cargo test -p kapel-wire -p kapel-pages"
+what = """Give Display to the item outcome error and use the plain word texts in the answer, ownerword, planoutcome, stepword and declared pages instead of the Debug format (the step refusal uses the step label). Tests assert the words."""
+
+# ---------- cut of U-3035 by the center: over size. U-3035 dropped; its draft is on unit/U-3035.
+
+[[unit]]
+id = "U-3097"
+item = "P-094"
+title = "System validation errors have plain word texts"
+deps = ["U-3027"]
+files = ["crates/kapel-system/src/system.rs"]
+size = 100
+check = "cargo test -p kapel-system"
+what = """Give Display with plain words (naming the system, part or rule concerned, never Debug names) to SystemError of kapel-system, nested package, creation, declaration and norm errors told in words too. Tests assert the texts."""
+
+[[unit]]
+id = "U-3098"
+item = "P-094"
+title = "System store and author errors have plain word texts"
+deps = ["U-3097"]
+files = ["crates/kapel-system/src/store.rs", "crates/kapel-system/src/record.rs"]
+size = 60
+check = "cargo test -p kapel-system"
+what = """Give Display with plain words to StoreError and AuthorError of kapel-system, using the SystemError words. Tests assert the texts."""
+
+[[unit]]
+id = "U-3099"
+item = "P-094"
+title = "System replay errors have plain word texts"
+deps = ["U-3098"]
+files = ["crates/kapel-system/src/replay.rs", "crates/kapel-system/src/replayguard.rs", "crates/kapel-env/src/change.rs"]
+size = 100
+check = "cargo test -p kapel-system -p kapel-env"
+what = """Give Display with plain words to ReplayError and its Fault, and to the nested breach and rule values of the replay guard, never Debug names. Where a nested error of another crate has no words, add a small Display where it is defined. Tests assert the texts."""
+
+[[unit]]
+id = "U-3100"
+item = "P-094"
+title = "Live system action errors have plain word texts"
+deps = ["U-3099"]
+files = ["crates/kapel-wire/src/systemword.rs", "crates/kapel-wire/src/systemauthored.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Give Display with plain words to LiveError of the kapel-wire systemword module and to the nested errors it holds that have no words yet. Tests assert the texts."""
+
+# ---------- units added by a sub-center for item P-091: SC-151: review note of U-3087
+
+[[unit]]
+id = "U-3101"
+item = "P-091"
+title = "A refused quarantine of one unstable test does not stop the others (R-150)"
+deps = []
+files = ["crates/kapel/src/quarantineact.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """Review note of U-3087. In crates/kapel/src/quarantineact.rs the function quarantine_unstable returns on the first refused test, so one refused name (for example a blank one, which sorts first) blocks the quarantine of every other unstable test on every call. Go on with the remaining tests and return the first error after the loop. Each test keeps its own batch. Test: with a blank-named and a normal unstable test, the normal one is quarantined and has its plan item, and the call still reports the error."""
+
+# ---------- units added by a sub-center for item P-066: SC-148 review notes of U-3067, U-3068, U-3090, U-3091 (R-051)
+
+[[unit]]
+id = "U-3102"
+item = "P-066"
+title = "One helper records the composed item, decision and plan changes"
+deps = []
+files = ["crates/kapel-wire/src/centerapply.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-081. Review note. `apply_correction` copies the batch body of `apply_compose` (free unit ids, decision, plan changes) almost line for line. Move the shared body into one private helper used by both. No behaviour change; the existing tests stay as they are."""
+
+[[unit]]
+id = "U-3103"
+item = "P-066"
+title = "The unused plan argument of answering a version is removed"
+deps = []
+files = ["crates/kapel-wire/src/versionanswer.rs", "crates/kapel/src/wire_versions.rs"]
+size = 60
+check = "cargo test -p kapel-wire -p kapel"
+what = """R-081. Review note. `answer_version` of kapel-wire takes a plan it no longer uses (`_plan`): remove the parameter and update every caller (update any other caller the compiler names). Also, the restored-version test must check which version was declined, not only the reason."""
+
+[[unit]]
+id = "U-3104"
+item = "P-066"
+title = "Release files that fail for another reason are recorded once"
+deps = ["U-3103"]
+files = ["crates/kapel/src/fullrunner.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-152, R-072. Review note. A put-off version whose keeping later fails for a reason other than a red check (such as a named release file that cannot be read) journals nothing, so every restart runs its release checks again. Record `release_files_failed` with the reason for that case too (a busy limiter still only puts it off). Test: a missing release file, then a new runner on the same journal does not try the version."""
+
+[[unit]]
+id = "U-3105"
+item = "P-066"
+title = "The window answers a version with the limiter read at start"
+deps = ["U-3103"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/serve.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-152. Review note. `HostLive::version_answered` reads the local config file on each answer, so it can differ from the limiter of the full runner and its tests read the real config of the device. Give `HostLive` the limiter parsed once at start (the same value the full runner gets), with the default limiter in tests. Test through `HostLive` that a busy limiter releases nothing."""
+
+# ---------- units added by a sub-center for item P-097: SC-155: an added repository could record no template step; one review note
+
+[[unit]]
+id = "U-3106"
+item = "P-097"
+title = "The template steps of an added existing project are recorded (R-111, R-109)"
+deps = []
+files = ["crates/kapel-project/src/steplog.rs"]
+size = 45
+check = "cargo test -p kapel-project"
+what = """steplog::record in kapel-project refuses every step of a project of kind Existing with ExistingProject, so the template of an ordinary repository added by the program can never pass its first step. Accept an Existing project whose journal has a `project_created` event with its name (added by the program, which runs the template); an Existing project without that event is refused as now. Update the doc comments. Tests for both."""
+
+[[unit]]
+id = "U-3107"
+item = "P-097"
+title = "End to end: the first template steps of an added repository pass (R-111)"
+deps = ["U-3106"]
+files = ["crates/kapel/tests/existing_template.rs"]
+size = 100
+check = "cargo test -p kapel --test existing_template"
+what = """New test file crates/kapel/tests/existing_template.rs: an ordinary git repository with one committed source file is registered through the public path register_in with kind Existing (wire_register), a `project_created` event is recorded for it as the window path does, and the session's files are written (.kapel/template/description.toml, principles.toml, docs/requirements.md, .kapel/recovered.toml, retelling.toml). record_step (wire_steps) passes Description, Principles and Requirements, and View confirmation after the owner's view word; recovered_view_word then passes, so the Base version step would start its reviewer. Follow an existing test under crates/kapel/tests. Fix in crates/kapel/src only what this test shows is broken on this path, without changing the texts of stepnotes.rs."""
+
+[[unit]]
+id = "U-3108"
+item = "P-097"
+title = "A repository whose folder name is already a registered project is refused before anything is written (R-111)"
+deps = []
+files = ["crates/kapel/src/adoptfolder.rs", "crates/kapel/src/wire_register.rs", "crates/kapel/src/pageslive.rs"]
+size = 55
+check = "cargo test -p kapel"
+what = """Review note of U-3077: adopt writes and commits the project files before the duplicate-name check of the registration, so a second folder with a registered name gets a commit and is then refused. Before adopting a folder without .kapel/project.toml, in both callers (register_in in wire_register.rs and add_project in pageslive.rs) refuse with the short text `a project of this name is already registered` when the journal's registry has the folder's name; the folder is left untouched. A helper in adoptfolder.rs may do it. Test that the second folder has no new commit."""
+
+# ---------- units added by a sub-center for item P-081: SC-156: unreadable and remote hot spots
+
+[[unit]]
+id = "U-3109"
+item = "P-081"
+title = "A setting safety_nets switches the hot-spot holds off"
+deps = []
+files = ["templates/default-system/settings/safety_nets.toml", "crates/kapel/src/defaultsystem.rs", "crates/kapel-wire/src/giveout.rs", "crates/kapel-wire/src/safetyheld.rs"]
+size = 70
+check = "cargo test -p kapel -p kapel-wire"
+what = """R-111. Add the declared setting safety_nets (values off, on; default on; group tests; with a reason, in the manner of weakening_check) to the default system. When its effective value for the project is off, the give-out holds no unit for hot spots: neither 'hot spots not read yet' nor an open spot. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3110"
+item = "P-081"
+title = "Ten failed history reads in a row raise one owner item"
+deps = ["U-3109"]
+files = ["crates/kapel/src/hotspotsstart.rs", "crates/kapel-wire/src/safetyheld.rs"]
+size = 95
+check = "cargo test -p kapel hot"
+what = """R-111. The hot-spot reader counts the failed reads of a project in a row (a success resets the count). At the tenth it records one inbox item (id prefix 'hot-spots-', kind as for a held unit, no waiting unit) whose title names the project and the reason of the last failure, with exactly two options: 'read the history again' and 'build without safety nets'. While such an item waits the project is not read and no second item is made; its units keep waiting. After an answer that left safety_nets on, reading starts again with the count at zero. When safety_nets is off the project is not read. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3111"
+item = "P-081"
+title = "The answer 'build without safety nets' switches the norm off with the owner's reason"
+deps = ["U-3110"]
+files = ["crates/kapel-pages/src/answer.rs", "crates/kapel-pages/src/notices.rs"]
+size = 70
+check = "cargo test -p kapel-pages"
+what = """R-111. Answering an inbox item with the id prefix 'hot-spots-' by its second option sets the project setting safety_nets to off with the owner's text as the reason, in the way the second answer on a missing tool switches static_analysis off (a blank reason is refused and the item keeps waiting). The first option only records the answer. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3112"
+item = "P-081"
+title = "Hot spots of a project on a remote device are read there"
+deps = ["U-3110"]
+files = ["crates/kapel/src/hotspotsstart.rs", "crates/kapel/src/serve.rs", "crates/kapel-code/src/hotspots.rs"]
+size = 100
+check = "cargo test -p kapel -p kapel-code"
+what = """R-111. When the primary folder of an existing project is on an ssh device, the hot-spot reader reads the git history and the commit on that device through its connection (the RemoteRepo of the device, as fleet builds it from the local config, the way remote gates run), with the same git arguments as read_log (core.quotepath=false included), off the core's turn. A device that is not connected or a failed command is a failed read like a local one (retried and counted). Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3113"
+item = "P-081"
+title = "Units of a remote project wait for its hot spots like local ones"
+deps = ["U-3112", "U-3109"]
+files = ["crates/kapel-wire/src/giveout.rs"]
+size = 40
+check = "cargo test -p kapel-wire"
+what = """R-111. The give-out holds a unit of an existing project with 'hot spots not read yet' whatever device the primary folder is on (not only 'local'), while safety_nets is on. Write a test that fails before the change."""

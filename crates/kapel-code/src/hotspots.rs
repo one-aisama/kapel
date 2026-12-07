@@ -21,6 +21,9 @@ const SKIPPED_DIRS: [&str; 7] = [
 /// Parts of a file name that mark a generated or minified file.
 const SKIPPED_NAMES: [&str; 4] = [".generated.", "_generated.", ".min.", ".pb."];
 
+/// Lock files that do not end in `.lock`.
+const LOCK_FILES: [&str; 3] = ["package-lock.json", "pnpm-lock.yaml", "npm-shrinkwrap.json"];
+
 /// A file path and the number of commits that changed it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct HotSpot {
@@ -52,7 +55,7 @@ pub fn from_log(log: &str, top: usize) -> Vec<HotSpot> {
 }
 
 /// Like `from_log`, but counts only the files of the stack: the extension (without
-/// the dot) is in `extensions` and the path is not vendored or generated.
+/// the dot) is in `extensions` and the path is not a lock file, vendored or generated.
 pub fn from_log_of(log: &str, top: usize, extensions: &[String]) -> Vec<HotSpot> {
     let kept: Vec<&str> = log.lines().filter(|line| is_stack_file(line, extensions)).collect();
     from_log(&kept.join("\n"), top)
@@ -67,6 +70,8 @@ fn is_stack_file(path: &str, extensions: &[String]) -> bool {
     extensions.iter().any(|wanted| extension == wanted.as_str())
         && !path.split('/').any(|part| SKIPPED_DIRS.contains(&part))
         && !SKIPPED_NAMES.iter().any(|mark| name.contains(mark))
+        && !LOCK_FILES.contains(&name.as_ref())
+        && !name.ends_with(".lock")
 }
 
 /// The arguments `read_log` gives to git.
@@ -88,13 +93,16 @@ pub fn read_log(repo: &Path) -> Result<String, String> {
     let output = Command::new("git")
         .arg("-C")
         .arg(repo)
+        // Without it git quotes and escapes non-ASCII paths, which hides the extension.
+        .args(["-c", "core.quotepath=false"])
         .args(log_args())
         .output()
         .map_err(|error| format!("cannot run git: {error}"))?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
-    String::from_utf8(output.stdout).map_err(|error| error.to_string())
+    // A name that is not UTF-8 must not lose the whole history.
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 #[cfg(test)]
@@ -153,6 +161,16 @@ mod tests {
     }
 
     #[test]
+    fn lock_files_never_count() {
+        let log = "package-lock.json\nweb/pnpm-lock.yaml\nnpm-shrinkwrap.json\n\
+                   Cargo.lock\ndeno.lock\npackage.json\n";
+        let extensions = ["json", "yaml", "lock"].map(String::from);
+        let spots = from_log_of(log, 20, &extensions);
+        let paths: Vec<&str> = spots.iter().map(|s| s.path.as_str()).collect();
+        assert_eq!(paths, ["package.json"]);
+    }
+
+    #[test]
     fn log_is_limited() {
         assert_eq!(log_args()[1..3], ["-n", "2000"]);
     }
@@ -174,18 +192,64 @@ mod tests {
         git(&["init", "-q"]);
         for text in ["one", "two"] {
             std::fs::write(dir.join("f.txt"), text).unwrap();
-            git(&["add", "f.txt"]);
+            std::fs::write(dir.join("\u{e9}.rs"), text).unwrap();
+            git(&["add", "."]);
             git(&["commit", "-q", "-m", text]);
         }
         let log = read_log(&dir).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
             from_log(&log, 5),
-            [HotSpot {
-                path: "f.txt".into(),
-                changes: 2
-            }]
+            [
+                HotSpot {
+                    path: "f.txt".into(),
+                    changes: 2
+                },
+                HotSpot {
+                    path: "\u{e9}.rs".into(),
+                    changes: 2
+                }
+            ]
         );
+        assert_eq!(from_log_of(&log, 5, &["rs".to_string()]).len(), 1);
         assert!(read_log(Path::new("-x")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_log_keeps_history_with_a_non_utf8_name() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = std::env::temp_dir().join(format!("kapel-hotspots-raw-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&OsStr]| {
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        };
+        git(&["init", "-q"].map(OsStr::new));
+        std::fs::write(dir.join("f.rs"), "").unwrap();
+        git(&["add", "."].map(OsStr::new));
+        // Added to the index only: some file systems refuse such a name. The blob is the empty one.
+        git(&[
+            OsStr::new("update-index"),
+            OsStr::new("--add"),
+            OsStr::new("--cacheinfo"),
+            OsStr::new("100644"),
+            OsStr::new("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"),
+            OsStr::from_bytes(b"\xe9.rs"),
+        ]);
+        git(&["commit", "-q", "-m", "one"].map(OsStr::new));
+        let log = read_log(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let spots = from_log_of(&log.unwrap(), 5, &["rs".to_string()]);
+        let paths: Vec<&str> = spots.iter().map(|s| s.path.as_str()).collect();
+        assert_eq!(paths, ["f.rs", "\u{fffd}.rs"]);
     }
 }

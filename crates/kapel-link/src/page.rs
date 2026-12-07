@@ -3,10 +3,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AttemptPage, ConnectionRecordRow, ConnectionRow, Conversation, CoveragePage, DeviceRow, EnvironmentSection,
-    Folders, Health, Jobs, JournalPage, LimitRow, MergeSection, MetricLine, NewProjectChoices, NormsPage, Notification,
-    Processes, ProjectInfo, ProjectRow, ProjectSessions, ProjectSettings, ProjectState, RunPage, SessionDefaults,
-    SettingRow, Structure, SystemPage, SystemRow, VersionsPage,
+    AttemptPage, ConnectionRecordRow, ConnectionRow, Conversation, CoveragePage, DeviceCheck, DeviceRow,
+    EnvironmentSection, Folders, Health, Jobs, JournalPage, LimitRow, MergeSection, MetricLine, NewProjectChoices,
+    NormsPage, Notification, Processes, ProjectInfo, ProjectRow, ProjectSessions, ProjectSettings, ProjectState,
+    RunPage, SessionDefaults, SettingRow, Structure, SystemPage, SystemRow, VersionsPage,
 };
 
 /// The answer to a page query, one variant for each query.
@@ -33,6 +33,7 @@ pub enum Page {
     Sessions(Vec<ProjectSessions>),
     Processes(Processes),
     Devices(Vec<DeviceRow>),
+    DeviceCheck(DeviceCheck),
     Connections(Vec<ConnectionRow>),
     ConnectionRecords(Vec<ConnectionRecordRow>),
     Systems(Vec<SystemRow>),
@@ -129,7 +130,14 @@ mod tests {
             primary: true,
             open_sessions: 2,
         };
+        let check = DeviceCheck {
+            os: "linux".to_string(),
+            memory_mib: 1,
+            processor: "x".to_string(),
+            programs: vec!["git".to_string()],
+        };
         let pages = [
+            Page::DeviceCheck(check),
             Page::Notifications(vec![notification]),
             Page::ProjectSettings(settings),
             Page::System(system),

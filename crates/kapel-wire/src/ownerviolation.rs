@@ -20,7 +20,7 @@ pub fn report(
     text: &str,
 ) -> Result<(), ApplyError> {
     let violation = Violation::new(rule, place, text, FoundBy::Owner)
-        .map_err(|e| ApplyError::Refused(format!("the violation of `{rule}`: {e:?}")))?;
+        .map_err(|e| ApplyError::Refused(format!("the violation of `{rule}`: {e}")))?;
     let events = core.events_after(0);
     let mut known = system_rules(events, project)?;
     known.extend_from_slice(code_rule_ids);
@@ -74,8 +74,8 @@ mod tests {
         let code = ["size".to_string()];
         let before = core.events_after(0).len();
         let cases = [
-            (" ", "text", "BlankRule"),
-            ("size", " ", "BlankWho"),
+            (" ", "text", "the rule is blank"),
+            ("size", " ", "who broke the rule is blank"),
             ("nope", "text", "no-unwrap, size"),
         ];
         for (rule, text, why) in cases {

@@ -4,7 +4,7 @@ use crate::sessionactions::Parameters;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_journal::Recorded;
-use kapel_link::{Ask, Document, Folders, Machine, NewProject};
+use kapel_link::{Ask, DeviceCheck, DeviceDraft, Document, Folders, Machine, NewProject};
 use kapel_plan::PlanFile;
 use kapel_project::localproject::LocalProject;
 use kapel_runs::list::RunList;
@@ -43,6 +43,18 @@ pub trait Live: Send {
     /// The slow form of `create_folder`; `None` leaves the action to `create_folder`.
     fn create_folder_job(&mut self, _device: &str, _path: &str) -> Option<Job<Result<(), Refusal>>> {
         None
+    }
+    /// Probes the drafted device; its fields are already checked (R-061).
+    fn check_device(&mut self, _draft: &DeviceDraft) -> Result<DeviceCheck, Refusal> {
+        Err(Refusal::Unavailable("no device probe here".to_string()))
+    }
+    /// The slow form of `check_device`; `None` leaves the query to `check_device`.
+    fn check_device_job(&mut self, _draft: &DeviceDraft) -> Option<Job<Result<DeviceCheck, Refusal>>> {
+        None
+    }
+    /// Connects the drafted device and answers the seq of its record; its fields are already checked (R-061).
+    fn connect_device(&mut self, _core: &mut Core, _draft: &DeviceDraft) -> Result<u64, Refusal> {
+        Err(Refusal::Unavailable("no device connector here".to_string()))
     }
     /// Looks at the local device again, so programs installed since the start are seen.
     fn recheck_local(&mut self, _core: &mut Core) {}

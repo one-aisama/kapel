@@ -234,7 +234,7 @@ impl<H: Harness> SessionExecutor<H> {
         events: &[Recorded],
     ) -> Result<(), Rejected> {
         let name = &request.system.name;
-        let given = system_gift(events, name, request.session.role);
+        let given = system_gift(events, &self.project, name, request.session.role);
         let given = given.and_then(|gift| Ok((gift, started_version(events, name)?)));
         let (gift, version) = given.map_err(|reason| self.refusal(request, unit, reason, events))?;
         if let Some(version) = version {

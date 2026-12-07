@@ -51,6 +51,7 @@ pub fn derive_gate(text: &str) -> Result<Vec<GateStep>, DeriveError> {
 
 /// The derived steps first, each replaced by at most one owner step that is the same step; the other
 /// owner steps follow, none lost. Matches by name are taken before matches by command (R-110).
+/// A replacing step stays heavy, so it still runs through the run limiter; the others keep their mark.
 pub fn merge_owner(derived: Vec<GateStep>, mut owner: Vec<GateStep>) -> Vec<GateStep> {
     let mut taken: Vec<Option<GateStep>> = derived
         .iter()
@@ -64,7 +65,7 @@ pub fn merge_owner(derived: Vec<GateStep>, mut owner: Vec<GateStep>) -> Vec<Gate
     let mut merged: Vec<GateStep> = derived
         .into_iter()
         .zip(taken)
-        .map(|(d, slot)| slot.unwrap_or(d))
+        .map(|(d, slot)| slot.map_or(d, |o| GateStep { heavy: true, ..o }))
         .collect();
     merged.append(&mut owner);
     merged
@@ -148,6 +149,8 @@ mod tests {
             ("deploy", "d"),
         ];
         assert_eq!(pairs(&merged), want);
+        assert!(merged[2].heavy && merged[2].timeout == 60);
+        assert_eq!(merged[3], owner("deploy", "d"));
     }
 
     #[test]
@@ -159,7 +162,8 @@ mod tests {
             owner("tests", "make check"),
         ];
         let merged = merge_owner(derived, steps.clone());
-        assert_eq!(merged, steps);
+        let want: Vec<GateStep> = steps.into_iter().map(|s| GateStep { heavy: true, ..s }).collect();
+        assert_eq!(merged, want);
     }
 
     #[test]
