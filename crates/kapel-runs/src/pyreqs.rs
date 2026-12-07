@@ -6,20 +6,7 @@ use std::path::Path;
 use toml::{Table, Value};
 
 /// Name endings that pip takes for a local archive.
-const ARCHIVES: [&str; 12] = [
-    ".zip",
-    ".whl",
-    ".tar.gz",
-    ".tgz",
-    ".tar",
-    ".tar.bz2",
-    ".tbz",
-    ".tar.xz",
-    ".txz",
-    ".tlz",
-    ".tar.lz",
-    ".tar.lzma",
-];
+const ARCHIVES: &str = ".zip .whl .tar.gz .tgz .tar .tar.bz2 .tbz .tar.xz .txz .tlz .tar.lz .tar.lzma";
 
 /// The requirements file made of everything `folder` declares.
 pub fn list(folder: &Path) -> Result<String, String> {
@@ -58,7 +45,12 @@ pub fn list(folder: &Path) -> Result<String, String> {
     if uv.and_then(|uv| uv.get("sources")).is_some() {
         return Err("pyproject.toml: tool.uv.sources needs uv".to_owned());
     }
-    let own = project.and_then(|project| project.get("name")?.as_str());
+    // Names are compared as PEP 503 normalizes them.
+    let normal = |name: &str| {
+        let parts = name.split(['-', '_', '.']).filter(|part| !part.is_empty());
+        parts.collect::<Vec<_>>().join("-").to_ascii_lowercase()
+    };
+    let own = project.and_then(|project| project.get("name")?.as_str()).map(normal);
     let groups = [
         project.and_then(|project| project.get("optional-dependencies")),
         document.get("dependency-groups"),
@@ -72,7 +64,7 @@ pub fn list(folder: &Path) -> Result<String, String> {
     let items = arrays.filter_map(Value::as_array).flatten();
     for (index, item) in items.filter_map(Value::as_str).enumerate() {
         let end = item.find(|c: char| !c.is_ascii_alphanumeric() && !"-_.".contains(c));
-        if own != Some(&item[..end.unwrap_or(item.len())]) {
+        if own != Some(normal(&item[..end.unwrap_or(item.len())])) {
             let refused = || format!("pyproject.toml: requirement {} cannot be used", index + 1);
             list.push_str(&entry(folder, &names, item).ok_or_else(refused)?);
         }
@@ -112,8 +104,14 @@ fn entry(folder: &Path, names: &[String], line: &str) -> Option<String> {
         inside.then(|| wheel.to_str().map(str::to_owned))??
     } else {
         let lower = named.to_ascii_lowercase();
+        // pip removes extras before it looks for an archive.
+        let parts = lower.split('[');
+        let bare: String = parts
+            .map(|part| part.split_once(']').map_or(part, |(_, rest)| rest))
+            .collect();
         // A ':' makes a URL for pip, even without a slash.
-        let path = named.contains(['/', '\\', '@', ':']) || ARCHIVES.iter().any(|end| lower.ends_with(end));
+        let path =
+            named.contains(['/', '\\', '@', ':']) || ARCHIVES.split(' ').any(|end| bare.trim_end().ends_with(end));
         let name = named.starts_with(|c: char| c.is_ascii_alphanumeric());
         (name && !path).then_some(spec)?
     };
@@ -144,6 +142,7 @@ mod tests {
             "../x.whl",
             "file:%2Ftmp%2Fx",
             "x.tgz",
+            "x.tar.gz[a]",
             "a\u{1c}--pre",
         ] {
             let root = temp("refused", &format!("b\n{line}\n"))?;
@@ -157,8 +156,8 @@ mod tests {
     #[test]
     fn pyproject_lists_are_taken_without_the_project_itself() -> std::io::Result<()> {
         let root = temp("project", "")?;
-        let project = "[project]\nname = \"app\"\ndependencies = [\"a\"]\n\
-                       [dependency-groups]\ndev = [\"app[x]\", \"b>1\", { include-group = \"y\" }]\n";
+        let project = "[project]\nname = \"my_app\"\ndependencies = [\"a\"]\n\
+                       [dependency-groups]\ndev = [\"My-App[x]\", \"b>1\", { include-group = \"y\" }]\n";
         fs::write(root.join("unit/pyproject.toml"), project)?;
         assert_eq!(list(&root.join("unit")), Ok("a \nb>1 \n".to_owned()));
         fs::remove_dir_all(root)
