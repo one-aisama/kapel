@@ -70,6 +70,9 @@ tests (a command each) and timeout (seconds). The commands run in a sandbox on a
 Write the key `languages` into .kapel/project.toml: the languages of the chosen stack in lower case \
 (rust, python, typescript). \
 A Python project writes its manifest pyproject.toml (the step refuses without it). \
+Third-party dependencies, the test runner included, are declared in the project's own list \
+(Python: pyproject.toml or requirements*.txt; TypeScript: package.json, devDependencies included). The gate installs \
+prebuilt packages from that list without package build scripts, and nothing else is installed. \
 The placeholder test checks only that the program's package can be imported or its version or help printed, \
 never the exit code or output of a run without arguments or any other behaviour. Its file is named with \
 `skeleton` (for example tests/test_skeleton.py). The unit that builds the real behaviour deletes the \
@@ -260,6 +263,20 @@ mod tests {
             "package can be imported or its version or help printed",
             "never the exit code or output of a run without arguments or any other behaviour",
             "deletes the placeholder test file and adds real tests",
+        ] {
+            assert!(note.contains(words), "{words}");
+        }
+    }
+
+    #[test]
+    fn the_skeleton_note_says_where_dependencies_are_declared() {
+        let note = evidence(Step::Skeleton);
+        for words in [
+            "the test runner included, are declared in the project's own list",
+            "Python: pyproject.toml or requirements*.txt",
+            "TypeScript: package.json, devDependencies included",
+            "prebuilt packages from that list without package build scripts",
+            "nothing else is installed",
         ] {
             assert!(note.contains(words), "{words}");
         }
