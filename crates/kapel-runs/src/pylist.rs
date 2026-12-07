@@ -69,9 +69,11 @@ pub fn sync(
         install
     } else {
         let mut install = command(python.to_str().ok_or("the venv path is not UTF-8")?)?;
-        install
-            .args(["-I", "-m", "pip", "--isolated", "install"])
-            .args(["--only-binary=:all:", "--no-cache-dir"]);
+        install.args(["-I", "-m", "pip", "--isolated", "install"]).args([
+            "--only-binary=:all:",
+            "--no-cache-dir",
+            "--disable-pip-version-check",
+        ]);
         install
     };
     install.arg("-r").arg(&requirements);
@@ -83,6 +85,7 @@ pub fn sync(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use std::os::unix::fs::symlink;
     use std::os::unix::process::ExitStatusExt;
     use std::process::ExitStatus;
     use std::time::Duration;
@@ -130,6 +133,72 @@ mod tests {
             let secs = |run: usize| seen[run].split(' ').nth(2).and_then(|secs| secs.parse::<u64>().ok());
             assert!(secs(1) < secs(0));
             assert!(seen[1].ends_with(&format!("-r {}", list.display())));
+            fs::remove_dir_all(root)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_real_pip_and_uv_install_a_local_wheel() -> std::io::Result<()> {
+        let mut host = Host::from_env();
+        let mut folders: Vec<_> = std::env::split_paths(&host.path).collect();
+        folders.push(host.home.join(".local/bin"));
+        let find = |name: &str| folders.iter().map(|at| at.join(name)).find(|path| path.is_file());
+        let (Some(timeout), Some(python)) = (find("timeout"), find("python3")) else {
+            eprintln!("skipped: no timeout or no python3");
+            return Ok(());
+        };
+        let wheel = r#"
+import sys, zipfile
+info = "demo-1.0.dist-info/"
+files = {
+    "demo/__init__.py": "",
+    info + "METADATA": "Metadata-Version: 2.1\nName: demo\nVersion: 1.0\n",
+    info + "WHEEL": "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+}
+files[info + "RECORD"] = "".join(name + ",,\n" for name in [*files, info + "RECORD"])
+with zipfile.ZipFile(sys.argv[1], "w") as wheel:
+    for name, text in files.items():
+        wheel.writestr(name, text)
+"#;
+        for uv in [false, true] {
+            let found = if uv { find("uv") } else { None };
+            if uv && found.is_none() {
+                eprintln!("skipped the uv route: no uv on the path or in ~/.local/bin");
+                continue;
+            }
+            let system = system_python().map_or(python.clone(), PathBuf::from);
+            let modules = ["-I", "-c", "import venv, ensurepip"];
+            if !uv && !Command::new(system).args(modules).status()?.success() {
+                eprintln!("skipped the pip route: python3 without venv or pip");
+                continue;
+            }
+            let root = std::env::temp_dir().join(format!("kapel-pylist-real-{}-{uv}", std::process::id()));
+            // A path of only these programs: the pip route must not see an installed uv.
+            let bin = root.join("bin");
+            fs::create_dir_all(&bin)?;
+            fs::create_dir_all(root.join("unit/wheels"))?;
+            symlink(&timeout, bin.join("timeout"))?;
+            symlink(&python, bin.join("python3"))?;
+            if let Some(found) = found {
+                symlink(found, bin.join("uv"))?;
+            }
+            host.path = bin.into_os_string();
+            let name = "wheels/demo-1.0-py3-none-any.whl";
+            fs::write(root.join("unit/requirements.txt"), format!("{name}\n"))?;
+            let made = Command::new(&python)
+                .args(["-I", "-c", wheel])
+                .arg(root.join("unit").join(name))
+                .status()?;
+            assert!(made.success());
+            let deadline = Instant::now() + Duration::from_secs(120);
+            let run = |command: &mut Command, _| command.output().ok();
+            let result = sync(&root.join("unit"), &root.join("deps"), &host, deadline, run);
+            let venv = result.map_err(std::io::Error::other)?.unwrap_or_default();
+            let installed = fs::read_dir(venv.join("lib"))?
+                .flatten()
+                .any(|lib| lib.path().join("site-packages/demo/__init__.py").is_file());
+            assert!(installed && is_done(&venv), "uv: {uv}");
             fs::remove_dir_all(root)?;
         }
         Ok(())
