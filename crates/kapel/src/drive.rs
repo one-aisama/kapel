@@ -300,6 +300,8 @@ pub struct Driver {
     reload_failed_at: Option<u64>,
     /// Set only by [`Driver::with_plan_watch`]; without it the plan stays as loaded.
     watch: Option<PlanWatch>,
+    /// The record of `base` failed and is still to be made.
+    unrecorded: bool,
 }
 
 impl Driver {
@@ -345,6 +347,7 @@ impl Driver {
             reload: None,
             reload_failed_at: None,
             watch: None,
+            unrecorded: false,
         }
     }
 
@@ -523,16 +526,21 @@ impl Driver {
         self
     }
 
-    /// Takes a changed plan file as the new base and records its changes (R-098).
+    /// Takes a changed plan file as the new base and records its changes (R-098); a failed record is
+    /// tried again at the next call.
     fn read_changed_plan(&mut self, core: &mut Core) {
-        let Some(plan) = self.watch.as_mut().and_then(PlanWatch::poll) else {
-            return;
-        };
-        if let Err(e) = record_plan_file(core, &self.project, &plan) {
-            eprintln!("kapel serve: the plan's changes are not recorded: {e}");
+        if let Some(plan) = self.watch.as_mut().and_then(PlanWatch::poll) {
+            self.base = plan;
+            self.unchanged = None;
+            self.unrecorded = true;
         }
-        self.base = plan;
-        self.unchanged = None;
+        if !self.unrecorded {
+            return;
+        }
+        match record_plan_file(core, &self.project, &self.base) {
+            Ok(_) => self.unrecorded = false,
+            Err(e) => eprintln!("kapel serve: the plan's changes are not recorded: {e}"),
+        }
     }
 
     /// Keeps the placer of the harness; a desk given afterwards offers its devices to it (R-067).
@@ -912,6 +920,47 @@ mod tests {
         std::fs::write(&path, PLAN).unwrap();
         let started = format!("{:?}", driver.turn(&mut core));
         assert!(started.contains(r#"Started { unit: "U-1""#), "{started}");
+        assert_eq!(plan_changes(&core), ["P-1", "U-1"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The ids of the recorded plan_change events, in journal order.
+    fn plan_changes(core: &Core) -> Vec<String> {
+        let events = core.events_after(0).iter().map(|r| r.event());
+        let changes = events.filter(|e| e.kind == "plan_change");
+        changes.filter_map(|e| e.unit.clone()).collect()
+    }
+
+    #[test]
+    fn a_changed_plan_whose_record_failed_is_recorded_on_a_later_turn() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-retry-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let path = dir.join("plan.toml");
+        std::fs::write(&path, "wave = 1").unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let driver = Driver::new(
+            kapel_plan::parse_plan("wave = 1").unwrap(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Tips([Some("abc"); 2].into())),
+        );
+        let mut driver = driver.with_plan_watch(PlanWatch::new(path.clone()));
+        std::fs::write(&path, PLAN).unwrap();
+        core.fail_journal_for_tests("disk full");
+        driver.read_changed_plan(&mut core);
+        assert!(plan_changes(&core).is_empty());
+        driver.turn(&mut core);
+        assert_eq!(plan_changes(&core), ["P-1", "U-1"]);
+        driver.turn(&mut core);
+        assert_eq!(plan_changes(&core), ["P-1", "U-1"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
