@@ -1,8 +1,9 @@
 //! The Structure tab of a project: its parts, their works and the journal of finished works (R-127).
 
+use crate::jobs::jobs;
 use kapel_journal::state::STATUS_KIND;
 use kapel_journal::{Recorded, State};
-use kapel_link::{FinishedWork, Part, PartState, Structure, Work};
+use kapel_link::{FinishedWork, Job, JobKind, JobState, Part, PartState, Structure, Work};
 use kapel_model::{ItemStatus, UnitStatus};
 use kapel_plan::{Item, ItemOutcome, PlanFile, Unit};
 use kapel_wire::itemstatus;
@@ -18,6 +19,8 @@ fn is_finished(status: UnitStatus) -> bool {
 pub fn structure(plan: &PlanFile, project: &str, events: &[Recorded]) -> Structure {
     let state = State::from_events(events);
     let statuses = itemstatus::of(plan, events, project);
+    let active = jobs(events, Some(project)).active;
+    let waits = |unit: &str| waits(events, &active, project, unit);
     let parts = plan.items.iter().map(|item| {
         let mut held = statuses.iter().filter(|(id, _)| *id == item.id);
         let held = held.find(|(_, s)| matches!(s, ItemStatus::Dropped | ItemStatus::Postponed));
@@ -25,7 +28,7 @@ pub fn structure(plan: &PlanFile, project: &str, events: &[Recorded]) -> Structu
             return held_part(item, *status, project, events);
         }
         let own = plan.units.iter().filter(|unit| unit.item == item.id);
-        part(item, own, project, &state)
+        part(item, own, project, &state, waits)
     });
     Structure {
         parts: parts.collect(),
@@ -55,7 +58,30 @@ fn held_part(item: &Item, status: ItemStatus, project: &str, events: &[Recorded]
     }
 }
 
-fn part<'a>(item: &Item, units: impl Iterator<Item = &'a Unit>, project: &str, state: &State) -> Part {
+/// What an unfinished unit waits for: the answer to its executor's question, else the start of its latest run.
+fn waits(events: &[Recorded], active: &[Job], project: &str, unit: &str) -> Option<&'static str> {
+    let own = || {
+        let events = events.iter().rev().map(Recorded::event);
+        events.filter(|e| e.project == project && e.unit.as_deref() == Some(unit))
+    };
+    let mut talk = own().filter(|e| matches!(e.kind.as_str(), "executor_question" | "executor_question_answered"));
+    if talk.next().is_some_and(|e| e.kind == "executor_question") {
+        return Some("waits_answer");
+    }
+    let latest = own().find(|e| e.kind == "run_queued")?.run.as_deref()?;
+    let queued = active
+        .iter()
+        .any(|job| job.kind == JobKind::Run && job.id == latest && job.state == JobState::Waiting);
+    queued.then_some("waits_run")
+}
+
+fn part<'a>(
+    item: &Item,
+    units: impl Iterator<Item = &'a Unit>,
+    project: &str,
+    state: &State,
+    waits: impl Fn(&str) -> Option<&'static str>,
+) -> Part {
     let mut works = Vec::new();
     let mut in_progress = false;
     for unit in units {
@@ -66,10 +92,12 @@ fn part<'a>(item: &Item, units: impl Iterator<Item = &'a Unit>, project: &str, s
         // Of the statuses of a work in the tree, only "in list" is not in progress (R-040).
         in_progress |= status.is_some_and(|status| status != UnitStatus::InList);
         let machine_name = serde_json::json!(status.unwrap_or(UnitStatus::InList));
+        let waits = waits(&unit.id).filter(|_| status != Some(UnitStatus::Stuck));
+        let shown = waits.or_else(|| machine_name.as_str());
         works.push(Work {
             id: unit.id.clone(),
             title: unit.title.clone(),
-            status: machine_name.as_str().unwrap_or_default().to_string(),
+            status: shown.unwrap_or_default().to_string(),
         });
     }
     let state = match (in_progress, works.is_empty()) {
@@ -291,6 +319,48 @@ mod tests {
             .map(|p| (p.name.as_str(), p.view, p.works.len()))
             .collect();
         assert_eq!(marks, [("P-1", true, 0), ("P-2", false, 0), ("P-3", true, 1)]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_work_that_waits_for_an_answer_or_for_a_run_says_so() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-structure-waits-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut text = "wave = 1\n[[item]]\nid = 'P-1'\ntitle = 'I'\nwave = 1\n".to_string();
+        text += "[[unit]]\nid = 'U-1'\nitem = 'P-1'\ntitle = 'T'\nfiles = []\nsize = 1\nwhat = 'w'\n";
+        let plan = kapel_plan::parse_plan(&text).map_err(|e| format!("{e:?}"))?;
+        let note = |core: &mut Core, kind: &str, run: Option<&str>| -> R {
+            let event = json!({"seq": 0, "kind": kind, "project": "p", "who": {"role": "program"},
+                "unit": "U-1", "run": run, "data": {}});
+            core.record(serde_json::from_value(event)?)?;
+            Ok(())
+        };
+        let shown = |core: &Core| {
+            let page = structure(&plan, "p", core.events_after(0));
+            page.parts[0].works[0].status.clone()
+        };
+        put(&mut core, "U-1", "running")?;
+        note(&mut core, "executor_question", None)?;
+        assert_eq!(shown(&core), "waits_answer");
+        put(&mut core, "U-1", "stuck")?;
+        assert_eq!(shown(&core), "stuck");
+        put(&mut core, "U-1", "running")?;
+        note(&mut core, "executor_question_answered", None)?;
+        assert_eq!(shown(&core), "running");
+        for end in ["run_started", "run_finished", "run_cancelled"] {
+            note(&mut core, "run_queued", Some(end))?;
+            assert_eq!(shown(&core), "waits_run");
+            note(&mut core, end, Some(end))?;
+            assert_eq!(shown(&core), "running", "{end}");
+        }
+        // A started run given back is queued again; a stuck unit stays stuck.
+        note(&mut core, "run_queued", Some("4"))?;
+        note(&mut core, "run_started", Some("4"))?;
+        note(&mut core, "run_returned", Some("4"))?;
+        assert_eq!(shown(&core), "waits_run");
+        put(&mut core, "U-1", "stuck")?;
+        assert_eq!(shown(&core), "stuck");
         Ok(())
     }
 }
