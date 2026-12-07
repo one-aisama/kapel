@@ -304,6 +304,7 @@
 | `crates/kapel-runs/src/store.rs` | Per-project store: the folders of one project on this device (R-077). |
 | `crates/kapel-runs/src/storeuse.rs` | Project store in use: the lock against removal and the last-use marks of its builds (R-077). |
 | `crates/kapel-runs/src/toolchain.rs` | The project's toolchain pin, read as data: rustup never sees the file (R-077). |
+| `crates/kapel-runs/src/toolinstall.rs` | Gate tools: a pinned bandit installed into a venv of the project store (R-158). |
 | `crates/kapel-runs/src/toolmiss.rs` | Missing check tool: exit code and reading of the report file. |
 | `crates/kapel-runs/src/unpin.rs` | Releasing waiting runs from a withdrawn device (R-137, R-065). |
 | `crates/kapel-runs/src/winconfig.rs` | Windows gate settings of the local config and the synthetic SID of one run (R-077, R-133, R-053). |

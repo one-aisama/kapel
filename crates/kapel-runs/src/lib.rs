@@ -23,6 +23,7 @@ pub mod stacktools;
 pub mod store;
 pub mod storeuse;
 pub mod toolchain;
+pub mod toolinstall;
 pub mod toolmiss;
 pub mod unpin;
 pub mod winconfig;
