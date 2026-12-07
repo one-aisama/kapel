@@ -579,7 +579,7 @@ mod tests {
         assert_eq!(reviews(&core), 0);
         let yes = Reply::Yes { text: "yes".into() };
         assert_eq!(reply(&mut keeper, &mut core, yes)?, Some(Step::Skeleton));
-        assert_eq!(reviews(&core), 1);
+        assert_eq!(reviews(&core), 2);
         Ok(())
     }
 
