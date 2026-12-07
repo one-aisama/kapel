@@ -71,7 +71,7 @@ pub(crate) fn unclear(core: &mut Core, project: &str, unit: String, question: &s
 }
 
 /// Ends the run of a running unit with the gate of `system`, records that system's mark and settles the unit by the
-/// journalled marks over the required systems; the review's findings become edit proposals (R-051). A unit left waiting for a further system goes to the center: its run
+/// journalled marks over the required systems; the review's findings of a commit that enters the merge queue become edit proposals (R-051). A unit left waiting for a further system goes to the center: its run
 /// is over and the loop has no other source of that result. The caller batches the step (R-099).
 pub(crate) fn gated(
     core: &mut Core,
@@ -86,9 +86,9 @@ pub(crate) fn gated(
     let mut store = system_store(core.events_after(0))?;
     record_system_mark(core, ctx.project, &mut store, input.unit, system, mark)?;
     let settled = settle_unit_gate(core, input, &store, ctx.settings, &ctx.plan.settings, verdict)?;
-    record_findings(core, ctx.project, input.unit, input.commit, verdict.text())?;
     let unit = input.unit.to_string();
     if settled == CommitSettled::Settled(UnitStatus::InMergeQueue) {
+        record_findings(core, ctx.project, input.unit, input.commit, verdict.text())?;
         return Ok(StepOutcome::Queued { unit });
     }
     counteract(core, ctx.project, &unit)?;
@@ -537,7 +537,7 @@ mod tests {
     }
 
     #[test]
-    fn review_findings_become_edit_proposals_once_per_commit() -> Result<(), Box<dyn Error>> {
+    fn only_a_queued_commit_makes_edit_proposals() -> Result<(), Box<dyn Error>> {
         let repo = repository("gated-findings")?;
         std::fs::write(repo.join("lib.rs"), "//! A unit.\n")?;
         let base = commit(&repo)?;
@@ -545,6 +545,8 @@ mod tests {
         let first = commit(&repo)?;
         std::fs::write(repo.join("lib.rs"), "//! A unit.\npub fn more() {}\n")?;
         let second = commit(&repo)?;
+        std::fs::write(repo.join("lib.rs"), "//! A unit.\npub fn last() {}\n")?;
+        let third = commit(&repo)?;
         let mut settings = Settings::default();
         settings.change_list("required_systems", &["linux".to_string()], "owner", "start", 1)?;
         let mut run = GatedLoop::new("findings", settings)?;
@@ -554,9 +556,9 @@ mod tests {
             &mut limit,
             "demo",
             "edit_units_per_unit",
-            4,
+            1,
             "owner",
-            "four",
+            "one",
             1,
         )?;
         run.send(Signal::Next).map_err(|e| format!("{e:?}"))?;
@@ -571,8 +573,8 @@ mod tests {
             "FINDING: src/c.rs | 40 | split the module | -",
         ]
         .join("\n");
-        // A red gate, the same commit again, then a new commit.
-        for (tip, exit, total) in [(&first, 1, 2), (&first, 1, 2), (&second, 0, 4)] {
+        // A red gate and a rejected review record nothing; the queued commit proposes, notes and tells the owner.
+        for (tip, exit, accepted, total) in [(&first, 1, true, 0), (&second, 0, false, 0), (&third, 0, true, 1)] {
             if !data_of(&run, "gate_result").is_empty() {
                 let rework = Signal::Rework { unit: "U-1".into() };
                 run.send(rework).map_err(|e| format!("{e:?}"))?;
@@ -580,21 +582,19 @@ mod tests {
             let mut signal = green_linux(&repo, &base, tip)?;
             if let Signal::Gated { gate, verdict, .. } = &mut signal {
                 gate.steps[0].exit = Some(exit);
-                *verdict = reviewed(tip, true, &review)?;
+                *verdict = reviewed(tip, accepted, &review)?;
             }
             run.send(signal).map_err(|e| format!("{e:?}"))?;
-            assert_eq!(data_of(&run, "edit_proposed").len(), total);
+            for kind in ["edit_proposed", "project_note", "inbox_item_added"] {
+                assert_eq!(data_of(&run, kind).len(), total, "{kind}");
+            }
         }
         let proposed = data_of(&run, "edit_proposed");
-        let ids: Vec<_> = proposed.iter().map(|d| d["id"].clone()).collect();
-        assert_eq!(ids, ["U-1-F1", "U-1-F2", "U-1-F3", "U-1-F4"]);
-        let want = json!({"id": "U-1-F1", "source": "review", "origin_unit": "U-1", "origin_commit": first,
+        let want = json!({"id": "U-1-F1", "source": "review", "origin_unit": "U-1", "origin_commit": third,
             "file": "src/a.rs", "lines": 5, "what": "rename the field", "check": "cargo test -p a | grep x"});
         assert_eq!(proposed[0], want);
-        assert_eq!(
-            (&proposed[3]["origin_commit"], &proposed[3]["check"]),
-            (&json!(second), &json!(null))
-        );
+        let note = &data_of(&run, "project_note")[0];
+        assert_eq!((&note["origin_commit"], &note["check"]), (&json!(third), &json!(null)));
         let events = run.core.events_after(0).iter().map(|r| r.event());
         let mut own = events.filter(|e| e.kind == "edit_proposed");
         assert!(own.all(|e| e.who.role == Role::Program && e.unit.as_deref() == Some("U-1")));
