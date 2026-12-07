@@ -34363,3 +34363,55 @@ files = ["crates/kapel/src/adoptfolder.rs", "crates/kapel/src/wire_register.rs",
 size = 55
 check = "cargo test -p kapel"
 what = """Review note of U-3077: adopt writes and commits the project files before the duplicate-name check of the registration, so a second folder with a registered name gets a commit and is then refused. Before adopting a folder without .kapel/project.toml, in both callers (register_in in wire_register.rs and add_project in pageslive.rs) refuse with the short text `a project of this name is already registered` when the journal's registry has the folder's name; the folder is left untouched. A helper in adoptfolder.rs may do it. Test that the second folder has no new commit."""
+
+# ---------- units added by a sub-center for item P-081: SC-156: unreadable and remote hot spots
+
+[[unit]]
+id = "U-3109"
+item = "P-081"
+title = "A setting safety_nets switches the hot-spot holds off"
+deps = []
+files = ["templates/default-system/settings/safety_nets.toml", "crates/kapel/src/defaultsystem.rs", "crates/kapel-wire/src/giveout.rs", "crates/kapel-wire/src/safetyheld.rs"]
+size = 70
+check = "cargo test -p kapel -p kapel-wire"
+what = """R-111. Add the declared setting safety_nets (values off, on; default on; group tests; with a reason, in the manner of weakening_check) to the default system. When its effective value for the project is off, the give-out holds no unit for hot spots: neither 'hot spots not read yet' nor an open spot. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3110"
+item = "P-081"
+title = "Ten failed history reads in a row raise one owner item"
+deps = ["U-3109"]
+files = ["crates/kapel/src/hotspotsstart.rs", "crates/kapel-wire/src/safetyheld.rs"]
+size = 95
+check = "cargo test -p kapel hot"
+what = """R-111. The hot-spot reader counts the failed reads of a project in a row (a success resets the count). At the tenth it records one inbox item (id prefix 'hot-spots-', kind as for a held unit, no waiting unit) whose title names the project and the reason of the last failure, with exactly two options: 'read the history again' and 'build without safety nets'. While such an item waits the project is not read and no second item is made; its units keep waiting. After an answer that left safety_nets on, reading starts again with the count at zero. When safety_nets is off the project is not read. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3111"
+item = "P-081"
+title = "The answer 'build without safety nets' switches the norm off with the owner's reason"
+deps = ["U-3110"]
+files = ["crates/kapel-pages/src/answer.rs", "crates/kapel-pages/src/notices.rs"]
+size = 70
+check = "cargo test -p kapel-pages"
+what = """R-111. Answering an inbox item with the id prefix 'hot-spots-' by its second option sets the project setting safety_nets to off with the owner's text as the reason, in the way the second answer on a missing tool switches static_analysis off (a blank reason is refused and the item keeps waiting). The first option only records the answer. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3112"
+item = "P-081"
+title = "Hot spots of a project on a remote device are read there"
+deps = ["U-3110"]
+files = ["crates/kapel/src/hotspotsstart.rs", "crates/kapel/src/serve.rs", "crates/kapel-code/src/hotspots.rs"]
+size = 100
+check = "cargo test -p kapel -p kapel-code"
+what = """R-111. When the primary folder of an existing project is on an ssh device, the hot-spot reader reads the git history and the commit on that device through its connection (the RemoteRepo of the device, as fleet builds it from the local config, the way remote gates run), with the same git arguments as read_log (core.quotepath=false included), off the core's turn. A device that is not connected or a failed command is a failed read like a local one (retried and counted). Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3113"
+item = "P-081"
+title = "Units of a remote project wait for its hot spots like local ones"
+deps = ["U-3112", "U-3109"]
+files = ["crates/kapel-wire/src/giveout.rs"]
+size = 40
+check = "cargo test -p kapel-wire"
+what = """R-111. The give-out holds a unit of an existing project with 'hot spots not read yet' whatever device the primary folder is on (not only 'local'), while safety_nets is on. Write a test that fails before the change."""
