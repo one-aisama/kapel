@@ -18,6 +18,8 @@ const POLL: Duration = Duration::from_millis(50);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Prepare {
     CargoFetch,
+    /// The advisory and registry lists; the gate fetches them itself, after the other prepares.
+    Lists,
 }
 
 impl Prepare {
@@ -33,6 +35,9 @@ impl Prepare {
     }
 
     fn start(self, folder: &Path, host: &Host, secs: u64, log: Option<&Path>) -> Option<i32> {
+        if self == Self::Lists {
+            return Some(0);
+        }
         if !cfg!(any(target_os = "linux", windows)) || !folder.is_absolute() || secs == 0 {
             return None;
         }
@@ -43,6 +48,7 @@ impl Prepare {
         };
         match self {
             Self::CargoFetch => cargo_fetch(folder, host, deadline, log),
+            Self::Lists => Some(0),
         }
     }
 }
@@ -128,9 +134,9 @@ fn inner_root(folder: &Path, printed: &[u8]) -> Option<PathBuf> {
     (inside && !["Cargo.toml", "Cargo.lock"].into_iter().any(linked)).then_some(root)
 }
 
-/// `program` (cargo or rustup), to be run by `finish`, with a cleared environment; its
+/// `program` (cargo, rustup or curl), to be run by `finish`, with a cleared environment; its
 /// output goes to `log`. It may take what is left until `deadline`; `None` if nothing is.
-fn isolated(program: &str, host: &Host, deadline: Instant, log: Option<&File>) -> Option<Command> {
+pub(crate) fn isolated(program: &str, host: &Host, deadline: Instant, log: Option<&File>) -> Option<Command> {
     // The fetch follows the manifest outside the sandbox: a local URL would copy any readable
     // repository to where a step can read it.
     let protocols = "https:ssh";
@@ -198,7 +204,7 @@ fn on_windows(program: &str, host: &Host) -> Option<Command> {
 }
 
 /// Runs a command of `isolated` to its end, with what it wrote to a piped stdout.
-fn finish(command: &mut Command, deadline: Instant) -> Option<Output> {
+pub(crate) fn finish(command: &mut Command, deadline: Instant) -> Option<Output> {
     if cfg!(windows) {
         polled(command, deadline)
     } else {

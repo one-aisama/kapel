@@ -1,0 +1,4 @@
+kind = 'test_mark'
+language = 'python'
+extensions = ['py']
+marker = 'covers:'

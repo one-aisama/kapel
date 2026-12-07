@@ -1,7 +1,7 @@
 //! The journal page: the events of a project or unit in journal order, a page at a time (R-098).
 
 use kapel_journal::Recorded;
-use kapel_link::{JournalLine, JournalPage};
+use kapel_link::{JournalLine, JournalPage, NoteLine};
 use kapel_model::EnvValue;
 
 /// How many events one page holds.
@@ -30,6 +30,24 @@ fn line(record: &Recorded) -> JournalLine {
         commit: event.commit.clone(),
         package_version: event.package_version.clone(),
         cause: event.cause,
+        check: (event.kind == "check_triggered")
+            .then(|| event.data.as_ref().and_then(|d| d["check"].as_str()))
+            .flatten()
+            .map(str::to_string),
+    }
+}
+
+fn note(record: &Recorded) -> NoteLine {
+    let event = record.event();
+    let field = |name: &str| {
+        let value = event.data.as_ref().and_then(|d| d[name].as_str());
+        value.unwrap_or("no data").to_string()
+    };
+    NoteLine {
+        at_ms: record.at_ms(),
+        unit: event.unit.clone(),
+        file: field("file"),
+        what: field("what"),
     }
 }
 
@@ -43,9 +61,17 @@ pub fn page(events: &[Recorded], project: Option<&str>, unit: Option<&str>, befo
     });
     let mut lines: Vec<_> = newest.by_ref().take(PAGE).map(line).collect();
     lines.reverse();
+    let mut noted = events.iter().rev().filter(|r| {
+        let event = r.event();
+        unit.is_none() && event.kind == "project_note" && project.is_none_or(|p| event.project == p)
+    });
+    let notes: Vec<_> = noted.by_ref().take(PAGE).map(note).collect();
+    let note_count = (notes.len() + noted.count()) as u64;
     JournalPage {
         lines,
         older: newest.next().is_some(),
+        notes,
+        note_count,
     }
 }
 
@@ -103,7 +129,7 @@ mod tests {
         let expected = json!({"seq": second, "at_ms": core.events_after(0)[2].at_ms(), "kind": "run_finished",
             "project": "q", "unit": "U-1", "attempt": 2, "run": "3", "device": "d", "role": "executor",
             "session": "7", "harness": "h 1", "model": "no data", "outcome": "no result", "commit": "c",
-            "package_version": "1", "cause": first});
+            "package_version": "1", "cause": first, "check": null});
         assert_eq!(full, expected);
         assert_eq!((&all.lines[1].harness, &all.lines[1].model), (&None, &None));
         let own = shown(&core, Some("p"), None, None).ok_or("no page")?;
@@ -124,6 +150,57 @@ mod tests {
         assert_eq!((seqs(&rest), rest.older), (numbers[..3].to_vec(), false));
         let exact = shown(&core, None, None, Some(numbers[200])).ok_or("no page")?;
         assert_eq!((seqs(&exact), exact.older), (numbers[..200].to_vec(), false));
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_notes_come_from_the_whole_journal_newest_first() -> R {
+        let dir = std::env::temp_dir().join(format!("kapel-pages-notes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let add = |core: &mut Core, project: &str, kind: &str, what: &str| -> R {
+            let event = json!({"seq": 0, "kind": kind, "project": project, "who": {"role": "program"},
+                "unit": "U-1", "data": {"file": "a.rs", "what": what}});
+            core.record(serde_json::from_value(event)?)?;
+            Ok(())
+        };
+        add(&mut core, "p", "project_note", "old")?;
+        add(&mut core, "q", "project_note", "other")?;
+        add(&mut core, "p", "project_note", "new")?;
+        for _ in 0..200 {
+            add(&mut core, "p", "k", "")?;
+        }
+        let whats = |page: &JournalPage| page.notes.iter().map(|n| n.what.clone()).collect::<Vec<_>>();
+        let events = core.events_after(0);
+        let own = super::page(events, Some("p"), None, Some(0));
+        assert_eq!((whats(&own), own.note_count), (vec!["new".into(), "old".into()], 2));
+        let first = &own.notes[1];
+        assert_eq!((first.unit.as_deref(), first.file.as_str()), (Some("U-1"), "a.rs"));
+        let unit = super::page(events, Some("p"), Some("U-1"), None);
+        assert_eq!((whats(&unit), unit.note_count), (vec![], 0));
+        for _ in 0..200 {
+            add(&mut core, "p", "project_note", "more")?;
+        }
+        let full = super::page(core.events_after(0), Some("p"), None, None);
+        assert_eq!((full.notes.len(), full.note_count), (200, 202));
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_check_trigger_line_names_its_check() -> R {
+        let dir = std::env::temp_dir().join(format!("kapel-pages-check-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for kind in ["check_triggered", "k"] {
+            let event = json!({"seq": 0, "kind": kind, "project": "p", "who": {"role": "program"},
+                "data": {"check": "c"}});
+            core.record(serde_json::from_value(event)?)?;
+        }
+        let page = super::page(core.events_after(0), Some("p"), None, None);
+        let checks: Vec<_> = page.lines.iter().map(|l| l.check.as_deref()).collect();
+        assert_eq!(checks, [Some("c"), None]);
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }

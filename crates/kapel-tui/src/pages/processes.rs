@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::data::processes::{Job, JobState, Machine};
 use crate::data::sessions::{SessionInfo, SessionState};
-use crate::draw::rows::{Align, Cell, Row, Table, blank, c, cols, cs, head, info, item};
+use crate::draw::rows::{Align, Cell, Row, Table, blank, c, cols, cs, head, item};
 use crate::draw::view::{View, hints};
 use crate::draw::widgets::width;
 use crate::pages::{Page, PageImpl, Win};
@@ -118,9 +118,19 @@ fn job_rows(jobs: &[Job], under: impl Fn(&Job) -> Vec<Row>) -> Vec<Row> {
         rows.extend(under(job));
     }
     rows.extend([blank(), head(t("processes.head_journal"))]);
-    let finished = jobs.iter().filter(|j| !j.state.live());
-    rows.extend(finished.map(|j| info(job_cells(j)).t(&table)));
+    rows.extend(finished(jobs).map(|j| item(job_cells(j)).t(&table)));
     rows
+}
+
+/// The finished and failed jobs in journal order: the selectable rows after the live ones.
+fn finished(jobs: &[Job]) -> impl Iterator<Item = &Job> {
+    jobs.iter().filter(|j| !j.state.live())
+}
+
+/// The selected journal job that is not a merge: only a selection past the live rows reaches it.
+fn journal_job(jobs: &[Job], index: usize) -> Option<&Job> {
+    let index = index.checked_sub(live_jobs(jobs).len())?;
+    finished(jobs).nth(index).filter(|j| !j.merge)
 }
 
 /// The id of the unfinished session of the live job at this place.
@@ -171,6 +181,9 @@ impl PageImpl for Processes {
             app.open_session(&id);
         } else if let Some(job) = plain_job(&jobs, index) {
             run::toggle(app, job);
+        } else if let Some(job) = journal_job(&jobs, index) {
+            let (project, run) = (job.project.clone(), job.id.clone());
+            app.open(Page::Run { project, run });
         }
     }
 }
@@ -278,14 +291,13 @@ pub(crate) mod tests {
             ]
         );
         assert_eq!(
-            names(below, Kind::Info),
+            names(below, Kind::Item),
             [
                 "shop-bot build of main",
                 "shop-bot payment tests",
                 "crm-sync build of main"
             ]
         );
-        assert!(names(below, Kind::Item).is_empty());
         let first = above.iter().filter(|r| r.kind == Kind::Item).nth(3);
         let cells: Option<Vec<&str>> = first.map(|r| r.cells.iter().map(|c| c.text.as_str()).collect());
         let active = JobState::Active.label();
@@ -331,12 +343,29 @@ pub(crate) mod tests {
             "{open:?}"
         );
         let selectable = |app: &App| app.win().map(|w| Processes.view(app, w).selectable());
-        assert_eq!(selectable(&app), Some(10));
+        assert_eq!(selectable(&app), Some(13));
         press(&mut app, &[KeyCode::Enter]);
         assert_eq!(drawn(&rows(&app)), closed);
         let jobs = app.source.jobs();
         assert_eq!(plain_job(&jobs, 1).map(|j| j.id.as_str()), Some("209"));
         assert_eq!(plain_job(&jobs, 2), None, "a merge");
+    }
+
+    #[test]
+    fn enter_on_a_finished_row_opens_its_run_page_but_not_a_merge() {
+        let mut app = sample_app();
+        app.go(Page::Processes);
+        press(&mut app, &[KeyCode::Down; 10]);
+        press(&mut app, &[KeyCode::Enter]);
+        let top = app.win().map(|w| w.page.clone());
+        let (project, run) = ("shop-bot".to_owned(), "204".to_owned());
+        assert_eq!(top, Some(Page::Run { project, run }));
+        let mut jobs = app.source.jobs();
+        let live = live_jobs(&jobs).len();
+        assert_eq!(journal_job(&jobs, live - 1), None, "a live row");
+        assert_eq!(journal_job(&jobs, live + 3), None, "past the journal");
+        jobs.iter_mut().for_each(|j| j.merge = !j.state.live());
+        assert_eq!(journal_job(&jobs, live), None, "a merge");
     }
 
     #[test]

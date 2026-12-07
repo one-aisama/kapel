@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::DeviceFolder;
+use crate::{DeviceDraft, DeviceFolder};
 
 /// The owner's reply to one notification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +30,9 @@ pub struct NewProject {
     pub extra_connections: Vec<String>,
     pub extra_devices: Vec<DeviceFolder>,
     pub system: String,
+    /// What the owner wants built, in their words; may be empty.
+    #[serde(default)]
+    pub idea: String,
 }
 
 /// One action of the owner.
@@ -70,6 +73,10 @@ pub enum Action {
         role: String,
         model: String,
         why: String,
+    },
+    /// The owner connects the drafted device (R-061).
+    ConnectDevice {
+        draft: DeviceDraft,
     },
     WithdrawDevice {
         device: String,
@@ -115,6 +122,13 @@ pub enum Action {
     },
     CreateProject {
         project: NewProject,
+    },
+    /// Registers the project that `folder` of `device` already holds (R-142).
+    AddProject {
+        folder: String,
+        device: String,
+        connection: String,
+        system: String,
     },
     /// Starts a session that changes the named system, or creates a new one when `system` is `None` (R-011, R-136).
     StartSystemSession {
@@ -183,6 +197,14 @@ pub enum Action {
         command: String,
         args: Vec<String>,
     },
+    /// The owner interrupts the running turn of a session by its number (R-125).
+    InterruptSession {
+        session: String,
+    },
+    /// The owner closes a session by its number (R-125).
+    CloseSession {
+        session: String,
+    },
     /// A word of the owner that no page of a step or notification asks for; `kind` is the machine name of the word kind (R-020).
     GiveWord {
         project: String,
@@ -202,10 +224,32 @@ pub enum Action {
         version: Option<String>,
         text: String,
     },
+    /// The owner reports that the text rule `rule` was broken at `place`; `text` says what happened (R-087).
+    ReportViolation {
+        project: String,
+        rule: String,
+        place: String,
+        text: String,
+    },
     /// The owner's changed view of a project, in their own words (R-046).
     ChangeView {
         project: String,
         text: String,
+    },
+    /// The owner postpones or overrides the plan item of a unit by their own word; `outcome` is `defer` or
+    /// `override`, `title` is the new wording of an override (R-045).
+    PlanItemOutcome {
+        project: String,
+        unit: String,
+        outcome: String,
+        reason: String,
+        title: Option<String>,
+    },
+    /// The owner's model and effort of a connection; a `None` keeps the old value (R-013, R-125).
+    SetConnectionChoice {
+        connection: String,
+        model: Option<String>,
+        effort: Option<String>,
     },
 }
 
@@ -238,6 +282,7 @@ mod tests {
                 folder: s(),
             }],
             system: s(),
+            idea: String::new(),
         };
         let mut actions = vec![
             Action::ArchiveProject { project: s() },
@@ -260,6 +305,15 @@ mod tests {
                 role: s(),
                 model: s(),
                 why: s(),
+            },
+            Action::ConnectDevice {
+                draft: DeviceDraft {
+                    name: s(),
+                    address: s(),
+                    user: s(),
+                    key_path: s(),
+                    work_folder: s(),
+                },
             },
             Action::WithdrawDevice { device: s() },
             Action::ReconnectDevice { device: s() },
@@ -293,6 +347,12 @@ mod tests {
                 owner_word: None,
             },
             Action::CreateProject { project },
+            Action::AddProject {
+                folder: s(),
+                device: s(),
+                connection: s(),
+                system: s(),
+            },
             Action::StartSystemSession {
                 system: Some(s()),
                 instruction: s(),
@@ -348,6 +408,8 @@ mod tests {
                 command: s(),
                 args: vec![s()],
             },
+            Action::InterruptSession { session: s() },
+            Action::CloseSession { session: s() },
             Action::GiveWord {
                 project: s(),
                 kind: s(),
@@ -364,9 +426,27 @@ mod tests {
                 version: Some(s()),
                 text: s(),
             },
+            Action::ReportViolation {
+                project: s(),
+                rule: s(),
+                place: s(),
+                text: s(),
+            },
             Action::ChangeView {
                 project: s(),
                 text: s(),
+            },
+            Action::PlanItemOutcome {
+                project: s(),
+                unit: s(),
+                outcome: s(),
+                reason: s(),
+                title: Some(s()),
+            },
+            Action::SetConnectionChoice {
+                connection: s(),
+                model: Some(s()),
+                effort: None,
             },
         ];
         actions.extend(replies.map(|reply| Action::Answer {

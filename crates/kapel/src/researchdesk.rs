@@ -9,6 +9,7 @@ use kapel_journal::Recorded;
 use kapel_model::Role;
 use kapel_plan::{UsageDecision, UsageReading, decide};
 use kapel_sessions::{Registry, SessionRecord, created_event};
+use kapel_wire::centerturn::main_center;
 use kapel_wire::research::{Research, pending, record_report, record_started};
 use kapel_wire::session::record_created;
 use kapel_wire::settingslog::settings_from_events;
@@ -136,14 +137,6 @@ impl ResearchDesk {
     }
 }
 
-/// The project's latest center session that is not ended and has no starter.
-pub fn main_center(events: &[Recorded], project: &str) -> Option<String> {
-    let registry = Registry::from_events(events);
-    let centers = registry.by_project_role(project, Role::Center);
-    let open = |e: &&&kapel_sessions::Entry| e.record.started_by.is_none() && e.state.is_none_or(|s| !s.is_terminal());
-    centers.iter().rfind(open).map(|e| e.record.number.clone())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,10 +230,12 @@ mod tests {
     }
 
     #[test]
-    fn the_main_center_is_the_latest_unended_center_without_a_starter() -> R {
+    fn the_main_center_has_no_starter_and_is_a_placeholder_only_alone() -> R {
         let dir = TestDir::new("researchdesk", "main")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         assert_eq!(main_center(core.events_after(0), "p"), None);
+        record_created(&mut core, &session("main-p", Role::Center, None), "p")?;
+        assert_eq!(main_center(core.events_after(0), "p").as_deref(), Some("main-p"));
         let first = session("c-1", Role::Center, None);
         record_created(&mut core, &first, "p")?;
         record_created(&mut core, &session("c-2", Role::Center, None), "p")?;
@@ -252,7 +247,7 @@ mod tests {
         mark(&mut core, &first, "session_dropped")?;
         mark(&mut core, &session("c-2", Role::Center, None), "session_init")?;
         mark(&mut core, &session("c-2", Role::Center, None), "session_dropped")?;
-        assert_eq!(main_center(core.events_after(0), "p"), None);
+        assert_eq!(main_center(core.events_after(0), "p").as_deref(), Some("c-2"));
         Ok(())
     }
 
@@ -306,18 +301,12 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_started_research_stays_open_under_a_recorded_standing_center() -> R {
         let dir = TestDir::new("researchdesk", "start")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         ask(&mut core)?;
-        let claude = dir.join("claude");
-        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
-        let mut sh = std::process::Command::new("sh");
-        sh.args(["-c", write, "sh", "#!/bin/sh\ncat > /dev/null\n"])
-            .arg(&claude);
-        assert!(sh.status()?.success());
+        let claude = crate::standin::install(&dir, "claude", "drain\n")?;
         let mut desk = ResearchDesk::default();
         desk.advance(
             &mut core,
@@ -336,7 +325,6 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_feed_answers_one_research_and_reports_one_that_ended_silent() -> R {
         use crate::centerdesk::CenterDesk;
@@ -352,13 +340,10 @@ mod tests {
         };
         let both = [ask("colour?"), ask("quiet?")];
         kapel_wire::research::record_asked(&mut core, "demo", "s-1", &plan, &both).map_err(|e| format!("{e:?}"))?;
-        let claude = dir.join("claude");
-        let script = "#!/bin/sh\necho '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s\",\"model\":\"m\"}'\n\
-            while read -r line; do case \"$line\" in *quiet*) exit 0;; *'\"type\":\"user\"'*) break;; esac; done\n\
-            echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"s\",\"result\":\"blue\"}'\n\
-            cat > /dev/null\n";
-        std::fs::write(&claude, script)?;
-        std::fs::set_permissions(&claude, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        let init = r#"{"type":"system","subtype":"init","session_id":"s","model":"m"}"#;
+        let result = r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"blue"}"#;
+        let script = format!("print\t{init}\nuntil\t\"type\":\"user\"\tquiet\nprint\t{result}\ndrain\n");
+        let claude = crate::standin::install(&dir, "claude", &script)?;
         let center = parts(&dir, &claude.to_string_lossy())?;
         let feed_parts = FeedParts {
             repo: center.repo.clone(),

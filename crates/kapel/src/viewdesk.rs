@@ -5,6 +5,7 @@ use kapel_core::core::Core;
 use kapel_core::failures::core_started;
 use kapel_journal::{Event, Recorded};
 use kapel_sessions::SessionRecord;
+use kapel_wire::centerfacts::NO_SHELL;
 use kapel_wire::viewchange::{ViewRequest, pending, record_retelling};
 use serde::Deserialize;
 use serde_json::json;
@@ -49,12 +50,16 @@ pub fn launch(
     number: String,
     request: &ViewRequest,
     connection: Option<String>,
+    hand_over: Option<&str>,
 ) -> Result<SessionRecord, String> {
-    let prompt = format!(
-        "The owner of project {} changed a view. Retell the new view and name the requirements it changes.\n\n\
+    let mut prompt = format!(
+        "The owner of project {} changed a view. Retell the new view and name the requirements it changes. {NO_SHELL}\n\n\
          The new view, in the owner's words:\n{}\n\nThe requirements document of the project:\n{}\n\n{FORMAT}",
         parts.project.name, request.text, parts.requirements
     );
+    if let Some(text) = hand_over {
+        prompt = format!("{prompt}\n\n{text}");
+    }
     let name = number.clone();
     launch_session(parts, events, number, &name, &request.id, prompt, connection)
 }
@@ -100,7 +105,6 @@ mod tests {
     use super::*;
     use crate::testdir::TestDir;
     use kapel_wire::viewchange::record_request;
-    #[cfg(unix)]
     use std::time::{Duration, Instant};
 
     #[test]
@@ -126,16 +130,15 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_view_center_starts_in_its_own_folder_with_the_view_and_the_requirements()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("kapel-viewdesk", "launch")?;
-        let claude = dir.join("claude");
-        // A child writes the script: no handle of this process can keep it busy when it is run.
-        let write = r#"printf '#!/bin/sh\ncat >> "$0.in"\n' > "$1" && chmod +x "$1""#;
-        let mut sh = std::process::Command::new("sh");
-        assert!(sh.args(["-c", write, "sh"]).arg(&claude).status()?.success());
+        let script = format!(
+            "note-args\nserve\non\t\tsave-line\t{}\n",
+            dir.join("claude.in").display()
+        );
+        let claude = crate::standin::install(&dir, "claude", &script)?;
         let project = "name='demo'\nplan='p'\nrequirements='r'\nmain_branch='main'\nunits_folder='units'\n\
             required_systems=['linux']\nenv_version='3'\nroles.executor={model='a',effort='low'}\n\
             roles.reviewer={model='b',effort='low'}\n";
@@ -153,7 +156,7 @@ mod tests {
             id: "view-1".into(),
             text: "sort it by date".into(),
         };
-        let record = launch(&parts, &[], "center-view".into(), &request, Some("a".into()))?;
+        let record = launch(&parts, &[], "center-view".into(), &request, Some("a".into()), None)?;
         assert_eq!(
             (record.number.as_str(), record.connection.as_deref()),
             ("center-view", Some("a"))
@@ -162,13 +165,25 @@ mod tests {
             std::path::Path::new(&record.folder),
             dir.join("units").join("center-view")
         );
-        let wanted = [request.text.as_str(), parts.requirements.as_str(), "DECISION: view"];
+        let wanted = [
+            request.text.as_str(),
+            parts.requirements.as_str(),
+            "DECISION: view",
+            NO_SHELL,
+        ];
         let seen = || std::fs::read_to_string(dir.join("claude.in")).unwrap_or_default();
         let deadline = Instant::now() + Duration::from_secs(120);
         while !wanted.iter().all(|part| seen().contains(part)) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(wanted.iter().all(|part| seen().contains(part)), "{}", seen());
+        // The stand-in notes its working folder as the first line, before it reads any input.
+        let noted = std::fs::read_to_string(format!("{}.seen", claude.display()))?;
+        let started_in = noted.lines().next().ok_or("no folder noted")?;
+        assert_eq!(
+            std::fs::canonicalize(started_in)?,
+            std::fs::canonicalize(&record.folder)?
+        );
         parts.host.close(&record.number);
         Ok(())
     }

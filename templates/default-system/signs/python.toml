@@ -1,0 +1,7 @@
+language = "python"
+extensions = ["py"]
+method = "lines"
+test_start = ["def test_", "async def test_"]
+skip = ["@pytest.mark.skip", "@unittest.skip", "pytest.skip(", "self.skipTest(", "@pytest.mark.xfail"]
+checks = ["assert ", "self.assert", "pytest.raises"]
+type_widening = ["Any", ": object", "# type: ignore"]

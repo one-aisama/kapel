@@ -8,14 +8,18 @@ use kapel_plan::PlanFile;
 use kapel_runs::run::RunId;
 use kapel_sessions::Registry;
 use kapel_wire::active::{ActiveKind, active_now, record_active_ended};
+use kapel_wire::linestart::open_run;
 use kapel_wire::runevents::{record_full_run_finished, record_run_finished};
 use serde_json::json;
+
+use crate::reviewanswers;
 
 const DROPPED: &str = "session_dropped";
 const ORPHANED: &str = "unit_orphaned";
 
 /// Called once at start, all-or-nothing: no session of the previous process is alive. A running unit with nobody on
-/// it is orphaned, to be given out again (R-015); one whose last run is finished waits for the center. A full run
+/// it is orphaned, to be given out again (R-015); one whose last run is finished waits for the center; one handed in
+/// keeps its run and, with no answer yet, waits for a new reviewer (R-057). A full run
 /// left open is closed with no result (R-078).
 pub fn recover(core: &mut Core, project: &str, plan: &PlanFile) -> Result<(), CoreError> {
     core.batch(|core| {
@@ -62,6 +66,14 @@ fn orphan_units(core: &mut Core, project: &str, plan: &PlanFile) -> Result<(), C
         if state.status_in(project, unit) != Some(UnitStatus::Running) {
             continue;
         }
+        if let Some(commit) = handed_in(&before, project, unit) {
+            // The reviewer died with the previous process: the build loop starts another for a waiting unit,
+            // unless the review had already answered.
+            if reviewanswers::read(&before, project, unit, &commit).0.is_none() {
+                core.record(program_event(project, "review_waits_batch", Some(unit)))?;
+            }
+            continue;
+        }
         let queued: Vec<&Event> = (before.iter().map(Recorded::event))
             .filter(|e| e.kind == kind::RUN_QUEUED && e.project == project && e.unit.as_deref() == Some(unit))
             .collect();
@@ -100,6 +112,16 @@ pub fn to_give_out(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<S
         .filter(|unit| state.status_in(project, unit) == Some(UnitStatus::Running) && orphaned(unit))
         .map(str::to_string)
         .collect()
+}
+
+/// The commit handed in since the open run of the unit started: a later run of the unit reopens it.
+pub(crate) fn handed_in(events: &[Recorded], project: &str, unit: &str) -> Option<String> {
+    let (run, _) = open_run(events, project, unit)?;
+    let started = run_event(events, project, kind::RUN_STARTED, &Some(run.0.to_string()))?;
+    let own = (events.iter().rev().map(Recorded::event)).take_while(|e| e.seq > started.seq);
+    let mut own = own.filter(|e| e.project == project && e.unit.as_deref() == Some(unit));
+    let handed = own.find(|e| e.kind == "result_handed_in")?;
+    Some(handed.data.as_ref()?.get("commit")?.as_str()?.to_owned())
 }
 
 /// The first event of this kind for the run of the project.
@@ -272,6 +294,29 @@ mod tests {
             record_run_queued(&mut core, "p", RunId(run), unit)?;
         }
         assert!(to_give_out(core.events_after(0), "p", &plan).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_hand_in_of_an_earlier_run_leaves_the_unit_orphaned() -> R {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-recover-earlier-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let unit = "[[unit]]\nid='U-1'\nitem='P'\ntitle='t'\nfiles=[]\nsize=1\nwhat='w'\n";
+        let plan = kapel_plan::parse_plan(&format!("wave = 1\n{unit}")).map_err(|e| format!("{e:?}"))?;
+        let mut status = program_event("p", "status", Some("U-1"));
+        status.data = Some(json!({"status": "running"}));
+        core.record(status)?;
+        record_run_queued(&mut core, "p", RunId(1), "U-1")?;
+        record_run_started(&mut core, "p", RunId(1), "U-1", "d")?;
+        let mut handed = program_event("p", "result_handed_in", Some("U-1"));
+        handed.data = Some(json!({"unit": "U-1", "commit": "c1"}));
+        core.record(handed)?;
+        record_run_finished(&mut core, "p", RunId(1), "U-1", Some("d"), RunOutcome::Green)?;
+        record_run_queued(&mut core, "p", RunId(2), "U-1")?;
+        record_run_started(&mut core, "p", RunId(2), "U-1", "d")?;
+        recover(&mut core, "p", &plan)?;
+        assert_eq!(to_give_out(core.events_after(0), "p", &plan), ["U-1"]);
         Ok(())
     }
 

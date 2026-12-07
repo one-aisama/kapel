@@ -1,0 +1,7 @@
+name = "static_analysis"
+group = "security"
+domain = { values = ["off", "on"] }
+default = "on"
+reason = "static analysis runs on the code, so common weaknesses are found without running it"
+norm = "nist-sp-800-218"
+clause = "PW.7.2"

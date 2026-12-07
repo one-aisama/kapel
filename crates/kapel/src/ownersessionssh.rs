@@ -1,6 +1,6 @@
 //! The owner session on an ssh device: its folder check and its remote command (R-004, R-005).
 //!
-//! The folder check and the upload of a windows launcher wait for the device: they are done while the launch
+//! The folder check and the upload of a windows launcher and its files wait for the device: they are done while the launch
 //! is built, which needs no core.
 
 use crate::claudeargs::claude_flags;
@@ -8,7 +8,8 @@ use crate::host::{Host, Launching};
 use crate::ownersession::{OwnerProject, continuation, prepare};
 use crate::pagescreation::{CreationParts, launch_recorded};
 use crate::pagessshfolders;
-use crate::remotelaunch::{linux_launch, login_launcher_text, windows_launch};
+use crate::remotelaunch::{linux_launch, login_launcher_text, windows_session_launch};
+use crate::winfiles;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_device::{Os, SshDevice};
@@ -32,8 +33,8 @@ impl Far {
     }
 
     /// The program and its arguments that run the session of `record` in its folder on this device;
-    /// `extra` goes after the session's flags. A windows device gets its launcher uploaded first
-    /// and runs its own `claude`, not the program named here. `host` has the login folders of the connections.
+    /// `extra` goes after the session's flags. A windows device gets the long arguments as files under
+    /// its root and its launcher uploaded first, and runs its own `claude`, not the program named here. `host` has the login folders of the connections.
     pub fn command(
         &self,
         host: &Host,
@@ -41,22 +42,23 @@ impl Far {
         record: &SessionRecord,
         extra: Vec<String>,
     ) -> Result<(String, Vec<String>), String> {
+        let (extra, files) = if self.os == Os::Windows {
+            // A windows launcher takes no quoted JSON: the long arguments go to files beside it.
+            winfiles::file_args(&extra, &self.device.root, &record.number)?
+        } else {
+            (extra, Vec::new())
+        };
         let flags = claude_flags(record, extra);
         let login = host.connection_dir(record.connection.as_deref());
+        let login = login.as_deref();
         if self.os != Os::Windows {
             let target = &self.device.target;
             return Ok(linux_launch(target, &record.folder, claude, &flags, login));
         }
         let text = login_launcher_text(&record.folder, "claude", &flags, login)?;
         let path = format!("{}/{}.cmd", self.device.root, record.number);
-        windows_launch(&self.device.target, &path, &text).map_err(|why| {
-            // Only the refusal of the path is passed on: a failed upload quotes what ssh printed.
-            if why.starts_with("the launcher path") {
-                why
-            } else {
-                format!("the upload of the launcher to the device {} failed", record.device)
-            }
-        })
+        let target = &self.device.target;
+        windows_session_launch(target, &record.device, &files, &path, &text)
     }
 }
 
@@ -115,28 +117,15 @@ pub fn continuation_launching_ssh(
     prepare(parts, events, project, parameters, message, Some(resumed), Some(far)).map_err(Refusal::Refused)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::remoteclone::tests::Fixture;
-    use crate::wire_register::register_event;
-    use kapel_journal::Who;
+    use crate::testdir::TestDir;
+    use kapel_device::{DeviceId, Kind, SshTarget};
     use kapel_model::Role;
-    use kapel_project::card::ProjectKind;
-    use kapel_project::connections::set_connections;
-    use kapel_sessions::{Effort, Permissions, SystemRef, created_event};
-    use kapel_system::connection::{Connection, added_event};
-    use serde_json::json;
-    use std::collections::HashMap;
-    use std::sync::Arc;
-    use std::time::{Duration, Instant};
+    use kapel_sessions::{Effort, Permissions, SystemRef};
 
-    const DEMO: OwnerProject = OwnerProject {
-        name: "demo",
-        main_branch: "main",
-    };
-
-    fn parameters(folder: &str) -> NewSession {
+    pub(super) fn parameters(folder: &str) -> NewSession {
         NewSession {
             device: "dev-a".into(),
             folder: folder.into(),
@@ -157,12 +146,95 @@ mod tests {
     }
 
     #[test]
+    fn the_command_of_an_owner_session_has_a_linux_and_a_windows_form() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-ownersessionssh", "command")?;
+        let launcher_file = dir.join("ssh.launcher");
+        let script = format!(
+            "note-args\n\
+             case-arg\trefused/owner-7.settings.json\teprint\twhat-ssh-printed\n\
+             case-arg\trefused/owner-7.settings.json\texit\t3\n\
+             case-arg\tnolaunch/owner-7.cmd\texit\t3\n\
+             case-arg\tWriteAllText\tsave-input\t{}\n",
+            launcher_file.display()
+        );
+        let ssh = crate::standin::install(&dir, "ssh", &script)?;
+        let program_path = ssh.to_str().ok_or("not utf-8")?;
+        let target = SshTarget::new("builder", "host.example", dir.join("test-key"), None)?;
+        let mut far = Far {
+            device: SshDevice {
+                id: DeviceId::new("dev-a").map_err(|why| format!("{why:?}"))?,
+                target: target.with_program(program_path),
+                root: "unused".into(),
+                projects: vec!["proj-a".into()],
+                env_version: "0.1".into(),
+                kind: Kind::Own,
+                limiter: Vec::new(),
+                busy_code: 78,
+            },
+            os: Os::Linux,
+        };
+        let extra = vec!["--resume".to_string(), "h-1".to_string()];
+        let host = Host::new()?;
+        let (program, args) = far.command(&host, "stand-claude", &record("/work/a b")?, extra.clone())?;
+        assert_eq!(program, program_path);
+        let command = args.last().ok_or("no command")?;
+        for part in ["/work/a b", "stand-claude", "model-o", "--resume"] {
+            assert!(command.contains(part), "{part}: {command}");
+        }
+
+        (far.os, far.device.root) = (Os::Windows, "C:/kapel".into());
+        let (_, args) = far.command(&host, "stand-claude", &record(r"C:\a b")?, extra)?;
+        assert_eq!(args.last().map(String::as_str), Some(r#""C:\kapel\owner-7.cmd""#));
+        let upload = std::fs::read_to_string(format!("{program_path}.seen"))?;
+        assert!(upload.contains("WriteAllText('C:/kapel/owner-7.cmd'"), "{upload}");
+        let launcher = std::fs::read_to_string(&launcher_file)?;
+        let start = "@echo off\r\ncd /d \"C:\\a b\" || exit /b 1\r\nclaude \"--output-format\"";
+        assert!(launcher.starts_with(start), "{launcher}");
+        assert!(launcher.contains("\"--resume\" \"h-1\""), "{launcher}");
+
+        far.device.root = "C:/refused".into();
+        let extra = vec!["--settings".to_string(), "{}".to_string()];
+        let refused = far.command(&host, "stand-claude", &record(r"C:\a b")?, extra.clone());
+        let why = "the upload of owner-7.settings.json to the device dev-a failed";
+        assert_eq!(refused.err().as_deref(), Some(why));
+        far.device.root = "C:/nolaunch".into();
+        let refused = far.command(&host, "stand-claude", &record(r"C:\a b")?, extra);
+        let why = "the upload of the launcher owner-7.cmd to the device dev-a failed";
+        assert_eq!(refused.err().as_deref(), Some(why));
+        Ok(())
+    }
+}
+
+// Unix only: these stand-in ssh scripts run the remote command through a real shell (exec sh -c).
+#[cfg(all(test, unix))]
+mod shell_tests {
+    use super::tests::parameters;
+    use super::*;
+    use crate::remoteclone::tests::Fixture;
+    use crate::wire_register::register_event;
+    use kapel_journal::Who;
+    use kapel_project::card::ProjectKind;
+    use kapel_project::connections::set_connections;
+    use kapel_sessions::{Effort, created_event};
+    use kapel_system::connection::{Connection, added_event};
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    const DEMO: OwnerProject = OwnerProject {
+        name: "demo",
+        main_branch: "main",
+        plan: "",
+    };
+
+    #[test]
     fn an_owner_session_is_launched_and_continued_on_an_ssh_device() -> Result<(), Box<dyn std::error::Error>> {
         // The stand-in keeps the session's command and its input up to the prompt, and a windows launcher;
         // a linux folder check runs in the local sh.
         let script = r#"for last; do :; done
 case "$last" in
-*WriteAllText*) exec cat > "$0.launcher" ;;
+*WriteAllText*) printf '%s\n' "$last" >> "$0.uploads"; exec cat > "$0.launcher" ;;
 powershell*) exit 0 ;;
 *.cmd\") cat > /dev/null ;;
 *stand-claude*) { printf '%s\n' "$last"; while read -r line; do printf '%s\n' "$line"; case "$line" in *'"type":"user"'*) break ;; esac; done
@@ -257,6 +329,10 @@ esac"#;
         ] {
             assert!(launcher.contains(part), "{part}: {launcher}");
         }
+        let uploads = std::fs::read_to_string(fixture.0.join("ssh.uploads"))?;
+        let file = format!("C:/kapel/{}.mcp-config.json", next.number);
+        assert!(uploads.contains(&format!("WriteAllText('{file}'")), "{uploads}");
+        assert!(launcher.contains(&format!("\"--mcp-config\" \"{file}\"")), "{launcher}");
         Ok(())
     }
 
@@ -311,36 +387,6 @@ case "$last" in *stand-claude*) cat > /dev/null ;; *) exec sh -c "$last" ;; esac
         let next = launch_recorded(&parts, &mut core, "demo", launching)?;
         assert_eq!(next, SessionRecord::resume(&record, next.number.clone()));
         assert!(core.events_after(0).len() > events.len());
-        Ok(())
-    }
-
-    #[test]
-    fn the_command_of_an_owner_session_has_a_linux_and_a_windows_form() -> Result<(), Box<dyn std::error::Error>> {
-        let script = r#"for last; do :; done
-case "$last" in *WriteAllText*) printf '%s' "$last" > "$0.upload"; exec cat > "$0.launcher" ;; esac"#;
-        let fixture = Fixture::new("owner-command", script);
-        let mut far = Far {
-            device: fixture.remote().device,
-            os: Os::Linux,
-        };
-        let extra = vec!["--resume".to_string(), "h-1".to_string()];
-        let host = Host::new()?;
-        let (program, args) = far.command(&host, "stand-claude", &record("/work/a b")?, extra.clone())?;
-        assert_eq!(program, fixture.0.join("ssh").to_string_lossy());
-        let command = args.last().ok_or("no command")?;
-        for part in ["/work/a b", "stand-claude", "model-o", "--resume"] {
-            assert!(command.contains(part), "{part}: {command}");
-        }
-
-        (far.os, far.device.root) = (Os::Windows, "C:/kapel".into());
-        let (_, args) = far.command(&host, "stand-claude", &record(r"C:\a b")?, extra)?;
-        assert_eq!(args.last().map(String::as_str), Some(r#""C:\kapel\owner-7.cmd""#));
-        let upload = std::fs::read_to_string(fixture.0.join("ssh.upload"))?;
-        assert!(upload.contains("WriteAllText('C:/kapel/owner-7.cmd'"), "{upload}");
-        let launcher = std::fs::read_to_string(fixture.0.join("ssh.launcher"))?;
-        let start = "@echo off\r\ncd /d \"C:\\a b\" || exit /b 1\r\nclaude \"--output-format\"";
-        assert!(launcher.starts_with(start), "{launcher}");
-        assert!(launcher.contains("\"--resume\" \"h-1\""), "{launcher}");
         Ok(())
     }
 

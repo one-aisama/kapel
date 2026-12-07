@@ -1,0 +1,1 @@
+Telemetry follows the OpenTelemetry semantic conventions: spans, metrics, log records and their attributes take the names the conventions give, and every resource has service.name.

@@ -13,8 +13,26 @@ pub struct ParentText {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NoParents;
 
+/// A question added by the project's system, asked besides the main review question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddedQuestion {
+    pub id: String,
+    pub text: String,
+}
+
 /// Task text for the reviewer: question, unit title, item title, parents in order.
 pub fn build_review_task(unit_title: &str, item_title: &str, parents: &[ParentText]) -> Result<String, NoParents> {
+    build_review_task_with(unit_title, item_title, parents, &[], &[])
+}
+
+/// The review task plus the added questions and the security rules (R-147); an empty list adds no section.
+pub fn build_review_task_with(
+    unit_title: &str,
+    item_title: &str,
+    parents: &[ParentText],
+    questions: &[AddedQuestion],
+    security_rules: &[(String, String)],
+) -> Result<String, NoParents> {
     if parents.is_empty() {
         return Err(NoParents);
     }
@@ -22,7 +40,32 @@ pub fn build_review_task(unit_title: &str, item_title: &str, parents: &[ParentTe
     for p in parents {
         task.push_str(&format!("Parent {}: {}\n", p.id, p.text));
     }
+    if !questions.is_empty() {
+        task.push_str("Additional questions:\n");
+        for q in questions {
+            task.push_str(&format!("{}: {}\n", q.id, q.text));
+        }
+        task.push_str("Each finding of an additional question must name a rule id or a requirement id.\n");
+        task.push_str("Write each such finding on its own line as `Q <question id>: <finding>`.\n");
+    }
+    if !security_rules.is_empty() {
+        task.push_str("Security rules:\n");
+        for (id, text) in security_rules {
+            task.push_str(&format!("{id}: {text}\n"));
+        }
+    }
     Ok(task)
+}
+
+/// The line that limits a reviewer to the rules picked for the unit; no ids give no line.
+pub fn rules_line(ids: &[&str]) -> String {
+    if ids.is_empty() {
+        return String::new();
+    }
+    format!(
+        "Rules that apply to this unit: {}; any other rule is not to be demanded.\n",
+        ids.join(", ")
+    )
 }
 
 /// Text appended to a review task: the range under review and the answer format.
@@ -133,9 +176,68 @@ mod tests {
     }
 
     #[test]
+    fn rules_line_lists_only_the_picked_ids() {
+        let line = rules_line(&["a", "b"]);
+        assert_eq!(
+            line,
+            "Rules that apply to this unit: a, b; any other rule is not to be demanded.\n"
+        );
+        assert_eq!(rules_line(&[]), "");
+    }
+
+    #[test]
     fn parent_order_kept() {
         let ps = [parent("R-9", "nine"), parent("R-1", "one")];
         let t = build_review_task("u", "i", &ps).unwrap();
         assert!(t.find("R-9").unwrap() < t.find("R-1").unwrap());
+    }
+
+    #[test]
+    fn no_added_items_keep_the_old_text() {
+        let ps = [parent("R-1", "one")];
+        let old = build_review_task("u", "i", &ps).unwrap();
+        assert_eq!(build_review_task_with("u", "i", &ps, &[], &[]).unwrap(), old);
+        assert!(!old.contains("Additional questions") && !old.contains("Security rules"));
+    }
+
+    #[test]
+    fn questions_and_rules_appear_in_order() {
+        let ps = [parent("R-1", "one")];
+        let qs = [
+            AddedQuestion {
+                id: "q-b".into(),
+                text: "second asked".into(),
+            },
+            AddedQuestion {
+                id: "q-a".into(),
+                text: "first asked".into(),
+            },
+        ];
+        let rules = [
+            ("sec-2".to_string(), "rule two".to_string()),
+            ("sec-1".to_string(), "rule one".to_string()),
+        ];
+        let t = build_review_task_with("u", "i", &ps, &qs, &rules).unwrap();
+        let pos = |s: &str| t.find(s).unwrap();
+        assert!(pos("Parent R-1") < pos("Additional questions"));
+        assert!(pos("q-b: second asked") < pos("q-a: first asked"));
+        assert!(pos("q-a: first asked") < pos("Security rules"));
+        assert!(pos("sec-2: rule two") < pos("sec-1: rule one"));
+        assert!(t.contains("must name a rule id or a requirement id"));
+        assert!(t.contains("`Q <question id>: <finding>`"));
+    }
+
+    #[test]
+    fn an_empty_list_adds_no_section() {
+        let ps = [parent("R-1", "one")];
+        let qs = [AddedQuestion {
+            id: "q".into(),
+            text: "t".into(),
+        }];
+        let only_q = build_review_task_with("u", "i", &ps, &qs, &[]).unwrap();
+        assert!(only_q.contains("Additional questions") && !only_q.contains("Security rules"));
+        let rules = [("s".to_string(), "t".to_string())];
+        let only_r = build_review_task_with("u", "i", &ps, &[], &rules).unwrap();
+        assert!(only_r.contains("Security rules") && !only_r.contains("Additional questions"));
     }
 }

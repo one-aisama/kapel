@@ -42,3 +42,4 @@ serde_json = "1"
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt", "sync", "macros", "time"] }
 toml = "0.8"
+toml_edit = "0.22"

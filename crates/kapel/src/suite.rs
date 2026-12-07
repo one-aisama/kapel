@@ -102,6 +102,8 @@ pub(crate) fn unrun(steps: &[Step], limiter_busy: bool) -> GateRun {
         prepare_output: None,
         crashed: Vec::new(),
         limiter_busy,
+        unstarted: Vec::new(),
+        missing_tools: Vec::new(),
     }
 }
 
@@ -176,8 +178,11 @@ fn timed(run: &str, names: &str) -> String {
 mod tests {
     use std::io;
 
+    use kapel_core::core::Core;
     use kapel_model::RunOutcome;
+    use kapel_project::localproject::parse_project;
     use kapel_runs::local::run_gate_report;
+    use kapel_wire::settingslog::change_setting;
 
     use super::*;
     use crate::testdir::TestDir;
@@ -231,6 +236,67 @@ mod tests {
         assert_eq!(untold.len(), 1);
         let gate = run_gate_report(&folder, &untold, &limiter, &sandbox).gate;
         assert_ne!(gate.outcome(), RunOutcome::Green);
+        Ok(())
+    }
+
+    #[test]
+    fn the_part_limit_journaled_for_the_project_splits_its_suite() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = TestDir::new("kapel-suite", "journaled")?;
+        let project = parse_project(
+            r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles = { executor = { model = "a", effort = "medium" }, reviewer = { model = "b", effort = "high" } }
+            [[gate]]
+            name = "test"
+            run = "echo {tests}"
+            list = "printf 'a\\nb\\n'"
+            heavy = true
+            timeout = 30
+        "#,
+        )?;
+        let mut core = Core::open(&folder.join("journal.jsonl"))?;
+        let steps: Vec<Step> = vec![Step {
+            name: "test".to_owned(),
+            run: "echo {tests}".to_owned(),
+            heavy: true,
+            timeout_secs: 30,
+        }];
+        let (limiter, sandbox) = (Limiter::default(), Sandbox::default());
+        let names = |core: &Core| {
+            let suites = Suites::of(&project, core.events_after(0));
+            let expanded = suites.expand(steps.clone(), &folder, &folder, &limiter, &sandbox, &mut false);
+            expanded.into_iter().map(|step| step.name).collect::<Vec<_>>()
+        };
+        let mut settings = Settings::default();
+        // A limit set for another project leaves this one at the default.
+        change_setting(
+            &mut core,
+            &mut settings.clone(),
+            "other",
+            "run_part_secs",
+            10,
+            "owner",
+            "short",
+            1,
+        )?;
+        assert_eq!(names(&core), ["test part 1/1"]);
+        change_setting(
+            &mut core,
+            &mut settings,
+            "demo",
+            "run_part_secs",
+            10,
+            "owner",
+            "short",
+            2,
+        )?;
+        assert_eq!(names(&core), ["test part 1/2", "test part 2/2"]);
         Ok(())
     }
 }

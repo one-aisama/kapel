@@ -102,7 +102,7 @@ pub(crate) fn review_handed_in(
 }
 
 /// The units whose latest hand-in still waits for its batch: no reviewer, rejection or status move followed.
-pub(crate) fn waits(events: &[Recorded], project: &str) -> Vec<String> {
+fn waits(events: &[Recorded], project: &str) -> Vec<String> {
     let mut waiting = Vec::new();
     let ours = events.iter().map(Recorded::event).filter(|e| e.project == project);
     for e in ours {

@@ -3,13 +3,14 @@
 use crate::base::draft_in;
 use crate::batchstart::review_waiting;
 use crate::counter::{on_merge_failed, record_counter};
-use crate::counteract::counteract;
-use crate::gated::{end_run, gated, no_hand_in, unclear};
+use crate::counteract::{counteract, hold_at_limit};
+use crate::gated::{diff_red, end_run, gated, no_hand_in, unclear};
 use crate::gatepath::{GateInput, GatePathError};
 use crate::gateresult::settle_at_gate;
 use crate::giveout::GiveOutError;
 use crate::handin::accept_hand_in;
 use crate::idleunits::idle_units;
+use crate::inbox::waiting_from_events;
 use crate::linestart::{Executor, LineStart, StartLineError, open_run, start_line};
 use crate::mergeapply::{apply_merge, finish_and_give_out};
 use crate::pick::{LoopContext, enlist, give_out_ready, record_system, statuses};
@@ -27,7 +28,7 @@ use kapel_core::core::{Core, CoreError};
 use kapel_device::card::Os;
 use kapel_gate::mark::{Fingerprint, GateMark};
 use kapel_gate::review::Verdict;
-use kapel_gate::steps::Gate;
+use kapel_gate::steps::{Gate, StepResult};
 use kapel_journal::{Recorded, State};
 use kapel_merge::queue::{Admitted, Failed};
 use kapel_metrics::kind;
@@ -69,6 +70,13 @@ pub enum Signal {
         system: Os,
         gate: Gate,
         verdict: Verdict,
+    },
+    /// The diff checks of `commit` of a unit were red: the attempt ends with no review (R-050).
+    DiffRed {
+        unit: String,
+        steps: Vec<StepResult>,
+        commit: String,
+        env_version: String,
     },
     /// The executor's session hands in `commit` as the result of `unit` (R-015).
     HandedIn {
@@ -184,10 +192,12 @@ pub enum StepOutcome {
 pub enum LoopError {
     Move(MoveRecordError),
     Core(CoreError),
-    /// The unit is not running, or its open run does not fit the signal: `Worked`, `Gated`, `NoHandIn` and `Unclear` need one, `Rework` none.
+    /// The unit is not running, or its open run does not fit the signal: `Worked`, `Gated`, `DiffRed`, `NoHandIn` and `Unclear` need one, `Rework` none.
     NotRunning(String),
     /// The question of an unclear view of this unit is blank.
     BlankQuestion(String),
+    /// A red diff signal of this unit with no step other than green.
+    NoFailedStep(String),
     /// An admitted or removed unit is not in the merge queue.
     NotQueued(String),
     /// The unit of a full run is not merged.
@@ -258,7 +268,10 @@ pub fn step(
     signal: Signal,
 ) -> Result<Vec<StepOutcome>, LoopError> {
     let mut outcomes = review_waiting(core, ctx.plan, ctx.project, executor)?;
-    core.batch(|core| stick_idle(core, ctx.project))?;
+    // Only a `Next` looks for idle units: any other signal may be the movement of one.
+    if matches!(signal, Signal::Next) {
+        core.batch(|core| stick_idle(core, ctx.project))?;
+    }
     match signal {
         Signal::Next => {
             let picked = core.batch(|core| give_out_ready(core, ctx, reading))?;
@@ -291,7 +304,10 @@ pub fn step(
             gate,
             verdict,
         } => {
+            let item = ctx.plan.units.iter().find(|u| u.id == unit).map(|u| u.item.as_str());
+            let parents = ctx.plan.items.iter().find(|i| Some(i.id.as_str()) == item);
             let input = GateInput {
+                parents: parents.map_or(&[], |i| i.parent.as_slice()),
                 project: ctx.project,
                 unit: &unit,
                 repo: &repo,
@@ -303,6 +319,15 @@ pub fn step(
                 let settled = gated(core, ctx, &input, system, &gate, &verdict)?;
                 keep_out_of_queue(core, ctx.project, settled)
             })?);
+        }
+        Signal::DiffRed {
+            unit,
+            steps,
+            commit,
+            env_version,
+        } => {
+            let tip = Fingerprint::of(&commit, &env_version);
+            outcomes.push(core.batch(|core| diff_red(core, ctx.project, unit, steps, tip))?);
         }
         Signal::HandedIn { session, unit, commit } => {
             outcomes.extend(accept_hand_in(core, ctx, executor, &session, unit, commit)?);
@@ -360,8 +385,9 @@ pub fn step(
     Ok(outcomes)
 }
 
-/// Moves each unit with no movement over `no_movement_minutes` to Stuck: the facts for the analysis are journaled first.
-/// The clock is the journal's own: the time of its latest event (R-119).
+/// Moves each idle running unit to Stuck, the facts for the analysis journaled first (R-119). The clock is the
+/// journal's own: the time of its latest event. A unit that waits by design is left: one with no open run, one
+/// whose hand-in waits for its review or gate, and one the owner is asked about.
 fn stick_idle(core: &mut Core, project: &str) -> Result<(), LoopError> {
     let events = core.events_after(0);
     let Some(now) = events.last().map(Recorded::at_ms) else {
@@ -372,46 +398,33 @@ fn stick_idle(core: &mut Core, project: &str) -> Result<(), LoopError> {
         .unwrap_or(60);
     let mut known: Vec<_> = statuses(core, project).into_iter().collect();
     known.sort_by(|a, b| a.0.cmp(&b.0));
-    let batch = crate::batchstart::waits(events, project);
-    let mut found = Vec::new();
+    let asked = waiting_from_events(events);
     for id in idle_units(events, project, &known, now, minutes) {
-        let handed_in = events
-            .iter()
-            .map(Recorded::event)
-            .rev()
-            .filter(|e| e.project == project && e.unit.as_deref() == Some(&id))
+        let events = core.events_after(0);
+        let of_unit = || {
+            let own = events.iter().map(Recorded::event).rev();
+            own.filter(|e| e.project == project && e.unit.as_deref() == Some(&id))
+        };
+        let handed_in = of_unit()
             .find(|e| e.kind == "result_handed_in" || e.kind == kind::RUN_STARTED)
             .is_some_and(|e| e.kind == "result_handed_in");
-        if batch.contains(&id)
-            || handed_in
-            || !is_running(events, project, &id)
-            || !crate::linestart::queued_runs(events, project, &id).is_empty()
-        {
+        let owner = asked
+            .iter()
+            .any(|i| i.project == project && i.waits_unit.as_deref() == Some(&id));
+        if handed_in || owner || !is_running(events, project, &id) || open_run(events, project, &id).is_none() {
             continue;
         }
         let counter = unit_counter(events, project, &id)?.counter;
-        let steps: Vec<_> = counter.since_cut.concat();
-        let own = events.iter().map(Recorded::event);
-        let of_unit = own
-            .rev()
-            .filter(|e| e.project == project && e.unit.as_deref() == Some(&id));
-        let last: Vec<_> = of_unit.take(5).map(|e| e.kind.clone()).collect();
+        let last: Vec<_> = of_unit().take(5).map(|e| e.kind.clone()).collect();
         let idle = last_movement(events, project, &id).map_or(0, |at| now.saturating_sub(at) / 60_000);
+        let steps = counter.since_cut.concat();
         let facts =
             json!({"failures": counter.failures, "failed_steps": steps, "last_events": last, "minutes_idle": idle});
-        found.push((id, facts));
-    }
-    for (id, facts) in found {
         core.record(draft_in(project, "stuck_facts", Role::Program, Some(&id), facts))?;
         end_run(core, project, &id, RunOutcome::NoResult, UnitStatus::Stuck)?;
-        let stuck = draft_in(
-            project,
-            "unit_stuck",
-            Role::Program,
-            Some(&id),
-            json!({"reason": "no_movement_time"}),
-        );
-        core.record(stuck)?;
+        let reason = json!({"reason": "no_movement_time"});
+        core.record(draft_in(project, "unit_stuck", Role::Program, Some(&id), reason))?;
+        hold_at_limit(core, project, &id, "no_movement_time")?;
     }
     Ok(())
 }
@@ -605,7 +618,9 @@ pub(crate) mod tests {
     use crate::centercase::{Case, CaseKind};
     use crate::centerfacts::case_prompt;
     use crate::giveout::GiveOutInputs;
+    use crate::inbox::record_item;
     use crate::linestart::{ExecutorStart, Rejected};
+    use crate::runevents::record_run_finished;
     use crate::settingslog::change_setting;
     use crate::status::status_event_in;
     use crate::testdir::TestDir;
@@ -627,6 +642,7 @@ pub(crate) mod tests {
     use kapel_system::record::Author;
     use kapel_system::store::SystemStore;
     use kapel_system::system::System;
+    use kapel_word::{InboxItem, InboxKind};
     use serde_json::json;
 
     pub(crate) const PLAN: &str = r#"
@@ -676,14 +692,14 @@ pub(crate) mod tests {
 
     #[test]
     fn a_unit_idle_over_the_threshold_is_stuck_with_facts_for_the_center() -> Result<(), Box<dyn std::error::Error>> {
-        for (minutes, idle, waits, queued, handed) in [
-            (61, false, false, false, false),
-            (0, true, false, false, false),
-            (0, false, true, false, false),
-            (0, false, false, true, false),
-            (0, false, false, false, true),
+        for (minutes, before, idle) in [
+            (61, "", false),
+            (0, "", true),
+            (0, "handed_in", false),
+            (0, "asked", false),
+            (0, "no_run", false),
         ] {
-            let dir = TestDir::new("buildloop", &format!("idle{minutes}{waits}{queued}{handed}"))?;
+            let dir = TestDir::new("buildloop", &format!("idle{minutes}{before}"))?;
             let mut core = Core::open(&dir.join("j.jsonl"))?;
             let plan = parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
             let inputs = GiveOutInputs {
@@ -700,21 +716,19 @@ pub(crate) mod tests {
             };
             let reading = UsageReading { percent: 10 };
             step(&mut core, &ctx, &mut StandIn(None), reading, Signal::Next).map_err(|e| format!("{e:?}"))?;
-            if waits {
-                let waiting = draft_in("demo", "review_waits_batch", Role::Program, Some("U-1"), json!({}));
-                core.record(waiting)?;
+            if before == "handed_in" {
+                let handed = draft_in("demo", "result_handed_in", Role::Executor, Some("U-1"), json!({}));
+                core.record(handed)?;
             }
-            if handed {
-                core.record(draft_in(
-                    "demo",
-                    "result_handed_in",
-                    Role::Executor,
-                    Some("U-1"),
-                    json!({}),
-                ))?;
+            if before == "asked" {
+                let mut item = InboxItem::new("q-1", "demo", InboxKind::CenterQuestion, "t", "U-1")
+                    .map_err(|e| format!("{e:?}"))?;
+                item.waits_unit = Some("U-1".into());
+                record_item(&mut core, &item)?;
             }
-            if queued {
-                crate::runevents::record_run_queued(&mut core, "demo", RunId(99), "U-1")?;
+            if before == "no_run" {
+                let (run, device) = open_run(core.events_after(0), "demo", "U-1").ok_or("no run")?;
+                record_run_finished(&mut core, "demo", run, "U-1", Some(&device), RunOutcome::NoResult)?;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
             let mut settings = Settings::default();
@@ -733,8 +747,7 @@ pub(crate) mod tests {
             let kinds = |kind: &str| events.iter().filter(|r| r.event().kind == kind).count();
             let status = core.units().iter().find(|u| u.id == "U-1").and_then(|u| u.status);
             assert_eq!(status == Some(UnitStatus::Stuck), idle);
-            assert_eq!(open_run(events, "demo", "U-1").is_none(), idle);
-            assert_eq!(kinds("run_finished"), usize::from(idle));
+            assert_eq!(open_run(events, "demo", "U-1").is_none(), idle || before == "no_run");
             assert_eq!(
                 (kinds("unit_stuck"), kinds("stuck_facts")),
                 (usize::from(idle), usize::from(idle))

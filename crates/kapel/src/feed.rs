@@ -15,32 +15,43 @@ use kapel_runs::local::{Limiter, Step};
 use kapel_sessions::{RejectReason, map_incoming, rejected_event};
 use kapel_system::connection::Connections;
 use kapel_wire::buildloop::Signal;
+use kapel_wire::gatepath::GateInput;
 use kapel_wire::guardcrash::guard_crashed_without_package;
+use kapel_wire::projectflag::project_flag;
 use kapel_wire::session::record_permission_answered;
 use kapel_wire::settingslog::settings_from_events;
-use kapel_wire::systemchecks::system_checks;
+use kapel_wire::systemchecks::system_checks_when;
 use serde_json::{Value, json};
 
 use crate::batchanswer;
 use crate::centerdesk::CenterDesk;
+use crate::commandcreation::start_command_creation;
 use crate::drive::Feed;
 use crate::fastdesk::FastDesk;
 use crate::findingsjournal::FindingsJournal;
 use crate::fullrunner::FullRunner;
-use crate::gatejob::{gate_steps, spawn_gate_telling, with_system_checks};
+use crate::gatejob::{gate_steps, quarantined, spawn_gate_telling, with_system_checks};
 use crate::handin_end::{EndedTurn, HandInEnds, Read};
+use crate::handindiff::{DiffAnswer, DiffDesk};
 use crate::host::{Host, HostEvent, Seen, Tag};
 use crate::linebatch::LineBatch;
 use crate::localos::local_os;
 use crate::lostfeed;
 use crate::mergestack::MergeStack;
+use crate::mutantlist::ListAsk;
+use crate::mutantpick::MutantPick;
+use crate::mutantrun::MutantAsk;
 use crate::ownerstops::OwnerStops;
+use crate::pagescreation::CreationParts;
+use crate::pagescreation::continue_lost;
+use crate::placer::Placer;
 use crate::planguard::refusal;
 use crate::remoteclone::RemoteRepo;
 use crate::remotefeed::{read_unit, source};
 use crate::researchdesk::ResearchDesk;
 use crate::resume::Resume;
 use crate::reviews::{ReviewCtx, Reviews};
+use crate::runneeds::needs_from;
 use crate::stepkeeper::StepKeeper;
 use crate::subdesk::SubDesk;
 use crate::suite::Suites;
@@ -71,6 +82,7 @@ pub struct LocalFeed {
     parts: FeedParts,
     reviews: Reviews,
     fast: FastDesk,
+    diffs: DiffDesk,
     /// Numbers of the sessions nudged, and of those whose end is handled.
     nudged: HashSet<String>,
     pub(crate) finished: HashSet<String>,
@@ -97,6 +109,8 @@ pub struct LocalFeed {
     fleet: BTreeMap<String, Arc<RemoteRepo>>,
     /// Keeps the template steps of a new project going (R-109).
     steps: Option<StepKeeper>,
+    /// A command's creation session still to be looked at, after the restart recovery (R-111).
+    creation: Option<CreationParts>,
 }
 
 impl LocalFeed {
@@ -105,6 +119,7 @@ impl LocalFeed {
             parts,
             reviews: Reviews::default(),
             fast: FastDesk::default(),
+            diffs: DiffDesk::default(),
             nudged: HashSet::new(),
             finished: HashSet::new(),
             stops: OwnerStops::default(),
@@ -124,6 +139,7 @@ impl LocalFeed {
             remote: None,
             fleet: BTreeMap::new(),
             steps: None,
+            creation: None,
         }
     }
 
@@ -147,6 +163,20 @@ impl LocalFeed {
         self
     }
 
+    /// Gives the merge stack the device pool capacity its further tries are placed by (R-067).
+    pub fn with_capacity(mut self, placer: Placer) -> Self {
+        self.full.capacity = Some(placer.clone());
+        self.reviews.set_capacity(Some(placer.clone()));
+        self.stack.capacity = Some(placer);
+        self
+    }
+
+    /// Whether the merge stack, the full runner and the reviews all hold a device pool capacity.
+    #[cfg(all(test, unix))]
+    pub(crate) fn holds_capacity(&self) -> bool {
+        self.stack.capacity.is_some() && self.full.capacity.is_some() && self.reviews.has_capacity()
+    }
+
     /// Tells the feed the code rules a reviewer may report as violated.
     pub fn with_rules(mut self, rules: Vec<(String, Option<String>)>) -> Self {
         self.rules = rules;
@@ -156,6 +186,12 @@ impl LocalFeed {
     /// Records the template steps of the creation sessions with `keeper` (R-109, R-142).
     pub fn with_steps(mut self, keeper: StepKeeper) -> Self {
         self.steps = Some(keeper);
+        self
+    }
+
+    /// Starts, once the restart recovery is done, the creation session of a project a command added (R-111).
+    pub(crate) fn with_command_creation(mut self, parts: CreationParts) -> Self {
+        self.creation = Some(parts);
         self
     }
 
@@ -236,13 +272,36 @@ impl LocalFeed {
                     {
                         self.note(core, kind, unit, data);
                         signals.push(Signal::NoHandIn { unit: unit.clone() });
-                    } else if turn.closed.is_none() && self.fast.start(core, parts, number, unit, &commit, &base) {
-                        // The session stays open until the fast checks end (R-050).
-                        return;
                     } else {
-                        self.reviews.handed_in(unit, &commit, &base);
-                        let (session, unit) = (number.clone(), unit.clone());
-                        signals.push(Signal::HandedIn { session, unit, commit });
+                        let item = parts.plan.units.iter().find(|u| u.id == *unit).map(|u| &u.item);
+                        let item = parts.plan.items.iter().find(|i| Some(&i.id) == item);
+                        let input = GateInput {
+                            project: &parts.project.name,
+                            unit,
+                            repo: &parts.repo,
+                            base: &base,
+                            commit: &commit,
+                            env_version: &parts.project.env_version,
+                            parents: item.map_or(&[], |i| i.parent.as_slice()),
+                        };
+                        let (limits, open) = (&parts.plan.settings, turn.closed.is_none());
+                        match self
+                            .diffs
+                            .judge(core, &parts.project.name, &input, limits, number, open)
+                        {
+                            // The session stays open until its next turn ends (R-050).
+                            DiffAnswer::SendBack(message) => return parts.host.send(number, &message),
+                            DiffAnswer::Red(signal) => signals.push(signal),
+                            // The session stays open until the fast checks end (R-050).
+                            DiffAnswer::Pass if open && self.fast.start(core, parts, number, unit, &commit, &base) => {
+                                return;
+                            }
+                            DiffAnswer::Pass => {
+                                self.reviews.handed_in(unit, &commit, &base);
+                                let (session, unit) = (number.clone(), unit.clone());
+                                signals.push(Signal::HandedIn { session, unit, commit });
+                            }
+                        }
                     }
                 }
                 TurnEnd::Unclear(question) => {
@@ -352,17 +411,35 @@ impl Feed for LocalFeed {
 
     fn signals(&mut self, core: &mut Core) -> Vec<Signal> {
         let parts = &self.parts;
-        let mut signals = lostfeed::signals(core, &parts.project.name, &parts.host, &mut self.finished);
-        signals.extend(self.resume.signals(core, &parts.project.name, &parts.plan));
+        let (name, host) = (&parts.project.name, &parts.host);
+        // The sessions of an archived project: closed, and nothing of theirs is handled (R-134).
+        let quiet = crate::archivequiet::close(core.events_after(0), name, host, &mut self.stopped);
+        let mut signals = Vec::new();
+        if quiet.is_none() {
+            signals = lostfeed::signals(core, name, host, &mut self.finished);
+            signals.extend(self.resume.signals(core, name, &parts.plan));
+            self.resume.reopen(&parts.units, &mut self.reviews);
+            // Recorded before the recovery, the session would be dropped by it.
+            if self.resume.recovered
+                && let Some(creation) = self.creation.take()
+            {
+                start_command_creation(&creation, core, name);
+            }
+        }
         self.stops.apply(&self.parts.host, &mut self.stopped, &mut self.held);
-        let (repo, host) = (&parts.repo, &parts.host);
-        crate::dropped::close(core, repo, &parts.project.name, host, &mut self.stopped);
-        crate::silent::sweep(core, &parts.project.name, host, crate::silent::now_ms());
+        if quiet.is_none() {
+            crate::dropped::close(core, &parts.repo, name, host, &mut self.stopped);
+            crate::silent::sweep(core, name, host, crate::silent::now_ms());
+        }
         let mut lines = LineBatch::default();
         for HostEvent { tag, seen } in self.parts.host.drain() {
             // Only further lines may come before the waiting events are written.
             if !matches!(seen, Seen::Line(_)) {
                 lines.flush(core);
+            }
+            if quiet.as_ref().is_some_and(|own| own.contains(&tag.record.number)) {
+                crate::archivequiet::keep_lines(&mut lines, &tag, &self.parts.project.name, &seen);
+                continue;
             }
             match seen {
                 Seen::Line(line) => {
@@ -511,16 +588,51 @@ impl Feed for LocalFeed {
             }
         }
         lines.flush(core);
+        if quiet.is_some() {
+            return Vec::new();
+        }
         if let Some(keeper) = &mut self.steps
             && let Err(error) = keeper.advance(core, &self.parts.project.name, &self.parts.host)
         {
             eprintln!("kapel: the template steps are not kept: {error}");
+        }
+        // A creation session lost by a restart is continued, so its messages reach a session (R-004).
+        if let (Some(keeper), Some(desk)) = (&mut self.steps, &self.center)
+            && let Some((number, message)) = keeper.lost_mail()
+        {
+            match continue_lost(desk.parts(), core, &number, &message) {
+                Ok(record) => keeper.followed(&number, record.number),
+                Err(why) => eprintln!("kapel: the session {number} is not continued: {why}"),
+            }
         }
         crate::sessionnotes::withdraw_requests(core, &self.parts.host, &self.parts.project.name);
         self.remote_ends(core, &mut signals);
         let (reviews, finished) = (&mut self.reviews, &mut self.finished);
         signals.extend(self.fast.advance(core, &self.parts, reviews, finished, &self.stopped));
         let (parts, ctx) = (&self.parts, context(&self.parts));
+        let pick = MutantPick::read(
+            core.events_after(0),
+            &parts.project.name,
+            &parts.project.sensitive_paths,
+        );
+        self.reviews
+            .set_mutants(parts.project.mutants.clone().map(|commands| MutantAsk {
+                list: ListAsk {
+                    project: parts.project.name.clone(),
+                    limiter: parts.limiter.clone(),
+                    timeout: commands.timeout,
+                },
+                repo: parts.repo.clone(),
+                folder: parts.units.clone(),
+                base: String::new(),
+                commit: String::new(),
+                commands,
+                store: PathBuf::new(),
+                pick: pick.clone(),
+            }));
+        let planned = parts.plan.units.iter();
+        let needs = planned.map(|u| (u.id.clone(), needs_from(u.needs.as_deref())));
+        self.reviews.set_needs(needs.collect());
         let changed = self.reviews.changed(&parts.repo);
         let handed_steps = |events: &[Recorded], unit: &str| {
             let changed = changed.get(unit).map(Vec::as_slice);
@@ -545,8 +657,22 @@ impl Feed for LocalFeed {
                 let (started, suites) = (Some(started), Suites::of(&parts.project, events));
                 let findings = Some(self.findings.sender());
                 let mutants = parts.project.mutants.clone();
+                let quarantined = quarantined(events, &parts.project.name);
                 spawn_gate_telling(
-                    repo, units, unit, commit, steps, limiter, project, cancel, started, suites, findings, mutants,
+                    repo,
+                    units,
+                    unit,
+                    commit,
+                    steps,
+                    limiter,
+                    project,
+                    cancel,
+                    started,
+                    suites,
+                    findings,
+                    mutants,
+                    pick.clone(),
+                    quarantined,
                 )
             },
         ));
@@ -627,6 +753,7 @@ pub(crate) fn steps(parts: &FeedParts, unit: &str, events: &[Recorded]) -> Vec<S
 }
 
 /// [`steps`] without the system checks limited to paths that are not among the `changed` ones (R-145).
+/// `when: <key>` is read from the project file at the unit's base, as for the gate env key (R-157).
 pub(crate) fn steps_of_change(
     parts: &FeedParts,
     unit: &str,
@@ -634,7 +761,13 @@ pub(crate) fn steps_of_change(
     changed: Option<&[String]>,
 ) -> Vec<Step> {
     let check = check_of(parts, unit);
-    let system = system_checks(&parts.project.name, unit, events).map(|checks| touched::applying(checks, changed));
+    let base = base_of(&parts.units, unit);
+    let flag = |key: &str| match &base {
+        Some(base) => project_flag(&parts.repo, base, key),
+        None => key == "user_interface" && parts.project.user_interface,
+    };
+    let system =
+        system_checks_when(&parts.project.name, unit, events, &flag).map(|checks| touched::applying(checks, changed));
     let limit = check_timeout(parts, events);
     let mut all = rules_steps(&parts.project.name, events);
     let project_steps = gate_steps(&parts.project, check, limit);
@@ -683,12 +816,33 @@ pub(crate) fn write(core: &mut Core, event: Event) {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::centerlaunch::CenterParts;
     #[cfg(target_os = "linux")]
     use kapel_journal::state::STATUS_KIND;
+    use kapel_sessions::{Effort, NewSession, Permissions, SessionRecord, SystemRef};
     use std::process::Command;
+
+    /// A stand-in that starts and ends its turn at the first user line.
+    const ANSWERING: &str = concat!(
+        "serve\non\t\"type\":\"user\"\tprint\t",
+        r#"{"type":"system","subtype":"init","session_id":"s","model":"m","claude_code_version":"2.0"}"#,
+        "\nthen\tprint\t",
+        r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}"#,
+        "\n"
+    );
+    /// A stand-in that asks for a permission and ends its turn.
+    const ASKING: &str = concat!(
+        "serve\non\t\"type\":\"user\"\tprint\t",
+        r#"{"type":"system","subtype":"init","session_id":"s","model":"m","claude_code_version":"2.0"}"#,
+        "\nthen\tprint\t",
+        r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}"#,
+        "\nthen\tprint\t",
+        r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}"#,
+        "\n"
+    );
 
     /// A temp folder that is removed when dropped, also when an assert fails.
     struct Dir(PathBuf);
@@ -844,6 +998,7 @@ mod tests {
         Ok(())
     }
 
+    // Linux only: the limiter is a bash script.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_busy_limiter_and_one_no_result_still_merge_the_unit_with_one_wait() -> Result<(), Box<dyn std::error::Error>> {
@@ -928,7 +1083,7 @@ mod tests {
             assumed: None,
         });
         let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
-        let mut launching = crate::sessiontask::tests::launching("sh")?;
+        let mut launching = crate::sessiontask::tests::launching_script(ANSWERING)?;
         launching.pin = Some(crate::sessiontask::Pin {
             version: Some("9.9".into()),
             required: Vec::new(),
@@ -981,7 +1136,7 @@ mod tests {
         // The first call recovers a restart: it comes before the hand-in of this run.
         feed.signals(&mut core);
         feed.reviews.handed_in("U-001", "c1", "b0");
-        let mut launching = crate::sessiontask::tests::launching("sh")?;
+        let mut launching = crate::sessiontask::tests::launching_script(ANSWERING)?;
         launching.tag.record.role = Role::Reviewer;
         launching.pin = Some(crate::sessiontask::Pin {
             version: Some("9.9".into()),
@@ -1040,7 +1195,7 @@ mod tests {
             let mut core = Core::open(&dir.0.join(format!("journal-{index}.jsonl")))?;
             // The first call recovers a restart: it comes before any session of this run exists.
             feed.signals(&mut core);
-            let mut launching = crate::sessiontask::tests::launching("sh")?;
+            let mut launching = crate::sessiontask::tests::launching_script(ANSWERING)?;
             (launching.tag.unit, launching.tag.record.role) = (String::new(), role);
             let owner = end == "session_result";
             if owner {
@@ -1082,11 +1237,6 @@ mod tests {
 
     #[test]
     fn only_a_request_its_rule_answered_is_journaled_as_answered() -> Result<(), Box<dyn std::error::Error>> {
-        const ASKING: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
-            echo '{"type":"system","subtype":"init","session_id":"s","model":"m"}'
-            echo '{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}'
-            echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}'
-        ;; esac; done"#;
         let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-answered-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;
         let project = r#"
@@ -1115,8 +1265,7 @@ mod tests {
             let mut core = Core::open(&dir.0.join(format!("journal-{answers}.jsonl")))?;
             // The first call recovers a restart: it comes before any session of this run exists.
             feed.signals(&mut core);
-            let mut launching = crate::sessiontask::tests::launching("sh")?;
-            launching.args = vec!["-c".into(), ASKING.into()];
+            let mut launching = crate::sessiontask::tests::launching_script(ASKING)?;
             if answers {
                 launching.rule = Box::new(|_| Some(kapel_claude::session::Answer::Allow));
             }
@@ -1147,10 +1296,13 @@ mod tests {
 
     #[test]
     fn lines_drained_in_one_turn_are_one_journal_batch() -> Result<(), Box<dyn std::error::Error>> {
-        const TALKING: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
-            echo '{"type":"system","subtype":"init","session_id":"s","model":"m"}'
-            echo '{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}'
-        ;; esac; done"#;
+        const TALKING: &str = concat!(
+            "serve\non\t\"type\":\"user\"\tprint\t",
+            r#"{"type":"system","subtype":"init","session_id":"s","model":"m"}"#,
+            "\nthen\tprint\t",
+            r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}"#,
+            "\n"
+        );
         let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-batch-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;
         let project = r#"
@@ -1178,8 +1330,7 @@ mod tests {
         // The first call recovers a restart: it comes before any session of this run exists.
         feed.signals(&mut core);
         let before = std::fs::read_to_string(&journal)?.lines().count();
-        let mut launching = crate::sessiontask::tests::launching("sh")?;
-        launching.args = vec!["-c".into(), TALKING.into()];
+        let launching = crate::sessiontask::tests::launching_script(TALKING)?;
         feed.parts.host.launch(launching)?;
         // The open request shows that the host has read the last line, without draining any.
         let asked = || feed.parts.host.talk("7").is_some_and(|talk| talk.ask.is_some());
@@ -1249,6 +1400,92 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn a_creation_lost_by_a_restart_is_continued_once_with_the_step_note() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = crate::wire_steps::tests::Dir::new("feed-lost")?;
+        crate::remoteclone::core_git(&dir.0, &["init", "-q", "-b", "main"])?;
+        std::fs::remove_file(dir.0.join(".kapel/template/description.toml"))?;
+        let mut core = Core::open(&dir.0.join("feed.jsonl"))?;
+        let mut seeded = kapel_journal::read_all(&dir.0.join("journal.jsonl"))?.events;
+        core.record(seeded.remove(0).event().clone())?;
+        let new = NewSession {
+            device: "local".into(),
+            folder: dir.0.display().to_string(),
+            role: Role::Center,
+            model: "m".into(),
+            effort: Effort::Low,
+            permissions: Permissions::Default,
+            started_by: None,
+        };
+        let system = SystemRef {
+            name: "web".into(),
+            package_version: "1".into(),
+        };
+        let record = SessionRecord::new(new, system, "creation-1".into())?;
+        for (kind, data) in [
+            ("session_created", serde_json::to_value(record)?),
+            ("session_init", json!({"harness_session": "h1"})),
+        ] {
+            let who = json!({"role": "program", "session": "creation-1"});
+            let event = json!({"seq": 0, "kind": kind, "project": "demo", "who": who, "data": data});
+            core.record(serde_json::from_value(event)?)?;
+        }
+        let line = dir.0.join("claude.line");
+        let script = format!("read-note\t\"type\":\"user\"\t{}\ndrain\n", line.display());
+        let claude = crate::standin::install(&dir.0, "claude", &script)?;
+        let claude = claude.to_string_lossy().into_owned();
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let project = kapel_project::localproject::parse_project(project)?;
+        let plan = kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?;
+        let host = Arc::new(Host::new()?);
+        let desk = CenterDesk::new(
+            CenterParts {
+                repo: dir.0.clone(),
+                units: dir.0.join("units"),
+                project: project.clone(),
+                plan: plan.clone(),
+                requirements: String::new(),
+                claude: claude.clone(),
+                host: host.clone(),
+                pin: None,
+            },
+            99,
+        );
+        let keeper = StepKeeper::new(dir.0.clone(), claude, Limiter::default());
+        let feed = LocalFeed::new(FeedParts {
+            repo: dir.0.clone(),
+            units: dir.0.join("units"),
+            project,
+            plan,
+            host,
+            limiter: toml::from_str("")?,
+            assumed: None,
+        });
+        let mut feed = feed.with_center(desk).with_steps(keeper);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut sent = String::new();
+        while !sent.ends_with('\n') && std::time::Instant::now() < end {
+            feed.signals(&mut core);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            sent = std::fs::read_to_string(&line).unwrap_or_default();
+        }
+        assert!(sent.contains(".kapel/template/description.toml"), "{sent}");
+        feed.signals(&mut core);
+        let created = |r: &&Recorded| r.event().kind == "session_created";
+        assert_eq!(core.events_after(0).iter().filter(created).count(), 2);
+        Ok(())
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn the_system_gate_of_a_pinned_serve_runs_on_the_pinned_device() -> Result<(), Box<dyn std::error::Error>> {
@@ -1268,7 +1505,7 @@ mod tests {
             env_version = "1"
             roles.executor = { model = "model-a", effort = "medium" }
             roles.reviewer = { model = "model-b", effort = "high" }
-            gate = [{ name = "ok", run = "true", timeout = 60 }]
+            gate = [{ name = "ok", run = "true", timeout = 60, windows = true }]
         "#;
         let plan = kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?;
         let feed = LocalFeed::new(FeedParts {
@@ -1326,6 +1563,104 @@ mod tests {
         }
         let retried = json!({"system": "windows", "try": 1, "device": "dev-a"});
         assert_eq!(found(&core), Some(("system_gate_retried".to_owned(), Some(retried))));
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_project_with_a_user_interface_has_its_checks_in_the_steps() -> Result<(), Box<dyn std::error::Error>> {
+        use kapel_env::{
+            change::Actor, class::Class, class::ElementKind, class::Topic, package::Package, package::Version,
+        };
+        use kapel_system::{record::Author, system::System};
+        use kapel_wire::systemword::{Asked, create_system};
+
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-ui-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let element = json!({"id": "ui", "kind": ElementKind::Check, "class": Class::Quality, "topic": Topic::Other,
+            "enabled": true, "text": "#kapel when: user_interface\ntrue"});
+        let who = json!({"role": "center", "session": "s7"});
+        let author = Author::new(serde_json::from_value(who)?).map_err(|error| format!("{error:?}"))?;
+        let asked = Asked {
+            project: "demo",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let web = System {
+            name: "web".into(),
+            logic: "build in steps".into(),
+            steps: vec![],
+            rules: vec![],
+            utilities: vec![],
+            hooks: vec![],
+            watchers: vec![],
+            counters: vec![],
+            plan_template: "template".into(),
+            package: Package {
+                version: Version(1),
+                elements: vec![serde_json::from_value(element)?],
+                docs: vec![],
+            },
+        };
+        create_system(&mut core, asked, web).map_err(|error| format!("{error:?}"))?;
+        let given = json!({"seq": 0, "kind": "unit_given_out", "project": "demo", "unit": "U-1",
+            "who": {"role": "program"}, "data": {"system": "web"}});
+        core.record(serde_json::from_value(given)?)?;
+        let git = |args: &[&str]| {
+            let mut git = std::process::Command::new("git");
+            git.arg("-C").arg(&dir.0);
+            git.args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args);
+            let done = git.output()?;
+            let text = String::from_utf8_lossy(&done.stdout).trim().to_owned();
+            done.status
+                .success()
+                .then_some(text)
+                .ok_or_else(|| std::io::Error::other("git failed"))
+        };
+        git(&["init", "-q"])?;
+        std::fs::create_dir_all(dir.0.join(".kapel"))?;
+        std::fs::create_dir_all(dir.0.join("units"))?;
+        // The loaded project, the file at the recorded base if there is one, and whether the check runs.
+        let cases = [
+            (false, None, false),
+            (true, None, true),
+            (false, Some(true), true),
+            (true, Some(false), false),
+        ];
+        for (has, at_base, want) in cases {
+            if let Some(there) = at_base {
+                let text = format!("user_interface = {there}\n");
+                std::fs::write(dir.0.join(".kapel/project.toml"), text)?;
+                git(&["add", ".kapel"])?;
+                git(&["commit", "-qm", "p"])?;
+                std::fs::write(dir.0.join("units/U-1.base"), git(&["rev-parse", "HEAD"])?)?;
+            }
+            let project = format!(
+                r#"
+                name = "demo"
+                plan = "plan.toml"
+                requirements = "requirements.md"
+                main_branch = "main"
+                units_folder = "units"
+                required_systems = ["linux"]
+                env_version = "1"
+                user_interface = {has}
+                roles.executor = {{ model = "model-a", effort = "medium" }}
+                roles.reviewer = {{ model = "model-b", effort = "high" }}
+            "#
+            );
+            let parts = FeedParts {
+                repo: dir.0.clone(),
+                units: dir.0.join("units"),
+                project: kapel_project::localproject::parse_project(&project)?,
+                plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+                host: Arc::new(Host::new()?),
+                limiter: toml::from_str("")?,
+                assumed: None,
+            };
+            let got = steps(&parts, "U-1", core.events_after(0));
+            assert_eq!(got.iter().any(|step| step.name == "system check ui"), want);
+        }
         Ok(())
     }
 }

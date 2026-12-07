@@ -1,7 +1,7 @@
 //! Edits of one system's parts: a pure change that returns a validated copy (R-012, R-084).
 
 use crate::content::{Hook, Part};
-use crate::system::{System, SystemError};
+use crate::system::{System, SystemError, check_counter};
 
 /// A section of parts that is edited one part at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +59,9 @@ pub fn apply(system: &System, edit: &Edit) -> Result<System, EditError> {
         return Err(EditError::NoChange);
     }
     changed.validate().map_err(EditError::Invalid)?;
+    // Only new and changed counters, so that an old system can still be edited.
+    let mut fresh = changed.counters.iter().filter(|c| !system.counters.contains(c));
+    fresh.try_for_each(check_counter).map_err(EditError::Invalid)?;
     Ok(changed)
 }
 
@@ -164,6 +167,24 @@ mod tests {
         for edit in [put_rule("english", "b"), Edit::SetLogic("build in steps".into())] {
             assert_eq!(apply(&system(), &edit), Err(EditError::NoChange));
         }
+    }
+
+    #[test]
+    fn a_counter_needs_a_threshold_and_an_action() {
+        let put = |body: &str| {
+            let edit = Edit::PutPart {
+                section: Section::Counters,
+                part: part("fails", body),
+            };
+            apply(&system(), &edit)
+        };
+        let error = SystemError::Counter {
+            id: "fails".into(),
+            reason: "counter has no action at its threshold".into(),
+        };
+        let counted = "threshold = 3\nevent = \"gate\"\nwindow_days = 0";
+        assert_eq!(put(counted), Err(EditError::Invalid(error)));
+        assert!(put(&format!("{counted}\naction = \"cut\"")).is_ok());
     }
 
     #[test]

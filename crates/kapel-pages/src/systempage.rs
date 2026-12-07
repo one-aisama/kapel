@@ -4,6 +4,7 @@ use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_journal::Recorded;
 use kapel_link::{Done, SystemItem, SystemPage, SystemRecord, SystemSection, SystemVersion};
+use kapel_model::Role;
 use kapel_project::systemuse::users_of;
 use kapel_system::history::package_history;
 use kapel_system::lifehistory::{LifeWhat, life_history};
@@ -63,6 +64,22 @@ fn model_changes<'a>(events: &'a [Recorded], name: &'a str) -> impl Iterator<Ite
     })
 }
 
+/// The history rows of the usage threshold actions the owner set for the named system.
+fn usage_changes<'a>(events: &'a [Recorded], name: &'a str) -> impl Iterator<Item = SystemRecord> + 'a {
+    events.iter().map(Recorded::event).filter_map(move |event| {
+        let data = event.data.as_ref()?;
+        let action = data.get("action").and_then(Value::as_str)?;
+        if event.kind != "system_usage_action_set" || event.who.role != Role::Owner {
+            return None;
+        }
+        (data.get("system").and_then(Value::as_str) == Some(name)).then(|| SystemRecord {
+            seq: event.seq,
+            session: event.who.session.clone(),
+            what: format!("at the usage threshold: {action}"),
+        })
+    })
+}
+
 fn section(system: &System, section: ViewSection) -> SystemSection {
     let listed = items(system, section).into_iter().map(|item| SystemItem {
         id: item.id,
@@ -87,7 +104,7 @@ fn in_words(what: LifeWhat) -> String {
 
 /// The page of the named system, archived or not; an unknown name is an error.
 pub fn page(events: &[Recorded], name: &str) -> Result<SystemPage, String> {
-    let store = systems_from_journal(events).map_err(|error| format!("{error:?}"))?;
+    let store = systems_from_journal(events).map_err(|error| error.to_string())?;
     let entry = store.get(name).ok_or_else(|| format!("no system {name}"))?;
     let system = entry.system();
     let versions = package_history(entry).into_iter().map(|row| SystemVersion {
@@ -102,7 +119,10 @@ pub fn page(events: &[Recorded], name: &str) -> Result<SystemPage, String> {
         session: row.session,
         what: in_words(row.what),
     });
-    let mut history: Vec<_> = life.chain(model_changes(events, name)).collect();
+    let mut history: Vec<_> = life
+        .chain(model_changes(events, name))
+        .chain(usage_changes(events, name))
+        .collect();
     history.sort_by_key(|record| record.seq);
     let mut sections: Vec<_> = ViewSection::ALL.map(|s| section(system, s)).into();
     sections.push(model_section(events, name));
@@ -256,6 +276,36 @@ mod tests {
             web.history.last().map(|r| r.what.as_str()),
             Some("model of executor changed from sonnet to opus: harder")
         );
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_usage_action_set_over_the_backend_is_shown_on_the_page() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!("kapel-pages-sysusage-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let system: System = serde_json::from_value(json!({
+            "name": "web", "logic": "l", "steps": [], "rules": [], "utilities": [], "hooks": [],
+            "watchers": [], "counters": [], "plan_template": "t",
+            "package": {"version": 1, "elements": [], "docs": []},
+        }))?;
+        let (first, actor) = (author("s7")?, Actor::Center);
+        let asked = Asked {
+            project: "kapel",
+            actor: &actor,
+            author: &first,
+        };
+        create_system(&mut core, asked, system).map_err(|e| format!("{e:?}"))?;
+        let mut backend = Backend::new(NoLive);
+        let set = Action::SetUsageAction {
+            system: "web".into(),
+            action: "hand_over".into(),
+        };
+        backend.act(&mut core, &set).map_err(|e| format!("{e:?}"))?;
+        let web = page(core.events_after(0), "web")?;
+        let last = web.history.last().map(|r| r.what.as_str());
+        assert_eq!(last, Some("at the usage threshold: hand_over"));
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }

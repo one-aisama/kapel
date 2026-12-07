@@ -7,6 +7,7 @@ use crate::devloss::sweep;
 use crate::devpool::DevicePool;
 use crate::devreturn::{Recheck, Returns};
 use crate::fleetpackages::FleetPackages;
+use crate::linewait::LineWait;
 use crate::placer::{Offer, Placer, avoided};
 use crate::poolcheck::PoolChecks;
 use crate::runmirror::RunMirror;
@@ -45,6 +46,7 @@ pub struct DeviceDesk {
     pub inbox: Inbox,
     beater: Beater,
     waits: Waits,
+    line: LineWait,
     meter: Option<(Box<dyn Meter + Send>, LoadBeat)>,
     measured: MeasuredLoads,
     alive: Box<dyn Alive + Send>,
@@ -54,6 +56,8 @@ pub struct DeviceDesk {
     sessions: Option<String>,
     placer: Option<Placer>,
     packages: Option<FleetPackages>,
+    /// The devices vanished at the start whose card may still come.
+    awaited: Vec<String>,
 }
 
 impl DeviceDesk {
@@ -75,6 +79,7 @@ impl DeviceDesk {
             inbox,
             beater: Beater::default(),
             waits: Waits::default(),
+            line: LineWait::default(),
             meter: None,
             measured: MeasuredLoads::default(),
             alive,
@@ -84,6 +89,7 @@ impl DeviceDesk {
             sessions: None,
             placer: None,
             packages: None,
+            awaited: Vec::new(),
         })
     }
 
@@ -109,6 +115,12 @@ impl DeviceDesk {
     /// with a check that runs as a job, on a later one.
     pub fn with_recheck(mut self, check: Box<dyn Recheck + Send>) -> Self {
         self.recheck = Some((check, Returns::default()));
+        let pool = &self.pool.pool;
+        let admitted = |name: &String| {
+            let card = DeviceId::new(name.as_str()).ok().and_then(|id| pool.card(&id));
+            card.is_some_and(|card| admits(card, &self.project))
+        };
+        self.awaited = self.vanished().into_iter().filter(admitted).collect();
         self
     }
 
@@ -164,17 +176,38 @@ impl DeviceDesk {
             packages.tick(core, &self.project, now, every);
         }
         self.publish(core, settings);
+        // While a card is not in, a missing device is not yet known: the line is held without a word.
+        let early = self.awaits_cards();
         let absent = |device: &String| !self.pool.pool.in_pool_ids().into_iter().any(|id| id == device);
         let blocked = self.packages.as_ref().map(FleetPackages::blocked).unwrap_or_default();
         let unfit = |device: &String| absent(device) || blocked.contains(device);
+        let said = |reason: &WaitReason| !(early && *reason == WaitReason::NoDevice);
         if self.sessions.as_ref().is_some_and(unfit) {
+            let reason = Some(WaitReason::NoDevice).filter(said);
+            self.line.note(core, &self.project, reason)?;
             return Ok(Verdict::Waits(WaitReason::NoDevice));
         }
-        let verdict = self.decide(core, settings, now)?;
-        Ok(match verdict {
-            Verdict::Free => self.unplaceable().map_or(verdict, Verdict::Waits),
-            Verdict::Waits(_) => verdict,
-        })
+        let verdict = self.decide(core, settings, now, early)?;
+        let stuck = if verdict == Verdict::Free {
+            self.unplaceable()
+        } else {
+            None
+        };
+        self.line.note(core, &self.project, stuck.filter(said))?;
+        Ok(stuck.map_or(verdict, Verdict::Waits))
+    }
+
+    /// Whether a device that was vanished at the start still has its probe or check ahead; one that has its
+    /// card, left the pool or failed is not awaited again.
+    fn awaits_cards(&mut self) -> bool {
+        let (pool, beater, recheck) = (&self.pool.pool, &self.beater, &self.recheck);
+        self.awaited.retain(|name| {
+            let state = DeviceId::new(name.as_str()).ok().and_then(|id| pool.state(&id));
+            matches!(state, Some(PoolState::Vanished | PoolState::Checking))
+                && !beater.silent(name)
+                && !recheck.as_ref().is_some_and(|(_, returns)| returns.failed(name))
+        });
+        !self.awaited.is_empty()
     }
 
     /// The devices of the pool and their cards; a measured device below the memory floor is shown as busy.
@@ -321,7 +354,7 @@ impl DeviceDesk {
     /// R-060, R-066, R-067, R-068, R-072: judges the waiting runs of all projects in their order and journals why
     /// those of this project wait while none can be placed. One that no device fits or that only finds its devices
     /// full holds nothing back; one that waits for a busy device holds the next start. Starts nothing.
-    fn decide(&mut self, core: &mut Core, settings: &Settings, now: u64) -> Result<Verdict, CoreError> {
+    fn decide(&mut self, core: &mut Core, settings: &Settings, now: u64, early: bool) -> Result<Verdict, CoreError> {
         let all = RunMirror::of_all_projects(core.events_after(0)).list;
         let (open, mut cards) = self.offered(settings);
         admit_waiting(&mut cards, &all);
@@ -336,7 +369,7 @@ impl DeviceDesk {
         order.retain(|id| own(*id) || !goes(&views, *id));
         while let Some((run, Decision::Wait(reason, need))) = first_to_start(&all, &views, &cards, &order, MIN_FREE_CPU)
         {
-            if own(run) {
+            if own(run) && !(early && reason == WaitReason::NoDevice) {
                 let unit = self.unit_of(core, run).unwrap_or_else(|| "-".to_owned());
                 self.waits
                     .note(core, &mut self.inbox, &self.project, run, &unit, reason, Some(&need))?;
@@ -498,7 +531,7 @@ mod tests {
         let before = core.events_after(0).len();
         let held = desk.tick(&mut core, &settings, 5)?;
         assert_eq!(held, Verdict::Waits(WaitReason::NoDevice));
-        assert_eq!(core.events_after(0).len(), before);
+        assert_eq!(core.events_after(0).len(), before + 1);
         core.record(device_event("device_confirmed", &id, json!({})))?;
         assert_eq!(desk.tick(&mut core, &settings, 15)?, Verdict::Free);
         Ok(())
@@ -835,7 +868,7 @@ mod tests {
         let before = core.events_after(0).len();
         let held = desk.tick(&mut core, &settings, LATE)?;
         assert_eq!(held, Verdict::Waits(WaitReason::Busy));
-        assert_eq!(core.events_after(0).len(), before);
+        assert_eq!(core.events_after(0).len(), before + 1);
         assert_eq!(desk.tick(&mut core, &settings, LATE + 30)?, Verdict::Free);
         Ok(())
     }
@@ -853,7 +886,112 @@ mod tests {
         let mut placing = plain.with_placer(Placer::default());
         let held = placing.tick(&mut core, &settings, LATE + 10)?;
         assert_eq!(held, Verdict::Waits(WaitReason::NoDevice));
-        assert_eq!(core.events_after(0).len(), before);
+        assert_eq!(core.events_after(0).len(), before + 1);
+        Ok(())
+    }
+
+    fn run_waits(core: &Core) -> Vec<Option<String>> {
+        let events = core.events_after(0).iter();
+        let waits = events.filter(|r| r.event().kind == "run_waits");
+        waits
+            .map(|r| r.event().data.as_ref()?["reason"].as_str().map(String::from))
+            .collect()
+    }
+
+    #[test]
+    fn a_line_with_no_admitting_device_journals_its_wait_once_per_stretch() -> R {
+        let path = std::env::temp_dir().join(format!("kapel-devdesk-wait-{}.jsonl", std::process::id()));
+        let _gone = std::fs::remove_file(&path);
+        let mut core = Core::open(&path)?;
+        let settings = Settings::default();
+        let desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(true)))?;
+        let mut desk = desk.with_placer(Placer::default());
+        let reason = Some(WaitReason::NoDevice.label().to_string());
+        let first = desk.tick(&mut core, &settings, LATE)?;
+        assert_eq!(first, Verdict::Waits(WaitReason::NoDevice));
+        assert_eq!(run_waits(&core), vec![reason.clone()]);
+        desk.tick(&mut core, &settings, LATE + 1)?;
+        assert_eq!(run_waits(&core), vec![reason.clone()]);
+        join(&mut core, "b", "p")?;
+        assert_eq!(desk.tick(&mut core, &settings, LATE + 2)?, Verdict::Free);
+        let b = DeviceId::new("b").map_err(|e| e.to_string())?;
+        core.record(device_event("device_vanished", &b, json!({})))?;
+        desk.tick(&mut core, &settings, LATE + 3)?;
+        assert_eq!(run_waits(&core), vec![reason.clone(), reason]);
+        Ok(())
+    }
+
+    /// Its check is a job that says what the test sends.
+    struct Held(Option<std::sync::mpsc::Receiver<Option<Result<serde_json::Value, String>>>>);
+
+    impl Recheck for Held {
+        fn recheck(&mut self, _card: &DeviceCard) -> Option<Result<serde_json::Value, String>> {
+            None
+        }
+
+        fn job(&mut self, _card: &DeviceCard) -> Option<crate::devreturn::RecheckJob> {
+            let wait = self.0.take()?;
+            Some(Box::new(move || wait.recv().unwrap_or(None)))
+        }
+    }
+
+    #[test]
+    fn nothing_is_journaled_or_asked_while_a_card_may_still_come() -> R {
+        let data = json!({
+            "os": "linux", "os_version": "1", "memory_mib": 8000, "cores": 4, "cpu_model": "m",
+            "programs": {"git": "2"}, "env_version": "1", "projects": ["p"], "kind": "own",
+        });
+        let cases = [
+            ("passed", true, "device_vanished", Some(Ok(data.clone()))),
+            (
+                "refused",
+                true,
+                "device_vanished",
+                Some(Err("memory_overstated".to_owned())),
+            ),
+            ("no-answer", true, "device_vanished", None),
+            ("silent", false, "device_vanished", None),
+            ("reconnected", true, "device_reconnected", None),
+        ];
+        for (tag, answers, last, outcome) in cases {
+            let path = std::env::temp_dir().join(format!("kapel-devdesk-cards-{tag}-{}.jsonl", std::process::id()));
+            let _gone = std::fs::remove_file(&path);
+            let mut core = Core::open(&path)?;
+            let id = DeviceId::new("a").map_err(|e| e.to_string())?;
+            core.record(device_event("device_added", &id, data.clone()))?;
+            core.record(device_event("device_confirmed", &id, json!({})))?;
+            if last == "device_reconnected" {
+                core.record(device_event("device_retired", &id, json!({})))?;
+            }
+            core.record(device_event(last, &id, json!({})))?;
+            let windows = Requirements {
+                os: Some(kapel_runs::run::Os::Windows),
+                ..Requirements::default()
+            };
+            record_run_queued_with(&mut core, "p", RunId(2), "U-2", RunKind::HoldsOtherWork, &windows)?;
+            let desk = DeviceDesk::open(&mut core, "p", Box::new(Answers(answers)))?;
+            let (release, wait) = std::sync::mpsc::channel();
+            let mut desk = desk
+                .with_recheck(Box::new(Held(Some(wait))))
+                .with_placer(Placer::default());
+            let settings = Settings::default();
+            if answers && last == "device_vanished" {
+                let before = core.events_after(0).len();
+                for now in [LATE, LATE + 1] {
+                    desk.tick(&mut core, &settings, now)?;
+                }
+                assert_eq!(core.events_after(0).len(), before, "{tag}");
+                assert!(desk.inbox.open_items().is_empty(), "{tag}");
+                release.send(outcome)?;
+            }
+            let started = std::time::Instant::now();
+            while run_waits(&core).is_empty() && started.elapsed().as_secs() < 10 {
+                desk.tick(&mut core, &settings, LATE + 2)?;
+                std::thread::yield_now();
+            }
+            assert!(!run_waits(&core).is_empty(), "{tag}");
+            assert_eq!(desk.inbox.open_items().len(), 1, "{tag}");
+        }
         Ok(())
     }
 

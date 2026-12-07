@@ -5,6 +5,8 @@ use std::fmt;
 use crate::doc::{self, Block, Heading};
 use crate::wording;
 
+pub use crate::wording::HOW_DEFAULT;
+
 /// One of the four fields every requirement must fill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
@@ -44,7 +46,7 @@ pub enum Finding {
     /// A quoted span of What names code or a library.
     SaysHow {
         at: Heading,
-        word: &'static str,
+        word: String,
     },
 }
 
@@ -111,6 +113,11 @@ pub fn check(document: &str) -> Report {
 
 /// As [`check`], with the caller's own list of vague words.
 pub fn check_with(document: &str, vague: &[&str]) -> Report {
+    check_with_lists(document, vague, wording::HOW_DEFAULT)
+}
+
+/// As [`check_with`], with the caller's own list of words that say how.
+pub fn check_with_lists(document: &str, vague: &[&str], how: &[&str]) -> Report {
     let mut report = Report {
         requirements: 0,
         findings: Vec::new(),
@@ -131,7 +138,7 @@ pub fn check_with(document: &str, vague: &[&str]) -> Report {
         check_fields(&block, &mut report.findings);
         check_origin(&block, &mut report.findings);
         if named {
-            wording::check(&block, vague, &mut report.findings);
+            wording::check(&block, vague, how, &mut report.findings);
         }
     }
     report

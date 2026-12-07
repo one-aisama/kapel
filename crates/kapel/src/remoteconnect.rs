@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use kapel_core::core::Core;
 use kapel_device::{
-    ClaudePin, DeviceCard, Mismatch, Probed, Verdict, bare_version, card_from_probe, confirm, device_claude_version,
-    missing_for_sessions, parse_ssh_devices, probe_over_ssh,
+    ClaudePin, DeviceCard, Mismatch, Probed, SshDevice, Verdict, bare_version, card_from_probe, confirm,
+    device_claude_version, missing_for_sessions, parse_ssh_devices, probe_over_ssh,
 };
 use kapel_wire::device::device_event;
 use serde_json::json;
@@ -15,7 +15,7 @@ use crate::localconfig::local_pin;
 use crate::remoteclone::RemoteRepo;
 
 /// The longest one probe step may take.
-const STEP: Duration = Duration::from_secs(60);
+pub(crate) const STEP: Duration = Duration::from_secs(60);
 
 /// R-062, R-008: the card confirmed against what its device reported, with the Claude Code version its own
 /// `[[ssh_device]]` table pins, else the one the local config pins, else the bare version of the probed line. The local
@@ -53,17 +53,13 @@ pub(crate) fn judge(card: &DeviceCard, probed: &Probed, config_text: &str) -> Re
     })
 }
 
-/// Probes the device `device_id` of the config for `project` and journals the outcome.
-/// The journal and the errors never hold the key, the user or the address.
-pub fn connect(core: &mut Core, config_text: &str, device_id: &str, project: &str) -> Result<RemoteRepo, String> {
-    let devices = parse_ssh_devices(config_text).map_err(|error| error.to_string())?;
-    let device = devices
-        .into_iter()
-        .find(|device| device.id.as_str() == device_id)
-        .ok_or_else(|| format!("no ssh device {device_id}"))?;
-    if !device.projects.iter().any(|admitted| admitted == project) {
-        return Err(format!("project {project} is not admitted to device {device_id}"));
-    }
+/// Probes `device` and journals its card and the verdict; answers the card and the seq of its confirmation.
+pub(crate) fn record_probe(
+    core: &mut Core,
+    config_text: &str,
+    device: &SshDevice,
+) -> Result<(DeviceCard, u64), String> {
+    let device_id = device.id.as_str();
     let probed = probe_over_ssh(&device.target, STEP).map_err(|_| format!("the probe of device {device_id} failed"))?;
     let card = card_from_probe(
         device.id.clone(),
@@ -75,7 +71,9 @@ pub fn connect(core: &mut Core, config_text: &str, device_id: &str, project: &st
     let verdict = judge(&card, &probed, config_text)?;
     let mut record = |kind, data| {
         let event = device_event(kind, &card.id, data);
-        core.record(event).map(drop).map_err(|error| error.to_string())
+        core.record(event)
+            .map(|r| r.event().seq)
+            .map_err(|error| error.to_string())
     };
     record("device_added", card_data(&card))?;
     if let Verdict::Rejected(found) = verdict {
@@ -84,7 +82,22 @@ pub fn connect(core: &mut Core, config_text: &str, device_id: &str, project: &st
         let named: Vec<String> = found.iter().map(Mismatch::message).collect();
         return Err(format!("device {device_id} is rejected: {}", named.join(", ")));
     }
-    record("device_confirmed", json!({}))?;
+    let seq = record("device_confirmed", json!({}))?;
+    Ok((card, seq))
+}
+
+/// Probes the device `device_id` of the config for `project` and journals the outcome.
+/// The journal and the errors never hold the key, the user or the address.
+pub fn connect(core: &mut Core, config_text: &str, device_id: &str, project: &str) -> Result<RemoteRepo, String> {
+    let devices = parse_ssh_devices(config_text).map_err(|error| error.to_string())?;
+    let device = devices
+        .into_iter()
+        .find(|device| device.id.as_str() == device_id)
+        .ok_or_else(|| format!("no ssh device {device_id}"))?;
+    if !device.projects.iter().any(|admitted| admitted == project) {
+        return Err(format!("project {project} is not admitted to device {device_id}"));
+    }
+    let (card, _) = record_probe(core, config_text, &device)?;
     Ok(RemoteRepo {
         device,
         os: card.os,
@@ -94,7 +107,7 @@ pub fn connect(core: &mut Core, config_text: &str, device_id: &str, project: &st
 
 #[cfg(test)]
 #[cfg(unix)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::devpool::DevicePool;
     use kapel_device::parse_probe;
@@ -111,13 +124,13 @@ mod tests {
 esac"#;
 
     /// The claude line as a real device answers it.
-    const CLAUDE_LINE: &str = "echo 'claude_version=2.1.334 (Claude Code)'";
+    pub(crate) const CLAUDE_LINE: &str = "echo 'claude_version=2.1.334 (Claude Code)'";
 
     /// A stand-in ssh and a journal in a temp folder, removed on drop.
-    struct Stand(PathBuf);
+    pub(crate) struct Stand(pub(crate) PathBuf);
 
     impl Stand {
-        fn new(name: &str, claude: &str) -> Self {
+        pub(crate) fn new(name: &str, claude: &str) -> Self {
             let folder = std::env::temp_dir().join(format!("kapel-connect-{}-{name}", std::process::id()));
             std::fs::create_dir_all(&folder).unwrap();
             // A child sh writes the script, so this process never holds it open for writing.
@@ -143,7 +156,7 @@ esac"#;
             )
         }
 
-        fn journal(&self) -> Core {
+        pub(crate) fn journal(&self) -> Core {
             Core::open(&self.0.join("j.jsonl")).unwrap()
         }
     }
@@ -154,7 +167,7 @@ esac"#;
         }
     }
 
-    fn all_kinds(core: &Core) -> Vec<String> {
+    pub(crate) fn all_kinds(core: &Core) -> Vec<String> {
         core.events_after(0)
             .iter()
             .map(|r| r.event().kind.clone())

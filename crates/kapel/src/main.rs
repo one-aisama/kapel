@@ -6,14 +6,14 @@ mod logline;
 use kapel::detach::{RELAY, relay};
 use kapel::drive::{Driver, TURN, serve_loop_serving};
 use kapel::localconfig::local_config_text;
-use kapel::localdevices::{connect_device, list_devices};
-use kapel::projectfiles::load_project_or;
-use kapel::serve::{journaled_drivers, local_drivers, serving_pages};
+use kapel::localdevices::list_devices;
+use kapel::serve::{journaled_drivers, local_driver, local_drivers, serving_pages};
 use kapel::serving::Serving;
 use kapel::stop::stop;
 use kapel::tuicore::{TuiCore, launch};
 use kapel::wingate::RUNNER;
-use kapel::wire_projectcli::{on_stopped_core, register, run, run_step};
+use kapel::wire_projectcli::{on_stopped_core, rebaseline, register, run, run_step};
+use kapel::wire_register::{ask_core, connect_in};
 use kapel_core::channel::{UnixStream, connect};
 use kapel_core::core::Core;
 use kapel_core::failures::agent_check_unavailable;
@@ -25,14 +25,13 @@ use kapel_core::server::request;
 use kapel_project::card::ProjectKind;
 use kapel_tui::nocore::CoreAccess;
 use kapel_tui::source::Offline;
-use kapel_wire::planrebuild::from_journal;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] [--project <dir>]... [--device <id> (with exactly one --project)] | start [--journal <path>] [--socket <path>] [--project <dir>]... | status [--socket <path>] | stop [--socket <path>] | register --project <dir> --kind new|existing [--journal <path>] [--socket <path>] | step <step> --project <dir> [--journal <path>] [--socket <path>] | device list | device connect <id> --project <folder> [--journal <path>] | tui [--sample] [--lang ru|en] [--shot <id> [WxH]]";
+const USAGE: &str = "usage: kapel [--version] | serve [--journal <path>] [--socket <path>] [--project <dir>]... [--device <id> (with exactly one --project)] | start [--journal <path>] [--socket <path>] [--project <dir>]... | status [--socket <path>] | stop [--socket <path>] | register --project <dir> --kind new|existing [--journal <path>] [--socket <path>] | step <step> --project <dir> [--journal <path>] [--socket <path>] | baseline --project <dir> --what <text> --why <text> [--journal <path>] [--socket <path>] | device list | device connect <id> --project <folder> [--journal <path>] | tui [--sample] [--lang ru|en] [--shot <id> [WxH]]";
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
@@ -67,6 +66,13 @@ enum Command {
     Step {
         step: String,
         project: PathBuf,
+        journal: Option<PathBuf>,
+        socket: Option<PathBuf>,
+    },
+    Baseline {
+        project: PathBuf,
+        what: String,
+        why: String,
         journal: Option<PathBuf>,
         socket: Option<PathBuf>,
     },
@@ -106,14 +112,19 @@ fn parse(args: &[String]) -> Result<Command, &'static str> {
         None
     };
     let (mut journal, mut socket, mut kind, mut device) = (None, None, None, None);
+    let (mut what, mut why) = (None, None);
     let mut projects = Vec::new();
     while let Some(flag) = rest.next().filter(|_| !matches!(name, None | Some("--version"))) {
         let value = rest.next().map(PathBuf::from).ok_or(USAGE)?;
         match flag {
             "--journal" if !matches!(name, Some("status" | "stop")) => journal = Some(value),
             "--socket" => socket = Some(value),
-            "--project" if matches!(name, Some("serve" | "start" | "register" | "step")) => projects.push(value),
+            "--project" if matches!(name, Some("serve" | "start" | "register" | "step" | "baseline")) => {
+                projects.push(value)
+            }
             "--device" if name == Some("serve") => device = Some(value.to_str().ok_or(USAGE)?.to_string()),
+            "--what" if name == Some("baseline") => what = Some(value.to_string_lossy().into_owned()),
+            "--why" if name == Some("baseline") => why = Some(value.to_string_lossy().into_owned()),
             "--kind" if name == Some("register") => {
                 kind = Some(match value.to_str() {
                     Some("new") => ProjectKind::New,
@@ -151,6 +162,13 @@ fn parse(args: &[String]) -> Result<Command, &'static str> {
         Some("step") => Ok(Command::Step {
             step: step.ok_or(USAGE)?,
             project: projects.pop().ok_or(USAGE)?,
+            journal,
+            socket,
+        }),
+        Some("baseline") => Ok(Command::Baseline {
+            project: projects.pop().ok_or(USAGE)?,
+            what: what.ok_or(USAGE)?,
+            why: why.ok_or(USAGE)?,
             journal,
             socket,
         }),
@@ -200,13 +218,13 @@ fn device_list(env: &dyn Fn(&str) -> Option<String>, out: &mut impl Write) -> i3
     }
 }
 
-/// Connects the device for the project of `project` on the journal of a stopped core, as `register` does.
+/// Connects the device for the project of `project` on the journal of a stopped core, or asks the running one to.
 fn device_connect(journal: &Path, socket: &Path, id: &str, project: &Path) -> Result<String, String> {
     let config = local_config_text(&|k| std::env::var(k).ok())?;
-    on_stopped_core(journal, socket, |core| {
-        let files = load_project_or(project, |name| from_journal(core.events_after(0), name))?;
-        connect_device(core, &config, id, &files.file.name)
-    })
+    let folder = std::fs::canonicalize(project).map_err(|e| format!("{}: {e}", project.display()))?;
+    let args = serde_json::json!({"id": id, "folder": folder});
+    ask_core(socket, "connect_device", &args)
+        .unwrap_or_else(|| on_stopped_core(journal, socket, |core| connect_in(core, &config, id, project)))
 }
 
 /// Journal and socket paths by the rules of this system; `None` without a home directory.
@@ -265,13 +283,20 @@ fn serve_core(
     {
         eprintln!("kapel serve: the local device is not checked: {error}");
     }
+    let unpinned = build.is_none();
+    let local = unpinned.then(|| kapel::localready::LocalWatch::new("claude".to_string(), config.clone()));
     let drivers = build.map(|build| build(&mut core)).transpose()?.unwrap_or_default();
-    let restored = journaled_drivers(&mut core, &drivers);
+    let restored = journaled_drivers(&mut core, &drivers, local_driver);
     let serving = Serving::default();
     // The pages know the restored projects from the start; the loop takes their drivers from the handle.
-    let pages = serving_pages(drivers.iter().chain(&restored), &serving, &config)?;
+    let pages = serving_pages(
+        drivers.iter().chain(&restored),
+        &serving,
+        &config,
+        unpinned.then(|| "claude".to_string()),
+    )?;
     restored.into_iter().for_each(|driver| serving.add(driver));
-    serve_loop_serving(core, socket, stop, TURN, drivers, pages, serving).map_err(|e| e.to_string())
+    serve_loop_serving(core, socket, stop, TURN, drivers, pages, serving, local).map_err(|e| e.to_string())
 }
 
 /// Gives this process `KAPEL_CORE=<own process id>`, so every process it starts later carries the mark (R-021).
@@ -442,6 +467,15 @@ fn main() {
             journal,
             socket,
         } => run("step", paths(journal, socket), |j, s| run_step(j, s, &project, &step)),
+        Command::Baseline {
+            project,
+            what,
+            why,
+            journal,
+            socket,
+        } => run("baseline", paths(journal, socket), |j, s| {
+            rebaseline(j, s, &project, &what, &why)
+        }),
         Command::DeviceList => device_list(&|k| std::env::var(k).ok(), &mut std::io::stdout()),
         Command::DeviceConnect { id, project, journal } => run("device connect", paths(journal, None), |j, s| {
             device_connect(j, s, &id, &project)
@@ -488,9 +522,9 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kapel_core::channel::{UnixListener, owner_only};
+    use kapel_core::channel::{UnixListener, admit, owner_only};
     use kapel_core::server::serve_ticking;
-    use std::io::{ErrorKind, Read};
+    use std::io::{BufRead, BufReader, ErrorKind};
     use std::time::Instant;
 
     fn args(list: &[&str]) -> Vec<String> {
@@ -590,8 +624,31 @@ mod tests {
                 socket: None
             })
         );
+        let base = parse(&args(&[
+            "kapel",
+            "baseline",
+            "--project",
+            "d",
+            "--what",
+            "w",
+            "--why",
+            "y",
+        ]));
+        assert_eq!(
+            base,
+            Ok(Command::Baseline {
+                project: "d".into(),
+                what: "w".into(),
+                why: "y".into(),
+                journal: None,
+                socket: None
+            })
+        );
         for bad in [
             &["kapel", "nope"][..],
+            &["kapel", "baseline", "--project", "d", "--what", "w"],
+            &["kapel", "baseline", "--what", "w", "--why", "y"],
+            &["kapel", "step", "stack", "--what", "w"],
             &["kapel", "register", "--project", "d"],
             &["kapel", "register", "--kind", "new"],
             &["kapel", "register", "--project", "d", "--kind", "old"],
@@ -823,13 +880,24 @@ mod tests {
             owner_only(&socket)?;
             listener.set_nonblocking(true)?;
             // `status` connects twice: the probe, then the request.
+            let path = socket.clone();
             let server = std::thread::spawn(move || -> std::io::Result<()> {
-                for _ in 0..2 {
+                for connection in 0..2 {
                     let mut stream = accept(&listener)?;
-                    // Everything is read first: closing on unread input can reset the connection.
-                    stream.read_to_end(&mut Vec::new())?;
+                    // Admit as the real server does; the probe sends no request line, so nothing more is read from it.
+                    let admitted = admit(&mut stream, &path);
+                    if connection == 1 {
+                        admitted?;
+                        let mut lines = BufReader::new(stream.try_clone()?);
+                        for _ in 0..2 {
+                            if lines.read_line(&mut String::new())? == 0 {
+                                break;
+                            }
+                        }
+                    }
                     // The probe is already gone, so its write may fail.
                     drop(stream.write_all(reply.as_bytes()));
+                    drop(stream.shutdown(std::net::Shutdown::Write));
                 }
                 Ok(())
             });

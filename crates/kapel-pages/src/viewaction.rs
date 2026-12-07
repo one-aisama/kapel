@@ -17,7 +17,7 @@ use kapel_word::{InboxItem, InboxKind};
 fn refusal(error: ApplyError) -> Refusal {
     match error {
         ApplyError::Refused(why) => Refusal::Refused(why),
-        other => Refusal::Unavailable(format!("{other:?}")),
+        other => Refusal::Unavailable(other.to_string()),
     }
 }
 
@@ -115,6 +115,15 @@ mod tests {
         let open = pending(events, "p");
         assert_eq!(open.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), [text]);
         Ok(())
+    }
+
+    #[test]
+    fn a_failed_view_change_is_told_without_debug_names() {
+        let told = refusal(ApplyError::Failed("the disk is full".to_string()));
+        assert!(
+            matches!(&told, Refusal::Unavailable(why) if why == "the disk is full"),
+            "{told:?}"
+        );
     }
 
     /// Gives its plan and keeps the sessions to close.

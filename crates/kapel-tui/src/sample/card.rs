@@ -5,9 +5,11 @@ use std::collections::BTreeMap;
 use super::Sample;
 use crate::data::Refusal;
 use crate::data::card::{
-    CardInfo, CardSource, Document, DoneWork, Environment, Limit, LimitChange, MergeState, MergedWork, Section,
-    Structure, WaitingUnit, Work, WorkState,
+    CardInfo, CardSource, Coverage, Document, DoneWork, Environment, FullRun, Limit, LimitChange, MergeState,
+    MergedWork, Metric, MetricValue, Section, Structure, VersionLine, VersionState, Versions, WaitingUnit, Work,
+    WorkState,
 };
+use crate::data::journal::{ProjectEvent, ProjectJournal};
 use crate::text;
 
 /// Sample state of the project card: the structure of every project.
@@ -48,6 +50,7 @@ fn done(rows: &[(&str, &str, &str)]) -> Vec<DoneWork> {
         date: date.to_owned(),
         name: name.to_owned(),
         unit: unit.to_owned(),
+        outcome: "merged".to_owned(),
     };
     rows.iter().map(work).collect()
 }
@@ -158,6 +161,18 @@ impl CardSource for Sample {
         Ok(())
     }
 
+    fn change_view(&mut self, project: &str, _text: &str) -> Result<(), Refusal> {
+        self.card.projects.get(project).map(|_| ()).ok_or(Refusal::NotFound)
+    }
+
+    fn report_violation(&mut self, project: &str, _rule: &str, _place: &str, _text: &str) -> Result<(), Refusal> {
+        self.card.projects.get(project).map(|_| ()).ok_or(Refusal::NotFound)
+    }
+
+    fn mark_not_helped(&mut self, project: &str, _check: &str, _reason: &str) -> Result<(), Refusal> {
+        self.card.projects.get(project).map(|_| ()).ok_or(Refusal::NotFound)
+    }
+
     fn add_remark(&mut self, project: &str, work: &str, text: &str) -> Result<(), Refusal> {
         let parts = &mut self.card.projects.get_mut(project).ok_or(Refusal::NotFound)?.parts;
         let id = (1..)
@@ -187,6 +202,10 @@ impl CardSource for Sample {
             unit: unit.to_owned(),
             commit: Some(commit.to_owned()),
             at: at.to_owned(),
+            full_run: Some(FullRun {
+                green: true,
+                run: Some(41),
+            }),
         };
         (project == "shop-bot").then(|| MergeState {
             red_head: None,
@@ -196,6 +215,31 @@ impl CardSource for Sample {
                 merged("U-9", "3c8d5e7", "08.11"),
             ],
             waiting: vec![unit("U-14", None), unit("U-15", Some("conflict with the main branch"))],
+        })
+    }
+
+    fn project_journal(&self, project: &str) -> Option<ProjectJournal> {
+        let event = |time: &str, kind: &str, unit: &str, outcome: Option<&str>| ProjectEvent {
+            time: time.to_owned(),
+            kind: kind.to_owned(),
+            unit: Some(unit.to_owned()),
+            role: "executor".to_owned(),
+            outcome: outcome.map(str::to_owned),
+            check: None,
+        };
+        let trigger = ProjectEvent {
+            check: Some("style".to_owned()),
+            ..event("09:42", "finished", "U-12", Some("green"))
+        };
+        self.card.projects.contains_key(project).then(|| ProjectJournal {
+            lines: vec![
+                event("09:10", "started", "U-12", None),
+                trigger,
+                event("10:05", "started", "U-13", None),
+            ],
+            older: true,
+            notes: Vec::new(),
+            note_count: 0,
         })
     }
 
@@ -215,11 +259,76 @@ impl CardSource for Sample {
         })
     }
 
+    fn coverage(&self, project: &str) -> Option<Coverage> {
+        (project == "shop-bot").then(|| Coverage {
+            gaps: vec![("Backups".to_owned(), String::new())],
+            untested: vec![3],
+            total: 3,
+            share_percent: 33,
+            traced: true,
+        })
+    }
+
+    fn versions(&self, project: &str) -> Option<Versions> {
+        let line = |version: &str, state, commit: &str| VersionLine {
+            version: version.to_owned(),
+            state,
+            commit: Some(commit.to_owned()),
+            restored_of: None,
+            kept: Vec::new(),
+            build: None,
+            changes: Vec::new(),
+            folder: None,
+        };
+        let mut newest = line("1.4", VersionState::Fast, "c41d9a2");
+        let hash = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+        newest.kept = vec![("dist/shop-bot.tar.gz".to_owned(), hash.to_owned())];
+        newest.build = Some("c41d9a2 3 cargo build --release".to_owned());
+        newest.changes = vec!["Added".to_owned(), "- Order search".to_owned()];
+        newest.folder = Some("releases/shop-bot/1.4".to_owned());
+        (project == "shop-bot").then(|| Versions {
+            current_stable: Some("1.2".to_owned()),
+            rows: vec![
+                newest,
+                line("1.3", VersionState::Waits, "7be2d41"),
+                line("1.2", VersionState::Released, "a1f3c09"),
+            ],
+            release_files_off: false,
+        })
+    }
+
+    fn metrics(&self, project: &str) -> Option<Vec<Metric>> {
+        let entry = |key: &str, value| (key.to_owned(), value);
+        let metric = |name: &str, entries| Metric {
+            name: name.to_owned(),
+            definition: format!("{name}: sample definition"),
+            entries,
+        };
+        (project == "shop-bot").then(|| {
+            vec![
+                metric(
+                    "Rework",
+                    vec![
+                        entry("1.4", MetricValue::Number("0.4".to_owned())),
+                        entry("1.3", MetricValue::NoData),
+                    ],
+                ),
+                metric(
+                    "Passed first time",
+                    vec![entry("1.4", MetricValue::Share { part: 7, whole: 9 })],
+                ),
+            ]
+        })
+    }
+
     fn limits(&self, project: &str) -> Vec<Limit> {
         self.card.limits.get(project).cloned().unwrap_or_default()
     }
 
     fn set_limit(&mut self, project: &str, name: &str, value: u64, why: &str) -> Result<(), Refusal> {
+        if value == 0 {
+            return Err(Refusal::Said("a limit cannot be zero".to_owned()));
+        }
         let rows = self.card.limits.get_mut(project).ok_or(Refusal::NotFound)?;
         let row = rows.iter_mut().find(|l| l.name == name).ok_or(Refusal::NotFound)?;
         let (who, why) = ("owner".to_owned(), why.to_owned());
@@ -256,6 +365,10 @@ impl CardSource for Sample {
     fn cycle_link_effort(&mut self, project: &str, link: &str) -> Result<(), Refusal> {
         self.card.info.cycle(project, link, false)
     }
+
+    fn set_networked(&mut self, project: &str, value: bool) -> Result<(), Refusal> {
+        self.card.info.set_networked(project, value)
+    }
 }
 
 #[cfg(test)]
@@ -269,6 +382,20 @@ mod tests {
         let units: Vec<_> = sample.structure("shop-bot").done.into_iter().map(|w| w.unit).collect();
         assert_eq!(units, ["U-11", "U-10", "U-9"]);
         assert_eq!(sample.structure("crm-sync").done[0].unit, "U-8");
+    }
+
+    #[test]
+    fn the_sample_has_events_for_its_projects_only() {
+        let sample = Sample::default();
+        let journal = sample.project_journal("shop-bot").map(|j| j.lines.len());
+        assert_eq!(journal, Some(3));
+        assert_eq!(sample.project_journal("nothing"), None);
+    }
+
+    #[test]
+    fn the_sample_accepts_a_did_not_help_mark() {
+        let mut sample = Sample::default();
+        assert_eq!(sample.mark_not_helped("shop-bot", "fmt", "noise"), Ok(()));
     }
 
     #[test]
@@ -352,6 +479,39 @@ mod tests {
         });
         assert_eq!(shown, Some((Some("3".to_owned()), (2, 2))));
         assert_eq!(sample.environment("crm-sync"), None);
+    }
+
+    #[test]
+    fn no_sample_gap_note_repeats_the_gap_word() {
+        let coverage = Sample::default().coverage("shop-bot");
+        let gaps = coverage.map(|c| c.gaps).unwrap_or_default();
+        assert!(!gaps.is_empty());
+        assert!(gaps.iter().all(|(_, note)| note != "gap"));
+    }
+
+    #[test]
+    fn only_shop_bot_has_sample_metrics() {
+        let sample = Sample::default();
+        let names: Vec<_> = sample
+            .metrics("shop-bot")
+            .iter()
+            .flatten()
+            .map(|m| m.name.clone())
+            .collect();
+        assert_eq!(names, ["Rework", "Passed first time"]);
+        assert_eq!(sample.metrics("crm-sync"), None);
+    }
+
+    #[test]
+    fn only_shop_bot_has_sample_versions_newest_first() {
+        let sample = Sample::default();
+        let rows = sample.versions("shop-bot").map(|v| v.rows).unwrap_or_default();
+        let states: Vec<_> = rows.iter().map(|r| r.state).collect();
+        assert_eq!(
+            states,
+            [VersionState::Fast, VersionState::Waits, VersionState::Released]
+        );
+        assert_eq!(sample.versions("crm-sync"), None);
     }
 
     #[test]

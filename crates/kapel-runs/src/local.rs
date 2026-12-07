@@ -4,23 +4,56 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
-use std::path::Path;
-use std::process::{Command, ExitStatus, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::Duration;
+use std::time::Instant;
+use std::time::SystemTime;
 
 use kapel_gate::steps::Gate;
 use serde::Deserialize;
 
 use crate::failures;
 use crate::host::Host;
+#[cfg(test)]
+use crate::listfetch::Request;
+#[cfg(not(test))]
+use crate::listfetch::curl_fetch;
+use crate::listfetch::{Lists, fetch_lists, has_deps, put};
+use crate::listkeep::{keep, kept};
 use crate::prepare::Prepare;
+#[cfg(not(test))]
+use crate::prepare::finish;
 use crate::sandbox::{BuildDir, Sandbox};
+use crate::stacktools::absent_tool;
 use crate::store::ProjectStore;
 use crate::storeuse::StoreLock;
+use crate::toolinstall::add_clippy;
+#[cfg(not(test))]
+use crate::toolinstall::{install_bandit, install_eslint};
+use crate::toolmiss::{REPORT_VAR, TOOL_MISSING_EXIT, read_report};
 use crate::winstep;
+
+/// File that a step through a limiter creates first; without it the step never started.
+const STARTED_MARKER: &str = ".kapel-step-started";
+
+/// File that gets the stderr of a step through a limiter, to keep the limiter's own error text.
+const LIMITER_STDERR: &str = ".kapel-limiter-stderr";
+
+/// How many bytes of the end of [`LIMITER_STDERR`] are kept.
+const UNSTARTED_TEXT_BYTES: u64 = 2000;
+
+/// How the text of a step that did not start begins when the limiter was busy.
+pub const LIMITER_BUSY: &str = "the run limiter is busy";
+
+/// Stands for an empty reason of a step that did not start.
+const NOTHING_PRINTED: &str = "nothing was printed";
+
+/// What is told of a gate with no result when no prepare said anything.
+const UNPREPARED_TEXT: &str = "the sandbox or a prepare of the gate could not run";
 
 /// Exit code by which the limiter says it is busy, unless the config names another.
 const DEFAULT_BUSY_CODE: i32 = 78;
@@ -103,6 +136,21 @@ pub fn run_gate(folder: &Path, steps: &[Step], limiter: &Limiter) -> Gate {
 /// build folder of the store that the gate uses is marked as used at the start and after the
 /// last step. A caller that names both the cargo home and the build folder gets no store, so
 /// no lock.
+///
+/// With [`Prepare::Lists`], the advisory and registry lists of the folder's dependencies are
+/// then fetched outside the sandbox, and `KAPEL_ADVISORY_LIST` and `KAPEL_REGISTRY_LIST` name
+/// those that could be made. Each fetched list is kept in the project store, made for it if need
+/// be; one that could not be fetched is taken from there if at most 7 days old, and a kept
+/// registry list sets `KAPEL_REGISTRY_LIST_KEPT` (R-158). A list that cannot be had changes no
+/// result by itself.
+///
+/// With [`Prepare::Lists`], a Python project without `bandit` on the host path gets one
+/// installed into the project store (R-158), made for it if need be; not on Windows. Likewise a
+/// folder with `package.json` and no eslint of its own, if the host path has `node` and `npm`:
+/// `KAPEL_ESLINT` names the program and `KAPEL_ESLINT_CONFIG` the default config.
+///
+/// With a build folder, `KAPEL_TOOL_REPORT` names the report file of each step. A
+/// step that exits with [`TOOL_MISSING_EXIT`] has no result, and the later steps still run.
 pub fn run_gate_in(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox: &Sandbox) -> Gate {
     run_gate_report(folder, steps, limiter, sandbox).gate
 }
@@ -111,12 +159,25 @@ pub fn run_gate_in(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox: &S
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GateRun {
     pub gate: Gate,
-    /// The end of the output of a prepare that failed with an exit code.
+    /// The end of the output of a prepare that failed with an exit code, or why a list could
+    /// not be had or an analyser could not be installed.
     pub prepare_output: Option<String>,
     /// Steps that were killed by a signal or could not be executed or found.
     pub crashed: Vec<Crashed>,
     /// The limiter said it was busy, so the step that went through it did not run (R-072).
     pub limiter_busy: bool,
+    /// Steps that did not start, with the end of the stderr of the limiter, or why the sandbox or
+    /// a prepare left the gate without a result (R-058).
+    pub unstarted: Vec<Unstarted>,
+    /// The tools that the steps reported as missing: sorted and unique.
+    pub missing_tools: Vec<String>,
+}
+
+/// A step that did not start, with what the limiter or a prepare said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unstarted {
+    pub step: String,
+    pub text: String,
 }
 
 /// A step whose process crashed (R-117); the gate result does not change because of it.
@@ -163,6 +224,8 @@ pub fn run_gate_telling(
         prepare_output: None,
         crashed: Vec::new(),
         limiter_busy: false,
+        unstarted: Vec::new(),
+        missing_tools: Vec::new(),
     };
     if steps.is_empty() {
         return run;
@@ -174,24 +237,324 @@ pub fn run_gate_telling(
     let store = in_use.as_ref().map(|(store, _lock)| store);
     mark_build(sandbox, store);
     if let Err(failed) = prepared(folder, sandbox, store) {
-        run.prepare_output = failed.output;
         if let Some(first) = run.gate.steps.first_mut() {
             first.exit = failed.red;
+            // Without a red code the gate has no result, so it has to say why.
+            if failed.red.is_none() {
+                let text = failed.output.clone();
+                run.unstarted.push(Unstarted {
+                    step: first.name.clone(),
+                    text: text
+                        .filter(|text| !text.trim().is_empty())
+                        .unwrap_or_else(|| UNPREPARED_TEXT.to_owned()),
+                });
+            }
         }
+        run.prepare_output = failed.output;
         return run;
     }
+    let (mut listed, lists, mut reasons) = with_lists(folder, sandbox, store, cancel);
+    reasons.extend(with_analysers(folder, &mut listed, store, cancel));
+    reasons.extend(with_clippy(folder, sandbox, cancel));
+    run.prepare_output = (!reasons.is_empty()).then(|| reasons.join("\n"));
     for (step, result) in steps.iter().zip(&mut run.gate.steps) {
-        let (crashed, busy) = (&mut run.crashed, &mut run.limiter_busy);
+        let (crashed, busy, unstarted) = (&mut run.crashed, &mut run.limiter_busy, &mut run.unstarted);
         if let Some(started) = started.filter(|_| step.timeout_secs != 0 && !is_set(cancel)) {
             drop(started.send(step.name.clone()));
         }
-        result.exit = exit_of(folder, step, limiter, sandbox, cancel, crashed, busy);
-        if result.exit != Some(0) {
+        let (told, report) = with_report(&listed);
+        let mut tool_missing = false;
+        let told_back = (crashed, busy, unstarted, &mut tool_missing, &mut run.missing_tools);
+        result.exit = exit_of(folder, step, limiter, &told, cancel, told_back);
+        if let Some(report) = report {
+            run.missing_tools.extend(taken_report(&report));
+        }
+        // A missing tool says nothing about the commit, so a later step can still be red.
+        if result.exit != Some(0) && !tool_missing {
             break;
         }
     }
+    if let Some(lists) = lists {
+        remove_lists(&lists);
+    }
+    run.missing_tools.sort();
+    run.missing_tools.dedup();
     mark_build(sandbox, store);
     run
+}
+
+/// `sandbox` with the variables of the lists had for `folder`, the folder made for them, and why
+/// a list is lacking. The folder is made in the build folder only: a step is not shown the store.
+fn with_lists(
+    folder: &Path,
+    sandbox: &Sandbox,
+    store: Option<&ProjectStore>,
+    cancel: Option<&AtomicBool>,
+) -> (Sandbox, Option<PathBuf>, Vec<String>) {
+    let mut listed = sandbox.clone();
+    let root = sandbox.build.as_ref().map(|build| &build.path);
+    let wanted = sandbox.prepare.contains(&Prepare::Lists) && !is_set(cancel);
+    let Some(dest) = root.filter(|_| wanted).and_then(|root| lists_folder(root)) else {
+        return (listed, None, Vec::new());
+    };
+    let mut lists = lists_of(folder, &dest, &sandbox.host, cancel);
+    let mut reasons = Vec::new();
+    if has_deps(folder) {
+        let store = store.filter(|store| out_of_reach(store.root(), folder, sandbox));
+        let each = [("advisory", &mut lists.advisory), ("registry", &mut lists.registry)];
+        for (kind, list) in each {
+            let name = format!("{kind}.txt");
+            if let Some(path) = list {
+                // A list that cannot be kept still serves this gate.
+                drop(store.map(|store| keep(path, store.root(), &name)));
+                continue;
+            }
+            let old = store.and_then(|store| kept(store.root(), &name, SystemTime::now()));
+            let bytes = old.and_then(|old| fs::read(old).ok());
+            *list = bytes.and_then(|bytes| put(dest.join(&name), &bytes));
+            if list.is_none() {
+                let reason = format!("the {kind} list could not be fetched and none of at most 7 days is kept");
+                reasons.push(reason);
+            } else if kind == "registry" {
+                listed
+                    .vars
+                    .insert("KAPEL_REGISTRY_LIST_KEPT".to_owned(), "1".to_owned());
+            }
+        }
+    }
+    // No list, no folder: the build folder stays as it was.
+    if lists.advisory.is_none() && lists.registry.is_none() {
+        remove_lists(&dest);
+    }
+    let named = [
+        ("KAPEL_ADVISORY_LIST", lists.advisory),
+        ("KAPEL_REGISTRY_LIST", lists.registry),
+    ];
+    for (name, path) in named {
+        if let Some(path) = path.as_ref().and_then(|path| path.to_str()) {
+            listed.vars.insert(name.to_owned(), path.to_owned());
+        }
+    }
+    (listed, Some(dest), reasons)
+}
+
+/// Whether the store at `root` lies outside every folder that a step can write.
+fn out_of_reach(root: &Path, folder: &Path, sandbox: &Sandbox) -> bool {
+    let Ok(root) = fs::canonicalize(root) else {
+        return false;
+    };
+    let build = sandbox.build.as_ref().map(|build| build.path.as_path());
+    let written = [Some(folder), build, sandbox.cargo_home.as_deref()];
+    let mut written = written
+        .into_iter()
+        .flatten()
+        .filter_map(|path| fs::canonicalize(path).ok());
+    !written.any(|path| root.starts_with(path))
+}
+
+/// Whether `folder` is a Python project, as the static analysis check sees it.
+fn is_python(folder: &Path) -> bool {
+    let regular = |name| fs::symlink_metadata(folder.join(name)).is_ok_and(|found| found.is_file());
+    ["pyproject.toml", "requirements.txt"].into_iter().any(regular)
+}
+
+/// Whether `folder` holds a `package.json`.
+fn is_node(folder: &Path) -> bool {
+    fs::symlink_metadata(folder.join("package.json")).is_ok_and(|found| found.is_file())
+}
+
+/// Gives `sandbox` the `bandit` and the eslint that the project lacks; why one cannot be had.
+fn with_analysers(
+    folder: &Path,
+    sandbox: &mut Sandbox,
+    store: Option<&ProjectStore>,
+    cancel: Option<&AtomicBool>,
+) -> Vec<String> {
+    // A Windows step is not given the tools folder.
+    let wanted = !cfg!(windows) && sandbox.prepare.contains(&Prepare::Lists) && !is_set(cancel);
+    let Some(tools) = store.filter(|_| wanted).map(|store| store.root().join("tools")) else {
+        return Vec::new();
+    };
+    // What lies in a writable folder could be changed by a step.
+    let build = sandbox.build.as_ref();
+    if tools.starts_with(folder) || build.is_some_and(|build| tools.starts_with(&build.path)) {
+        return Vec::new();
+    }
+    let host = sandbox.host.clone();
+    let on_path = |name| std::env::split_paths(&host.path).any(|path| path.join(name).is_file());
+    let mut reasons = Vec::new();
+    if is_python(folder) && !on_path("bandit") {
+        match install("bandit", &tools, &host, cancel) {
+            Ok(bin) => sandbox.tools = Some(bin),
+            Err(reason) => reasons.push(format!("bandit could not be installed: {reason}")),
+        }
+    }
+    let own = folder.join("node_modules/.bin/eslint").is_file();
+    if is_node(folder) && !own && on_path("node") && on_path("npm") {
+        match install("eslint", &tools, &host, cancel) {
+            Ok(copy) => {
+                let named = [
+                    ("KAPEL_ESLINT", "node_modules/.bin/eslint"),
+                    ("KAPEL_ESLINT_CONFIG", "eslint.config.mjs"),
+                ];
+                for (name, file) in named {
+                    if let Some(path) = copy.join(file).to_str() {
+                        sandbox.vars.insert(name.to_owned(), path.to_owned());
+                    }
+                }
+                sandbox.shown = Some(copy);
+            }
+            Err(reason) => reasons.push(format!("eslint could not be installed: {reason}")),
+        }
+    }
+    reasons
+}
+
+/// Adds clippy to the toolchain of a Rust project that lacks it; why it cannot be added.
+fn with_clippy(folder: &Path, sandbox: &Sandbox, cancel: Option<&AtomicBool>) -> Option<String> {
+    let wanted = sandbox.prepare.contains(&Prepare::Lists) && !is_set(cancel);
+    let mut host = sandbox.host.clone();
+    let rustup = if cfg!(windows) { "rustup.exe" } else { "rustup" };
+    let found = std::env::split_paths(&host.path).any(|path| path.join(rustup).is_file());
+    if !wanted || !found || !folder.join("Cargo.toml").is_file() {
+        return None;
+    }
+    // The cargo home that the steps see.
+    if let Some(cargo_home) = &sandbox.cargo_home {
+        host.cargo_home.clone_from(cargo_home);
+    }
+    let deadline = Instant::now() + Duration::from_secs(PREPARE_TIMEOUT_SECS);
+    let added = add_clippy(folder, &host, deadline, |command, deadline| {
+        (!is_set(cancel)).then(|| run_clippy(command, deadline)).flatten()
+    });
+    added.err().map(|reason| format!("clippy could not be added: {reason}"))
+}
+
+#[cfg(not(test))]
+fn run_clippy(command: &mut Command, deadline: Instant) -> Option<Output> {
+    finish(command, deadline)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The commands for clippy in a test: no test changes a toolchain of the device.
+    static CLIPPY: std::cell::Cell<fn(&Command) -> Option<Output>> = const {
+        std::cell::Cell::new(|_| {
+            Some(Output {
+                status: ExitStatus::default(),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        })
+    };
+}
+
+#[cfg(test)]
+fn run_clippy(command: &mut Command, _: Instant) -> Option<Output> {
+    CLIPPY.get()(command)
+}
+
+/// [`install_bandit`] or [`install_eslint`], as `tool` names, over the network, until the time
+/// limit of a prepare or a cancel.
+#[cfg(not(test))]
+fn install(tool: &str, tools: &Path, host: &Host, cancel: Option<&AtomicBool>) -> Result<PathBuf, String> {
+    let deadline = Instant::now() + Duration::from_secs(PREPARE_TIMEOUT_SECS);
+    let run = |command: &mut Command, deadline: Instant| (!is_set(cancel)).then(|| finish(command, deadline)).flatten();
+    if tool == "eslint" {
+        install_eslint(tools, host, deadline, run)
+    } else {
+        install_bandit(tools, host, deadline, run)
+    }
+}
+
+#[cfg(test)]
+type Installer = fn(&str, &Path) -> Result<PathBuf, String>;
+
+#[cfg(test)]
+thread_local! {
+    /// The installer of a test: no test reaches the network.
+    static INSTALL: std::cell::Cell<Installer> = const { std::cell::Cell::new(|_, _| Err(String::new())) };
+}
+
+#[cfg(test)]
+fn install(tool: &str, tools: &Path, _: &Host, _: Option<&AtomicBool>) -> Result<PathBuf, String> {
+    INSTALL.get()(tool, tools)
+}
+
+/// `sandbox` for one step, with the path of its report file in the build folder, and that path.
+/// Only the step makes the file, so the build folder stays as it was.
+fn with_report(sandbox: &Sandbox) -> (Sandbox, Option<PathBuf>) {
+    // One name per call: gates of one project can run at the same time.
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    let name = format!("kapel-report.{}.{call}", std::process::id());
+    let mut told = sandbox.clone();
+    let report = sandbox.build.as_ref().map(|build| build.path.join(name));
+    if let Some(path) = report.as_ref().and_then(|path| path.to_str()) {
+        // An earlier step could have made it.
+        drop(fs::remove_file(path));
+        told.vars.insert(REPORT_VAR.to_owned(), path.to_owned());
+    }
+    (told, report)
+}
+
+/// The names in `report`, which is then removed.
+fn taken_report(report: &Path) -> Vec<String> {
+    // The step could have put a link or a pipe there.
+    let plain = fs::symlink_metadata(report).is_ok_and(|found| found.is_file());
+    let names = if plain { read_report(report) } else { Vec::new() };
+    // No later step reads a report that is left over.
+    drop(fs::remove_file(report));
+    names
+}
+
+/// Removes the folder of this gate and `kapel-lists`, if no other gate has one in it.
+fn remove_lists(dest: &Path) {
+    // Lists that are left over do no harm: no later gate reads them.
+    drop(fs::remove_dir_all(dest));
+    if let Some(parent) = dest.parent() {
+        drop(fs::remove_dir(parent));
+    }
+}
+
+/// A folder of this gate's own under `kapel-lists` in `root`. Earlier steps could write to
+/// `root`, so a link or a file there is removed and never followed.
+fn lists_folder(root: &Path) -> Option<PathBuf> {
+    // One name per call: gates of one project can run at the same time.
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    let mut path = root.to_path_buf();
+    for name in ["kapel-lists".to_owned(), format!("{}.{call}", std::process::id())] {
+        path.push(name);
+        // Fails for a folder, which is kept.
+        drop(fs::remove_file(&path));
+        drop(fs::create_dir(&path));
+        if !fs::symlink_metadata(&path).ok()?.is_dir() {
+            return None;
+        }
+    }
+    Some(path)
+}
+
+/// [`fetch_lists`] over the network, until the time limit of a prepare or a cancel.
+#[cfg(not(test))]
+fn lists_of(folder: &Path, dest: &Path, host: &Host, cancel: Option<&AtomicBool>) -> Lists {
+    let deadline = Instant::now() + Duration::from_secs(PREPARE_TIMEOUT_SECS);
+    let fetch = curl_fetch(host, deadline);
+    fetch_lists(folder, dest, &|request| {
+        (!is_set(cancel)).then(|| fetch(request)).flatten()
+    })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The pages of the list fetch in a test: no test reaches the network.
+    static PAGES: std::cell::Cell<fn(Request) -> Option<String>> = const { std::cell::Cell::new(|_| None) };
+}
+
+#[cfg(test)]
+fn lists_of(folder: &Path, dest: &Path, _: &Host, _: Option<&AtomicBool>) -> Lists {
+    fetch_lists(folder, dest, &PAGES.get())
 }
 
 /// Marks the build folder of the sandbox as used now, if it is one of the store's.
@@ -219,6 +582,9 @@ fn of_project(folder: &Path, sandbox: &Sandbox) -> Option<(Sandbox, Option<InUse
             path: store.build(),
         });
         made = Some((store, lock));
+    } else if own.prepare.contains(&Prepare::Lists) && (is_python(folder) || is_node(folder) || has_deps(folder)) {
+        // Only the analyser and the kept lists need this store, so without it the gate still runs.
+        made = made_store(folder, sandbox);
     }
     Some((own, made))
 }
@@ -250,14 +616,19 @@ fn exit_of(
     limiter: &Limiter,
     sandbox: &Sandbox,
     cancel: Option<&AtomicBool>,
-    crashed: &mut Vec<Crashed>,
-    limiter_busy: &mut bool,
+    (crashed, limiter_busy, unstarted, tool_missing, missing_tools): (
+        &mut Vec<Crashed>,
+        &mut bool,
+        &mut Vec<Unstarted>,
+        &mut bool,
+        &mut Vec<String>,
+    ),
 ) -> Option<i32> {
     if step.timeout_secs == 0 || is_set(cancel) {
         return None;
     }
     if cfg!(windows) {
-        return winstep::exit_of(folder, step, limiter, sandbox, cancel);
+        return winstep::exit_of(folder, step, limiter, sandbox, cancel, unstarted);
     }
     let wrap = usable_wrap(folder, sandbox)?;
     let prefix: &[String] = if step.heavy { &limiter.prefix } else { &[] };
@@ -276,11 +647,28 @@ fn exit_of(
     if cancel.is_some() {
         command.arg("--foreground");
     }
+    let marker = folder.join(STARTED_MARKER);
+    let errors = folder.join(LIMITER_STDERR);
+    // Without pipefail `runner | filter` would be green although the runner failed (R-058).
+    let run = format!("set -o pipefail; {}", step.run);
+    let script = if prefix.is_empty() {
+        run
+    } else {
+        // A leftover marker would say that a step that did not start did start.
+        drop(fs::remove_file(&marker));
+        drop(fs::remove_file(&errors));
+        format!(": > {STARTED_MARKER}\n{run}")
+    };
     command
         .args(["-k", "5", &step.timeout_secs.to_string()])
         .args(&wrap)
-        .args(["bash", "-c", &step.run]);
-    let status = status_in(folder, &mut command, cancel);
+        .args(["bash", "-c", &script]);
+    let stderr = if prefix.is_empty() {
+        None
+    } else {
+        fs::OpenOptions::new().write(true).create_new(true).open(&errors).ok()
+    };
+    let status = status_in(folder, &mut command, cancel, stderr);
     // What a cancelled step ended with says nothing about it.
     if is_set(cancel) {
         return None;
@@ -288,6 +676,41 @@ fn exit_of(
     let code = status?.code()?;
     let busy = !prefix.is_empty() && code == limiter.busy_code;
     *limiter_busy |= busy;
+    // The limiter or the sandbox failed before the step: whatever the code, no result.
+    if !prefix.is_empty() && !marker.exists() {
+        // A step that did start could have put a link in place of the file.
+        let plain = fs::symlink_metadata(&errors).is_ok_and(|found| found.is_file());
+        let text = if plain {
+            tail(&errors, UNSTARTED_TEXT_BYTES).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let said = !text.trim().is_empty();
+        let text = match (busy, said) {
+            (true, true) => format!("{LIMITER_BUSY} (exit {code}): {text}"),
+            (true, false) => format!("{LIMITER_BUSY} (exit {code})"),
+            (false, true) => text,
+            (false, false) => format!("{NOTHING_PRINTED} (exit {code})"),
+        };
+        unstarted.push(Unstarted {
+            step: step.name.clone(),
+            text,
+        });
+        return None;
+    }
+    // A stack tool that the device does not have says nothing about the commit (R-058).
+    if !busy
+        && code == 127
+        && let Some(tool) = absent_tool(&step.run, &sandbox.host.path)
+    {
+        missing_tools.push(tool.to_owned());
+        unstarted.push(Unstarted {
+            step: step.name.clone(),
+            text: format!("{tool} is not on this device"),
+        });
+        *tool_missing = true;
+        return None;
+    }
     // 126 and 127 are a script that cannot be executed or found; they stay red.
     if !busy && matches!(code, 126 | 127 | 129..=192) {
         crashed.push(Crashed {
@@ -295,8 +718,10 @@ fn exit_of(
             exit: code,
         });
     }
+    *tool_missing = !busy && code == TOOL_MISSING_EXIT;
     // 124 is the code of a timeout; 128+N means killed by signal N, also reported by bwrap.
-    (!matches!(code, 124 | 129..=192) && !busy).then_some(code)
+    // A check without its tool says nothing about the commit.
+    (!matches!(code, 124 | TOOL_MISSING_EXIT | 129..=192) && !busy).then_some(code)
 }
 
 /// Why no step may start; the default is no result.
@@ -337,7 +762,8 @@ fn prepared(folder: &Path, sandbox: &Sandbox, store: Option<&ProjectStore>) -> R
         let file = store.root().join(format!("prepare.failures.{fingerprint}"));
         counter = Some((file, fingerprint));
     }
-    for prepare in &sandbox.prepare {
+    // The lists are fetched after this, and a failed fetch of them is no failed prepare.
+    for prepare in sandbox.prepare.iter().filter(|prepare| **prepare != Prepare::Lists) {
         let (code, output) = prepare_once(*prepare, folder, &host, store);
         match code {
             Some(0) => {}
@@ -378,17 +804,17 @@ fn prepare_once(
     let log = store.root().join(format!("prepare.log.{}.{call}", std::process::id()));
     let code = prepare.run_logged(folder, host, PREPARE_TIMEOUT_SECS, &log);
     let failed = code.is_some_and(|code| code != 0);
-    let output = failed.then(|| tail(&log).ok()).flatten();
+    let output = failed.then(|| tail(&log, PREPARE_OUTPUT_BYTES).ok()).flatten();
     // A log that is left over does no harm: no later call reads it.
     drop(fs::remove_file(&log));
     (code, output)
 }
 
-/// The last [`PREPARE_OUTPUT_BYTES`] of `log` as text.
-fn tail(log: &Path) -> io::Result<String> {
+/// The last `bytes` of `log` as text.
+fn tail(log: &Path, bytes: u64) -> io::Result<String> {
     let mut file = File::open(log)?;
     let length = file.metadata()?.len();
-    file.seek(SeekFrom::Start(length.saturating_sub(PREPARE_OUTPUT_BYTES)))?;
+    file.seek(SeekFrom::Start(length.saturating_sub(bytes)))?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
@@ -404,20 +830,26 @@ fn usable_wrap(folder: &Path, sandbox: &Sandbox) -> Option<Vec<OsString>> {
     // A missing or unusable sandbox would otherwise read as a red step.
     let mut probe = Command::new("timeout");
     probe.args(["-k", "5", "30"]).args(&wrap).arg("true");
-    status_in(folder, &mut probe, None)
+    status_in(folder, &mut probe, None, None)
         .is_some_and(|status| status.success())
         .then_some(wrap)
 }
 
 /// Runs `command` in `folder`; `None` means that it did not start. With `cancel` it gets a
-/// process group of its own, which is killed once the flag is set; `None` then too.
-fn status_in(folder: &Path, command: &mut Command, cancel: Option<&AtomicBool>) -> Option<ExitStatus> {
+/// process group of its own, which is killed once the flag is set; `None` then too. The stderr
+/// goes to `stderr` if given, else nowhere.
+fn status_in(
+    folder: &Path,
+    command: &mut Command,
+    cancel: Option<&AtomicBool>,
+    stderr: Option<File>,
+) -> Option<ExitStatus> {
     // No pipes: a left-over child could hold one open.
     command
         .current_dir(folder)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(stderr.map_or_else(Stdio::null, Stdio::from));
     let Some(cancel) = cancel else {
         return command.status().ok();
     };
@@ -568,6 +1000,21 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn a_failure_inside_a_pipeline_is_red_with_and_without_the_limiter() -> std::io::Result<()> {
+        let folder = Folder::new("pipefail")?;
+        let limiter = Limiter {
+            prefix: vec!["env".to_owned()],
+            ..Limiter::default()
+        };
+        for heavy in [false, true] {
+            let got = exits(&folder, &[step("false | true", heavy)], &limiter);
+            assert_eq!(got, [Some(1)], "heavy: {heavy}");
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn step_names_arrive_in_order_and_stop_after_a_red_step() -> std::io::Result<()> {
         let folder = Folder::new("told")?;
         let steps = ["true", "exit 3", "touch late"].map(|run| step(run, false));
@@ -695,10 +1142,84 @@ mod tests {
         };
         assert_eq!(exits(&folder, &[step("true", true)], &limiter), [None]);
         let report = |step| run_gate_report(&folder.0, &[step], &limiter, &Sandbox::default());
-        assert!(report(step("true", true)).limiter_busy);
+        let busy = report(step("true", true));
+        assert!(busy.limiter_busy);
+        assert_eq!(busy.unstarted[0].text, format!("{LIMITER_BUSY} (exit 42)"));
         assert!(!report(step("exit 42", false)).limiter_busy);
         let light = [step("exit 42", false)];
         assert_eq!(exits(&folder, &light, &limiter), [Some(42)]);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_step_that_did_not_start_gives_no_result() -> std::io::Result<()> {
+        let folder = Folder::new("unstarted")?;
+        std::fs::write(folder.0.join("fail.sh"), "exit 1\n")?;
+        let failing = Limiter {
+            prefix: vec!["bash".to_owned(), "fail.sh".to_owned()],
+            ..Limiter::default()
+        };
+        let run = run_gate_report(&folder.0, &[step("true", true)], &failing, &Sandbox::default());
+        assert_eq!((run.gate.steps[0].exit, run.crashed), (None, Vec::new()));
+        assert_eq!(run.unstarted.len(), 1);
+        let working = Limiter {
+            prefix: ["bash", "-c", r#""$@"; exit $?"#, "limiter"]
+                .map(str::to_owned)
+                .to_vec(),
+            ..Limiter::default()
+        };
+        assert_eq!(exits(&folder, &[step("exit 1", true)], &working), [Some(1)]);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_limiter_text_of_a_step_that_did_not_start_is_kept() -> std::io::Result<()> {
+        let folder = Folder::new("limiter-text")?;
+        std::fs::write(folder.0.join("fail.sh"), "echo 'limiter: no scope' >&2\nexit 1\n")?;
+        let failing = Limiter {
+            prefix: vec!["bash".to_owned(), "fail.sh".to_owned()],
+            ..Limiter::default()
+        };
+        let run = run_gate_report(&folder.0, &[step("true", true)], &failing, &Sandbox::default());
+        let text = "limiter: no scope\n".to_owned();
+        let unstarted = Unstarted {
+            step: run.gate.steps[0].name.clone(),
+            text,
+        };
+        assert_eq!((run.gate.steps[0].exit, run.unstarted), (None, vec![unstarted]));
+        let working = Limiter {
+            prefix: ["bash", "-c", r#""$@"; exit $?"#, "limiter"]
+                .map(str::to_owned)
+                .to_vec(),
+            ..Limiter::default()
+        };
+        let run = run_gate_report(&folder.0, &[step("exit 1", true)], &working, &Sandbox::default());
+        assert_eq!((run.gate.steps[0].exit, run.unstarted), (Some(1), Vec::new()));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_linked_limiter_text_is_not_read() -> std::io::Result<()> {
+        let folder = Folder::new("limiter-link")?;
+        let outside = Folder::new("limiter-link-outside")?;
+        std::fs::write(outside.0.join("secret"), "secret text\n")?;
+        let working = Limiter {
+            prefix: ["bash", "-c", r#""$@"; exit $?"#, "limiter"]
+                .map(str::to_owned)
+                .to_vec(),
+            ..Limiter::default()
+        };
+        let secret = outside.0.join("secret");
+        let run = format!(
+            "rm {STARTED_MARKER} {LIMITER_STDERR}; ln -s {} {LIMITER_STDERR}",
+            secret.display()
+        );
+        let run = run_gate_report(&folder.0, &[step(&run, true)], &working, &Sandbox::default());
+        assert_eq!(run.unstarted.len(), 1);
+        assert!(!run.unstarted[0].text.contains("secret"));
         Ok(())
     }
 
@@ -739,6 +1260,45 @@ mod tests {
         let got: Vec<_> = gate.steps.iter().map(|s| s.exit).collect();
         assert_eq!(got, [Some(0), Some(1)]);
         assert!(!outer.0.join("leak").exists());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn python_unittest_is_green_in_a_gate_clone() -> std::io::Result<()> {
+        let units = Folder::new("units")?;
+        let clone = units.0.join("U-9999");
+        std::fs::create_dir(&clone)?;
+        let tiny = "import sys\n\ndef main(argv=None, out=None, err=None):\n    \
+            out = out or sys.stdout\n    err = err or sys.stderr\n    \
+            if argv:\n        print('hi', argv[0], file=out)\n        return 0\n    \
+            print('usage', file=err)\n    return 2\n\n\
+            if __name__ == '__main__':\n    sys.exit(main(sys.argv[1:]))\n";
+        let tests = "import contextlib, io, subprocess, sys, unittest\nimport tiny\n\n\
+            class Tiny(unittest.TestCase):\n    def test_in_process(self):\n        \
+            out, err = io.StringIO(), io.StringIO()\n        \
+            self.assertEqual(tiny.main(['x'], out, err), 0)\n        \
+            self.assertEqual(out.getvalue(), 'hi x\\n')\n        \
+            self.assertEqual(tiny.main([], out, err), 2)\n\n    \
+            def test_redirected(self):\n        buffer = io.StringIO()\n        \
+            with contextlib.redirect_stdout(buffer):\n            tiny.main(['y'])\n        \
+            self.assertEqual(buffer.getvalue(), 'hi y\\n')\n\n    \
+            def test_subprocess(self):\n        \
+            run = subprocess.run([sys.executable, 'tiny.py', 'z'], capture_output=True, text=True)\n        \
+            self.assertEqual((run.returncode, run.stdout), (0, 'hi z\\n'))\n";
+        std::fs::write(clone.join("tiny.py"), tiny)?;
+        std::fs::write(clone.join("test_tiny.py"), tests)?;
+        let sandbox = Sandbox::default();
+        if usable_wrap(&clone, &sandbox).is_none() {
+            return Ok(());
+        }
+        let gate = run_gate_in(
+            &clone,
+            &[step("python3 -m unittest -q", false)],
+            &Limiter::default(),
+            &sandbox,
+        );
+        assert_eq!(gate.steps.iter().map(|s| s.exit).collect::<Vec<_>>(), [Some(0)]);
         Ok(())
     }
 
@@ -1227,6 +1787,24 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn a_gate_with_an_unusable_sandbox_says_so() -> std::io::Result<()> {
+        let folder = Folder::new("unusable")?;
+        let sandbox = Sandbox {
+            program: "/nonexistent/bwrap".into(),
+            ..Sandbox::default()
+        };
+        let steps = [step("true", false), step("exit 0", false)];
+        let run = run_gate_report(&folder.0, &steps, &Limiter::default(), &sandbox);
+        let unstarted = Unstarted {
+            step: "true".to_owned(),
+            text: UNPREPARED_TEXT.to_owned(),
+        };
+        assert_eq!((run.gate.steps[0].exit, run.unstarted), (None, vec![unstarted]));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn without_bwrap_nothing_runs() -> std::io::Result<()> {
         let folder = Folder::new("no-bwrap")?;
         let sandbox = Sandbox {
@@ -1248,10 +1826,274 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn a_step_reads_the_fetched_lists_only_with_their_prepare() -> std::io::Result<()> {
+        let (folder, out) = (Folder::new("lists")?, Folder::new("lists-out")?);
+        let lock = "[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\n\
+            source = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+        std::fs::write(folder.0.join("Cargo.lock"), lock)?;
+        // The advisory query fails; the registry page answers.
+        PAGES.set(|request| match request {
+            Request::Get(_) => Some(r#"{"versions":[{"num":"1.0.0","created_at":"1970-01-01T00:01:00Z"}]}"#.to_owned()),
+            Request::Post(..) => None,
+        });
+        let mut sandbox = Sandbox {
+            build: Some(BuildDir {
+                var: "SAMPLE_BUILD".to_owned(),
+                path: out.0.clone(),
+            }),
+            prepare: vec![Prepare::Lists],
+            ..Sandbox::default()
+        };
+        let exit = |sandbox: &Sandbox, run: &str| {
+            let gate = run_gate_in(&folder.0, &[step(run, false)], &Limiter::default(), sandbox);
+            gate.steps[0].exit
+        };
+        let listed =
+            r#"test "$(cat "$KAPEL_REGISTRY_LIST")" = 'serde|1.0.0|60' && test -z "${KAPEL_ADVISORY_LIST+set}""#;
+        assert_eq!(exit(&sandbox, listed), Some(0));
+        sandbox.prepare.clear();
+        let none = r#"test -z "${KAPEL_REGISTRY_LIST+set}${KAPEL_ADVISORY_LIST+set}""#;
+        assert_eq!(exit(&sandbox, none), Some(0));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_fetch_uses_the_kept_list_for_7_days() -> std::io::Result<()> {
+        let (folder, out) = (Folder::new("kept")?, Folder::new("kept-out")?);
+        let data = Folder::new("kept-data")?;
+        let lock = "[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\n\
+            source = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+        std::fs::write(folder.0.join("Cargo.lock"), lock)?;
+        let mut sandbox = Sandbox {
+            build: Some(BuildDir {
+                var: "SAMPLE_BUILD".to_owned(),
+                path: out.0.clone(),
+            }),
+            prepare: vec![Prepare::Lists],
+            project: Some("sample".to_owned()),
+            ..Sandbox::default()
+        };
+        sandbox.host.data_home.clone_from(&data.0);
+        let report = |run: &str| run_gate_report(&folder.0, &[step(run, false)], &Limiter::default(), &sandbox);
+        let pages: fn(Request) -> Option<String> = |request| match request {
+            Request::Post(..) => Some(r#"{"results":[{}]}"#.to_owned()),
+            Request::Get(_) => Some("{}".to_owned()),
+        };
+        let both = r#"test -f "$KAPEL_ADVISORY_LIST" && test -f "$KAPEL_REGISTRY_LIST""#;
+        PAGES.set(pages);
+        let fresh = format!(r#"{both} && test -z "${{KAPEL_REGISTRY_LIST_KEPT+set}}""#);
+        let got = report(&fresh);
+        assert_eq!((got.gate.steps[0].exit, got.prepare_output), (Some(0), None));
+        PAGES.set(|_| None);
+        let old = format!(r#"{both} && test "$KAPEL_REGISTRY_LIST_KEPT" = 1"#);
+        let got = report(&old);
+        assert_eq!((got.gate.steps[0].exit, got.prepare_output), (Some(0), None));
+        let store = ProjectStore::new(&data.0, OsStr::new("sample")).ok_or_else(|| io::Error::other("no store"))?;
+        let past = SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
+        for name in ["advisory.txt", "registry.txt"] {
+            let file = File::options()
+                .write(true)
+                .open(store.root().join("lists").join(name))?;
+            file.set_modified(past)?;
+        }
+        let none = r#"test -z "${KAPEL_ADVISORY_LIST+set}${KAPEL_REGISTRY_LIST+set}${KAPEL_REGISTRY_LIST_KEPT+set}""#;
+        let got = report(none);
+        let told = got.prepare_output.unwrap_or_default();
+        assert_eq!(got.gate.steps[0].exit, Some(0));
+        assert!(
+            told.contains("advisory list") && told.contains("registry list"),
+            "{told}"
+        );
+        // A store that a step can write keeps no list.
+        sandbox.host.data_home.clone_from(&out.0);
+        PAGES.set(pages);
+        run_gate_in(&folder.0, &[step("true", false)], &Limiter::default(), &sandbox);
+        let store = ProjectStore::new(&out.0, OsStr::new("sample")).ok_or_else(|| io::Error::other("no store"))?;
+        assert!(store.root().is_dir() && !store.root().join("lists").exists());
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_missing_tool_is_no_result_and_is_named() -> std::io::Result<()> {
+        let (folder, out) = (Folder::new("tool")?, Folder::new("tool-out")?);
+        let sandbox = Sandbox {
+            build: Some(BuildDir {
+                var: "SAMPLE_BUILD".to_owned(),
+                path: out.0.clone(),
+            }),
+            prepare: Vec::new(),
+            ..Sandbox::default()
+        };
+        let run = format!(r#"echo 'missing-tool: sample' > "$KAPEL_TOOL_REPORT"; exit {TOOL_MISSING_EXIT}"#);
+        let got = run_gate_report(&folder.0, &[step(&run, false)], &Limiter::default(), &sandbox);
+        assert_eq!(got.gate.steps[0].exit, None);
+        assert_eq!(got.missing_tools, ["sample"]);
+        assert!(got.crashed.is_empty());
+        assert_eq!(std::fs::read_dir(&out.0)?.count(), 0);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_stack_tool_not_on_the_device_is_no_result() -> std::io::Result<()> {
+        let folder = Folder::new("stack-tool")?;
+        let mut sandbox = Sandbox::default();
+        sandbox.host.path = "/usr/bin:/bin".into();
+        let report = |run: &str| run_gate_report(&folder.0, &[step(run, false)], &Limiter::default(), &sandbox);
+        let got = report("uv sync");
+        let unstarted = Unstarted {
+            step: "uv sync".to_owned(),
+            text: "uv is not on this device".to_owned(),
+        };
+        assert_eq!((got.gate.steps[0].exit, got.unstarted), (None, vec![unstarted]));
+        assert_eq!((got.missing_tools, got.crashed), (vec!["uv".to_owned()], Vec::new()));
+        assert_eq!(report("nosuchprogram").gate.steps[0].exit, Some(127));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_steps_after_a_missing_tool_still_run() -> std::io::Result<()> {
+        let folder = Folder::new("tool-later")?;
+        let missing = format!("exit {TOOL_MISSING_EXIT}");
+        for (later, outcome) in [
+            (1, kapel_model::RunOutcome::Red),
+            (0, kapel_model::RunOutcome::NoResult),
+        ] {
+            let steps = [step(&missing, false), step(&format!("exit {later}"), false)];
+            let gate = run_gate(&folder.0, &steps, &Limiter::default());
+            assert_eq!(gate.steps[1].exit, Some(later));
+            assert_eq!(gate.outcome(), outcome);
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_steps_after_an_absent_stack_tool_still_run() -> std::io::Result<()> {
+        let folder = Folder::new("stack-tool-later")?;
+        // A search path of its own: the device may have a system uv.
+        let bin = folder.0.join("bin");
+        std::fs::create_dir(&bin)?;
+        for name in ["bash", "bwrap", "true"] {
+            std::os::unix::fs::symlink(Path::new("/usr/bin").join(name), bin.join(name))?;
+        }
+        let mut sandbox = Sandbox::default();
+        sandbox.host.path = bin.into();
+        let steps = [step("uv sync", false), step("true", false)];
+        let got = run_gate_report(&folder.0, &steps, &Limiter::default(), &sandbox);
+        let exits: Vec<_> = got.gate.steps.iter().map(|step| step.exit).collect();
+        assert_eq!(exits, [None, Some(0)]);
+        assert_eq!(got.missing_tools, ["uv"]);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_python_project_gets_the_analyser_or_the_reason() -> std::io::Result<()> {
+        let (folder, data) = (Folder::new("analyser")?, Folder::new("analyser-data")?);
+        std::fs::write(folder.0.join("requirements.txt"), "")?;
+        let mut sandbox = Sandbox::default();
+        sandbox.host.path = "/usr/bin:/bin".into();
+        sandbox.host.data_home.clone_from(&data.0);
+        let run = format!("command -v bandit || exit {TOOL_MISSING_EXIT}");
+        let report = || run_gate_report(&folder.0, &[step(&run, false)], &Limiter::default(), &sandbox);
+        INSTALL.set(|_, _| Err("no index".to_owned()));
+        let got = report();
+        let reason = "bandit could not be installed: no index".to_owned();
+        assert_eq!((got.gate.steps[0].exit, got.prepare_output), (None, Some(reason)));
+        INSTALL.set(|_, tools| {
+            let bin = tools.join("fake").join("bin");
+            std::fs::create_dir_all(&bin).map_err(|error| error.to_string())?;
+            std::os::unix::fs::symlink("/bin/true", bin.join("bandit")).map_err(|error| error.to_string())?;
+            Ok(bin)
+        });
+        let got = report();
+        assert_eq!((got.gate.steps[0].exit, got.prepare_output), (Some(0), None));
+        // The step is not shown the store, so with no build folder it is told of no list.
+        std::fs::write(folder.0.join("requirements.txt"), "requests==2.31.0\n")?;
+        PAGES.set(|_| Some(r#"{"results":[{}]}"#.to_owned()));
+        let none = r#"test -z "${KAPEL_REGISTRY_LIST+set}${KAPEL_ADVISORY_LIST+set}""#;
+        let got = run_gate_in(&folder.0, &[step(none, false)], &Limiter::default(), &sandbox);
+        assert_eq!(got.steps[0].exit, Some(0));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_typescript_project_gets_eslint_beside_bandit_or_the_reason() -> std::io::Result<()> {
+        let (folder, data) = (Folder::new("eslint")?, Folder::new("eslint-data")?);
+        std::fs::write(folder.0.join("requirements.txt"), "")?;
+        std::fs::write(folder.0.join("package.json"), "{}")?;
+        let node = data.0.join("node-bin");
+        std::fs::create_dir(&node)?;
+        for name in ["node", "npm"] {
+            std::fs::write(node.join(name), "")?;
+        }
+        let mut sandbox = Sandbox::default();
+        sandbox.host.path = format!("{}:/usr/bin:/bin", node.display()).into();
+        sandbox.host.data_home.clone_from(&data.0);
+        INSTALL.set(|tool, _| Err(format!("no {tool}")));
+        let got = run_gate_report(&folder.0, &[step("true", false)], &Limiter::default(), &sandbox);
+        let reasons = "bandit could not be installed: no bandit\neslint could not be installed: no eslint";
+        assert_eq!(got.prepare_output.as_deref(), Some(reasons));
+        INSTALL.set(|tool, tools| {
+            let copy = tools.join(tool);
+            let bin = copy.join(if tool == "eslint" { "node_modules/.bin" } else { "bin" });
+            std::fs::create_dir_all(&bin).map_err(|error| error.to_string())?;
+            std::os::unix::fs::symlink("/bin/true", bin.join(tool)).map_err(|error| error.to_string())?;
+            std::fs::write(copy.join("eslint.config.mjs"), "").map_err(|error| error.to_string())?;
+            Ok(if tool == "eslint" { copy } else { bin })
+        });
+        let run = r#"command -v bandit && "$KAPEL_ESLINT" && test -f "$KAPEL_ESLINT_CONFIG" && ! touch "$KAPEL_ESLINT_CONFIG""#;
+        let got = run_gate_report(&folder.0, &[step(run, false)], &Limiter::default(), &sandbox);
+        assert_eq!((got.gate.steps[0].exit, got.prepare_output), (Some(0), None));
+        std::fs::create_dir_all(folder.0.join("node_modules/.bin"))?;
+        std::fs::write(folder.0.join("node_modules/.bin/eslint"), "")?;
+        let unset = r#"test -z "${KAPEL_ESLINT+set}${KAPEL_ESLINT_CONFIG+set}""#;
+        let got = run_gate_in(&folder.0, &[step(unset, false)], &Limiter::default(), &sandbox);
+        assert_eq!(got.steps[0].exit, Some(0));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn a_step_killed_by_a_signal_is_no_result() -> std::io::Result<()> {
         let folder = Folder::new("signal")?;
         let killed = [step("kill -KILL $$", false)];
         assert_eq!(exits(&folder, &killed, &Limiter::default()), [None]);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_clippy_add_is_told_and_the_steps_still_run() -> std::io::Result<()> {
+        let (folder, data) = (Folder::new("clippy")?, Folder::new("clippy-data")?);
+        std::fs::write(folder.0.join("Cargo.toml"), "")?;
+        std::fs::write(data.0.join("rustup"), "")?;
+        let mut sandbox = Sandbox {
+            prepare: vec![Prepare::Lists],
+            ..Sandbox::default()
+        };
+        sandbox.host.path = format!("{}:/usr/bin:/bin", data.0.display()).into();
+        sandbox.host.data_home.clone_from(&data.0);
+        CLIPPY.set(|_| None);
+        let got = run_gate_report(&folder.0, &[step("true", false)], &Limiter::default(), &sandbox);
+        let reason = "clippy could not be added: cargo gave no result".to_owned();
+        assert_eq!((got.gate.steps[0].exit, got.prepare_output), (Some(0), Some(reason)));
+        // The runner fails every command, so `None` says that nothing was run.
+        assert_eq!(with_clippy(&data.0, &sandbox, None), None);
+        let unlisted = Sandbox {
+            prepare: Vec::new(),
+            ..sandbox.clone()
+        };
+        assert_eq!(with_clippy(&folder.0, &unlisted, None), None);
+        // Without rustup on the host path nothing is asked.
+        std::fs::remove_file(data.0.join("rustup"))?;
+        sandbox.host.path = data.0.clone().into();
+        assert_eq!(with_clippy(&folder.0, &sandbox, None), None);
         Ok(())
     }
 }

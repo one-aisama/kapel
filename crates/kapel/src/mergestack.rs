@@ -8,22 +8,34 @@ use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 
 use kapel_core::core::{Core, CoreError};
+use kapel_env::declared::Value as Setting;
 use kapel_journal::Recorded;
+use kapel_merge::growth::Kind;
+use kapel_merge::trailers::lines;
 use kapel_model::RunOutcome;
+use kapel_plan::ChangeKind;
 use kapel_runs::run::RunId;
 use kapel_wire::buildloop::Signal;
+use kapel_wire::declaredvalue::effective_settings;
 use kapel_wire::fullrun::fold;
+use kapel_wire::inbox::{record_item, record_withdrawal, waiting_from_events};
+use kapel_wire::mergerun::still_stops_move;
 use kapel_wire::mergewindow::window_size;
 use kapel_wire::settingslog::settings_from_events;
+use kapel_word::{InboxItem, InboxKind};
 use serde_json::{Value, json};
 
 use crate::feed::{FeedParts, program_event, steps_of_change, write};
 use crate::gaterun;
 use crate::localos::local_os;
 use crate::mergejob::{Checked, MergeAsk, Ran, Settled, retries, settle_on, spawn_merge_flagged};
+use crate::placer::Placer;
+use crate::poolcores::free_cores;
 use crate::queued::next_queued;
 use crate::remoteclone::{RemoteRepo, core_git};
-use crate::retryplace::{self, device_name};
+use crate::retryfit::place_fit;
+use crate::retryplace::device_name;
+use crate::runneeds::{needs_of, on_local_os};
 use crate::suite::Suites;
 use crate::touched;
 
@@ -58,9 +70,19 @@ pub(crate) struct MergeStack {
     pub(crate) running: VecDeque<Running>,
     /// The devices a further try of a merge gate may run on (R-064).
     pub(crate) fleet: BTreeMap<String, Arc<RemoteRepo>>,
+    /// The device pool capacity a further try is placed by (R-067).
+    pub(crate) capacity: Option<Placer>,
     /// Whether the merge gate runs left open by the previous process are ended.
     swept: bool,
+    /// The units held for the checkout of main, each with the files that stopped its move; no
+    /// merge starts while there is one (R-041).
+    dirty: BTreeMap<String, Vec<String>>,
+    /// The files that stopped the move the owner's notice waits for, also one from before a restart.
+    notice: Option<Vec<String>>,
 }
+
+/// How many files the owner's notice names before it only counts the rest.
+const NAMED: usize = 3;
 
 impl MergeStack {
     /// Settles the first merge when it is finished; one that does not move main drops all on top of
@@ -68,8 +90,10 @@ impl MergeStack {
     /// signals of a settled merge, its unit still looks queued (R-041).
     pub(crate) fn step(&mut self, core: &mut Core, parts: &FeedParts, held: &mut HashSet<String>) -> Vec<Signal> {
         if !self.swept {
+            self.notice = left_notice(core, parts);
             self.swept = noted(gaterun::end_left_merges(core, &parts.project.name)).is_some();
         }
+        self.release(core, parts, held);
         // Asked before the flags are read: a finished thread has set its flag, if it ever does.
         let finished = self.running.front().is_some_and(|run| run.thread.is_finished());
         for run in &mut self.running {
@@ -89,10 +113,15 @@ impl MergeStack {
             _ => RunOutcome::NoResult,
         };
         end_run(core, parts, first.run, outcome);
-        let settled = ran.map_or_else(Settled::Held, |ran| settle_on(core, ran, &self.fleet));
+        let settled = ran.map_or_else(Settled::Held, |ran| {
+            let needs = on_local_os(needs_of(&parts.plan, &first.unit));
+            settle_on(core, ran, &self.fleet, self.capacity.as_ref(), &needs)
+        });
         let moved = matches!(&settled, Settled::Signals(signals)
             if signals.iter().any(|signal| matches!(signal, Signal::Merged { .. })));
-        if !moved {
+        if moved {
+            self.withdraw(core, parts);
+        } else {
             for dropped in self.running.drain(..) {
                 end_run(core, parts, dropped.run, RunOutcome::NoResult);
             }
@@ -104,23 +133,62 @@ impl MergeStack {
                 note(core, parts, "merge_blocked", &first.unit, json!({"reason": why}));
                 held.insert(first.unit);
             }
+            Settled::Dirty(why, files) => {
+                let data = json!({"reason": why, "files": &files});
+                note(core, parts, "merge_blocked", &first.unit, data);
+                held.insert(first.unit.clone());
+                tell(core, parts, &files);
+                self.notice = Some(files.clone());
+                self.dirty.insert(first.unit, files);
+            }
             // The picker leaves it out until it enters the queue again (R-134).
             Settled::Left => {}
         }
         Vec::new()
     }
 
+    /// Lets the units held for the checkout of main merge again once it stops no move.
+    fn release(&mut self, core: &mut Core, parts: &FeedParts, held: &mut HashSet<String>) {
+        if self.dirty.is_empty() && self.notice.is_none() {
+            return;
+        }
+        let mut files: Vec<String> = self.dirty.values().flatten().cloned().collect();
+        if files.is_empty() {
+            files = self.notice.clone().unwrap_or_default();
+        }
+        match still_stops_move(&parts.repo, &parts.project.main_branch, &files) {
+            Ok(true) => {}
+            Ok(false) => {
+                for unit in std::mem::take(&mut self.dirty).into_keys() {
+                    held.remove(&unit);
+                }
+                self.withdraw(core, parts);
+            }
+            Err(error) => eprintln!("kapel: the checkout of main cannot be asked: {error}"),
+        }
+    }
+
+    /// Takes the owner's notice back, unless none waits.
+    fn withdraw(&mut self, core: &mut Core, parts: &FeedParts) {
+        let name = &parts.project.name;
+        if self.notice.take().is_some() && is_waiting(core, &notice_id(name)) {
+            let reason = "the checkout of main stops no merge any more";
+            noted(record_withdrawal(core, name, &notice_id(name), reason));
+        }
+    }
+
     /// Starts queued units while the check window has room, each on top of the prepared commit of
     /// the one before it; none while a red is open (R-074).
     fn fill(&mut self, core: &mut Core, parts: &FeedParts, held: &HashSet<String>) {
         let name = &parts.project.name;
-        if fold(core, name).open_red.is_some() {
+        if !self.dirty.is_empty() || fold(core, name).open_red.is_some() {
             return;
         }
         let events = core.events_after(0);
         let settings = settings_from_events(events, name).unwrap_or_default();
-        let free = std::thread::available_parallelism().map_or(1, NonZero::get);
-        let window = window_size(events, name, &settings, u32::try_from(free).unwrap_or(u32::MAX));
+        let local = std::thread::available_parallelism().map_or(1, NonZero::get);
+        let free = free_cores(self.capacity.as_ref(), u32::try_from(local).unwrap_or(u32::MAX));
+        let window = window_size(events, name, &settings, free);
         let mut taken = held.clone();
         taken.extend(self.running.iter().map(|run| run.unit.clone()));
         while self.running.len() < window as usize {
@@ -135,13 +203,54 @@ impl MergeStack {
             };
             taken.insert(unit.clone());
             let tries = retries(events, name, &unit);
-            let place = retryplace::place(&self.fleet, local_os(), tries);
+            let needs = on_local_os(needs_of(&parts.plan, &unit));
+            let place = place_fit(&self.fleet, local_os(), tries, self.capacity.as_ref(), &needs);
             let device = device_name(place.as_deref()).to_owned();
             let mut running = start(parts, events, (unit, change), below.flatten(), place);
             running.run = noted(gaterun::begin_merge(core, name, &running.unit, &device));
             self.running.push_back(running);
         }
     }
+}
+
+fn notice_id(project: &str) -> String {
+    format!("dirty-main-{project}")
+}
+
+fn is_waiting(core: &Core, id: &str) -> bool {
+    let waiting = waiting_from_events(core.events_after(0));
+    waiting.iter().any(|item| item.id == id)
+}
+
+/// Tells the owner that `files` hold the merges, unless such a notice already waits (R-041).
+fn tell(core: &mut Core, parts: &FeedParts, files: &[String]) {
+    let name = &parts.project.name;
+    let id = notice_id(name);
+    if is_waiting(core, &id) {
+        return;
+    }
+    let mut named = files[..files.len().min(NAMED)].join(", ");
+    if files.len() > NAMED {
+        named += &format!(" and {} more", files.len() - NAMED);
+    }
+    let title = format!("Merges wait for a clean checkout of main: {named}");
+    match InboxItem::new(&id, name, InboxKind::CenterQuestion, &title, name) {
+        Ok(item) => drop(noted(record_item(core, &item))),
+        Err(error) => eprintln!("kapel: cannot tell the owner about the checkout of main: {error}"),
+    }
+}
+
+/// The files of the notice that waits since before a restart: those of the last move it stopped.
+fn left_notice(core: &Core, parts: &FeedParts) -> Option<Vec<String>> {
+    let name = &parts.project.name;
+    if !is_waiting(core, &notice_id(name)) {
+        return None;
+    }
+    let events = core.events_after(0).iter().rev().map(Recorded::event);
+    let mut blocked = events.filter(|e| e.project == *name && e.kind == "merge_blocked");
+    let files = blocked.find_map(|e| e.data.as_ref()?["files"].as_array());
+    let files = files.into_iter().flatten().filter_map(Value::as_str);
+    Some(files.map(str::to_owned).collect())
 }
 
 /// Starts the merge of `unit` on top of `base`, or without one on the main branch; its gate runs
@@ -171,6 +280,7 @@ fn start(
         base,
         prepared: Arc::clone(&prepared),
         suites: Suites::of(&parts.project, events),
+        trailers: trailers_of(parts, events, &unit),
     };
     let waited = Arc::new(AtomicBool::new(false));
     let steps = steps_of_change(parts, &unit, events, changed.as_deref());
@@ -184,6 +294,29 @@ fn start(
         prepared,
         run: None,
     }
+}
+
+/// The trailer lines of the merge commit of `unit` when the effective setting `commit_trailers`
+/// is on; `None` when it is off or the project has no system (R-151).
+fn trailers_of(parts: &FeedParts, events: &[Recorded], unit: &str) -> Option<String> {
+    let settings = effective_settings(events, &parts.project.name).ok()?;
+    let on = settings.iter().any(|e| {
+        e.setting.declaration.name == "commit_trailers"
+            && matches!(&e.setting.current, Setting::Text(text) if text == "on")
+    });
+    let entry = parts.plan.units.iter().find(|u| u.id == unit).filter(|_| on)?;
+    let parents = parts
+        .plan
+        .items
+        .iter()
+        .find(|i| i.id == entry.item)
+        .map(|i| i.parent.as_slice());
+    let kind = match entry.kind {
+        Some(ChangeKind::Feature) => Kind::Feature,
+        Some(ChangeKind::Breaking) => Kind::Breaking,
+        _ => Kind::Fix,
+    };
+    Some(lines(unit, &entry.item, parents.unwrap_or_default(), Some(kind)))
 }
 
 /// The paths `change` touches since it left `base`, or without one the main branch; `None` when
@@ -225,12 +358,86 @@ mod tests {
     use kapel_journal::Who;
     use kapel_journal::state::STATUS_KIND;
     use kapel_model::{Role, UnitStatus};
+    use kapel_runs::run::Os as RunOs;
     use kapel_system::{record::Author, system::System};
     use kapel_wire::mergeapply::{apply_merge, apply_merge_failure};
     use kapel_wire::systemword::{Asked, create_system};
     use std::collections::HashMap;
     use std::error::Error;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn an_edit_in_the_checkout_of_main_holds_merges_until_it_is_undone() -> Result<(), Box<dyn Error>> {
+        let temp = Temp::forked("stack-dirty", "unit.rs")?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            gate = [{ name = "a", run = "true", timeout = 60 }]
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let plan =
+            "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"";
+        let parts = FeedParts {
+            repo: temp.0.join("repo"),
+            units: temp.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        };
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let handed = json!({"commit": temp.git(&["rev-parse", "unit/U-1"])?});
+        write(&mut core, program_event(&parts, "result_handed_in", "U-1", handed));
+        let entered = json!({"status": UnitStatus::InMergeQueue});
+        write(&mut core, program_event(&parts, STATUS_KIND, "U-1", entered));
+        std::fs::write(parts.repo.join("shared"), "owner edit")?;
+        let (mut stack, mut held) = (MergeStack::default(), HashSet::new());
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while held.is_empty() && Instant::now() < deadline {
+            assert!(stack.step(&mut core, &parts, &mut held).is_empty());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        let blocked = events.find(|e| e.kind == "merge_blocked").and_then(|e| e.data.clone());
+        let blocked = blocked.ok_or("no merge_blocked")?;
+        assert_eq!(blocked["files"], json!(["shared"]));
+        assert!(blocked["reason"].as_str().is_some_and(|why| why.contains("not clean")));
+        // Even a unit that is not held does not start.
+        stack.step(&mut core, &parts, &mut HashSet::new());
+        assert!(stack.running.is_empty() && held.contains("U-1"));
+        // A restart: the unit is tried and refused again, and the notice stays the only one.
+        (stack, held) = (MergeStack::default(), HashSet::new());
+        while held.is_empty() && Instant::now() < deadline {
+            stack.step(&mut core, &parts, &mut held);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let kinds: Vec<_> = events.map(|e| e.kind.as_str()).collect();
+        assert_eq!(kinds.iter().filter(|kind| **kind == "merge_blocked").count(), 2);
+        assert_eq!(kinds.iter().filter(|kind| **kind == "inbox_item_added").count(), 1);
+        let waiting = waiting_from_events(core.events_after(0));
+        assert_eq!(waiting[0].id, "dirty-main-demo");
+        assert_eq!(waiting[0].title, "Merges wait for a clean checkout of main: shared");
+        // Another restart: the notice left by the earlier process goes once the checkout is clean.
+        (stack, held) = (MergeStack::default(), HashSet::new());
+        temp.git(&["checkout", "-q", "shared"])?;
+        stack.step(&mut core, &parts, &mut held);
+        assert!(waiting_from_events(core.events_after(0)).is_empty());
+        let mut signals = Vec::new();
+        while signals.is_empty() && Instant::now() < deadline {
+            signals = stack.step(&mut core, &parts, &mut held);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(matches!(signals[..], [Signal::Merged { .. }]) && held.is_empty());
+        Ok(())
+    }
 
     #[test]
     fn a_red_second_of_three_stacked_merges_fails_alone_and_the_others_merge() -> Result<(), Box<dyn Error>> {
@@ -459,6 +666,247 @@ mod tests {
         let events = core.events_after(0).iter().map(Recorded::event);
         let outcomes: Vec<_> = events.filter_map(|e| e.outcome).collect();
         assert_eq!(outcomes, [RunOutcome::NoResult; 3]);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_busy_fleet_device_in_the_offer_gets_the_first_retry_of_a_merge_on_this_device() -> Result<(), Box<dyn Error>> {
+        use crate::placer::Offer;
+        use crate::remoteclone::tests::{Fixture, LOCAL_SH};
+        use kapel_runs::device::DeviceView;
+        let temp = Temp::forked("stack-capacity", "unit.rs")?;
+        let fixture = Fixture::new("stack-capacity", LOCAL_SH);
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            gate = [{ name = "a", run = "test -f unit.rs && test -f shared", timeout = 60, heavy = true }]
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let plan =
+            "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"";
+        let parts = FeedParts {
+            repo: temp.0.join("repo"),
+            units: temp.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            // Every heavy run ends like a timeout, which is no result, so the merge is tried again.
+            limiter: serde_json::from_value(json!({"limiter": ["bash", "-c", "exit 124"]}))?,
+            assumed: None,
+        };
+        let busy = DeviceView {
+            name: "dev-a".to_owned(),
+            os: RunOs::Linux,
+            programs: Default::default(),
+            total_memory_mb: 1024,
+            free_memory_mb: 1024,
+            free_cpu_percent: 5,
+        };
+        let placer = Placer::default();
+        placer.publish(Offer {
+            views: vec![busy],
+            min_free_cpu: 10,
+            ..Default::default()
+        });
+        let fleet = BTreeMap::from([("dev-a".to_owned(), Arc::new(fixture.remote()))]);
+        let mut stack = MergeStack {
+            fleet,
+            capacity: Some(placer),
+            ..MergeStack::default()
+        };
+        let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+        let handed = json!({"commit": temp.git(&["rev-parse", "unit/U-1"])?});
+        write(&mut core, program_event(&parts, "result_handed_in", "U-1", handed));
+        let entered = json!({"status": UnitStatus::InMergeQueue});
+        write(&mut core, program_event(&parts, STATUS_KIND, "U-1", entered));
+        let (mut held, deadline) = (HashSet::new(), Instant::now() + Duration::from_secs(60));
+        let started = |core: &Core| {
+            let events = core.events_after(0).iter().map(Recorded::event);
+            events
+                .filter(|e| e.kind == "run_started")
+                .map(|e| e.device.clone())
+                .collect::<Vec<_>>()
+        };
+        while started(&core).len() < 2 && Instant::now() < deadline {
+            stack.step(&mut core, &parts, &mut held);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(started(&core)[1].as_deref(), Some("local"));
+        Ok(())
+    }
+
+    #[test]
+    fn an_idle_pool_widens_the_window_beyond_the_local_cores_and_a_busy_pool_does_not() -> Result<(), Box<dyn Error>> {
+        use crate::placer::Offer;
+        use kapel_runs::device::DeviceView;
+        use kapel_wire::settingslog::change_setting;
+        let local = std::thread::available_parallelism().map_or(1, NonZero::get);
+        let temp = Temp::forked("stack-pool-window", "unit.rs")?;
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let plan =
+            "wave = 1\n[[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"";
+        let parts = FeedParts {
+            repo: temp.0.join("repo"),
+            units: temp.0.join("units"),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        };
+        let mut running_after = Vec::new();
+        for free_cpu_percent in [100, 0] {
+            let mut offer = Offer::default();
+            for name in ["dev-a", "dev-b"] {
+                let card = format!(
+                    "[[device]]\nid = \"{name}\"\nos = \"linux\"\nos_version = \"1\"\nmemory_mib = 1024\n\
+                     env_version = \"0.1\"\nprojects = [\"demo\"]\nkind = \"own\"\n\
+                     [device.processor]\ncores = 2\nmodel = \"cpu-x\"\n[device.programs]\n"
+                );
+                offer.cards.insert(
+                    name.to_owned(),
+                    kapel_device::parse_devices(&card)
+                        .map_err(|error| format!("{error:?}"))?
+                        .remove(0),
+                );
+                offer.views.push(DeviceView {
+                    name: name.to_owned(),
+                    os: RunOs::Linux,
+                    programs: Default::default(),
+                    total_memory_mb: 1024,
+                    free_memory_mb: 1024,
+                    free_cpu_percent,
+                });
+            }
+            let placer = Placer::default();
+            placer.publish(offer);
+            let mut stack = MergeStack {
+                capacity: Some(placer),
+                ..MergeStack::default()
+            };
+            let mut core = Core::open(&temp.0.join(format!("journal-{free_cpu_percent}.jsonl")))?;
+            let wide = u64::try_from(local)? + 8;
+            change_setting(
+                &mut core,
+                &mut Default::default(),
+                "demo",
+                "merge_window",
+                wide,
+                "owner",
+                "room",
+                1,
+            )?;
+            let handed = json!({"commit": "c0ffee"});
+            write(&mut core, program_event(&parts, "result_handed_in", "U-1", handed));
+            let entered = json!({"status": UnitStatus::InMergeQueue});
+            write(&mut core, program_event(&parts, STATUS_KIND, "U-1", entered));
+            // The merges already running have each prepared their commit, so only the window limits a start.
+            for at in 0..local {
+                let thread = std::thread::spawn(|| std::panic::resume_unwind(Box::new(())));
+                let running = Running::new(format!("F-{at}"), thread);
+                running
+                    .prepared
+                    .set(Some("c0ffee".to_owned()))
+                    .map_err(|_| "set twice")?;
+                stack.running.push_back(running);
+            }
+            stack.fill(&mut core, &parts, &HashSet::new());
+            running_after.push(stack.running.len());
+        }
+        assert_eq!(running_after, [local + 1, local]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_merge_ask_has_trailers_naming_both_requirements_unless_the_setting_is_off() -> Result<(), Box<dyn Error>> {
+        use kapel_project::card::{ProjectKind, register};
+        use kapel_project::registry::registration_event;
+        use kapel_wire::projectlife::switch_project_system;
+        let project = "name = \"demo\"\nplan = \"p\"\nrequirements = \"r\"\nmain_branch = \"main\"\nunits_folder = \"u\"\n\
+            required_systems = [\"linux\"]\nenv_version = \"1\"\n\
+            roles.executor = { model = \"a\", effort = \"medium\" }\nroles.reviewer = { model = \"b\", effort = \"high\" }";
+        let plan = "wave = 1\n[[item]]\nid = \"P-1\"\ntitle = \"t\"\nparent = [\"R-001\", \"R-002\"]\nwave = 1\n\
+            [[unit]]\nid = \"U-1\"\nitem = \"P-1\"\ntitle = \"t\"\nfiles = []\nsize = 1\nwhat = \"w\"\nkind = \"feature\"";
+        let parts = FeedParts {
+            repo: PathBuf::new(),
+            units: PathBuf::new(),
+            project: kapel_project::localproject::parse_project(project)?,
+            plan: kapel_plan::parse_plan(plan).map_err(|error| format!("{error:?}"))?,
+            host: Arc::new(Host::new()?),
+            limiter: toml::from_str("")?,
+            assumed: None,
+        };
+        let who = |role| Who {
+            role,
+            session: Some("s1".into()),
+            env: None,
+            model: None,
+        };
+        let mut got = Vec::new();
+        for default in ["on", "off"] {
+            let temp = Temp::forked("stack-trailers", "unit.rs")?;
+            let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
+            let text = format!(
+                "name = 'commit_trailers'\ngroup = 'release'\ndomain = {{ values = ['off', 'on'] }}\n\
+                 default = '{default}'\nreason = 'test'"
+            );
+            let setting = Element {
+                id: "commit_trailers".into(),
+                kind: ElementKind::Setting,
+                class: Class::Quality,
+                topic: Topic::Other,
+                enabled: true,
+                text,
+            };
+            let package = Package {
+                version: Version(1),
+                elements: vec![setting],
+                docs: vec![],
+            };
+            let web = System {
+                name: "web".into(),
+                logic: "build in steps".into(),
+                steps: vec![],
+                rules: vec![],
+                utilities: vec![],
+                hooks: vec![],
+                watchers: vec![],
+                counters: vec![],
+                plan_template: "template".into(),
+                package: package.clone(),
+            };
+            let author = Author::new(who(Role::Center)).map_err(|error| format!("{error:?}"))?;
+            let asked = Asked {
+                project: "demo",
+                actor: &Actor::Center,
+                author: &author,
+            };
+            create_system(&mut core, asked, web).map_err(|error| format!("{error:?}"))?;
+            let card = register(1, "demo", ProjectKind::New, &package).map_err(|error| format!("{error:?}"))?;
+            core.record(registration_event(&card, who(Role::Owner))?)?;
+            switch_project_system(&mut core, "demo", who(Role::Owner), "web")?;
+            got.push(trailers_of(&parts, core.events_after(0), "U-1"));
+        }
+        let on = got[0].as_deref().ok_or("no trailers")?;
+        assert!(on.contains("Unit: U-1") && on.contains("Requirements: R-001, R-002") && on.contains("Kind: feature"));
+        assert_eq!(got[1], None);
         Ok(())
     }
 }

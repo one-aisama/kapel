@@ -19,6 +19,16 @@ pub struct CodeRule {
     pub id: String,
     pub scope: RuleScope,
     pub text: String,
+    /// Project kind words (ui, database, api, web) the rule is limited to; empty means every project.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<String>,
+    /// The smallest unit size, in lines, the rule applies to.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub min_unit_lines: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// Why a set of code rules is refused.
@@ -35,6 +45,7 @@ pub enum CodeRuleError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeRules {
     rules: Vec<CodeRule>,
+    kinds: Vec<String>,
 }
 
 impl CodeRules {
@@ -56,7 +67,7 @@ impl CodeRules {
                 return Err(CodeRuleError::DuplicateId(rule.id.clone()));
             }
         }
-        Ok(CodeRules { rules })
+        Ok(CodeRules { rules, kinds: vec![] })
     }
 
     /// The rules, in the given order.
@@ -64,11 +75,32 @@ impl CodeRules {
         &self.rules
     }
 
+    /// The rules that apply to a unit of `unit_lines` lines in a project of the given kinds.
+    pub fn applicable(&self, project_kinds: &[&str], unit_lines: u32) -> Vec<&CodeRule> {
+        let kind_fits =
+            |r: &CodeRule| r.kinds.is_empty() || r.kinds.iter().any(|k| project_kinds.contains(&k.as_str()));
+        let applies = |r: &&CodeRule| kind_fits(r) && unit_lines >= r.min_unit_lines;
+        self.rules.iter().filter(applies).collect()
+    }
+
+    /// The same set, for a project of the given kinds.
+    pub fn with_kinds(mut self, kinds: Vec<String>) -> CodeRules {
+        self.kinds = kinds;
+        self
+    }
+
+    /// The rules picked for a unit of `unit_lines` lines in the project of this set's kinds.
+    pub fn picked(&self, unit_lines: u32) -> Vec<&CodeRule> {
+        let kinds: Vec<&str> = self.kinds.iter().map(String::as_str).collect();
+        self.applicable(&kinds, unit_lines)
+    }
+
     /// The rules a new project starts with: exactly the general ones, unchanged.
     pub fn for_new_project(&self) -> CodeRules {
         let general = self.rules.iter().filter(|r| r.scope == RuleScope::General);
         CodeRules {
             rules: general.cloned().collect(),
+            kinds: vec![],
         }
     }
 }
@@ -83,7 +115,59 @@ mod tests {
             id: id.into(),
             scope,
             text: text.into(),
+            kinds: vec![],
+            min_unit_lines: 0,
         }
+    }
+
+    fn limited(id: &str, kinds: &[&str], min_unit_lines: u32) -> CodeRule {
+        let kinds = kinds.iter().map(|k| k.to_string()).collect();
+        CodeRule {
+            kinds,
+            min_unit_lines,
+            ..rule(id, General, "t")
+        }
+    }
+
+    fn ids(rules: Vec<&CodeRule>) -> Vec<&str> {
+        rules.iter().map(|r| r.id.as_str()).collect()
+    }
+
+    #[test]
+    fn kinds_alone_limit_a_rule_to_matching_projects() {
+        let set = CodeRules::new(vec![limited("ui", &["ui", "web"], 0), limited("any", &[], 0)]);
+        let pick = |kinds: &[&str]| set.as_ref().map(|s| ids(s.applicable(kinds, 1)).join(","));
+        assert_eq!(pick(&["api", "web"]), Ok("ui,any".to_string()));
+        assert_eq!(pick(&["api"]), Ok("any".to_string()));
+        assert_eq!(pick(&[]), Ok("any".to_string()));
+    }
+
+    #[test]
+    fn min_unit_lines_alone_limits_a_rule_to_big_units() {
+        let set = CodeRules::new(vec![limited("big", &[], 100), limited("all", &[], 0)]);
+        let pick = |lines| set.as_ref().map(|s| ids(s.applicable(&[], lines)).join(","));
+        assert_eq!(pick(99), Ok("all".to_string()));
+        assert_eq!(pick(100), Ok("big,all".to_string()));
+    }
+
+    #[test]
+    fn kinds_and_size_must_both_fit() {
+        let set = CodeRules::new(vec![limited("ui-text", &["ui"], 50)]);
+        let pick = |kinds: &[&str], lines| set.as_ref().map(|s| s.applicable(kinds, lines).len());
+        assert_eq!(pick(&["ui"], 50), Ok(1));
+        assert_eq!(pick(&["ui"], 40), Ok(0));
+        assert_eq!(pick(&["api"], 500), Ok(0));
+    }
+
+    #[test]
+    fn old_json_without_the_new_fields_still_loads() {
+        let parse = |json| serde_json::from_str::<CodeRule>(json);
+        let old = parse(r#"{"id":"a","scope":"general","text":"t"}"#);
+        assert_eq!(old.ok(), Some(rule("a", General, "t")));
+        let new = parse(r#"{"id":"a","scope":"general","text":"t","kinds":["ui"],"min_unit_lines":7}"#);
+        assert_eq!(new.ok(), Some(limited("a", &["ui"], 7)));
+        assert!(parse(r#"{"id":"a","scope":"general","text":"t","min_unit_lines":-1}"#).is_err());
+        assert!(parse(r#"{"id":"a","scope":"general","text":"t","kinds":"ui"}"#).is_err());
     }
 
     #[test]

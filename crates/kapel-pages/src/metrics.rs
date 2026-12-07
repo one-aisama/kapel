@@ -1,9 +1,10 @@
-//! The metrics page of a project: the twenty metrics computed from its journal events (R-105).
+//! The metrics page of a project: the twenty-four metrics computed from its journal events (R-105, R-153).
 
 use kapel_core::pages::Refusal;
 use kapel_journal::{KAPEL_WIDE, Recorded};
 use kapel_link::{MetricEntry, MetricFigure, MetricLine};
-use kapel_metrics::{MetricValue, Settings, Window};
+use kapel_metrics::{MetricId, MetricValue, Settings, Window};
+use kapel_reqs::trace::Table;
 use kapel_wire::metricsreport::report;
 use kapel_wire::settingslog::settings_from_events;
 
@@ -54,4 +55,33 @@ pub fn lines(
                 .collect(),
         })
         .collect())
+}
+
+/// Puts the untested requirements of the table of the main branch into their metric (R-149, R-153).
+pub fn fill_untested(lines: &mut [MetricLine], table: &Table) {
+    let (part, whole) = table.share();
+    let name = MetricId::UntestedRequirementShare.name();
+    let entries = lines.iter_mut().filter(|l| l.name == name).flat_map(|l| &mut l.entries);
+    for entry in entries {
+        entry.figure = MetricFigure::Share {
+            part: part as u64,
+            whole: whole as u64,
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tests_out_of_gate_shows_its_definition_and_no_data_for_an_empty_journal() -> Result<(), String> {
+        let lines = lines(&[], "p", 0, &[]).map_err(|e| format!("{e:?}"))?;
+        let id = MetricId::TestsOutOfGate;
+        let line = lines.iter().find(|l| l.name == id.name()).ok_or("no line")?;
+        assert_eq!(line.definition, id.definition());
+        let figures: Vec<_> = line.entries.iter().map(|e| &e.figure).collect();
+        assert_eq!(figures, [&MetricFigure::NoData]);
+        Ok(())
+    }
 }

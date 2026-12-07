@@ -4,23 +4,27 @@ use std::sync::atomic::AtomicBool;
 
 use crate::winprepare::OwnerStep;
 
-/// Runs the step as the gate user and gives its exit code. `None` is no result: any failure, a time
-/// out or a cancel. Only Windows runs a step.
-pub fn run_step(step: &OwnerStep<'_>, cancel: &AtomicBool) -> Option<i32> {
+/// Runs the step as the gate user and gives its exit code. `Err(Some(why))` is a step that did not
+/// start; `Err(None)` is a cancel, a time out or a started step without result. Only Windows runs a step.
+pub fn run_step(step: &OwnerStep<'_>, cancel: &AtomicBool) -> Result<i32, Option<String>> {
     #[cfg(windows)]
-    return attempt(step, cancel)
-        // No error here is made from the password or from the text of the credential file.
-        .inspect_err(|error| kapel_journal::corelog::line(format_args!("windows gate step: {error}")))
-        .ok();
+    {
+        let mut started = false;
+        attempt(step, cancel, &mut started).map_err(|error| {
+            // No error here is made from the password or from the text of the credential file.
+            kapel_journal::corelog::line(format_args!("windows gate step: {error}"));
+            (!started).then(|| error.to_string())
+        })
+    }
     #[cfg(not(windows))]
     {
         let _ = (step, cancel);
-        None
+        Err(Some("a Windows gate step runs on Windows only".to_string()))
     }
 }
 
 #[cfg(windows)]
-fn attempt(step: &OwnerStep<'_>, cancel: &AtomicBool) -> std::io::Result<i32> {
+fn attempt(step: &OwnerStep<'_>, cancel: &AtomicBool, started: &mut bool) -> std::io::Result<i32> {
     use std::io::Error;
     use std::sync::atomic::Ordering;
 
@@ -43,6 +47,8 @@ fn attempt(step: &OwnerStep<'_>, cancel: &AtomicBool) -> std::io::Result<i32> {
         environment: &[("SystemRoot", &root)],
         folder: prepared.run.path(),
     })?;
+    // Until the runner has ended by itself, the step may have started.
+    *started = true;
     let ended = crate::winparts::wait_runner(&runner, step.limit_secs, cancel)?;
     // A step that never started has no output; one that was ended keeps what it wrote.
     let copied = match std::fs::copy(&prepared.output, step.output) {
@@ -51,6 +57,10 @@ fn attempt(step: &OwnerStep<'_>, cancel: &AtomicBool) -> std::io::Result<i32> {
     };
     if !ended || cancel.load(Ordering::Relaxed) {
         return Err(Error::other("the runner was cancelled or passed its backstop"));
+    }
+    *started = crate::winrunner::started_path(&prepared.result).exists();
+    if !*started {
+        return Err(Error::other("the runner ended and did not start the step"));
     }
     copied?;
     crate::winrunner::read_result(&prepared.result).ok_or_else(|| Error::other("the runner gave no result"))
@@ -94,7 +104,8 @@ mod tests {
             limit_secs: 5,
             output: &root.join("output"),
         };
-        assert_eq!(run_step(&step, &AtomicBool::new(false)), None);
+        let outcome = run_step(&step, &AtomicBool::new(false));
+        assert!(matches!(&outcome, Err(Some(why)) if !why.is_empty()), "{outcome:?}");
         for entry in std::fs::read_dir(&work)? {
             assert!(!entry?.path().is_dir());
         }

@@ -85,6 +85,16 @@ impl ProjectsSource for Live {
         }
     }
 
+    fn add_existing(&mut self, folder: &str, device: &str, connection: &str, system: &str) -> Result<(), Refusal> {
+        let action = Action::AddProject {
+            folder: self.full(device, folder)?,
+            device: device.to_owned(),
+            connection: connection.to_owned(),
+            system: system.to_owned(),
+        };
+        self.act_saying(&action)
+    }
+
     fn archive_project(&mut self, name: &str) -> Result<(), Refusal> {
         self.act(&Action::ArchiveProject {
             project: name.to_owned(),

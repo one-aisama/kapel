@@ -23,21 +23,34 @@ use std::collections::BTreeSet;
 /// Why a project's system was not switched, or the project not archived or returned.
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectLifeError {
-    #[error("the systems in the journal cannot be trusted: {0:?}")]
+    #[error("the systems in the journal cannot be trusted: {0}")]
     History(JournalSystemsError),
-    #[error("the switch of the system is refused: {0:?}")]
+    #[error("the switch of the system is refused: {0}")]
     Switch(SwitchError),
-    #[error("the archive or the return is refused: {0:?}")]
+    #[error("the archive or the return is refused: {}", archive_words(.0))]
     Archive(ArchiveError),
     #[error("{0}")]
     Core(#[from] CoreError),
-    #[error("a status move was not recorded: {0:?}")]
+    #[error("a status move was not recorded: {0}")]
     Move(MoveRecordError),
 }
 
 impl From<MoveRecordError> for ProjectLifeError {
     fn from(e: MoveRecordError) -> Self {
         Self::Move(e)
+    }
+}
+
+/// The refused archive or return in plain words.
+fn archive_words(error: &ArchiveError) -> String {
+    match error {
+        ArchiveError::NotRegistered => "the project is not registered".to_string(),
+        ArchiveError::NotOwner => "only the owner may do this".to_string(),
+        ArchiveError::AlreadyArchived => "the project is already archived".to_string(),
+        ArchiveError::NotArchived => "the project is not archived".to_string(),
+        ArchiveError::SystemArchived(name) => {
+            format!("its system {name} is archived, switch the project to another one first")
+        }
     }
 }
 
@@ -204,6 +217,7 @@ mod tests {
     use kapel_env::class::{Class, Element, ElementKind, Topic};
     use kapel_env::package::{Package, Version};
     use kapel_metrics::settings::Settings;
+    use kapel_plan::MoveError;
     use kapel_plan::{UsageReading, parse_plan};
     use kapel_project::card::{ProjectKind, register};
     use kapel_project::registry::registration_event;
@@ -211,6 +225,7 @@ mod tests {
     use kapel_runs::run::{ProjectId, Requirements, RunKind};
     use kapel_sessions::{Effort, Permissions, RoleVariant, SessionRecord, SystemRef, created_event};
     use kapel_system::record::Author;
+    use kapel_system::replay::{Fault, ReplayError};
     use kapel_system::system::System;
 
     fn who(role: Role) -> Who {
@@ -220,6 +235,45 @@ mod tests {
             env: None,
             model: None,
         }
+    }
+
+    #[test]
+    fn every_refusal_is_told_in_plain_words() {
+        let archive = |e| ProjectLifeError::Archive(e).to_string();
+        let told = "the archive or the return is refused:";
+        for (error, words) in [
+            (ArchiveError::NotRegistered, "the project is not registered"),
+            (ArchiveError::NotOwner, "only the owner may do this"),
+            (ArchiveError::AlreadyArchived, "the project is already archived"),
+            (ArchiveError::NotArchived, "the project is not archived"),
+            (
+                ArchiveError::SystemArchived("web".into()),
+                "its system web is archived, switch the project to another one first",
+            ),
+        ] {
+            assert_eq!(archive(error), format!("{told} {words}"));
+        }
+        assert_eq!(
+            ProjectLifeError::Switch(SwitchError::ArchivedSystem).to_string(),
+            "the switch of the system is refused: the system is archived"
+        );
+        let error = ReplayError {
+            seq: 7,
+            fault: Fault::Version,
+        };
+        let words = error.to_string();
+        assert_eq!(
+            ProjectLifeError::History(JournalSystemsError::Replay(error)).to_string(),
+            format!("the systems in the journal cannot be trusted: {words}")
+        );
+        let illegal = MoveError::IllegalMove {
+            from: None,
+            to: UnitStatus::Done,
+        };
+        assert_eq!(
+            ProjectLifeError::Move(MoveRecordError::Move(illegal)).to_string(),
+            "a status move was not recorded: a unit with no status cannot become done"
+        );
     }
 
     #[test]

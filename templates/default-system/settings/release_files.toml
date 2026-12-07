@@ -1,0 +1,6 @@
+name = "release_files"
+group = "release"
+domain = { values = ["off", "stable", "all"] }
+default = "stable"
+reason = "a release ships a bill of materials and provenance, so users can check what is in it and where it came from"
+norm = "slsa-sbom"

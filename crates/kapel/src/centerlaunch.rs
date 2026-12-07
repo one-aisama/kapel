@@ -1,6 +1,7 @@
 //! The launch of a center session on this device (R-014, R-091, R-005, R-016).
 
-use crate::claudeargs::claude_args;
+use crate::claudeargs::claude_flags;
+use crate::connectionstart::apply_choice;
 use crate::host::{Host, Launching, Tag};
 use crate::localos::local_os;
 use crate::sessionnumbers::next_name;
@@ -155,26 +156,36 @@ fn center_request(
 fn host_center(
     parts: &CenterParts,
     events: &[Recorded],
-    request: WorkerRequest,
+    mut request: WorkerRequest,
     unit: &str,
     prompt: String,
     connection: Option<String>,
 ) -> Result<SessionRecord, String> {
     let project = &parts.project;
+    apply_choice(events, connection.as_deref(), &mut request.session);
     let folder = PathBuf::from(&request.session.folder);
     let mut started =
         start_center(request, &project.name, unit, prompt).map_err(|refused| refused.error.to_string())?;
     started.record.connection = connection;
     let plan = brief_of(&parts.plan, None);
-    let (launch, notes) = gifted_launch(&started, events, local_os(), center_rules(), plan, Some(&folder))?;
+    let (launch, notes) = gifted_launch(
+        &started,
+        &project.name,
+        events,
+        local_os(),
+        center_rules(),
+        plan,
+        Some(&folder),
+    )?;
     let record = started.record;
     parts.host.launch(Launching {
+        folder: Some(folder),
         tag: Tag {
             record: record.clone(),
             unit: unit.into(),
         },
-        program: "sh".into(),
-        args: claude_args(&record, &parts.claude, &folder, launch.args),
+        program: parts.claude.clone(),
+        args: claude_flags(&record, launch.args),
         hooks: launch.hooks,
         rule: guard_main(project.main_branch.clone(), launch.rule),
         prompt: started.prompt,
@@ -184,17 +195,19 @@ fn host_center(
     Ok(record)
 }
 
-/// The launch of a center or creation session on a device of `os` under `rules`: it gets the gift of its system and the
+/// The launch of a center, creation or owner session on a device of `os` under `rules`: it gets the gift of its system for its role and the
 /// plan tool over `plan`, and with a `folder` of this device the code tools and the read guard (R-005, R-093).
+#[allow(clippy::too_many_arguments, reason = "the facts of one launch")]
 pub(crate) fn gifted_launch(
     started: &Started,
+    project: &str,
     events: &[Recorded],
     os: Os,
     rules: Vec<PermRule>,
     plan: String,
     folder: Option<&Path>,
 ) -> Result<(Launch, Notes), String> {
-    let gift = system_gift(events, &started.record.system.name, Role::Center)?;
+    let gift = system_gift(events, project, &started.record.system.name, started.record.role)?;
     let notes = Notes::default();
     let brief = SessionBrief {
         unit: None,
@@ -213,6 +226,7 @@ pub(crate) fn gifted_launch(
         extras.read = Settings::default_of("read_limit_lines").map(|lines| ReadGuard {
             limit_lines: usize::try_from(lines).unwrap_or(usize::MAX),
             folder: folder.to_path_buf(),
+            counter: None,
         });
     }
     let launch = started.launch_with(os, rules, extras);
@@ -236,13 +250,15 @@ fn item_parents(parts: &CenterParts, events: &[Recorded], item: &str) -> Vec<Par
     found.flat_map(|entry| &entry.parent).filter_map(text_of).collect()
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::standin::install;
     use kapel_env::package::{Package, Version};
     use kapel_project::card::{ProjectCard, ProjectKind, Registration};
     use kapel_project::projectsystem::SWITCHED;
     use kapel_project::registry::registration_event;
+    use kapel_sessions::Effort;
     use kapel_system::record::Author;
     use kapel_system::store::SystemStore;
     use std::time::{Duration, Instant};
@@ -262,16 +278,6 @@ roles.reviewer = { model = "model-b", effort = "high" }
     /// The upper limit of a wait for a stand-in; generous for a loaded machine.
     const LIMIT: Duration = Duration::from_secs(120);
 
-    /// Writes `script` as the executable stand-in claude at `claude`.
-    fn stand_in(claude: &Path, script: &str) -> std::io::Result<()> {
-        // A child writes the script: no handle of this process can keep it busy when it is run.
-        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
-        let mut sh = std::process::Command::new("sh");
-        sh.args(["-c", write, "sh", script]).arg(claude);
-        assert!(sh.status()?.success());
-        Ok(())
-    }
-
     /// A temp folder that is removed when dropped, also when an assert fails.
     struct Dir(PathBuf);
 
@@ -288,12 +294,7 @@ roles.reviewer = { model = "model-b", effort = "high" }
         drop(std::fs::remove_dir_all(&dir.0));
         let folder = dir.0.join("units").join("U-1");
         std::fs::create_dir_all(&folder)?;
-        let claude = dir.0.join("claude");
-        let script = r#"#!/bin/sh
-{ pwd; printf '%s\n' "$@"; } > "$0.part" && mv "$0.part" "$0.seen"
-cat > /dev/null
-"#;
-        stand_in(&claude, script)?;
+        let claude = install(&dir.0, "claude", "note-args\ndrain\n")?;
         let mut parts = CenterParts {
             repo: dir.0.join("repo"),
             units: dir.0.join("units"),
@@ -311,7 +312,7 @@ cat > /dev/null
         };
         let record = launch_center(&parts, &[], &case, None, None)?;
         assert_eq!((record.model.as_str(), record.role), ("model-a", Role::Center));
-        let seen_file = dir.0.join("claude.seen");
+        let seen_file = PathBuf::from(format!("{}.seen", claude.display()));
         let deadline = Instant::now() + LIMIT;
         while !seen_file.exists() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
@@ -350,19 +351,11 @@ cat > /dev/null
     }
 
     #[test]
-    fn a_center_starts_under_the_switched_system_and_its_center_model() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = Dir(std::env::temp_dir().join(format!("kapel-centersystem-{}", std::process::id())));
-        // A killed earlier run with the same process id may have left its answer file: it would end the wait at once.
+    fn a_center_of_a_connection_gets_its_chosen_model_and_effort() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-centerchoice-{}", std::process::id())));
         drop(std::fs::remove_dir_all(&dir.0));
         std::fs::create_dir_all(&dir.0)?;
-        let claude = dir.0.join("claude");
-        // After both lines of the start, `initialize` and the first prompt, it asks to write and keeps the answer.
-        let script = r#"#!/bin/sh
-read -r line; read -r line
-printf '{"type":"control_request","request_id":"w","request":{"subtype":"can_use_tool","tool_name":"Write","input":{"file_path":"%s/a.rs"}}}\n' "$PWD"
-read -r line; printf '%s' "$line" > "$0.part" && mv "$0.part" "$0.answer"
-"#;
-        stand_in(&claude, script)?;
+        let claude = install(&dir.0, "claude", "drain\n")?;
         let parts = CenterParts {
             repo: dir.0.join("repo"),
             units: dir.0.join("units"),
@@ -378,19 +371,66 @@ read -r line; printf '%s' "$line" > "$0.part" && mv "$0.part" "$0.answer"
             kind: CaseKind::Stuck,
             seq: 4,
         };
+        let mut core = kapel_core::core::Core::open(&dir.0.join("journal.jsonl"))?;
+        kapel_wire::connectionchoice::set_connection_choice(&mut core, "claude_code", Some("model-x"), Some("max"))?;
+        let events = core.events_after(0);
+        let chosen = launch_center(&parts, events, &case, Some("claude_code".into()), None)?;
+        assert_eq!((chosen.model.as_str(), chosen.effort), ("model-x", Effort::Max));
+        let other = launch_center(&parts, events, &case, None, None)?;
+        assert_eq!((other.model.as_str(), other.effort), ("model-a", Effort::Medium));
+        Ok(())
+    }
+
+    #[test]
+    fn a_center_starts_under_the_switched_system_and_its_center_model() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-centersystem-{}", std::process::id())));
+        // A killed earlier run with the same process id may have left its answer file: it would end the wait at once.
+        drop(std::fs::remove_dir_all(&dir.0));
+        std::fs::create_dir_all(&dir.0)?;
+        let answer_file = dir.0.join("claude.answer");
+        // After both lines of the start, `initialize` and the first prompt, it asks to write and keeps the answer.
+        // No other test launches on seq 41, so the session is `center-41` and the path lies in its own folder.
+        let target = dir.0.join("units").join("center-41").join("a.rs");
+        let write = serde_json::json!({"type": "control_request", "request_id": "w", "request": {
+            "subtype": "can_use_tool", "tool_name": "Write",
+            "input": {"file_path": target}}});
+        let script = format!(
+            "read\nread\nprint\t{write}\nread-note\tbehavior\t{}\n",
+            answer_file.display()
+        );
+        let claude = install(&dir.0, "claude", &script)?;
+        let parts = CenterParts {
+            repo: dir.0.join("repo"),
+            units: dir.0.join("units"),
+            project: kapel_project::localproject::parse_project(PROJECT)?,
+            plan: kapel_plan::parse_plan("wave = 1").map_err(|e| format!("{e:?}"))?,
+            requirements: String::new(),
+            claude: claude.to_string_lossy().into_owned(),
+            host: Arc::new(Host::new()?),
+            pin: None,
+        };
+        let case = Case {
+            unit: "U-1".into(),
+            kind: CaseKind::Stuck,
+            seq: 41,
+        };
         let record = launch_center(&parts, &[], &case, None, None)?;
+        assert_eq!(record.number, "center-41");
         assert_eq!(
             (record.system.name.as_str(), record.model.as_str()),
             ("demo", "model-a")
         );
         assert_eq!(record.system.package_version, "3");
-        let answer_file = dir.0.join("claude.answer");
         let deadline = Instant::now() + LIMIT;
-        while !answer_file.exists() && Instant::now() < deadline {
+        // The answer is whole once its line end is written.
+        while !std::fs::read_to_string(&answer_file).is_ok_and(|text| text.ends_with('\n')) && Instant::now() < deadline
+        {
             std::thread::sleep(Duration::from_millis(10));
         }
         let answer = std::fs::read_to_string(&answer_file)?;
         assert!(answer.contains(r#""behavior":"deny""#), "{answer}");
+        // The refusal is about the center, not about the syntax of the path.
+        assert!(!answer.contains("not absolute"), "{answer}");
         let card = ProjectCard {
             number: 1,
             name: "demo".into(),
@@ -436,8 +476,7 @@ read -r line; printf '%s' "$line" > "$0.part" && mv "$0.part" "$0.answer"
     fn a_research_starts_in_its_own_folder_under_its_main_with_no_unit() -> Result<(), Box<dyn std::error::Error>> {
         let dir = Dir(std::env::temp_dir().join(format!("kapel-centerresearch-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0)?;
-        let claude = dir.0.join("claude");
-        stand_in(&claude, "#!/bin/sh\ncat > /dev/null\n")?;
+        let claude = install(&dir.0, "claude", "drain\n")?;
         let parts = CenterParts {
             repo: dir.0.join("repo"),
             units: dir.0.join("units"),

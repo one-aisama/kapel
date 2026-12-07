@@ -30,7 +30,11 @@ pub fn sandbox(ask: &ListAsk) -> Sandbox {
     }
 }
 
-/// The exit code of a command that ran; one that did not run is an error.
+/// The error of a command that did not run because the limiter was busy (R-072).
+pub const BUSY: &str = "the limiter is busy";
+
+/// The exit code of a command that ran; one that did not run is an error, [`BUSY`] when the
+/// limiter was too busy.
 pub fn exit_of(ask: &ListAsk, folder: &Path, run: String, sandbox: &Sandbox) -> Result<i32, String> {
     let step = Step {
         name: "mutants".to_owned(),
@@ -39,6 +43,9 @@ pub fn exit_of(ask: &ListAsk, folder: &Path, run: String, sandbox: &Sandbox) -> 
         timeout_secs: ask.timeout,
     };
     let report = run_gate_report(folder, &[step], &ask.limiter, sandbox);
+    if report.limiter_busy {
+        return Err(BUSY.to_owned());
+    }
     let exit = report.gate.steps.first().and_then(|step| step.exit);
     exit.filter(|_| report.crashed.is_empty())
         .ok_or_else(|| "a mutant command did not run".to_owned())

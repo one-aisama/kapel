@@ -11,6 +11,7 @@ pub mod hardguard;
 pub mod keptrules;
 pub mod launchargs;
 pub mod note;
+pub mod oldestopen;
 pub mod openrequest;
 pub mod outside;
 pub mod overview;
@@ -22,6 +23,7 @@ pub mod registry;
 pub mod rolemodel;
 pub mod runcap;
 pub mod scope;
+pub mod sourcetools;
 pub mod start;
 pub mod startcenter;
 pub mod startflags;
@@ -52,7 +54,9 @@ pub use decision::{
 };
 pub use folderrule::{RootInFolder, check_folder_on};
 pub use guarded::decide_guarded;
-pub use hardguard::{Launch, SessionExtras, answer_hook, guard_hooks, session_rule, session_rule_with};
+pub use hardguard::{
+    Launch, LaunchError, LineCounter, SessionExtras, answer_hook, guard_hooks, session_rule, session_rule_with,
+};
 pub use keptrules::keep_rules;
 pub use launchargs::launch_args;
 pub use note::{Note, Notes};
@@ -67,6 +71,7 @@ pub use registry::{Entry, Registry, created_event};
 pub use rolemodel::{Change, ModelRole, RoleModelError, RoleModels};
 pub use runcap::{CapReached, RunCap, ZeroCap};
 pub use scope::{Overlap, Scope, check_new_scope};
+pub use sourcetools::SourceTools;
 pub use start::{Refused, StartError, Started, WorkerRequest, start_executor};
 pub use startcenter::start_center;
 pub use startflags::{SessionGift, SessionHook, SettingsError, SubRole, gift_args};

@@ -1,10 +1,8 @@
-//! A long suite is queued as parts of limited length; going parts are not interrupted (R-071, R-065).
+//! A long suite is split into parts of limited length, as the settings say (R-071, R-065).
 
 use kapel_journal::Recorded;
 use kapel_metrics::settings::Settings;
-use kapel_runs::list::{Run, RunList};
 use kapel_runs::parts::{Part, TestCost, split};
-use kapel_runs::run::{RunId, RunKind};
 
 const LIMIT_SETTING: &str = "run_part_secs";
 
@@ -19,22 +17,6 @@ pub fn parts_of(costs: &[TestCost], settings: &Settings) -> Result<Vec<Part>, St
     split(costs, limit_secs(settings)).map_err(|_| format!("setting {LIMIT_SETTING} must not be zero"))
 }
 
-/// Queues one waiting long run per part, like `base`, with ids counted up from `first`.
-/// It only adds to the list: started runs are not touched.
-pub fn enqueue_parts(list: &mut RunList, first: RunId, base: &Run, parts: &[Part]) -> Vec<RunId> {
-    let mut ids = Vec::new();
-    for (_, number) in parts.iter().zip(first.0..=u64::MAX) {
-        let id = RunId(number);
-        list.enqueue(Run {
-            id,
-            kind: RunKind::Long,
-            ..base.clone()
-        });
-        ids.push(id);
-    }
-    ids
-}
-
 /// The latest duration of each gate step of `project`, as the estimate of its next run.
 /// No journal event carries a step name with a duration yet (`code_check` has the step and its exit
 /// code only, `gate_result` the failed step names only), so the list is empty.
@@ -45,7 +27,6 @@ pub fn costs_from_events(_events: &[Recorded], _project: &str) -> Vec<TestCost> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kapel_runs::run::{ProjectId, Requirements};
 
     fn costs(items: &[(&str, u64)]) -> Vec<TestCost> {
         let one = |(name, est_secs): &(&str, u64)| TestCost {
@@ -57,19 +38,6 @@ mod tests {
 
     fn limit(secs: u64) -> Settings {
         Settings::with_defaults(&[(LIMIT_SETTING, secs)])
-    }
-
-    fn run(id: u64) -> Run {
-        Run {
-            id: RunId(id),
-            project: ProjectId("demo".to_owned()),
-            kind: RunKind::Short,
-            requirements: Requirements {
-                programs: vec!["cargo".to_owned()],
-                ..Requirements::default()
-            },
-            enqueued_at: 5,
-        }
     }
 
     #[test]
@@ -92,23 +60,6 @@ mod tests {
             oversized: true,
         };
         assert_eq!(parts, [whole]);
-        Ok(())
-    }
-
-    #[test]
-    fn enqueued_parts_leave_going_runs_unchanged() -> Result<(), String> {
-        let mut list = RunList::default();
-        list.enqueue(run(1));
-        list.start(RunId(1), "d1").map_err(|e| format!("{e:?}"))?;
-        let parts = parts_of(&costs(&[("a", 8), ("b", 8)]), &limit(10))?;
-        let ids = enqueue_parts(&mut list, RunId(2), &run(1), &parts);
-        assert_eq!(ids, [RunId(2), RunId(3)]);
-        let long = |id| Run {
-            kind: RunKind::Long,
-            ..run(id)
-        };
-        assert_eq!(list.runs(), [long(2), long(3)]);
-        assert_eq!(list.running_on("d1"), [RunId(1)]);
         Ok(())
     }
 

@@ -1,7 +1,7 @@
 //! The sessions page: live sessions by project, system and outside ones, the journal, a peek (R-124, R-126).
 
 use crate::app::App;
-use crate::data::sessions::{Place, SessionInfo, SessionState};
+use crate::data::sessions::{Place, SessionInfo, SessionState, known};
 use crate::draw::rows::{Align, Cell, Row, Table, blank, c, cols, cs, head, item, keys, matches, text, text_cells};
 use crate::draw::view::{View, hints};
 use crate::draw::widgets::trunc;
@@ -142,19 +142,30 @@ fn build(sessions: &[SessionInfo], projects: &[String], query: &str) -> (Vec<Row
 /// The page over the source of the app, filtered by the query of the window.
 fn page_of(app: &App, win: &Win) -> (Vec<Row>, Vec<String>) {
     let projects: Vec<String> = app.source.projects().into_iter().map(|p| p.name).collect();
-    build(&app.source.sessions(), &projects, &win.query)
+    build(&app.source.all_sessions(), &projects, &win.query)
 }
 
 /// The session under the cursor of the window.
 fn selected(app: &App, win: &Win) -> Option<SessionInfo> {
     let id = page_of(app, win).1.into_iter().nth(win.sel)?;
-    app.source.sessions().into_iter().find(|s| s.id == id)
+    app.source.all_sessions().into_iter().find(|s| s.id == id)
 }
 
 /// The panel of a peek: who and where, the last answer, the question with its answer keys.
 fn panel(app: &App, session: &SessionInfo) -> Vec<Row> {
     let peek = app.source.peek(&session.id);
-    let place = format!("  ·  {}  ·  {}", session.connection, session.dir);
+    let model = session.model_label();
+    let given = known(&[
+        &session.connection,
+        &session.device,
+        &session.dir,
+        &model,
+        &session.role,
+        &session.permissions,
+    ]);
+    let apart = !session.name.is_empty() && !given.is_empty();
+    let separator = if apart { "  ·  " } else { "" };
+    let place = format!("{separator}{given}");
     let last = peek.last_answer.unwrap_or_else(|| "—".to_owned());
     let mut rows = vec![
         text_cells(vec![cs(&session.name, theme::bright()), cs(place, theme::dim())]),
@@ -533,6 +544,8 @@ mod tests {
         typed(&mut app, " ");
         let peeked = view(&app);
         assert_eq!(peeked.panel.len(), 4);
+        let given = "desk-linux  ·  ~/work/shop-bot  ·  opus (high)  ·  center  ·  default";
+        assert!(peeked.panel[0].cells[1].text.ends_with(given));
         assert_eq!(peeked.hints, page_hints(true));
         assert_ne!(peeked.hints, page_hints(false));
         typed(&mut app, "9");
@@ -547,5 +560,21 @@ mod tests {
         );
         typed(&mut app, " ");
         assert!(view(&app).panel.is_empty());
+    }
+
+    #[test]
+    fn the_peek_separates_only_known_values() {
+        let app = sample_app();
+        let head = |s: &SessionInfo| {
+            let cells = &panel(&app, s)[0].cells;
+            cells.iter().map(|c| c.text.as_str()).collect::<String>()
+        };
+        let mut outside = session("probe", Place::Outside, None);
+        outside.device = String::new();
+        assert_eq!(head(&outside), "probe");
+        outside.role = "center".to_owned();
+        assert_eq!(head(&outside), "probe  ·  center");
+        outside.name = String::new();
+        assert_eq!(head(&outside), "center");
     }
 }

@@ -4,18 +4,19 @@ use crate::live::Live;
 use crate::viewaction::{asked_view, confirmed};
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
+use kapel_env::toolneed::tool_setting;
 use kapel_journal::Recorded;
 use kapel_link::{Done, Reply};
 use kapel_model::Role;
+use kapel_sessions::oldestopen::oldest_open;
 use kapel_sessions::openrequest::OwnerReply;
-use kapel_sessions::{Group, QUESTION_TOOL, Registry, SessionRecord, group_of};
+use kapel_sessions::{Group, QUESTION_TOOL, Registry, SessionRecord, SessionState, group_of};
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::systemwaits;
 use kapel_word::{
     Inbox, InboxItem, InboxKind, ItemState, Origin, OwnerWord, PlanChange, Subject, Verdict, WordKind, WordRecorder,
 };
 use serde_json::Value;
-use std::collections::VecDeque;
 
 fn refused(text: impl Into<String>) -> Refusal {
     Refusal::Refused(text.into())
@@ -38,47 +39,6 @@ pub fn answer(
 
 fn panel() -> Origin {
     Origin::OwnerPanel { panel: "tui".into() }
-}
-
-/// The tool of the oldest request of session `number` that no `permission_answered` has closed. A request without
-/// a note that holds it is closed by the rule's answer right after it. An owner's reply is recorded twice, right
-/// after the word and again by the host; it closes one request.
-fn oldest_open<'a>(events: &'a [Recorded], number: &str) -> Option<&'a str> {
-    let target = format!("session/{number}");
-    let mut open = VecDeque::new();
-    let (mut noted, mut ruled, mut worded, mut owed) = (false, false, false, 0_usize);
-    for event in events.iter().map(Recorded::event) {
-        let word = event.data.as_ref().filter(|_| event.kind == "owner_word");
-        let after_word = std::mem::replace(&mut worded, word.is_some_and(|w| w["subject"]["target"] == *target));
-        if event.who.session.as_deref() != Some(number) {
-            continue;
-        }
-        match event.kind.as_str() {
-            "owner_request" | "executor_question" => noted = true,
-            "permission_request" => {
-                ruled = !std::mem::take(&mut noted);
-                let tool = event.data.as_ref().and_then(|data| data.get("tool")?.as_str());
-                open.push_back(tool.unwrap_or_default());
-            }
-            "permission_answered" if after_word => {
-                open.pop_front();
-                owed += 1;
-            }
-            "permission_answered" => {
-                if std::mem::take(&mut ruled) {
-                    open.pop_back();
-                } else if owed > 0 {
-                    owed -= 1;
-                } else {
-                    open.pop_front();
-                }
-            }
-            // The turn or the session is over: nothing of it waits any more.
-            "session_result" | "owner_turn" | "session_dropped" => open.clear(),
-            _ => {}
-        }
-    }
-    open.front().copied()
 }
 
 /// The owner's word that this reply to the session's oldest open request is, if it is one.
@@ -120,7 +80,7 @@ fn session_word(
     WordRecorder::new()
         .record(panel(), kind, text, subject, now_ms, verdict, reason, None)
         .map(Some)
-        .map_err(|e| refused(format!("{e:?}")))
+        .map_err(|e| refused(e.to_string()))
 }
 
 fn answer_session(
@@ -134,8 +94,11 @@ fn answer_session(
     let registry = Registry::from_events(events);
     // The reply goes to the oldest open request, so that one has to be the owner's.
     let oldest = oldest_open(events, number);
+    // A request still open means the session waits, whatever state the registry holds: a session of
+    // several turns is back from `Finished` by a new init, which the state machine does not take.
     let entry = registry.get(number).filter(|entry| {
-        oldest.is_some_and(|tool| group_of(entry.state, entry.record.role, Some(tool)) == Group::NeedsOwner)
+        let state = Some(SessionState::WaitingPermission);
+        oldest.is_some_and(|tool| group_of(state, entry.record.role, Some(tool)) == Group::NeedsOwner)
     });
     let entry = entry.ok_or_else(|| refused(format!("session {number} does not wait for the owner")))?;
     let (record, project) = (entry.record.clone(), entry.project.clone());
@@ -207,19 +170,64 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
         let rebuilt = InboxItem::plan_item(id, &item.project, &item.title, &item.subject, change);
         item = InboxItem {
             waits_unit: item.waits_unit,
-            ..rebuilt.map_err(|e| refused(format!("{e:?}")))?
+            ..rebuilt.map_err(|e| refused(e.to_string()))?
         };
     }
     // The owner's word on a template step, a retold view or a waiting system change, like a plan item change,
     // is a yes or a no, not an option.
     let view = asked_view(events, &item).map(str::to_string);
     let system_waits = id.starts_with(systemwaits::ITEM_PREFIX);
+    // The Base version item at the review round limit reuses View: raise_item makes it a ViewQuestion,
+    // which records a View word on its target, so no new WordKind is needed.
     let confirms = id.starts_with("step/") || system_waits || view.is_some();
-    if confirms {
+    // A choice among the offered stacks names one of them. A choice on a bare Yes and No is still a verdict.
+    let picked = match &reply {
+        Reply::Choice { index, .. } if kind == InboxKind::StackChoice && item.options != ["Yes", "No"] => {
+            let name = usize::try_from(*index).ok().and_then(|n| item.options.get(n));
+            name.cloned().map(|name| (*index, name))
+        }
+        _ => None,
+    };
+    if let Some((index, text)) = &picked {
+        reply = Reply::Choice {
+            index: *index,
+            text: text.clone(),
+        };
+    } else if confirms {
         item.options.clear();
     }
-    if confirms || kind == InboxKind::PlanItemChange {
+    if (confirms && picked.is_none()) || kind == InboxKind::PlanItemChange {
         reply = verdict_reply(reply)?;
+    }
+    // The second answer on a missing tool or an unread history switches the check off; a refused change leaves the
+    // item waiting.
+    let switched = if crate::notices::missing_tool(id, kind.machine_name()) {
+        let setting = tool_setting(&item.subject);
+        if setting.is_none() && matches!(reply, Reply::Choice { index: 1, .. }) {
+            let tool = &item.subject;
+            return Err(refused(format!("no check can be switched off for the tool {tool}")));
+        }
+        setting
+    } else {
+        crate::notices::unread_history(id, kind.machine_name()).then_some("safety_nets")
+    };
+    if let Reply::Choice { index: 1, text } = &reply
+        && let Some(setting) = switched
+    {
+        // Another item or an earlier try may have left it off; a blank reason still goes to be refused.
+        let settings = kapel_wire::declaredvalue::effective_settings(core.events_after(0), &item.project);
+        let off = kapel_env::declared::Value::Text("off".into());
+        let stands = settings.is_ok_and(|all| {
+            let mut all = all.iter().map(|e| &e.setting);
+            all.any(|s| s.declaration.name == setting && s.current == off)
+        });
+        if !stands || text.trim().is_empty() {
+            crate::declared::set(core, &item.project, setting, "off", text, now_ms)?;
+        }
+        // An item with recorded options keeps its choice: the inbox refuses a bare text for it.
+        if item.options.is_empty() {
+            reply = Reply::Text { text: text.clone() };
+        }
     }
     let seen = item.options.is_empty() && crate::notices::acknowledged(kind.machine_name());
     let (choice, words, verdict, reason) = match &reply {
@@ -242,11 +250,11 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
         None => None,
     };
     let mut inbox = Inbox::default();
-    inbox.add(item).map_err(|e| refused(format!("{e:?}")))?;
+    inbox.add(item).map_err(|e| refused(e.to_string()))?;
     let origin = panel();
     let mut recorder = WordRecorder::new();
     let answer = inbox.answer(id, origin, choice, words, now_ms, verdict, reason, &mut recorder);
-    let answer = answer.map_err(|e| refused(format!("{e:?}")))?;
+    let answer = answer.map_err(|e| refused(e.to_string()))?;
     core.batch(|core| {
         kapel_wire::word::record_word(core, &answer.word)?;
         kapel_wire::inbox::record_answer(core, &answer)
@@ -379,7 +387,8 @@ mod tests {
             put(&mut core, Some(number), "permission_request", json!({"tool": tool}))?;
         }
         let blank = Reply::Deny { reason: " ".into() };
-        assert!(answer(&mut core, &mut host, "session/2", &blank, 4).is_err());
+        let refusal = answer(&mut core, &mut host, "session/2", &blank, 4);
+        assert!(matches!(&refusal, Err(Refusal::Refused(why)) if why == "the word has no text"));
         assert!(host.got.is_empty());
         let deny = Reply::Deny {
             reason: "not here".into(),
@@ -433,6 +442,31 @@ mod tests {
         let said = OwnerReply::Text("Blue".into());
         let word = session_word(core.events_after(0), &record, "p", &said, 9);
         assert_eq!(word.map_err(|e| format!("{e:?}"))?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_question_of_a_later_turn_is_answered_after_an_earlier_turn_finished() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-turns-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut host = Host::default();
+        let own = json!({"role": "center"});
+        put(&mut core, Some("1"), "session_created", own.clone())?;
+        put(&mut core, Some("1"), "session_init", own.clone())?;
+        put(&mut core, Some("1"), "session_result", json!({"is_error": false}))?;
+        put(&mut core, Some("1"), "session_init", own)?;
+        put(&mut core, Some("1"), "owner_request", json!({"class": "question"}))?;
+        put(
+            &mut core,
+            Some("1"),
+            "permission_request",
+            json!({"tool": QUESTION_TOOL}),
+        )?;
+        let answers = [("Which?".to_string(), vec!["Any".to_string()])].into();
+        let reply = Reply::Answers { answers };
+        answer(&mut core, &mut host, "session/1", &reply, 3).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(host.got.len(), 1);
         Ok(())
     }
 
@@ -493,6 +527,9 @@ mod tests {
             InboxItem::new("i1", "p", InboxKind::VersionRelease, "Release?", "v1").map_err(|e| format!("{e:?}"))?;
         kapel_wire::inbox::record_item(&mut core, &item)?;
         let mut host = Host::default();
+        let blank = Reply::Yes { text: " ".into() };
+        let refusal = answer(&mut core, &mut host, "inbox/i1", &blank, 8);
+        assert!(matches!(&refusal, Err(Refusal::Refused(why)) if why == "the word has no text"));
         let yes = Reply::Yes { text: "go".into() };
         answer(&mut core, &mut host, "inbox/i1", &yes, 9).map_err(|e| format!("{e:?}"))?;
         let kinds: Vec<&str> = core.events_after(0).iter().map(|r| r.event().kind.as_str()).collect();
@@ -568,6 +605,43 @@ mod tests {
             assert_eq!(confirmed("p", &told, &words), yes);
             assert!(crate::notices::notifications(core.events_after(0), 0).is_empty());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_stack_question_records_the_chosen_option_or_a_no() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-stack-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut host = Host::default();
+        let options = ["Rust", "Go", "Pick it yourself"].map(String::from).to_vec();
+        for id in ["step/1", "step/2"] {
+            let mut item =
+                InboxItem::new(id, "p", InboxKind::StackChoice, "Stack?", "stack").map_err(|e| format!("{e:?}"))?;
+            item.options = options.clone();
+            kapel_wire::inbox::record_item(&mut core, &item)?;
+        }
+        let choice = |index| Reply::Choice {
+            index,
+            text: "any".into(),
+        };
+        let before = core.events_after(0).len();
+        assert!(answer(&mut core, &mut host, "inbox/step/1", &choice(3), 4).is_err());
+        assert_eq!(core.events_after(0).len(), before);
+        let no = Reply::No {
+            reason: "neither".into(),
+        };
+        for (id, reply, said, verdict) in [
+            ("inbox/step/1", choice(1), "Go", None),
+            ("inbox/step/2", no, "neither", Some(Verdict::No)),
+        ] {
+            answer(&mut core, &mut host, id, &reply, 5).map_err(|e| format!("{e:?}"))?;
+            let words = kapel_wire::word::words_from_events(core.events_after(0));
+            let word = words.last().ok_or("no owner word")?;
+            assert_eq!((word.kind, word.subject.target.as_str()), (WordKind::Stack, "stack"));
+            assert_eq!((word.text.as_str(), word.verdict), (said, verdict));
+        }
+        assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
         Ok(())
     }
 
@@ -766,6 +840,102 @@ mod tests {
             return Err("the failing hook must refuse".into());
         };
         assert!(text.contains("recorded") && text.ends_with("no channel"));
+        assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_tool_is_answered_by_install_or_by_switching_the_check_off() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-tool-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut host = Host::default();
+        let elements = ["static_analysis", "safety_nets", "dependency_audit"].map(|name| {
+            let text = format!(
+                "name = '{name}'\ngroup = 'g'\ndomain = {{ values = ['off', 'on'] }}\n\
+                 default = 'on'\nreason = 'r'\nnorm = 'n'\nclause = '1'"
+            );
+            json!({"id": name, "kind": "setting", "class": "quality", "topic": "other", "enabled": true, "text": text})
+        });
+        let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
+        let package = json!({"version": 1, "elements": elements, "docs": []});
+        let system = json!({"name": "web", "logic": "l", "plan_template": "t", "steps": [], "rules": [],
+            "utilities": [], "hooks": [], "watchers": [], "counters": [], "package": package});
+        kapel_wire::systemauthored::apply_authored(&mut core, "system-1", None, &system.to_string())
+            .map_err(|e| e.reason)?;
+        let registered = json!({"card": card, "package": package});
+        put(&mut core, None, "project_registered", registered)?;
+        let switched = json!({"seq": 0, "kind": "project_system_switched", "project": "p",
+            "who": {"role": "owner"}, "data": {"system": "web"}});
+        core.record(serde_json::from_value(switched)?)?;
+        for tool in ["zip", "bandit", "eslint", "advisory-list"] {
+            let id = format!("tool/p/{tool}");
+            let item = InboxItem::new(&id, "p", InboxKind::DeviceNeeded, "t", tool);
+            kapel_wire::inbox::record_item(&mut core, &item.map_err(|e| format!("{e:?}"))?)?;
+        }
+        let listed = crate::notices::notifications(core.events_after(0), 0);
+        assert_eq!(listed[0].kind, kapel_link::NotificationKind::Question);
+        assert_eq!(listed[0].options, ["Install the tool"]);
+        assert_eq!(listed[1].options, ["Install the tool", "Switch the check off"]);
+        let choice = |index, text: &str| Reply::Choice {
+            index,
+            text: text.into(),
+        };
+        let before = core.events_after(0).len();
+        let unknown = choice(1, "no such check");
+        assert!(answer(&mut core, &mut host, "inbox/tool/p/zip", &unknown, 1).is_err());
+        assert_eq!(core.events_after(0).len(), before);
+        let install = choice(0, "Install the tool");
+        answer(&mut core, &mut host, "inbox/tool/p/zip", &install, 1).map_err(|e| format!("{e:?}"))?;
+        let words = kapel_wire::word::words_from_events(core.events_after(0));
+        assert_eq!(words.last().ok_or("no owner word")?.text, "Install the tool");
+        let before = core.events_after(0).len();
+        assert!(answer(&mut core, &mut host, "inbox/tool/p/bandit", &choice(1, " "), 2).is_err());
+        assert_eq!(core.events_after(0).len(), before);
+        let off = choice(1, "no analyser here");
+        answer(&mut core, &mut host, "inbox/tool/p/bandit", &off, 3).map_err(|e| format!("{e:?}"))?;
+        answer(&mut core, &mut host, "inbox/tool/p/eslint", &off, 4).map_err(|e| format!("{e:?}"))?;
+        let audit = choice(1, "no list here");
+        answer(&mut core, &mut host, "inbox/tool/p/advisory-list", &audit, 4).map_err(|e| format!("{e:?}"))?;
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let changes: Vec<_> = events.filter(|e| e.kind == "declared_setting_changed").collect();
+        assert_eq!(changes.len(), 2);
+        let audited = changes[1].data.clone().ok_or("no change")?;
+        assert_eq!(
+            (&audited["name"], &audited["became"]),
+            (&json!("dependency_audit"), &json!("off"))
+        );
+        let data = changes[0].data.clone().ok_or("no change")?;
+        assert_eq!(
+            (&data["name"], &data["became"], &data["why"]),
+            (&json!("static_analysis"), &json!("off"), &json!("no analyser here"))
+        );
+        assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
+        for id in ["hot-spots-p-1", "hot-spots-p-2"] {
+            let item = InboxItem::new(id, "p", InboxKind::CenterQuestion, "t", "p");
+            let mut item = item.map_err(|e| format!("{e:?}"))?;
+            item.options = vec!["read the history again".into(), "build without safety nets".into()];
+            kapel_wire::inbox::record_item(&mut core, &item)?;
+        }
+        let before = core.events_after(0).len();
+        let again = choice(0, "read the history again");
+        answer(&mut core, &mut host, "inbox/hot-spots-p-1", &again, 5).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(core.events_after(0).len(), before + 2);
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        let answered = events.rfind(|e| e.kind == "inbox_item_answered");
+        let data = answered.and_then(|e| e.data.clone()).ok_or("no answer")?;
+        assert_eq!(data["choice"], json!(0));
+        assert!(answer(&mut core, &mut host, "inbox/hot-spots-p-2", &choice(1, " "), 6).is_err());
+        assert_eq!(core.events_after(0).len(), before + 2);
+        let without = choice(1, "no history to read");
+        answer(&mut core, &mut host, "inbox/hot-spots-p-2", &without, 7).map_err(|e| format!("{e:?}"))?;
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        let change = events.rfind(|e| e.kind == "declared_setting_changed");
+        let data = change.and_then(|e| e.data.clone()).ok_or("no change")?;
+        assert_eq!(
+            (&data["name"], &data["became"], &data["why"]),
+            (&json!("safety_nets"), &json!("off"), &json!("no history to read"))
+        );
         assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
         Ok(())
     }

@@ -3,6 +3,7 @@
 use crate::authority::{Origin, RecordError, WordRecorder};
 use crate::inbox_kind::InboxKind;
 use crate::word::{OwnerWord, PlanChange, Subject, Verdict, WordKind};
+use std::fmt;
 
 /// Whether an item still waits for the owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +51,30 @@ pub enum AnswerError {
     /// A question with options needs a choice; free text is for items without options.
     ChoiceNeeded,
     Record(RecordError),
+}
+
+impl fmt::Display for InboxError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::OptionCount => "a question needs two or three options",
+            Self::RecommendationOutside => "the recommendation is not one of the options",
+            Self::DuplicateId => "an inbox item with this id already exists",
+            Self::KindNeedsData => "this kind of inbox item lacks its data",
+            Self::EmptySubject => "the inbox item names nothing to decide on",
+        })
+    }
+}
+
+impl fmt::Display for AnswerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownItem => f.write_str("there is no such inbox item"),
+            Self::AlreadyAnswered => f.write_str("the inbox item is already answered"),
+            Self::BadChoice => f.write_str("the choice is not one of the options"),
+            Self::ChoiceNeeded => f.write_str("the question needs a choice among its options"),
+            Self::Record(e) => e.fmt(f),
+        }
+    }
 }
 
 /// The recorded word and the unit that may leave "waits for answer" (R-019).
@@ -261,6 +286,39 @@ mod tests {
 
     fn opts(n: usize) -> Vec<String> {
         (0..n).map(|i| format!("option {i}")).collect()
+    }
+
+    #[test]
+    fn refused_items_and_answers_are_told_in_plain_words() {
+        let items = [
+            (InboxError::OptionCount, "a question needs two or three options"),
+            (
+                InboxError::RecommendationOutside,
+                "the recommendation is not one of the options",
+            ),
+            (InboxError::DuplicateId, "an inbox item with this id already exists"),
+            (InboxError::KindNeedsData, "this kind of inbox item lacks its data"),
+            (InboxError::EmptySubject, "the inbox item names nothing to decide on"),
+        ];
+        for (error, words) in items {
+            assert_eq!(error.to_string(), words);
+        }
+        let answers = [
+            (AnswerError::UnknownItem, "there is no such inbox item"),
+            (AnswerError::AlreadyAnswered, "the inbox item is already answered"),
+            (AnswerError::BadChoice, "the choice is not one of the options"),
+            (
+                AnswerError::ChoiceNeeded,
+                "the question needs a choice among its options",
+            ),
+            (
+                AnswerError::Record(RecordError::NotOwnerAction),
+                "only the owner may give this word",
+            ),
+        ];
+        for (error, words) in answers {
+            assert_eq!(error.to_string(), words);
+        }
     }
 
     #[test]

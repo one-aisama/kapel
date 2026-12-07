@@ -24,7 +24,7 @@ impl Live {
     }
 
     /// The path as the link takes it: the home folder of the pages becomes the one the device names.
-    fn full(&self, device: &str, path: &str) -> Result<String, Refusal> {
+    pub(super) fn full(&self, device: &str, path: &str) -> Result<String, Refusal> {
         match path.strip_prefix(HOME) {
             Some(rest) if rest.is_empty() || rest.starts_with('/') => {
                 let home = self.listing(device, "").ok_or(Refusal::Unavailable)?;
@@ -76,6 +76,7 @@ impl NewProjectSource for Live {
             extra_connections: project.extra_connections.clone(),
             extra_devices: extra.collect::<Result<_, Refusal>>()?,
             system: project.system.clone(),
+            idea: project.idea.clone(),
         };
         self.act_saying(&Action::CreateProject { project: linked })?;
         let created = self.sessions().into_iter().find(|session| {
@@ -94,6 +95,7 @@ mod tests {
 
     use super::super::tests::live;
     use super::*;
+    use crate::data::projects::ProjectsSource;
 
     fn home() -> Result<Page, LinkError> {
         Ok(Page::Folders(Folders {
@@ -157,6 +159,7 @@ mod tests {
             extra_connections: vec!["e".to_owned()],
             extra: vec![("d".to_owned(), "/other".to_owned())],
             system: "s".to_owned(),
+            idea: "i".to_owned(),
         };
         assert_eq!(source.create_project(&project), Ok(String::new()));
         let linked = kapel_link::NewProject {
@@ -170,8 +173,22 @@ mod tests {
                 folder: "/other".to_owned(),
             }],
             system: "s".to_owned(),
+            idea: "i".to_owned(),
         };
         assert_eq!(*sent.borrow(), [Action::CreateProject { project: linked }]);
+    }
+
+    #[test]
+    fn an_existing_project_is_sent_with_its_full_folder() {
+        let (mut source, sent) = core(Vec::new());
+        assert_eq!(source.add_existing("~/p", "d", "c", "s"), Ok(()));
+        let added = Action::AddProject {
+            folder: "/h/p".to_owned(),
+            device: "d".to_owned(),
+            connection: "c".to_owned(),
+            system: "s".to_owned(),
+        };
+        assert_eq!(*sent.borrow(), [added]);
     }
 
     fn journal(project: &str, numbers: &[&str]) -> ProjectSessions {
@@ -221,7 +238,8 @@ mod tests {
             let (mut source, _) = live(home(), Err(error));
             let said = Refusal::Said(reason.clone());
             assert_eq!(source.create_folder("d", "/h", "a"), Err(said.clone()));
-            assert_eq!(source.create_project(&NewProject::default()), Err(said));
+            assert_eq!(source.create_project(&NewProject::default()), Err(said.clone()));
+            assert_eq!(source.add_existing("/h", "d", "c", "s"), Err(said));
         }
         let error = LinkError::Transport {
             reason: "down".to_owned(),

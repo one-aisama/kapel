@@ -1,14 +1,18 @@
 //! The rows of the connect and systems pages, folded from the journal (R-120, R-136, R-137, R-138).
 
+use kapel_core::pages::Refusal;
 use kapel_device::DeviceCard;
 use kapel_journal::Recorded;
-use kapel_link::{ConnectionRecordRow, ConnectionRow, DeviceRow, SystemRow};
+use kapel_link::{ConnectionRecordRow, ConnectionRow, DeviceDraft, DeviceRow, SystemRow};
 use kapel_project::{connections::project_connections, systemuse::users_of};
 use kapel_sessions::Registry;
 use kapel_system::connection::Connections;
 use kapel_system::envlink::Environments;
 use kapel_system::feed::Harness;
-use kapel_wire::{envjournal::role_uses, envsessions::open_sessions, systemword::systems_from_journal};
+use kapel_wire::{
+    connectionchoice::connection_choices, envjournal::role_uses, envsessions::open_sessions,
+    systemword::systems_from_journal,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One row for every device of the journal, withdrawn ones too, sorted by id; a device with a card in `cards` carries it.
@@ -49,6 +53,21 @@ pub fn devices(events: &[Recorded], cards: &[DeviceCard]) -> Vec<DeviceRow> {
     states.into_iter().map(row).collect()
 }
 
+/// Refuses a new device form with a blank field.
+pub(crate) fn filled(draft: &DeviceDraft) -> Result<(), Refusal> {
+    let fields = [
+        ("name", &draft.name),
+        ("address", &draft.address),
+        ("user", &draft.user),
+        ("key file path", &draft.key_path),
+        ("work folder", &draft.work_folder),
+    ];
+    match fields.iter().find(|(_, value)| value.trim().is_empty()) {
+        Some((field, _)) => Err(Refusal::Refused(format!("the {field} is blank"))),
+        None => Ok(()),
+    }
+}
+
 /// Whether `harness` on `device` cannot be used: the latest check of the device `local` found no Claude Code there.
 pub(crate) fn missing_here(events: &[Recorded], harness: &str, device: &str) -> bool {
     if harness != "claude_code" || device != "local" {
@@ -62,10 +81,17 @@ pub(crate) fn missing_here(events: &[Recorded], harness: &str, device: &str) -> 
     reason.is_some_and(|reasons| reasons.split(',').any(|reason| reason == "claude_missing"))
 }
 
+/// The model and the effort the owner chose for a connection; empty while none is chosen.
+pub(crate) fn chosen(events: &[Recorded], name: &str) -> (String, String) {
+    let (model, effort) = connection_choices(events).remove(name).unwrap_or_default();
+    (model.unwrap_or_default(), effort.unwrap_or_default())
+}
+
 /// One row for every environment that can be connected.
 pub fn connections(events: &[Recorded]) -> Vec<ConnectionRow> {
     let links = Environments::from_events(events);
     let (uses, open) = (role_uses(events), open_sessions(events));
+    let choices = connection_choices(events);
     Harness::CONNECTABLE
         .map(Harness::name)
         .into_iter()
@@ -75,6 +101,7 @@ pub fn connections(events: &[Recorded]) -> Vec<ConnectionRow> {
                 .filter(|held| held.environment == name && !held.project_archived)
                 .map(|held| &held.project)
                 .collect();
+            let (model, effort) = choices.get(name).cloned().unwrap_or_default();
             ConnectionRow {
                 name: name.into(),
                 connected: links.is_connected(name) && !missing_here(events, name, "local"),
@@ -83,9 +110,23 @@ pub fn connections(events: &[Recorded]) -> Vec<ConnectionRow> {
                 harness: name.into(),
                 device: String::new(),
                 login: String::new(),
+                model: model.unwrap_or_default(),
+                effort: effort.unwrap_or_default(),
             }
         })
         .collect()
+}
+
+/// The number of sessions not yet ended that run on the connection `name`.
+pub fn open_on_connection(sessions: &Registry, name: &str) -> u32 {
+    sessions
+        .list()
+        .into_iter()
+        .filter(|entry| {
+            entry.state.is_none_or(|state| !state.is_terminal()) && entry.record.connection.as_deref() == Some(name)
+        })
+        .map(|_| 1)
+        .sum()
 }
 
 /// One row for every connection the project lists, the primary first; none while it has no listing (R-140).
@@ -97,9 +138,6 @@ pub fn connection_records(events: &[Recorded], project: &str) -> Vec<ConnectionR
     let (added, sessions) = (Connections::from_events(events), Registry::from_events(events));
     let row = |name: &str| {
         let record = added.get(name);
-        let open = sessions.list().into_iter().filter(|entry| {
-            entry.state.is_none_or(|state| !state.is_terminal()) && entry.record.connection.as_deref() == Some(name)
-        });
         ConnectionRecordRow {
             name: name.to_string(),
             harness: record.map(|c| c.harness.clone()).unwrap_or_default(),
@@ -107,7 +145,7 @@ pub fn connection_records(events: &[Recorded], project: &str) -> Vec<ConnectionR
             device: record.map(|c| c.device.clone()).unwrap_or_default(),
             connected: record.is_some_and(|c| links.is_connected(&c.harness)),
             primary: name == listing.primary,
-            open_sessions: open.map(|_| 1).sum(),
+            open_sessions: open_on_connection(&sessions, name),
         }
     };
     listing.order().into_iter().map(row).collect()
@@ -115,7 +153,7 @@ pub fn connection_records(events: &[Recorded], project: &str) -> Vec<ConnectionR
 
 /// One row for every system, archived ones too, sorted by name.
 pub fn systems(events: &[Recorded]) -> Result<Vec<SystemRow>, String> {
-    let store = systems_from_journal(events).map_err(|error| format!("{error:?}"))?;
+    let store = systems_from_journal(events).map_err(|error| error.to_string())?;
     let rows = store.names().into_iter().filter_map(|name| {
         let entry = store.get(name)?;
         Some(SystemRow {
@@ -132,10 +170,10 @@ pub fn systems(events: &[Recorded]) -> Result<Vec<SystemRow>, String> {
 mod tests {
     use super::*;
     use crate::backend::Backend;
-    use crate::live::NoLive;
+    use crate::live::{Job, Live, NoLive};
     use kapel_core::core::Core;
-    use kapel_core::pages::{Pages, Refusal};
-    use kapel_link::{Action, Page, Query};
+    use kapel_core::pages::Pages;
+    use kapel_link::{Action, DeviceCheck, Page, Query};
     use kapel_project::connections::CONNECTIONS_SET;
     use kapel_system::connection::{Connection, added_event};
     use kapel_system::envlink::{LinkKind, link_event};
@@ -265,6 +303,8 @@ mod tests {
             harness: "claude_code".into(),
             device: String::new(),
             login: String::new(),
+            model: String::new(),
+            effort: String::new(),
         };
         assert_eq!(connections(core.events_after(0)), std::slice::from_ref(&row));
         core.record(link_event(LinkKind::Disconnected, "claude_code"))?;
@@ -291,7 +331,7 @@ mod tests {
         ]);
         assert_eq!(serde_json::to_value(systems(core.events_after(0))?)?, expected);
         put(&mut core, "p", "system_created", "center", None, json!({}))?;
-        assert!(systems(core.events_after(0)).is_err_and(|error| error.contains("Replay")));
+        assert!(systems(core.events_after(0)).is_err_and(|error| error.starts_with("event ")));
         Ok(())
     }
 
@@ -379,6 +419,78 @@ mod tests {
             row("a", "claude_code", "login-a", "d1", false),
         ];
         assert_eq!(connection_records(core.events_after(0), "p"), expected);
+        Ok(())
+    }
+
+    /// A stand-in probe that answers the drafted name as the processor.
+    struct Probe;
+
+    fn found(draft: &DeviceDraft) -> DeviceCheck {
+        DeviceCheck {
+            os: "linux".into(),
+            memory_mib: 2048,
+            processor: draft.name.clone(),
+            programs: vec!["git".into()],
+        }
+    }
+
+    impl Live for Probe {
+        fn check_device(&mut self, draft: &DeviceDraft) -> Result<DeviceCheck, Refusal> {
+            Ok(found(draft))
+        }
+
+        fn check_device_job(&mut self, draft: &DeviceDraft) -> Option<Job<Result<DeviceCheck, Refusal>>> {
+            let check = found(draft);
+            Some(Box::new(move || Ok(check)))
+        }
+
+        fn connect_device(&mut self, _core: &mut Core, draft: &DeviceDraft) -> Result<u64, Refusal> {
+            Ok(draft.name.len() as u64)
+        }
+    }
+
+    #[test]
+    fn a_filled_draft_is_probed_and_a_blank_field_is_refused() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-check-device-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut backend = Backend::new(Probe);
+        let draft = DeviceDraft {
+            name: "n".into(),
+            address: "a".into(),
+            user: "u".into(),
+            key_path: "k".into(),
+            work_folder: "w".into(),
+        };
+        let connect = Action::ConnectDevice { draft: draft.clone() };
+        let done = backend.act(&mut core, &connect);
+        assert!(done.is_ok_and(|done| done.seq == Some(1)));
+        let none = Backend::new(NoLive).act(&mut core, &connect);
+        assert!(matches!(none, Err(Refusal::Unavailable(_))), "{none:?}");
+        let query = Query::CheckDevice { draft: draft.clone() };
+        let expected = Ok(Page::DeviceCheck(found(&draft)));
+        assert_eq!(backend.page_at(&core, &query, 0), expected);
+        let later = backend.later_at(&core, &query).ok_or("no later page")?;
+        assert_eq!(later(), expected);
+        let none = Backend::new(NoLive).page_at(&core, &query, 0);
+        assert!(matches!(none, Err(Refusal::Unavailable(_))), "{none:?}");
+        let blanks: [fn(&mut DeviceDraft); 5] = [
+            |d| d.name.clear(),
+            |d| d.address = " ".into(),
+            |d| d.user.clear(),
+            |d| d.key_path.clear(),
+            |d| d.work_folder.clear(),
+        ];
+        for blank in blanks {
+            let mut draft = draft.clone();
+            blank(&mut draft);
+            let refused = backend.act(&mut core, &Action::ConnectDevice { draft: draft.clone() });
+            assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
+            let query = Query::CheckDevice { draft };
+            assert!(backend.later_at(&core, &query).is_none());
+            let refused = backend.page_at(&core, &query, 0);
+            assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
+        }
         Ok(())
     }
 }

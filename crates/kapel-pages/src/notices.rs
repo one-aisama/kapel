@@ -1,10 +1,14 @@
 //! The notifications window: items that wait for the owner, folded from the journal (R-124, R-139).
 
+use kapel_env::toolneed::tool_setting;
 use kapel_journal::Recorded;
 use kapel_link::{Notification, NotificationKind};
+use kapel_project::archive::archived;
+use kapel_sessions::oldestopen::oldest_open;
 use kapel_sessions::{Group, QUESTION_TOOL, Registry, sessions_by_state};
 use kapel_wire::inbox::waiting_from_events;
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 /// The start of the notification id of an inbox item for a held session request; the session number follows (R-006).
 const HELD_ITEM: &str = "inbox/owner-request/";
@@ -17,8 +21,19 @@ pub(crate) fn acknowledged(kind: &str) -> bool {
     )
 }
 
+/// Whether the inbox item tells of a tool a gate run could not install: the owner picks one of two answers.
+pub(crate) fn missing_tool(id: &str, kind: &str) -> bool {
+    id.starts_with("tool/") && kind == "device_needed"
+}
+
+/// Whether the inbox item tells of a history that cannot be read: its second answer builds without safety nets.
+pub(crate) fn unread_history(id: &str, kind: &str) -> bool {
+    id.starts_with("hot-spots-") && kind == "center_question"
+}
+
 /// The open inbox items first, then one item for every session that needs the owner. An item for a held request of
-/// such a session is not listed apart: the oldest of them gives the session's row its title.
+/// such a session is not listed apart: the oldest of them gives the session's row its title. The items of an archived
+/// project are not listed until it is returned (R-134).
 pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
     let mut items: Vec<Notification> = waiting_from_events(events)
         .into_iter()
@@ -33,6 +48,14 @@ pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
             let mut listed: Vec<String> = options.map_or_else(Vec::new, |o| {
                 o.iter().filter_map(Value::as_str).map(String::from).collect()
             });
+            let tool = missing_tool(&item.id, &item.kind);
+            if tool {
+                listed = vec!["Install the tool".into()];
+                let subject = data.and_then(|d| d.get("subject")).and_then(Value::as_str);
+                if subject.and_then(tool_setting).is_some() {
+                    listed.push("Switch the check off".into());
+                }
+            }
             let seen = listed.is_empty() && acknowledged(&item.kind);
             if seen {
                 listed.push("Seen".into());
@@ -42,7 +65,7 @@ pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
                 project: item.project,
                 kind: match item.kind.as_str() {
                     "usage_threshold" => NotificationKind::Usage,
-                    _ if seen => NotificationKind::Question,
+                    _ if seen || tool => NotificationKind::Question,
                     "view_question" | "center_question" | "stack_choice" | "plan_item_change" => {
                         NotificationKind::Question
                     }
@@ -51,7 +74,7 @@ pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
                     _ => NotificationKind::Other,
                 },
                 title: item.title,
-                session: None,
+                session: held_session(&item.id, &item.kind),
                 options: if item.kind == "plan_item_change" {
                     vec!["Yes".into(), "No".into()]
                 } else {
@@ -97,13 +120,56 @@ pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
             questions: Vec::new(),
         });
     }
+    fold_held_questions(&mut items, events);
+    let projects: BTreeSet<String> = items.iter().map(|item| item.project.clone()).collect();
+    let gone: BTreeSet<String> = projects.into_iter().filter(|p| archived(p, events)).collect();
+    items.retain(|item| !gone.contains(&item.project));
     items
+}
+
+/// The number of the session that asked, for an inbox item of a project question held for it (R-125).
+fn held_session(id: &str, kind: &str) -> Option<String> {
+    let asked = matches!(kind, "center_question" | "view_question");
+    let rest = id.strip_prefix(HELD_ITEM.trim_start_matches("inbox/"))?;
+    let number = rest.split('/').next().filter(|n| !n.is_empty())?;
+    asked.then(|| number.to_owned())
+}
+
+/// An inbox item of a held request whose session is not marked as needing the owner (it finished a turn and went on)
+/// is still the session's question when the oldest open request uses the question tool: it becomes the session's
+/// item, with no acknowledgement to offer.
+fn fold_held_questions(items: &mut Vec<Notification>, events: &[Recorded]) {
+    let mut at = 0;
+    while at < items.len() {
+        let rest = items[at].id.strip_prefix(HELD_ITEM);
+        let number = rest.and_then(|rest| rest.split('/').next()).map(str::to_owned);
+        if let Some(number) = number.filter(|n| oldest_open(events, n) == Some(QUESTION_TOOL)) {
+            let id = format!("session/{number}");
+            if items.iter().any(|item| item.id == id) {
+                items.remove(at);
+                continue;
+            }
+            let item = &mut items[at];
+            item.id = id;
+            item.kind = NotificationKind::Question;
+            item.session = Some(number);
+            item.options.clear();
+        }
+        at += 1;
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use kapel_core::core::Core;
+    use kapel_env::class::{Class, Element, ElementKind, Topic};
+    use kapel_env::package::{Package, Version};
+    use kapel_journal::Who;
+    use kapel_project::archive::{archive_project, return_project};
+    use kapel_project::card::{ProjectKind, register};
+    use kapel_project::registry::registration_event;
+    use kapel_system::store::SystemStore;
     use serde_json::json;
     use std::path::PathBuf;
 
@@ -200,6 +266,7 @@ mod tests {
             put(&mut core, "p", None, "inbox_item_added", item)?;
         }
         let items = notifications(core.events_after(0), 0);
+        assert_eq!(items[0].session.as_deref(), Some("9"));
         let got: Vec<_> = items
             .iter()
             .map(|n| (n.id.as_str(), n.kind.clone(), n.title.as_str()))
@@ -212,6 +279,68 @@ mod tests {
                 ("session/2", NotificationKind::Permission, security),
             ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_item_of_a_question_after_a_finished_turn_is_the_session_row_without_seen() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-notices-again-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        for kind in ["session_created", "session_init", "session_result", "session_init"] {
+            put(&mut core, "p", Some("11"), kind, json!({"role": "center"}))?;
+        }
+        let asked = json!({"tool": QUESTION_TOOL});
+        put(&mut core, "p", Some("11"), "permission_request", asked)?;
+        let item = json!({"id": "owner-request/11/241", "project": "p", "kind": "center_question", "title": "Which?"});
+        put(&mut core, "p", None, "inbox_item_added", item)?;
+        let items = notifications(core.events_after(0), 0);
+        let got: Vec<_> = items.iter().map(|n| (n.id.as_str(), n.options.len())).collect();
+        assert_eq!(got, [("session/11", 0)]);
+        assert_eq!(items[0].kind, NotificationKind::Question);
+        Ok(())
+    }
+
+    #[test]
+    fn the_items_of_an_archived_project_are_listed_again_after_its_return() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-notices-archive-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let package = Package {
+            version: Version(1),
+            elements: vec![Element {
+                id: "a".into(),
+                kind: ElementKind::Guard,
+                class: Class::Quality,
+                topic: Topic::Other,
+                enabled: true,
+                text: "x".into(),
+            }],
+            docs: vec![],
+        };
+        let reg = register(1, "p", ProjectKind::New, &package).map_err(|e| format!("{e:?}"))?;
+        let owner: Who = serde_json::from_value(json!({"role": "owner"}))?;
+        core.record(registration_event(&reg, owner.clone())?)?;
+        for project in ["p", "q"] {
+            let item = json!({"id": project, "project": project, "kind": "version_release", "title": "t"});
+            put(&mut core, project, None, "inbox_item_added", item)?;
+        }
+        for kind in ["session_created", "session_init"] {
+            put(&mut core, "p", Some("1"), kind, json!({}))?;
+        }
+        put(&mut core, "p", Some("1"), "permission_request", json!({"tool": "Bash"}))?;
+        let listed = |core: &Core| -> Vec<String> {
+            let items = notifications(core.events_after(0), 0);
+            items.into_iter().map(|n| n.id).collect()
+        };
+        let all = ["inbox/p", "inbox/q", "session/1"];
+        assert_eq!(listed(&core), all);
+        let archive = archive_project("p", core.events_after(0), owner.clone()).map_err(|e| format!("{e:?}"))?;
+        core.record(archive)?;
+        assert_eq!(listed(&core), ["inbox/q"]);
+        let back = return_project("p", core.events_after(0), owner, &SystemStore::default());
+        core.record(back.map_err(|e| format!("{e:?}"))?)?;
+        assert_eq!(listed(&core), all);
         Ok(())
     }
 }

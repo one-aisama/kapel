@@ -1,5 +1,6 @@
 //! Template steps kept in the journal: the step event, progress and recording (R-109).
 
+use crate::baselinelog::current;
 use crate::card::ProjectKind;
 use crate::registry::registry;
 use crate::rulescore::RulesCore;
@@ -10,6 +11,7 @@ use kapel_journal::{Event, Recorded, Who};
 use serde::Deserialize;
 
 const STEP_DONE: &str = "project_step_done";
+const CREATED: &str = "project_created";
 
 /// Builds the event of a passed step with `seq` 0; `Journal::append` assigns no number and writes `seq` as given.
 pub fn step_event(project: &str, step: Step, who: Who) -> Event {
@@ -36,8 +38,13 @@ pub fn progress(project: &str, events: &[Recorded]) -> Progress {
 }
 
 /// The number kept by the base version step event that `progress` counts.
-pub fn baseline(project: &str, events: &[Recorded]) -> Option<u32> {
+pub fn first_baseline(project: &str, events: &[Recorded]) -> Option<u32> {
     replay(project, events).baseline
+}
+
+/// The current baseline: the latest made one, else the number of the counted base version step event.
+pub fn baseline(project: &str, events: &[Recorded]) -> Option<u32> {
+    current(project, events)
 }
 
 /// The rules core kept by the Principles step event that `progress` counts.
@@ -101,23 +108,28 @@ fn replay(project: &str, events: &[Recorded]) -> Replay {
 }
 
 /// Why a step is not recorded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecordStepError {
     NotRegistered,
-    /// The template is for new projects only.
+    /// An existing project that the program did not add: the template is not run for it.
     ExistingProject,
     Step(StepError),
     /// The structure is tied to another baseline than the one the journal keeps.
     OtherBaseline,
 }
 
-/// Checks the next step of a new project; returns the event for the caller to append.
+/// Checks the next step of the project's template; returns the event for the caller to append.
+/// The project is a new one, or an existing one added by the program: its `project_created` event is in the journal.
 pub fn record(project: &str, events: &[Recorded], who: Who, evidence: &Evidence) -> Result<Event, RecordStepError> {
     let registered = registry(events).into_iter().find(|reg| reg.card.name == project);
+    let added = || {
+        let mut all = events.iter().map(Recorded::event);
+        all.any(|event| event.kind == CREATED && event.project == project)
+    };
     match registered.map(|reg| reg.card.kind) {
         None => Err(RecordStepError::NotRegistered),
-        Some(ProjectKind::Existing) => Err(RecordStepError::ExistingProject),
-        Some(ProjectKind::New) => {
+        Some(ProjectKind::Existing) if !added() => Err(RecordStepError::ExistingProject),
+        Some(ProjectKind::New | ProjectKind::Existing) => {
             let step = advance(&mut progress(project, events), evidence).map_err(RecordStepError::Step)?;
             if let Evidence::Structure { baseline: tied, .. } = *evidence
                 && baseline(project, events) != Some(tied)
@@ -188,6 +200,15 @@ mod tests {
         Ok(registration_event(&reg, who())?)
     }
 
+    /// The event the program writes when it adds a project.
+    fn created(name: &str) -> Event {
+        Event {
+            kind: CREATED.to_string(),
+            data: None,
+            ..step_event(name, Step::Description, who())
+        }
+    }
+
     /// Writes the events through a journal in a temp folder and reads them back.
     fn journaled(name: &str, events: Vec<Event>) -> Result<Vec<Recorded>, Box<dyn std::error::Error>> {
         let dir = std::env::temp_dir().join(format!("kapel-project-{name}-{}", std::process::id()));
@@ -205,13 +226,28 @@ mod tests {
 
     #[test]
     fn record_refuses_an_unknown_and_an_existing_project() -> Outcome {
-        let events = journaled("refusals", vec![registered(1, "old", ProjectKind::Existing)?])?;
+        // The creation event of another project does not count for "old".
+        let written = vec![registered(1, "old", ProjectKind::Existing)?, created("other")];
+        let events = journaled("refusals", written)?;
         let sample = Sample::sound();
         let [first, ..] = sample.evidence();
         let unknown = record("p", &events, who(), &first);
         assert_eq!(unknown, Err(RecordStepError::NotRegistered));
         let existing = record("old", &events, who(), &first);
         assert_eq!(existing, Err(RecordStepError::ExistingProject));
+        Ok(())
+    }
+
+    #[test]
+    fn record_accepts_an_existing_project_added_by_the_program() -> Outcome {
+        let mut written = vec![created("old"), registered(1, "old", ProjectKind::Existing)?];
+        let sample = Sample::sound();
+        for evidence in sample.evidence().iter().take(2) {
+            let events = journaled("added", written.clone())?;
+            written.push(record("old", &events, who(), evidence).map_err(|e| format!("{e:?}"))?);
+        }
+        let events = journaled("added-kept", written)?;
+        assert_eq!(progress("old", &events).next(), Some(Step::Requirements));
         Ok(())
     }
 
@@ -277,10 +313,10 @@ mod tests {
         let over = StepError::CoreOverLimit(CoreCheck { lines: 6, limit: 5 });
         let mut advanced = before.clone();
         assert!(!principles.passes());
-        assert_eq!(advance(&mut advanced, &principles), Err(over));
+        assert_eq!(advance(&mut advanced, &principles), Err(over.clone()));
         assert_eq!(advanced, before);
         let refused = record("p", &events, who(), &principles);
-        assert_eq!(refused, Err(RecordStepError::Step(over)));
+        assert_eq!(refused, Err(RecordStepError::Step(over.clone())));
 
         sample
             .settings
@@ -499,14 +535,26 @@ mod tests {
             }
             if evidence.step() == Step::Structure {
                 assert_eq!(baseline("p", &events), Some(1));
+                let made = crate::baselinelog::event("p", who.clone(), &events, "other", "what", "why");
+                journal.append(made.map_err(|e| format!("{e:?}"))?)?;
+                let events = read_all(&path)?.events;
+                assert_eq!(baseline("p", &events), Some(2));
                 let mut structure = sample.structure.clone();
+                structure.tie(1);
+                let old = Evidence::Structure {
+                    structure: &structure,
+                    baseline: 1,
+                };
+                let refused = record("p", &events, who.clone(), &old);
+                assert_eq!(refused, Err(RecordStepError::OtherBaseline));
                 structure.tie(2);
-                let other = Evidence::Structure {
+                let current = Evidence::Structure {
                     structure: &structure,
                     baseline: 2,
                 };
-                let refused = record("p", &events, who.clone(), &other);
-                assert_eq!(refused, Err(RecordStepError::OtherBaseline));
+                let event = record("p", &events, who.clone(), &current).map_err(|e| format!("{e:?}"))?;
+                journal.append(event)?;
+                continue;
             }
             let event = record("p", &events, who.clone(), evidence).map_err(|e| format!("{e:?}"))?;
             journal.append(event)?;

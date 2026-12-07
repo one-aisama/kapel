@@ -43,7 +43,7 @@ pub struct Rejected {
 /// Launches the executor session of a unit; the error is the reason it did not start.
 pub trait Executor {
     /// The kind and requirements of the unit's run; the error is why the run is refused (R-065, R-069).
-    fn needs(&self, _unit: &str) -> Result<(RunKind, Requirements), String> {
+    fn needs(&self, _unit: &str, _events: &[Recorded]) -> Result<(RunKind, Requirements), String> {
         Ok((RunKind::Short, Requirements::default()))
     }
 
@@ -162,7 +162,7 @@ pub fn start_line(
     if let Some(run) = queued_runs(core.events_after(0), project, unit).pop() {
         return start_waiting(core, project, executor, unit, run);
     }
-    let (run_kind, needs) = match executor.needs(unit) {
+    let (run_kind, needs) = match executor.needs(unit, core.events_after(0)) {
         Ok(needs) => needs,
         Err(reason) => {
             let run = next_run_id(core.events_after(0));

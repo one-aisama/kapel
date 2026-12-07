@@ -1,0 +1,6 @@
+name = "llm_app"
+group = "security"
+domain = { values = ["off", "on"] }
+default = "off"
+reason = "most projects do not build an application on a language model, so its risks are not checked unless the owner says so"
+norm = "owasp-llm"

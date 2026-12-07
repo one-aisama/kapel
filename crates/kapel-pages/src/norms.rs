@@ -18,11 +18,14 @@ fn is_off(value: &str) -> bool {
 }
 
 fn holder(element: &Element) -> Option<ClauseHolder> {
+    if element.kind.is_declaration() {
+        return None;
+    }
     let kind = match element.kind {
         ElementKind::Check => HolderKind::Check,
         ElementKind::Guard => HolderKind::Guard,
         ElementKind::Rule => HolderKind::Rule,
-        ElementKind::Setting | ElementKind::Norm => return None,
+        _ => return None,
     };
     let id = element.id.clone();
     Some(ClauseHolder { kind, id })
@@ -67,7 +70,7 @@ pub fn marked(
     let Some(name) = current_system(project, events) else {
         return Ok((Vec::new(), Vec::new()));
     };
-    let store = systems_from_journal(events).map_err(|e| Refusal::Refused(format!("{e:?}")))?;
+    let store = systems_from_journal(events).map_err(|e| Refusal::Refused(e.to_string()))?;
     let Some(entry) = store.get(&name) else {
         return Err(Refusal::Refused(format!("no system {name}")));
     };

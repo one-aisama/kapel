@@ -6,7 +6,8 @@ use kapel_core::core::{Core, CoreError};
 use kapel_journal::Recorded;
 use kapel_merge::version::{Channels, ReleaseEvent, Version, VersionError, Word};
 use kapel_model::Role;
-use kapel_reqs::ready::{NotReady, Ready, ready};
+use kapel_project::baselinelog;
+use kapel_reqs::ready::{NotReady, Ready, ready_on};
 use kapel_reqs::releaselog::latest_version_word;
 use kapel_word::Verdict;
 use serde_json::{Value, json};
@@ -107,7 +108,13 @@ pub fn release_version(
     let word = unused_word(core.events_after(0), project, *version)?;
     let outcome = next.release(Some(&word), version)?;
     let (kind, data) = match &outcome {
-        ReleaseEvent::Released { version } => (RELEASED, json!({"project": project, "version": version.to_string()})),
+        ReleaseEvent::Released { version } => {
+            let mut data = json!({"project": project, "version": version.to_string()});
+            if let Some(number) = baselinelog::current(project, core.events_after(0)) {
+                data["baseline"] = json!(number);
+            }
+            (RELEASED, data)
+        }
         ReleaseEvent::Declined { version, reason } => (
             DECLINED,
             json!({"project": project, "version": version.to_string(), "reason": reason}),
@@ -122,8 +129,10 @@ pub fn release_version(
 }
 
 /// Says from the journal as it is now whether the version is ready, so a later no is seen (R-042).
+/// A release made on an older baseline of the requirements is not ready (R-028).
 pub fn version_ready(core: &Core, project: &str, version: Version) -> Result<Ready, NotReady> {
-    ready(version, project, core.events_after(0))
+    let events = core.events_after(0);
+    ready_on(version, project, events, baselinelog::current(project, events))
 }
 
 /// The owner's answer a release record stands for; `None` if a field is missing or bad.
@@ -181,6 +190,11 @@ mod tests {
     use crate::base::draft_in;
     use crate::testdir::TestDir;
     use crate::word::record_word;
+    use kapel_env::package::{Package, Version as PackageVersion};
+    use kapel_project::card::{ProjectCard, ProjectKind, Registration};
+    use kapel_project::registry::registration_event;
+    use kapel_project::steplog::step_event;
+    use kapel_project::template::Step;
     use kapel_word::{OwnerWord, Subject, WordKind};
 
     type R = Result<(), Box<dyn std::error::Error>>;
@@ -216,6 +230,56 @@ mod tests {
             plan_change: None,
         };
         Ok(record_word(core, &word)?)
+    }
+
+    /// Registers the new project "p" and runs its steps up to the base version with baseline 1.
+    fn base_baseline(core: &mut Core) -> R {
+        let card = ProjectCard {
+            number: 1,
+            name: "p".into(),
+            kind: ProjectKind::New,
+            package: PackageVersion(1),
+        };
+        let package = Package {
+            version: PackageVersion(1),
+            elements: vec![],
+            docs: vec![],
+        };
+        let program = draft_in("p", "x", Role::Program, None, json!({})).who;
+        core.record(registration_event(&Registration { card, package }, program.clone())?)?;
+        let steps = [
+            Step::Description,
+            Step::Principles,
+            Step::Requirements,
+            Step::ViewConfirmation,
+        ];
+        for step in steps {
+            core.record(step_event("p", step, program.clone()))?;
+        }
+        let data = json!({"step": Step::BaseVersion, "baseline": 1});
+        core.record(draft_in("p", "project_step_done", Role::Program, None, data))?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_release_keeps_its_baseline_and_a_newer_baseline_makes_it_not_ready() -> R {
+        let (_dir, mut core, mut channels, v) = setup("baseline")?;
+        base_baseline(&mut core)?;
+        say(&mut core, "p", v, "yes", Some(Verdict::Yes), None)?;
+        let outcome = release_version(&mut core, "p", &mut channels, &v);
+        assert!(matches!(outcome, Ok(ReleaseAnswer::Ready(_))));
+        let released = core
+            .events_after(0)
+            .iter()
+            .map(|r| r.event())
+            .find(|e| e.kind == RELEASED);
+        let data = released.and_then(|e| e.data.as_ref());
+        assert_eq!(data.and_then(|d| d.get("baseline")), Some(&json!(1)));
+        assert!(version_ready(&core, "p", v).is_ok());
+        let made = json!({"number": 2, "requirements_sha256": "b", "what": "w", "why": "y"});
+        core.record(draft_in("p", "baseline_made", Role::Program, None, made))?;
+        assert_eq!(version_ready(&core, "p", v), Err(NotReady::OldBaseline));
+        Ok(())
     }
 
     #[test]

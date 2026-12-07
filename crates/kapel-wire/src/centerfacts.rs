@@ -1,23 +1,34 @@
 //! The task text of a center session: the preamble, the case, its unit, what the journal says and the answer format (R-091).
 
 use crate::centeranswer::ANSWER_FORMAT;
-use crate::centercase::{Case, CaseKind};
+use crate::centercase::{Case, CaseKind, dead_deps, fixed_conditions};
 use crate::centerplan::with_cuts;
+use crate::checkcmd::device_programs;
+use crate::declaredvalue::effective_settings;
 use crate::fixplan::with_fixes;
+use crate::outcomeview::with_outcomes;
 use crate::outlinecheck;
+use crate::safetynet::SAFETY_NET;
 use crate::settingslog::settings_from_events;
 use crate::subcentercase::escalation;
+use kapel_env::class::Class;
+use kapel_env::declared::{Domain, Value as Declared};
 use kapel_gate::fork::SmallEditLimits;
 use kapel_gate::reviewtask::ParentText;
 use kapel_journal::{Event, Recorded};
 use kapel_plan::PlanFile;
 use serde_json::Value;
+use std::collections::BTreeSet;
+
+/// Said by every prompt of a center session.
+pub const NO_SHELL: &str = "You have no shell: do not call Bash or PowerShell.";
 
 const PREAMBLE: &str = "You are the center of this project's build; one unit waits for you. \
 You only read and decide, the program carries the decision out.
 Decide one of:
 - rework: the executor works again with your note.
 - cut: split the unit into 2 or more smaller parts; the old unit is dropped.
+- wait: the unit waits for other units of the plan, where a rework is accepted.
 - withdraw: the unit is not needed; for an item that carries the owner's view only after the owner's word.
 - duplicate: the item of this unit duplicates another item of the plan; the unit is dropped.
 - ask: the owner, only about how the product is built, money, risk to data or security, or release of a version; \
@@ -25,7 +36,7 @@ set withdraw_item true to ask to withdraw the item of this unit.
 ";
 
 /// The kinds of events about a unit that the center reads.
-const KINDS: [&str; 20] = [
+const KINDS: [&str; 22] = [
     "executor_question",
     "executor_question_answered",
     "gate_result",
@@ -46,6 +57,8 @@ const KINDS: [&str; 20] = [
     "unit_stuck",
     "stuck_facts",
     "view_redirected",
+    "gate_step_output",
+    "unit_held",
 ];
 /// The kinds journaled under a fixed project name: the project of such an event is not compared.
 const FIXED_PROJECT: [&str; 4] = [
@@ -56,6 +69,22 @@ const FIXED_PROJECT: [&str; 4] = [
 ];
 const LAST_EVENTS: usize = 20;
 const LINE_CHARS: usize = 2000;
+
+/// The line of one event, at most LINE_CHARS long; a step output loses its front, so that its end stays.
+fn event_line(e: &Event) -> String {
+    let mut data = e.data.clone().unwrap_or_default();
+    loop {
+        let line = format!("{} {data}", e.kind);
+        let over = line.chars().count().saturating_sub(LINE_CHARS);
+        let output = data["output"].as_str().unwrap_or_default();
+        if over == 0 || e.kind != "gate_step_output" || output.is_empty() {
+            return line.chars().take(LINE_CHARS).chain(['\n']).collect();
+        }
+        // JSON writes a character as at most 6, so this drops at most a few characters more than needed.
+        let kept: String = output.chars().skip(over.div_ceil(6)).collect();
+        data["output"] = Value::String(kept);
+    }
+}
 
 /// One line for each of the last events about the unit, in journal order.
 fn journal_lines(events: &[Recorded], project: &str, unit: &str) -> String {
@@ -73,15 +102,7 @@ fn journal_lines(events: &[Recorded], project: &str, unit: &str) -> String {
         named && KINDS.contains(&kind) && (e.project == project || FIXED_PROJECT.contains(&kind))
     };
     let back = events.iter().rev().map(Recorded::event);
-    let mut lines: Vec<String> = back
-        .filter(about)
-        .take(LAST_EVENTS)
-        .map(|e| {
-            let data = e.data.as_ref().unwrap_or(&Value::Null);
-            let line = format!("{} {data}", e.kind);
-            line.chars().take(LINE_CHARS).chain(['\n']).collect()
-        })
-        .collect();
+    let mut lines: Vec<String> = back.filter(about).take(LAST_EVENTS).map(event_line).collect();
     lines.reverse();
     lines.concat()
 }
@@ -130,6 +151,94 @@ fn edit_part(events: &[Recorded], project: &str, plan: &PlanFile, case: &Case) -
     )
 }
 
+/// The refusal of a refused counter signal, or the action that is due for the center to carry out (R-090).
+fn signal_part(events: &[Recorded], case: &Case) -> String {
+    if !matches!(case.kind, CaseKind::CounterRefused | CaseKind::CounterDue) {
+        return String::new();
+    }
+    let signal = events.iter().map(Recorded::event).find(|e| e.seq == case.seq);
+    let data = signal.and_then(|e| e.data.as_ref()).unwrap_or(&Value::Null);
+    let said = if case.kind == CaseKind::CounterDue {
+        format!(
+            "Counter {} reached its threshold: count {}, threshold {}.\n\
+             Carry out its recorded action: {}\nThen answer with what you did.",
+            case.unit,
+            data["count"],
+            data["threshold"],
+            data["action"].as_str().unwrap_or_default()
+        )
+    } else {
+        format!(
+            "Counter {} reached its threshold and its action was refused: {}",
+            case.unit,
+            data["result"].as_str().unwrap_or_default()
+        )
+    };
+    said + "\nThis case accepts only DECISION: answer.\n"
+}
+
+/// The file of a safety-net case, the unit it held and what to answer (R-111).
+fn safety_net_part(events: &[Recorded], case: &Case) -> String {
+    if case.kind != CaseKind::SafetyNet {
+        return String::new();
+    }
+    let held = events.iter().map(Recorded::event).find(|e| e.seq == case.seq);
+    let unit = held.and_then(|e| e.unit.as_deref()).unwrap_or_default();
+    let file = &case.unit;
+    format!(
+        "The file {file} has no safety net: unit {unit} is held.\n\
+         Answer DECISION: compose with the units that add tests at this file; \
+         each test must fail if the file's present behaviour changes.\n\
+         The program adds the plan item '{SAFETY_NET} {file}'. Only compose is accepted.\n"
+    )
+}
+
+/// The version of a declined-version case, the owner's reason and what to answer (R-081).
+fn declined_part(events: &[Recorded], case: &Case) -> String {
+    if case.kind != CaseKind::DeclinedVersion {
+        return String::new();
+    }
+    let declined = events.iter().map(Recorded::event).find(|e| e.seq == case.seq);
+    let data = declined.and_then(|e| e.data.as_ref()).unwrap_or(&Value::Null);
+    format!(
+        "Version {}\nThe owner's reason: {}\n\
+         The owner said no to this version; decide whether something is to be corrected.\n\
+         This case accepts only DECISION: answer, then {{\"text\":\"why nothing is changed\"}}.\n",
+        data["version"].as_str().unwrap_or_default(),
+        data["reason"].as_str().unwrap_or_default()
+    )
+}
+
+/// The dependency that was dropped or deferred behind a unit, and what to decide (R-031).
+fn dependency_part(events: &[Recorded], project: &str, plan: &PlanFile, case: &Case) -> String {
+    if case.kind != CaseKind::DependencyDropped {
+        return String::new();
+    }
+    let view = with_outcomes(&with_cuts(plan, events, project), events, project);
+    let dead = dead_deps(events, project, &view, &case.unit).into_iter();
+    let names: Vec<String> = dead.filter(|(_, seq)| *seq == case.seq).map(|(dep, _)| dep).collect();
+    format!(
+        "Unit {} waits for {}, which is dropped or deferred: it would stay blocked for ever.\n\
+         Decide: withdraw, cut or ask.\n",
+        case.unit,
+        names.join(", ")
+    )
+}
+
+/// The fixed conditions that the give-out check refused a unit for, and what to decide (R-035).
+fn refused_part(events: &[Recorded], case: &Case) -> String {
+    if case.kind != CaseKind::GiveOutRefused {
+        return String::new();
+    }
+    let refused = events.iter().map(Recorded::event).find(|e| e.seq == case.seq);
+    let named = refused.map(fixed_conditions).unwrap_or_default().into_iter();
+    let lines: String = named.map(|(condition, why)| format!("{condition}: {why}\n")).collect();
+    format!(
+        "Unit {} is not given out, and waiting cannot change this:\n{lines}Decide: cut, withdraw or ask.\n",
+        case.unit
+    )
+}
+
 /// The counter signals of the project since its last call of a center, one line each (R-090).
 fn counter_part(events: &[Recorded], project: &str) -> String {
     let mine = || events.iter().map(Recorded::event).filter(|e| e.project == project);
@@ -156,6 +265,48 @@ fn counter_part(events: &[Recorded], project: &str) -> String {
     format!("Counter signals since your last call:\n{lines}")
 }
 
+/// The quality settings the center may change and the checks it may mark; empty when there are none (R-144, R-089).
+fn quality_part(events: &[Recorded], project: &str) -> String {
+    let mut text = String::new();
+    // Settings that cannot be told are not offered for a change.
+    let all = effective_settings(events, project).unwrap_or_default();
+    let quality = all.into_iter().map(|e| e.setting).filter(|s| s.class == Class::Quality);
+    let lines: String = quality
+        .map(|s| {
+            let value = match s.current {
+                Declared::Number(number) => number.to_string(),
+                Declared::Text(word) => word,
+                Declared::Words(words) => words.join(" "),
+            };
+            let allowed = match s.declaration.domain {
+                Domain::Values(list) => list.join(", "),
+                Domain::Number => "a number".to_string(),
+                Domain::Words => "a list of words".to_string(),
+            };
+            format!("{}: {value} (allowed: {allowed})\n", s.declaration.name)
+        })
+        .collect();
+    if !lines.is_empty() {
+        text += &format!("Quality settings you may change:\n{lines}");
+    }
+    let own = events.iter().filter(|r| r.event().project == project);
+    let own: Vec<Recorded> = own.cloned().collect();
+    let checks: BTreeSet<String> = kapel_metrics::check_counts(&own).triggers.into_iter().collect();
+    if !checks.is_empty() {
+        let ids: Vec<String> = checks.into_iter().collect();
+        text += &format!("Checks you may mark as did not help: {}\n", ids.join(", "));
+    }
+    text
+}
+
+/// What a session is told about the programs a check may start with; empty when the list is.
+pub fn programs_note(programs: &str) -> String {
+    if programs.is_empty() {
+        return String::new();
+    }
+    format!("\nA check or gate command starts with a program of this device; programs on this device: {programs}\n")
+}
+
 /// The whole task of a fresh center session about one case.
 pub fn case_prompt(
     events: &[Recorded],
@@ -165,7 +316,8 @@ pub fn case_prompt(
     parents: &[ParentText],
     folder: &str,
 ) -> String {
-    let mut text = format!("{PREAMBLE}\nCase: {}\n", case.kind.name());
+    let programs = programs_note(&device_programs());
+    let mut text = format!("{PREAMBLE}{NO_SHELL}\n{programs}\nCase: {}\n", case.kind.name());
     if let Some(unit) = plan.units.iter().find(|u| u.id == case.unit) {
         text += &format!("Unit {}: {}\nWhat: {}\n", unit.id, unit.title, unit.what);
         text += &format!("Files: {}\nSize: {}\n", unit.files.join(", "), unit.size);
@@ -196,7 +348,13 @@ pub fn case_prompt(
     text += &question_part(events, case);
     text += &no_rule_part(events, case);
     text += &edit_part(events, project, plan, case);
+    text += &signal_part(events, case);
+    text += &safety_net_part(events, case);
+    text += &declined_part(events, case);
+    text += &dependency_part(events, project, plan, case);
+    text += &refused_part(events, case);
     text += &counter_part(events, project);
+    text += &quality_part(events, project);
     if let Some(said) = escalation(events, project, case) {
         text += &format!("A sub-center could not decide this case and escalated it:\n{said}\n");
     }
@@ -208,15 +366,44 @@ pub fn case_prompt(
 mod tests {
     use super::*;
     use crate::base::draft_in;
+    use crate::helpwire::record_trigger;
+    use crate::newprojectrecord::fixtures::{package, system};
+    use crate::projectlife::switch_project_system;
+    use crate::systemword::{Asked, create_system};
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
+    use kapel_env::change::Actor;
+    use kapel_env::class::{Element, ElementKind};
+    use kapel_journal::Who;
     use kapel_model::Role;
+    use kapel_project::card::{ProjectKind, register};
+    use kapel_project::registry::registration_event;
+    use kapel_system::record::Author;
     use serde_json::json;
 
     const PLAN: &str = "wave=1
 settings={cut_target_lines=77}
 item=[{id='P-1',title='the item',wave=1,view=true},{id='P-2',title='the other',wave=1}]
 unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs'],size=55,check='the check'}]";
+
+    #[test]
+    fn the_case_prompt_names_the_programs_of_the_device_unless_there_are_none() -> Result<(), String> {
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::Stuck,
+            seq: 1,
+        };
+        let text = case_prompt(&[], "mine", &plan, &case, &[], "/code");
+        let want = format!(
+            "A check or gate command starts with a program of this device; programs on this device: {}\n",
+            device_programs()
+        );
+        assert!(text.contains(&want), "{text}");
+        assert!(text.contains(NO_SHELL), "{text}");
+        assert_eq!(programs_note(""), "");
+        Ok(())
+    }
 
     #[test]
     fn the_parts_are_present_in_order() -> Result<(), Box<dyn std::error::Error>> {
@@ -232,7 +419,7 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
         });
         let text = case_prompt(&[], "mine", &plan, &case, &parents, "/code");
         let mut rest = text.as_str();
-        let parts = "You are the center|waits for you|only read and decide|rework:|cut:|withdraw:|owner's word|duplicate:|\
+        let parts = "You are the center|waits for you|only read and decide|rework:|cut:|wait:|withdraw:|owner's word|duplicate:|\
             ask:|set withdraw_item true|Case: rolled_back|Unit U-1: the title|What: the what|Files: a.rs, b.rs|\
             Size: 55|Check: the check|Cut target: 77|Plan item P-1: the item|Owner's view: yes|Other plan items:\nP-2: the other\n|\
             Parent R-1: first|Parent R-2: second|Code: /code|## Answer";
@@ -339,6 +526,34 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
     }
 
     #[test]
+    fn a_safety_net_case_names_the_file_and_the_held_unit_and_asks_to_compose() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = TestDir::new("centerfacts", "safetynet")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let data = json!({"spot": "src/a.rs"});
+        let held = core.record(draft_in("mine", "safety_net_held", Role::Program, Some("U-1"), data))?;
+        let case = Case {
+            unit: "src/a.rs".to_string(),
+            kind: CaseKind::SafetyNet,
+            seq: held.event().seq,
+        };
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        for part in [
+            "Case: safety_net\n",
+            "The file src/a.rs",
+            "unit U-1 is held",
+            "DECISION: compose with the units that add tests at this file",
+            "each test must fail if the file's present behaviour changes",
+            "The program adds the plan item 'Safety net: src/a.rs'",
+            "Only compose is accepted",
+        ] {
+            assert!(text.contains(part), "{part}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn the_journal_part_has_the_last_events_of_this_unit_and_project() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("centerfacts", "journal")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
@@ -395,6 +610,40 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
     }
 
     #[test]
+    fn a_failed_gate_step_shows_its_step_and_the_end_of_its_output() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "stepoutput")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let output = format!("{}the last words", "noise\n".repeat(1000));
+        let data = json!({"step": "clippy", "exit": 101, "output": output});
+        core.record(draft_in("mine", "gate_step_output", Role::Program, Some("U-1"), data))?;
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::Stuck,
+            seq: 1,
+        };
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        let line = text
+            .lines()
+            .find(|l| l.starts_with("gate_step_output "))
+            .ok_or("no line")?;
+        assert!(line.ends_with(r#"the last words","step":"clippy"}"#), "{line}");
+        assert!((1900..=LINE_CHARS).contains(&line.chars().count()), "{line}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_hold_of_a_unit_is_among_the_facts() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "held")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let data = json!({"failures": 3});
+        core.record(draft_in("mine", "unit_held", Role::Program, Some("U-1"), data))?;
+        let got = journal_lines(core.events_after(0), "mine", "U-1");
+        assert_eq!(got, "unit_held {\"failures\":3}\n");
+        Ok(())
+    }
+
+    #[test]
     fn counter_signals_ride_on_the_next_call_of_the_project() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("centerfacts", "counters")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
@@ -431,6 +680,56 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
         )?;
         let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
         assert!(text.contains(&format!("{heading}counter c3: 1 of 1, action a\n")));
+        Ok(())
+    }
+
+    #[test]
+    fn only_quality_settings_and_triggered_checks_are_listed() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "quality")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let who = |role| Who {
+            role,
+            session: Some("s1".into()),
+            env: None,
+            model: None,
+        };
+        let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
+        let asked = Asked {
+            project: "mine",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let mut web = system();
+        for (name, class) in [("tls", Class::Security), ("log", Class::Quality)] {
+            let text = format!(
+                "name = '{name}'\ngroup = 'net'\ndomain = {{ values = ['off', 'on'] }}\ndefault = 'off'\nreason = 'r'"
+            );
+            web.package.elements.push(Element {
+                id: name.into(),
+                kind: ElementKind::Setting,
+                class,
+                text,
+                ..package().elements.remove(0)
+            });
+        }
+        create_system(&mut core, asked, web).map_err(|e| format!("{e:?}"))?;
+        let card = register(1, "mine", ProjectKind::New, &package()).map_err(|e| format!("{e:?}"))?;
+        core.record(registration_event(&card, who(Role::Owner))?)?;
+        assert_eq!(quality_part(core.events_after(0), "mine"), "");
+        switch_project_system(&mut core, "mine", who(Role::Owner), "web")?;
+        for (project, check) in [("mine", "style"), ("mine", "style"), ("other", "leaks")] {
+            record_trigger(&mut core, project, check)?;
+        }
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::Stuck,
+            seq: 1,
+        };
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        let want = "Quality settings you may change:\nlog: off (allowed: off, on)\n\
+            Checks you may mark as did not help: style\nCode: /code\n";
+        assert!(text.contains(want), "{text}");
         Ok(())
     }
 }

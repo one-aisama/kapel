@@ -118,8 +118,11 @@ impl NewProjectSource for Sample {
             tokens: Vec::new(),
             links,
             system: project.system.clone(),
+            networked: false,
+            types_not_checked: Vec::new(),
             sessions_total: Some(1),
             jobs_total: Some(0),
+            hot_spots: Vec::new(),
         };
         // A typed folder that is not there yet is created with the project.
         for folder in &info.folders {
@@ -152,6 +155,7 @@ mod tests {
             extra_connections: vec!["codex-1".to_owned()],
             extra: vec![("console-linux".to_owned(), "~/builds".to_owned())],
             system: "Standard build".to_owned(),
+            idea: String::new(),
         };
         let created = sample.create_project(&draft);
         let sessions = sample.sessions();

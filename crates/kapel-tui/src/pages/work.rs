@@ -1,6 +1,7 @@
-//! The page of one work: title, state, section path, owner's word, attempt and journal; removal, postponing, the word and remarks (R-127).
+//! The page of one work: title, state, section path, owner's word, attempt and journal; removal, postponing, the word, remarks and violation reports (R-127, R-087).
 
 use crate::app::{App, Edit, EditKind};
+use crate::data::Refusal;
 use crate::data::card::{Section, Work as Item, WorkState};
 use crate::draw::rows::{kv, kv_styled};
 use crate::draw::view::{View, hints};
@@ -9,13 +10,20 @@ use crate::text::{fill, t};
 use crate::theme;
 
 mod attempt;
+mod finished;
 mod journal;
+
+/// The entry kind of a violation report: this page has no use of its own for it.
+const VIOLATION: EditKind = EditKind::UsageAction;
 
 /// The name of a state.
 fn label(state: WorkState) -> String {
     t(match state {
         WorkState::Active => "card.work_active",
         WorkState::Waiting => "card.work_waiting",
+        WorkState::Stuck => "card.work_stuck",
+        WorkState::WaitsAnswer => "card.work_waits_answer",
+        WorkState::WaitsRun => "card.work_waits_run",
         WorkState::Removed => "card.work_removed",
         WorkState::Postponed => "card.work_postponed",
         WorkState::New => "card.work_new",
@@ -47,7 +55,10 @@ impl PageImpl for Work {
         };
         let structure = app.source.structure(project);
         let Some((path, found)) = find(&structure.parts, work) else {
-            return View::default();
+            return match finished::find(app, project, work) {
+                Some(done) => finished::view(app, project, &done),
+                None => View::default(),
+            };
         };
         let word = match &found.note {
             Some(note) => kv(&t("card.detail_word"), note),
@@ -70,9 +81,18 @@ impl PageImpl for Work {
                 ("d", &t("card.hint_postpone")),
                 ("o", &t("card.hint_word")),
                 ("n", &t("card.hint_remark")),
+                ("x", &t("card.hint_violation")),
+                ("Enter", &t("card.hint_attempt")),
                 ("Esc", &t("card.hint_back")),
             ]),
             ..View::default()
+        }
+    }
+
+    fn enter(&self, app: &mut App, win: &Win) {
+        if let Page::Work { project, work } = &win.page {
+            let (project, unit) = (project.clone(), work.clone());
+            app.open(Page::Attempt { project, unit });
         }
     }
 
@@ -80,6 +100,12 @@ impl PageImpl for Work {
         let Page::Work { project, work } = &win.page else {
             return;
         };
+        if key == 'x' {
+            return enter_text(app, VIOLATION, "card.detail_violation_entry");
+        }
+        if finished::find(app, project, work).is_some() {
+            return;
+        }
         let state = match key {
             'o' => return enter_text(app, EditKind::Override, "card.detail_word_entry"),
             'n' => return enter_text(app, EditKind::Remark, "card.detail_remark_entry"),
@@ -98,6 +124,9 @@ impl PageImpl for Work {
             return;
         };
         let text = text.trim();
+        if kind == VIOLATION {
+            return report(app, project, work, text);
+        }
         if text.is_empty() {
             return;
         }
@@ -113,8 +142,21 @@ impl PageImpl for Work {
                 }
                 Err(_) => app.say(t("card.detail_remark_refused")),
             },
-            EditKind::NewFolder | EditKind::Limit => {}
+            EditKind::NewFolder | EditKind::Limit | EditKind::RoleModel | EditKind::UsageAction => {}
         }
+    }
+}
+
+/// Reports the entry `<rule id> <what happened>` about this unit.
+fn report(app: &mut App, project: &str, unit: &str, entry: &str) {
+    let parts = entry.split_once(char::is_whitespace);
+    let Some((rule, text)) = parts.map(|(rule, text)| (rule, text.trim_start())) else {
+        return app.say(t("card.detail_violation_usage"));
+    };
+    match app.source.report_violation(project, rule, unit, text) {
+        Ok(()) => app.say(t("card.detail_violation_sent")),
+        Err(Refusal::Said(why)) => app.say(why),
+        Err(_) => app.say(t("card.detail_violation_refused")),
     }
 }
 
@@ -226,5 +268,45 @@ mod tests {
         assert_eq!(tree[4], ["Retry delivery".to_owned(), t("card.work_new")]);
         // The next part follows, so the new work stayed inside the section.
         assert_eq!(tree[5][0], "Reports");
+    }
+
+    #[test]
+    fn enter_opens_the_attempt_page_of_a_live_work_and_shows_the_hint() {
+        let mut app = opened();
+        let hint = t("card.hint_attempt");
+        assert!(render_text(&mut app, 100, 20).contains(&hint));
+        press(&mut app, &[KeyCode::Enter]);
+        let page = app.win().map(|w| w.page.clone());
+        let unit = "contact-channels".to_owned();
+        assert_eq!(
+            page,
+            Some(Page::Attempt {
+                project: "crm-sync".to_owned(),
+                unit
+            })
+        );
+        press(&mut app, &[KeyCode::Esc]);
+        assert!(matches!(app.win().map(|w| &w.page), Some(Page::Work { .. })));
+    }
+
+    #[test]
+    fn a_finished_work_ignores_the_state_and_text_keys() {
+        let mut app = sample_app();
+        let before = app.source.structure("shop-bot");
+        app.open(Page::Work {
+            project: "shop-bot".to_owned(),
+            work: "U-11".to_owned(),
+        });
+        press(
+            &mut app,
+            &[
+                KeyCode::Char('s'),
+                KeyCode::Char('d'),
+                KeyCode::Char('o'),
+                KeyCode::Char('n'),
+            ],
+        );
+        assert!(app.toast.is_none() && app.edit.is_none());
+        assert_eq!(app.source.structure("shop-bot"), before);
     }
 }

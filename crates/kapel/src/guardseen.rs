@@ -19,7 +19,7 @@ pub(crate) fn denied(core: &mut Core, tag: &Tag, project: &str, reason: &str) {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::drive::Feed;
@@ -31,10 +31,13 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    const ASKING: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
-        echo '{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}'
-        echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}'
-    ;; esac; done"#;
+    const ASKING: &str = concat!(
+        "serve\non\t\"type\":\"user\"\tprint\t",
+        r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}"#,
+        "\nthen\tprint\t",
+        r#"{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}"#,
+        "\n"
+    );
 
     const PROJECT: &str = r#"
         name = "demo"
@@ -65,8 +68,7 @@ mod tests {
             let mut core = Core::open(&dir.join(format!("journal-{deny}.jsonl")))?;
             // The first call recovers a restart: it comes before any session of this run exists.
             feed.signals(&mut core);
-            let mut launching = crate::sessiontask::tests::launching("sh")?;
-            launching.args = vec!["-c".into(), ASKING.into()];
+            let mut launching = crate::sessiontask::tests::launching_script(ASKING)?;
             // A center with no desk: the end of its turn starts no second turn.
             launching.tag.record.role = Role::Center;
             launching.rule = Box::new(move |_| {

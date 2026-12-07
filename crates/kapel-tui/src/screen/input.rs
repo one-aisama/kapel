@@ -210,6 +210,50 @@ mod tests {
         }
     }
 
+    /// A stand-in link with one open question that refuses every answer.
+    struct Refusing;
+
+    impl kapel_link::Link for Refusing {
+        fn page(&mut self, _: &kapel_link::Query) -> Result<kapel_link::Page, kapel_link::LinkError> {
+            let ask = kapel_link::OpenAsk {
+                notification: "i".to_owned(),
+                tool: "run".to_owned(),
+                line: "ls".to_owned(),
+                questions: vec![kapel_link::Ask {
+                    question: "one?".to_owned(),
+                    options: vec!["a".to_owned()],
+                    multi: false,
+                }],
+            };
+            Ok(kapel_link::Page::Conversation(kapel_link::Conversation {
+                session: "1".to_owned(),
+                entries: Vec::new(),
+                first: 0,
+                total: 0,
+                open: true,
+                busy: false,
+                ask: Some(ask),
+                continued_as: None,
+            }))
+        }
+
+        fn act(&mut self, _: &kapel_link::Action) -> Result<kapel_link::Done, kapel_link::LinkError> {
+            Err(kapel_link::LinkError::Refused {
+                reason: "no such question".to_owned(),
+            })
+        }
+    }
+
+    #[test]
+    fn the_reason_of_a_refused_answer_is_shown() {
+        let mut app = App::new(Box::new(crate::live::Live::new(Box::new(Refusing))));
+        app.session = Some("1".to_owned());
+        app.home = false;
+        press(&mut app, KeyCode::Char('1'));
+        assert_eq!(app.toast.as_deref(), Some("no such question"));
+        assert!(shown(&mut app).1.contains("no such question"));
+    }
+
     #[test]
     fn a_message_appears_with_its_reply() {
         let mut app = sample_app();

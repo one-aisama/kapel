@@ -3,7 +3,7 @@
 use crate::centeranswer::About;
 use crate::centerapply::{ApplyError, record_decision};
 use crate::centercase::{Case, CaseKind};
-use crate::inbox::record_item;
+use crate::inbox::{record_item, waiting_from_events};
 use crate::status::record_move_in;
 use kapel_core::core::Core;
 use kapel_journal::State;
@@ -43,6 +43,13 @@ pub fn apply_ask(
         change,
     )?;
     core.batch(|core| {
+        let held = waiting_from_events(core.events_after(0))
+            .iter()
+            .any(|i| i.id.starts_with("held-") && i.project == project && i.waits_unit.as_deref() == Some(unit));
+        if held {
+            let reason = format!("the owner already has the question about unit {unit}: cut the unit or withdraw it");
+            return Err(ApplyError::Refused(reason));
+        }
         let status = State::from_events(core.events_after(0)).status_in(project, unit);
         let data = json!({"outcome": "ask", "question": question, "options": options,
             "recommended": recommended, "withdraw_item": change == Some(PlanChange::Withdraw),
@@ -113,7 +120,6 @@ mod tests {
     use crate::base::draft_in;
     use crate::centercase::{CaseKind, open_cases};
     use crate::centerreply::{Reply, handle_answer};
-    use crate::inbox::waiting_from_events;
     use crate::testdir::TestDir;
     use UnitStatus::{InList, Running, Stuck, WaitsAnswer};
     use kapel_journal::Recorded;
@@ -269,6 +275,24 @@ mod tests {
             .and_then(|e| e.data.clone());
         assert_eq!(added.map(|d| d["subject"].clone()), Some(json!("P-2")));
         assert!(all().any(|e| e.kind == "center_decision"));
+        Ok(())
+    }
+
+    #[test]
+    fn an_ask_is_refused_while_the_held_item_waits() -> R {
+        let (_dir, mut core, plan, case) = with_case("held", &[])?;
+        let kind = InboxKind::CenterQuestion;
+        let mut item = InboxItem::new("held-web-U-1-1", "web", kind, "Held", "U-1").map_err(|e| format!("{e:?}"))?;
+        item.waits_unit = Some("U-1".to_string());
+        record_item(&mut core, &item)?;
+        let before = core.events_after(0).len();
+        let refused = ask(&mut core, &plan, &case, 2, About::View, None);
+        let reason = "the owner already has the question about unit U-1: cut the unit or withdraw it";
+        assert_eq!(refused, Err(ApplyError::Refused(reason.to_string())));
+        assert_eq!(core.events_after(0).len(), before);
+        let answered = json!({"item_id": item.id, "unit_to_release": "U-1"});
+        core.record(draft_in("kapel", "inbox_item_answered", Role::Owner, None, answered))?;
+        assert_eq!(ask(&mut core, &plan, &case, 2, About::View, None), Ok(()));
         Ok(())
     }
 

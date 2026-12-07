@@ -29,6 +29,11 @@ pub trait ProjectsSource {
         Vec::new()
     }
 
+    /// Registers the project that the folder of the device already holds (R-142).
+    fn add_existing(&mut self, _folder: &str, _device: &str, _connection: &str, _system: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
     /// Moves the project with this name to the archive.
     fn archive_project(&mut self, _name: &str) -> Result<(), Refusal> {
         Err(Refusal::Unavailable)

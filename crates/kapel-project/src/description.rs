@@ -14,7 +14,13 @@ pub struct Description {
     pub constraints: Vec<String>,
     /// What is marked as unclear instead of being guessed.
     pub unclear: Vec<Unclear>,
+    /// The kinds of the project that pick its code rules; none for a small tool.
+    #[serde(default)]
+    pub kinds: Vec<String>,
 }
+
+/// The kind names a project may have; the code rules apply by them.
+pub const KINDS: [&str; 4] = ["ui", "database", "api", "web"];
 
 /// A scenario and the way to check it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,7 +38,7 @@ pub struct Unclear {
 }
 
 /// One finding about a description; an index is a position in its list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Problem {
     MissingTask,
     MissingGoal,
@@ -46,6 +52,8 @@ pub enum Problem {
     UnclearWithoutQuestion(usize),
     /// The unclear entry does not have 2 or 3 non-blank options.
     UnclearOptionCount(usize),
+    /// A kind name that is not one of `KINDS`.
+    UnknownKind(String),
 }
 
 fn blank(text: &str) -> bool {
@@ -87,6 +95,8 @@ impl Description {
                 found.push(Problem::UnclearOptionCount(index));
             }
         }
+        let unknown = self.kinds.iter().filter(|kind| !KINDS.contains(&kind.as_str()));
+        found.extend(unknown.map(|kind| Problem::UnknownKind(kind.clone())));
         found
     }
 }
@@ -111,6 +121,7 @@ mod tests {
                 question: "where are tasks kept?".into(),
                 options: vec!["a file".into(), "a database".into()],
             }],
+            kinds: vec![],
         }
     }
 
@@ -137,6 +148,22 @@ mod tests {
         check(|d| d.out_of_scope = vec![" ".into()], &[Problem::MissingBoundaries]);
         check(|d| d.scenarios.clear(), &[Problem::MissingScenarios]);
         check(|d| d.constraints = vec!["\t".into()], &[Problem::MissingConstraints]);
+    }
+
+    #[test]
+    fn an_unknown_kind_is_reported_with_its_name() {
+        check(|d| d.kinds = vec!["ui".into(), "api".into()], &[]);
+        check(
+            |d| d.kinds = vec!["ui".into(), "gui".into()],
+            &[Problem::UnknownKind("gui".into())],
+        );
+    }
+
+    #[test]
+    fn an_old_description_without_kinds_still_parses() -> Result<(), toml::de::Error> {
+        let old = "task = \"t\"\ngoal = \"g\"\nin_scope = []\nout_of_scope = []\nscenarios = []\nconstraints = []\nunclear = []";
+        assert!(toml::from_str::<Description>(old)?.kinds.is_empty());
+        Ok(())
     }
 
     #[test]

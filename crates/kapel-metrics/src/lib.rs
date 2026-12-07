@@ -1,4 +1,4 @@
-//! Metrics computed from the journal: the catalogue of 20 metrics and the value type (R-105).
+//! Metrics computed from the journal: the catalogue of 24 metrics and the value type (R-105, R-153).
 
 pub mod branch;
 pub mod catalogue;
@@ -10,6 +10,7 @@ pub mod helpshare;
 pub mod load;
 pub mod plan;
 pub mod projshare;
+pub mod release;
 pub mod rules;
 pub mod settings;
 pub mod shortrun;
@@ -34,6 +35,8 @@ pub mod kind {
     pub const SNAPSHOT_RED: &str = "snapshot_red";
     /// A merge moves the main branch; merges with no state at all mean the branch was not checked.
     pub const MAIN_MOVE_STARTED: &str = "main_move_started";
+    /// A version released to the fast channel; data `version` and `commit`.
+    pub const VERSION_PUBLISHED: &str = "version_published";
     pub const VERSION_RELEASED: &str = "version_released";
     /// A release judged bad and rolled back.
     pub const VERSION_RESTORED: &str = "version_restored";
@@ -65,6 +68,8 @@ pub mod kind {
     /// wrapper is named by `who.env`). The event also makes its session known to loaded rules, so a session without a
     /// usable rules_loaded event shows 'no data'.
     pub const SESSION_STARTED: &str = "session_started";
+    /// Data `test` (name) and `on` (true: taken out of the gate, false: released).
+    pub const TEST_QUARANTINED: &str = "test_quarantined";
 }
 pub use branch::{MainState, failed_release_share, green_share, green_share_known, mean_recovery, recovery_times};
 pub use catalogue::{MetricId, MetricValue};
@@ -72,11 +77,12 @@ pub use context::{ContextSize, context_size, context_sizes, largest_context};
 pub use cost::{CostRole, TokenRecord, UnitCost, unit_cost, unmerged_run_share};
 pub use freshness::{CodemapTimes, Freshness, code_map_staleness, codemap_times, freshness};
 pub use helpshare::{CheckCounts, check_counts, did_not_help_share, overall_did_not_help};
-pub use load::{RunSpan, device_load, run_spans};
+pub use load::{RunSpan, device_load, run_spans, tests_out_of_gate};
 pub use plan::{
     PlanChange, Window, count_kind, guard_triggers, items_without_parent, owner_appeals, plan_growth, plan_volatility,
 };
 pub use projshare::{finished_runs, project_share};
+pub use release::{ReleaseMetrics, release_metrics};
 pub use rules::{
     LoadedRules, RulesLoaded, loaded_rules, never_loaded, rule_violations, rules_loaded, total_violations,
     violated_rules,

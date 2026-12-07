@@ -2,6 +2,7 @@
 
 pub mod info;
 pub mod jobs;
+pub mod journal;
 pub mod linkpick;
 pub mod sessions;
 pub mod settings;
@@ -17,22 +18,27 @@ use ratatui::crossterm::event::KeyEvent;
 use std::any::type_name;
 
 /// The names of the tabs, in their order.
-const NAMES: [&str; 6] = [
+const NAMES: [&str; 7] = [
     "card.tab_state",
     "card.tab_sessions",
     "card.tab_structure",
     "card.tab_jobs",
     "card.tab_info",
     "card.tab_settings",
+    "card.tab_journal",
 ];
 
 type Hints = &'static [(&'static str, &'static str)];
 
 /// The keys of every tab before the common ones: a key and the key of its word.
-const OWN_HINTS: [Hints; 6] = [
+const OWN_HINTS: [Hints; 7] = [
     &[("↑↓", "card.hint_scroll")],
     &[("↑↓", "card.hint_select"), ("Enter", "card.hint_session")],
-    &[("↑↓", "card.hint_select"), ("Enter", "card.hint_work")],
+    &[
+        ("↑↓", "card.hint_select"),
+        ("Enter", "card.hint_work"),
+        ("v", "card.hint_view"),
+    ],
     &[("↑↓", "card.hint_select"), ("Enter", "card.hint_job")],
     &[("↑↓", "card.hint_scroll")],
     &[
@@ -41,6 +47,7 @@ const OWN_HINTS: [Hints; 6] = [
         ("e", "card.hint_effort"),
         ("c", "card.hint_links"),
     ],
+    &[("↑↓", "card.hint_select"), ("Enter", "card.hint_not_helped")],
 ];
 
 /// The keys that work on every tab.
@@ -50,7 +57,7 @@ const COMMON_HINTS: Hints = &[
     ("Esc", "card.hint_back"),
 ];
 
-/// The implementation of a tab with its name; the tabs are State, Sessions, Structure, Jobs, Information, Settings.
+/// The implementation of a tab with its name; the tabs are State, Sessions, Structure, Jobs, Information, Settings, Journal.
 fn tab(index: usize) -> (&'static dyn PageImpl, &'static str) {
     match index {
         0 => (&state::State, type_name::<state::State>()),
@@ -58,7 +65,8 @@ fn tab(index: usize) -> (&'static dyn PageImpl, &'static str) {
         2 => (&structure::Structure, type_name::<structure::Structure>()),
         3 => (&jobs::Jobs, type_name::<jobs::Jobs>()),
         4 => (&info::Info, type_name::<info::Info>()),
-        _ => (&settings::Settings, type_name::<settings::Settings>()),
+        5 => (&settings::Settings, type_name::<settings::Settings>()),
+        _ => (&journal::Journal, type_name::<journal::Journal>()),
     }
 }
 
@@ -165,7 +173,15 @@ mod tests {
     #[test]
     fn the_tabs_have_their_names_in_order() {
         set_lang(Lang::En);
-        let names = ["State", "Sessions", "Structure", "Jobs", "Information", "Settings"];
+        let names = [
+            "State",
+            "Sessions",
+            "Structure",
+            "Jobs",
+            "Information",
+            "Settings",
+            "Journal",
+        ];
         assert_eq!(view_of(&card()).tabs, names);
     }
 
@@ -228,7 +244,7 @@ mod tests {
 
     #[test]
     fn every_tab_has_its_own_stub() {
-        let names: std::collections::BTreeSet<_> = (0..6).map(|i| tab(i).1).collect();
-        assert_eq!(names.len(), 6);
+        let names: std::collections::BTreeSet<_> = (0..7).map(|i| tab(i).1).collect();
+        assert_eq!(names.len(), 7);
     }
 }

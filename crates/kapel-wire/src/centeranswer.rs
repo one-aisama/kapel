@@ -7,7 +7,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// Tells the center how to write the final text that [`parse_decision`] reads.
-pub const ANSWER_FORMAT: &str = r#"Your final text is your decision: the first line is `DECISION: <variant>` (only GAP, RESEARCH and END_WAVE lines may come before it), then one JSON object and nothing after it.
+pub const ANSWER_FORMAT: &str = r#"Your final text is your decision: the first line is `DECISION: <variant>` (only GAP, RESEARCH, END_WAVE, SETTING, NOT_HELPED and VIOLATION lines may come before it), then one JSON object and nothing after it.
+
+The check of a unit, of a cut part and of an edit is one command that the program starts as it is (for example `cargo test -p parser`), never a sentence; prose belongs in what. A cut part may leave its check out to inherit the check of the cut unit.
 
 Do the unit again; the note is not blank:
 DECISION: rework
@@ -18,9 +20,13 @@ A part may also state needs, a string holding a JSON object with the fields os, 
 DECISION: cut
 {"reason":"two things in one unit","parts":[{"title":"parser","what":"read the line","files":["src/parse.rs"],"size":60,"check":"cargo test"},{"title":"wiring","what":"call the parser","files":["src/lib.rs"],"size":40,"check":"cargo test"}]}
 
-Only for a case of kind uncomposed, which accepts only compose or ask: compose the units of the plan item, 1 or more, each with the fields of a part of a cut:
+Only for a case of kind uncomposed, which accepts only compose or ask, and for a case of kind declined_version, which accepts compose or answer: compose the units of the plan item (for a declined version, of its correction), 1 or more, each with the fields of a part of a cut:
 DECISION: compose
 {"units":[{"title":"parser","what":"read the line","files":["src/parse.rs"],"size":60,"check":"cargo test"}]}
+
+Make the unit wait for other units of the plan, where a rework of the unit is accepted: after lists 1 or more unit ids; the reason is not blank:
+DECISION: wait
+{"after":["U-2"],"reason":"it calls the parser that U-2 adds"}
 
 Withdraw the unit; the reason is not blank:
 DECISION: withdraw
@@ -35,7 +41,7 @@ DECISION: ask
 {"question":"which store?","options":["a file","the journal"],"recommended":1,"withdraw_item":false}
 Two more fields of ask may be added. "about" is what the question is about: "view" (the default), "stack", "money", "risk" or "security_loosening"; for security_loosening the owner answers yes or no, so the options may be left out. "change" proposes to change the item of this unit: "withdraw", "defer" or "override"; with it the options may be left out. "withdraw_item":true means "change":"withdraw" and is refused with another change.
 
-Only for a case of kind question, which accepts only answer or ask: answer the executor's question; the text is not blank:
+Only for a case of kind question, which accepts only answer or ask, for a case of kind counter_refused, which accepts only answer, for a case of kind counter_due, which accepts only answer, and for a case of kind declined_version, which accepts compose or answer: answer the executor's question, state what you decided about the refused counter action, state what you did about the due counter action or say why nothing is changed for the declined version; the text is not blank:
 DECISION: answer
 {"text":"keep the old name"}
 
@@ -44,6 +50,7 @@ DECISION: edit
 {"small":true,"title":"bounds check","what":"check the index","files":["src/parse.rs"],"size":9,"check":"cargo test"}
 
 You do not make process rules. A gap in the rules found during this work is written before the DECISION line, one line each, with a title and the rule it is a gap in; it becomes a plan item, and while the item is open the existing rule holds. A gap that changes how the product is built is also asked of the owner with DECISION: ask:
+In a GAP line the rule is `R-` and three digits taken from the requirements (for example R-014), never a name or a word; a gap in no numbered rule is not written as a GAP.
 GAP: {"title":"no rule for a check that fails at random","rule":"R-014"}
 
 A research sub-session is asked for before the DECISION line, one line each, with a question that is not blank and relies_on, the id of the plan item or requirement it relies on:
@@ -51,6 +58,17 @@ RESEARCH: {"question":"which parsers read this format?","relies_on":"R-016"}
 
 The end of the started wave is asked for before the DECISION line, with at most one line holding a reason that is not blank:
 END_WAVE: {"reason":"the rest of the wave waits for the next plan"}
+
+A quality setting of the project is changed before the DECISION line, one line each, with the name of the setting, the value (a text, a number or a list of words) and a reason that is not blank; a security setting is changed only by the owner:
+SETTING: {"name":"mutants","value":"off","reason":"the runs are too slow on this device"}
+
+A check that did not help is marked before the DECISION line, one line each, with the id of the check and a reason that is not blank; each mark belongs to one time the check found something:
+NOT_HELPED: {"check":"style","reason":"it reported a line that is correct"}
+
+A violation of a text rule that you found is recorded before the DECISION line, one line each, with the id of a rule of the project's system, the place and who broke it, none blank:
+VIOLATION: {"rule":"no-unwrap","place":"src/parse.rs","who":"executor"}
+If the rule cannot be checked mechanically, add both "clarified" (the new rule text) and "reason" (why it cannot be checked mechanically), none blank; never one without the other:
+VIOLATION: {"rule":"no-unwrap","place":"src/lib.rs","who":"executor","clarified":"no unwrap outside tests","reason":"which code is a test needs judgement"}
 "#;
 
 /// What an ask of the center is about (R-017).
@@ -74,6 +92,8 @@ pub struct Part {
     pub files: Vec<String>,
     /// Estimated added lines of code and tests.
     pub size: u32,
+    /// Blank (or left out) means the check of the cut unit (R-058).
+    #[serde(default)]
     pub check: String,
     /// What a run of the part needs, as a JSON object text (R-065).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -90,6 +110,11 @@ pub enum Decision {
     Cut {
         reason: String,
         parts: Vec<Part>,
+    },
+    /// The unit waits for the units of `after` (R-031).
+    Wait {
+        after: Vec<String>,
+        reason: String,
     },
     Withdraw {
         reason: String,
@@ -141,6 +166,13 @@ struct Compose {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Wait {
+    after: Vec<String>,
+    reason: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Withdraw {
     reason: String,
 }
@@ -183,6 +215,13 @@ pub fn parse_decision(text: &str) -> Result<Decision, String> {
             })
         }
         "DECISION: cut" => cut(object(rest)?),
+        "DECISION: wait" => {
+            let Wait { after, reason } = object(rest)?;
+            Ok(Decision::Wait {
+                after,
+                reason: filled("reason", reason)?,
+            })
+        }
         "DECISION: withdraw" => {
             let Withdraw { reason } = object(rest)?;
             Ok(Decision::Withdraw {
@@ -202,6 +241,9 @@ pub fn parse_decision(text: &str) -> Result<Decision, String> {
                 return Err("a compose needs at least 1 unit".to_string());
             }
             all_whole(&units)?;
+            if let Some(index) = units.iter().position(|u| u.check.trim().is_empty()) {
+                return Err(format!("part {index}: the check is blank"));
+            }
             Ok(Decision::Compose { units })
         }
         "DECISION: ask" => ask(object(rest)?),
@@ -218,7 +260,7 @@ pub fn parse_decision(text: &str) -> Result<Decision, String> {
             Ok(Decision::Edit(mark))
         }
         other => Err(format!(
-            "the first line must be `DECISION: rework`, `DECISION: cut`, `DECISION: withdraw`, `DECISION: duplicate`, `DECISION: compose`, `DECISION: ask`, `DECISION: answer` or `DECISION: edit`, got `{other}`"
+            "the first line must be `DECISION: rework`, `DECISION: cut`, `DECISION: wait`, `DECISION: withdraw`, `DECISION: duplicate`, `DECISION: compose`, `DECISION: ask`, `DECISION: answer` or `DECISION: edit`, got `{other}`"
         )),
     }
 }
@@ -253,7 +295,7 @@ fn all_whole(parts: &[Part]) -> Result<(), String> {
 }
 
 fn whole(part: &Part) -> Result<(), String> {
-    let texts = [("title", &part.title), ("what", &part.what), ("check", &part.check)];
+    let texts = [("title", &part.title), ("what", &part.what)];
     for (field, text) in texts {
         filled(field, text.clone())?;
     }
@@ -368,10 +410,9 @@ mod tests {
         assert_eq!(parse_decision(&text), Ok(Decision::Cut { reason, parts }));
         refused(&[&cut_text(" ", &[part("a", 1), part("b", 1)])], "reason is blank");
         refused(&[&cut_text("r", &[part("a", 1)])], "at least 2 parts");
-        let spoils: [(Spoil, &str); 7] = [
+        let spoils: [(Spoil, &str); 6] = [
             (|p| p.title = " ".to_string(), "title is blank"),
             (|p| p.what.clear(), "what is blank"),
-            (|p| p.check = "\t".to_string(), "check is blank"),
             (|p| p.files.clear(), "files must"),
             (|p| p.files.push(" ".to_string()), "files must"),
             (|p| p.size = 0, "size is 0"),
@@ -393,6 +434,14 @@ mod tests {
         assert_eq!(parse_decision(&text(&units)), Ok(Decision::Compose { units }));
         refused(&[&text(&[])], "at least 1 unit");
         refused(&[&text(&[part("a", 1), part("b", 0)])], "part 1: the size is 0");
+        let mut blank = part("b", 1);
+        blank.check = " ".to_string();
+        refused(&[&text(&[part("a", 1), blank])], "part 1: the check is blank");
+        let left_out = r#"{"units":[{"title":"t","what":"w","files":["a.rs"],"size":1}]}"#;
+        refused(
+            &[&format!("DECISION: compose\n{left_out}")],
+            "part 0: the check is blank",
+        );
     }
 
     #[test]
@@ -401,6 +450,22 @@ mod tests {
         assert_eq!(check_cut(&parts, 101), Ok(()));
         let got = check_cut(&parts, 100);
         assert!(matches!(&got, Err(e) if e.contains("part 1")), "{got:?}");
+    }
+
+    #[test]
+    fn the_answer_format_says_what_a_check_and_a_gap_rule_are() {
+        let keys = [
+            "is one command that the program starts as it is",
+            "never a sentence; prose belongs in what",
+            "may leave its check out to inherit the check of the cut unit",
+            "the rule is `R-` and three digits",
+            "a gap in no numbered rule is not written as a GAP",
+            "for a case of kind counter_due, which accepts only answer",
+            "state what you did about the due counter action",
+        ];
+        for key in keys {
+            assert!(ANSWER_FORMAT.contains(key), "{key}");
+        }
     }
 
     #[test]
@@ -416,6 +481,7 @@ mod tests {
             "rework",
             "cut",
             "compose",
+            "wait",
             "withdraw",
             "duplicate",
             "ask",
@@ -424,6 +490,15 @@ mod tests {
         ];
         let want = variants.map(|v| format!("DECISION: {v}"));
         assert_eq!(read, want);
+    }
+
+    #[test]
+    fn a_wait_is_read_and_a_bad_one_refused() {
+        let (after, reason) = (vec!["U-2".to_string()], "later".to_string());
+        let text = "DECISION: wait\n{\"after\":[\"U-2\"],\"reason\":\"later\"}";
+        assert_eq!(parse_decision(text), Ok(Decision::Wait { after, reason }));
+        refused(&[&text.replace("later", " ")], "reason is blank");
+        refused(&[&text.replace("}", ",\"note\":\"x\"}")], "bad decision JSON");
     }
 
     #[test]

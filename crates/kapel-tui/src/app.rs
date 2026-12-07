@@ -21,6 +21,8 @@ pub enum EditKind {
     Remark,
     NewFolder,
     Limit,
+    RoleModel,
+    UsageAction,
 }
 
 /// A text entry in progress: what it edits, the key of its label and the text.
@@ -35,6 +37,7 @@ pub struct Edit {
 #[derive(Default)]
 pub struct PageStates {
     pub new_project: NewProjectDraft,
+    pub add_existing: NewProjectDraft,
     pub new_session: NewSessionForm,
     pub device_form: DeviceForm,
     pub folders: Browse,
@@ -133,7 +136,7 @@ impl App {
 
     /// Makes the session with this id the work area; an unknown id changes nothing.
     pub fn open_session(&mut self, id: &str) {
-        if self.source.sessions().iter().any(|s| s.id == id) {
+        if self.find_session(id).is_some() {
             self.stack.clear();
             self.show_session(id.to_owned());
         }
@@ -146,8 +149,20 @@ impl App {
     }
 
     pub fn cur_session(&self) -> Option<SessionInfo> {
-        let id = self.session.as_deref()?;
-        self.source.sessions().into_iter().find(|s| s.id == id)
+        self.find_session(self.session.as_deref()?)
+    }
+
+    fn find_session(&self, id: &str) -> Option<SessionInfo> {
+        self.sessions_with(Some(id)).into_iter().find(|s| s.id == id)
+    }
+
+    /// Outside sessions are asked for only when the id is of one.
+    pub(crate) fn sessions_with(&self, id: Option<&str>) -> Vec<SessionInfo> {
+        if id.is_some_and(|id| id.starts_with("outside/")) {
+            self.source.all_sessions()
+        } else {
+            self.source.sessions()
+        }
     }
 
     /// The session picker, with the selection on the current session.
@@ -161,7 +176,7 @@ impl App {
 
     /// Steps to the next or previous session of the source, round its ends.
     pub fn switch_session(&mut self, step: isize) {
-        let mut all = self.source.sessions();
+        let mut all = self.sessions_with(self.session.as_deref());
         if all.is_empty() {
             return;
         }

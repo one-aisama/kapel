@@ -1,6 +1,7 @@
 //! The start of one hosted session: what it is started with and what it shows (R-005, R-010).
 
 use crate::transcript::Transcripts;
+use crate::winfiles;
 use kapel_claude::Incoming;
 use kapel_claude::outgoing::HookSpec;
 use kapel_claude::session::{Answer, Rule, Session, SessionError};
@@ -11,6 +12,7 @@ use kapel_sessions::{
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -62,6 +64,8 @@ pub struct Launching {
     pub pin: Option<Pin>,
     /// What the rule wants journaled; the session task drains it.
     pub notes: Notes,
+    /// The working directory of the program; None keeps the current one.
+    pub folder: Option<PathBuf>,
 }
 
 /// What a session showed: a stream line, or its end with the error text, if any.
@@ -99,12 +103,21 @@ pub enum Command {
     Say(String, Reply),
     /// The owner's reply to the oldest open request; the `Reply` gets the outcome.
     Answer(OwnerReply, Reply),
+    /// The owner stops the running turn (R-125); the `Reply` gets the outcome.
+    Interrupt(Reply),
     Close,
 }
 
 /// Starts the process of a session and sends it the first prompt.
 pub(crate) async fn start(l: Launching) -> Result<Session, String> {
-    let started = Session::start(&l.program, &l.args, &l.hooks, &[], l.rule).await;
+    let mut args = l.args;
+    // A local Windows command line is too short for the long texts (R-133); ssh has its own files.
+    if cfg!(windows) && Path::new(&l.program).file_stem().is_none_or(|stem| stem != "ssh") {
+        let dir = std::env::temp_dir().join("kapel-args");
+        let tag = format!("{}.{}", std::process::id(), l.tag.record.number);
+        args = winfiles::short_args(&args, &dir, &tag)?;
+    }
+    let started = Session::start_in(&l.program, &args, &l.hooks, &[], l.rule, l.folder.as_deref()).await;
     let mut session = started.map_err(|e| e.to_string())?;
     session.send_user_message(&l.prompt).await.map_err(|e| e.to_string())?;
     Ok(session)
@@ -293,6 +306,7 @@ pub(crate) async fn run(
     let error = loop {
         // A command cancels `next()`. `Send` is only sent between turns (after a result line),
         // when `next()` is not in the middle of answering a request; `Say` writes only then too. `Answer` comes within a turn,
+        // as `Interrupt` may,
         // while the session waits for it: `next()` then waits for the next line in a channel
         // receive, and cancelling that loses no line. `next()` also suspends while it writes a
         // rule's answer to another request; that is one short line into a pipe the harness reads.
@@ -330,6 +344,10 @@ pub(crate) async fn run(
                         emit(Seen::Answered);
                     }
                     drop(reply.send(outcome.map_err(|e| e.to_string())));
+                }
+                Some(Command::Interrupt(reply)) => {
+                    let outcome = session.interrupt().await.map_err(|e| e.to_string());
+                    drop(reply.send(outcome));
                 }
                 Some(Command::Close) | None => break None,
             },
@@ -392,7 +410,7 @@ pub(crate) async fn run(
     emit(Seen::Closed(error));
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::testdir::TestDir;
@@ -404,12 +422,56 @@ pub(crate) mod tests {
     /// The upper limit of a wait for a session event; generous for a loaded machine.
     const LIMIT: Duration = Duration::from_secs(120);
 
-    const STAND_IN: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
+    /// The shell stand-in that Unix tests of other modules build on.
+    const SHELL_STAND_IN: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
         echo '{"type":"system","subtype":"init","session_id":"s","model":"m","claude_code_version":"2.0","capabilities":["a"]}'
         echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"done"}'
     ;; esac; done"#;
 
-    pub(crate) fn launching(program: &str) -> Result<Launching, kapel_sessions::SessionError> {
+    const INIT: &str = r#"{"type":"system","subtype":"init","session_id":"s","model":"m","claude_code_version":"2.0","capabilities":["a"]}"#;
+
+    fn result(text: &str) -> String {
+        format!(r#"{{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"{text}"}}"#)
+    }
+
+    /// Installs the stand-in claude with `script` into a new folder; returns its path.
+    fn stand_in(script: &str) -> std::io::Result<std::path::PathBuf> {
+        static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let count = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let folder = std::env::temp_dir().join(format!("kapel-sessiontask-{}-{count}", std::process::id()));
+        std::fs::create_dir_all(&folder)?;
+        crate::standin::install(&folder, "claude", script)
+    }
+
+    /// A stand-in that answers each user message once the file `gate` is there.
+    pub(crate) fn launching_gated(gate: &std::path::Path) -> Result<Launching, Box<dyn std::error::Error>> {
+        let wait = format!("wait-file\t{}", gate.display());
+        let script = format!(
+            "serve\non\tmore\t{wait}\nthen\tprint\t{}\non\t\"type\":\"user\"\t{wait}\nthen\tprint\t{}\n",
+            result("heard"),
+            result("done")
+        );
+        launching_script(&script)
+    }
+
+    /// A launching whose program is the stand-in installed from `script`.
+    pub(crate) fn launching_script(script: &str) -> Result<Launching, Box<dyn std::error::Error>> {
+        let mut l = launching("no-such-program")?;
+        l.program = stand_in(script)?.to_string_lossy().into_owned();
+        Ok(l)
+    }
+
+    pub(crate) fn launching(program: &str) -> Result<Launching, Box<dyn std::error::Error>> {
+        let script = format!(
+            "serve\non\t\"type\":\"user\"\tprint\t{INIT}\nthen\tprint\t{}\n",
+            result("done")
+        );
+        // Other test modules replace the arguments with a shell script: on Unix `sh` stays a shell.
+        let (program, args) = match program {
+            "sh" if cfg!(unix) => ("sh".into(), vec!["-c".into(), SHELL_STAND_IN.into()]),
+            "sh" => (stand_in(&script)?.to_string_lossy().into_owned(), Vec::new()),
+            other => (other.into(), Vec::new()),
+        };
         let new = NewSession {
             device: "device-a".into(),
             folder: "folder".into(),
@@ -424,12 +486,13 @@ pub(crate) mod tests {
             package_version: "1".into(),
         };
         Ok(Launching {
+            folder: None,
             tag: Tag {
                 record: SessionRecord::new(new, system, "7".into())?,
                 unit: "U-001".into(),
             },
-            program: program.into(),
-            args: vec!["-c".into(), STAND_IN.into()],
+            program,
+            args,
             hooks: Vec::new(),
             rule: Box::new(|_| None),
             prompt: "go".into(),
@@ -442,10 +505,17 @@ pub(crate) mod tests {
         tokio::runtime::Builder::new_current_thread().enable_all().build()
     }
 
+    fn block_limited<T>(
+        future: impl std::future::Future<Output = Result<T, Box<dyn std::error::Error>>>,
+    ) -> Result<T, Box<dyn std::error::Error>> {
+        let limit = std::time::Duration::from_secs(30);
+        runtime()?.block_on(async { tokio::time::timeout(limit, future).await })?
+    }
+
     #[test]
     fn a_started_session_gets_the_prompt_and_answers() -> Result<(), Box<dyn std::error::Error>> {
         let l = launching("sh")?;
-        runtime()?.block_on(async {
+        block_limited(async {
             let mut session = start(l).await?;
             assert!(matches!(session.next().await, Some(Ok(Incoming::Init { .. }))));
             let result = session.next().await;
@@ -456,9 +526,49 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_launching_script_starts_and_answers_the_user_line() -> Result<(), Box<dyn std::error::Error>> {
+        let script = format!(
+            "serve\non\t\"type\":\"user\"\tprint\t{INIT}\nthen\tprint\t{}\n",
+            result("done")
+        );
+        let l = launching_script(&script)?;
+        block_limited(async {
+            let mut session = start(l).await?;
+            assert!(matches!(session.next().await, Some(Ok(Incoming::Init { .. }))));
+            let result = session.next().await;
+            assert!(matches!(result, Some(Ok(Incoming::Result { text, .. })) if text == "done"));
+            session.close().await?;
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_launching_folder_is_the_working_folder_of_the_program() -> Result<(), Box<dyn std::error::Error>> {
+        let mut l = launching_script("note-args\nserve\non\t\"type\":\"user\"\tprint\tx\n")?;
+        let seen = std::path::PathBuf::from(format!("{}.seen", l.program));
+        let folder = std::env::temp_dir().join(format!("kapel-folder-{}", std::process::id()));
+        std::fs::create_dir_all(&folder)?;
+        l.folder = Some(folder.clone());
+        block_limited(async {
+            let session = start(l).await?;
+            for _ in 0..100 {
+                if seen.exists() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            let text = std::fs::read_to_string(&seen)?;
+            let first = text.lines().next().unwrap_or_default();
+            assert_eq!(std::fs::canonicalize(first)?, std::fs::canonicalize(&folder)?);
+            session.close().await?;
+            Ok(())
+        })
+    }
+
+    #[test]
     fn a_missing_program_does_not_start() -> Result<(), Box<dyn std::error::Error>> {
         let l = launching("no-such-program")?;
-        assert!(runtime()?.block_on(start(l)).is_err());
+        assert!(block_limited(async { Ok(start(l).await?) }).is_err());
         Ok(())
     }
 
@@ -509,13 +619,6 @@ pub(crate) mod tests {
         Ok(())
     }
 
-    /// A stand-in that answers each user message once the file `$0` is there.
-    const GATED: &str = r#"while read -r line; do case "$line" in *'"type":"user"'*)
-        while [ ! -e "$0" ]; do sleep 0.01; done
-        case "$line" in *more*) text=heard ;; *) text=done ;; esac
-        echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"'$text'"}'
-    ;; esac; done"#;
-
     fn say(session: &Hosted) -> Result<Result<(), String>, Box<dyn std::error::Error>> {
         let (reply, answer) = mpsc::channel();
         session.commands.send(Command::Say("more".into(), reply))?;
@@ -527,10 +630,9 @@ pub(crate) mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("kapel-sessiontask", "said")?;
         let gate = dir.join("gate");
-        let mut l = launching("sh")?;
+        let mut l = launching_gated(&gate)?;
         l.tag.record.number = "owner-7".into();
         l.tag.unit = String::new();
-        l.args = vec!["-c".into(), GATED.into(), gate.to_string_lossy().into_owned()];
         let session = hosted(l)?;
         session.reply.recv_timeout(LIMIT)??;
         say(&session)??;

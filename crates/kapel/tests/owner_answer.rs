@@ -124,6 +124,7 @@ fn the_owners_allow_reaches_the_session_once() -> R {
     kapel_wire::session::record_created(&mut core, &record, "sample")?;
     // The built-in rules answer every tool, so this session's rule leaves the request to the owner.
     driver.host().ok_or("no session host")?.launch(Launching {
+        folder: None,
         tag: Tag {
             record,
             unit: "U-1".into(),

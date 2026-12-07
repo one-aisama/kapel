@@ -217,6 +217,35 @@ mod tests {
     }
 
     #[test]
+    fn git_bash_forms_of_the_root_are_read_as_drive_paths() {
+        let check = |command: &str| check_command_on(Os::Windows, command, &[PathBuf::from("C:/work/unit")]);
+        for command in [
+            "cat /c/work/unit/a",
+            "cat /C/work/unit/a",
+            "cat /cygdrive/c/work/unit/a",
+            r"cat C:\work\unit\a",
+            "cat /c/work/unit/../unit/a",
+        ] {
+            assert_eq!(check(command), Ok(()), "{command}");
+        }
+        for word in [
+            "/c/work/other",
+            "/d/work/unit",
+            "/other/x",
+            "/cygdrive/d/work/unit",
+            "/c",
+        ] {
+            assert_eq!(
+                check(&format!("cat {word}")),
+                Err(BashRefused::Outside(word.into())),
+                "{word}"
+            );
+        }
+        let roots = [PathBuf::from("/c/work/unit")];
+        assert_eq!(check_command_on(Os::Linux, "cat /c/work/unit/a", &roots), Ok(()));
+    }
+
+    #[test]
     fn drive_and_backslash_words_are_not_rooted_outside_windows() {
         for os in [Os::Linux, Os::Macos] {
             for command in ["type C:/other/a", r"type C:\other\a", r"type \other"] {

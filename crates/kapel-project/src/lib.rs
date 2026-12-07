@@ -17,9 +17,12 @@ pub mod projectsystem;
 pub mod registry;
 pub mod retelling;
 pub mod rulescore;
+pub mod rulesort;
 pub mod rulessource;
 #[cfg(test)]
 mod sample;
+pub mod sensitive;
+pub mod signcover;
 pub mod skeleton;
 pub mod skeletongate;
 pub mod stack;

@@ -19,6 +19,12 @@ pub struct ConnectionRow {
     /// The owner's label of the account, never a secret; empty for an environment.
     #[serde(default)]
     pub login: String,
+    /// The owner's model of the connection; empty when not chosen (R-013).
+    #[serde(default)]
+    pub model: String,
+    /// The owner's effort of the connection; empty when not chosen (R-013).
+    #[serde(default)]
+    pub effort: String,
 }
 
 /// A connection record of a project: one harness with one login on one device (R-140).
@@ -56,6 +62,29 @@ pub struct DeviceRow {
     /// `own` or `cloud`.
     #[serde(default)]
     pub kind: String,
+}
+
+/// The new device form as the owner filled it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceDraft {
+    pub name: String,
+    pub address: String,
+    pub user: String,
+    /// The path of the key file, never the key itself.
+    pub key_path: String,
+    pub work_folder: String,
+}
+
+/// What the probe of a drafted device found (R-061).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceCheck {
+    pub os: String,
+    pub memory_mib: u64,
+    pub processor: String,
+    /// The names of the programs found on the device.
+    pub programs: Vec<String>,
 }
 
 /// A system projects are built by.
@@ -118,9 +147,12 @@ pub struct SettingRow {
 #[serde(deny_unknown_fields)]
 pub struct ProjectSettings {
     pub archived: bool,
+    pub networked: bool,
     pub system: Option<String>,
     pub systems: Vec<String>,
     pub connections: Vec<ConnectionRow>,
+    /// The declared languages whose types are not checked.
+    pub types_not_checked: Vec<String>,
 }
 
 /// What a new project can be created with.
@@ -165,6 +197,23 @@ mod tests {
                 state: "in_pool".into(),
                 ..DeviceRow::default()
             }
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_connection_row_reads_without_the_choice_and_round_trips_with_it() -> Result<(), serde_json::Error> {
+        let old: ConnectionRow =
+            serde_json::from_str(r#"{"name":"c","connected":true,"projects":[],"open_sessions":0}"#)?;
+        assert_eq!((old.model.as_str(), old.effort.as_str()), ("", ""));
+        let row = ConnectionRow {
+            model: "m".into(),
+            effort: "high".into(),
+            ..old
+        };
+        assert_eq!(
+            serde_json::from_str::<ConnectionRow>(&serde_json::to_string(&row)?)?,
+            row
         );
         Ok(())
     }

@@ -1,7 +1,7 @@
 //! Device load: the share of a time window each device spent running agents (R-105).
 
 use crate::MetricValue;
-use crate::kind::{RUN_FINISHED, RUN_RETURNED, RUN_STARTED};
+use crate::kind::{RUN_FINISHED, RUN_RETURNED, RUN_STARTED, TEST_QUARANTINED};
 use kapel_journal::Recorded;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -103,6 +103,25 @@ pub fn device_load(spans: &[RunSpan], from_ms: u64, to_ms: u64) -> BTreeMap<Stri
             )
         })
         .collect()
+}
+
+/// Number of tests out of the gate: those whose last quarantine event, per project, took them out and not back in.
+pub fn tests_out_of_gate(events: &[Recorded]) -> u64 {
+    let mut out: HashMap<(&str, &str), bool> = HashMap::new();
+    for event in events
+        .iter()
+        .map(Recorded::event)
+        .filter(|e| e.kind == TEST_QUARANTINED)
+    {
+        let data = event.data.as_ref();
+        if let (Some(test), Some(on)) = (
+            data.and_then(|d| d.get("test")?.as_str()),
+            data.and_then(|d| d.get("on")?.as_bool()),
+        ) {
+            out.insert((event.project.as_str(), test), on);
+        }
+    }
+    out.values().filter(|on| **on).count() as u64
 }
 
 #[cfg(test)]
@@ -267,5 +286,13 @@ mod tests {
     fn empty_window_gives_empty_map() {
         assert!(device_load(&[span("a", 0, Some(10))], 50, 50).is_empty());
         assert!(device_load(&[span("a", 0, Some(10))], 60, 50).is_empty());
+    }
+
+    #[test]
+    fn released_tests_are_not_out_of_the_gate() {
+        let put = |test: &str, on: bool| json!({"kind": TEST_QUARANTINED, "project": "p", "data": {"test": test, "on": on}, "who": {"role": "program"}});
+        let events = appended("out-of-gate", vec![put("a", true), put("b", true), put("a", false)]);
+        assert_eq!(tests_out_of_gate(&events), 1);
+        assert_eq!(tests_out_of_gate(&[]), 0);
     }
 }

@@ -1,15 +1,16 @@
-//! Catalogue of the 20 metrics of R-105 (name, definition, source event kinds) and the metric value type.
+//! Catalogue of the 24 metrics of R-105 and R-153 (name, definition, source event kinds) and the metric value type.
 
 use crate::kind::{
     CHECK_MARKED, CHECK_TRIGGERED, CODEMAP_BUILT, GUARD_TRIGGER, MAIN_MOVE_STARTED, MAIN_STATE, MERGE_FINISHED,
     OWNER_APPEAL, PLAN_CHANGE, RULE_VIOLATED, RULES_LOADED, RUN_FINISHED, RUN_QUEUED, RUN_RETURNED, RUN_STARTED,
-    SESSION_STARTED, SNAPSHOT_GREEN, SNAPSHOT_RED, STATUS, VERSION_RELEASED, VERSION_RESTORED,
+    SESSION_STARTED, SNAPSHOT_GREEN, SNAPSHOT_RED, STATUS, TEST_QUARANTINED, VERSION_PUBLISHED, VERSION_RELEASED,
+    VERSION_RESTORED,
 };
 use serde::{Deserialize, Serialize};
 
 macro_rules! metrics {
     ($($variant:ident, $name:literal, $def:literal, [$($src:expr),+];)+) => {
-        /// The metrics of R-105, in the order of the requirement.
+        /// The metrics of R-105 and R-153, in the order of the requirements.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
         pub enum MetricId {
             $(#[serde(rename = $name)] $variant,)+
@@ -17,7 +18,7 @@ macro_rules! metrics {
 
         impl MetricId {
             /// All metrics in the order of the requirement.
-            pub const ALL: [MetricId; 20] = [$(MetricId::$variant),+];
+            pub const ALL: [MetricId; 24] = [$(MetricId::$variant),+];
 
             /// Stable snake_case name, the same as in serde.
             pub fn name(self) -> &'static str {
@@ -58,6 +59,10 @@ metrics! {
     LoadedRules, "loaded_rules", "Which rules were loaded into sessions.", [RULES_LOADED, SESSION_STARTED];
     PermanentContextSize, "permanent_context_size", "Size of the permanent context of the agents.", [SESSION_STARTED];
     UnitCost, "unit_cost", "Tokens spent per merged unit by role (center, sub-center, executor, reviewer, other) and the share of runs that ended without a merge.", ["tokens_used", STATUS];
+    TestsOutOfGate, "tests_out_of_gate", "The number of tests that left the gate by quarantine and are not released.", [TEST_QUARANTINED];
+    CommitToRelease, "commit_to_release", "Per channel (fast: version_published, stable: version_released), the mean milliseconds, over the units released there, from the first journal event naming a commit of the unit to the first release in the channel that holds it.", ["result_handed_in", "unit_gate_ran", SNAPSHOT_GREEN, VERSION_PUBLISHED, VERSION_RELEASED];
+    ReleasesPerPeriod, "releases_per_period", "Number of releases per channel (fast: version_published, stable: version_released) in the last 30 days.", [VERSION_PUBLISHED, VERSION_RELEASED];
+    UntestedRequirementShare, "untested_requirement_share", "Share of the requirements of the main branch that no test names (R-149); not checked from the journal alone.", ["project_system_switched", "declared_setting_changed"];
 }
 
 /// A computed metric value; the third state of R-105 is `NotChecked`.
@@ -91,7 +96,7 @@ mod tests {
     #[test]
     fn all_distinct_with_definition_and_sources() {
         let names: std::collections::HashSet<_> = MetricId::ALL.iter().map(|m| m.name()).collect();
-        assert_eq!(names.len(), 20);
+        assert_eq!(names.len(), 24);
         for m in MetricId::ALL {
             assert!(!m.definition().is_empty());
             assert!(!m.sources().is_empty());

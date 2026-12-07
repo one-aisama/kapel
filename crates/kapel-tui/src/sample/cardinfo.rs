@@ -50,8 +50,11 @@ impl Default for State {
                 link("claude-2", "Claude Code · account 2", LinkState::LimitUsed, 100),
             ],
             system: "Standard build".to_owned(),
+            networked: false,
+            types_not_checked: Vec::new(),
             sessions_total: Some(12),
             jobs_total: Some(40),
+            hot_spots: Vec::new(),
         };
         let crm = CardInfo {
             folders: vec![folder("console-linux", "/work/crm-sync", true)],
@@ -128,6 +131,12 @@ impl State {
         }
         Ok(())
     }
+
+    /// Keeps the networked record of the project.
+    pub fn set_networked(&mut self, project: &str, value: bool) -> Result<(), Refusal> {
+        self.infos.get_mut(project).ok_or(Refusal::NotFound)?.networked = value;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -136,6 +145,17 @@ mod tests {
     use crate::data::card::CardSource;
     use crate::data::harness::HarnessSource;
     use crate::sample::Sample;
+
+    #[test]
+    fn the_networked_record_is_kept_and_toggled() {
+        let mut sample = Sample::default();
+        assert!(!sample.card_info("kapel").is_some_and(|info| info.networked));
+        assert_eq!(sample.set_networked("kapel", true), Ok(()));
+        assert!(sample.card_info("kapel").is_some_and(|info| info.networked));
+        assert_eq!(sample.set_networked("kapel", false), Ok(()));
+        assert!(!sample.card_info("kapel").is_some_and(|info| info.networked));
+        assert_eq!(sample.set_networked("none", true), Err(Refusal::NotFound));
+    }
 
     #[test]
     fn the_model_cycles_opus_sonnet_haiku() {

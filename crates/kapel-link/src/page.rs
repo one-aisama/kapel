@@ -3,10 +3,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AttemptPage, ConnectionRecordRow, ConnectionRow, Conversation, DeviceRow, EnvironmentSection, Folders, Health,
-    Jobs, JournalPage, LimitRow, MergeSection, MetricLine, NewProjectChoices, NormsPage, Notification, Processes,
-    ProjectInfo, ProjectRow, ProjectSessions, ProjectSettings, ProjectState, RunPage, SessionDefaults, SettingRow,
-    Structure, SystemPage, SystemRow, VersionsPage,
+    AttemptPage, ConnectionRecordRow, ConnectionRow, Conversation, CoveragePage, DeviceCheck, DeviceRow,
+    EnvironmentSection, Folders, Health, Jobs, JournalPage, LimitRow, MergeSection, MetricLine, NewProjectChoices,
+    NormsPage, Notification, Processes, ProjectInfo, ProjectRow, ProjectSessions, ProjectSettings, ProjectState,
+    RunPage, SessionDefaults, SettingRow, Structure, SystemPage, SystemRow, VersionsPage,
 };
 
 /// The answer to a page query, one variant for each query.
@@ -22,6 +22,7 @@ pub enum Page {
     ProjectSettings(ProjectSettings),
     ProjectMetrics(Vec<MetricLine>),
     ProjectVersions(VersionsPage),
+    ProjectCoverage(CoveragePage),
     ProjectLimits(Vec<LimitRow>),
     ProjectMerge(MergeSection),
     ProjectEnvironment(EnvironmentSection),
@@ -32,6 +33,7 @@ pub enum Page {
     Sessions(Vec<ProjectSessions>),
     Processes(Processes),
     Devices(Vec<DeviceRow>),
+    DeviceCheck(DeviceCheck),
     Connections(Vec<ConnectionRow>),
     ConnectionRecords(Vec<ConnectionRecordRow>),
     Systems(Vec<SystemRow>),
@@ -69,7 +71,9 @@ mod tests {
         };
         let settings = ProjectSettings {
             archived: false,
+            networked: false,
             system: Some("s".to_string()),
+            types_not_checked: Vec::new(),
             systems: vec!["s".to_string()],
             connections: vec![ConnectionRow {
                 name: "c".to_string(),
@@ -79,6 +83,8 @@ mod tests {
                 harness: "h".to_string(),
                 device: "d".to_string(),
                 login: "l".to_string(),
+                model: String::new(),
+                effort: String::new(),
             }],
         };
         let system = SystemPage {
@@ -124,7 +130,14 @@ mod tests {
             primary: true,
             open_sessions: 2,
         };
+        let check = DeviceCheck {
+            os: "linux".to_string(),
+            memory_mib: 1,
+            processor: "x".to_string(),
+            programs: vec!["git".to_string()],
+        };
         let pages = [
+            Page::DeviceCheck(check),
             Page::Notifications(vec![notification]),
             Page::ProjectSettings(settings),
             Page::System(system),

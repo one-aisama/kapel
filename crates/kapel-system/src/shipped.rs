@@ -6,7 +6,7 @@ use kapel_model::Role;
 use serde_json::{Value, json};
 
 use crate::record::SystemEvent;
-use crate::store::{StoreError, SystemStore};
+use crate::store::{StoreError, SystemStore, check_counters};
 use crate::system::System;
 
 /// The name of the one system that ships with Kapel.
@@ -34,7 +34,8 @@ pub fn created(system: System) -> Result<SystemEvent, ShippedError> {
         env: None,
         model: None,
     };
-    // A scratch store applies every rule of a new system.
+    check_counters(&system).map_err(|e| ShippedError::Store(StoreError::Invalid(e)))?;
+    // A scratch store applies every other rule of a new system.
     let saved = SystemStore::default().save_new(system, &Actor::Center, &who);
     let mut event = saved.map_err(ShippedError::Store)?;
     if let Some(data) = event.data.as_object_mut() {
@@ -81,6 +82,23 @@ mod tests {
         invalid.steps.push(invalid.steps[0].clone());
         let error = SystemError::DuplicateId("plan".into());
         assert_eq!(created(invalid), Err(ShippedError::Store(StoreError::Invalid(error))));
+    }
+
+    #[test]
+    fn a_system_with_an_incomplete_counter_is_not_shipped() {
+        let mut incomplete = system(DEFAULT_SYSTEM);
+        let mut counter = incomplete.rules[0].clone();
+        counter.id = "fails".into();
+        counter.body = "threshold = 3\nevent = \"gate\"\nwindow_days = 7".into();
+        incomplete.counters = vec![counter];
+        let error = SystemError::Counter {
+            id: "fails".into(),
+            reason: "counter has no action at its threshold".into(),
+        };
+        assert_eq!(
+            created(incomplete),
+            Err(ShippedError::Store(StoreError::Invalid(error)))
+        );
     }
 
     #[test]

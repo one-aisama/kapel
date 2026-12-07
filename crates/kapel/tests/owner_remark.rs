@@ -1,4 +1,4 @@
-//! A remark and a declined version over the client link of `kapel serve --project` put items into the plan (R-033, R-081).
+//! A remark and a declined version over the client link of `kapel serve --project`: only the remark adds a plan item (R-033, R-081).
 #![cfg(unix)]
 
 use kapel_core::client::CoreLink;
@@ -72,7 +72,7 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) -> R {
 }
 
 #[test]
-fn a_remark_and_a_declined_version_put_items_into_the_plan() -> R {
+fn a_remark_adds_a_plan_item_and_a_declined_version_adds_none() -> R {
     let dir = std::env::temp_dir().join(format!("kapel-owner-remark-{}", std::process::id()));
     let mut served = Served(None, dir.clone());
     let mut sh = Command::new("sh");
@@ -80,7 +80,7 @@ fn a_remark_and_a_declined_version_put_items_into_the_plan() -> R {
     assert!(sh.status()?.success());
     let (journal, socket) = (dir.join("j.jsonl"), dir.join("s.sock"));
     let (repo, log) = (dir.join("repo"), dir.join("core.log"));
-    let version = publish_version(&mut Core::open(&journal)?, "sample", "aaa")?;
+    let version = publish_version(&mut Core::open(&journal)?, "sample", "aaa", &[])?;
     let number = version.to_string();
 
     let mut path = dir.join("bin").into_os_string();
@@ -128,9 +128,8 @@ fn a_remark_and_a_declined_version_put_items_into_the_plan() -> R {
         return Err(format!("no structure page: {page:?}").into());
     };
     let parts: Vec<_> = structure.parts.iter().map(|p| (p.name.as_str(), p.view)).collect();
-    let correction = format!("Correct version {number}: {reason}");
     let first_line = "Not like that:  the list \"jumps\"";
-    assert_eq!(parts, [(first_line, true), (correction.as_str(), true)]);
+    assert_eq!(parts, [(first_line, true)]);
 
     let stop = Command::new(kapel).arg("stop").arg("--socket").arg(&socket).output()?;
     assert!(stop.status.success(), "{stop:?}");
@@ -158,7 +157,12 @@ fn a_remark_and_a_declined_version_put_items_into_the_plan() -> R {
         .map(|d| (d["change"].clone(), d["item"].clone(), d["parent"].clone()))
         .collect();
     let added = |item: String| (json!("added"), json!(item), json!([format!("version:{number}")]));
-    assert_eq!(changes, [added("remark-1".into()), added(format!("fix-{number}"))]);
+    assert_eq!(changes, [added("remark-1".into())]);
+    let declined = of_kind("version_declined");
+    assert_eq!(declined.len(), 1, "{declined:?}");
+    assert_eq!(declined[0].who.role, Role::Program);
+    let data = json!({"project": "sample", "version": number, "reason": reason});
+    assert_eq!(declined[0].data, Some(data));
     let channels = channels_from_journal(events, "sample")?;
     assert_eq!(channels.fast, [version]);
     assert!(channels.stable.is_empty(), "{:?}", channels.stable);

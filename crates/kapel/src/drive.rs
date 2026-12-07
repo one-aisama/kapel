@@ -6,10 +6,13 @@ use crate::devdesk::{DeviceDesk, Verdict};
 use crate::devload::MeasuredLoads;
 use crate::host::Host;
 use crate::journalgate::JournalGate;
+use crate::localready::LocalWatch;
 use crate::ownerstops::OwnerStops;
 use crate::pagescreation::CreationParts;
 use crate::placer::Placer;
+use crate::planwatch::PlanWatch;
 use crate::remover::Remover;
+use crate::serve::Newcomers;
 use crate::serving::Serving;
 use crate::wire_health::{HealthWatch, health_tick};
 use kapel_core::core::Core;
@@ -27,6 +30,7 @@ use kapel_wire::giveout::GiveOutInputs;
 use kapel_wire::inbox::{record_item, record_withdrawal, waiting_from_events};
 use kapel_wire::linestart::{Executor, LineStart, open_run, start_waiting};
 use kapel_wire::pick::LoopContext;
+use kapel_wire::planjournal::record_plan_file;
 use kapel_word::{InboxItem, InboxKind};
 use serde_json::Value;
 use std::io;
@@ -49,11 +53,15 @@ pub fn serve_loop(
     drivers: impl IntoIterator<Item = Driver>,
     pages: Box<dyn Pages>,
 ) -> io::Result<()> {
-    serve_loop_serving(core, socket, stop, every, drivers, pages, Serving::default())
+    serve_loop_serving(core, socket, stop, every, drivers, pages, Serving::default(), None)
 }
 
 /// [`serve_loop`] that also drains `serving` at every tick: the drivers added there are turned with the others,
 /// and its owner stops reach the feeds of all of them (R-060, R-134).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the one entry of the serve loop; a bundle would only move the list"
+)]
 pub fn serve_loop_serving(
     core: Core,
     socket: &Path,
@@ -62,12 +70,19 @@ pub fn serve_loop_serving(
     drivers: impl IntoIterator<Item = Driver>,
     pages: Box<dyn Pages>,
     serving: Serving,
+    mut local: Option<LocalWatch>,
 ) -> io::Result<()> {
     let mut drivers: Vec<Driver> = drivers.into_iter().collect();
+    let mut newcomers = Newcomers::new(&core);
     let mut watch = HealthWatch::default();
     let tick = move |core: &mut Core| {
         health_tick(core, &mut watch, !drivers.is_empty());
+        if let Some(local) = &mut local {
+            local.tick(core);
+        }
         serving.drain(&mut drivers);
+        let added = newcomers.tick(core, &drivers);
+        drivers.extend(added);
         for driver in &mut drivers {
             report(&driver.turn(core));
         }
@@ -283,6 +298,10 @@ pub struct Driver {
     reload: Option<Reload>,
     /// The last journal seq after a failed reload; while it holds, none is tried again.
     reload_failed_at: Option<u64>,
+    /// Set only by [`Driver::with_plan_watch`]; without it the plan stays as loaded.
+    watch: Option<PlanWatch>,
+    /// The record of `base` failed and is still to be made.
+    unrecorded: bool,
 }
 
 impl Driver {
@@ -327,6 +346,8 @@ impl Driver {
             hold_error: None,
             reload: None,
             reload_failed_at: None,
+            watch: None,
+            unrecorded: false,
         }
     }
 
@@ -476,11 +497,16 @@ impl Driver {
     fn take_over(&mut self, fresh: Driver) {
         self.plan = fresh.plan;
         self.base = fresh.base;
+        self.watch = fresh.watch;
         self.requirements = fresh.requirements;
         self.inputs.known_requirements = fresh.inputs.known_requirements;
         self.settings = fresh.settings;
         self.executor = fresh.executor;
         self.feed = fresh.feed;
+        // The old gate keeps its record of what it withheld; its check is the one built from the fresh file.
+        if let (Some(old), Some(new)) = (&mut self.env, fresh.env) {
+            old.check = new.check;
+        }
         // The new executor follows these, and the desk offers its devices to the new placer.
         self.card_versions = fresh.card_versions;
         if let Some(placer) = fresh.placer {
@@ -492,6 +518,38 @@ impl Driver {
         self.feed_stops = fresh.feed_stops;
         self.unchanged = None;
         self.reload = None;
+    }
+
+    /// Has a changed plan file taken as the new plan at the next turn (R-031).
+    pub fn with_plan_watch(mut self, watch: PlanWatch) -> Self {
+        self.watch = Some(watch);
+        self
+    }
+
+    /// Takes a changed plan file as the new base and records its changes (R-098); a failed record is
+    /// tried again at the next call.
+    fn read_changed_plan(&mut self, core: &mut Core) {
+        match self.watch.as_mut().and_then(PlanWatch::poll) {
+            Some(Ok(plan)) => {
+                self.base = plan;
+                self.unchanged = None;
+                self.unrecorded = true;
+            }
+            Some(Err(broken)) => {
+                let id = format!("plan/{}/{:016x}", self.project, broken.fingerprint);
+                let error = broken.error.trim_end();
+                let title = format!("the plan file does not parse: {error}; the last read plan stays in force");
+                crate::gatenotice::raise(core, &self.project, &id, &title, "plan");
+            }
+            None => {}
+        }
+        if !self.unrecorded {
+            return;
+        }
+        match record_plan_file(core, &self.project, &self.base) {
+            Ok(_) => self.unrecorded = false,
+            Err(e) => eprintln!("kapel serve: the plan's changes are not recorded: {e}"),
+        }
     }
 
     /// Keeps the placer of the harness; a desk given afterwards offers its devices to it (R-067).
@@ -555,6 +613,7 @@ impl Driver {
             return Vec::new();
         }
         self.reload_when_built(core);
+        self.read_changed_plan(core);
         if let Some(cleaner) = &mut self.cleaner {
             cleaner.tick(core.events_after(0), &self.project, &self.settings, SystemTime::now());
         }
@@ -569,6 +628,10 @@ impl Driver {
         };
         crate::wire_settings::refresh(core, &self.project, &mut self.settings, &mut self.settings_error);
         let mut signals = self.feed.signals(core);
+        // The feed has closed the sessions of an archived project; nothing else is done for it (R-134).
+        if !gives_out(&self.project, core.events_after(0)) {
+            return Vec::new();
+        }
         if self.refused_at == Some(last_seq(core)) {
             signals.retain(|signal| !matches!(signal, Signal::StartSubcenter(_)));
         }
@@ -838,6 +901,125 @@ mod tests {
     }
 
     #[test]
+    fn a_unit_added_to_the_plan_file_of_a_running_driver_is_given_out() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-watch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let path = dir.join("plan.toml");
+        let mut empty = kapel_plan::parse_plan(PLAN).unwrap();
+        empty.units.clear();
+        std::fs::write(&path, "wave = 1").unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let driver = Driver::new(
+            empty,
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Tips([Some("abc"); 2].into())),
+        );
+        let mut driver = driver.with_plan_watch(PlanWatch::new(path.clone()));
+        let idle = format!("{:?}", driver.turn(&mut core));
+        assert!(!idle.contains("Started"), "{idle}");
+        std::fs::write(&path, PLAN).unwrap();
+        let started = format!("{:?}", driver.turn(&mut core));
+        assert!(started.contains(r#"Started { unit: "U-1""#), "{started}");
+        assert_eq!(plan_changes(&core), ["P-1", "U-1"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn each_broken_content_of_the_plan_file_is_told_once_and_the_old_plan_stays() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-broken-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_file(dir.join("journal.jsonl"));
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let path = dir.join("plan.toml");
+        std::fs::write(&path, PLAN).unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let plan = kapel_plan::parse_plan(PLAN).unwrap();
+        let driver = Driver::new(
+            plan.clone(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Tips(VecDeque::new())),
+        );
+        let mut driver = driver.with_plan_watch(PlanWatch::new(path.clone()));
+        // The good content between two broken ones makes the second be read anew.
+        for (content, told) in [
+            ("wave = [broken", 1),
+            ("wave = 1", 1),
+            ("wave = [broken", 1),
+            ("wave = [broken again", 2),
+        ] {
+            let before = driver.base.clone();
+            std::fs::write(&path, content).unwrap();
+            driver.read_changed_plan(&mut core);
+            let waiting = kapel_wire::inbox::waiting_from_events(core.events_after(0));
+            assert_eq!(waiting.len(), told, "{content}");
+            if content.contains("broken") {
+                assert_eq!(driver.base, before);
+            }
+            let title = &waiting[0].title;
+            assert!(title.starts_with("the plan file does not parse: "), "{title}");
+            assert!(title.ends_with("; the last read plan stays in force"), "{title}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The ids of the recorded plan_change events, in journal order.
+    fn plan_changes(core: &Core) -> Vec<String> {
+        let events = core.events_after(0).iter().map(|r| r.event());
+        let changes = events.filter(|e| e.kind == "plan_change");
+        changes.filter_map(|e| e.unit.clone()).collect()
+    }
+
+    #[test]
+    fn a_changed_plan_whose_record_failed_is_recorded_on_a_later_turn() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-retry-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let path = dir.join("plan.toml");
+        std::fs::write(&path, "wave = 1").unwrap();
+        let inputs = GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let driver = Driver::new(
+            kapel_plan::parse_plan("wave = 1").unwrap(),
+            "demo".into(),
+            inputs,
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Tips([Some("abc"); 2].into())),
+        );
+        let mut driver = driver.with_plan_watch(PlanWatch::new(path.clone()));
+        std::fs::write(&path, PLAN).unwrap();
+        core.fail_journal_for_tests("disk full");
+        driver.read_changed_plan(&mut core);
+        assert!(plan_changes(&core).is_empty());
+        driver.turn(&mut core);
+        assert_eq!(plan_changes(&core), ["P-1", "U-1"]);
+        driver.turn(&mut core);
+        assert_eq!(plan_changes(&core), ["P-1", "U-1"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_withheld_environment_is_recorded_once_and_the_unit_starts_when_it_passes() {
         let dir = std::env::temp_dir().join(format!("kapel-drive-env-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -865,6 +1047,42 @@ mod tests {
         assert!(!held.contains("Started"), "{held}");
         let events = core.events_after(0).iter();
         assert_eq!(events.filter(|r| r.event().kind == "unit_withheld").count(), 1);
+        let started = format!("{:?}", driver.turn(&mut core));
+        assert!(started.starts_with(r#"[Ok([Started { unit: "U-1""#), "{started}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_reload_with_a_changed_env_version_makes_the_next_check_use_it() {
+        let dir = std::env::temp_dir().join(format!("kapel-drive-reload-env-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut core = Core::open(&dir.join("journal.jsonl")).unwrap();
+        let inputs = || GiveOutInputs {
+            base_tip: None,
+            env_version_checked: true,
+            known_requirements: vec!["R-1".into()],
+        };
+        let make = |check: EnvCheck| {
+            let plan = kapel_plan::parse_plan(PLAN).unwrap();
+            let tips = Box::new(Tips([Some("abc"); 3].into()));
+            let driver = Driver::new(
+                plan,
+                "demo".into(),
+                inputs(),
+                Settings::default(),
+                Vec::new(),
+                Box::new(StandIn),
+                tips,
+            );
+            driver.with_env_check("local", check)
+        };
+        let withheld = serde_json::json!({"seq": 0, "kind": "unit_withheld", "project": "demo",
+            "who": {"role": "program"}, "package_version": "1", "data": {"reason": "package version"}});
+        let withheld: Event = serde_json::from_value(withheld).unwrap();
+        let mut driver = make(Box::new(move || Some(withheld.clone())));
+        let held = format!("{:?}", driver.turn(&mut core));
+        assert!(!held.contains("Started"), "{held}");
+        driver.take_over(make(Box::new(|| None)));
         let started = format!("{:?}", driver.turn(&mut core));
         assert!(started.starts_with(r#"[Ok([Started { unit: "U-1""#), "{started}");
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1283,8 +1501,9 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let (socket, flag, handle) = (dir.join("core.sock"), stop.clone(), serving.clone());
         let every = Duration::from_millis(10);
-        let server =
-            std::thread::spawn(move || serve_loop_serving(core, &socket, flag, every, None, Box::new(NoPages), handle));
+        let server = std::thread::spawn(move || {
+            serve_loop_serving(core, &socket, flag, every, None, Box::new(NoPages), handle, None)
+        });
         let deadline = Instant::now() + Duration::from_secs(10);
         let waits = |done: &mut dyn FnMut() -> bool| {
             while !done() && !server.is_finished() && Instant::now() < deadline {

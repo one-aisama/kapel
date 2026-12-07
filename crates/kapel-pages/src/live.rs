@@ -4,8 +4,9 @@ use crate::sessionactions::Parameters;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
 use kapel_journal::Recorded;
-use kapel_link::{Ask, Document, Folders, Machine, NewProject};
+use kapel_link::{Ask, DeviceCheck, DeviceDraft, Document, Folders, Machine, NewProject};
 use kapel_plan::PlanFile;
+use kapel_project::localproject::LocalProject;
 use kapel_runs::list::RunList;
 use kapel_sessions::SessionRecord;
 
@@ -43,6 +44,20 @@ pub trait Live: Send {
     fn create_folder_job(&mut self, _device: &str, _path: &str) -> Option<Job<Result<(), Refusal>>> {
         None
     }
+    /// Probes the drafted device; its fields are already checked (R-061).
+    fn check_device(&mut self, _draft: &DeviceDraft) -> Result<DeviceCheck, Refusal> {
+        Err(Refusal::Unavailable("no device probe here".to_string()))
+    }
+    /// The slow form of `check_device`; `None` leaves the query to `check_device`.
+    fn check_device_job(&mut self, _draft: &DeviceDraft) -> Option<Job<Result<DeviceCheck, Refusal>>> {
+        None
+    }
+    /// Connects the drafted device and answers the seq of its record; its fields are already checked (R-061).
+    fn connect_device(&mut self, _core: &mut Core, _draft: &DeviceDraft) -> Result<u64, Refusal> {
+        Err(Refusal::Unavailable("no device connector here".to_string()))
+    }
+    /// Looks at the local device again, so programs installed since the start are seen.
+    fn recheck_local(&mut self, _core: &mut Core) {}
     /// Told after the login folder of a connection is recorded, so a running host can learn it.
     fn connection_dir_set(&mut self, _connection: &str, _dir: &str) {}
     /// Refuses a project whose folder cannot be seeded; asked before anything is recorded.
@@ -56,6 +71,17 @@ pub trait Live: Send {
     /// The slow form of `start_creation_session`, asked once the events hold the recorded project; `None` leaves the start to it.
     fn creation_job(&mut self, _events: &[Recorded], _new: &NewProject) -> Option<Job<CreationEnd>> {
         None
+    }
+    /// Registers the project `folder` of `device` already holds, as `kapel register` does, and has it served.
+    fn add_project(
+        &mut self,
+        _core: &mut Core,
+        _folder: &str,
+        _device: &str,
+        _connection: &str,
+        _system: &str,
+    ) -> Result<u64, Refusal> {
+        Err(Refusal::Unavailable("no live session host".to_string()))
     }
     /// Starts a session that creates a system (`None`) or changes the named one; answers the seq of the request event.
     fn start_system_session(
@@ -110,6 +136,10 @@ pub trait Live: Send {
     fn say(&mut self, _session: &str, _text: &str) -> Result<(), Refusal> {
         Err(Refusal::Unavailable("no live session host".to_string()))
     }
+    /// Interrupts the running turn of the session (R-125).
+    fn interrupt(&mut self, _session: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable("no live session host".to_string()))
+    }
     fn device_cards(&mut self, _events: &[Recorded]) -> Vec<kapel_device::DeviceCard> {
         Vec::new()
     }
@@ -137,6 +167,14 @@ pub trait Live: Send {
     fn conversation(&mut self, _session: &str) -> Option<kapel_link::Conversation> {
         None
     }
+    /// The project as written in .kapel/project.toml; `None` when it cannot be read.
+    fn local_project(&mut self, _project: &str) -> Option<LocalProject> {
+        None
+    }
+    /// The requirements text and the (path, text) files of the main branch (R-148, R-149).
+    fn main_texts(&mut self, _project: &str) -> Option<(String, Vec<(String, String)>)> {
+        None
+    }
     /// The repository of the project.
     fn repository(&mut self, _project: &str) -> Option<String> {
         None
@@ -145,7 +183,7 @@ pub trait Live: Send {
     fn runs(&mut self, _events: &[Recorded]) -> Option<RunList> {
         None
     }
-    /// Stops the processes of the sessions an archive closed.
+    /// Stops the processes of the sessions an archive or the owner closed.
     fn close_sessions(&mut self, _numbers: &[String]) {}
     /// Units the archive took out of the merge queue unmerged; the driver must drop them from its queue.
     fn left_queue(&mut self, _project: &str, _units: &[String]) {}

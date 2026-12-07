@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub mod action;
 pub mod attempt;
 pub mod conversation;
+pub mod coverage;
 pub mod declared;
 pub mod health;
 pub mod journal;
@@ -23,28 +24,29 @@ pub mod work;
 pub use action::{Action, NewProject, Reply};
 pub use attempt::{AttemptPage, AttemptStepRow, RunPage, RunRef, StepState, TestRow, TestState};
 pub use conversation::{Conversation, ConversationEntry, OpenAsk, SessionDefaults};
+pub use coverage::{CoverageGap, CoveragePage};
 pub use declared::{
     ClauseHolder, ClauseMark, DeclaredChange, DeclaredGroup, DeclaredRow, GroupClauses, HolderKind, Norm, NormClause,
     NormsPage, SettingClass, SettingLevel,
 };
 pub use health::Health;
-pub use journal::{JournalLine, JournalPage};
+pub use journal::{JournalLine, JournalPage, NoteLine};
 pub use limits::{LimitChange, LimitRow};
 pub use metrics::{MetricEntry, MetricFigure, MetricLine};
 pub use newproject::{Draft, STEPS, Step};
 pub use other::{
-    Ask, ConnectionRecordRow, ConnectionRow, DeviceRow, Folders, NewProjectChoices, Notification, NotificationKind,
-    ProjectSettings, SettingRow, SystemRow,
+    Ask, ConnectionRecordRow, ConnectionRow, DeviceCheck, DeviceDraft, DeviceRow, Folders, NewProjectChoices,
+    Notification, NotificationKind, ProjectSettings, SettingRow, SystemRow,
 };
 pub use page::Page;
 pub use projects::{
-    ContextUse, DeviceFolder, FinishedSession, Limit, ModelTokens, ProjectInfo, ProjectRow, ProjectSessions,
+    ContextUse, DeviceFolder, FinishedSession, HotSpot, Limit, ModelTokens, ProjectInfo, ProjectRow, ProjectSessions,
     ProjectState, SessionNode, SessionState, StatusCount,
 };
 pub use query::Query;
-pub use sections::{Document, EnvironmentSection, MergeSection, MergedUnit, QueuedUnit};
+pub use sections::{Document, EnvironmentSection, FullRunState, MergeSection, MergedUnit, QueuedUnit, TakenBy};
 pub use system::{SystemItem, SystemPage, SystemRecord, SystemSection, SystemVersion};
-pub use versions::{VersionRow, VersionsPage};
+pub use versions::{KeptFile, KeptRow, VersionRow, VersionsPage};
 pub use work::{
     FinishedJob, FinishedWork, Job, JobKind, JobOutcome, JobState, Jobs, Machine, Part, PartState, Processes,
     Structure, Work,

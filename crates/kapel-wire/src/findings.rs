@@ -1,11 +1,16 @@
 //! A reviewer's non-blocking findings become edit proposals of their own, never part of a unit's task (R-051).
 
 use crate::base::draft_in;
+use crate::centercutapply::cut_lineage;
+use crate::inbox::record_item;
+use crate::settingslog::settings_from_events;
 use kapel_core::core::{Core, CoreError};
 use kapel_model::Role;
+use kapel_word::{InboxItem, InboxKind};
 use serde_json::{Value, json};
 
 const PROPOSED_KIND: &str = "edit_proposed";
+const NOTE_KIND: &str = "project_note";
 
 /// The data of a line `FINDING: <file> | <added lines> | <what> | <check or ->`; None for any other line.
 fn parse_line(line: &str) -> Option<Value> {
@@ -18,8 +23,11 @@ fn parse_line(line: &str) -> Option<Value> {
     Some(json!({"file": file, "lines": lines, "what": what, "check": check}))
 }
 
-/// Records one `edit_proposed` per finding line of the review of `commit`, once per commit of the unit. The ids
-/// `<unit>-F<n>` count on over the whole journal. The caller batches this with the gate step (R-099).
+/// Records one `edit_proposed` per finding line of the review of `commit`, once per commit of the unit, up to the
+/// setting `edit_units_per_unit` over the project's whole journal, counted for an original unit together with all units
+/// cut from it; the lines beyond it are `project_note` events and raise one inbox item per original unit. The ids
+/// `<unit>-F<n>` count on over the project's whole journal. For an edit unit that came from a finding (R-051), or a part cut from one, the lines
+/// are `project_note` events with ids `<unit>-<n>` instead, so no edit unit or case comes from them. The caller batches this with the gate step (R-099).
 pub(crate) fn record_findings(
     core: &mut Core,
     project: &str,
@@ -27,23 +35,208 @@ pub(crate) fn record_findings(
     commit: &str,
     review: &str,
 ) -> Result<(), CoreError> {
+    let limit = settings_from_events(core.events_after(0), project)
+        .ok()
+        .and_then(|s| s.get("edit_units_per_unit"))
+        .unwrap_or(3) as usize;
     let events = core.events_after(0).iter().map(|r| r.event());
-    let earlier: Vec<_> = events
-        .filter(|e| e.kind == PROPOSED_KIND && e.unit.as_deref() == Some(unit))
-        .collect();
-    let known = |e: &&kapel_journal::Event| e.project == project && e.commit.as_deref() == Some(commit);
-    if earlier.iter().any(known) {
+    let events = events.filter(|e| e.project == project);
+    let lineage = cut_lineage(core.events_after(0), project, unit);
+    let root = lineage.last().copied().unwrap_or(unit).to_string();
+    let in_family = |u: &str| cut_lineage(core.events_after(0), project, u).last() == Some(&root.as_str());
+    let mut family = events
+        .clone()
+        .filter(|e| e.kind == PROPOSED_KIND && e.unit.as_deref().is_some_and(in_family))
+        .count();
+    let note = events
+        .clone()
+        .any(|e| e.kind == "edit_unit_added" && e.unit.as_deref().is_some_and(|u| lineage.contains(&u)));
+    let of_unit = |kind: &str| {
+        events
+            .clone()
+            .filter(|e| e.kind == kind && e.unit.as_deref() == Some(unit))
+            .collect::<Vec<_>>()
+    };
+    let known = |e: &&kapel_journal::Event| e.commit.as_deref() == Some(commit);
+    let (proposed, notes) = (of_unit(PROPOSED_KIND), of_unit(NOTE_KIND));
+    if proposed.iter().chain(&notes).any(known) {
         return Ok(());
     }
-    let first = earlier.len() + 1;
-    for (n, mut data) in (first..).zip(review.lines().filter_map(parse_line)) {
-        data["id"] = json!(format!("{unit}-F{n}"));
+    let notice = format!("edit-notes-{project}-{root}");
+    let raised = events
+        .clone()
+        .any(|e| e.kind == "inbox_item_added" && e.data.as_ref().is_some_and(|d| d["id"] == json!(notice)));
+    let (mut proposals, mut noted) = (proposed.len(), notes.len());
+    let mut overflow = false;
+    for mut data in review.lines().filter_map(parse_line) {
+        let propose = !note && family < limit;
+        let (kind, id) = if propose {
+            family += 1;
+            proposals += 1;
+            (PROPOSED_KIND, format!("{unit}-F{proposals}"))
+        } else {
+            noted += 1;
+            overflow |= !note;
+            (NOTE_KIND, format!("{unit}-{noted}"))
+        };
+        data["id"] = json!(id);
         data["source"] = json!("review");
         data["origin_unit"] = json!(unit);
         data["origin_commit"] = json!(commit);
-        let mut event = draft_in(project, PROPOSED_KIND, Role::Program, Some(unit), data);
+        let mut event = draft_in(project, kind, Role::Program, Some(unit), data);
         event.commit = Some(commit.to_string());
         core.record(event)?;
     }
+    if overflow && !raised {
+        let title =
+            format!("Review findings of {root} went to the project's notes: the limit of edit units is reached");
+        let item = InboxItem::new(&notice, project, InboxKind::CenterQuestion, &title, &root)
+            .map_err(|e| CoreError::JournalFault(format!("{e:?}")))?;
+        record_item(core, &item)?;
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settingslog::change_setting;
+    use crate::testdir::TestDir;
+    use kapel_metrics::settings::Settings;
+
+    type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    const REVIEW: &str = "FINDING: a.rs | 9 | fix | test\nFINDING: b.rs | 3 | tidy | -";
+
+    fn count(core: &Core, kind: &str) -> usize {
+        core.events_after(0).iter().filter(|r| r.event().kind == kind).count()
+    }
+
+    #[test]
+    fn findings_of_an_original_unit_are_edit_proposals() -> R {
+        let dir = TestDir::new("findings", "original")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        record_findings(&mut core, "web", "U-1", "abc", REVIEW)?;
+        assert_eq!((count(&core, "edit_proposed"), count(&core, "project_note")), (2, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn findings_of_an_edit_unit_are_project_notes_once_per_commit() -> R {
+        let dir = TestDir::new("findings", "edit-unit")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        core.record(draft_in(
+            "web",
+            "edit_unit_added",
+            Role::Program,
+            Some("U-1-F1"),
+            json!({}),
+        ))?;
+        record_findings(&mut core, "web", "U-1-F1", "abc", REVIEW)?;
+        record_findings(&mut core, "web", "U-1-F1", "abc", REVIEW)?;
+        assert_eq!((count(&core, "edit_proposed"), count(&core, "project_note")), (0, 2));
+        let last = core.events_after(0).last().map(|r| r.event().clone());
+        let data = last.and_then(|e| e.data).unwrap_or_default();
+        assert_eq!(data["id"], "U-1-F1-2");
+        assert_eq!(data["origin_commit"], "abc");
+        Ok(())
+    }
+
+    #[test]
+    fn findings_of_parts_cut_from_an_edit_unit_are_notes_only() -> R {
+        let dir = TestDir::new("findings", "cut-parts")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let cut = |ids: [&str; 2]| json!({"outcome": "cut", "ids": ids});
+        for (kind, unit, data) in [
+            ("edit_unit_added", "U-1-F1", json!({})),
+            ("center_decision", "U-1-F1", cut(["U-1-F1-1", "U-1-F1-2"])),
+            ("center_decision", "U-1-F1-1", cut(["U-1-F1-1-1", "U-1-F1-1-2"])),
+        ] {
+            core.record(draft_in("web", kind, Role::Program, Some(unit), data))?;
+        }
+        for part in ["U-1-F1-2", "U-1-F1-1-1"] {
+            record_findings(&mut core, "web", part, "abc", REVIEW)?;
+        }
+        let kinds = ["edit_proposed", "project_note", "inbox_item_added"];
+        assert_eq!(kinds.map(|k| count(&core, k)), [0, 4, 0]);
+        Ok(())
+    }
+
+    fn limited(core: &mut Core, value: u64) -> R {
+        let mut s = Settings::default();
+        change_setting(core, &mut s, "web", "edit_units_per_unit", value, "owner", "test", 1)?;
+        Ok(())
+    }
+
+    #[test]
+    fn findings_beyond_the_limit_are_notes_with_one_inbox_item() -> R {
+        let dir = TestDir::new("findings", "limit")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        limited(&mut core, 2)?;
+        let four = "FINDING: a.rs | 9 | fix | test\n".repeat(4);
+        record_findings(&mut core, "web", "U-1", "abc", &four)?;
+        let counts = |c: &Core| {
+            (
+                count(c, "edit_proposed"),
+                count(c, "project_note"),
+                count(c, "inbox_item_added"),
+            )
+        };
+        assert_eq!(counts(&core), (2, 2, 1));
+        record_findings(&mut core, "web", "U-1", "def", "FINDING: a.rs | 9 | fix | test")?;
+        assert_eq!(counts(&core), (2, 3, 1));
+        Ok(())
+    }
+
+    #[test]
+    fn parts_of_a_cut_unit_share_its_limit_and_inbox_item() -> R {
+        let dir = TestDir::new("findings", "family-limit")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let cut = json!({"outcome": "cut", "ids": ["U-1-1", "U-1-2"]});
+        core.record(draft_in("web", "center_decision", Role::Program, Some("U-1"), cut))?;
+        for part in ["U-1-1", "U-1-2"] {
+            record_findings(&mut core, "web", part, "abc", REVIEW)?;
+        }
+        let kinds = ["edit_proposed", "project_note", "inbox_item_added"];
+        assert_eq!(kinds.map(|k| count(&core, k)), [3, 1, 1]);
+        // The first part goes over the limit too: still one item, named after the original unit.
+        record_findings(&mut core, "web", "U-1-1", "def", REVIEW)?;
+        assert_eq!(kinds.map(|k| count(&core, k)), [3, 3, 1]);
+        let mut events = core.events_after(0).iter().map(|r| r.event());
+        let item = events.find(|e| e.kind == "inbox_item_added");
+        let id = item.and_then(|e| e.data.as_ref()).map(|d| d["id"].clone());
+        assert_eq!(id, Some(json!("edit-notes-web-U-1")));
+        Ok(())
+    }
+
+    #[test]
+    fn projects_with_the_same_unit_id_have_their_own_limit_and_inbox_item() -> R {
+        let dir = TestDir::new("findings", "two-projects")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let four = "FINDING: a.rs | 9 | fix | test\n".repeat(4);
+        record_findings(&mut core, "web", "U-1", "abc", &four)?;
+        record_findings(&mut core, "app", "U-1", "abc", &four)?;
+        for project in ["web", "app"] {
+            let of = |kind: &str| {
+                let events = core.events_after(0).iter().map(|r| r.event());
+                events.filter(|e| e.project == project && e.kind == kind).count()
+            };
+            assert_eq!((of("edit_proposed"), of("inbox_item_added")), (3, 1), "{project}");
+        }
+        let events = core.events_after(0).iter().map(|r| r.event());
+        let ids = events.filter(|e| e.kind == "inbox_item_added");
+        let ids: Vec<_> = ids.filter_map(|e| e.data.as_ref().map(|d| d["id"].clone())).collect();
+        assert_eq!(ids, ["edit-notes-web-U-1", "edit-notes-app-U-1"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_project_with_the_limit_one_gets_one_proposal() -> R {
+        let dir = TestDir::new("findings", "limit-one")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        limited(&mut core, 1)?;
+        record_findings(&mut core, "web", "U-1", "abc", REVIEW)?;
+        assert_eq!((count(&core, "edit_proposed"), count(&core, "project_note")), (1, 1));
+        Ok(())
+    }
 }

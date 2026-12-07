@@ -1,6 +1,7 @@
 //! Run a Claude Code process: lines in, parsed output events on a channel.
 
 use crate::incoming::{Incoming, ParseError, parse_line};
+use std::path::Path;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::mpsc;
@@ -31,20 +32,49 @@ pub struct Process {
     lines: mpsc::Receiver<Event>,
 }
 
+/// Start the command; on unix wait out "text file busy" (R-133), as another thread may still hold the program file open for writing.
+#[cfg(unix)]
+fn spawn_command(command: &mut Command) -> std::io::Result<Child> {
+    const TEXT_FILE_BUSY: i32 = 26;
+    let mut tries = 1;
+    loop {
+        match command.spawn() {
+            Err(e) if e.raw_os_error() == Some(TEXT_FILE_BUSY) && tries < 40 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            other => return other,
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn spawn_command(command: &mut Command) -> std::io::Result<Child> {
+    command.spawn()
+}
+
 impl Process {
     /// Start `program args…` (a local `claude` or an `ssh user@host /path/to/run.sh` command).
     pub fn spawn(program: &str, args: &[String]) -> Result<Self, ProcessError> {
+        Self::spawn_in(program, args, None)
+    }
+
+    /// Like `spawn`, with `cwd` as the child's working folder when given.
+    pub fn spawn_in(program: &str, args: &[String], cwd: Option<&Path>) -> Result<Self, ProcessError> {
         let mut command = Command::new(program);
+        if let Some(cwd) = cwd {
+            command.current_dir(cwd);
+        }
         // A group of its own, so that the helpers the child starts can be ended with it (R-101).
         #[cfg(unix)]
         command.process_group(0);
-        let mut child = command
+        command
             .args(args)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()?;
+            .kill_on_drop(true);
+        let mut child = spawn_command(&mut command)?;
         let stdin = child.stdin.take().ok_or(ProcessError::NoPipe)?;
         let stdout = child.stdout.take().ok_or(ProcessError::NoPipe)?;
         let stderr = child.stderr.take().ok_or(ProcessError::NoPipe)?;
@@ -136,6 +166,7 @@ impl Drop for Process {
     }
 }
 
+// Unix-only by nature: process groups and the "text file busy" error do not exist elsewhere.
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -162,6 +193,32 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         Err("no pid file".into())
+    }
+
+    #[tokio::test]
+    async fn spawn_in_waits_while_the_program_file_is_busy() -> R {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("kapel-claude-busy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let script = dir.join("run.sh");
+        std::fs::write(&script, "#!/bin/sh\nprintf '{\"type\":\"busy\"}\\n'\n")?;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
+        let writer = std::fs::OpenOptions::new().append(true).open(&script)?;
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(writer);
+        });
+        let mut process = Process::spawn_in(script.to_str().ok_or("path is not UTF-8")?, &[], None)?;
+        let mut seen = false;
+        while let Some(event) = tokio::time::timeout(Duration::from_secs(5), process.recv()).await? {
+            if let Event::Line(Ok(Incoming::Other(v))) = event {
+                seen = v["type"] == "busy";
+                break;
+            }
+        }
+        assert!(seen, "no line from the script");
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
     }
 
     async fn gone_within_5s(pid: Pid) -> bool {

@@ -2,6 +2,7 @@
 
 use kapel_device::DeviceCard;
 use kapel_device::fit::admits;
+use kapel_env::toolneed::{install_note, tools_to_install};
 use kapel_journal::Recorded;
 use serde_json::{Value, json};
 
@@ -55,6 +56,19 @@ pub fn cards_from_events(events: &[Recorded], project: &str) -> Vec<DeviceCard> 
         }
     }
     cards
+}
+
+/// The `install:` line of a card: the tools of the `tool_missing` events that its programs lack.
+pub fn install_line(events: &[Recorded], card: &DeviceCard) -> Option<String> {
+    let mut named: Vec<String> = Vec::new();
+    let missing = events.iter().map(Recorded::event).filter(|e| e.kind == "tool_missing");
+    for data in missing.filter_map(|e| e.data.as_ref()) {
+        // A gate run records one `tool`, a device check a list of `tools`.
+        let listed = data["tools"].as_array().into_iter().flatten();
+        let tools = listed.chain(data.get("tool")).filter_map(Value::as_str);
+        named.extend(tools.map(str::to_owned));
+    }
+    install_note(&tools_to_install(&named, &card.programs))
 }
 
 #[cfg(test)]
@@ -149,6 +163,33 @@ mod tests {
     fn a_broken_event_is_skipped() -> Result<(), Box<dyn std::error::Error>> {
         let found = cards(&[("bad", json!({"os": "linux"})), ("dev", remote(1000, "own"))])?;
         assert_eq!(found.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["dev"]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_install_line_names_only_the_tools_the_card_lacks() -> Result<(), Box<dyn std::error::Error>> {
+        let found = cards(&[("dev", remote(1000, "own"))])?;
+        let card = found.first().ok_or("no card")?;
+        let dir = std::env::temp_dir().join(format!("kapel-devcard-install-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        core.record(device_event("tool_missing", &card.id, json!({"tool": "git"})))?;
+        assert_eq!(install_line(core.events_after(0), card), None);
+        core.record(device_event("tool_missing", &card.id, json!({"tool": "zip"})))?;
+        assert_eq!(
+            install_line(core.events_after(0), card).as_deref(),
+            Some("install: zip")
+        );
+        core.record(device_event(
+            "tool_missing",
+            &card.id,
+            json!({"tools": ["curl", "git"]}),
+        ))?;
+        assert_eq!(
+            install_line(core.events_after(0), card).as_deref(),
+            Some("install: curl, zip")
+        );
+        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 }

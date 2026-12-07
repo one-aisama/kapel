@@ -36,7 +36,7 @@ pub fn remark(
         return Err(refused(format!("no project {project}")));
     }
     let version = version.map(str::parse::<Version>).transpose();
-    let version = version.map_err(|e| refused(format!("bad version number: {e:?}")))?;
+    let version = version.map_err(|e| refused(e.to_string()))?;
     let all = events.iter().map(Recorded::event);
     let earlier = all.filter(|e| e.kind == REMARKED && e.project == project);
     let id = (earlier.count() + 1).to_string();
@@ -61,7 +61,7 @@ pub fn remark(
     });
     done.map_err(|e| match e {
         OwnerItemError::Core(e) => Refusal::Unavailable(e.to_string()),
-        other => refused(format!("{other:?}")),
+        other => refused(other.to_string()),
     })?;
     let seq = core.events_after(0).last().map(|r| r.event().seq);
     Ok(Done { seq })
@@ -121,7 +121,7 @@ mod tests {
         let registration = json!({"seq": 0, "kind": "project_registered", "project": "p",
             "who": {"role": "program"}, "data": data});
         core.record(serde_json::from_value(registration)?)?;
-        let version = publish_version(&mut core, "p", "aaa")?.to_string();
+        let version = publish_version(&mut core, "p", "aaa", &[])?.to_string();
         let plan = parse_plan("wave=2\n").map_err(|e| format!("{e:?}"))?;
         let before = core.events_after(0).len();
         for (project, version, text) in [
@@ -133,6 +133,14 @@ mod tests {
             let answer = remark(&mut core, &plan, project, version, text);
             assert!(matches!(answer, Err(Refusal::Refused(_))), "{answer:?}");
         }
+        let unknown = remark(&mut core, &plan, "p", Some("9.9.9"), "broke");
+        assert!(
+            matches!(&unknown, Err(Refusal::Refused(why)) if why == "there is no such version"),
+            "{unknown:?}"
+        );
+        let bad = remark(&mut core, &plan, "p", Some("new"), "broke");
+        let words = "A version is three numbers separated by dots, without leading zeros.";
+        assert!(matches!(&bad, Err(Refusal::Refused(why)) if why == words), "{bad:?}");
         assert_eq!(core.events_after(0).len(), before);
         // Without a live plan the action works on the plan rebuilt from the journal.
         record_plan_file(&mut core, "p", &plan)?;

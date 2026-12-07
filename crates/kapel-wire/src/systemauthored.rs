@@ -78,13 +78,13 @@ impl From<String> for NotApplied {
 
 impl From<CoreError> for NotApplied {
     fn from(error: CoreError) -> Self {
-        format!("{error:?}").into()
+        error.to_string().into()
     }
 }
 
 impl From<LiveError> for NotApplied {
     fn from(error: LiveError) -> Self {
-        format!("{error:?}").into()
+        error.to_string().into()
     }
 }
 
@@ -126,10 +126,10 @@ fn apply(
     };
     let Some(name) = name else {
         let made = written.name.clone();
-        create_system(core, asked, written).map_err(|e| format!("{e:?}"))?;
+        create_system(core, asked, written)?;
         return Ok(made);
     };
-    let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
+    let store = systems_from_journal(core.events_after(0)).map_err(|e| e.to_string())?;
     let stored = store.get(name).ok_or_else(|| format!("there is no system {name}"))?;
     let steps = steps(stored.system(), &written).map_err(|e| e.to_string())?;
     if steps.is_empty() {
@@ -163,7 +163,7 @@ fn apply(
 }
 
 /// Applies one step of a rewrite to the named system and records it.
-fn take(core: &mut Core, asked: Asked, name: &str, step: &Step, why: &str) -> Result<(), LiveError> {
+pub(crate) fn take(core: &mut Core, asked: Asked, name: &str, step: &Step, why: &str) -> Result<(), LiveError> {
     match step {
         Step::Edit(edit) => change_system(core, asked, name, edit, why),
         Step::Guard { id, change } => change_system_guard(core, asked, name, id, change.clone(), why),
@@ -172,7 +172,7 @@ fn take(core: &mut Core, asked: Asked, name: &str, step: &Step, why: &str) -> Re
 }
 
 /// What to tell when the step is refused only for lack of the owner's word.
-fn word_needed(step: &Step, error: &LiveError) -> Option<String> {
+pub(crate) fn word_needed(step: &Step, error: &LiveError) -> Option<String> {
     let what = match (step, error) {
         (Step::Guard { id, change }, LiveError::Guard(GuardError::Refused(change::ChangeError::OwnerWordRequired))) => {
             format!("the change {change:?} of element {id}")
@@ -310,7 +310,7 @@ mod tests {
         let (other, word) = (said("cli")?, said("web")?);
         let before = core.events_after(0).to_vec();
         let refused = apply_by_word(&mut core, "system-2", "web", &off, &other);
-        assert!(refused.is_err_and(|e| e.reason.contains("OtherSubject")));
+        assert!(refused.is_err_and(|e| e.reason.contains("about another project or system")));
         assert_eq!(core.events_after(0), before);
         apply_by_word(&mut core, "system-2", "web", &off, &word)?;
         let cited = core.events_after(0).last().ok_or("no event")?.event();
@@ -322,7 +322,7 @@ mod tests {
         apply_authored(&mut core, "system-3", Some("web"), &file("web").to_string())?;
         let before = core.events_after(0).to_vec();
         let again = apply_by_word(&mut core, "system-4", "web", &off, &word);
-        assert!(again.is_err_and(|e| e.reason.contains("AlreadyUsed")));
+        assert!(again.is_err_and(|e| e.reason.contains("the cited word is already used")));
         assert_eq!(core.events_after(0), before);
         Ok(())
     }
@@ -354,7 +354,7 @@ mod tests {
         let word = format!("J-{}", core.record(word_event(&word))?.event().seq);
         let before = core.events_after(0).to_vec();
         let refused = apply_by_word(&mut core, "system-2", "web", &off.to_string(), &word);
-        assert!(refused.is_err_and(|e| e.reason.contains("AlreadyUsed")));
+        assert!(refused.is_err_and(|e| e.reason.contains("the cited word is already used")));
         assert_eq!(core.events_after(0), before);
         let store = systems_from_journal(core.events_after(0)).map_err(|e| format!("{e:?}"))?;
         let web = store.get("web").ok_or("no web")?.system();

@@ -1,0 +1,1 @@
+Text from users, documents, pages or tools that reaches a language model is untrusted: it stays apart from the instructions and is never able to change what the program is allowed to do.

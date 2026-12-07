@@ -27,6 +27,8 @@ pub enum Evidence<'a> {
     /// The outcome of the requirements form check (R-025).
     Requirements {
         form_check: RunOutcome,
+        /// The topics of the project's system that no requirement names and no "not relevant" line covers (R-148).
+        uncovered_topics: &'a [String],
     },
     ViewConfirmation {
         project: &'a str,
@@ -74,7 +76,10 @@ impl Evidence<'_> {
         match *self {
             Self::Description(description) => description.problems().is_empty(),
             Self::Principles { principles, .. } => has_principle(principles) && self.core_refusal().is_none(),
-            Self::Requirements { form_check } => form_check == RunOutcome::Green,
+            Self::Requirements {
+                form_check,
+                uncovered_topics,
+            } => form_check == RunOutcome::Green && uncovered_topics.is_empty(),
             Self::ViewConfirmation {
                 project,
                 retelling,
@@ -117,10 +122,12 @@ fn has_principle(principles: &[String]) -> bool {
 }
 
 /// Why the template does not advance.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StepError {
     Order(OrderError),
     CheckFailed(Step),
+    /// The requirements do not cover this topic, the first uncovered one (R-148).
+    TopicUncovered(String),
     /// The rules core is longer than its limit; the check holds both numbers.
     CoreOverLimit(CoreCheck),
     /// The built-in general code rules cannot be loaded, so there is no rules core.
@@ -134,6 +141,13 @@ pub fn advance(progress: &mut Progress, evidence: &Evidence) -> Result<Step, Ste
     advanced.complete(step).map_err(StepError::Order)?;
     if let Some(refusal) = evidence.core_refusal() {
         return Err(refusal);
+    }
+    if let Evidence::Requirements {
+        form_check: RunOutcome::Green,
+        uncovered_topics: [topic, ..],
+    } = *evidence
+    {
+        return Err(StepError::TopicUncovered(topic.clone()));
     }
     let passed = match *evidence {
         // The core was checked just above; `passes` would build it again.
@@ -171,8 +185,29 @@ mod tests {
     fn requirements_need_a_green_form_check() {
         for form_check in [RunOutcome::Green, RunOutcome::Red, RunOutcome::NoResult] {
             let passes = form_check == RunOutcome::Green;
-            check(Evidence::Requirements { form_check }, Step::Requirements, passes);
+            let evidence = Evidence::Requirements {
+                form_check,
+                uncovered_topics: &[],
+            };
+            check(evidence, Step::Requirements, passes);
         }
+    }
+
+    #[test]
+    fn requirements_with_an_uncovered_topic_are_refused_naming_it() {
+        let topics = ["security".to_string(), "usability".to_string()];
+        let evidence = |uncovered_topics| Evidence::Requirements {
+            form_check: RunOutcome::Green,
+            uncovered_topics,
+        };
+        check(evidence(&topics[..1]), Step::Requirements, false);
+        let mut progress = Progress::default();
+        for step in [Step::Description, Step::Principles] {
+            assert_eq!(progress.complete(step), Ok(()));
+        }
+        let refusal = advance(&mut progress, &evidence(&topics));
+        assert_eq!(refusal, Err(StepError::TopicUncovered("security".to_string())));
+        check(evidence(&[]), Step::Requirements, true);
     }
 
     #[test]

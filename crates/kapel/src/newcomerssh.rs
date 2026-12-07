@@ -90,6 +90,7 @@ esac"#;
             extra_connections: Vec::new(),
             extra_devices: Vec::new(),
             system: DEFAULT_SYSTEM.into(),
+            idea: String::new(),
         };
         let build = |core: &mut Core, project: PathBuf, device: &str| {
             let remote = connect(core, &config, device, "fresh")?;
