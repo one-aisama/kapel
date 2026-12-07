@@ -32396,3 +32396,55 @@ files = ["crates/kapel-tui/src/live.rs", "crates/kapel-tui/src/live/card.rs", "c
 size = 60
 check = "cargo test -p kapel-tui"
 what = """The window keeps the owner's words in its own memory (live.rs `words`), so after a restart the Work card shows 'none'. Remove that memory: live/card.rs takes the note of a work from Work.word of the link; set_owner_word only sends the action (the link cache is dropped after an action). Test that fails before the fix: a new Live source over a link whose structure page carries a word shows it on the card."""
+
+# ---------- units added by a sub-center for item P-066: SC-148 scope G (re-audit G12): release keeps files, release checks, changelog shown
+
+[[unit]]
+id = "U-2926"
+item = "P-066"
+title = "kapel-merge: released files are stored in a folder, not only hashed"
+deps = []
+files = ["crates/kapel-merge/src/releasekeep.rs"]
+size = 70
+check = "cargo test -p kapel-merge"
+what = """R-152. Add `store(folder: &Path, files: &[(String, Vec<u8>)]) -> Result<(), String>`: write each released file under `folder` at its relative path, creating parents; refuse (before anything is written) a path that is empty, absolute or has a `..` component. `Kept` gets `folder: Option<String>` with serde default and skip when none, so old journal records still read; `keep` leaves it none. Tests: stored bytes match the recorded hash, a bad path writes nothing, an old record without folder reads."""
+
+[[unit]]
+id = "U-2927"
+item = "P-066"
+title = "A release keeps its files and runs the release checks also with release_files off"
+deps = ["U-2926"]
+files = ["crates/kapel-wire/src/releaserun.rs", "crates/kapel/src/wire_versions.rs"]
+size = 100
+check = "cargo test -p kapel-wire -p kapel"
+what = """R-145, R-152. `run_release` takes the folder for kept files: the checks of the release step run on every release to stable (a red one refuses the release, whatever release_files says; a check switched off by its own setting stays off as step_checks already does). Only when release_files asks for files: the files are read, stored with `kapel_merge::releasekeep::store` into the folder, and the returned Kept names the folder; otherwise return None. In `kept_release` of the binary, the folder is `released/<project>/<version>` beside the journal file (`Core::path()` parent); do not make a clone when there is no release check and no files are wanted. Update the existing test: with the setting off the check still runs and nothing is stored; with it on the stored file exists and its hash matches."""
+
+[[unit]]
+id = "U-2928"
+item = "P-066"
+title = "With release_files all, a version of the fast channel keeps its files too"
+deps = ["U-2927"]
+files = ["crates/kapel/src/wire_versions.rs", "crates/kapel-wire/src/releaserun.rs", "crates/kapel/src/fullrunner.rs"]
+size = 90
+check = "cargo test -p kapel-wire -p kapel"
+what = """R-152. A published version is a release to the fast channel. When `releasekeepwire::wanted(events, project, "fast")` is true (value all), publishing a green snapshot runs the release checks at its commit and keeps and records the files the same way as for stable (give `run_release` the channel instead of the fixed "stable"). A red release check at this point prints the reason; the version stays published and nothing is kept. With the values stable or off publishing runs no release check. In fullrunner.rs change only what is needed to hand the repository path to the publish call. Test both values."""
+
+[[unit]]
+id = "U-2929"
+item = "P-066"
+title = "Versions page carries the list of changes and the folder of kept files"
+deps = ["U-2928"]
+files = ["crates/kapel-link/src/versions.rs", "crates/kapel-pages/src/versions.rs", "crates/kapel-tui/src/live/card/versions.rs"]
+size = 80
+check = "cargo test -p kapel-link -p kapel-pages -p kapel-tui"
+what = """R-151, R-152. `VersionRow` gets `changelog: Option<String>` (the text kept under `changelog` in the event data of version_published) and `KeptRow` gets `folder: Option<String>` from `Kept.folder`; both serde default and skipped when none. The versions page of kapel-pages fills them; fix the row literals in the tests. Test: a version published with a list of changes answers it, one without answers none."""
+
+[[unit]]
+id = "U-2930"
+item = "P-066"
+title = "Information tab shows the list of changes of a version and where its files are kept"
+deps = ["U-2929"]
+files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card/versions.rs", "crates/kapel-tui/src/pages/card/info.rs", "crates/kapel-tui/src/sample/card.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 100
+check = "cargo test -p kapel-tui"
+what = """R-151, R-152. `VersionLine` gets the lines of the list of changes and the folder of its kept files. The live mapping takes the markdown of `VersionRow.changelog`, drops the `## [version]` heading and empty lines, and keeps the group headings (without the `###` marks) and the entries. The Versions section of the Information tab shows them under their version, and a line naming the folder when files are kept (new locale key in both card locale files). Test that the rendered rows hold a group, an entry and the folder."""
