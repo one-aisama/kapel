@@ -31968,3 +31968,15 @@ files = ["crates/kapel-wire/src/subcenterhandoff.rs"]
 size = 50
 check = "cargo test -p kapel-wire"
 what = """Decisions 'Live check from the window' in docs/requirements-decisions.md. R-016. Sub-centers tried a shell and the task tool for units they were not given (task_refused). In the common rules of crates/kapel-wire/src/subcenterhandoff.rs name exactly what a sub-center may call: read how its session is launched (tools allowed, permission rules, the plan/task/result tools in kapel-sessions plantools.rs) and write that it has no shell, which tools it has, and that the task tool gives only the task of this session and no other unit's (the units of its scope are listed in the prompt). Update the test of the handover text; it fails before the change."""
+
+# ---------- units added by a sub-center for item P-087: Windows check of main is red: the plan step test of U-2861 uses a check word that is no program on Windows
+
+[[unit]]
+id = "U-2886"
+item = "P-087"
+title = "The prose-check test of the plan step passes on Windows"
+deps = []
+files = ["crates/kapel/src/wire_steps.rs"]
+size = 4
+check = "cargo test -p kapel"
+what = """R-058. In crates/kapel/src/wire_steps.rs, test a_unit_check_in_prose_refuses_the_plan_step: the passing case writes the check `true`, which is a shell builtin and not a program on Windows, where kapel_wire::checkcmd looks the first word up on the PATH, so the step is refused there. Use `cargo test` for the passing case, as the tests of checkcmd.rs do for a command accepted on every system. Test-only change; do not change checkcmd.rs, do not switch the test off on any system."""
