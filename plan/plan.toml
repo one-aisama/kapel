@@ -33658,3 +33658,52 @@ files = ["crates/kapel/src/skeletonrun.rs", "crates/kapel/src/stepattempt.rs"]
 size = 60
 check = "cargo test -p kapel -- skeletonrun stepattempt"
 what = """R-072, R-109: a run limiter that is busy is no result, but the Skeleton step ends as refused and is never retried. A skeleton part or system check that did not run because the limiter was busy (the run report's limiter_busy) says so in its note with one fixed text, and the step attempt with that text is a Retry (the keeper tries again after its pause, as for a reviewer that gave no verdict), not a refusal and no owner notice. Test that fails before the fix: a limiter that exits with its busy code gives Retry."""
+
+# Item added by a sub-center for the center: SC-154: units given out without dependencies, and a stuck unit that loops between center and executor
+[[item]]
+id = "P-095"
+title = "A plan states its dependencies and a unit without movement is held at its limit"
+parent = ["R-037", "R-048"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-095: SC-154: units given out without dependencies, and a stuck unit that loops between center and executor
+
+[[unit]]
+id = "U-3044"
+item = "P-095"
+title = "the unit counter counts a run with nothing handed in"
+deps = []
+files = ["crates/kapel-wire/src/unitcounter.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """In a live build one unit got 33 executor sessions: unit_counter counts only red gates, rejected reviews and failed merges, so a run that ends with the event executor_gave_up or executor_unclear (both precede run_finished) never reaches the threshold. Count each such run as one failed attempt of the unit (failed step names no_hand_in and unclear; at most one failure per run). An owner's answer restarts the failures: an inbox_item_answered event whose data.unit_to_release is this unit and whose data.item_id is the id of an inbox_item_added of this project clears the failures, the since_cut list and the pending action (cuts stay). Tests: three runs with executor_gave_up give CutFiner with the default threshold; one with unclear counts too; after the owner's answer the action is Continue; an answer about another project's item changes nothing."""
+
+[[unit]]
+id = "U-3045"
+item = "P-095"
+title = "at its limit a unit without a result is held and the owner is told once"
+deps = ["U-3044"]
+files = ["crates/kapel-wire/src/gated.rs", "crates/kapel-wire/src/counteract.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """After a run ends through no_hand_in or unclear in gated.rs, read unit_counter. When its action is not Continue the unit is held: its status is Stuck (for unclear too, instead of WaitsAnswer; the question event is still recorded), one program event unit_held (data: reason no_hand_in or unclear, failures) is recorded, and one inbox item is recorded for the owner (kind CenterQuestion, waits_unit the unit, subject the unit, a title naming the unit and the number of runs without a result, options: cut it finer, defer it, answer and run it again), unless an item of this hold still waits. For a due cut also record cut_finer_due as counteract does. Test, red before this change: a loop of NoHandIn, then apply_rework of the stuck case, then give-out, repeated ten times, queues no more runs than the threshold (3 by default), and the journal holds exactly one unit_held and one inbox_item_added; the later reworks are refused."""
+
+[[unit]]
+id = "U-3046"
+item = "P-095"
+title = "the owner's answer on a held unit reaches the center and the center asks no second time"
+deps = ["U-3045"]
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerask.rs", "crates/kapel-wire/src/centerfacts.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """A held unit (event unit_held) has its one stuck case. When the owner answers the held item (inbox_item_answered with data.unit_to_release equal to the unit, after the unit_held event) and no center_decision of the unit follows the answer and the unit is not done, merged or dropped, the open case of the unit is Answered (centercase.rs, case_of). Before the answer the stuck case stays as it is. While the held item waits, apply_ask of a case of that unit is refused with a reason that says the owner already has the question and the center may cut the unit or withdraw it. Add unit_held to the facts the center reads in centerfacts.rs. Tests for each of the three."""
+
+[[unit]]
+id = "U-3047"
+item = "P-095"
+title = "the plan step makes the plan state its dependencies"
+deps = []
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel/src/stepnotes.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """In a live build a plan of six units had no deps at all: the unit that ran the whole test suite was given out together with the units that wrote the code and tests. (1) The Plan step in wire_steps.rs refuses a plan where two units name overlapping files (the same path, or one path a folder that holds the other) and neither depends on the other, directly or through other units; the refusal names both units and the path and says to add the one it builds on to deps. (2) The plan text PLAN_EVIDENCE in stepnotes.rs says: units without a dependency between them are built at the same time, each in its own branch that does not hold the others' code; a unit that imports, calls, runs or tests what another unit writes, a check of the whole test suite included, names that unit in deps. Its example shows two units where the second names the first in deps. Tests: a plan with a folder holding another unit's file and no dependency is refused; with a direct or transitive dependency it passes."""
