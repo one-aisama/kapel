@@ -32590,3 +32590,15 @@ files = ["templates/default-system/checks/static_analysis.sh", "crates/kapel/src
 size = 50
 check = "cargo test -p kapel static_analysis"
 what = """R-110, R-058. Decision (docs/requirements-decisions.md, live check from the window, item 6): a project without a committed lock file is built unlocked. templates/default-system/checks/static_analysis.sh still runs `cargo clippy --locked`, which refuses a Rust folder without Cargo.lock, so such a unit is red. Pass --locked only when a Cargo.lock file is in the folder (a committed one that was removed is already red in locked-build.sh). Update the existing test of the static analysis in crates/kapel/src/defaultsystem.rs or add one next to it: with a stand-in cargo, a Rust folder without Cargo.lock runs clippy without --locked, with Cargo.lock it runs with it. The first case must fail before the change."""
+
+# ---------- units added by a sub-center for item P-017: duty: main red on Windows, exact-count wait in a subdesk test
+
+[[unit]]
+id = "U-2944"
+item = "P-017"
+title = "subdesk stop test waits for all four session starts"
+deps = []
+files = ["crates/kapel/src/subdesk.rs"]
+size = 10
+check = "cargo test -p kapel subdesk"
+what = """The Windows check of main fails in subdesk::tests::an_ended_subcenter_is_stopped_and_at_the_threshold_all_are (new on Windows since U-2847): a turn_until deadline at the helper's assert. After U-1 is dropped, session_init is journalled by the third sub-center AND by the center session that the first report wakes (the Unix check below expects four processes for this reason). The test waits for count(session_init) == 3: when both inits are taken in one turn the count jumps from 2 to 4 and the wait never ends; and 3 may be reached by the center's init while the third sub-center has not started. Fix in the test only: wait until the state is complete and monotonic (for example count >= 4: three sub-centers and the woken center; use >= in the first wait too), then assert what the test asserted before. Confirm on Linux that the center session really records session_init, and check the other waits of this test module for the same exact-count race (waits on a growing count use >=). Do not switch the test off on Windows. Keep every deadline."""
