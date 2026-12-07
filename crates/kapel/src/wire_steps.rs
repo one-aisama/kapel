@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::asvsgaps::{gaps, level_of, links};
-use crate::basereviewrounds::failed_rounds;
+use crate::basereviewrounds::{STRUCTURE_FAILED, at_limit, failed_rounds, structure_failed_rounds};
 use crate::projectfiles::load_project_or;
 use crate::wire_basereview::{requirements_ask, review_journaled, structure_ask};
 use crate::wire_rebaseline::view_waiting;
@@ -13,7 +13,6 @@ use crate::wire_skeleton::{run_skeleton, signed_languages};
 use kapel_env::class::{Class, ElementKind};
 use kapel_env::declared::Value;
 use kapel_journal::{Event, Recorded, Who};
-use kapel_metrics::settings::Settings;
 use kapel_model::outcome::RunOutcome;
 use kapel_plan::Unit;
 use kapel_project::description::Description;
@@ -361,23 +360,34 @@ pub(crate) fn record_step_journaled(
             let text = std::fs::read_to_string(files.repo.join(".kapel/template/structure.toml"))
                 .map_err(|error| error.to_string())?;
             let role = &files.file.roles.reviewer;
-            let (passed, review) = review_journaled(
-                &env.claude,
-                &files.repo,
-                &crate::sessionnumbers::next_name("review", events),
-                project,
-                (&role.model, role.effort),
-                events,
-                &structure_ask(&files.requirements, &text),
-                env.review_timeout,
-                journal,
-            )?;
+            let target = structure_target(&format!("{:x}", Sha256::digest(&text)));
+            let accepted = |w: &OwnerWord| w.subject.project == project && w.subject.target == target;
+            let (passed, review) = if words_from_events(events)
+                .iter()
+                .any(|w| accepted(w) && w.verdict == Some(Verdict::Yes))
+            {
+                let failed = structure_failed_rounds(events, project);
+                (true, format!("accepted by the owner after {failed} failed rounds"))
+            } else {
+                review_journaled(
+                    &env.claude,
+                    &files.repo,
+                    &crate::sessionnumbers::next_name("review", events),
+                    project,
+                    (&role.model, role.effort),
+                    events,
+                    &structure_ask(&files.requirements, &text),
+                    env.review_timeout,
+                    journal,
+                )?
+            };
             if !passed {
-                return Err(format!("step {} refused: {REVIEW_FAILED}{review}", step.label()));
+                return Err(format!("{REVIEW_FAILED}step {} refused: {review}", step.label()));
             }
             // The sensitive paths are optional; the notes show the recorded list.
             if let Some(data) = event.data.as_mut().and_then(serde_json::Value::as_object_mut) {
                 data.insert("sensitive_paths".into(), files.file.sensitive_paths.clone().into());
+                data.insert("review".into(), review.into());
             }
             Ok(event)
         }
@@ -428,6 +438,10 @@ pub(crate) fn record_step_journaled(
             })
         }
     }
+}
+
+fn structure_target(digest: &str) -> String {
+    format!("structure/{digest}")
 }
 
 /// The target and title of the item to raise when the step is refused now and the owner's yes on that
@@ -503,13 +517,8 @@ pub fn waits_for_word(project_dir: &Path, events: &[Recorded], step: Step) -> Op
             if let Some(number) = unasked.first() {
                 return Some((format!("R-{number:03}"), "the owner's view".into()));
             }
-            let rounds = "base_review_rounds";
-            let settings = settings_from_events(events, project).ok();
-            let limit = settings
-                .and_then(|s| s.get(rounds))
-                .or_else(|| Settings::default_of(rounds));
             let failed = failed_rounds(events, project);
-            if failed == 0 || u64::try_from(failed).ok() < limit {
+            if !at_limit(events, project, failed) {
                 return None;
             }
             let target = format!("base-version/{:x}", Sha256::digest(&files.requirements));
@@ -523,6 +532,29 @@ pub fn waits_for_word(project_dir: &Path, events: &[Recorded], step: Step) -> Op
             let title = format!(
                 "The Base version review failed {failed} rounds: accept the base version as it is? {}",
                 reasons.unwrap_or_default()
+            );
+            Some((target, title))
+        }
+        Step::Structure => {
+            let failed = structure_failed_rounds(events, project);
+            if !at_limit(events, project, failed) {
+                return None;
+            }
+            let text = std::fs::read(files.repo.join(".kapel/template/structure.toml")).ok()?;
+            let digest = format!("{:x}", Sha256::digest(text));
+            let mut last = events.iter().map(Recorded::event).rev();
+            let last = last.find(|e| e.project == project && e.kind == STRUCTURE_FAILED)?;
+            let data = last.data.as_ref()?;
+            let target = structure_target(&digest);
+            let accepted = |w: &OwnerWord| w.subject.project == project && w.subject.target == target;
+            // A file changed since the last failure goes to a new review, not to the owner.
+            let changed = data["structure_sha256"] != digest.as_str();
+            if changed || said.iter().any(|w| accepted(w) && w.verdict == Some(Verdict::Yes)) {
+                return None;
+            }
+            let title = format!(
+                "The Structure review failed {failed} rounds: accept the structure as it is? {}",
+                data["review"].as_str().unwrap_or_default()
             );
             Some((target, title))
         }

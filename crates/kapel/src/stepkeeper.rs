@@ -14,6 +14,7 @@ use kapel_runs::local::Limiter;
 use kapel_sessions::Registry;
 use sha2::{Digest, Sha256};
 
+use crate::basereviewrounds::STRUCTURE_FAILED;
 use crate::gatejob::SYSTEM_CHECK;
 use crate::gatenotice;
 use crate::host::Host;
@@ -99,8 +100,9 @@ impl StepKeeper {
             let due = self.sessions.iter().find(|(_, s)| ready(s));
             if let Some(number) = due.map(|(number, _)| number.clone()) {
                 // Changed requirements at the limit get their own item, as the reviewed text's item no longer counts.
-                if progress(project, core.events_after(0)).next() == Some(Step::BaseVersion) {
-                    raise_item(core, &self.folder, Step::BaseVersion)?;
+                let next = progress(project, core.events_after(0)).next();
+                if let Some(step @ (Step::BaseVersion | Step::Structure)) = next {
+                    raise_item(core, &self.folder, step)?;
                 }
                 self.start(core.events_after(0), project, number);
             }
@@ -182,7 +184,7 @@ impl StepKeeper {
             return;
         };
         // At the round limit no new reviewer run starts: the owner's word on the inbox item decides.
-        if step == Step::BaseVersion && waits_for_word(&self.folder, events, step).is_some() {
+        if matches!(step, Step::BaseVersion | Step::Structure) && waits_for_word(&self.folder, events, step).is_some() {
             return;
         }
         let (folder, env, refused) = (self.folder.clone(), Arc::clone(&self.env), session.refused.clone());
@@ -194,26 +196,32 @@ impl StepKeeper {
         self.running = Some(run);
     }
 
-    /// Journals a failed Base version review as one round.
+    /// Journals a failed review of the Base version or the Structure step as one round.
     fn record_failed_review(
         folder: &std::path::Path,
         core: &mut Core,
         project: &str,
+        step: Step,
         review: &str,
     ) -> Result<(), String> {
         let (repo, file) = crate::projectfiles::read_local(folder)?;
-        let text = std::fs::read(repo.join(file.requirements)).map_err(|error| error.to_string())?;
+        let (name, kind, key) = if step == Step::Structure {
+            let name = ".kapel/template/structure.toml".into();
+            (name, STRUCTURE_FAILED, "structure_sha256")
+        } else {
+            (file.requirements, "base_review_failed", "requirements_sha256")
+        };
+        let text = std::fs::read(repo.join(name)).map_err(|error| error.to_string())?;
         let who = Who {
             role: Role::Program,
             session: None,
             env: None,
             model: None,
         };
-        let data =
-            serde_json::json!({ "requirements_sha256": format!("{:x}", Sha256::digest(text)), "review": review });
+        let data = serde_json::json!({ key: format!("{:x}", Sha256::digest(text)), "review": review });
         let event = Event {
             seq: 0,
-            kind: "base_review_failed".into(),
+            kind: kind.into(),
             project: project.into(),
             who,
             unit: None,
@@ -270,7 +278,7 @@ impl StepKeeper {
             }
             Some(Attempt::Retry(text)) => session.retry(text, project, core.events_after(0), self.pause),
             Some(Attempt::ReviewFailed(text)) => {
-                Self::record_failed_review(&self.folder, core, project, &text)?;
+                Self::record_failed_review(&self.folder, core, project, step, &text)?;
                 raise_item(core, &self.folder, step)?;
                 session.refused(step, tip, words, text, project, core.events_after(0));
             }
@@ -665,6 +673,64 @@ mod tests {
             .iter()
             .filter(|e| e.event().kind == "base_review_failed");
         assert_eq!(kinds.count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn structure_failures_up_to_the_limit_raise_one_item_and_a_yes_passes() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::basereviewrounds::structure_failed_rounds;
+        use crate::wire_rebaseline::tests::{based, stand_in};
+        use kapel_metrics::settings::Settings;
+        use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
+        let dir = Dir::new("keeper-structure-limit")?;
+        crate::remoteclone::core_git(&dir.0, &["init", "-q", "-b", "main"])?;
+        let sha = format!("{:x}", Sha256::digest(std::fs::read(dir.0.join("requirements.md"))?));
+        let mut core = Core::open(&dir.0.join("keeper.jsonl"))?;
+        for recorded in based(&dir, &sha)? {
+            core.record(recorded.event().clone())?;
+        }
+        let who = Who {
+            role: Role::Program,
+            session: None,
+            env: None,
+            model: None,
+        };
+        core.record(kapel_project::steplog::step_event("demo", Step::Stack, who))?;
+        let mut settings = Settings::default();
+        let rounds = "base_review_rounds";
+        kapel_wire::settingslog::change_setting(&mut core, &mut settings, "demo", rounds, 2, "owner", "t", 1)?;
+        let claude = stand_in(&dir.0, "fail")?.claude;
+        let host = Host::new()?;
+        let mut keeper = StepKeeper::new(dir.0.clone(), claude, Limiter::default());
+        let items = |core: &Core| {
+            let events = core.events_after(0).iter();
+            events.filter(|r| r.event().kind == "inbox_item_added").count()
+        };
+        let file = dir.0.join(".kapel/template/structure.toml");
+        for (round, raised) in [(1, 0), (2, 1), (2, 1)] {
+            assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::Structure));
+            let failed = structure_failed_rounds(core.events_after(0), "demo");
+            assert_eq!((failed, items(&core)), (round, raised));
+            if raised == 0 {
+                let text = std::fs::read_to_string(&file)?;
+                std::fs::write(&file, format!("{text}\n"))?;
+            }
+        }
+        let (target, _) = waits_for_word(&dir.0, core.events_after(0), Step::Structure).ok_or("no item waits")?;
+        let text = std::fs::read_to_string(&file)?;
+        std::fs::write(&file, format!("{text}\n"))?;
+        assert!(waits_for_word(&dir.0, core.events_after(0), Step::Structure).is_none());
+        std::fs::write(&file, text)?;
+        let subject = Subject {
+            project: "demo".into(),
+            target,
+        };
+        let yes = OwnerWord::new(WordKind::View, "yes".into(), subject, 2, Some(Verdict::Yes), None, None)
+            .map_err(|e| format!("{e:?}"))?;
+        kapel_wire::word::record_word(&mut core, &yes)?;
+        assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::Skeleton));
+        assert_eq!(structure_failed_rounds(core.events_after(0), "demo"), 0);
         Ok(())
     }
 
