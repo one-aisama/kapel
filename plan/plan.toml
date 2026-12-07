@@ -33626,3 +33626,35 @@ files = ["crates/kapel/src/wire_weakening.rs", "crates/kapel/src/reviews.rs"]
 size = 100
 check = "cargo test -p kapel"
 what = """weakening_lines returns Result and next() returns an error 'the weakened-tests check has no result: <reason>' when the unit's diff cannot be read, so the unit does not pass. Six tests in reviews.rs use a nonexistent repository with made-up commits and expect Gated: give their context a real small test repository (a shared helper), without weakening what they assert and without changing product code of reviews.rs. Draft: the dropped unit's code is on branch unit/U-2995 (`git show unit/U-2995:<path>`)."""
+
+# ---------- units added by a sub-center for item P-093: SC-149: two blockers of the live check of a new Python project
+
+[[unit]]
+id = "U-3041"
+item = "P-093"
+title = "A not relevant line counts wherever it stands outside a requirement field"
+deps = []
+files = ["crates/kapel-reqs/src/topics.rs"]
+size = 30
+check = "cargo test -p kapel-reqs topics"
+what = """R-148: a `Not relevant: <topic>: <reason>` (or `Gap:`) line written after the last requirement is ignored, because a requirement block only ends at a `## ` heading. Such a line that starts at column 0 counts as a loose line wherever it stands in the requirements file, also after the last requirement block or between blocks. Requirement fields (lines starting with `- `) are unchanged. Test that fails before the fix: the line after the last requirement marks the topic not relevant."""
+
+[[unit]]
+id = "U-3042"
+item = "P-093"
+title = "A creation session that ends its turn without a change is told the refusal again"
+deps = []
+files = ["crates/kapel/src/stepmail.rs", "crates/kapel/src/stepkeeper.rs"]
+size = 70
+check = "cargo test -p kapel -- stepmail stepkeeper"
+what = """R-109, R-124: when the creation session ends its turn and nothing changed (same main tip and owner words), the keeper does not run the attempt and sends nothing, and a refusal with an already told text is never sent again, so the project stalls. Keep the last refusal text; when an attempt is refused, or skipped as unchanged after a turn end, send that refusal with the step note again, at most 3 times in all for one distinct text (so two silent sessions cannot loop for ever). The failed reviewer retry keeps its say-once rule. Test that fails before the fix: refused, then a turn ends with no change: the message is queued again, and not a fourth time."""
+
+[[unit]]
+id = "U-3043"
+item = "P-093"
+title = "A Skeleton step refused by a busy limiter is tried again"
+deps = []
+files = ["crates/kapel/src/skeletonrun.rs", "crates/kapel/src/stepattempt.rs"]
+size = 60
+check = "cargo test -p kapel -- skeletonrun stepattempt"
+what = """R-072, R-109: a run limiter that is busy is no result, but the Skeleton step ends as refused and is never retried. A skeleton part or system check that did not run because the limiter was busy (the run report's limiter_busy) says so in its note with one fixed text, and the step attempt with that text is a Retry (the keeper tries again after its pause, as for a reviewer that gave no verdict), not a refusal and no owner notice. Test that fails before the fix: a limiter that exits with its busy code gives Retry."""
