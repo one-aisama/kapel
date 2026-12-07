@@ -5,7 +5,7 @@ use crate::centerapply::ApplyError;
 use crate::centergap::object;
 use crate::declaredlog::{DeclaredLogError, override_setting};
 use crate::declaredvalue::effective_settings;
-use crate::helpwire::{HelpError, mark_not_helped};
+use crate::helpwire::{HelpError, judge, mark_not_helped};
 use crate::rulereport::record_one;
 use crate::systemword::systems_from_journal;
 use crate::violation::record_violation;
@@ -107,17 +107,30 @@ fn set(core: &mut Core, project: &str, change: &SettingChange) -> Result<(), App
 
 fn mark_once(core: &mut Core, project: &str, cause: u64, mark: &NotHelped) -> Result<(), ApplyError> {
     let NotHelped { check, reason } = mark;
-    let known = core.events_after(0).iter().any(|r| {
+    let events = core.events_after(0);
+    let marked = events.iter().position(|r| {
         let e = r.event();
         e.kind == CHECK_MARKED
             && e.project == project
             && e.cause == Some(cause)
             && e.data.as_ref().is_some_and(|d| d["check"] == check.as_str())
     });
-    if known {
-        return Ok(());
-    }
-    mark_not_helped(core, project, check, reason, Role::Center, Some(cause)).map_err(|e| match e {
+    // A recorded mark may still lack its judge; a verdict recorded after it shows that the judge succeeded.
+    let done = match marked {
+        None => mark_not_helped(core, project, check, reason, Role::Center, Some(cause)),
+        Some(at) => {
+            let judged = events.iter().skip(at).map(|r| r.event()).any(|e| {
+                ["check_switched_off", "security_check_needs_fix"].contains(&e.kind.as_str())
+                    && e.project == project
+                    && e.data.as_ref().is_some_and(|d| d["check_id"] == check.as_str())
+            });
+            if judged {
+                return Ok(());
+            }
+            judge(core, project, check)
+        }
+    };
+    done.map_err(|e| match e {
         HelpError::Mark(why) => ApplyError::Refused(format!("the mark of `{check}`: {why:?}")),
         other => ApplyError::Failed(format!("{other:?}")),
     })
@@ -320,6 +333,23 @@ mod tests {
         };
         assert_eq!((mark.who.role, mark.cause), (Role::Center, Some(1)));
         assert_eq!(events.filter(|e| e.kind == "check_switched_off").count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_repeated_mark_that_was_never_judged_switches_the_check_off_once() -> R {
+        let (_dir, mut core) = project("unjudged")?;
+        record_trigger(&mut core, "p", "style")?;
+        let data = serde_json::json!({"check": "style", "reason": "noise"});
+        let mut mark = draft_in("p", CHECK_MARKED, Role::Center, None, data);
+        mark.cause = Some(1);
+        core.record(mark)?;
+        let acts = example("NOT_HELPED:")?;
+        apply(&mut core, "p", &plan()?, 1, &acts).map_err(|e| format!("{e:?}"))?;
+        apply(&mut core, "p", &plan()?, 1, &acts).map_err(|e| format!("{e:?}"))?;
+        let kinds = core.events_after(0).iter().map(|r| r.event().kind.as_str());
+        assert_eq!(kinds.clone().filter(|k| *k == CHECK_MARKED).count(), 1);
+        assert_eq!(kinds.filter(|k| *k == "check_switched_off").count(), 1);
         Ok(())
     }
 
