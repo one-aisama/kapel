@@ -4,6 +4,7 @@ use crate::live::Live;
 use crate::viewaction::{asked_view, confirmed};
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
+use kapel_env::toolneed::tool_setting;
 use kapel_journal::Recorded;
 use kapel_link::{Done, Reply};
 use kapel_model::Role;
@@ -201,7 +202,12 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
     // The second answer on a missing tool or an unread history switches the check off; a refused change leaves the
     // item waiting.
     let switched = if crate::notices::missing_tool(id, kind.machine_name()) {
-        Some("static_analysis")
+        let setting = tool_setting(&item.subject);
+        if setting.is_none() && matches!(reply, Reply::Choice { index: 1, .. }) {
+            let tool = &item.subject;
+            return Err(refused(format!("no check can be switched off for the tool {tool}")));
+        }
+        setting
     } else {
         crate::notices::unread_history(id, kind.machine_name()).then_some("safety_nets")
     };
@@ -844,7 +850,7 @@ mod tests {
         std::fs::create_dir_all(&dir.0)?;
         let mut core = Core::open(&dir.0.join("j.jsonl"))?;
         let mut host = Host::default();
-        let elements = ["static_analysis", "safety_nets"].map(|name| {
+        let elements = ["static_analysis", "safety_nets", "dependency_audit"].map(|name| {
             let text = format!(
                 "name = '{name}'\ngroup = 'g'\ndomain = {{ values = ['off', 'on'] }}\n\
                  default = 'on'\nreason = 'r'\nnorm = 'n'\nclause = '1'"
@@ -862,18 +868,23 @@ mod tests {
         let switched = json!({"seq": 0, "kind": "project_system_switched", "project": "p",
             "who": {"role": "owner"}, "data": {"system": "web"}});
         core.record(serde_json::from_value(switched)?)?;
-        for tool in ["zip", "bandit", "ruff"] {
+        for tool in ["zip", "bandit", "eslint", "advisory-list"] {
             let id = format!("tool/p/{tool}");
             let item = InboxItem::new(&id, "p", InboxKind::DeviceNeeded, "t", tool);
             kapel_wire::inbox::record_item(&mut core, &item.map_err(|e| format!("{e:?}"))?)?;
         }
         let listed = crate::notices::notifications(core.events_after(0), 0);
         assert_eq!(listed[0].kind, kapel_link::NotificationKind::Question);
-        assert_eq!(listed[0].options, ["Install the tool", "Switch the check off"]);
+        assert_eq!(listed[0].options, ["Install the tool"]);
+        assert_eq!(listed[1].options, ["Install the tool", "Switch the check off"]);
         let choice = |index, text: &str| Reply::Choice {
             index,
             text: text.into(),
         };
+        let before = core.events_after(0).len();
+        let unknown = choice(1, "no such check");
+        assert!(answer(&mut core, &mut host, "inbox/tool/p/zip", &unknown, 1).is_err());
+        assert_eq!(core.events_after(0).len(), before);
         let install = choice(0, "Install the tool");
         answer(&mut core, &mut host, "inbox/tool/p/zip", &install, 1).map_err(|e| format!("{e:?}"))?;
         let words = kapel_wire::word::words_from_events(core.events_after(0));
@@ -883,10 +894,17 @@ mod tests {
         assert_eq!(core.events_after(0).len(), before);
         let off = choice(1, "no analyser here");
         answer(&mut core, &mut host, "inbox/tool/p/bandit", &off, 3).map_err(|e| format!("{e:?}"))?;
-        answer(&mut core, &mut host, "inbox/tool/p/ruff", &off, 4).map_err(|e| format!("{e:?}"))?;
+        answer(&mut core, &mut host, "inbox/tool/p/eslint", &off, 4).map_err(|e| format!("{e:?}"))?;
+        let audit = choice(1, "no list here");
+        answer(&mut core, &mut host, "inbox/tool/p/advisory-list", &audit, 4).map_err(|e| format!("{e:?}"))?;
         let events = core.events_after(0).iter().map(Recorded::event);
         let changes: Vec<_> = events.filter(|e| e.kind == "declared_setting_changed").collect();
-        assert_eq!(changes.len(), 1);
+        assert_eq!(changes.len(), 2);
+        let audited = changes[1].data.clone().ok_or("no change")?;
+        assert_eq!(
+            (&audited["name"], &audited["became"]),
+            (&json!("dependency_audit"), &json!("off"))
+        );
         let data = changes[0].data.clone().ok_or("no change")?;
         assert_eq!(
             (&data["name"], &data["became"], &data["why"]),
