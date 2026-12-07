@@ -625,6 +625,9 @@ mod tests {
         let want = "finding: ./package-lock.json:10 | @s/b 2.0.0 is in advisory TEST-7\n";
         assert_eq!((code, out.as_str()), (1, want));
         assert_eq!(audit("npm-unset", "package-lock.json", npm, None, "high")?.0, 69);
+        let tabbed = npm.replace("  ", "\t");
+        let (code, out) = audit("npm-tabs", "package-lock.json", &tabbed, list, "high")?;
+        assert_eq!((code, out.as_str()), (1, want));
         Ok(())
     }
 

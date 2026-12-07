@@ -73,9 +73,13 @@ pub fn curl_fetch(host: &Host, deadline: Instant) -> impl Fn(Request) -> Option<
 }
 
 fn advisory_text(deps: &[Dep], fetch: &dyn Fn(Request) -> Option<String>) -> Option<String> {
-    let url = "https://api.osv.dev/v1/querybatch".to_string();
-    let reply = fetch(Request::Post(url, osv_query_body(deps)))?;
-    let ids = osv_ids(&reply, deps.len())?;
+    let url = "https://api.osv.dev/v1/querybatch";
+    let mut ids = Vec::new();
+    // The service takes at most 1000 queries in one batch.
+    for chunk in deps.chunks(1000) {
+        let reply = fetch(Request::Post(url.to_string(), osv_query_body(chunk)))?;
+        ids.extend(osv_ids(&reply, chunk.len())?);
+    }
     let mut severities = Vec::new();
     for found in &ids {
         let mut levels = Vec::new();
@@ -218,6 +222,25 @@ mod tests {
         let read = |path: Option<PathBuf>| path.and_then(|path| fs::read_to_string(path).ok());
         assert_eq!(read(lists.advisory).as_deref(), Some("left-pad|1.3.0|low|RUSTSEC-1\n"));
         assert_eq!(read(lists.registry).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn more_than_a_batch_of_dependencies_is_asked_in_parts() {
+        let dep = Dep {
+            eco: Eco::Npm,
+            name: "a".to_string(),
+            version: "1".to_string(),
+        };
+        let sizes = std::cell::RefCell::new(Vec::new());
+        let text = advisory_text(&vec![dep; 1001], &|request| {
+            let Request::Post(_, body) = request else {
+                return None;
+            };
+            let size = body.matches("ecosystem").count();
+            sizes.borrow_mut().push(size);
+            Some(format!(r#"{{"results":[{}]}}"#, vec!["{}"; size].join(",")))
+        });
+        assert_eq!((text.as_deref(), sizes.into_inner()), (Some(""), vec![1000, 1]));
     }
 
     #[test]

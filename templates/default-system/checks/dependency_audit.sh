@@ -8,11 +8,12 @@ dependencies() {
     *Cargo.lock)
       awk '{sub(/\r$/, "")} /^name = /{gsub(/"/, "", $3); n=$3; l=NR} /^version = /&&n!=""{gsub(/"/, "", $3); print n, $3, l; n=""}' "$1" ;;
     */package-lock.json)
-      # npm writes one member a line: those of an entry are indented two spaces more than it.
+      # npm writes one member a line, in the indentation of the project: the first line of an entry gives it.
       awk '{sub(/\r$/, ""); match($0, /^[ \t]*/); d=RLENGTH; t=substr($0, d+1)}
-        t ~ /^"([^"]*\/)?node_modules\/[^"]+": *\{$/{split(t, q, "\""); n=q[2]; sub(/.*node_modules\//, "", n); v=""; k=0; i=d; l=NR; next}
-        n!=""&&d==i+2&&t~/^"(name|version)":/{split(t, q, "\""); if (q[2]=="name") n=q[4]; else v=q[4]}
-        n!=""&&d==i+2&&t~/^"link": *true/{k=1}
+        t ~ /^"([^"]*\/)?node_modules\/[^"]+": *\{$/{split(t, q, "\""); n=q[2]; sub(/.*node_modules\//, "", n); v=""; k=0; i=d; m=-1; l=NR; next}
+        n!=""&&m<0{m=d}
+        n!=""&&d==m&&t~/^"(name|version)":/{split(t, q, "\""); if (q[2]=="name") n=q[4]; else v=q[4]}
+        n!=""&&d==m&&t~/^"link": *true/{k=1}
         n!=""&&d==i&&t~/^\}/{if (v!=""&&!k) print n, v, l; n=""}' "$1" ;;
     */uv.lock)
       awk '{sub(/\r$/, "")} /^\[\[package\]\]/{n=""; v=""} /^name = /{gsub(/"/, "", $3); n=$3; l=NR} /^version = /{gsub(/"/, "", $3); v=$3} /^source = ("registry\+|\{ registry = )/&&n!=""&&v!=""{print n, v, l}' "$1" ;;
