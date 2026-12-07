@@ -1,6 +1,7 @@
 //! Registration of a project in the common journal, with the default environment package (R-108).
 
 use crate::defaultsystem::elements;
+use crate::hotspotsstart::record_hot_spots;
 use crate::knownredstart::{Started, record_ended, start};
 use crate::localconfig::local_config_text;
 use crate::localdevices::connect_device;
@@ -104,6 +105,12 @@ pub(crate) fn register_at(
         .ok_or_else(|| format!("{name} is already registered"))?;
     core.record(event).map_err(|e| format!("{e:?}"))?;
     record_default_system(core, name, who())?;
+    if kind == ProjectKind::Existing
+        && device == "local"
+        && let Err(error) = record_hot_spots(core, name, Path::new(&folder))
+    {
+        eprintln!("kapel: no hot spots of {name}: {error}");
+    }
     let primary = DeviceFolder {
         device: device.into(),
         folder,

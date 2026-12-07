@@ -56,6 +56,7 @@ pub mod handinjobs;
 pub mod harness;
 pub mod host;
 pub mod hostprep;
+mod hotspotsstart;
 pub mod journaled;
 pub mod journalgate;
 pub mod keyplace;
