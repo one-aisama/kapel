@@ -18,7 +18,13 @@ no_result() {
 }
 if [ -z "$list" ]; then
   while IFS= read -r -d '' file; do
-    if [ -f "$file" ] && [ -n "$(dependencies "$file")" ]; then
+    [ -f "$file" ] || continue
+    # The project's own, path and git crates get no list: only registry packages count.
+    case "$file" in
+      *Cargo.lock) grep -q '^source = "registry+' "$file" ;;
+      *) [ -n "$(dependencies "$file")" ] ;;
+    esac
+    if [ $? = 0 ]; then
       echo 'note: dependency audit not run: no advisory list prepared'
       no_result
     fi

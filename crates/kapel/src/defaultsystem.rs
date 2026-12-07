@@ -566,8 +566,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_dependency_audit_refuses_by_level_and_never_runs_blind() -> Result<(), String> {
-        let lock =
-            "[[package]]\nname = \"serde\"\nversion = \"1.0.1\"\n\n[[package]]\nname = \"tiny\"\nversion = \"0.2.0\"\n";
+        let lock = "[[package]]\nname = \"serde\"\nversion = \"1.0.1\"\n\n[[package]]\nname = \"tiny\"\nversion = \"0.2.0\"\nsource = \"registry+x\"\n";
         let high = Some("tiny|0.2.0|high|TEST-1\n");
         let (code, out) = audit("high", "Cargo.lock", lock, high, "high")?;
         assert_eq!(code, 1);
@@ -583,6 +582,9 @@ mod tests {
         assert_eq!((code, out), (69, format!("{note}\nmissing-tool: advisory-list\n")));
         let bare_folder = audit("no-deps", "notes.txt", "x\n", None, "high")?;
         assert_eq!(bare_folder, (0, String::new()));
+        let own = "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n";
+        let local_only = audit("local-only", "Cargo.lock", own, None, "high")?;
+        assert_eq!(local_only, (0, String::new()));
         let (code, out) = audit("unreadable", "Cargo.lock", lock, Some("<missing>"), "high")?;
         assert_eq!((code, out.trim()), (1, "finding: - | advisory list unreadable"));
         let (code, out) = audit(
