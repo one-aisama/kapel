@@ -9,6 +9,8 @@ use kapel_journal::Recorded;
 use kapel_model::Role;
 use kapel_project::card::ProjectKind;
 use kapel_project::registry::registry;
+use kapel_project::retelling::Retelling;
+use kapel_project::steplog::baseline;
 use kapel_reqs::recovered::{check, parse};
 use kapel_sessions::{Effort, NewEvent, NewSession, Permissions, SessionRecord, SystemRef, created_event};
 use kapel_wire::connectionlife::connection_dirs;
@@ -26,7 +28,8 @@ use std::time::Duration;
 pub const REVIEWER_FAILED: &str = "the reviewer could not give a verdict: ";
 
 /// For a project of kind Existing: the recovered requirements file must be sound and the owner must have
-/// said a view word on it that is not No; other projects pass (R-111).
+/// said a view word on it that is not No; other projects pass. Before the first baseline such a word on the
+/// current retelling counts too (R-111).
 pub fn recovered_view_word(events: &[Recorded], project: &str, repo: &Path) -> Result<(), String> {
     let existing = registry(events)
         .iter()
@@ -44,14 +47,27 @@ pub fn recovered_view_word(events: &[Recorded], project: &str, repo: &Path) -> R
         ));
     }
     let target = format!("recovered@{:x}", Sha256::digest(&text));
-    let said = words_from_events(events)
-        .into_iter()
-        .rev()
-        .find(|word| word.kind == WordKind::View && word.subject.project == project && word.subject.target == target);
-    match said {
-        Some(word) if word.verdict != Some(Verdict::No) => Ok(()),
-        _ => Err(format!("no word of the owner on the recovered view {target}")),
+    let words = words_from_events(events);
+    let accepted = |target: &str| {
+        words
+            .iter()
+            .rev()
+            .find(|word| {
+                word.kind == WordKind::View && word.subject.project == project && word.subject.target == target
+            })
+            .is_some_and(|word| word.verdict != Some(Verdict::No))
+    };
+    // Nothing asks the owner for the recovered@ word, so the first baseline takes the yes on the retelling.
+    let retold = || {
+        std::fs::read_to_string(repo.join(".kapel/template/retelling.toml"))
+            .ok()
+            .and_then(|text| toml::from_str::<Retelling>(&text).ok())
+            .is_some_and(|retelling| accepted(&retelling.target()))
+    };
+    if accepted(&target) || (baseline(project, events).is_none() && retold()) {
+        return Ok(());
     }
+    Err(format!("no word of the owner on the recovered view {target}"))
 }
 
 /// Reads the turn lines of `session` until its result; gives the text of the result.
@@ -206,9 +222,13 @@ mod tests {
     use kapel_core::core::Core;
     use kapel_journal::Who;
     use kapel_project::connections::set_connections;
+    use kapel_project::steplog::step_event;
+    use kapel_project::template::Step;
     use kapel_system::connection::{Connection, added_event};
     use kapel_wire::connectionchoice::set_connection_choice;
     use kapel_wire::connectionlife::set_connection_dir;
+    use kapel_wire::word::record_word;
+    use kapel_word::{OwnerWord, Subject};
 
     /// A stand-in claude: answers each user message with `$ANSWER` and tells whether it saw `--tools ""`.
     fn script(answer: &str) -> String {
@@ -232,6 +252,52 @@ done
         crate::testdir::write_exec(&path, body).map_err(|e| e.to_string())?;
         let record = review_record(dir, "review", "m", Effort::Low)?;
         review_requirements(&path.to_string_lossy(), &record, &[], text, timeout)
+    }
+
+    #[test]
+    fn the_retelling_word_counts_only_before_the_first_baseline() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("basereview", "retelling")?;
+        std::fs::create_dir_all(dir.join(".kapel/template"))?;
+        let sound = "[[req]]\nid = \"A\"\ntext = \"t\"\nmark = \"assumed\"\ncode = [\"a.rs:1\"]\n";
+        std::fs::write(dir.join(".kapel/recovered.toml"), sound)?;
+        let told = "number = 1\ntext = \"a thing\"";
+        std::fs::write(dir.join(".kapel/template/retelling.toml"), told)?;
+        let target = toml::from_str::<Retelling>(told)?.target();
+        let owner = Who {
+            role: Role::Owner,
+            session: None,
+            env: None,
+            model: None,
+        };
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let registered = register_event(&[], "demo", ProjectKind::Existing, owner.clone())?;
+        core.record(registered.ok_or("registered")?.1)?;
+        let check = |core: &Core| recovered_view_word(core.events_after(0), "demo", &dir);
+        let say = |core: &mut Core, verdict| -> Result<(), Box<dyn std::error::Error>> {
+            let subject = Subject {
+                project: "demo".into(),
+                target: target.clone(),
+            };
+            let word = OwnerWord::new(WordKind::View, "so".into(), subject, 1, Some(verdict), None, None);
+            Ok(record_word(core, &word.map_err(|e| format!("{e:?}"))?)?)
+        };
+        assert!(check(&core).is_err());
+        say(&mut core, Verdict::No)?;
+        assert!(check(&core).is_err());
+        say(&mut core, Verdict::Yes)?;
+        assert_eq!(check(&core), Ok(()));
+        for step in Step::all() {
+            let mut event = step_event("demo", step, owner.clone());
+            if step == Step::BaseVersion {
+                event.data = Some(json!({ "step": step, "baseline": 1 }));
+            }
+            core.record(event)?;
+            if step == Step::BaseVersion {
+                break;
+            }
+        }
+        assert!(check(&core).is_err());
+        Ok(())
     }
 
     #[test]
