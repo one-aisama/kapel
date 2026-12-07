@@ -13,6 +13,23 @@ pub struct Shown {
     pub links: Vec<(PathBuf, PathBuf)>,
 }
 
+/// The names of the stack tools.
+const NAMES: [&str; 4] = ["python3", "python", "uv", "uvx"];
+
+/// The first stack tool that `script` names and that is not on the search `path`.
+pub fn absent_tool(script: &str, path: &OsStr) -> Option<&'static str> {
+    let words = script.split(|c: char| c.is_whitespace() || ";&|()".contains(c));
+    words
+        .filter_map(|word| NAMES.into_iter().find(|name| *name == word))
+        .find(|name| found_on(path, name).is_none())
+}
+
+/// The executable `name` on the search `path`.
+fn found_on(path: &OsStr, name: &str) -> Option<PathBuf> {
+    let mut places = std::env::split_paths(path).map(|folder| folder.join(name));
+    places.find(|place| place.is_absolute() && executable(place))
+}
+
 /// Looks up each tool on the search `path`. A home that cannot be resolved gives nothing.
 pub fn stack_tools(path: &OsStr, home: &Path, cargo_homes: &[PathBuf]) -> Shown {
     let mut shown = Shown::default();
@@ -23,9 +40,8 @@ pub fn stack_tools(path: &OsStr, home: &Path, cargo_homes: &[PathBuf]) -> Shown 
     let mut guarded = vec![home.join("bin"), home.join(".local").join("bin")];
     guarded.extend(cargo_homes.iter().filter_map(|cargo| fs::canonicalize(cargo).ok()));
     guarded.push(home);
-    for name in ["python3", "python", "uv", "uvx"] {
-        let mut places = std::env::split_paths(path).map(|folder| folder.join(name));
-        let Some(found) = places.find(|place| place.is_absolute() && executable(place)) else {
+    for name in NAMES {
+        let Some(found) = found_on(path, name) else {
             continue;
         };
         let Ok(real) = fs::canonicalize(&found) else {
