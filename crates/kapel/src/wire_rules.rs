@@ -315,7 +315,8 @@ mod tests {
             record_own_ids(&mut core, "p", loaded)?;
         }
         let events = core.events_after(0).iter().map(Recorded::event);
-        let found: Vec<_> = events.filter_map(|e| e.data.clone()).collect();
+        let own = events.filter(|e| e.kind == PROJECT_CODE_RULES);
+        let found: Vec<_> = own.filter_map(|e| e.data.clone()).collect();
         let _ = std::fs::remove_file(&path);
         assert_eq!(found, [json!({ "ids": ["own-rule"] }), json!({ "ids": [] })]);
         Ok(())
