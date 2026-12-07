@@ -36,7 +36,7 @@ declared() {
     !list && /^[ \t]*\[/ { h=$0; gsub(/^[ \t]*\[+|\].*$/, "", h); next }
     !list && ((h == "project" && /^[ \t]*dependencies[ \t]*=/) || ((h == "project.optional-dependencies" || h == "dependency-groups") && /=[ \t]*\[/)) { list=1; sub(/^[^=]*=/, "") }
     list { gsub(/\{[^}]*\}/, ""); while (match($0, /"[^"]*"|\047[^\047]*\047|#.*|\]/)) { t=substr($0, RSTART, RLENGTH); $0=substr($0, RSTART+RLENGTH); if (t == "]") list=0; else if (t !~ /^#/) name(substr(t, 2)) } next }
-    h ~ /^tool\.poetry\.(group\.[^.]+\.)?(dev-)?dependencies$/ && /^[ \t]*[A-Za-z0-9_.-]+[ \t]*=/ && !/path[ \t]*=/ { if ($1 !~ /^python(=|$)/) name($1) }' pyproject.toml
+    h ~ /^tool\.poetry\.(group\.[^.]+\.)?(dev-)?dependencies$/ && /^[ \t]*[A-Za-z0-9_.-]+[ \t]*=/ && !/[{,][ \t]*path[ \t]*=/ { if ($1 !~ /^python(=|$)/) name($1) }' pyproject.toml
   [ -f Cargo.toml ] && awk '
     {sub(/\r$/, "")}
     /^[ \t]*\[/ {
