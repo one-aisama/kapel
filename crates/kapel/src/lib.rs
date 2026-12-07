@@ -17,6 +17,7 @@ pub mod deadruns;
 #[cfg(test)]
 mod defaultcheck;
 mod defaultdata;
+mod defaultlicence;
 mod defaultrel;
 mod defaultreq;
 pub mod defaultsystem;
