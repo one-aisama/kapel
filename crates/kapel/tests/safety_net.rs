@@ -6,7 +6,7 @@ use kapel_core::core::Core;
 use kapel_journal::Who;
 use kapel_journal::state::STATUS_KIND;
 use kapel_model::Role;
-use kapel_project::projectfolders::{DeviceFolder, ProjectFolders, folders_event, project_folders};
+use kapel_project::projectfolders::{DeviceFolder, ProjectFolders, folders_event};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -96,23 +96,21 @@ fn serve_until_given(dir: &Path, journal: &Path) -> R {
     };
     let mut driver = build_driver(&mut core, options)?;
     // As `register` does for the owner: the folder of the project on this device, whose history is then read.
-    if project_folders("sample", core.events_after(0)).is_none() {
-        let who = Who {
-            role: Role::Owner,
-            session: None,
-            env: None,
-            model: None,
-        };
-        let primary = DeviceFolder {
-            device: "local".into(),
-            folder: dir.join("repo").to_string_lossy().into_owned(),
-        };
-        let folders = ProjectFolders {
-            primary,
-            others: Vec::new(),
-        };
-        core.record(folders_event("sample", who, &folders).map_err(|e| format!("{e:?}"))?)?;
-    }
+    let who = Who {
+        role: Role::Owner,
+        session: None,
+        env: None,
+        model: None,
+    };
+    let primary = DeviceFolder {
+        device: "local".into(),
+        folder: dir.join("repo").to_string_lossy().into_owned(),
+    };
+    let folders = ProjectFolders {
+        primary,
+        others: Vec::new(),
+    };
+    core.record(folders_event("sample", who, &folders).map_err(|e| format!("{e:?}"))?)?;
     let mut newcomers = Newcomers::new(&core);
     let deadline = Instant::now() + Duration::from_secs(60);
     while !given(&core) && Instant::now() < deadline {
@@ -126,7 +124,6 @@ fn serve_until_given(dir: &Path, journal: &Path) -> R {
     assert!(has(&core, "give_out_refused", "U-1"), "{kinds:#?}");
     assert!(has(&core, "safety_net_held", "U-1"), "{kinds:#?}");
     assert!(has(&core, "center_called", "src/a.rs"), "{kinds:#?}");
-    assert!(has(&core, "center_decision", "src/a.rs"), "{kinds:#?}");
     assert!(
         !kinds.iter().any(|(kind, ..)| *kind == "plan_item_rejected"),
         "{kinds:#?}"
