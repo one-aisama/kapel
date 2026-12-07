@@ -66,7 +66,7 @@ Placeholder tests only check that the program starts, never behaviour the requir
 is named with `skeleton` (for example tests/test_skeleton.py).";
 
 const PLAN_EVIDENCE: &str = r#"
-Write its evidence to the file plan/plan.toml with items and units; every item has a parent requirement. A check is a command the core runs, never a sentence. An example of the format, not of the content:
+Write its evidence to the file plan/plan.toml with items and units; every item has a parent requirement. A check is a command the core runs, never a sentence. Units without a dependency between them are built at the same time, each in its own branch that does not hold the others' code; a unit that imports, calls, runs or tests what another unit writes, a check of the whole test suite included, names that unit in deps. An example of the format, not of the content:
 ```toml
 wave = 1
 [[item]]
@@ -81,6 +81,15 @@ title = "Add a task"
 what = "a task is added to the list"
 files = ["src/tasks.rs"]
 size = 60
+check = "cargo test"
+[[unit]]
+id = "U-002"
+item = "P-001"
+title = "List the tasks"
+what = "the added tasks are listed"
+deps = ["U-001"]
+files = ["src/list.rs"]
+size = 40
 check = "cargo test"
 ```"#;
 
