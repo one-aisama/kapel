@@ -108,6 +108,7 @@ fn move_main(core: &mut Core, ask: &MergeAsk, result: Result<Checked, String>) -
         Ok(_) => Ok(()),
         Err(MergeRunError::MainMoved) => Err(Settled::Retry("the main branch moved".to_owned())),
         Err(MergeRunError::JournalFault(why)) => Err(Settled::Retry(why)),
+        Err(ref error @ MergeRunError::DirtyMain(ref files)) => Err(Settled::Dirty(error.to_string(), files.clone())),
         Err(error) => Err(Settled::Held(error.to_string())),
     }
 }
@@ -125,6 +126,7 @@ fn note(core: &mut Core, project: &str, unit: &str, kind: &str, data: Value) {
 /// Settles a checked revert of `unit` on the thread of the core: only a green gate moves main; the
 /// unit then leaves Merged or Done for RolledBack and the center is told to plan the fix. A failure,
 /// a moved main or a faulted journal records `rollback_failed` and leaves main and the status.
+/// A dirty checkout of main records nothing: the caller tries again once it is clean (R-041).
 pub fn settle_rollback(core: &mut Core, ran: Ran, unit: &str) -> Settled {
     let Ran { ask, result } = ran;
     let project = ask.project.as_str();
