@@ -79,7 +79,7 @@ fn session_word(
     WordRecorder::new()
         .record(panel(), kind, text, subject, now_ms, verdict, reason, None)
         .map(Some)
-        .map_err(|e| refused(format!("{e:?}")))
+        .map_err(|e| refused(e.to_string()))
 }
 
 fn answer_session(
@@ -169,7 +169,7 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
         let rebuilt = InboxItem::plan_item(id, &item.project, &item.title, &item.subject, change);
         item = InboxItem {
             waits_unit: item.waits_unit,
-            ..rebuilt.map_err(|e| refused(format!("{e:?}")))?
+            ..rebuilt.map_err(|e| refused(e.to_string()))?
         };
     }
     // The owner's word on a template step, a retold view or a waiting system change, like a plan item change,
@@ -235,11 +235,11 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
         None => None,
     };
     let mut inbox = Inbox::default();
-    inbox.add(item).map_err(|e| refused(format!("{e:?}")))?;
+    inbox.add(item).map_err(|e| refused(e.to_string()))?;
     let origin = panel();
     let mut recorder = WordRecorder::new();
     let answer = inbox.answer(id, origin, choice, words, now_ms, verdict, reason, &mut recorder);
-    let answer = answer.map_err(|e| refused(format!("{e:?}")))?;
+    let answer = answer.map_err(|e| refused(e.to_string()))?;
     core.batch(|core| {
         kapel_wire::word::record_word(core, &answer.word)?;
         kapel_wire::inbox::record_answer(core, &answer)
@@ -372,7 +372,8 @@ mod tests {
             put(&mut core, Some(number), "permission_request", json!({"tool": tool}))?;
         }
         let blank = Reply::Deny { reason: " ".into() };
-        assert!(answer(&mut core, &mut host, "session/2", &blank, 4).is_err());
+        let refusal = answer(&mut core, &mut host, "session/2", &blank, 4);
+        assert!(matches!(&refusal, Err(Refusal::Refused(why)) if why == "the word has no text"));
         assert!(host.got.is_empty());
         let deny = Reply::Deny {
             reason: "not here".into(),
@@ -511,6 +512,9 @@ mod tests {
             InboxItem::new("i1", "p", InboxKind::VersionRelease, "Release?", "v1").map_err(|e| format!("{e:?}"))?;
         kapel_wire::inbox::record_item(&mut core, &item)?;
         let mut host = Host::default();
+        let blank = Reply::Yes { text: " ".into() };
+        let refusal = answer(&mut core, &mut host, "inbox/i1", &blank, 8);
+        assert!(matches!(&refusal, Err(Refusal::Refused(why)) if why == "the word has no text"));
         let yes = Reply::Yes { text: "go".into() };
         answer(&mut core, &mut host, "inbox/i1", &yes, 9).map_err(|e| format!("{e:?}"))?;
         let kinds: Vec<&str> = core.events_after(0).iter().map(|r| r.event().kind.as_str()).collect();

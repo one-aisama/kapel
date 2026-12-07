@@ -22,7 +22,7 @@ pub fn answer_step(
     let kind = match step {
         Step::ViewConfirmation => WordKind::View,
         Step::Stack => WordKind::Stack,
-        other => return Err(Refusal::Refused(format!("step {other:?} waits for no word"))),
+        other => return Err(Refusal::Refused(format!("step {} waits for no word", other.label()))),
     };
     let (text, verdict, reason) = match reply {
         Reply::Yes { text } => (text.clone(), Verdict::Yes, None),
@@ -34,7 +34,7 @@ pub fn answer_step(
         target: target.into(),
     };
     let word = OwnerWord::new(kind, text, subject, now_ms, Some(verdict), reason, None)
-        .map_err(|e| Refusal::Refused(format!("{e:?}")))?;
+        .map_err(|e| Refusal::Refused(e.to_string()))?;
     record_word(core, &word).map_err(|e| Refusal::Unavailable(e.to_string()))?;
     let seq = core.events_after(0).last().map(|r| r.event().seq);
     Ok(Done { seq })
@@ -107,7 +107,11 @@ mod tests {
         let (_dir, mut core) = core("refused")?;
         let before = core.events_after(0).len();
         let refused = |r: Result<Done, Refusal>| matches!(r, Err(Refusal::Refused(_)));
-        assert!(refused(answer_step(&mut core, "p", Step::Skeleton, "t", &yes(), 5)));
+        let other = answer_step(&mut core, "p", Step::BaseVersion, "t", &yes(), 5);
+        assert!(matches!(&other, Err(Refusal::Refused(why)) if why == "step Base version waits for no word"));
+        let blank = Reply::Yes { text: " ".into() };
+        let unsaid = answer_step(&mut core, "p", Step::Stack, "stack", &blank, 5);
+        assert!(matches!(&unsaid, Err(Refusal::Refused(why)) if why == "the word has no text"));
         assert!(refused(answer_step(&mut core, "p", Step::Stack, " ", &yes(), 5)));
         assert!(refused(answer_step(
             &mut core,
