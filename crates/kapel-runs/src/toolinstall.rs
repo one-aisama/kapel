@@ -11,8 +11,11 @@ use crate::prepare::isolated;
 /// The release 1.9.4 of `bandit` on the Python package index.
 const BANDIT: &str = "1.9.4";
 
-/// Written last: a copy without it is half made.
-const DONE: &str = "done";
+/// Bandit and its dependencies, each pinned by the hashes of its files.
+const REQUIREMENTS: &str = include_str!("../../../templates/default-system/tools/bandit-requirements.txt");
+
+/// Written last: a copy without it is half made or was installed without hashes.
+const DONE: &str = "done-hashed";
 
 /// The bin folder of the pinned bandit under `store_tools_dir`, installed if no complete copy
 /// is there. `run` runs one command until the deadline, as `prepare::finish` does. The error
@@ -40,6 +43,11 @@ pub fn install_bandit(
     }
     fs::create_dir_all(store_tools_dir).map_err(|error| format!("cannot make the tools folder: {error}"))?;
 
+    // Removed first, so that a link in its place is not written through.
+    let requirements = store_tools_dir.join("bandit-requirements.txt");
+    let _ = fs::remove_file(&requirements);
+    fs::write(&requirements, REQUIREMENTS).map_err(|error| format!("cannot write the requirements: {error}"))?;
+
     let mut step = |program: &Path, args: &[&str], path: Option<&Path>| {
         let name = program.display();
         let program = program.to_str().ok_or_else(|| format!("{name} is not UTF-8"))?;
@@ -53,16 +61,24 @@ pub fn install_bandit(
         }
     };
     let python = bin.join(if cfg!(windows) { "python.exe" } else { "python" });
-    let package = format!("bandit=={BANDIT}");
     let uv = Path::new("uv");
     if step(uv, &["--version"], None).is_ok() {
+        let python = python.to_str().ok_or("the tools folder is not UTF-8")?;
         step(uv, &["--no-config", "venv"], Some(&venv))?;
-        let install = ["--no-config", "pip", "install", &package, "--python"];
-        step(uv, &install, Some(&python))?;
+        let install = [
+            "--no-config",
+            "pip",
+            "install",
+            "--python",
+            python,
+            "--require-hashes",
+            "-r",
+        ];
+        step(uv, &install, Some(&requirements))?;
     } else {
         step(Path::new("python3"), &["-I", "-m", "venv"], Some(&venv))?;
-        let install = ["-I", "-m", "pip", "--isolated", "install", &package];
-        step(&python, &install, None)?;
+        let install = ["-I", "-m", "pip", "--isolated", "install", "--require-hashes", "-r"];
+        step(&python, &install, Some(&requirements))?;
     }
 
     fs::write(venv.join(DONE), "").map_err(|error| format!("cannot mark the copy done: {error}"))?;
@@ -111,15 +127,23 @@ mod tests {
         let root = temp("uv");
         let venv = root.join("bandit-1.9.4");
         fs::create_dir_all(&venv)?;
+        // The mark of a copy installed without hashes.
+        fs::write(venv.join("done"), "")?;
         fs::write(venv.join("left-over"), "")?;
         let (result, seen) = install(&root, "never");
         assert_eq!(result, Ok(venv.join("bin")));
         assert!(!venv.join("left-over").exists());
         let python = venv.join("bin/python");
+        let requirements = root.join("bandit-requirements.txt");
+        assert_eq!(fs::read_to_string(&requirements)?, REQUIREMENTS);
         let expected = [
             "uv --version".to_owned(),
             format!("uv --no-config venv {}", venv.display()),
-            format!("uv --no-config pip install bandit==1.9.4 --python {}", python.display()),
+            format!(
+                "uv --no-config pip install --python {} --require-hashes -r {}",
+                python.display(),
+                requirements.display()
+            ),
         ];
         assert_eq!(seen, expected);
         assert_eq!(install(&root, "never"), (Ok(venv.join("bin")), Vec::new()));
@@ -140,7 +164,11 @@ mod tests {
         let expected = [
             "uv --version".to_owned(),
             format!("python3 -I -m venv {}", venv.display()),
-            format!("{} -I -m pip --isolated install bandit==1.9.4", python.display()),
+            format!(
+                "{} -I -m pip --isolated install --require-hashes -r {}",
+                python.display(),
+                root.join("bandit-requirements.txt").display()
+            ),
         ];
         assert_eq!(seen, expected);
         fs::remove_dir_all(root)
