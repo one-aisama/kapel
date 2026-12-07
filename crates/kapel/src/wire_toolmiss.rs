@@ -1,7 +1,7 @@
 //! A tool a gate run reported as missing is journaled and told to the owner once per owner answer.
 
 use kapel_core::core::{Core, CoreError};
-use kapel_env::toolneed::{install_note, tool_setting};
+use kapel_env::toolneed::{install_note, nothing_to_install, tool_setting};
 use kapel_gate::steps::Gate;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
@@ -134,26 +134,19 @@ fn tell(core: &mut Core, project: &str, tool: &String) -> Result<(), CoreError> 
     let setting = tool_setting(tool);
     // These names are no tools: the check ran and could not judge, so nothing is to be installed.
     let blind = match tool.as_str() {
-        "nothing-to-analyse" => Some("there was nothing to analyse"),
+        name if nothing_to_install(name) => Some("there was nothing to analyse"),
         "advisory-list" => Some("there was no usable advisory list"),
         "registry-list" => Some("there was no usable registry list"),
         _ => None,
     };
-    let note = match blind {
-        Some(_) => None,
-        None => install_note(std::slice::from_ref(tool)),
-    };
-    let title = match (blind, &note, setting) {
-        (Some(why), _, setting) => {
-            // Checks of both settings report that they had nothing to analyse.
-            let setting = setting.unwrap_or("static_analysis or dependency_audit (the one of this check)");
-            format!(
-                "A check had no result: {why}. \
-                 To switch this check off for the project, set {setting} to off with your reason"
-            )
-        }
-        (None, note, setting) => {
-            let note = note.as_deref().unwrap_or_default();
+    let note = install_note(std::slice::from_ref(tool)).filter(|_| blind.is_none());
+    let note = note.unwrap_or_default();
+    let title = match (blind, setting) {
+        (Some(why), Some(setting)) => format!(
+            "A check had no result: {why}. \
+             To switch this check off for the project, set {setting} to off with your reason"
+        ),
+        _ => {
             let answer = match setting {
                 Some(setting) => format!(
                     "Either {note} (the device card names the tool), \
@@ -294,14 +287,34 @@ mod tests {
     }
 
     #[test]
+    fn a_check_with_nothing_to_analyse_offers_no_install() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-toolmiss", "nothing")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        record_missing_tools(&mut core, "p", &["nothing-to-analyse-static".to_owned()]);
+        let waiting = waiting_from_events(core.events_after(0));
+        let title = &waiting.first().ok_or("no notification")?.title;
+        assert!(title.contains("set static_analysis to off with your reason"), "{title}");
+        assert!(
+            !title.contains("install:") && !title.contains("could not install"),
+            "{title}"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_check_without_a_result_says_why_and_offers_no_install() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("kapel-toolmiss", "blind")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let cases = [
             (
-                "nothing-to-analyse",
+                "nothing-to-analyse-static",
                 "nothing to analyse",
-                "static_analysis or dependency_audit",
+                "set static_analysis to off",
+            ),
+            (
+                "nothing-to-analyse-dependencies",
+                "nothing to analyse",
+                "set dependency_audit to off",
             ),
             (
                 "advisory-list",
