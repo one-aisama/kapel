@@ -59,7 +59,7 @@ const LATER: [(&str, &str); 4] = [
     ),
     (
         ".kapel/template/skeleton.toml",
-        "build = \"true\"\nlinter = \"true\"\ntests = \"echo 'test-outcome: a | fail'; exit 1\"\ntimeout = 60",
+        "build = \"true\"\nlinter = \"echo old; exit 1\"\ntests = \"echo 'test-outcome: a | fail'; exit 1\"\ntimeout = 60",
     ),
     (
         "plan/plan.toml",
@@ -183,5 +183,8 @@ fn an_added_repository_with_one_failing_test_passes_the_template_through_the_pla
     let core = Core::open(&journal)?;
     let red = known_red(core.events_after(0), "ordinary");
     assert!(red.new_failures(&["a".to_owned()]).is_empty());
+    let journaled = core.events_after(0).iter().filter_map(|r| r.event().data.as_ref());
+    let mut titles = journaled.filter_map(|data| data["title"].as_str());
+    assert!(titles.any(|title| title == "Fix known red: linter"));
     Ok(())
 }
