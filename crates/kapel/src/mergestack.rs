@@ -18,9 +18,11 @@ use kapel_runs::run::RunId;
 use kapel_wire::buildloop::Signal;
 use kapel_wire::declaredvalue::effective_settings;
 use kapel_wire::fullrun::fold;
+use kapel_wire::inbox::{record_item, record_withdrawal, waiting_from_events};
 use kapel_wire::mergerun::still_stops_move;
 use kapel_wire::mergewindow::window_size;
 use kapel_wire::settingslog::settings_from_events;
+use kapel_word::{InboxItem, InboxKind};
 use serde_json::{Value, json};
 
 use crate::feed::{FeedParts, program_event, steps_of_change, write};
@@ -75,7 +77,12 @@ pub(crate) struct MergeStack {
     /// The units held for the checkout of main, each with the files that stopped its move; no
     /// merge starts while there is one (R-041).
     dirty: BTreeMap<String, Vec<String>>,
+    /// The files that stopped the move the owner's notice waits for, also one from before a restart.
+    notice: Option<Vec<String>>,
 }
+
+/// How many files the owner's notice names before it only counts the rest.
+const NAMED: usize = 3;
 
 impl MergeStack {
     /// Settles the first merge when it is finished; one that does not move main drops all on top of
@@ -83,9 +90,10 @@ impl MergeStack {
     /// signals of a settled merge, its unit still looks queued (R-041).
     pub(crate) fn step(&mut self, core: &mut Core, parts: &FeedParts, held: &mut HashSet<String>) -> Vec<Signal> {
         if !self.swept {
+            self.notice = left_notice(core, parts);
             self.swept = noted(gaterun::end_left_merges(core, &parts.project.name)).is_some();
         }
-        self.release(parts, held);
+        self.release(core, parts, held);
         // Asked before the flags are read: a finished thread has set its flag, if it ever does.
         let finished = self.running.front().is_some_and(|run| run.thread.is_finished());
         for run in &mut self.running {
@@ -111,7 +119,9 @@ impl MergeStack {
         });
         let moved = matches!(&settled, Settled::Signals(signals)
             if signals.iter().any(|signal| matches!(signal, Signal::Merged { .. })));
-        if !moved {
+        if moved {
+            self.withdraw(core, parts);
+        } else {
             for dropped in self.running.drain(..) {
                 end_run(core, parts, dropped.run, RunOutcome::NoResult);
             }
@@ -127,6 +137,8 @@ impl MergeStack {
                 let data = json!({"reason": why, "files": &files});
                 note(core, parts, "merge_blocked", &first.unit, data);
                 held.insert(first.unit.clone());
+                tell(core, parts, &files);
+                self.notice = Some(files.clone());
                 self.dirty.insert(first.unit, files);
             }
             // The picker leaves it out until it enters the queue again (R-134).
@@ -136,19 +148,32 @@ impl MergeStack {
     }
 
     /// Lets the units held for the checkout of main merge again once it stops no move.
-    fn release(&mut self, parts: &FeedParts, held: &mut HashSet<String>) {
-        if self.dirty.is_empty() {
+    fn release(&mut self, core: &mut Core, parts: &FeedParts, held: &mut HashSet<String>) {
+        if self.dirty.is_empty() && self.notice.is_none() {
             return;
         }
-        let files: Vec<String> = self.dirty.values().flatten().cloned().collect();
+        let mut files: Vec<String> = self.dirty.values().flatten().cloned().collect();
+        if files.is_empty() {
+            files = self.notice.clone().unwrap_or_default();
+        }
         match still_stops_move(&parts.repo, &parts.project.main_branch, &files) {
             Ok(true) => {}
             Ok(false) => {
                 for unit in std::mem::take(&mut self.dirty).into_keys() {
                     held.remove(&unit);
                 }
+                self.withdraw(core, parts);
             }
             Err(error) => eprintln!("kapel: the checkout of main cannot be asked: {error}"),
+        }
+    }
+
+    /// Takes the owner's notice back, unless none waits.
+    fn withdraw(&mut self, core: &mut Core, parts: &FeedParts) {
+        let name = &parts.project.name;
+        if self.notice.take().is_some() && is_waiting(core, &notice_id(name)) {
+            let reason = "the checkout of main stops no merge any more";
+            noted(record_withdrawal(core, name, &notice_id(name), reason));
         }
     }
 
@@ -186,6 +211,46 @@ impl MergeStack {
             self.running.push_back(running);
         }
     }
+}
+
+fn notice_id(project: &str) -> String {
+    format!("dirty-main-{project}")
+}
+
+fn is_waiting(core: &Core, id: &str) -> bool {
+    let waiting = waiting_from_events(core.events_after(0));
+    waiting.iter().any(|item| item.id == id)
+}
+
+/// Tells the owner that `files` hold the merges, unless such a notice already waits (R-041).
+fn tell(core: &mut Core, parts: &FeedParts, files: &[String]) {
+    let name = &parts.project.name;
+    let id = notice_id(name);
+    if is_waiting(core, &id) {
+        return;
+    }
+    let mut named = files[..files.len().min(NAMED)].join(", ");
+    if files.len() > NAMED {
+        named += &format!(" and {} more", files.len() - NAMED);
+    }
+    let title = format!("Merges wait for a clean checkout of main: {named}");
+    match InboxItem::new(&id, name, InboxKind::CenterQuestion, &title, name) {
+        Ok(item) => drop(noted(record_item(core, &item))),
+        Err(error) => eprintln!("kapel: cannot tell the owner about the checkout of main: {error}"),
+    }
+}
+
+/// The files of the notice that waits since before a restart: those of the last move it stopped.
+fn left_notice(core: &Core, parts: &FeedParts) -> Option<Vec<String>> {
+    let name = &parts.project.name;
+    if !is_waiting(core, &notice_id(name)) {
+        return None;
+    }
+    let events = core.events_after(0).iter().rev().map(Recorded::event);
+    let mut blocked = events.filter(|e| e.project == *name && e.kind == "merge_blocked");
+    let files = blocked.find_map(|e| e.data.as_ref()?["files"].as_array());
+    let files = files.into_iter().flatten().filter_map(Value::as_str);
+    Some(files.map(str::to_owned).collect())
 }
 
 /// Starts the merge of `unit` on top of `base`, or without one on the main branch; its gate runs
@@ -347,7 +412,24 @@ mod tests {
         // Even a unit that is not held does not start.
         stack.step(&mut core, &parts, &mut HashSet::new());
         assert!(stack.running.is_empty() && held.contains("U-1"));
+        // A restart: the unit is tried and refused again, and the notice stays the only one.
+        (stack, held) = (MergeStack::default(), HashSet::new());
+        while held.is_empty() && Instant::now() < deadline {
+            stack.step(&mut core, &parts, &mut held);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let events = core.events_after(0).iter().map(Recorded::event);
+        let kinds: Vec<_> = events.map(|e| e.kind.as_str()).collect();
+        assert_eq!(kinds.iter().filter(|kind| **kind == "merge_blocked").count(), 2);
+        assert_eq!(kinds.iter().filter(|kind| **kind == "inbox_item_added").count(), 1);
+        let waiting = waiting_from_events(core.events_after(0));
+        assert_eq!(waiting[0].id, "dirty-main-demo");
+        assert_eq!(waiting[0].title, "Merges wait for a clean checkout of main: shared");
+        // Another restart: the notice left by the earlier process goes once the checkout is clean.
+        (stack, held) = (MergeStack::default(), HashSet::new());
         temp.git(&["checkout", "-q", "shared"])?;
+        stack.step(&mut core, &parts, &mut held);
+        assert!(waiting_from_events(core.events_after(0)).is_empty());
         let mut signals = Vec::new();
         while signals.is_empty() && Instant::now() < deadline {
             signals = stack.step(&mut core, &parts, &mut held);
