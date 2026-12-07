@@ -34915,3 +34915,35 @@ files = ["crates/kapel/tests/existing_rules.rs"]
 size = 90
 check = "cargo test -p kapel --test existing_rules"
 what = """New test file crates/kapel/tests/existing_rules.rs after the R-114 Check: an added repository (register_in kind Existing, a `project_created` event, the session files up to Requirements) with 10 old rules in .kapel/old-rules.toml, 3 of them mechanical, driven through the public step path: 3 plan items with parent R-114 and rule_sorted events; an outdated rule that carries the owner's view is not removed. Fix in crates/kapel/src only what the test shows is broken."""
+
+# ---------- units added by a sub-center for item P-099: SC-157: sessions get the prepared dependencies (planning pass 2, item 1)
+
+[[unit]]
+id = "U-3160"
+item = "P-099"
+title = "Prepared dependencies for a session folder"
+deps = ["U-3153"]
+files = ["crates/kapel-runs/src/sessiondeps.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """R-077, R-057. New module sessiondeps.rs of kapel-runs: for a unit folder and the project's name, make the project store with the same key the gate uses (Sandbox.project), hold its in-use lock while installing, and install the declared Python and npm dependencies with the same code gate prepare uses (pyuv.rs, pylist.rs, npmdeps.rs; no second copy of the logic). Return the environment of a session: for a venv, PATH with <venv>/bin first, VIRTUAL_ENV, UV_PROJECT_ENVIRONMENT=<venv>, UV_NO_SYNC=1; for node_modules, a COPY of the store folder at <folder>/node_modules (cp -a; never a link, so a session cannot change what the gate uses; only when nothing is there), a line node_modules in <folder>/.git/info/exclude, and <folder>/node_modules/.bin on PATH. Nothing declared gives an empty list. Linux only. The venv lies in the store, outside the write roots of the session, so it is read-only to it. Tests with injected installers."""
+
+[[unit]]
+id = "U-3161"
+item = "P-099"
+title = "Executor and reviewer sessions start with the project's prepared dependencies"
+deps = ["U-3160"]
+files = ["crates/kapel/src/sessionenv.rs", "crates/kapel/src/harness.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 90
+check = "cargo test -p kapel"
+what = """kapel harness.rs: for a local executor or reviewer session on Linux in a project that declares dependencies, start it through Host::launch_prepared (hostprep.rs): the job calls kapel-runs sessiondeps off the core turn and gives the program `env` with the NAME=value words, then the claude program and its arguments. Nothing declared: start as today. A failed install does not stop the session: it starts as today and the reason is written to the core's error output. Put the logic in a new module sessionenv.rs, harness.rs only calls it. Test with a stand-in claude program that records its environment."""
+
+[[unit]]
+id = "U-3162"
+item = "P-099"
+title = "The executor task says that gate prepare installs a new dependency"
+deps = ["U-3161"]
+files = ["crates/kapel-sessions/src/start.rs"]
+size = 30
+check = "cargo test -p kapel-sessions"
+what = """kapel-sessions start.rs: the executor's task says in one or two sentences that a new dependency is added to the project's declared list (pyproject.toml, requirements*.txt, package.json and its lock file) and is installed by the gate prepare; the executor never installs packages itself. Update the expected task texts in the tests."""
