@@ -1,7 +1,7 @@
 //! What follows the center's answer: apply the decision, ask again once, or give up (R-043, R-091).
 
 use crate::base::draft_in;
-use crate::buildloop::Signal;
+use crate::buildloop::{LoopError, Signal};
 use crate::centeracts;
 use crate::centeranswer::{ANSWER_FORMAT, Decision, parse_decision};
 use crate::centerapply::{
@@ -14,6 +14,7 @@ use crate::centercutapply::apply_cut;
 use crate::centergap::{record_gaps, split_lines};
 use crate::centersafety::apply_safety_net;
 use crate::centerwithdraw::apply_center_withdraw;
+use crate::counteract::hold_refused_cut;
 use crate::duplicate::{DuplicateError, mark};
 use crate::editfork::apply_mark;
 use crate::fixplan::with_fixes;
@@ -64,9 +65,13 @@ pub fn handle_answer(
         return gave_up(core, &format!("the center's turn failed: {text}"));
     }
     let none = |applied: Result<(), ApplyError>| applied.map(|()| Vec::new());
+    let mut cut = false;
     // The gaps, researches and acts of a well-formed answer are kept even when the rules then refuse its decision.
     let applied = split_lines(text)
-        .and_then(|(gaps, asked, end, acts, rest)| Ok((gaps, asked, end, acts, parse_decision(rest)?)))
+        .and_then(|(gaps, asked, end, acts, rest)| {
+            cut = rest.lines().next().map(str::trim_end) == Some("DECISION: cut");
+            Ok((gaps, asked, end, acts, parse_decision(rest)?))
+        })
         .map_err(ApplyError::Refused)
         .and_then(|(gaps, asked, end, acts, decision)| {
             record_gaps(core, project, session, &gaps)?;
@@ -215,6 +220,14 @@ pub fn handle_answer(
                 }
             }
         }
+        Err(ApplyError::Refused(reason)) if cut => {
+            // Before the give-up, so a stop between the two leaves the case open.
+            let held: Result<(), LoopError> = core.batch(|core| hold_refused_cut(core, project, &case.unit));
+            if let Err(e) = held {
+                kapel_journal::corelog::line(format_args!("kapel: cannot hold {}: {e:?}", case.unit));
+            }
+            gave_up(core, &reason)
+        }
         Err(ApplyError::Failed(reason) | ApplyError::Refused(reason)) => gave_up(core, &reason),
     }
 }
@@ -321,6 +334,7 @@ mod tests {
     use crate::centercase::open_cases;
     use crate::centerfacts::case_prompt;
     use crate::findings::record_findings;
+    use crate::inbox::waiting_from_events;
     use crate::research::pending;
     use crate::testdir::TestDir;
     use crate::wave::record_wave;
@@ -624,6 +638,39 @@ mod tests {
         let want = json!({"outcome": "answer", "text": "nothing to change", "case": "declined_version"});
         assert_eq!(decision.data, Some(want));
         assert_eq!(open_cases(core.events_after(0), "web", &plan), []);
+        Ok(())
+    }
+
+    #[test]
+    fn a_cut_refused_for_good_holds_a_due_unit_with_one_item() -> R {
+        let cut = "DECISION: cut\n{\"reason\": \"r\", \"parts\": []}";
+        let runs: [(&str, &[UnitStatus], usize); 3] = [
+            ("held-running", &[InList, Running], 3),
+            ("held-stuck", &[InList, Running, Stuck], 3),
+            ("held-not-due", &[InList, Running], 2),
+        ];
+        for (name, path, reds) in runs {
+            let (_dir, mut core, plan, case) = stuck(name, path)?;
+            for _ in 0..reds {
+                let red = json!({"outcome": "red", "failed_steps": ["test"]});
+                core.record(draft_in("web", "run_finished", Role::Program, Some("U-1"), json!({})))?;
+                core.record(draft_in("web", "gate_result", Role::Program, Some("U-1"), red))?;
+            }
+            let got = handle_answer(&mut core, "web", &plan, "s-1", &case, false, false, cut);
+            assert!(matches!(got, Reply::Retry(_)), "{name}: {got:?}");
+            assert_eq!(waiting_from_events(core.events_after(0)), [], "{name}");
+            let got = handle_answer(&mut core, "web", &plan, "s-1", &case, true, false, cut);
+            assert_eq!(got, Reply::GaveUp, "{name}");
+            let events = core.events_after(0);
+            let titles: Vec<_> = waiting_from_events(events).into_iter().map(|i| i.title).collect();
+            let status = State::from_events(events).status_in("web", "U-1");
+            if reds < 3 {
+                assert_eq!((status, titles), (Some(Running), Vec::new()), "{name}");
+                continue;
+            }
+            assert_eq!(status, Some(Stuck), "{name}");
+            assert_eq!(titles, ["Unit U-1 is held after 3 failed attempts"], "{name}");
+        }
         Ok(())
     }
 

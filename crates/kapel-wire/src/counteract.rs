@@ -7,6 +7,7 @@ use crate::status::record_move_in;
 use crate::unitcounter::{counter_settings, unit_counter};
 use kapel_core::core::{Core, CoreError};
 use kapel_gate::counter::{CounterAction, StuckReason};
+use kapel_journal::State;
 use kapel_model::{Role, UnitStatus};
 use kapel_plan::MoveProof;
 use kapel_word::{InboxItem, InboxKind};
@@ -64,7 +65,29 @@ fn record_cut_due(core: &mut Core, project: &str, unit: &str, cuts: u32) -> Resu
     Ok(())
 }
 
-/// Holds a unit whose run without a result left it at its limit. The caller has moved the unit to Stuck and batches the step (R-048, R-099).
+const CUT_REFUSED: &str = "cut_refused";
+
+/// Holds a unit at its limit whose cut the center cannot get accepted, moving it to Stuck first. A unit whose status
+/// has no move to Stuck is left as it is. The caller batches the step (R-048, R-099).
+pub(crate) fn hold_refused_cut(core: &mut Core, project: &str, unit: &str) -> Result<(), LoopError> {
+    if unit_counter(core.events_after(0), project, unit)?.action == CounterAction::Continue {
+        return Ok(());
+    }
+    match State::from_events(core.events_after(0)).status_in(project, unit) {
+        Some(UnitStatus::Stuck) => {}
+        Some(UnitStatus::Running | UnitStatus::AtGate) => {
+            let proof = MoveProof {
+                merged: false,
+                full_run_green: false,
+            };
+            record_move_in(core, project, unit, UnitStatus::Stuck, Role::Program, &proof)?;
+        }
+        _ => return Ok(()),
+    }
+    hold_at_limit(core, project, unit, CUT_REFUSED)
+}
+
+/// Holds a unit whose run without a result or refused cut left it at its limit. The caller has moved the unit to Stuck and batches the step (R-048, R-099).
 pub(crate) fn hold_at_limit(core: &mut Core, project: &str, unit: &str, reason: &str) -> Result<(), LoopError> {
     let found = unit_counter(core.events_after(0), project, unit)?;
     let failures = match found.action {
@@ -75,7 +98,11 @@ pub(crate) fn hold_at_limit(core: &mut Core, project: &str, unit: &str, reason: 
         }
         CounterAction::Stuck { .. } => found.counter.failures,
     };
-    let title = format!("Unit {unit} is held after {failures} runs without a result");
+    let what = match reason {
+        CUT_REFUSED => "failed attempts",
+        _ => "runs without a result",
+    };
+    let title = format!("Unit {unit} is held after {failures} {what}");
     hold(core, project, unit, reason, failures, &title)
 }
 
@@ -106,7 +133,6 @@ fn hold(core: &mut Core, project: &str, unit: &str, reason: &str, failures: u32,
 mod tests {
     use super::*;
     use crate::testdir::TestDir;
-    use kapel_journal::State;
 
     #[test]
     fn at_the_cut_limit_a_unit_with_a_red_gate_is_held_with_one_item() -> Result<(), Box<dyn std::error::Error>> {
