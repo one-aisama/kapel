@@ -34597,3 +34597,35 @@ files = ["crates/kapel/src/winfiles.rs", "crates/kapel/src/sessiontask.rs"]
 size = 70
 check = "cargo test -p kapel"
 what = """R-133. Main is red on Windows: two tests that start a local creation session fail with os error 206 (command line too long), because the system prompt carries the text of every check script of the system and the dependency check scripts grew. A remote Windows session already passes these texts as files with winfiles::file_args. Add to winfiles.rs a function that returns the arguments unchanged when their total length is at most 16000 bytes (Windows allows 32767 characters and quoting can double the text); otherwise it creates the given folder, applies file_args and writes the files, answering the new arguments. In sessiontask::start, only on Windows (cfg!(windows)) and only when the program is not ssh, pass the arguments through it, with a folder under the system temp folder and a tag made of the process id and the session number of the launch record; a failure is the start error. Do not change the arguments on other systems (tests read the inline prompt). Test the function on every system: short arguments are untouched and write nothing, long ones are replaced and the files hold the texts. Verify on Windows with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; run in the unit worktree; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel creation` ; never connect to the Windows machine yourself."""
+
+# ---------- units added by a sub-center for item P-093: SC-149: planning pass findings on the plan step and the executor task
+
+[[unit]]
+id = "U-3131"
+item = "P-093"
+title = "The Plan step refuses a plan that leaves a tested requirement without an item"
+deps = ["U-3018"]
+files = ["crates/kapel/src/wire_steps.rs", "crates/kapel-project/src/stepcheck.rs"]
+size = 70
+check = "cargo test -p kapel -- plan_item"
+what = """R-023, R-149: the Plan step passes with any item. Refuse it when a requirement of the requirements file whose Check is a test (it starts with `test`) is the parent of no plan item, naming each one: `R-00N has no plan item`. Requirements checked otherwise need no item. Test that fails before the fix."""
+
+[[unit]]
+id = "U-3132"
+item = "P-093"
+title = "The plan note asks for a unit that wires the commands into the entry point"
+deps = ["U-3052"]
+files = ["crates/kapel/src/stepnotes.rs"]
+size = 30
+check = "cargo test -p kapel stepnotes"
+what = """In the Plan step note: every requirement whose Check is a test has a plan item; and when the scenarios name commands the product is run with, one unit wires them into the project's entry point (replacing the skeleton's placeholder entry point) and lists as deps every unit whose code it calls (R-023). Test the text."""
+
+[[unit]]
+id = "U-3133"
+item = "P-093"
+title = "The executor task names the requirement mark of the project's system"
+deps = ["U-3056"]
+files = ["crates/kapel-sessions/src/start.rs", "crates/kapel-wire/src/sessionexec.rs"]
+size = 90
+check = "cargo test -p kapel-sessions start"
+what = """R-149: the executor task hardcodes `covers:` and its comment signs, while the traceability gate reads the marks the system declares (kapel-wire codegate system_marks), so a system with another mark makes every unit red. The session executor hands the system's test marks for the unit to the executor start, and the requirements line of the task names the marker of the system for the languages of the unit's files, falling back to the current text when the system declares none. Test with another marker."""
