@@ -1,5 +1,7 @@
 //! Judges the steps of a unit gate by what the project already had (R-112).
 
+use std::path::Path;
+
 use kapel_gate::knownfindings::{Judgement, KnownFindings};
 use kapel_gate::knownred::KnownRed;
 use kapel_gate::lintscope::only_old_files;
@@ -56,10 +58,17 @@ pub(crate) fn judge_tests(
     (new.is_empty(), check, note)
 }
 
-/// Makes the step `at` of `run` red. The steps after it do not count, nor does what went wrong in them.
-pub(crate) fn fail_at(run: &mut GateRun, at: usize) {
+/// Makes the step `at` of `run` red. The steps after it do not count, nor does what went wrong in them;
+/// their outputs kept in the clone `folder` are removed, so they are told as never run.
+pub(crate) fn fail_at(run: &mut GateRun, folder: &Path, at: usize) {
     for (index, step) in run.gate.steps.iter_mut().enumerate().skip(at) {
         step.exit = (index == at).then_some(1);
+        if index > at {
+            // A step that left no output has nothing to remove.
+            drop(std::fs::remove_file(
+                folder.join(".git").join(format!("kapel-step-output-{index}")),
+            ));
+        }
     }
     run.crashed.clear();
     run.unstarted.clear();

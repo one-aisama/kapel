@@ -223,7 +223,7 @@ fn judge_known(
         }
         if !green {
             if passed {
-                judgechecks::fail_at(run, at);
+                judgechecks::fail_at(run, folder, at);
             }
             return;
         }
@@ -1220,17 +1220,25 @@ mod tests {
             let gate = thread.join().map_err(|_| "the gate thread panicked")?.gate;
             let got: Vec<_> = gate.steps.iter().map(|one| one.exit).collect();
             assert_eq!(got, exits, "{failing}, exit {code}");
-            let notes: Vec<_> = from
-                .try_iter()
-                .filter_map(|told| match told {
+            let journal = crate::findingsjournal::FindingsJournal::default();
+            let mut notes = Vec::new();
+            for told in from.try_iter() {
+                match told {
                     Told::Findings(found) => {
                         let first = found.findings.into_iter().next();
-                        first.map(|one| (found.check, one.text))
+                        notes.extend(first.map(|one| (found.check, one.text)));
                     }
-                    _ => None,
-                })
-                .collect();
+                    other => journal.sender().send(other).map_err(|_| "no journal")?,
+                }
+            }
             assert_eq!(notes, [(check.to_owned(), note)]);
+            // The owner hears of the red step alone, not of the steps after it.
+            let mut core = kapel_core::core::Core::open(&temp.0.join(format!("{code}-{failing}.jsonl")))?;
+            journal.record(&mut core, "demo");
+            let waiting = kapel_wire::inbox::waiting_from_events(core.events_after(0));
+            let told: Vec<_> = waiting.iter().filter_map(|one| one.id.split('/').nth(3)).collect();
+            let want: &[&str] = if exits == red { &["test"] } else { &[] };
+            assert_eq!(told, want, "{failing}, exit {code}");
         }
         Ok(())
     }
