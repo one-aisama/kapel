@@ -17,6 +17,9 @@ pub struct VersionRow {
     /// What the release of this version kept, if it kept anything (R-152).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept: Option<KeptRow>,
+    /// The list of changes this version was published with (R-151).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changelog: Option<String>,
 }
 
 /// The files, hashes and build record a released version keeps (R-152).
@@ -27,6 +30,9 @@ pub struct KeptRow {
     pub commit: String,
     pub package_version: u32,
     pub commands: Vec<String>,
+    /// The folder the released files are stored in (R-152).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }
 
 /// One released file and its hash.
@@ -70,7 +76,9 @@ mod tests {
                 commit: "aaa".into(),
                 package_version: 2,
                 commands: vec!["build".into()],
+                folder: Some("out".into()),
             }),
+            changelog: Some("## 0.1.0".into()),
         };
         let page = VersionsPage {
             current_stable: Some("0.1.0".into()),
@@ -84,6 +92,7 @@ mod tests {
         let read: VersionsPage = serde_json::from_str(old)?;
         assert!(!read.release_files_off);
         assert_eq!(read.versions.first().map(|r| &r.kept), Some(&None));
+        assert_eq!(read.versions.first().map(|r| &r.changelog), Some(&None));
         Ok(())
     }
 }
