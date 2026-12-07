@@ -35849,3 +35849,45 @@ files = ["crates/kapel/src/stepnotes.rs"]
 size = 50
 check = "cargo test -p kapel stepnotes"
 what = """In stepnotes.rs, for the same kind of existing project, the Plan step text says: requirements listed in .kapel/recovered.toml need no plan item, there is no placeholder entry point to replace, and the first plan item touches at most one part of the project. The sentences about every requirement whose Check is a test and about replacing the placeholder entry point are left out for it. A new project keeps today's text unchanged. Tests for both kinds."""
+
+# ---------- units added by a sub-center for item P-098: SC-158: non-blocking review notes (R-051)
+
+[[unit]]
+id = "U-3244"
+item = "P-098"
+title = "The linter scope also splits at semicolons and equals signs, drops a final dot and ignores colour codes (R-112)"
+deps = []
+files = ["crates/kapel-gate/src/lintscope.rs"]
+size = 40
+check = "cargo test -p kapel-gate lintscope"
+what = """R-112, review note. kapel-gate lintscope.rs does not recognise a changed file written as 'src/new.rs.' at the end of a sentence, as 'file=src/new.rs', before a ';' or wrapped in terminal colour codes; when an old file is also named, the red linter is then wrongly excused. Strip colour codes, split also at ';' and '=', and drop dots at the end of a word. Tests that fail before."""
+
+[[unit]]
+id = "U-3245"
+item = "P-098"
+title = "The Skeleton step excuses the linter only when it passes and journals the commit of the known findings (R-112)"
+deps = []
+files = ["crates/kapel/src/skeletonknown.rs", "crates/kapel/src/skeletonrun.rs", "crates/kapel/src/wire_skeleton.rs", "crates/kapel/src/wire_steps.rs"]
+size = 90
+check = "cargo test -p kapel skeleton"
+what = """R-112, review notes, kapel skeletonknown.rs. (1) The linter is set green before a remaining check refuses the step, so the refusal no longer lists the red linter: change nothing when the step is refused. (2) The linter is excused by the id of the first output being 'linter', so a system check of that id could excuse a red linter without output: tell the linter part from a check by something a check id cannot imitate. (3) The known_findings_recorded event has no commit while record_known_findings sets one: set the tip. (4) Add tests that a red check with no finding line, or with a finding without a key, still refuses."""
+
+[[unit]]
+id = "U-3246"
+item = "P-098"
+title = "Tests of the known findings keys and a refusal that names the findings (R-112)"
+deps = []
+files = ["crates/kapel-gate/src/knownfindings.rs", "crates/kapel-wire/src/knownredlog.rs"]
+size = 60
+check = "cargo test -p kapel-gate -p kapel-wire -- knownfindings knownredlog"
+what = """R-112, review notes. Add tests in kapel-gate knownfindings.rs: a finding without a key (unknown place or '-') is new; a first word that is no rule id makes the whole text the rule; the flat list survives a serde round trip; an entry of count 0 is not kept. In kapel-wire knownredlog.rs the refusal for a project that is not existing says 'it has no known red' also for findings: say what is refused."""
+
+[[unit]]
+id = "U-3247"
+item = "P-098"
+title = "The accessibility command of a project keeps the exit status of a pipeline (R-058)"
+deps = []
+files = ["templates/default-system/checks/ui_accessibility.sh", "crates/kapel/src/defaultsystem.rs"]
+size = 30
+check = "cargo test -p kapel defaultsystem"
+what = """R-058, review note. templates/default-system/checks/ui_accessibility.sh runs the project's declared command through a nested bash -c, which does not inherit pipefail, so a piped command can lose its failure. Run it with pipefail. Test in kapel defaultsystem.rs that a declared command 'false | true' is red."""
