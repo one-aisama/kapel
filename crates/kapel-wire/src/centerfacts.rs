@@ -1,7 +1,7 @@
 //! The task text of a center session: the preamble, the case, its unit, what the journal says and the answer format (R-091).
 
 use crate::centeranswer::ANSWER_FORMAT;
-use crate::centercase::{Case, CaseKind, dead_deps, fixed_conditions};
+use crate::centercase::{Case, CaseKind, dead_deps, fixed_conditions, latest_refusal};
 use crate::centerplan::with_cuts;
 use crate::checkcmd::device_programs;
 use crate::declaredvalue::effective_settings;
@@ -238,11 +238,11 @@ fn dependency_part(events: &[Recorded], project: &str, plan: &PlanFile, case: &C
 }
 
 /// The fixed conditions that the give-out check refused a unit for, and what to decide (R-035).
-fn refused_part(events: &[Recorded], case: &Case) -> String {
+fn refused_part(events: &[Recorded], project: &str, case: &Case) -> String {
     if case.kind != CaseKind::GiveOutRefused {
         return String::new();
     }
-    let refused = events.iter().map(Recorded::event).find(|e| e.seq == case.seq);
+    let refused = latest_refusal(events, project, &case.unit);
     let named = refused.map(fixed_conditions).unwrap_or_default().into_iter();
     let lines: String = named.map(|(condition, why)| format!("{condition}: {why}\n")).collect();
     format!(
@@ -364,7 +364,7 @@ pub fn case_prompt(
     text += &safety_net_part(events, case);
     text += &declined_part(events, case);
     text += &dependency_part(events, project, plan, case);
-    text += &refused_part(events, case);
+    text += &refused_part(events, project, case);
     text += &counter_part(events, project);
     text += &quality_part(events, project);
     if let Some(said) = escalation(events, project, case) {

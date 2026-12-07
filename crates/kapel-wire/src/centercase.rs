@@ -8,7 +8,7 @@ use crate::safetynet::SAFETY_NET;
 use kapel_journal::{Event, Recorded, State, state::STATUS_KIND};
 use kapel_metrics::kind::{PLAN_CHANGE, RUN_FINISHED, RUN_QUEUED};
 use kapel_model::UnitStatus;
-use kapel_plan::{ItemOutcome, PlanFile};
+use kapel_plan::{GiveOutFacts, ItemOutcome, PlanFile, RefusalKind, give_out_check};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -129,7 +129,7 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
         let refused = || {
             let status = state.status_in(project, &u.id);
             let listed = matches!(status, Some(UnitStatus::InList | UnitStatus::WaitsSlot));
-            let case = listed.then(|| refused_case(events, project, &u.id)).flatten();
+            let case = listed.then(|| refused_case(events, project, &view, &u.id)).flatten();
             case.filter(|case| !handled(case))
         };
         first.or_else(behind).or_else(refused).or_else(|| {
@@ -327,15 +327,54 @@ pub(crate) fn fixed_conditions(e: &Event) -> BTreeMap<&str, &str> {
     texts.filter(|(c, _)| FIXED_CONDITIONS.contains(c)).collect()
 }
 
-/// The case of the unit's latest refusal, handled or not; its seq is that of the first refusal
+/// The unit's latest give-out refusal.
+pub(crate) fn latest_refusal<'a>(events: &'a [Recorded], project: &str, unit: &str) -> Option<&'a Event> {
+    let mut back = events.iter().rev().map(Recorded::event);
+    back.find(|e| e.kind == "give_out_refused" && e.project == project && e.unit.as_deref() == Some(unit))
+}
+
+/// Whether the refusal is still true: no later plan change touched the unit or its item, or one of its
+/// fixed conditions holds in the plan view.
+fn still_holds(events: &[Recorded], project: &str, view: &PlanFile, unit: &str, refusal: &Event) -> bool {
+    let Some(own) = view.units.iter().find(|u| u.id == unit) else {
+        return true;
+    };
+    let changed = |e: &Event, id: &str| e.kind == PLAN_CHANGE && e.project == project && e.unit.as_deref() == Some(id);
+    let mut later = events.iter().map(Recorded::event).filter(|e| e.seq > refusal.seq);
+    if !later.any(|e| changed(e, unit) || changed(e, &own.item)) {
+        return true;
+    }
+    // The view does not know the requirements: a missing link holds while the item names the same parents.
+    let item = view.items.iter().find(|i| i.id == own.item);
+    let parents = item.map(|i| i.parent.as_slice()).unwrap_or_default();
+    let mut earlier = events.iter().rev().map(Recorded::event).filter(|e| e.seq < refusal.seq);
+    let before = earlier.find(|e| changed(e, &own.item));
+    let before = before.and_then(|e| Vec::<String>::deserialize(&e.data.as_ref()?["parent"]).ok());
+    let unlinked = parents.is_empty() || before.is_some_and(|b| b == parents);
+    let facts = GiveOutFacts {
+        known_requirements: if unlinked { Vec::new() } else { parents.to_vec() },
+        ..GiveOutFacts::default()
+    };
+    let violated = give_out_check(view, unit, &facts).err().unwrap_or_default();
+    let recorded = fixed_conditions(refusal);
+    violated
+        .iter()
+        .any(|r| matches!(r.kind, RefusalKind::Condition(c) if recorded.contains_key(c.as_str())))
+}
+
+/// The case of the unit's latest refusal while it holds, handled or not; its seq is that of the first refusal
 /// with the same set of fixed conditions, so one set makes one case.
-fn refused_case(events: &[Recorded], project: &str, unit: &str) -> Option<Case> {
+fn refused_case(events: &[Recorded], project: &str, view: &PlanFile, unit: &str) -> Option<Case> {
     let ours = events
         .iter()
         .map(Recorded::event)
         .filter(|e| e.kind == "give_out_refused" && e.project == project && e.unit.as_deref() == Some(unit));
     let set = |e| fixed_conditions(e).into_keys().collect::<Vec<_>>();
-    let now = set(ours.clone().next_back()?);
+    let latest = latest_refusal(events, project, unit)?;
+    let now = set(latest);
+    if !still_holds(events, project, view, unit, latest) {
+        return None;
+    }
     let first = ours.clone().find(|e| !now.is_empty() && set(e) == now)?;
     Some(Case {
         unit: unit.to_string(),
@@ -1049,6 +1088,39 @@ unit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,deps=['U-9']},\
         let case = Case { seq: more, ..case };
         apply_cut(&mut core, "kapel", "s", &plan, &case, "too big", &parts).map_err(|e| format!("{e:?}"))?;
         assert!(found(&core).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_lifted_refusal_opens_no_case_and_the_facts_give_the_latest_reasons() -> R {
+        let (_dir, mut core) = journal("giveout-lifted")?;
+        let plan = |size: u32, parent: &str| {
+            let item = format!("item=[{{id='P',title='t',wave=1,parent=[{parent}]}}]");
+            let unit = format!("id='U-1',item='P',title='t',what='w',files=['a'],size={size},check='c'");
+            parse_plan(&format!("wave=1\n{item}\nunit=[{{{unit}}}]")).map_err(|e| format!("{e:?}"))
+        };
+        moves(&mut core, "U-1", &[InList])?;
+        let big = plan(5000, "'R-1'")?;
+        record_plan_file(&mut core, "kapel", &big)?;
+        let both = ["size", "requirement_link"];
+        let data = json!({"conditions": both, "reasons": ["old size", "old link"]});
+        note(&mut core, "give_out_refused", "kapel", "U-1", data)?;
+        let data = json!({"conditions": both, "reasons": ["new size", "new link"]});
+        note(&mut core, "give_out_refused", "kapel", "U-1", data)?;
+        let found = open_cases(core.events_after(0), "kapel", &big);
+        let [case] = found.as_slice() else {
+            return Err(format!("{found:?}").into());
+        };
+        let facts = case_prompt(core.events_after(0), "kapel", &big, case, &[], "/code");
+        assert!(facts.contains("size: new size\n"), "{facts}");
+        assert!(!facts.contains("old size"), "{facts}");
+        // One condition lifted, the other not: the case stays. Both lifted: no case.
+        for (size, parent, open) in [(1, "'R-1'", 1), (5000, "'R-2'", 1), (1, "'R-2'", 0)] {
+            let fixed = plan(size, parent)?;
+            record_plan_file(&mut core, "kapel", &fixed)?;
+            let found = open_cases(core.events_after(0), "kapel", &fixed);
+            assert_eq!(found.len(), open, "{size} {parent}");
+        }
         Ok(())
     }
 }
