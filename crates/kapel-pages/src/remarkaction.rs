@@ -61,7 +61,7 @@ pub fn remark(
     });
     done.map_err(|e| match e {
         OwnerItemError::Core(e) => Refusal::Unavailable(e.to_string()),
-        other => refused(format!("{other:?}")),
+        other => refused(other.to_string()),
     })?;
     let seq = core.events_after(0).last().map(|r| r.event().seq);
     Ok(Done { seq })
@@ -133,6 +133,11 @@ mod tests {
             let answer = remark(&mut core, &plan, project, version, text);
             assert!(matches!(answer, Err(Refusal::Refused(_))), "{answer:?}");
         }
+        let unknown = remark(&mut core, &plan, "p", Some("9.9.9"), "broke");
+        assert!(
+            matches!(&unknown, Err(Refusal::Refused(why)) if why == "there is no such version"),
+            "{unknown:?}"
+        );
         assert_eq!(core.events_after(0).len(), before);
         // Without a live plan the action works on the plan rebuilt from the journal.
         record_plan_file(&mut core, "p", &plan)?;
