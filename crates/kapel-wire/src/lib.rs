@@ -115,6 +115,7 @@ pub mod rulesortlog;
 pub mod run;
 pub mod runestimate;
 pub mod runevents;
+pub mod safetyheld;
 pub mod safetynet;
 pub mod scopequeue;
 pub mod scripting;
