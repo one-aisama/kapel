@@ -2049,9 +2049,16 @@ mod tests {
         let got = run_gate_report(&folder.0, &[step("true", false)], &Limiter::default(), &sandbox);
         let reason = "clippy could not be added: cargo gave no result".to_owned();
         assert_eq!((got.gate.steps[0].exit, got.prepare_output), (Some(0), Some(reason)));
+        // The runner fails every command, so `None` says that nothing was run.
+        assert_eq!(with_clippy(&data.0, &sandbox, None), None);
+        let unlisted = Sandbox {
+            prepare: Vec::new(),
+            ..sandbox.clone()
+        };
+        assert_eq!(with_clippy(&folder.0, &unlisted, None), None);
         // Without rustup on the host path nothing is asked.
         std::fs::remove_file(data.0.join("rustup"))?;
-        sandbox.host.path = "/usr/bin/none:/bin".into();
+        sandbox.host.path = data.0.clone().into();
         assert_eq!(with_clippy(&folder.0, &sandbox, None), None);
         Ok(())
     }
