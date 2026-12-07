@@ -283,7 +283,14 @@ fn case_of(events: &[Recorded], project: &str, unit: &str, status: UnitStatus) -
             case(CaseKind::RunFailed, moved.max(latest(RUN_FINISHED)?))
         }
         UnitStatus::InMergeQueue => {
-            let blocked = last_seq(events, |e| e.seq > moved && ours(e, "merge_blocked"))?;
+            // A files list is the owner's dirty checkout: the merge tries again by itself.
+            let dirty = |e: &Event| {
+                e.data
+                    .as_ref()
+                    .and_then(|d| d.get("files"))
+                    .is_some_and(Value::is_array)
+            };
+            let blocked = last_seq(events, |e| e.seq > moved && ours(e, "merge_blocked") && !dirty(e))?;
             case(CaseKind::MergeBlocked, blocked)
         }
         UnitStatus::WaitsAnswer => {
@@ -587,6 +594,27 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
         }
         moves(&mut core, "U-1", &[Merged])?;
         assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_merge_held_by_a_dirty_checkout_is_no_case() -> R {
+        let (_dir, mut core) = journal("dirty")?;
+        moves(&mut core, "U-1", &[InList, Running, AtGate, InMergeQueue])?;
+        let dirty = json!({"reason": "dirty checkout", "files": ["a.rs"]});
+        note(&mut core, "merge_blocked", "kapel", "U-1", dirty.clone())?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        let other = note(
+            &mut core,
+            "merge_blocked",
+            "kapel",
+            "U-1",
+            json!({"reason": "conflict"}),
+        )?;
+        let open = [format!("U-1 merge_blocked {other}")];
+        assert_eq!(cases(&core, "kapel")?, open);
+        note(&mut core, "merge_blocked", "kapel", "U-1", dirty)?;
+        assert_eq!(cases(&core, "kapel")?, open);
         Ok(())
     }
 
