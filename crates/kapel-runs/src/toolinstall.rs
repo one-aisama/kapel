@@ -1,4 +1,4 @@
-//! Gate tools: a pinned bandit installed into a venv of the project store (R-158).
+//! Gate tools: a pinned bandit and a pinned eslint installed into the project store (R-158).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -16,6 +16,69 @@ const REQUIREMENTS: &str = include_str!("../../../templates/default-system/tools
 
 /// Written last: a copy without it is half made or was installed without hashes.
 const DONE: &str = "done-hashed";
+
+/// The release of `eslint` that its `package.json` pins.
+const ESLINT: &str = "10.15.0";
+
+/// The pinned eslint, its locked dependencies with their hashes, and the security rules.
+const ESLINT_FILES: [(&str, &str); 3] = [
+    (
+        "package.json",
+        include_str!("../../../templates/default-system/tools/eslint/package.json"),
+    ),
+    (
+        "package-lock.json",
+        include_str!("../../../templates/default-system/tools/eslint/package-lock.json"),
+    ),
+    (
+        "eslint.config.mjs",
+        include_str!("../../../templates/default-system/tools/eslint/eslint.config.mjs"),
+    ),
+];
+
+/// The folder of the pinned eslint and its rules under `store_tools_dir`, installed if no
+/// complete copy is there. `run` and the error are as for [`install_bandit`].
+pub fn install_eslint(
+    store_tools_dir: &Path,
+    host: &Host,
+    deadline: Instant,
+    mut run: impl FnMut(&mut Command, Instant) -> Option<Output>,
+) -> Result<PathBuf, String> {
+    if !store_tools_dir.is_absolute() {
+        return Err("the tools folder is not an absolute path".to_owned());
+    }
+    let copy = store_tools_dir.join(format!("eslint-{ESLINT}"));
+    if copy.is_symlink() {
+        return Err(format!("{} is a link", copy.display()));
+    }
+    // `npm ci` writes no such file: it is ours alone.
+    let done = copy.join("done");
+    if done.is_file() {
+        return Ok(copy);
+    }
+    if copy.exists() {
+        fs::remove_dir_all(&copy).map_err(|error| format!("cannot remove a half made copy: {error}"))?;
+    }
+    fs::create_dir_all(&copy).map_err(|error| format!("cannot make the tools folder: {error}"))?;
+    for (name, text) in ESLINT_FILES {
+        fs::write(copy.join(name), text).map_err(|error| format!("cannot write {name}: {error}"))?;
+    }
+
+    let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
+    let mut command = isolated(npm, host, deadline, None).ok_or("no time left for the install")?;
+    // A home of its own: the settings and the cache of the user are not read.
+    command
+        .args(["ci", "--ignore-scripts", "--no-audit", "--no-fund"])
+        .current_dir(&copy)
+        .env(if cfg!(windows) { "USERPROFILE" } else { "HOME" }, &copy);
+    let output = run(&mut command, deadline).ok_or("npm gave no result")?;
+    if !output.status.success() {
+        return Err(format!("npm ci failed: {}", output.status));
+    }
+
+    fs::write(done, "").map_err(|error| format!("cannot mark the copy done: {error}"))?;
+    Ok(copy)
+}
 
 /// The bin folder of the pinned bandit under `store_tools_dir`, installed if no complete copy
 /// is there. `run` runs one command until the deadline, as `prepare::finish` does. The error
@@ -234,6 +297,58 @@ mod tests {
         let (result, seen) = install(&root, "never");
         assert!(result.is_err_and(|reason| reason.contains("is a link")));
         assert!(seen.is_empty());
+        fs::remove_dir_all(root)
+    }
+
+    /// Installs eslint with a fake runner whose `npm` exits with `code`.
+    fn eslint(tools: &Path, code: i32) -> (Result<PathBuf, String>, usize) {
+        let mut runs = 0;
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let result = install_eslint(tools, &Host::from_env(), deadline, |command, _| {
+            runs += 1;
+            let copy = tools.join("eslint-10.15.0");
+            assert_eq!(command.get_current_dir(), Some(copy.as_path()));
+            let home = command.get_envs().find(|(name, _)| *name == "HOME");
+            assert_eq!(home.and_then(|(_, value)| value), Some(copy.as_os_str()));
+            let args: Vec<_> = command.get_args().skip(3).collect();
+            assert_eq!(args, ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"]);
+            Some(Output {
+                status: ExitStatus::from_raw(code << 8),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        });
+        (result, runs)
+    }
+
+    #[test]
+    fn eslint_is_marked_done_last_and_a_half_made_copy_is_made_again() -> std::io::Result<()> {
+        let root = temp("eslint");
+        let copy = root.join("eslint-10.15.0");
+        let (result, runs) = eslint(&root, 1);
+        assert!(result.is_err_and(|reason| reason.contains("npm ci failed")));
+        assert_eq!(runs, 1);
+        assert!(!copy.join("done").exists());
+        fs::write(copy.join("left-over"), "")?;
+        assert_eq!(eslint(&root, 0), (Ok(copy.clone()), 1));
+        assert!(!copy.join("left-over").exists());
+        for (name, text) in ESLINT_FILES {
+            assert_eq!(fs::read_to_string(copy.join(name))?, text);
+        }
+        let pinned = format!("\"eslint\": \"{ESLINT}\"");
+        assert!(ESLINT_FILES[0].1.contains(&pinned));
+        assert_eq!(eslint(&root, 0), (Ok(copy), 0));
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn a_linked_eslint_target_is_refused() -> std::io::Result<()> {
+        let root = temp("eslint-linked");
+        fs::create_dir_all(root.join("elsewhere"))?;
+        symlink(root.join("elsewhere"), root.join("eslint-10.15.0"))?;
+        let (result, runs) = eslint(&root, 0);
+        assert!(result.is_err_and(|reason| reason.contains("is a link")));
+        assert_eq!(runs, 0);
         fs::remove_dir_all(root)
     }
 }
