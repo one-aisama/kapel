@@ -2,12 +2,14 @@
 
 use crate::centerplan::with_cuts;
 use crate::linestart::{open_run, queued_runs};
+use crate::outcomeview::with_outcomes;
 use crate::safetyheld::SAFETY_NET_HELD;
 use crate::safetynet::SAFETY_NET;
 use kapel_journal::{Event, Recorded, State, state::STATUS_KIND};
 use kapel_metrics::kind::{PLAN_CHANGE, RUN_FINISHED, RUN_QUEUED};
 use kapel_model::UnitStatus;
-use kapel_plan::PlanFile;
+use kapel_plan::{ItemOutcome, PlanFile};
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -41,6 +43,8 @@ pub enum CaseKind {
     SafetyNet,
     /// A version the owner said no to: the case's unit field holds `version:<number>` (R-081).
     DeclinedVersion,
+    /// A unit in the list behind a dependency that was dropped or deferred: it would wait for ever (R-031).
+    DependencyDropped,
 }
 
 impl CaseKind {
@@ -61,6 +65,7 @@ impl CaseKind {
             Self::CounterDue => "counter_due",
             Self::SafetyNet => "safety_net",
             Self::DeclinedVersion => "declined_version",
+            Self::DependencyDropped => "dependency_dropped",
         }
     }
 }
@@ -89,6 +94,9 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
         })
     };
     let no_rules = no_rules(events, project, plan);
+    let view = with_cuts(plan, events, project);
+    // A deferred item may have left the plan file; its units are still dependencies.
+    let known = with_outcomes(&view, events, project);
     let units = plan.units.iter();
     let cases = units.filter_map(|u| {
         let question = questions(events, project, &u.id).find(|case| !handled(case));
@@ -96,12 +104,20 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
             let status = state.status_in(project, &u.id)?;
             case_of(events, project, &u.id, status).filter(|case| !handled(case))
         });
-        first.or_else(|| {
+        let behind = || {
+            let dead = dead_deps(events, project, &known, &u.id).into_iter();
+            let mut cases = dead.map(|(_, seq)| Case {
+                unit: u.id.clone(),
+                kind: CaseKind::DependencyDropped,
+                seq,
+            });
+            cases.find(|case| !handled(case))
+        };
+        first.or_else(behind).or_else(|| {
             let mut own = no_rules.iter().filter(|case| case.unit == u.id);
             own.find(|case| !handled(case)).cloned()
         })
     });
-    let view = with_cuts(plan, events, project);
     let empty = view
         .items
         .iter()
@@ -183,6 +199,46 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
                 .filter(|case| !handled(case)),
         )
         .collect()
+}
+
+/// The dependencies that keep a unit in the list for ever, each with the seq of the event that dropped it or
+/// deferred its item; `plan` has the cuts applied, so that a cut dependency stands as its last part (R-031).
+pub(crate) fn dead_deps(events: &[Recorded], project: &str, plan: &PlanFile, unit: &str) -> Vec<(String, u64)> {
+    let state = State::from_events(events);
+    let waiting = matches!(
+        state.status_in(project, unit),
+        None | Some(UnitStatus::InList | UnitStatus::WaitsSlot)
+    );
+    let Some(own) = plan.units.iter().find(|u| u.id == unit).filter(|_| waiting) else {
+        return Vec::new();
+    };
+    let dead = own.deps.iter().filter_map(|dep| {
+        let seq = match state.status_in(project, dep) {
+            Some(UnitStatus::Done | UnitStatus::Merged) => None,
+            Some(UnitStatus::Dropped) => last_seq(events, |e| {
+                e.kind == STATUS_KIND && e.project == project && e.unit.as_deref() == Some(dep)
+            }),
+            _ => {
+                // A unit of the deferred item itself is held with it, not behind it.
+                let other = plan.units.iter().find(|u| u.id == *dep && u.item != own.item);
+                other.and_then(|u| deferral(events, project, &u.item))
+            }
+        };
+        Some((dep.clone(), seq?))
+    });
+    dead.collect()
+}
+
+/// The seq of the outcome that holds the item deferred; an override neither defers nor lifts.
+fn deferral(events: &[Recorded], project: &str, item: &str) -> Option<u64> {
+    let mut back = events.iter().rev().map(Recorded::event);
+    let latest = back.find_map(|e| {
+        let data = e.data.as_ref().filter(|d| d["item"] == item)?;
+        let outcome = ItemOutcome::deserialize(&data["outcome"]).ok()?;
+        let ours = e.kind == "item_outcome" && e.project == project && outcome != ItemOutcome::Override;
+        ours.then_some((outcome, e.seq))
+    });
+    latest.filter(|(o, _)| *o == ItemOutcome::Defer).map(|(_, seq)| seq)
 }
 
 /// For each tool, its first request under no rule in a unit of the plan, handled or not (R-006).
@@ -306,6 +362,7 @@ fn last_seq(events: &[Recorded], wanted: impl Fn(&Event) -> bool) -> Option<u64>
 mod tests {
     use super::*;
     use crate::base::draft_in;
+    use crate::centerfacts::case_prompt;
     use crate::runevents::{record_run_finished, record_run_queued, record_run_started};
     use crate::status::{record_move_in, status_event_in};
     use crate::testdir::TestDir;
@@ -702,6 +759,46 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
         gave_up.cause = Some(other);
         core.record(gave_up)?;
         assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_behind_a_dropped_or_deferred_dependency_is_one_case_per_event() -> R {
+        let (_dir, mut core) = journal("dependency")?;
+        let text = "wave=1
+item=[{id='P',title='t',wave=1},{id='Q',title='t',wave=1}]
+unit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,deps=['U-2','U-3']},\
+{id='U-2',item='P',title='t',what='w',files=[],size=1},{id='U-3',item='Q',title='t',what='w',files=[],size=1}]";
+        let plan = parse_plan(text).map_err(|e| format!("{e:?}"))?;
+        let found = |core: &Core| open_cases(core.events_after(0), "kapel", &plan);
+        let behind = |seq| Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::DependencyDropped,
+            seq,
+        };
+        // The units of Q and P are all composed, so no other case is open.
+        assert!(found(&core).is_empty());
+        let gone = json!({"status": UnitStatus::Dropped});
+        let dropped = note(&mut core, STATUS_KIND, "kapel", "U-2", gone)?;
+        let deferred = json!({"item": "Q", "outcome": "defer"});
+        let deferred = note(&mut core, "item_outcome", "kapel", "", deferred)?;
+        for (seq, dep) in [(dropped, "U-2"), (deferred, "U-3")] {
+            let case = behind(seq);
+            assert_eq!(found(&core), std::slice::from_ref(&case));
+            let facts = case_prompt(core.events_after(0), "kapel", &plan, &case, &[], "/code");
+            let want = format!("Unit U-1 waits for {dep}, which is dropped or deferred");
+            assert!(facts.contains(&want), "{facts}");
+            assert!(facts.contains("withdraw, cut or ask"), "{facts}");
+            let mut decided = draft_in("kapel", "center_decision", Role::Center, Some("U-1"), json!({}));
+            decided.cause = Some(seq);
+            core.record(decided)?;
+        }
+        assert!(found(&core).is_empty());
+        let again = json!({"item": "Q", "outcome": "defer"});
+        let again = note(&mut core, "item_outcome", "kapel", "", again)?;
+        assert_eq!(found(&core), [behind(again)]);
+        moves(&mut core, "U-1", &[InList, Running])?;
+        assert!(found(&core).is_empty());
         Ok(())
     }
 }
