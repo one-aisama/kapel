@@ -46,7 +46,7 @@ use crate::remotefeed::{read_unit, source};
 use crate::researchdesk::ResearchDesk;
 use crate::resume::Resume;
 use crate::reviews::{ReviewCtx, Reviews};
-use crate::runneeds::needs_of;
+use crate::runneeds::needs_from;
 use crate::stepkeeper::StepKeeper;
 use crate::subdesk::SubDesk;
 use crate::suite::Suites;
@@ -572,7 +572,7 @@ impl Feed for LocalFeed {
                 pick: pick.clone(),
             }));
         let planned = parts.plan.units.iter();
-        let needs = planned.map(|u| (u.id.clone(), needs_of(&parts.plan, &u.id)));
+        let needs = planned.map(|u| (u.id.clone(), needs_from(u.needs.as_deref())));
         self.reviews.set_needs(needs.collect());
         let changed = self.reviews.changed(&parts.repo);
         let handed_steps = |events: &[Recorded], unit: &str| {
