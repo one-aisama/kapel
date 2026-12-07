@@ -6,7 +6,7 @@ use std::time::Duration;
 use crate::knownredstart::{record_step_event, tell_start};
 use crate::localconfig::local_config_text;
 use crate::projectfiles::load_project_or;
-use crate::rulesortstart::tell_sorting;
+use crate::rulesortstart::{sort_after_step, tell_sorting};
 use crate::wire_rebaseline::{raise_waiting, record_rebaseline, view_waiting};
 use crate::wire_register::{ask_core, register_in};
 use crate::wire_secrets::secrets;
@@ -105,6 +105,7 @@ pub fn step(journal: &Path, socket: &Path, project: &Path, step_name: &str, env:
         };
         let name = event.project.clone();
         record_step_event(core, event)?;
+        sort_after_step(core, project, &name, step);
         let next = progress(&name, core.events_after(0)).next();
         Ok(format!(
             "step {} done; next {}",
