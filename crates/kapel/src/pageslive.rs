@@ -2,6 +2,7 @@
 
 use crate::devload::MeasuredLoads;
 use crate::host::{Host, Launching};
+use crate::localconfig::local_config_text;
 use crate::ownersession::{OwnerProject, continue_owner, launch_owner};
 use crate::ownersessionssh::{
     Far, continuation_launching_ssh, continue_owner_ssh, launch_owner_ssh, owner_launching_ssh,
@@ -32,6 +33,7 @@ use kapel_plan::PlanFile;
 use kapel_project::archive::archived;
 use kapel_project::projectfolders::project_folders;
 use kapel_runs::list::RunList;
+use kapel_runs::local::parse_limiter;
 use kapel_sessions::brief_of;
 use kapel_sessions::{NewSession, OwnerReply, Registry, SessionRecord};
 use kapel_wire::planrebuild::from_journal;
@@ -684,7 +686,11 @@ impl Live for HostLive {
         };
         let files = load_project_or(folder, |name| from_journal(core.events_after(0), name));
         let files = files.map_err(Refusal::Refused)?;
-        answer_version(core, &files.file, &files.repo, &files.plan, version).map_err(Refusal::Refused)?;
+        // The same key of the local config that the full runner's limiter is built from.
+        let config = local_config_text(&|name| std::env::var(name).ok()).map_err(Refusal::Refused)?;
+        let limiter =
+            parse_limiter(&config).map_err(|e| Refusal::Refused(format!("the limiter of the local config: {e}")))?;
+        answer_version(core, &files.file, &files.repo, &files.plan, version, &limiter).map_err(Refusal::Refused)?;
         Ok(())
     }
 
