@@ -298,6 +298,7 @@
 | `crates/kapel-runs/src/listosv.rs` | Advisory request and reply of the OSV service for the gate lists. |
 | `crates/kapel-runs/src/listreg.rs` | Registry page address, publish time and list line of one dependency for the gate lists. |
 | `crates/kapel-runs/src/local.rs` | Local runner: the run limiter of the local machine config and gate steps run under it (R-053). |
+| `crates/kapel-runs/src/npmdeps.rs` | Gate dependencies: the `node_modules` of a project, installed into its store (R-077, R-110). |
 | `crates/kapel-runs/src/order.rs` | Pure ordering of waiting runs by kind, project share and aging (R-066). |
 | `crates/kapel-runs/src/outcome.rs` | Starting and ending a run: green and red leave the list, no result returns it to waiting (R-064). |
 | `crates/kapel-runs/src/parts.rs` | Splits a long suite into parts that each fit a time limit (R-071). |
