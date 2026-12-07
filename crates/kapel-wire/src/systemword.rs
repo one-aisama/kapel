@@ -2,18 +2,20 @@
 
 use kapel_core::core::{Core, CoreError};
 use kapel_env::change::{Actor, Change};
+use kapel_env::class::CreateError;
 use kapel_journal::{Event, Recorded};
 use kapel_model::Role;
 use kapel_system::archive::ArchiveError;
 use kapel_system::change::ChangeError;
 use kapel_system::copy::CopyError;
-use kapel_system::edit::Edit;
+use kapel_system::edit::{Edit, EditError};
 use kapel_system::guard::GuardError;
 use kapel_system::record::{Author, LifeAuthor, SystemEvent};
 use kapel_system::replay::{ReplayError, replay};
 use kapel_system::store::{StoreError, SystemStore};
 use kapel_system::system::System;
 use kapel_word::{OwnerWord, Verdict, WordKind};
+use std::fmt::{self, Display as _};
 
 /// Why a cited owner word does not allow a change of a system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +31,19 @@ pub enum CitedWordError {
     OtherSubject,
     /// An earlier system change already cites this word.
     AlreadyUsed,
+}
+
+impl fmt::Display for CitedWordError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::BadReference => "the cited owner word is not a reference like J-<number>",
+            Self::NoRecord => "the journal has no owner word with the cited number",
+            Self::WrongKind => "the cited word is not about security",
+            Self::NotYes => "the cited word is not a yes",
+            Self::OtherSubject => "the cited word is about another project or system",
+            Self::AlreadyUsed => "the cited word is already used",
+        })
+    }
 }
 
 /// Accepts the reference only for an unused yes of the owner about this system of this project.
@@ -90,6 +105,15 @@ pub enum JournalSystemsError {
     Replay(ReplayError),
 }
 
+impl fmt::Display for JournalSystemsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Word { seq, error } => write!(f, "event {seq}: {error}"),
+            Self::Replay(error) => error.fmt(f),
+        }
+    }
+}
+
 /// Replays the systems after checking every cited owner word against the events before it and
 /// the project of the citing event: systems are Kapel-wide, in one journal (R-021, R-099).
 pub fn systems_from_journal(events: &[Recorded]) -> Result<SystemStore, JournalSystemsError> {
@@ -129,6 +153,62 @@ pub enum LiveError {
     Guard(GuardError),
     Archive(ArchiveError),
     Journal(CoreError),
+}
+
+impl fmt::Display for LiveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Word(error) => error.fmt(f),
+            Self::History(error) => write!(f, "the system history cannot be trusted: {error}"),
+            Self::Create(error) => error.fmt(f),
+            Self::Copy(CopyError::UnknownSource(name)) => write!(f, "there is no system named {name} to copy"),
+            Self::Copy(CopyError::Refused(error)) => error.fmt(f),
+            Self::Change(error) => change_words(error, f),
+            Self::Guard(error) => guard_words(error, f),
+            Self::Archive(error) => archive_words(error, f),
+            Self::Journal(error) => error.fmt(f),
+        }
+    }
+}
+
+fn change_words(error: &ChangeError, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match error {
+        ChangeError::UnknownName(name) => write!(f, "there is no system named {name}"),
+        ChangeError::Archived => f.write_str("the system is archived"),
+        ChangeError::BlankWhy => f.write_str("the reason of the change is blank"),
+        ChangeError::Edit(EditError::Missing(id)) => write!(f, "there is nothing with the id {id} to remove"),
+        ChangeError::Edit(EditError::NoChange) => f.write_str("the edit changes nothing"),
+        ChangeError::Edit(EditError::Invalid(error)) => error.fmt(f),
+        ChangeError::Hook(breach) => write!(f, "a hook change breaks the class rules: {breach}"),
+        ChangeError::VersionOverflow => f.write_str("the system has no next version"),
+        ChangeError::Record(why) => write!(f, "the journal record could not be built: {why}"),
+    }
+}
+
+fn guard_words(error: &GuardError, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match error {
+        GuardError::System(error) => change_words(error, f),
+        GuardError::UnknownElement(id) => write!(f, "there is no element with the id {id}"),
+        GuardError::Refused(error) => error.fmt(f),
+        GuardError::NoChange => f.write_str("the element would not change"),
+        GuardError::Create(error) => f.write_str(match error {
+            CreateError::MissingClass => "the class is missing",
+            CreateError::SecurityTopicNotQuality => "a security topic cannot have the quality class",
+            CreateError::EmptyId => "the id is empty",
+            CreateError::EmptyText => "the text is empty",
+        }),
+        GuardError::Disabled => f.write_str("a new element must be switched on"),
+        GuardError::Invalid(error) => error.fmt(f),
+    }
+}
+
+fn archive_words(error: &ArchiveError, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match error {
+        ArchiveError::UnknownName(name) => write!(f, "there is no system named {name}"),
+        ArchiveError::AlreadyArchived(name) => write!(f, "system {name} is already archived"),
+        ArchiveError::InUse(projects) => write!(f, "the system builds these projects: {}", projects.join(", ")),
+        ArchiveError::UnitsAtWork(units) => write!(f, "units are still at work: {}", units.join(", ")),
+    }
 }
 
 /// Creates a system and records it (R-012, R-021).
@@ -586,6 +666,59 @@ mod tests {
             ..good().who
         };
         LifeAuthor::new(who).map_err(|e| format!("{e:?}"))
+    }
+
+    #[test]
+    fn live_errors_read_as_plain_words() {
+        use LiveError as L;
+        let word = JournalSystemsError::Word {
+            seq: 4,
+            error: CitedWordError::NotYes,
+        };
+        let rows = [
+            (
+                L::Word(CitedWordError::BadReference),
+                "the cited owner word is not a reference like J-<number>",
+            ),
+            (
+                L::Word(CitedWordError::NoRecord),
+                "the journal has no owner word with the cited number",
+            ),
+            (
+                L::Word(CitedWordError::WrongKind),
+                "the cited word is not about security",
+            ),
+            (
+                L::History(word),
+                "the system history cannot be trusted: event 4: the cited word is not a yes",
+            ),
+            (
+                L::Copy(CopyError::UnknownSource("web".into())),
+                "there is no system named web to copy",
+            ),
+            (L::Change(ChangeError::BlankWhy), "the reason of the change is blank"),
+            (
+                L::Change(ChangeError::Edit(EditError::NoChange)),
+                "the edit changes nothing",
+            ),
+            (
+                L::Guard(GuardError::System(ChangeError::Archived)),
+                "the system is archived",
+            ),
+            (L::Guard(GuardError::Create(CreateError::EmptyId)), "the id is empty"),
+            (L::Guard(GuardError::Disabled), "a new element must be switched on"),
+            (
+                L::Archive(ArchiveError::InUse(vec!["a".into(), "b".into()])),
+                "the system builds these projects: a, b",
+            ),
+            (
+                L::Journal(CoreError::BatchAborted),
+                "an inner batch failed; the whole batch is rolled back",
+            ),
+        ];
+        for (error, words) in rows {
+            assert_eq!(error.to_string(), words);
+        }
     }
 
     #[test]
