@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use crate::host::Host;
 use crate::prepare::Prepare;
+use crate::stacktools::stack_tools;
 use crate::winstep::Windows;
 
 /// The step's home folder, new and empty in its private temp.
@@ -108,8 +109,19 @@ impl Sandbox {
             &mut words,
             &["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--dir", HOME],
         );
-        for toolchain in self.host.toolchains_with(self.cargo_home.as_deref()) {
-            bind(&mut words, "--ro-bind", &toolchain);
+        let toolchains = self.host.toolchains_with(self.cargo_home.as_deref());
+        for toolchain in &toolchains {
+            bind(&mut words, "--ro-bind", toolchain);
+        }
+        let tools = stack_tools(&self.host.path, &self.host.home, &cargos);
+        for tool in &tools.binds {
+            bind(&mut words, "--ro-bind", tool);
+        }
+        for (link, target) in &tools.links {
+            // A link inside a toolchain folder is there already.
+            if !toolchains.iter().any(|shown| link.starts_with(shown)) {
+                words.extend(["--symlink".into(), target.into(), link.into()]);
+            }
         }
         bind(&mut words, "--bind", folder);
         // No extra bind under the folder: a link inside it that leads outside is then
@@ -142,6 +154,7 @@ impl Sandbox {
         setenv(&mut words, "CARGO_HOME", cargo_home);
         setenv(&mut words, "RUSTUP_HOME", &self.host.rustup_home);
         setenv(&mut words, "CARGO_NET_OFFLINE", "true");
+        setenv(&mut words, "UV_OFFLINE", "1");
         for (name, value) in &self.vars {
             setenv(&mut words, name, value);
         }
@@ -325,6 +338,27 @@ mod tests {
             sandbox.cargo_home = Some(refused.to_path_buf());
             assert_eq!(sandbox.command_line(&unit), None, "{}", refused.display());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_uv_in_a_user_folder_is_bound_read_only() -> std::io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = Temp::new("uv")?;
+        let root = fs::canonicalize(&temp.0)?;
+        let bin = root.join("home/.local/bin");
+        fs::create_dir_all(&bin)?;
+        let uv = bin.join("uv");
+        fs::write(&uv, "")?;
+        fs::set_permissions(&uv, fs::Permissions::from_mode(0o755))?;
+        let mut sandbox = Sandbox::default();
+        sandbox.host.home = root.join("home");
+        sandbox.host.path = bin.into();
+        let words = sandbox.command_line(&root.join("unit")).unwrap_or_default();
+        let line = words.join(" ".as_ref()).to_string_lossy().into_owned();
+        let bound = format!(" --ro-bind {0} {0} ", uv.display());
+        assert!(line.contains(&bound), "{line}");
+        assert!(line.contains(" --setenv UV_OFFLINE 1 "), "{line}");
         Ok(())
     }
 
