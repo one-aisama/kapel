@@ -87,6 +87,17 @@ if [ -z "$(find . \( -name Cargo.lock -o -name uv.lock -o -name package-lock.jso
   fi
   exit 0
 fi
+# Only lock files of version 2 or 3, written line by line, list the node_modules entries: the others cannot be read.
+unread=0
+while IFS= read -r -d '' file; do
+  grep -qE '^[[:space:]]*"lockfileVersion": *[23]' "$file" && continue
+  echo "note: $file has no list of node_modules entries, its packages were not checked"
+  unread=1
+done < <(find . -name package-lock.json -type f -not -path '*/target/*' -not -path '*/.git/*' -print0 | sort -z)
+unread_result() {
+  [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: nothing-to-analyse" >>"$KAPEL_TOOL_REPORT"
+  exit 69
+}
 if [ -z "$list" ]; then
   while IFS= read -r -d '' file; do
     [ -f "$file" ] || continue
@@ -100,6 +111,7 @@ if [ -z "$list" ]; then
       no_result
     fi
   done < <(find . \( -name Cargo.lock -o -name uv.lock -o -name package-lock.json -o -name 'requirements*.txt' \) -not -path '*/target/*' -not -path '*/.git/*' -print0 | sort -z)
+  [ "$unread" = 0 ] || unread_result
   echo 'note: 0 packages checked'
   exit 0
 fi
@@ -131,5 +143,6 @@ while IFS= read -r -d '' file; do
     done < <(tr -d '\r' < "$list")
   done < <(dependencies "$file")
 done < <(find . \( -name Cargo.lock -o -name uv.lock -o -name package-lock.json -o -name 'requirements*.txt' \) -not -path '*/target/*' -not -path '*/.git/*' -print0 | sort -z)
+[ "$found" = 0 ] && [ "$unread" = 1 ] && unread_result
 [ "$found" = 1 ] || echo "note: $checked packages checked"
 exit "$found"

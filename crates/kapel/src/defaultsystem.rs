@@ -538,6 +538,13 @@ mod tests {
     const UV_LOCK: &str = "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = { virtual = \".\" }\n\n[[package]]\nname = \"flask\"\nversion = \"2.0.1\"\nsource = { registry = \"https://pypi.org/simple\" }\n";
 
     #[cfg(unix)]
+    const OLD_LOCK: &str = "{\n  \"lockfileVersion\": 1,\n  \"dependencies\": {\n    \"tiny\": {\n      \"version\": \"0.2.0\"\n    }\n  }\n}\n";
+
+    #[cfg(unix)]
+    const OLD_NOTE: &str =
+        "note: ./package-lock.json has no list of node_modules entries, its packages were not checked\n";
+
+    #[cfg(unix)]
     fn audit(name: &str, file: &str, content: &str, list: Option<&str>, level: &str) -> Result<(i32, String), String> {
         use std::process::Command;
         let dir = std::env::temp_dir().join(format!("kapel-audit-{}-{name}", std::process::id()));
@@ -617,7 +624,7 @@ mod tests {
         let own = Some("app|*|critical|TEST-5\n");
         assert_eq!(audit("uv-own", "uv.lock", UV_LOCK, own, "high")?.0, 0);
         assert_eq!(audit("uv-unset", "uv.lock", UV_LOCK, None, "high")?.0, 69);
-        let npm = "{\n  \"packages\": {\n    \"\": {\n      \"version\": \"1.0.0\"\n    },\n    \"node_modules/own\": {\n      \"version\": \"1.0.0\",\n      \"link\": true\n    },\n    \"node_modules/a/node_modules/@s/b\": {\n      \"version\": \"2.0.0\",\n      \"dependencies\": {\n        \"version\": \"^9\"\n      }\n    }\n  }\n}\n";
+        let npm = "{\n  \"packages\": {\n    \"\": {\n      \"version\": \"1.0.0\"\n    },\n    \"node_modules/own\": {\n      \"version\": \"1.0.0\",\n      \"link\": true\n    },\n    \"node_modules/a/node_modules/@s/b\": {\n      \"version\": \"2.0.0\",\n      \"dependencies\": {\n        \"version\": \"^9\"\n      }\n    }\n  },\n  \"lockfileVersion\": 3\n}\n";
         let list = Some("own|*|critical|TEST-6\n@s/b|2.0.0|high|TEST-7\n");
         let (code, out) = audit("npm", "package-lock.json", npm, list, "high")?;
         let want = "finding: ./package-lock.json:10 | @s/b 2.0.0 is in advisory TEST-7\n";
@@ -626,6 +633,13 @@ mod tests {
         let tabbed = npm.replace("  ", "\t");
         let (code, out) = audit("npm-tabs", "package-lock.json", &tabbed, list, "high")?;
         assert_eq!((code, out.as_str()), (1, want));
+        let blind = (69, format!("{OLD_NOTE}missing-tool: nothing-to-analyse\n"));
+        let minified = "{\"lockfileVersion\":3,\"packages\":{\"node_modules/tiny\":{\"version\":\"0.2.0\"}}}";
+        for (name, content) in [("v1", OLD_LOCK), ("minified", minified)] {
+            assert_eq!(audit(name, "package-lock.json", content, list, "high")?, blind);
+            let unset = format!("{name}-unset");
+            assert_eq!(audit(&unset, "package-lock.json", content, None, "high")?, blind);
+        }
         Ok(())
     }
 
@@ -679,8 +693,14 @@ mod tests {
         }
         if list.is_some_and(|l| l.starts_with("<npm")) {
             std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
-            let npm = "{\n  \"packages\": {\n    \"node_modules/old\": {\n      \"version\": \"1.0.0\"\n    },\n    \"node_modules/fresh\": {\n      \"version\": \"2.0.0\"\n    },\n    \"node_modules/forked\": {\n      \"version\": \"1.0.0\",\n      \"resolved\": \"git+ssh://example.org/x\"\n    }\n  }\n}\n";
+            let npm = "{\n  \"packages\": {\n    \"node_modules/old\": {\n      \"version\": \"1.0.0\"\n    },\n    \"node_modules/fresh\": {\n      \"version\": \"2.0.0\"\n    },\n    \"node_modules/forked\": {\n      \"version\": \"1.0.0\",\n      \"resolved\": \"git+ssh://example.org/x\"\n    }\n  },\n  \"lockfileVersion\": 2\n}\n";
             std::fs::write(dir.join("package-lock.json"), npm).map_err(|x| x.to_string())?;
+        }
+        if list.is_some_and(|l| l.starts_with("<old-lock")) {
+            std::fs::write(dir.join("package-lock.json"), OLD_LOCK).map_err(|x| x.to_string())?;
+        }
+        if list == Some("<old-lock-only>") {
+            std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
         }
         match list {
             Some("<missing>") => command.env("KAPEL_REGISTRY_LIST", dir.join("none")),
@@ -752,6 +772,11 @@ mod tests {
         let want = "finding: ./package-lock.json:6 | fresh 2.0.0 is newer than 7 days\n";
         assert_eq!((code, out.as_str()), (1, want));
         assert_eq!(age("npm-unset", Some("<npm-unset>"), None)?.0, 69);
+        let blind = (69, format!("{OLD_NOTE}missing-tool: nothing-to-analyse\n"));
+        assert_eq!(age("old-lock", Some("<old-lock-only>"), None)?, blind);
+        let (code, out) = age("old-lock-finding", Some("<old-lock>"), None)?;
+        assert_eq!(code, 1);
+        assert!(out.contains(OLD_NOTE) && !out.contains("missing-tool"), "{out}");
         Ok(())
     }
 
