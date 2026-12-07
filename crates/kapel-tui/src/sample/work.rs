@@ -87,6 +87,14 @@ impl WorkSource for Sample {
         Ok(())
     }
 
+    fn interrupt_session(&mut self, _id: &str) -> Result<(), Refusal> {
+        Ok(())
+    }
+
+    fn close_session(&mut self, _id: &str) -> Result<(), Refusal> {
+        Ok(())
+    }
+
     fn give_word(&mut self, _project: &str, kind: &str, _target: &str, _yes: bool, _text: &str) -> Result<(), Refusal> {
         let kinds = [
             "device_admission",

@@ -134,6 +134,15 @@ impl NoticeSource for Live {
             reply,
         })
     }
+
+    fn answer_with_reason(&mut self, id: &str, option: usize, reason: &str) -> Result<(), Refusal> {
+        let index = u32::try_from(option).map_err(|_| Refusal::Invalid)?;
+        let text = reason.to_owned();
+        self.act(&Action::Answer {
+            notification: id.to_owned(),
+            reply: Reply::Choice { index, text },
+        })
+    }
 }
 
 #[cfg(test)]
@@ -141,11 +150,12 @@ mod tests {
     use std::collections::BTreeMap;
 
     use kapel_link::{Ask, Done, LinkError};
+    use ratatui::crossterm::event::KeyCode;
 
     use super::super::tests::live;
     use super::*;
     use crate::app::App;
-    use crate::shot::{ctrl, render_text, typed};
+    use crate::shot::{ctrl, press, render_text, typed};
     use crate::text::{fill, t};
 
     fn item(id: &str, kind: NotificationKind, session: Option<&str>, options: &[&str]) -> Notification {
@@ -359,6 +369,31 @@ mod tests {
             reply: Reply::Choice {
                 index: 0,
                 text: "Seen".to_owned(),
+            },
+        };
+        assert_eq!(*sent.borrow(), [expected]);
+    }
+
+    #[test]
+    fn switching_a_check_off_asks_the_reason() {
+        let id = "inbox/tool/p/bandit";
+        let options = ["Install the tool", "Switch the check off"];
+        let tool = item(id, NotificationKind::Question, None, &options);
+        let (source, sent) = live(Ok(Page::Notifications(vec![tool])), Ok(Done { seq: None }));
+        let mut app = App::new(Box::new(source));
+        ctrl(&mut app, 'w');
+        typed(&mut app, "2");
+        assert!(render_text(&mut app, 160, 48).contains(&t("notices.reason_entry")));
+        typed(&mut app, "  ");
+        press(&mut app, &[KeyCode::Enter]);
+        assert!(sent.borrow().is_empty());
+        typed(&mut app, "2no analyser here");
+        press(&mut app, &[KeyCode::Enter]);
+        let expected = Action::Answer {
+            notification: id.to_owned(),
+            reply: Reply::Choice {
+                index: 1,
+                text: "no analyser here".to_owned(),
             },
         };
         assert_eq!(*sent.borrow(), [expected]);

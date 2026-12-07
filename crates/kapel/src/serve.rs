@@ -19,6 +19,7 @@ use crate::localconfig::{connection_dirs, local_pin};
 use crate::newcomer::newcomer;
 use crate::pagescreation::CreationParts;
 use crate::pageslive::HostLive;
+use crate::planwatch::PlanWatch;
 use crate::projectfiles::{ProjectFiles, known_requirements, load_project_or, read_local};
 use crate::recheck::Rechecker;
 use crate::remoteclone::RemoteRepo;
@@ -388,6 +389,9 @@ fn build_hosted(
         config_text,
         claude,
     } = options;
+    // Before the files are loaded, so that an edit made while loading is seen as a change.
+    let (repo, local) = read_local(&project)?;
+    let watch = PlanWatch::new(repo.join(local.plan));
     let (files, rebuilt) = read_project(core, &project)?;
     let ProjectFiles {
         repo,
@@ -528,6 +532,7 @@ fn build_hosted(
     let stops = feed.stops();
     let building = awaits_template(core, &name);
     let mut driver = Driver::new(plan, name, inputs, settings, Vec::new(), executor, Box::new(feed)).with_host(host);
+    driver = driver.with_plan_watch(watch);
     if let Some(placer) = placer {
         driver = driver.with_placer(placer);
     }
@@ -543,11 +548,16 @@ fn build_hosted(
     Ok(driver.with_ssh_devices(ssh_devices))
 }
 
-/// Whether the project is a new one whose template still has a step to pass.
+/// Whether the template of the project still has a step to pass. The program runs the template for a new
+/// project and for an existing one it added itself, which the journal shows as created.
 fn awaits_template(core: &Core, name: &str) -> bool {
     let events = core.events_after(0);
-    let new = |reg: &Registration| reg.card.name == name && reg.card.kind == ProjectKind::New;
-    registry(events).iter().any(new) && progress(name, events).next().is_some()
+    let created = || {
+        let mut all = events.iter().map(|r| r.event());
+        all.any(|e| e.kind == "project_created" && e.project == name)
+    };
+    let templated = |reg: &Registration| reg.card.name == name && (reg.card.kind == ProjectKind::New || created());
+    registry(events).iter().any(templated) && progress(name, events).next().is_some()
 }
 
 /// The files of the project folder; without its plan file the plan is rebuilt from the journal (R-031),
@@ -1076,6 +1086,30 @@ unclear = []
         assert!(turns.contains(r#"Started { unit: "U-1""#), "{turns}");
         let mut events = core.events_after(0).iter().map(|r| r.event());
         assert!(!events.any(|e| e.kind == "session_dropped" && e.who.session.as_deref() == Some("7")));
+        Ok(())
+    }
+
+    #[test]
+    fn a_template_is_awaited_for_a_new_project_and_an_added_existing_one() -> Outcome {
+        for (case, kind, added, awaited) in [
+            ("await-new", ProjectKind::New, false, true),
+            ("await-added", ProjectKind::Existing, true, true),
+            ("await-served", ProjectKind::Existing, false, false),
+        ] {
+            let dir = Dir(std::env::temp_dir().join(format!("kapel-serve-{case}-{}", std::process::id())));
+            std::fs::create_dir_all(&dir.0)?;
+            let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+            let who: Who = serde_json::from_value(serde_json::json!({"role": "program"}))?;
+            let made = register_event(core.events_after(0), "demo", kind, who)?;
+            core.record(made.ok_or("already registered")?.1)?;
+            if added {
+                let created = serde_json::json!(
+                    {"seq": 0, "kind": "project_created", "project": "demo", "who": {"role": "owner"}}
+                );
+                core.record(serde_json::from_value(created)?)?;
+            }
+            assert_eq!(awaits_template(&core, "demo"), awaited, "{case}");
+        }
         Ok(())
     }
 

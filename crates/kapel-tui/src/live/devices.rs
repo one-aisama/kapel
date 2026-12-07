@@ -16,7 +16,7 @@ use crate::data::processes::attempt::AttemptDetails;
 use crate::data::processes::journal::UnitJournal;
 use crate::data::processes::run::RunDetails;
 use crate::data::processes::{Job, JobState, Machine, ProcessSource};
-use crate::text::fill;
+use crate::text::{fill, t};
 
 /// The state of the link under which a device is withdrawn.
 const WITHDRAWN: &str = "retired";
@@ -110,15 +110,18 @@ fn active(row: kapel_link::Job, now_ms: Option<u64>) -> Job {
         kapel_link::JobState::Running => JobState::Active,
         kapel_link::JobState::Waiting => JobState::Queued,
     };
+    let mut what = row.unit.unwrap_or_default();
+    if let Some(session) = &row.session {
+        what = format!("{what} · {} {session}", t("sessions.col_session"));
+    }
     Job {
         id: row.id,
         project: row.project,
-        what: row.unit.unwrap_or_default(),
+        what,
         device: row.device.unwrap_or_default(),
         state,
         time: now_ms.and_then(|now| elapsed(row.since_ms, now)).unwrap_or_default(),
-        // The link does not carry the session of a job.
-        session: None,
+        session: row.session,
         merge: row.kind == JobKind::Merge,
         waits: row.waits,
     }
@@ -242,6 +245,7 @@ mod tests {
             device: Some("d".to_owned()),
             since_ms: 0,
             waits: None,
+            session: Some("2".to_owned()),
         };
         let waiting = kapel_link::Job {
             id: "2".to_owned(),
@@ -251,6 +255,7 @@ mod tests {
             device: None,
             since_ms: u64::MAX,
             waits: Some("busy".to_owned()),
+            session: None,
             ..running.clone()
         };
         let entry = |id: &str, outcome| FinishedJob {
@@ -272,14 +277,17 @@ mod tests {
             .iter()
             .map(|j| (j.id.as_str(), j.what.as_str(), j.device.as_str(), j.state, j.merge))
             .collect();
+        let named = format!("u · {} 2", crate::text::t("sessions.col_session"));
         let expected = [
-            ("1", "u", "d", JobState::Active, false),
+            ("1", named.as_str(), "d", JobState::Active, false),
             ("2", "", "", JobState::Queued, true),
             ("3", "", "", JobState::Done, false),
             ("4", "", "", JobState::Failed, false),
         ];
         assert_eq!(shown, expected);
-        assert!(jobs.iter().all(|j| j.project == "p" && j.session.is_none()));
+        assert!(jobs.iter().all(|j| j.project == "p"));
+        let sessions: Vec<_> = jobs.iter().map(|j| j.session.as_deref()).collect();
+        assert_eq!(sessions, [Some("2"), None, None, None]);
         assert_eq!(jobs[1].waits.as_deref(), Some("busy"));
         // A start ahead of the clock gives no time.
         assert!(!jobs[0].time.is_empty() && jobs[1].time.is_empty());

@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::projectfiles::load_project_or;
 use crate::reviewevents::review_events;
-use crate::wire_basereview::{recovered_view_word, review_record, review_requirements};
+use crate::wire_basereview::{recovered_view_word, review_record_on, review_requirements};
 use crate::wire_steps::{StepEnv, form_report};
 use kapel_core::core::Core;
 use kapel_gate::mark::Fingerprint;
@@ -20,7 +20,7 @@ use kapel_wire::inbox::{record_item, waiting_from_events};
 use kapel_wire::planrebuild::from_journal;
 use kapel_wire::reqtopics::uncovered_topics;
 use kapel_wire::word::words_from_events;
-use kapel_word::InboxItem;
+use kapel_word::{InboxItem, WordKind};
 use sha2::{Digest, Sha256};
 
 /// Raises a Yes/No question on each waiting View record, unless one is open on its target.
@@ -53,6 +53,33 @@ pub(crate) fn raise_waiting(core: &mut Core, project: &str, requirements: &str, 
         record_item(core, &item).map_err(|e| format!("{e:?}"))?;
     }
     Ok(())
+}
+
+/// The View records without the owner's yes: the numbers with no View word on their current text,
+/// and for each of the others its name with the owner's reason.
+pub(crate) fn view_waiting(events: &[Recorded], project: &str, requirements: &str) -> (Vec<u16>, Vec<String>) {
+    let words = words_from_events(events);
+    let waiting = view::waiting(requirements, project, &words);
+    let (mut unasked, mut refused) = (Vec::new(), Vec::new());
+    for block in doc::parse(requirements) {
+        let Heading::Requirement { number, .. } = block.heading else {
+            continue;
+        };
+        let Some(target) = view::target(&block).filter(|_| waiting.contains(&number)) else {
+            continue;
+        };
+        let said = words.iter().rev().find(|word| {
+            word.kind == WordKind::View && word.subject.project == project && word.subject.target == target
+        });
+        match said {
+            Some(word) => {
+                let reason = word.reason.as_deref().unwrap_or(&word.text);
+                refused.push(format!("R-{number:03}: the owner said no: {reason}"));
+            }
+            None => unasked.push(number),
+        }
+    }
+    (unasked, refused)
 }
 
 /// A made baseline: the baseline_made event and the events of the review session that passed it.
@@ -103,16 +130,10 @@ pub fn make_rebaseline(
     }
     let role = &files.file.roles.reviewer;
     let reviewer_session = crate::sessionnumbers::next_name("review", events);
-    let (passed, review) = review_requirements(
-        &env.claude,
-        &files.repo,
-        &reviewer_session,
-        &role.model,
-        role.effort,
-        &files.requirements,
-        env.review_timeout,
-    )
-    .map_err(refused)?;
+    let reviewer = (role.model.as_str(), role.effort);
+    let record = review_record_on(&files.repo, &reviewer_session, project, reviewer, events).map_err(refused)?;
+    let (passed, review) =
+        review_requirements(&env.claude, &record, events, &files.requirements, env.review_timeout).map_err(refused)?;
     let kept: Vec<_> = entries
         .iter()
         .map(|entry| (Fingerprint::of(&entry.sha, "1"), entry.what.clone(), entry.why.clone()))
@@ -127,7 +148,6 @@ pub fn make_rebaseline(
         history_items: 0,
     };
     let commit = Fingerprint::of(&sha, "1");
-    let record = review_record(&files.repo, &facts.reviewer_session, &role.model, role.effort).map_err(refused)?;
     let review_events = review_events(project, &record, passed, &review);
     let verdict =
         Verdict::record(&facts, commit.clone(), passed, &review).map_err(|error| refused(format!("{error:?}")))?;
@@ -187,7 +207,7 @@ pub(crate) mod tests {
     use kapel_project::steplog::step_event;
     use kapel_project::template::Step;
     use kapel_wire::word::word_event;
-    use kapel_word::{OwnerWord, Subject, Verdict, WordKind};
+    use kapel_word::{OwnerWord, Subject, Verdict};
     use std::time::Duration;
 
     struct NoLive;

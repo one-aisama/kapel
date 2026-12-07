@@ -8,7 +8,7 @@ use crate::host::{Host, Launching};
 use crate::ownersession::{OwnerProject, continuation, prepare};
 use crate::pagescreation::{CreationParts, launch_recorded};
 use crate::pagessshfolders;
-use crate::remotelaunch::{linux_launch, login_launcher_text, windows_launch, windows_upload_all};
+use crate::remotelaunch::{linux_launch, login_launcher_text, windows_session_launch};
 use crate::winfiles;
 use kapel_core::core::Core;
 use kapel_core::pages::Refusal;
@@ -58,15 +58,7 @@ impl Far {
         let text = login_launcher_text(&record.folder, "claude", &flags, login)?;
         let path = format!("{}/{}.cmd", self.device.root, record.number);
         let target = &self.device.target;
-        let uploaded = windows_upload_all(target, &files).and_then(|()| windows_launch(target, &path, &text));
-        uploaded.map_err(|why| {
-            // Only the refusal of the path is passed on: a failed upload quotes what ssh printed.
-            if why.starts_with("the launcher path") {
-                why
-            } else {
-                format!("the upload of the launcher to the device {} failed", record.device)
-            }
-        })
+        windows_session_launch(target, &record.device, &files, &path, &text)
     }
 }
 
@@ -161,6 +153,7 @@ mod tests {
             "note-args\n\
              case-arg\trefused/owner-7.settings.json\teprint\twhat-ssh-printed\n\
              case-arg\trefused/owner-7.settings.json\texit\t3\n\
+             case-arg\tnolaunch/owner-7.cmd\texit\t3\n\
              case-arg\tWriteAllText\tsave-input\t{}\n",
             launcher_file.display()
         );
@@ -201,8 +194,12 @@ mod tests {
 
         far.device.root = "C:/refused".into();
         let extra = vec!["--settings".to_string(), "{}".to_string()];
+        let refused = far.command(&host, "stand-claude", &record(r"C:\a b")?, extra.clone());
+        let why = "the upload of owner-7.settings.json to the device dev-a failed";
+        assert_eq!(refused.err().as_deref(), Some(why));
+        far.device.root = "C:/nolaunch".into();
         let refused = far.command(&host, "stand-claude", &record(r"C:\a b")?, extra);
-        let why = "the upload of the launcher to the device dev-a failed";
+        let why = "the upload of the launcher owner-7.cmd to the device dev-a failed";
         assert_eq!(refused.err().as_deref(), Some(why));
         Ok(())
     }

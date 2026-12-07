@@ -14,9 +14,9 @@ pub struct Topic {
 pub enum Coverage {
     /// Numbers of the requirements that name the topic.
     Named(Vec<u32>),
-    /// A line outside the blocks says the topic is not relevant, with this reason.
+    /// A line outside the requirement fields says the topic is not relevant, with this reason.
     NotRelevant(String),
-    /// A line outside the blocks says nothing is known about the topic, with this note.
+    /// A line outside the requirement fields says nothing is known about the topic, with this note.
     Gap(String),
     Missing,
 }
@@ -89,7 +89,8 @@ pub fn gaps(document: &str, topics: &[Topic]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The lines that stand outside every requirement block.
+/// The lines that stand outside every requirement block, and every `Not relevant:`
+/// or `Gap:` line that starts at column 0, wherever it stands.
 fn loose_lines(document: &str) -> Vec<&str> {
     let mut open = false;
     let mut lines = Vec::new();
@@ -98,7 +99,7 @@ fn loose_lines(document: &str) -> Vec<&str> {
             open = true;
         } else if line.starts_with("## ") {
             open = false;
-        } else if !open {
+        } else if !open || line.starts_with("Not relevant:") || line.starts_with("Gap:") {
             lines.push(line.trim());
         }
     }
@@ -189,5 +190,22 @@ mod tests {
         let found = coverage(&document, &[topic("Speed", &[]), topic("Security", &[])]);
         assert_eq!(found[0].1, Coverage::Named(vec![1]));
         assert_eq!(found[1].1, Coverage::NotRelevant("no network".to_owned()));
+    }
+
+    #[test]
+    fn a_line_at_column_zero_counts_after_or_between_blocks() {
+        let document = format!(
+            "{BASE}\nGap: Privacy: ask\n\n### R-002 Size\n- What: small\n\nNot relevant: Security: no network\n"
+        );
+        let found = coverage(&document, &[topic("Security", &[]), topic("Privacy", &[])]);
+        assert_eq!(found[0].1, Coverage::NotRelevant("no network".to_owned()));
+        assert_eq!(found[1].1, Coverage::Gap("ask".to_owned()));
+    }
+
+    #[test]
+    fn a_field_or_an_indented_line_in_a_block_does_not_count() {
+        let document = format!("{BASE}- Not relevant: Security: no network\n  Gap: Security\n");
+        let found = coverage(&document, &[topic("Security", &[])]);
+        assert_eq!(found[0].1, Coverage::Missing);
     }
 }

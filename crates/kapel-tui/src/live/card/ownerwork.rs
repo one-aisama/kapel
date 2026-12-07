@@ -35,10 +35,7 @@ impl Live {
             outcome: "override".to_owned(),
             reason: text.to_owned(),
             title: Some(text.to_owned()),
-        })?;
-        self.words
-            .insert((project.to_owned(), work.to_owned()), text.to_owned());
-        Ok(())
+        })
     }
 
     /// Sends the owner's "did not help" mark on a check.

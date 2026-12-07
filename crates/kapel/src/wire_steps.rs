@@ -1,19 +1,21 @@
 //! Template step evidence read from the project folder and checked for the journal (R-109, R-023).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
 use crate::asvsgaps::{gaps, level_of, links};
 use crate::basereviewrounds::failed_rounds;
 use crate::projectfiles::load_project_or;
-use crate::wire_basereview::review_journaled;
+use crate::wire_basereview::{requirements_ask, review_journaled, structure_ask};
+use crate::wire_rebaseline::view_waiting;
 use crate::wire_skeleton::{run_skeleton, signed_languages};
 use kapel_env::class::{Class, ElementKind};
 use kapel_env::declared::Value;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_metrics::settings::Settings;
 use kapel_model::outcome::RunOutcome;
+use kapel_plan::Unit;
 use kapel_project::description::Description;
 use kapel_project::projectsystem::current_system;
 use kapel_project::retelling::Retelling;
@@ -154,7 +156,57 @@ pub struct StepEnv {
 }
 
 /// Checks the step against the files of the project folder; returns the event for the caller to append.
-/// The Base version step reviews the requirements, and only when it is the next step.
+/// Whether `unit` depends on the unit `target`, directly or through other units.
+fn builds_on(units: &[Unit], unit: &Unit, target: &str) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut open: Vec<&String> = unit.deps.iter().collect();
+    while let Some(id) = open.pop() {
+        if id == target {
+            return true;
+        }
+        if seen.insert(id) {
+            open.extend(
+                units
+                    .iter()
+                    .filter(|other| &other.id == id)
+                    .flat_map(|other| &other.deps),
+            );
+        }
+    }
+    false
+}
+
+/// One refusal for each two units that name overlapping files and would be built at the same time.
+fn unordered_overlaps(units: &[Unit]) -> Vec<String> {
+    let shared = |a: &Unit, b: &Unit| {
+        a.files.iter().find_map(|x| {
+            b.files.iter().find_map(|y| {
+                if Path::new(x).starts_with(y) {
+                    Some(x.clone())
+                } else {
+                    Path::new(y).starts_with(x).then(|| y.clone())
+                }
+            })
+        })
+    };
+    let mut refused = Vec::new();
+    for (index, a) in units.iter().enumerate() {
+        for b in units.iter().skip(index + 1) {
+            if builds_on(units, a, &b.id) || builds_on(units, b, &a.id) {
+                continue;
+            }
+            if let Some(path) = shared(a, b) {
+                refused.push(format!(
+                    "units {} and {} both name {path} and neither depends on the other: add the one it builds on to deps",
+                    a.id, b.id
+                ));
+            }
+        }
+    }
+    refused
+}
+
+/// The Base version and Structure steps start a review, and only when the step is the next one.
 pub fn record_step(
     project_dir: &Path,
     events: &[Recorded],
@@ -228,6 +280,10 @@ pub(crate) fn record_step_journaled(
         Step::Stack => {
             let stack = evidence_file(&files.repo, "stack.toml", toml::from_str::<StackRecord>)?;
             let words = words_from_events(events);
+            // The record contradicts the owner's word: the session is told what to write (R-029).
+            if let Some(sentence) = stack.disagreement(project, &words) {
+                return Err(format!("step {} refused: {sentence}", step.label()));
+            }
             record(Evidence::Stack {
                 project,
                 record: &stack,
@@ -245,6 +301,15 @@ pub(crate) fn record_step_journaled(
                 return Err(refused(format!("the form check is red\n{report}")));
             }
             crate::wire_basereview::recovered_view_word(events, project, &files.repo).map_err(refused)?;
+            // No reviewer starts while a record of the owner's view waits for the owner (R-026).
+            let (unasked, mut said_no) = view_waiting(events, project, &files.requirements);
+            let unasked = unasked
+                .iter()
+                .map(|number| format!("R-{number:03}: waits for the owner's yes"));
+            said_no.extend(unasked);
+            if !said_no.is_empty() {
+                return Err(refused(said_no.join("; ")));
+            }
             let role = &files.file.roles.reviewer;
             let requirements = &files.requirements;
             let digest = format!("{:x}", Sha256::digest(requirements));
@@ -263,7 +328,8 @@ pub(crate) fn record_step_journaled(
                     &crate::sessionnumbers::next_name("review", events),
                     project,
                     (&role.model, role.effort),
-                    requirements,
+                    events,
+                    &requirements_ask(requirements),
                     env.review_timeout,
                     journal,
                 )?
@@ -291,6 +357,24 @@ pub(crate) fn record_step_journaled(
                 structure: &structure,
                 baseline,
             })?;
+            // The file is complete and the step is next: now a fresh reviewer judges the diagrams (R-027).
+            let text = std::fs::read_to_string(files.repo.join(".kapel/template/structure.toml"))
+                .map_err(|error| error.to_string())?;
+            let role = &files.file.roles.reviewer;
+            let (passed, review) = review_journaled(
+                &env.claude,
+                &files.repo,
+                &crate::sessionnumbers::next_name("review", events),
+                project,
+                (&role.model, role.effort),
+                events,
+                &structure_ask(&files.requirements, &text),
+                env.review_timeout,
+                journal,
+            )?;
+            if !passed {
+                return Err(format!("step {} refused: {REVIEW_FAILED}{review}", step.label()));
+            }
             // The sensitive paths are optional; the notes show the recorded list.
             if let Some(data) = event.data.as_mut().and_then(serde_json::Value::as_object_mut) {
                 data.insert("sensitive_paths".into(), files.file.sensitive_paths.clone().into());
@@ -325,7 +409,7 @@ pub(crate) fn record_step_journaled(
         }
         Step::Plan => {
             // A prose check would run as a command at the gate and fail there (R-058).
-            let refused: Vec<String> = files
+            let mut refused: Vec<String> = files
                 .plan
                 .units
                 .iter()
@@ -335,6 +419,7 @@ pub(crate) fn record_step_journaled(
                     Some(format!("unit {}: {why}", unit.id))
                 })
                 .collect();
+            refused.extend(unordered_overlaps(&files.plan.units));
             if !refused.is_empty() {
                 return Err(format!("step {} refused: {}", step.label(), refused.join("; ")));
             }
@@ -346,7 +431,8 @@ pub(crate) fn record_step_journaled(
 }
 
 /// The target and title of the item to raise when the step is refused now and the owner's yes on that
-/// target alone would let it pass; the yes is only tried, never recorded.
+/// target alone would let it pass; the yes is only tried, never recorded. For the Base version it is also
+/// given while view records are not answered yet; `raise_item` raises their own items.
 pub fn waits_for_word(project_dir: &Path, events: &[Recorded], step: Step) -> Option<(String, String)> {
     let files = load_project_or(project_dir, |name| from_journal(events, name)).ok()?;
     let project = files.file.name.as_str();
@@ -392,13 +478,31 @@ pub fn waits_for_word(project_dir: &Path, events: &[Recorded], step: Step) -> Op
                 record: &stack,
                 words,
             };
-            if passes(evidence(&said)) || !passes(evidence(&would)) {
+            // On a disagreement the owner has already answered: nothing more is asked.
+            let answered = stack.disagreement(project, &said).is_some();
+            if answered || passes(evidence(&said)) || !passes(evidence(&would)) {
                 return None;
             }
-            let recommended = &stack.options.get(stack.recommended)?.name;
-            Some((target.into(), format!("{}: {recommended}", stack.context)))
+            let mut title = stack.context.clone();
+            for (index, option) in stack.options.iter().enumerate() {
+                let mark = if index == stack.recommended {
+                    " (recommended)"
+                } else {
+                    ""
+                };
+                title.push_str(&format!("\n{}: {}{mark}", option.name, option.comparison));
+            }
+            Some((target.into(), title))
         }
         Step::BaseVersion => {
+            // A record the owner said no to is for the session to change, so then nothing is waited for.
+            let (unasked, said_no) = view_waiting(events, project, &files.requirements);
+            if !said_no.is_empty() {
+                return None;
+            }
+            if let Some(number) = unasked.first() {
+                return Some((format!("R-{number:03}"), "the owner's view".into()));
+            }
             let rounds = "base_review_rounds";
             let settings = settings_from_events(events, project).ok();
             let limit = settings
@@ -699,6 +803,38 @@ decision = { owner = { option = 0 } }"#,
     }
 
     #[test]
+    fn units_with_overlapping_files_need_a_dependency_to_pass_the_plan_step() -> Outcome {
+        let mut dir = Dir::new("overlap")?;
+        walk(&mut dir, Step::Plan)?;
+        let unit = |id: &str, file: &str, deps: &str| {
+            format!(
+                "\n[[unit]]\nid = \"{id}\"\nitem = \"P-001\"\ntitle = \"add\"\nwhat = \"add\"\nsize = 10\n\
+                 files = [\"{file}\"]\ndeps = [{deps}]"
+            )
+        };
+        let step =
+            |dir: &Dir, third: &str, middle: &str| -> Result<Result<Event, String>, Box<dyn std::error::Error>> {
+                let units = [
+                    unit("U-001", "src/tasks.rs", ""),
+                    unit("U-002", "docs", middle),
+                    unit("U-003", "src", third),
+                ];
+                std::fs::write(dir.0.join("plan.toml"), format!("{}{}", FILES[1].1, units.concat()))?;
+                Ok(record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude")))
+            };
+        let error = step(&dir, "", "")?.err();
+        assert!(
+            error
+                .as_ref()
+                .is_some_and(|e| e.contains("units U-001 and U-003 both name src/tasks.rs") && e.contains("to deps")),
+            "{error:?}"
+        );
+        step(&dir, "\"U-001\"", "")??;
+        step(&dir, "\"U-002\"", "\"U-001\"")??;
+        Ok(())
+    }
+
+    #[test]
     fn requirements_and_plan_are_recorded_around_the_steps_between() -> Outcome {
         let mut dir = Dir::new("walk")?;
         walk(&mut dir, Step::Plan)?;
@@ -793,6 +929,65 @@ decision = { owner = { option = 0 } }"#,
     }
 
     #[test]
+    fn the_stack_item_offers_the_options_and_a_disagreeing_record_asks_nothing() -> Outcome {
+        let mut dir = Dir::new("stack-item")?;
+        walk(&mut dir, Step::Stack)?;
+        // A core of its own: its start comes first, so the registration is among the events after 0.
+        let mut core = Core::open(&dir.0.join("core.jsonl"))?;
+        for recorded in dir.events()? {
+            core.record(recorded.event().clone())
+                .map_err(|error| format!("{error:?}"))?;
+        }
+        crate::wire_projectcli::raise_item(&mut core, &dir.0, Step::Stack)?;
+        let events = core.events_after(0);
+        let added = events
+            .iter()
+            .map(Recorded::event)
+            .find(|e| e.kind == "inbox_item_added");
+        let data = added.and_then(|e| e.data.clone()).ok_or("no item")?;
+        assert_eq!(data["kind"], "stack_choice");
+        assert_eq!(data["options"], serde_json::json!(["Rust", "Go", "Pick it yourself"]));
+        assert_eq!(data["recommended"], 0);
+        assert_eq!(data["title"], "a tool\nRust: fast (recommended)\nGo: simple");
+        let subject = Subject {
+            project: "demo".into(),
+            target: StackRecord::target().into(),
+        };
+        let word = OwnerWord::new(WordKind::Stack, "Go".into(), subject, 1, None, None, None);
+        core.record(word_event(&word.map_err(|error| format!("{error:?}"))?))
+            .map_err(|error| format!("{error:?}"))?;
+        let before = core.events_after(0).len();
+        let error = record_step(&dir.0, core.events_after(0), who(), Step::Stack, &env("claude")).err();
+        let told = "step Stack refused: the owner chose Go: write decision = { owner = { option = 1 } }";
+        assert_eq!(error.as_deref(), Some(told));
+        assert!(waits_for_word(&dir.0, core.events_after(0), Step::Stack).is_none());
+        crate::wire_projectcli::raise_item(&mut core, &dir.0, Step::Stack)?;
+        assert_eq!(core.events_after(0).len(), before);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_structure_review_refuses_with_its_reasons_or_records_the_step_and_its_session() -> Outcome {
+        for verdict in ["fail", "pass"] {
+            let mut dir = Dir::new(&format!("structure-review-{verdict}"))?;
+            walk(&mut dir, Step::Structure)?;
+            let env = stand_in(&dir, verdict)?;
+            let mut journal = Vec::new();
+            let to = (&mut journal, &mut Vec::new());
+            let result = record_step_journaled(&dir.0, &dir.events()?, who(), Step::Structure, &env, to);
+            match result {
+                Ok(event) => assert_eq!((verdict, event.kind.as_str()), ("pass", "project_step_done")),
+                Err(error) => assert!(verdict == "fail" && error.ends_with("model-b high"), "{error}"),
+            }
+            let kinds: Vec<_> = journal.iter().map(|event| event.kind.as_str()).collect();
+            assert_eq!(kinds, ["session_created", "session_init", "session_result"]);
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn structure_needs_the_journal_baseline_in_both_diagrams() -> Outcome {
         // The new baseline line of structure.toml, whether the journal has a baseline, and what the error holds.
         let cases = [
@@ -807,13 +1002,15 @@ decision = { owner = { option = 0 } }"#,
                 walk(&mut dir, Step::Structure)?;
             }
             std::fs::write(dir.0.join(FILES[7].0), FILES[7].1.replace("baseline = 1", line))?;
-            let error = record_step(&dir.0, &dir.events()?, who(), Step::Structure, &env("claude")).err();
+            let env = stand_in(&dir, "pass")?;
+            let error = record_step(&dir.0, &dir.events()?, who(), Step::Structure, &env).err();
             assert_eq!(error.is_none(), expected.is_empty(), "{error:?}");
             assert!(error.is_none_or(|error| error.contains(expected)));
         }
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn structure_records_the_optional_sensitive_paths() -> Outcome {
         // The line added to the project file, and the list the event must carry.
@@ -822,7 +1019,8 @@ decision = { owner = { option = 0 } }"#,
             let mut dir = Dir::new(&format!("sensitive-{index}"))?;
             walk(&mut dir, Step::Structure)?;
             std::fs::write(dir.0.join(FILES[0].0), format!("{}\n{line}", FILES[0].1))?;
-            let event = record_step(&dir.0, &dir.events()?, who(), Step::Structure, &env("claude"))?;
+            let env = stand_in(&dir, "pass")?;
+            let event = record_step(&dir.0, &dir.events()?, who(), Step::Structure, &env)?;
             let list = event.data.as_ref().and_then(|data| data.get("sensitive_paths"));
             assert_eq!(list.map(ToString::to_string).as_deref(), Some(expected), "{event:?}");
         }

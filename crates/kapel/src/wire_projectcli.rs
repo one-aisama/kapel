@@ -7,10 +7,10 @@ use crate::knownredstart::tell_start;
 use crate::localconfig::local_config_text;
 use crate::projectfiles::load_project_or;
 use crate::rulesortstart::tell_sorting;
-use crate::wire_rebaseline::record_rebaseline;
+use crate::wire_rebaseline::{raise_waiting, record_rebaseline, view_waiting};
 use crate::wire_register::{ask_core, register_in};
 use crate::wire_secrets::secrets;
-use crate::wire_steps::{StepEnv, record_step_journaled, waits_for_word};
+use crate::wire_steps::{StepEnv, evidence_file, record_step_journaled, waits_for_word};
 use crate::wire_toolmiss::record_missing_tools;
 use kapel_core::channel::UnixStream;
 use kapel_core::core::Core;
@@ -18,6 +18,7 @@ use kapel_core::failures::core_stopped_cleanly;
 use kapel_journal::Who;
 use kapel_model::Role;
 use kapel_project::card::ProjectKind;
+use kapel_project::stack::StackRecord;
 use kapel_project::steplog::progress;
 use kapel_project::template::Step;
 use kapel_runs::local::parse_limiter;
@@ -129,12 +130,24 @@ pub fn rebaseline(journal: &Path, socket: &Path, project: &Path, what: &str, why
 /// Records an inbox item for a refused step that waits for the owner's word, unless one is open on its subject.
 pub(crate) fn raise_item(core: &mut Core, project_dir: &Path, step: Step) -> Result<(), String> {
     let events = core.events_after(0);
+    if step == Step::BaseVersion
+        && let Ok(files) = load_project_or(project_dir, |name| from_journal(events, name))
+    {
+        let project = files.file.name.as_str();
+        let (unasked, said_no) = view_waiting(events, project, &files.requirements);
+        if !unasked.is_empty() || !said_no.is_empty() {
+            // Out of order nothing is asked yet.
+            if progress(project, events).next() != Some(step) {
+                return Ok(());
+            }
+            return raise_waiting(core, project, &files.requirements, &unasked);
+        }
+    }
     let Some((target, title)) = waits_for_word(project_dir, events, step) else {
         return Ok(());
     };
-    let project = load_project_or(project_dir, |name| from_journal(events, name))?
-        .file
-        .name;
+    let files = load_project_or(project_dir, |name| from_journal(events, name))?;
+    let project = files.file.name;
     let waiting = waiting_from_events(events);
     let open = events.iter().map(|r| r.event()).any(|event| {
         let data = |key: &str| event.data.as_ref()?.get(key)?.as_str();
@@ -149,12 +162,21 @@ pub(crate) fn raise_item(core: &mut Core, project_dir: &Path, step: Step) -> Res
     }
     let next = events.last().map_or(0, |r| r.event().seq) + 1;
     let id = format!("step/{project}/{next}");
-    let options = vec!["Yes".into(), "No".into()];
-    let mut item =
-        InboxItem::question(&id, &project, &title, &target, options, 0, None).map_err(|e| format!("{e:?}"))?;
-    if step == Step::Stack {
-        item.kind = InboxKind::StackChoice;
-    }
+    let item = if step == Step::Stack {
+        // Built directly: up to three stacks and the pick are more than a question holds.
+        let stack = evidence_file(&files.repo, "stack.toml", toml::from_str::<StackRecord>)?;
+        let mut options: Vec<String> = stack.options.into_iter().map(|option| option.name).collect();
+        options.push("Pick it yourself".into());
+        InboxItem::new(&id, &project, InboxKind::StackChoice, &title, &target).map(|item| InboxItem {
+            options,
+            recommended: Some(stack.recommended),
+            ..item
+        })
+    } else {
+        let options = vec!["Yes".into(), "No".into()];
+        InboxItem::question(&id, &project, &title, &target, options, 0, None)
+    };
+    let item = item.map_err(|e| format!("{e:?}"))?;
     record_item(core, &item).map_err(|e| format!("{e:?}"))
 }
 

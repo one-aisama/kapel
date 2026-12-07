@@ -15,7 +15,7 @@ use ratatui::style::Style;
 
 /// The commands: the name, the key of the arguments, the key of the description and whether
 /// the harness runs it.
-const CMDS: [(&str, &str, &str, bool); 16] = [
+const CMDS: [(&str, &str, &str, bool); 18] = [
     ("/menu", "", "shell.cmd_menu", false),
     ("/project", "shell.arg_name", "shell.cmd_project", false),
     ("/project", "shell.arg_structure", "shell.cmd_structure", false),
@@ -32,6 +32,8 @@ const CMDS: [(&str, &str, &str, bool); 16] = [
     ("/context", "", "shell.cmd_context", true),
     ("/usage", "", "shell.cmd_usage", true),
     ("/model", "shell.arg_model", "shell.cmd_model", true),
+    ("/interrupt", "", "shell.cmd_interrupt", false),
+    ("/close", "", "shell.cmd_close", false),
 ];
 
 /// The words that name the card tabs after the first one, in their order.
@@ -116,6 +118,10 @@ pub fn run(app: &mut App) {
         word_command(app);
         return;
     }
+    if name == "/interrupt" || name == "/close" {
+        stop_command(app, name);
+        return;
+    }
     close(app);
     match (name, args) {
         ("/menu", _) => app.go_home(),
@@ -144,6 +150,26 @@ fn session_command(app: &mut App, name: &str) {
             close(app);
             app.scroll = 0;
             app.home = false;
+        }
+        Err(refusal) => input::refused(app, refusal),
+    }
+}
+
+/// Interrupts or closes the current session; a refused command stays in the input line.
+fn stop_command(app: &mut App, name: &str) {
+    let Some(id) = app.session.clone() else {
+        app.say(t("shell.no_session"));
+        return;
+    };
+    let (done, said) = if name == "/close" {
+        (app.source.close_session(&id), "shell.closed")
+    } else {
+        (app.source.interrupt_session(&id), "shell.interrupted")
+    };
+    match done {
+        Ok(()) => {
+            close(app);
+            app.say(t(said));
         }
         Err(refusal) => input::refused(app, refusal),
     }
@@ -249,12 +275,18 @@ pub fn draw(buf: &mut Buffer, l: &Lay, app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::Refusal;
+    use crate::data::sessions::tests::session;
+    use crate::data::sessions::{Place, SessionInfo, SessionsSource};
+    use crate::data::work::WorkSource;
     use crate::keys::tests::russian;
     use crate::sample::Sample;
     use crate::source::Offline;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::crossterm::event::{KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     /// Types the text in the work area of a sample session, moves down and presses Enter.
     fn entered(text: &str, down: usize) -> App {
@@ -368,6 +400,61 @@ mod tests {
             let app = entered(typed, 0);
             assert_eq!(app.input, typed);
             assert_eq!(app.toast, Some(t(said)), "{typed}");
+        }
+    }
+
+    /// A word as it reached the source: project, kind, target, verdict and text.
+    type Given = (String, String, String, bool, String);
+
+    /// A source with one session that records the words given to it.
+    struct Recording(Rc<RefCell<Vec<Given>>>);
+
+    impl SessionsSource for Recording {
+        fn sessions(&self) -> Vec<SessionInfo> {
+            vec![session("s", Place::Central, None)]
+        }
+    }
+
+    impl WorkSource for Recording {
+        fn give_word(&mut self, project: &str, kind: &str, target: &str, yes: bool, text: &str) -> Result<(), Refusal> {
+            let [project, kind, target, text] = [project, kind, target, text].map(str::to_owned);
+            self.0.borrow_mut().push((project, kind, target, yes, text));
+            Ok(())
+        }
+    }
+
+    impl crate::data::notices::NoticeSource for Recording {}
+    impl crate::data::projects::ProjectsSource for Recording {}
+    impl crate::data::card::CardSource for Recording {}
+    impl crate::data::newproject::NewProjectSource for Recording {}
+    impl crate::data::processes::ProcessSource for Recording {}
+    impl crate::data::devices::DeviceSource for Recording {}
+    impl crate::data::harness::HarnessSource for Recording {}
+    impl crate::data::systems::SystemsSource for Recording {}
+    impl crate::data::norms::NormsSource for Recording {}
+    impl crate::data::settings::SettingsSource for Recording {}
+
+    #[test]
+    fn a_word_command_hands_the_target_verdict_and_reason_to_the_source() {
+        let given = Rc::new(RefCell::new(Vec::new()));
+        let mut app = App::new(Box::new(Recording(given.clone())));
+        app.open_session("s");
+        app.input = "/word security_ban no t reason text".to_owned();
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        let [project, kind, target, text] = ["alpha", "security_ban", "t", "reason text"].map(str::to_owned);
+        assert_eq!(*given.borrow(), [(project, kind, target, false, text)]);
+    }
+
+    #[test]
+    fn interrupt_and_close_say_the_result_or_that_there_is_no_session() {
+        for (typed, said) in [("/interrupt", "shell.interrupted"), ("/close", "shell.closed")] {
+            let app = entered(typed, 0);
+            assert!(app.input.is_empty());
+            assert_eq!(app.toast, Some(t(said)), "{typed}");
+            let mut none = App::new(Box::new(Offline));
+            none.input = typed.to_owned();
+            none.handle_key(KeyEvent::from(KeyCode::Enter));
+            assert_eq!(none.toast, Some(t("shell.no_session")), "{typed}");
         }
     }
 

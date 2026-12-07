@@ -8,6 +8,7 @@ use kapel_model::Role;
 use kapel_plan::{Item, ItemOutcome, OutcomeError, PlanFile, check_outcome};
 use kapel_word::{ProtectedAction, Subject, authorize};
 use serde_json::json;
+use std::fmt;
 
 /// The outcome asked for one item of the plan.
 #[derive(Debug, Clone, Copy)]
@@ -27,6 +28,21 @@ pub enum ItemOutcomeError {
     /// An override needs a new title that is not blank.
     TitleRequired,
     Core(CoreError),
+}
+
+impl fmt::Display for ItemOutcomeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownItem(item) => write!(f, "no item {item} in the plan"),
+            Self::Refused(why) => f.write_str(match why {
+                OutcomeError::OwnerWordRequired => "this outcome needs the owner's word",
+                OutcomeError::ReasonRequired => "a reason is needed",
+                OutcomeError::RoleNotAllowed => "this role may not record an outcome",
+            }),
+            Self::TitleRequired => f.write_str("an override needs a new title"),
+            Self::Core(e) => e.fmt(f),
+        }
+    }
 }
 
 /// Checks the outcome and records it with the old wording of the item; a refusal records nothing.
@@ -131,6 +147,27 @@ mod tests {
         }
         assert_eq!(core.events_after(0).len(), before + 5);
         Ok(())
+    }
+
+    #[test]
+    fn refusals_are_told_in_plain_words() {
+        use OutcomeError::{OwnerWordRequired, ReasonRequired, RoleNotAllowed};
+        let cases = [
+            (ItemOutcomeError::UnknownItem("P".into()), "no item P in the plan"),
+            (
+                ItemOutcomeError::Refused(OwnerWordRequired),
+                "this outcome needs the owner's word",
+            ),
+            (ItemOutcomeError::Refused(ReasonRequired), "a reason is needed"),
+            (
+                ItemOutcomeError::Refused(RoleNotAllowed),
+                "this role may not record an outcome",
+            ),
+            (ItemOutcomeError::TitleRequired, "an override needs a new title"),
+        ];
+        for (error, words) in cases {
+            assert_eq!(error.to_string(), words);
+        }
     }
 
     #[test]

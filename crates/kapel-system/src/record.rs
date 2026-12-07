@@ -1,5 +1,7 @@
 //! Author and journal record of a system change: a session writes systems, not Kapel (R-011, R-012).
 
+use std::fmt;
+
 use kapel_journal::Who;
 use kapel_model::Role;
 use serde_json::{Value, json};
@@ -16,6 +18,15 @@ pub enum AuthorError {
     NoSession,
     /// Kapel itself and the owner do not write through this record.
     Role(Role),
+}
+
+impl fmt::Display for AuthorError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoSession => f.write_str("the author has no session number"),
+            Self::Role(role) => write!(f, "the {} cannot be the author of a system record", role.label()),
+        }
+    }
 }
 
 impl Author {
@@ -153,6 +164,24 @@ mod tests {
             assert_eq!(event.data["system"], "web");
             let content: System = serde_json::from_value(event.data["content"].clone()).unwrap();
             assert_eq!(content, system);
+        }
+    }
+
+    #[test]
+    fn author_errors_read_as_plain_words() {
+        let cases = [
+            (AuthorError::NoSession, "the author has no session number"),
+            (
+                AuthorError::Role(Role::Owner),
+                "the owner cannot be the author of a system record",
+            ),
+            (
+                AuthorError::Role(Role::Program),
+                "the program cannot be the author of a system record",
+            ),
+        ];
+        for (error, text) in cases {
+            assert_eq!(error.to_string(), text);
         }
     }
 

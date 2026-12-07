@@ -56,4 +56,9 @@ pub trait NoticeSource {
     fn answer_notice(&mut self, _id: &str, _option: usize) -> Result<(), Refusal> {
         Err(Refusal::Unavailable)
     }
+
+    /// Answers an item by an option that carries the reason the owner typed.
+    fn answer_with_reason(&mut self, _id: &str, _option: usize, _reason: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
 }

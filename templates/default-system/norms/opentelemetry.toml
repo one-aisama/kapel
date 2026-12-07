@@ -5,3 +5,8 @@ version = "semantic conventions"
 id = "sample-run"
 title = "traces, metrics and logs of a sample run"
 elements = ["api-logging", "err-context"]
+
+[[clauses]]
+id = "sample-run-check"
+title = "the skeleton step checks the output of the sample run"
+elements = ["telemetry-skeleton", "telemetry-conventions", "telemetry-sample-run"]

@@ -31,9 +31,14 @@ fn part_rows(system: &SystemInfo) -> Vec<Row> {
     let description = text_cells(vec![c(&system.description)]);
     let mut rows = vec![description, blank(), kv(&t("systems.used_by"), used)];
     rows.push(kv(&t("systems.usage_now"), usage_now(system).to_owned()));
-    for (title, lines) in &system.parts {
+    let table = Table::new(&[16], &[], 32);
+    for (title, items) in &system.parts {
         rows.extend([blank(), head(title)]);
-        rows.extend(lines.iter().map(|line| info(vec![c(line)])));
+        rows.extend(items.iter().map(|element| {
+            let id = cs(&element.id, theme::dim());
+            let location = cs(&element.location, theme::dim());
+            info(vec![id, c(&element.description), location]).t(&table)
+        }));
     }
     rows.extend([blank(), text(t("systems.security_note"))]);
     if system.pending_security {
@@ -44,12 +49,27 @@ fn part_rows(system: &SystemInfo) -> Vec<Row> {
     rows
 }
 
-/// One line per change: when and what.
+/// One line per change: when and what; then the package history.
 fn history_rows(system: &SystemInfo) -> Vec<Row> {
     let table = Table::new(&[12], &[], 0);
     let mut rows = vec![head(t("systems.head_history"))];
     let line = |(when, what): &(String, String)| info(vec![cs(when, theme::dim()), c(what)]).t(&table);
     rows.extend(system.history.iter().map(line));
+    let table = Table::new(&[8, 16, 32], &[], 0);
+    let names = [
+        "systems.col_version",
+        "systems.col_session",
+        "systems.col_location",
+        "systems.col_description",
+    ]
+    .map(t);
+    rows.extend([blank(), head(t("systems.head_packages"))]);
+    rows.push(cols(&table, &names.each_ref().map(String::as_str)));
+    rows.extend(system.packages.iter().map(|package| {
+        let version = c(package.version.to_string());
+        let (session, location) = (c(&package.session), c(&package.location));
+        info(vec![version, session, location, c(&package.description)]).t(&table)
+    }));
     rows
 }
 
@@ -282,9 +302,16 @@ mod tests {
         let usage = format!("{}|stop", t("systems.usage_now"));
         assert_eq!(parts[2..6], [used, usage, String::new(), "Logic".to_owned()]);
         assert_eq!(parts.last(), Some(&request));
+        let element = "logic-1|a structure item is split into tasks|parts/logic-1";
+        assert_eq!(parts[6], element);
         press(&mut app, &[KeyCode::Right]);
         assert_eq!(lines(&app)[0], t("systems.head_history"));
         assert_eq!(lines(&app)[1], "yesterday|a hook before a merge added");
+        let history = lines(&app);
+        assert_eq!(history[5], t("systems.head_packages"));
+        let newest = "2|build-change|packages/2|a hook before a merge added";
+        let oldest = "1|build-start|packages/1|the first package";
+        assert_eq!(history[7..], [newest, oldest]);
         press(&mut app, &[KeyCode::Right, KeyCode::Enter]);
         assert_eq!(lines(&app)[1], t("systems.no_sessions"));
         assert_eq!(app.title(), format!("{} › Standard build", t("systems.crumb")));

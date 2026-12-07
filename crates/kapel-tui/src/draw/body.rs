@@ -55,12 +55,14 @@ fn list(
     };
     let items = view.rows.iter().enumerate().filter(|(_, r)| r.kind == Kind::Item);
     let sel_row = items.map(|(i, _)| i).nth(sel).unwrap_or(0);
-    let keys_below = view.rows.get(sel_row + 1).is_some_and(|r| r.kind == Kind::Keys);
-    let last = sel_row + usize::from(keys_below);
+    // The item reaches down to its answer keys, over the lines of text between them.
+    let mut below = view.rows.iter().enumerate().skip(sel_row + 1);
+    let end = below.find(|(_, r)| matches!(r.kind, Kind::Keys | Kind::Item));
+    let last = end.filter(|(_, r)| r.kind == Kind::Keys).map_or(sel_row, |(i, _)| i);
     let off = if selectable == 0 {
         sel.min(view.rows.len().saturating_sub(list_h))
     } else {
-        (last + 1).saturating_sub(list_h)
+        (last + 1).saturating_sub(list_h).min(sel_row)
     };
     let before = view.rows.iter().take(off).filter(|r| r.kind == Kind::Item).count();
     let (mut next, mut owner) = (before, before.checked_sub(1));

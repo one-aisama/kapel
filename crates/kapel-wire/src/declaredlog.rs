@@ -16,7 +16,7 @@ const KIND: &str = "declared_setting_changed";
 /// Why an override was not recorded.
 #[derive(Debug, thiserror::Error)]
 pub enum DeclaredLogError {
-    #[error("override refused: {0:?}")]
+    #[error("override refused: {0}")]
     Refused(Refusal),
     #[error(transparent)]
     Core(#[from] CoreError),

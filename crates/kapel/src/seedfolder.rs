@@ -164,7 +164,15 @@ mod tests {
         let ignored = std::fs::read_to_string(dir.join(".gitignore"))?;
         assert_eq!(ignored, "target/\n.kapel/units/\n");
         let committed = git(&dir, &["ls-tree", "-r", "--name-only", "trunk"])?;
-        let expected = ".gitignore\n.kapel/project.toml\ndocs/requirements.md\nplan/plan.toml";
+        let expected = [
+            ".gitignore",
+            ".kapel/project.toml",
+            "docs/decisions/0000-template.md",
+            "docs/requirements.md",
+            "docs/samples/performance-requirement.md",
+            "plan/plan.toml",
+        ]
+        .join("\n");
         assert_eq!(committed, expected);
         let left = git(&dir, &["status", "--porcelain"])?;
         assert_eq!(left, "A  staged.txt");

@@ -136,7 +136,7 @@ mod tests {
         let part = |id: &str| json!({"id": id, "description": "d", "location": "l", "body": "b"});
         let counter = |id: &str| {
             let mut counter = part(id);
-            counter["body"] = json!("threshold = 1\naction = \"a\"");
+            counter["body"] = json!("threshold = 1\naction = \"a\"\nevent = \"e\"\nwindow_days = 0");
             counter
         };
         let hook = |id: &str| {

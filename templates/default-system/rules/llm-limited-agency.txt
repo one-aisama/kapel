@@ -1,0 +1,1 @@
+A language model gets only the tools, permissions and data its task needs, and an action that is destructive or hard to undo needs a check outside the model or the approval of a person.

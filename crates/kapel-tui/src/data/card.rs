@@ -166,12 +166,22 @@ pub struct WaitingUnit {
     pub blocked: Option<String>,
 }
 
-/// A unit that was merged, with the commit that carried it and the date.
+/// The full run that took a merged unit.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct FullRun {
+    pub green: bool,
+    /// Absent when an earlier green result was reused.
+    pub run: Option<u64>,
+}
+
+/// A unit that was merged, with the commit that carried it, the date and its full run.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct MergedWork {
     pub unit: String,
     pub commit: Option<String>,
     pub at: String,
+    /// Absent when no full run has taken the unit yet.
+    pub full_run: Option<FullRun>,
 }
 
 /// The merge section of a project (R-107).

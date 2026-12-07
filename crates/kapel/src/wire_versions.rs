@@ -21,9 +21,30 @@ use kapel_wire::unitclone::create_unit_folder;
 use kapel_wire::versionanswer::{Answered, answer_version as apply_answer};
 use kapel_wire::versions::{VersionsError, publish_version_noted};
 use kapel_word::Verdict;
+use serde_json::json;
 use std::path::Path;
+use std::time::Instant;
 
+use crate::recover::program_event;
 use crate::stepoutput::run_step;
+
+const DEFERRED: &str = "release_files_deferred";
+const FAILED: &str = "release_files_failed";
+
+/// Why the files of a release were not had: a release check did not run as the limiter is busy, a release check is red,
+/// or another reason.
+#[derive(Debug)]
+enum NotKept {
+    Busy,
+    Red(String),
+    Why(String),
+}
+
+impl From<String> for NotKept {
+    fn from(why: String) -> Self {
+        Self::Why(why)
+    }
+}
 
 /// What the release of `version` keeps: the release checks run in a clone of the repository at the commit of the
 /// version, and the files they name are read from it and stored beside the journal. The clone is removed again.
@@ -34,7 +55,7 @@ fn kept_release(
     version: Version,
     channel: &str,
     limiter: &Limiter,
-) -> Result<Option<Kept>, String> {
+) -> Result<Option<Kept>, NotKept> {
     let events = core.events_after(0);
     let named = |e: &&kapel_journal::Event| {
         let versioned = matches!(e.kind.as_str(), "version_published" | "version_restored");
@@ -50,9 +71,8 @@ fn kept_release(
     }
     // The name is one folder under `released`: not a path that leads elsewhere.
     if wanted && Path::new(project).file_name() != Some(project.as_ref()) {
-        return Err(format!(
-            "project name {project:?} cannot name a folder of released files"
-        ));
+        let why = format!("project name {project:?} cannot name a folder of released files");
+        return Err(why.into());
     }
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -60,6 +80,7 @@ fn kept_release(
     let folder = std::env::temp_dir().join(format!("kapel-release-{}-{nanos}", std::process::id()));
     create_unit_folder(repo, &folder, "release", commit).map_err(|e| e.to_string())?;
     let sandbox = Sandbox::default();
+    let (mut busy, mut red) = (false, false);
     let mut run = |check: &SystemCheck| {
         let step = Step {
             name: format!("release check {}", check.id),
@@ -68,6 +89,8 @@ fn kept_release(
             timeout_secs: 600,
         };
         let ended = run_step(&folder, step, limiter, &sandbox);
+        busy |= ended.limiter_busy;
+        red |= ended.exit != Some(0);
         let output = ended.output.unwrap_or_default();
         if ended.exit == Some(0) { Ok(output) } else { Err(output) }
     };
@@ -83,7 +106,11 @@ fn kept_release(
     let released = beside.join("released").join(project).join(version.to_string());
     let kept = run_release(events, project, version, channel, &released, &mut run, &read);
     drop(std::fs::remove_dir_all(&folder));
-    kept
+    kept.map_err(|why| match (busy, red) {
+        (true, _) => NotKept::Busy,
+        (false, true) => NotKept::Red(why),
+        (false, false) => why.into(),
+    })
 }
 
 /// The kinds and the lines of the list of changes of the `plan` units merged into the green snapshot headed at
@@ -118,11 +145,40 @@ fn snapshot_kinds(core: &Core, plan: &PlanFile, commit: &str) -> (Vec<Kind>, Vec
     (kinds, found.filter_map(entry).collect())
 }
 
+/// The least time between two tries to keep the files of one version.
+pub const RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// True when an event of one of `kinds` of `project` names `version`.
+fn journaled(events: &[Recorded], project: &str, kinds: &[&str], version: &str) -> bool {
+    let mut own = events.iter().map(Recorded::event).filter(|e| e.project == project);
+    own.any(|e| {
+        kinds.contains(&e.kind.as_str()) && e.data.as_ref().and_then(|d| d["version"].as_str()) == Some(version)
+    })
+}
+
+/// The versions of `project` whose keeping was put off and has no outcome yet.
+pub fn deferred(events: &[Recorded], project: &str) -> Vec<Version> {
+    let own = events.iter().map(Recorded::event).filter(|e| e.project == project);
+    let put_off = own.filter(|e| e.kind == DEFERRED);
+    let named = put_off.filter_map(|e| e.data.as_ref()?["version"].as_str());
+    let open = named.filter(|v| !journaled(events, project, &["release_files_kept", FAILED], v));
+    open.filter_map(|v| v.parse().ok()).collect()
+}
+
+/// Journals an event of `kind` about the files of a version; a failed write is only printed.
+fn note(core: &mut Core, project: &str, kind: &str, data: serde_json::Value) {
+    let mut event = program_event(project, kind, None);
+    event.data = Some(data);
+    if let Err(error) = core.record(event) {
+        eprintln!("kapel: an event is not recorded: {error}");
+    }
+}
+
 /// Publishes the version of the green snapshot head `commit` of the `plan`; a commit that has one keeps it. A
 /// failure is printed, as the snapshot is already green (a journal fault stays set in the core). True when the
 /// commit now has a version. A new version is a release to the fast channel: when release_files asks for files there,
 /// they are kept from `repo`, with the release checks run through `limiter`; a failure of that is printed and the
-/// version stays published.
+/// version stays published. A version whose checks found the limiter busy is added to `unkept` with the time of its next try.
 pub fn published(
     core: &mut Core,
     plan: &PlanFile,
@@ -130,14 +186,13 @@ pub fn published(
     repo: &Path,
     commit: &str,
     limiter: &Limiter,
+    unkept: &mut Vec<(Version, Instant)>,
 ) -> bool {
     let (kinds, entries) = snapshot_kinds(core, plan, commit);
     match publish_version_noted(core, project, commit, &kinds, &entries) {
         Ok(version) => {
-            if wanted(core.events_after(0), project, "fast")
-                && let Err(why) = keep_fast(core, project, repo, version, limiter)
-            {
-                eprintln!("kapel: files of version {version} not kept: {why}");
+            if wanted(core.events_after(0), project, "fast") && !keep_fast(core, project, repo, version, limiter) {
+                unkept.push((version, Instant::now() + RETRY));
             }
             true
         }
@@ -149,11 +204,30 @@ pub fn published(
     }
 }
 
-fn keep_fast(core: &mut Core, project: &str, repo: &Path, version: Version, limiter: &Limiter) -> Result<(), String> {
-    if let Some(kept) = kept_release(core, project, repo, version, "fast", limiter)? {
-        record(core, project, &version.to_string(), &kept).map_err(|e| format!("{e:?}"))?;
+/// Keeps the files of the fast release of `version`, or prints why not; false when the limiter is busy, so that
+/// they are still to be kept.
+pub fn keep_fast(core: &mut Core, project: &str, repo: &Path, version: Version, limiter: &Limiter) -> bool {
+    let recorded = match kept_release(core, project, repo, version, "fast", limiter) {
+        Ok(Some(kept)) => record(core, project, &version.to_string(), &kept).map_err(|e| format!("{e:?}")),
+        Ok(None) => return true,
+        Err(NotKept::Busy) => {
+            let version = version.to_string();
+            if !journaled(core.events_after(0), project, &[DEFERRED], &version) {
+                note(core, project, DEFERRED, json!({"version": version}));
+            }
+            return false;
+        }
+        // Recorded, so that a restart does not run the release checks of this version again.
+        Err(NotKept::Red(why) | NotKept::Why(why)) => {
+            let data = json!({"version": version.to_string(), "reason": why});
+            note(core, project, FAILED, data);
+            Err(why)
+        }
+    };
+    if let Err(why) = recorded {
+        eprintln!("kapel: files of version {version} not kept: {why}");
     }
-    Ok(())
+    true
 }
 
 /// The commit of the newest green snapshot of `project`, when no published or restored version holds it.
@@ -167,14 +241,14 @@ pub fn unversioned_green(events: &[Recorded], project: &str) -> Option<String> {
     (!holds).then(|| green.to_owned())
 }
 
-/// Applies the owner's recorded word on `version` of the served `project` with its loaded `plan`; gives one
-/// sentence for the owner.
+/// Applies the owner's recorded word on `version` of the served `project`; gives one
+/// sentence for the owner. A yes runs the release checks through `limiter`; when it is busy nothing is released.
 pub fn answer_version(
     core: &mut Core,
     project: &LocalProject,
     repo: &Path,
-    plan: &PlanFile,
     version: &str,
+    limiter: &Limiter,
 ) -> Result<String, String> {
     let version: Version = version
         .parse()
@@ -182,11 +256,17 @@ pub fn answer_version(
     let said_yes = latest_version_word(core.events_after(0), &project.name, version)
         .is_some_and(|w| w.verdict == Some(Verdict::Yes));
     let kept = if said_yes {
-        kept_release(core, &project.name, repo, version, "stable", &Limiter::default())?
+        let kept = kept_release(core, &project.name, repo, version, "stable", limiter);
+        kept.map_err(|not| match not {
+            NotKept::Busy => {
+                format!("The limiter is busy, so version {version} is not released yet; answer again later.")
+            }
+            NotKept::Red(why) | NotKept::Why(why) => why,
+        })?
     } else {
         None
     };
-    let answered = apply_answer(core, plan, &project.name, version, project.no_on_stable());
+    let answered = apply_answer(core, &project.name, version, project.no_on_stable());
     if let (Ok(Answered::Released(released)), Some(kept)) = (&answered, &kept) {
         record(core, &project.name, &released.to_string(), kept)
             .map_err(|e| format!("The kept files were not recorded: {e:?}"))?;
@@ -194,8 +274,8 @@ pub fn answer_version(
     Ok(
         match answered.map_err(|e| format!("Version {version} was not answered: {e:?}"))? {
             Answered::Released(v) => format!("Version {v} is released to the stable channel."),
-            Answered::Corrected { version, item, .. } => {
-                format!("Version {version} is kept; correction item {item} is added.")
+            Answered::Declined { version, .. } => {
+                format!("Version {version} is kept; your no is recorded and the center decides on a correction.")
             }
             Answered::NoSetting { version } => {
                 format!("Version {version} is stable and the project has no on_stable_no setting; nothing was done.")
@@ -210,11 +290,10 @@ pub fn answer_version(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::testdir::TestDir;
     use kapel_wire::fullrun::snapshot_green;
-    use serde_json::json;
     #[cfg(target_os = "linux")]
     use {
         kapel_env::change::Actor,
@@ -228,6 +307,11 @@ mod tests {
         kapel_system::system::System,
         kapel_wire::projectlife::switch_project_system,
         kapel_wire::systemword::{Asked, create_system},
+    };
+    #[cfg(target_os = "linux")]
+    use {
+        kapel_wire::word::record_word,
+        kapel_word::{OwnerWord, Subject, WordKind},
     };
 
     type R = Result<(), Box<dyn std::error::Error>>;
@@ -304,7 +388,15 @@ mod tests {
                 prefix: prefix.into_iter().chain([calls.display().to_string()]).collect(),
                 ..Limiter::default()
             };
-            assert!(published(&mut core, &plan, project, &repo, &commit, &limiter));
+            assert!(published(
+                &mut core,
+                &plan,
+                project,
+                &repo,
+                &commit,
+                &limiter,
+                &mut Vec::new()
+            ));
             // A release check that runs goes through the given limiter; with the value stable none runs.
             assert_eq!(calls.exists(), value == "all" && project == "p");
             let events = core.events_after(0).iter().map(Recorded::event);
@@ -317,7 +409,7 @@ mod tests {
                 let version: Version = version.ok_or("no version")?.parse()?;
                 let refused = kept_release(&core, project, &repo, version, "fast", &limiter);
                 assert!(
-                    matches!(&refused, Err(why) if why.contains("cannot name a folder")),
+                    matches!(&refused, Err(NotKept::Why(why)) if why.contains("cannot name a folder")),
                     "{refused:?}"
                 );
             }
@@ -325,9 +417,49 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_busy_limiter_releases_nothing_and_says_to_answer_again() -> R {
+        let dir = TestDir::new("kapel-wire-versions", "busy-stable")?;
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(&repo)?;
+        let git = "git init -q -b main && git -c user.name=t -c user.email=t@localhost \
+            -c commit.gpgsign=false commit -qm work --allow-empty && git rev-parse HEAD";
+        let made = std::process::Command::new("sh")
+            .current_dir(&repo)
+            .args(["-c", git])
+            .output()?;
+        assert!(made.status.success(), "{made:?}");
+        let commit = String::from_utf8(made.stdout)?.trim().to_owned();
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        with_system(&mut core, "p", "stable", "#kapel step: release\ntrue")?;
+        let version = publish_version_noted(&mut core, "p", &commit, &[], &[])?;
+        let subject = Subject {
+            project: "p".into(),
+            target: version.to_string(),
+        };
+        let yes = Some(Verdict::Yes);
+        let word = OwnerWord::new(WordKind::Version, "yes".into(), subject, 1, yes, None, None);
+        record_word(&mut core, &word.map_err(|e| format!("{e:?}"))?)?;
+        let file = "name = 'p'\nmain_branch = 'main'\nplan = 'plan.toml'\nrequirements = 'r.md'\n\
+            env_version = '1'\nunits_folder = 'u'\nrequired_systems = ['linux']\n[roles.executor]\nmodel = 'm'\neffort = 'low'\n\
+            [roles.reviewer]\nmodel = 'm'\neffort = 'low'\n";
+        let project = kapel_project::localproject::parse_project(file)?;
+        let busy = Limiter {
+            prefix: ["sh", "-c", "exit 78"].map(str::to_owned).to_vec(),
+            ..Limiter::default()
+        };
+        let before = core.events_after(0).len();
+        let answered = answer_version(&mut core, &project, &repo, &version.to_string(), &busy);
+        let sentence = format!("The limiter is busy, so version {version} is not released yet; answer again later.");
+        assert_eq!(answered, Err(sentence));
+        assert_eq!(core.events_after(0).len(), before);
+        Ok(())
+    }
+
     /// Gives `project` a system with the release check `check` and release_files defaulting to `value`.
     #[cfg(target_os = "linux")]
-    fn with_system(core: &mut Core, project: &str, value: &str, check: &str) -> R {
+    pub(crate) fn with_system(core: &mut Core, project: &str, value: &str, check: &str) -> R {
         let setting = format!(
             "name = 'release_files'\ngroup = 'release'\ndomain = {{ values = ['off', 'stable', 'all'] }}\n\
              default = '{value}'\nreason = 'norm'"

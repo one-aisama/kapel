@@ -5,7 +5,7 @@ use crate::claudeargs::claude_flags;
 use crate::host::{Launching, Tag};
 use crate::pagescreation::{CreationParts, center_start};
 use crate::pagessshfolders;
-use crate::remotelaunch::{linux_launch, login_launcher_text, windows_launch, windows_upload_all};
+use crate::remotelaunch::{linux_launch, login_launcher_text, windows_session_launch};
 use crate::winfiles;
 use kapel_core::pages::Refusal;
 use kapel_device::{Os, SshDevice, SshRunError, run};
@@ -76,16 +76,7 @@ pub fn creation_launching_ssh(
     let (program, args) = if os == Os::Windows {
         let text = login_launcher_text(&new.folder, "claude", &flags, login).map_err(Refusal::Refused)?;
         let path = format!("{}/{}.cmd", device.root, record.number);
-        windows_upload_all(&device.target, &files)
-            .and_then(|()| windows_launch(&device.target, &path, &text))
-            .map_err(|why| {
-                // Only the refusal of the path is passed on: a failed upload quotes what ssh printed.
-                Refusal::Refused(if why.starts_with("the launcher path") {
-                    why
-                } else {
-                    format!("the upload of the launcher to the device {} failed", new.device)
-                })
-            })?
+        windows_session_launch(&device.target, &new.device, &files, &path, &text).map_err(Refusal::Refused)?
     } else {
         linux_launch(&device.target, &new.folder, &parts.claude, &flags, login)
     };
@@ -140,6 +131,8 @@ for last; do :; done
 printf '%s\n' "$last" >> "$0.commands"
 case "$last" in
 *absent*) exit 3 ;;
+*WriteAllText*/nolaunch/*.cmd*) echo printed-by-ssh >&2; exit 5 ;;
+*WriteAllText*/nolaunch/*) exec cat > /dev/null ;;
 *WriteAllText*/denied/*) echo printed-by-ssh >&2; exit 5 ;;
 *WriteAllText*) name=${last#*C:/kapel/}; exec cat > "$0.${name%%\'*}" ;;
 powershell*) exit 0 ;;
@@ -247,12 +240,26 @@ exec sh -c "$last"
             let text = std::fs::read_to_string(dir.0.join(format!("ssh.{number}.{file}")))?;
             assert!(serde_json::from_str::<serde_json::Value>(&text).is_ok(), "{text}");
         }
-        let mut denied = device.clone();
-        denied.root = "C:/kapel/denied".into();
         let here = on_windows(r"C:\work");
-        let error = creation_launching_ssh(&parts, core.events_after(0), &here, &denied, Os::Windows).err();
-        let why = "the upload of the launcher to the device far failed";
-        assert_eq!(error, Some(Refusal::Refused(why.into())));
+        let failed = |root: &str| {
+            let mut denied = device.clone();
+            denied.root = root.into();
+            creation_launching_ssh(&parts, core.events_after(0), &here, &denied, Os::Windows).err()
+        };
+        // The gift file fails first in one root, the launcher alone in the other.
+        for (root, before, after) in [
+            ("C:/kapel/denied", "", ".settings.json"),
+            ("C:/kapel/nolaunch", "the launcher ", ".cmd"),
+        ] {
+            let error = failed(root);
+            let Some(Refusal::Refused(why)) = &error else {
+                return Err(format!("{error:?}").into());
+            };
+            let start = format!("the upload of {before}");
+            let end = format!("{after} to the device far failed");
+            assert!(why.starts_with(&start) && why.ends_with(&end), "{why}");
+            assert!(!why.contains('/') && !why.contains("printed-by-ssh"), "{why}");
+        }
         Ok(())
     }
 

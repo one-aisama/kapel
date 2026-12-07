@@ -5,12 +5,11 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::Duration;
-#[cfg(not(test))]
 use std::time::Instant;
 use std::time::SystemTime;
 
@@ -32,8 +31,9 @@ use crate::sandbox::{BuildDir, Sandbox};
 use crate::stacktools::absent_tool;
 use crate::store::ProjectStore;
 use crate::storeuse::StoreLock;
+use crate::toolinstall::add_clippy;
 #[cfg(not(test))]
-use crate::toolinstall::install_bandit;
+use crate::toolinstall::{install_bandit, install_eslint};
 use crate::toolmiss::{REPORT_VAR, TOOL_MISSING_EXIT, read_report};
 use crate::winstep;
 
@@ -45,6 +45,12 @@ const LIMITER_STDERR: &str = ".kapel-limiter-stderr";
 
 /// How many bytes of the end of [`LIMITER_STDERR`] are kept.
 const UNSTARTED_TEXT_BYTES: u64 = 2000;
+
+/// How the text of a step that did not start begins when the limiter was busy.
+pub const LIMITER_BUSY: &str = "the run limiter is busy";
+
+/// Stands for an empty reason of a step that did not start.
+const NOTHING_PRINTED: &str = "nothing was printed";
 
 /// What is told of a gate with no result when no prepare said anything.
 const UNPREPARED_TEXT: &str = "the sandbox or a prepare of the gate could not run";
@@ -139,7 +145,9 @@ pub fn run_gate(folder: &Path, steps: &[Step], limiter: &Limiter) -> Gate {
 /// result by itself.
 ///
 /// With [`Prepare::Lists`], a Python project without `bandit` on the host path gets one
-/// installed into the project store (R-158), made for it if need be; not on Windows.
+/// installed into the project store (R-158), made for it if need be; not on Windows. Likewise a
+/// folder with `package.json` and no eslint of its own, if the host path has `node` and `npm`:
+/// `KAPEL_ESLINT` names the program and `KAPEL_ESLINT_CONFIG` the default config.
 ///
 /// With a build folder, `KAPEL_TOOL_REPORT` names the report file of each step. A
 /// step that exits with [`TOOL_MISSING_EXIT`] has no result, and the later steps still run.
@@ -236,7 +244,9 @@ pub fn run_gate_telling(
                 let text = failed.output.clone();
                 run.unstarted.push(Unstarted {
                     step: first.name.clone(),
-                    text: text.unwrap_or_else(|| UNPREPARED_TEXT.to_owned()),
+                    text: text
+                        .filter(|text| !text.trim().is_empty())
+                        .unwrap_or_else(|| UNPREPARED_TEXT.to_owned()),
                 });
             }
         }
@@ -244,7 +254,8 @@ pub fn run_gate_telling(
         return run;
     }
     let (mut listed, lists, mut reasons) = with_lists(folder, sandbox, store, cancel);
-    reasons.extend(with_analyser(folder, &mut listed, store, cancel));
+    reasons.extend(with_analysers(folder, &mut listed, store, cancel));
+    reasons.extend(with_clippy(folder, sandbox, cancel));
     run.prepare_output = (!reasons.is_empty()).then(|| reasons.join("\n"));
     for (step, result) in steps.iter().zip(&mut run.gate.steps) {
         let (crashed, busy, unstarted) = (&mut run.crashed, &mut run.limiter_busy, &mut run.unstarted);
@@ -347,53 +358,127 @@ fn is_python(folder: &Path) -> bool {
     ["pyproject.toml", "requirements.txt"].into_iter().any(regular)
 }
 
-/// Gives `sandbox` the `bandit` that a Python project lacks; the reason if it cannot be had.
-fn with_analyser(
+/// Whether `folder` holds a `package.json`.
+fn is_node(folder: &Path) -> bool {
+    fs::symlink_metadata(folder.join("package.json")).is_ok_and(|found| found.is_file())
+}
+
+/// Gives `sandbox` the `bandit` and the eslint that the project lacks; why one cannot be had.
+fn with_analysers(
     folder: &Path,
     sandbox: &mut Sandbox,
     store: Option<&ProjectStore>,
     cancel: Option<&AtomicBool>,
-) -> Option<String> {
+) -> Vec<String> {
     // A Windows step is not given the tools folder.
     let wanted = !cfg!(windows) && sandbox.prepare.contains(&Prepare::Lists) && !is_set(cancel);
-    let tools = store.filter(|_| wanted && is_python(folder))?.root().join("tools");
-    let found = std::env::split_paths(&sandbox.host.path).any(|path| path.join("bandit").is_file());
+    let Some(tools) = store.filter(|_| wanted).map(|store| store.root().join("tools")) else {
+        return Vec::new();
+    };
     // What lies in a writable folder could be changed by a step.
     let build = sandbox.build.as_ref();
-    let writable = tools.starts_with(folder) || build.is_some_and(|build| tools.starts_with(&build.path));
-    if found || writable {
-        return None;
+    if tools.starts_with(folder) || build.is_some_and(|build| tools.starts_with(&build.path)) {
+        return Vec::new();
     }
-    match install(&tools, &sandbox.host, cancel) {
-        Ok(bin) => {
-            sandbox.tools = Some(bin);
-            None
+    let host = sandbox.host.clone();
+    let on_path = |name| std::env::split_paths(&host.path).any(|path| path.join(name).is_file());
+    let mut reasons = Vec::new();
+    if is_python(folder) && !on_path("bandit") {
+        match install("bandit", &tools, &host, cancel) {
+            Ok(bin) => sandbox.tools = Some(bin),
+            Err(reason) => reasons.push(format!("bandit could not be installed: {reason}")),
         }
-        Err(reason) => Some(format!("bandit could not be installed: {reason}")),
     }
+    let own = folder.join("node_modules/.bin/eslint").is_file();
+    if is_node(folder) && !own && on_path("node") && on_path("npm") {
+        match install("eslint", &tools, &host, cancel) {
+            Ok(copy) => {
+                let named = [
+                    ("KAPEL_ESLINT", "node_modules/.bin/eslint"),
+                    ("KAPEL_ESLINT_CONFIG", "eslint.config.mjs"),
+                ];
+                for (name, file) in named {
+                    if let Some(path) = copy.join(file).to_str() {
+                        sandbox.vars.insert(name.to_owned(), path.to_owned());
+                    }
+                }
+                sandbox.shown = Some(copy);
+            }
+            Err(reason) => reasons.push(format!("eslint could not be installed: {reason}")),
+        }
+    }
+    reasons
 }
 
-/// [`install_bandit`] over the network, until the time limit of a prepare or a cancel.
-#[cfg(not(test))]
-fn install(tools: &Path, host: &Host, cancel: Option<&AtomicBool>) -> Result<PathBuf, String> {
+/// Adds clippy to the toolchain of a Rust project that lacks it; why it cannot be added.
+fn with_clippy(folder: &Path, sandbox: &Sandbox, cancel: Option<&AtomicBool>) -> Option<String> {
+    let wanted = sandbox.prepare.contains(&Prepare::Lists) && !is_set(cancel);
+    let mut host = sandbox.host.clone();
+    let rustup = if cfg!(windows) { "rustup.exe" } else { "rustup" };
+    let found = std::env::split_paths(&host.path).any(|path| path.join(rustup).is_file());
+    if !wanted || !found || !folder.join("Cargo.toml").is_file() {
+        return None;
+    }
+    // The cargo home that the steps see.
+    if let Some(cargo_home) = &sandbox.cargo_home {
+        host.cargo_home.clone_from(cargo_home);
+    }
     let deadline = Instant::now() + Duration::from_secs(PREPARE_TIMEOUT_SECS);
-    install_bandit(tools, host, deadline, |command, deadline| {
-        (!is_set(cancel)).then(|| finish(command, deadline)).flatten()
-    })
+    let added = add_clippy(folder, &host, deadline, |command, deadline| {
+        (!is_set(cancel)).then(|| run_clippy(command, deadline)).flatten()
+    });
+    added.err().map(|reason| format!("clippy could not be added: {reason}"))
+}
+
+#[cfg(not(test))]
+fn run_clippy(command: &mut Command, deadline: Instant) -> Option<Output> {
+    finish(command, deadline)
 }
 
 #[cfg(test)]
-type Installer = fn(&Path) -> Result<PathBuf, String>;
+thread_local! {
+    /// The commands for clippy in a test: no test changes a toolchain of the device.
+    static CLIPPY: std::cell::Cell<fn(&Command) -> Option<Output>> = const {
+        std::cell::Cell::new(|_| {
+            Some(Output {
+                status: ExitStatus::default(),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        })
+    };
+}
+
+#[cfg(test)]
+fn run_clippy(command: &mut Command, _: Instant) -> Option<Output> {
+    CLIPPY.get()(command)
+}
+
+/// [`install_bandit`] or [`install_eslint`], as `tool` names, over the network, until the time
+/// limit of a prepare or a cancel.
+#[cfg(not(test))]
+fn install(tool: &str, tools: &Path, host: &Host, cancel: Option<&AtomicBool>) -> Result<PathBuf, String> {
+    let deadline = Instant::now() + Duration::from_secs(PREPARE_TIMEOUT_SECS);
+    let run = |command: &mut Command, deadline: Instant| (!is_set(cancel)).then(|| finish(command, deadline)).flatten();
+    if tool == "eslint" {
+        install_eslint(tools, host, deadline, run)
+    } else {
+        install_bandit(tools, host, deadline, run)
+    }
+}
+
+#[cfg(test)]
+type Installer = fn(&str, &Path) -> Result<PathBuf, String>;
 
 #[cfg(test)]
 thread_local! {
     /// The installer of a test: no test reaches the network.
-    static INSTALL: std::cell::Cell<Installer> = const { std::cell::Cell::new(|_| Err(String::new())) };
+    static INSTALL: std::cell::Cell<Installer> = const { std::cell::Cell::new(|_, _| Err(String::new())) };
 }
 
 #[cfg(test)]
-fn install(tools: &Path, _: &Host, _: Option<&AtomicBool>) -> Result<PathBuf, String> {
-    INSTALL.get()(tools)
+fn install(tool: &str, tools: &Path, _: &Host, _: Option<&AtomicBool>) -> Result<PathBuf, String> {
+    INSTALL.get()(tool, tools)
 }
 
 /// `sandbox` for one step, with the path of its report file in the build folder, and that path.
@@ -497,7 +582,7 @@ fn of_project(folder: &Path, sandbox: &Sandbox) -> Option<(Sandbox, Option<InUse
             path: store.build(),
         });
         made = Some((store, lock));
-    } else if own.prepare.contains(&Prepare::Lists) && (is_python(folder) || has_deps(folder)) {
+    } else if own.prepare.contains(&Prepare::Lists) && (is_python(folder) || is_node(folder) || has_deps(folder)) {
         // Only the analyser and the kept lists need this store, so without it the gate still runs.
         made = made_store(folder, sandbox);
     }
@@ -597,6 +682,13 @@ fn exit_of(
             tail(&errors, UNSTARTED_TEXT_BYTES).unwrap_or_default()
         } else {
             String::new()
+        };
+        let said = !text.trim().is_empty();
+        let text = match (busy, said) {
+            (true, true) => format!("{LIMITER_BUSY} (exit {code}): {text}"),
+            (true, false) => format!("{LIMITER_BUSY} (exit {code})"),
+            (false, true) => text,
+            (false, false) => format!("{NOTHING_PRINTED} (exit {code})"),
         };
         unstarted.push(Unstarted {
             step: step.name.clone(),
@@ -1033,7 +1125,9 @@ mod tests {
         };
         assert_eq!(exits(&folder, &[step("true", true)], &limiter), [None]);
         let report = |step| run_gate_report(&folder.0, &[step], &limiter, &Sandbox::default());
-        assert!(report(step("true", true)).limiter_busy);
+        let busy = report(step("true", true));
+        assert!(busy.limiter_busy);
+        assert_eq!(busy.unstarted[0].text, format!("{LIMITER_BUSY} (exit 42)"));
         assert!(!report(step("exit 42", false)).limiter_busy);
         let light = [step("exit 42", false)];
         assert_eq!(exits(&folder, &light, &limiter), [Some(42)]);
@@ -1889,11 +1983,11 @@ mod tests {
         sandbox.host.data_home.clone_from(&data.0);
         let run = format!("command -v bandit || exit {TOOL_MISSING_EXIT}");
         let report = || run_gate_report(&folder.0, &[step(&run, false)], &Limiter::default(), &sandbox);
-        INSTALL.set(|_| Err("no index".to_owned()));
+        INSTALL.set(|_, _| Err("no index".to_owned()));
         let got = report();
         let reason = "bandit could not be installed: no index".to_owned();
         assert_eq!((got.gate.steps[0].exit, got.prepare_output), (None, Some(reason)));
-        INSTALL.set(|tools| {
+        INSTALL.set(|_, tools| {
             let bin = tools.join("fake").join("bin");
             std::fs::create_dir_all(&bin).map_err(|error| error.to_string())?;
             std::os::unix::fs::symlink("/bin/true", bin.join("bandit")).map_err(|error| error.to_string())?;
@@ -1912,10 +2006,77 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn a_typescript_project_gets_eslint_beside_bandit_or_the_reason() -> std::io::Result<()> {
+        let (folder, data) = (Folder::new("eslint")?, Folder::new("eslint-data")?);
+        std::fs::write(folder.0.join("requirements.txt"), "")?;
+        std::fs::write(folder.0.join("package.json"), "{}")?;
+        let node = data.0.join("node-bin");
+        std::fs::create_dir(&node)?;
+        for name in ["node", "npm"] {
+            std::fs::write(node.join(name), "")?;
+        }
+        let mut sandbox = Sandbox::default();
+        sandbox.host.path = format!("{}:/usr/bin:/bin", node.display()).into();
+        sandbox.host.data_home.clone_from(&data.0);
+        INSTALL.set(|tool, _| Err(format!("no {tool}")));
+        let got = run_gate_report(&folder.0, &[step("true", false)], &Limiter::default(), &sandbox);
+        let reasons = "bandit could not be installed: no bandit\neslint could not be installed: no eslint";
+        assert_eq!(got.prepare_output.as_deref(), Some(reasons));
+        INSTALL.set(|tool, tools| {
+            let copy = tools.join(tool);
+            let bin = copy.join(if tool == "eslint" { "node_modules/.bin" } else { "bin" });
+            std::fs::create_dir_all(&bin).map_err(|error| error.to_string())?;
+            std::os::unix::fs::symlink("/bin/true", bin.join(tool)).map_err(|error| error.to_string())?;
+            std::fs::write(copy.join("eslint.config.mjs"), "").map_err(|error| error.to_string())?;
+            Ok(if tool == "eslint" { copy } else { bin })
+        });
+        let run = r#"command -v bandit && "$KAPEL_ESLINT" && test -f "$KAPEL_ESLINT_CONFIG" && ! touch "$KAPEL_ESLINT_CONFIG""#;
+        let got = run_gate_report(&folder.0, &[step(run, false)], &Limiter::default(), &sandbox);
+        assert_eq!((got.gate.steps[0].exit, got.prepare_output), (Some(0), None));
+        std::fs::create_dir_all(folder.0.join("node_modules/.bin"))?;
+        std::fs::write(folder.0.join("node_modules/.bin/eslint"), "")?;
+        let unset = r#"test -z "${KAPEL_ESLINT+set}${KAPEL_ESLINT_CONFIG+set}""#;
+        let got = run_gate_in(&folder.0, &[step(unset, false)], &Limiter::default(), &sandbox);
+        assert_eq!(got.steps[0].exit, Some(0));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn a_step_killed_by_a_signal_is_no_result() -> std::io::Result<()> {
         let folder = Folder::new("signal")?;
         let killed = [step("kill -KILL $$", false)];
         assert_eq!(exits(&folder, &killed, &Limiter::default()), [None]);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_clippy_add_is_told_and_the_steps_still_run() -> std::io::Result<()> {
+        let (folder, data) = (Folder::new("clippy")?, Folder::new("clippy-data")?);
+        std::fs::write(folder.0.join("Cargo.toml"), "")?;
+        std::fs::write(data.0.join("rustup"), "")?;
+        let mut sandbox = Sandbox {
+            prepare: vec![Prepare::Lists],
+            ..Sandbox::default()
+        };
+        sandbox.host.path = format!("{}:/usr/bin:/bin", data.0.display()).into();
+        sandbox.host.data_home.clone_from(&data.0);
+        CLIPPY.set(|_| None);
+        let got = run_gate_report(&folder.0, &[step("true", false)], &Limiter::default(), &sandbox);
+        let reason = "clippy could not be added: cargo gave no result".to_owned();
+        assert_eq!((got.gate.steps[0].exit, got.prepare_output), (Some(0), Some(reason)));
+        // The runner fails every command, so `None` says that nothing was run.
+        assert_eq!(with_clippy(&data.0, &sandbox, None), None);
+        let unlisted = Sandbox {
+            prepare: Vec::new(),
+            ..sandbox.clone()
+        };
+        assert_eq!(with_clippy(&folder.0, &unlisted, None), None);
+        // Without rustup on the host path nothing is asked.
+        std::fs::remove_file(data.0.join("rustup"))?;
+        sandbox.host.path = data.0.clone().into();
+        assert_eq!(with_clippy(&folder.0, &sandbox, None), None);
         Ok(())
     }
 }

@@ -1,9 +1,10 @@
 //! The hot spots of a registered existing project, read from its history and recorded (R-111).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use kapel_code::hotspots::{from_log_of, read_log};
 use kapel_code::signsdata::{builtin_rust, parse_signs};
@@ -21,6 +22,9 @@ use kapel_wire::systemword::systems_from_journal;
 /// How many files are kept.
 const TOP: usize = 20;
 
+/// How long after a failed read the project is read again.
+const RETRY: Duration = Duration::from_secs(60);
+
 /// The history of a project and its commit, not yet recorded.
 struct History {
     log: String,
@@ -30,8 +34,10 @@ struct History {
 /// The history reads of a running core, each on its own thread.
 #[derive(Default)]
 pub(crate) struct Reader {
-    /// The projects whose read was started or is already recorded: none is read twice in one core run.
+    /// The projects whose read is running, succeeded or is already recorded: none of them is read again.
     seen: HashSet<String>,
+    /// When each project whose read failed may be read again.
+    retry_at: HashMap<String, Instant>,
     running: Vec<(String, JoinHandle<Result<History, String>>)>,
 }
 
@@ -39,10 +45,15 @@ impl Reader {
     /// Records the reads that have ended and starts one for each existing project on this device that has no hot
     /// spots yet; never waits for a read.
     pub(crate) fn tick(&mut self, core: &mut Core) {
-        self.record_ended(core);
+        self.tick_at(core, Instant::now());
+    }
+
+    fn tick_at(&mut self, core: &mut Core, now: Instant) {
+        self.record_ended(core, now);
         for registration in registry(core.events_after(0)) {
             let card = registration.card;
-            if card.kind != ProjectKind::Existing || self.seen.contains(&card.name) {
+            let waiting = self.retry_at.get(&card.name).is_some_and(|at| now < *at);
+            if card.kind != ProjectKind::Existing || self.seen.contains(&card.name) || waiting {
                 continue;
             }
             let events = core.events_after(0);
@@ -62,7 +73,7 @@ impl Reader {
         }
     }
 
-    fn record_ended(&mut self, core: &mut Core) {
+    fn record_ended(&mut self, core: &mut Core, now: Instant) {
         let all = std::mem::take(&mut self.running).into_iter();
         let (ended, still): (Vec<_>, Vec<_>) = all.partition(|(_, thread)| thread.is_finished());
         self.running = still;
@@ -70,6 +81,8 @@ impl Reader {
             let history = thread.join().map_err(|_| "the history read panicked".to_owned());
             if let Err(error) = history.and_then(|history| record(core, &name, history?)) {
                 eprintln!("kapel serve: no hot spots of {name}: {error}");
+                self.seen.remove(&name);
+                self.retry_at.insert(name, now + RETRY);
             }
         }
     }
@@ -149,7 +162,6 @@ mod tests {
     use crate::wire_register::register_in;
     use crate::wire_skeleton::tests::commit_skeleton;
     use crate::wire_steps::tests::Dir;
-    use std::time::{Duration, Instant};
 
     #[test]
     fn only_an_existing_project_gets_its_ranked_hot_spots() -> Result<(), Box<dyn std::error::Error>> {
@@ -206,6 +218,30 @@ mod tests {
             assert_eq!(ranked, expected);
             assert_eq!(found.commit.len(), 40);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_read_is_tried_again_only_after_the_interval() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir::new("hot-retry")?;
+        commit_skeleton(&dir.0, ["true", "true", "true"])?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        register_in(&mut core, &dir.0, ProjectKind::Existing)?;
+        std::fs::rename(dir.0.join(".git"), dir.0.join("git-away"))?;
+        let mut reader = Reader::default();
+        let start = Instant::now();
+        reader.tick_at(&mut core, start);
+        assert_eq!(reader.running.len(), 1);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !reader.running.is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+            reader.tick_at(&mut core, start);
+        }
+        assert!(reader.running.is_empty());
+        reader.tick_at(&mut core, start + RETRY - Duration::from_millis(1));
+        assert!(reader.running.is_empty());
+        reader.tick_at(&mut core, start + RETRY);
+        assert_eq!(reader.running.len(), 1);
         Ok(())
     }
 

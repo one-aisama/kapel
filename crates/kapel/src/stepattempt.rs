@@ -11,6 +11,7 @@ use kapel_sessions::NewEvent;
 use crate::projectfiles::read_local;
 use crate::remoteclone::core_git;
 use crate::seedfolder::AS_KAPEL;
+use crate::skeletonrun::LIMITER_BUSY;
 use crate::wire_basereview::REVIEWER_FAILED;
 use crate::wire_steps::{REVIEW_FAILED, StepEnv, record_step_journaled, waits_for_word};
 
@@ -69,7 +70,7 @@ pub(crate) enum Attempt {
     NotWritten,
     /// Only the owner's word is missing.
     WaitsWord,
-    /// The reviewer could not give a verdict: the step may be tried again.
+    /// The reviewer gave no verdict or the run limiter was busy: the step may be tried again.
     Retry(String),
     /// The Base version review did not pass; the reasons.
     ReviewFailed(String),
@@ -108,6 +109,7 @@ pub(crate) fn attempt(project_dir: &Path, events: &[Recorded], step: Step, env: 
         Err(_) if waits_for_word(project_dir, events, step).is_some() => Attempt::WaitsWord,
         Err(error) if error.starts_with(REVIEW_FAILED) => Attempt::ReviewFailed(error),
         Err(error) if error.contains(REVIEWER_FAILED) => Attempt::Retry(error),
+        Err(error) if error.lines().any(|line| line.ends_with(LIMITER_BUSY)) => Attempt::Retry(error),
         Err(error) => Attempt::Refused(error),
     };
     // Only the Skeleton step runs gates, and it runs no review.
@@ -238,6 +240,25 @@ mod tests {
                 "{answer}: {result:?}"
             );
         }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_skeleton_step_refused_by_a_busy_limiter_is_retried() -> Outcome {
+        let dir = project("attempt-busy")?;
+        let skeleton = "build = \"true\"\nlinter = \"true\"\ntests = \"true\"\n";
+        std::fs::write(dir.0.join(".kapel/template/skeleton.toml"), skeleton)?;
+        let env = StepEnv {
+            claude: "claude".into(),
+            limiter: Limiter {
+                prefix: ["sh", "-c", "exit 78"].map(str::to_owned).to_vec(),
+                ..Limiter::default()
+            },
+            review_timeout: Duration::from_secs(10),
+        };
+        let result = attempt(&dir.0, &[], Step::Skeleton, &env);
+        assert!(matches!(result, Attempt::Retry(_)), "{result:?}");
         Ok(())
     }
 
