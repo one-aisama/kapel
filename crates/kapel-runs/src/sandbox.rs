@@ -60,7 +60,7 @@ impl Default for Sandbox {
             build: None,
             host: Host::from_env(),
             vars: BTreeMap::new(),
-            prepare: vec![Prepare::CargoFetch, Prepare::Lists],
+            prepare: vec![Prepare::CargoFetch, Prepare::Lists, Prepare::Dependencies],
             cargo_home: None,
             project: None,
             windows: None,
