@@ -4,6 +4,7 @@
 mod logline;
 
 mod addedrefusal;
+mod archivequiet;
 pub mod asvsgaps;
 pub mod basereviewrounds;
 mod batchanswer;

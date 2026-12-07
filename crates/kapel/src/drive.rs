@@ -586,6 +586,10 @@ impl Driver {
         };
         crate::wire_settings::refresh(core, &self.project, &mut self.settings, &mut self.settings_error);
         let mut signals = self.feed.signals(core);
+        // The feed has closed the sessions of an archived project; nothing else is done for it (R-134).
+        if !gives_out(&self.project, core.events_after(0)) {
+            return Vec::new();
+        }
         if self.refused_at == Some(last_seq(core)) {
             signals.retain(|signal| !matches!(signal, Signal::StartSubcenter(_)));
         }
