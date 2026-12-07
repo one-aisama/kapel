@@ -112,14 +112,17 @@ pub(crate) fn pages_built<'a>(
     )))
 }
 
-/// The live facts of the drivers; `config_text` names the ssh devices when there is no driver.
+/// The live facts of the drivers; `config_text` gives the run limiter, and the ssh devices when there is no driver.
 fn live<'a>(drivers: impl IntoIterator<Item = &'a Driver>, config_text: &str) -> Result<HostLive, String> {
+    let limiter = kapel_runs::local::parse_limiter(config_text).map_err(named("the limiter of the local config"))?;
     let mut hosted = drivers.into_iter().filter_map(|driver| Some((driver, driver.host()?)));
     let Some((driver, host)) = hosted.next() else {
         let devices = parse_ssh_devices(config_text).map_err(named("the ssh devices of the local config"))?;
-        return Ok(HostLive::new(Arc::new(Host::new()?)).with_ssh_devices(devices));
+        let live = HostLive::new(Arc::new(Host::new()?)).with_limiter(limiter);
+        return Ok(live.with_ssh_devices(devices));
     };
-    let mut live = HostLive::new(host).with_ssh_devices(driver.ssh_devices().to_vec());
+    let live = HostLive::new(host).with_limiter(limiter);
+    let mut live = live.with_ssh_devices(driver.ssh_devices().to_vec());
     if let Some(loads) = driver.measured_loads() {
         live = live.with_loads(loads);
     }
