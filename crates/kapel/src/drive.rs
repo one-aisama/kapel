@@ -231,6 +231,21 @@ fn withdraw_items(core: &mut Core, project: &str, device: &str) {
     }
 }
 
+/// Withdraws the waiting notices of the plan file of `project`; false when one stays to be tried again.
+fn withdraw_plan_notices(core: &mut Core, project: &str) -> bool {
+    let head = format!("plan/{project}/");
+    let mut items = waiting_from_events(core.events_after(0));
+    items.retain(|w| w.project == project && w.id.starts_with(&head));
+    let mut all = true;
+    for item in items {
+        if let Err(error) = record_withdrawal(core, project, &item.id, "the plan file parses again") {
+            eprintln!("kapel serve: a notification of the plan file is not withdrawn: {error}");
+            all = false;
+        }
+    }
+    all
+}
+
 /// The system clock in seconds since the Unix epoch; 0 when it is before the epoch.
 fn system_secs() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -302,6 +317,8 @@ pub struct Driver {
     watch: Option<PlanWatch>,
     /// The record of `base` failed and is still to be made.
     unrecorded: bool,
+    /// The plan file parsed and its waiting notices are still to be withdrawn.
+    notices_due: bool,
 }
 
 impl Driver {
@@ -348,6 +365,7 @@ impl Driver {
             reload_failed_at: None,
             watch: None,
             unrecorded: false,
+            notices_due: true,
         }
     }
 
@@ -518,6 +536,8 @@ impl Driver {
         self.feed_stops = fresh.feed_stops;
         self.unchanged = None;
         self.reload = None;
+        // The fresh driver was loaded from the file, and its watch takes that content as read.
+        self.notices_due = true;
     }
 
     /// Has a changed plan file taken as the new plan at the next turn (R-031).
@@ -534,14 +554,19 @@ impl Driver {
                 self.base = plan;
                 self.unchanged = None;
                 self.unrecorded = true;
+                self.notices_due = true;
             }
             Some(Err(broken)) => {
                 let id = format!("plan/{}/{:016x}", self.project, broken.fingerprint);
                 let error = broken.error.trim_end();
                 let title = format!("the plan file does not parse: {error}; the last read plan stays in force");
-                crate::gatenotice::raise(core, &self.project, &id, &title, "plan");
+                crate::gatenotice::raise_again(core, &self.project, &id, &title, "plan");
+                self.notices_due = false;
             }
             None => {}
+        }
+        if self.notices_due {
+            self.notices_due = !withdraw_plan_notices(core, &self.project);
         }
         if !self.unrecorded {
             return;
@@ -960,7 +985,7 @@ mod tests {
         // The good content between two broken ones makes the second be read anew.
         for (content, told) in [
             ("wave = [broken", 1),
-            ("wave = 1", 1),
+            ("wave = 1", 0),
             ("wave = [broken", 1),
             ("wave = [broken again", 2),
         ] {
@@ -972,10 +997,27 @@ mod tests {
             if content.contains("broken") {
                 assert_eq!(driver.base, before);
             }
-            let title = &waiting[0].title;
-            assert!(title.starts_with("the plan file does not parse: "), "{title}");
-            assert!(title.ends_with("; the last read plan stays in force"), "{title}");
+            for item in &waiting {
+                let title = &item.title;
+                assert!(title.starts_with("the plan file does not parse: "), "{title}");
+                assert!(title.ends_with("; the last read plan stays in force"), "{title}");
+            }
         }
+        // After a restart the plan was loaded, so the file parsed; another project keeps its notice.
+        crate::gatenotice::raise(&mut core, "other", "plan/other/1", "broken", "plan");
+        let mut restarted = Driver::new(
+            plan,
+            "demo".into(),
+            driver.inputs.clone(),
+            Settings::default(),
+            Vec::new(),
+            Box::new(StandIn),
+            Box::new(Tips(VecDeque::new())),
+        );
+        restarted.turn(&mut core);
+        let waiting = kapel_wire::inbox::waiting_from_events(core.events_after(0));
+        let ids: Vec<&str> = waiting.iter().map(|item| item.id.as_str()).collect();
+        assert_eq!(ids, ["plan/other/1"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
