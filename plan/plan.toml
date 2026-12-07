@@ -34289,3 +34289,45 @@ files = ["crates/kapel/src/quarantineact.rs"]
 size = 40
 check = "cargo test -p kapel"
 what = """Review note of U-3087. In crates/kapel/src/quarantineact.rs the function quarantine_unstable returns on the first refused test, so one refused name (for example a blank one, which sorts first) blocks the quarantine of every other unstable test on every call. Go on with the remaining tests and return the first error after the loop. Each test keeps its own batch. Test: with a blank-named and a normal unstable test, the normal one is quarantined and has its plan item, and the call still reports the error."""
+
+# ---------- units added by a sub-center for item P-066: SC-148 review notes of U-3067, U-3068, U-3090, U-3091 (R-051)
+
+[[unit]]
+id = "U-3102"
+item = "P-066"
+title = "One helper records the composed item, decision and plan changes"
+deps = []
+files = ["crates/kapel-wire/src/centerapply.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-081. Review note. `apply_correction` copies the batch body of `apply_compose` (free unit ids, decision, plan changes) almost line for line. Move the shared body into one private helper used by both. No behaviour change; the existing tests stay as they are."""
+
+[[unit]]
+id = "U-3103"
+item = "P-066"
+title = "The unused plan argument of answering a version is removed"
+deps = []
+files = ["crates/kapel-wire/src/versionanswer.rs", "crates/kapel/src/wire_versions.rs"]
+size = 60
+check = "cargo test -p kapel-wire -p kapel"
+what = """R-081. Review note. `answer_version` of kapel-wire takes a plan it no longer uses (`_plan`): remove the parameter and update every caller (update any other caller the compiler names). Also, the restored-version test must check which version was declined, not only the reason."""
+
+[[unit]]
+id = "U-3104"
+item = "P-066"
+title = "Release files that fail for another reason are recorded once"
+deps = ["U-3103"]
+files = ["crates/kapel/src/fullrunner.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-152, R-072. Review note. A put-off version whose keeping later fails for a reason other than a red check (such as a named release file that cannot be read) journals nothing, so every restart runs its release checks again. Record `release_files_failed` with the reason for that case too (a busy limiter still only puts it off). Test: a missing release file, then a new runner on the same journal does not try the version."""
+
+[[unit]]
+id = "U-3105"
+item = "P-066"
+title = "The window answers a version with the limiter read at start"
+deps = ["U-3103"]
+files = ["crates/kapel/src/pageslive.rs", "crates/kapel/src/serve.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-152. Review note. `HostLive::version_answered` reads the local config file on each answer, so it can differ from the limiter of the full runner and its tests read the real config of the device. Give `HostLive` the limiter parsed once at start (the same value the full runner gets), with the default limiter in tests. Test through `HostLive` that a busy limiter releases nothing."""
