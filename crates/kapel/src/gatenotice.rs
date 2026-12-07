@@ -117,7 +117,9 @@ mod tests {
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let journal = FindingsJournal::default();
         // First no output file at all, then a folder in its place.
-        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&gate(Some(1)), &[]));
+        let mut stopped = gate(Some(1));
+        stopped.steps.extend(Gate::planned(["later"]).steps);
+        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&stopped, &[]));
         std::fs::create_dir_all(dir.join(".git").join("kapel-step-output-0"))?;
         tell_ends(&journal.sender(), ("U-2", "abc"), &dir, (&gate(Some(1)), &[]));
         journal.record(&mut core, "demo");
@@ -126,6 +128,8 @@ mod tests {
         titles.sort_unstable();
         let told = |unit| format!("Gate red: {unit}, step test\nthe output of the step could not be read");
         assert_eq!(titles, [told("U-1"), told("U-2")]);
+        let events = core.events_after(0).iter().map(|recorded| recorded.event());
+        assert_eq!(events.filter(|event| event.kind == "gate_step_output").count(), 2);
         Ok(())
     }
 }

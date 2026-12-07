@@ -190,21 +190,27 @@ pub(crate) fn tell(
 
 /// Sends the end of the output of each step of `gate` that ended red or with no result, kept in the
 /// clone `folder`; a step that did not start has the text of the limiter in place of the output, and
-/// one whose kept output is no regular file that can be read has [`UNREADABLE`].
+/// one whose kept output is no regular file that can be read has [`UNREADABLE`]. A step with no
+/// result and no output after the first one that is not green is taken as never run and not sent.
 pub(crate) fn tell_ends(
     to: &Sender<Told>,
     (unit, commit): (&str, &str),
     folder: &Path,
     (gate, unstarted): (&Gate, &[Unstarted]),
 ) {
+    let first = gate.steps.iter().position(|step| step.exit != Some(0));
     for (index, step) in gate.steps.iter().enumerate().filter(|(_, step)| step.exit != Some(0)) {
         let missed = unstarted
             .iter()
             .find(|missed| step.exit.is_none() && missed.step == step.name);
         let tail = match missed {
             Some(missed) => format!("step did not start: {}", missed.text),
-            None => tail(&folder.join(output_of(cfg!(windows), index)), ENDED_BYTES)
-                .unwrap_or_else(|_| UNREADABLE.to_owned()),
+            None => match tail(&folder.join(output_of(cfg!(windows), index)), ENDED_BYTES) {
+                Ok(tail) => tail,
+                // The gate stopped before this step: it is planned only.
+                Err(_) if step.exit.is_none() && first != Some(index) => continue,
+                Err(_) => UNREADABLE.to_owned(),
+            },
         };
         let (unit, commit, step, exit) = (unit.to_owned(), commit.to_owned(), step.name.clone(), step.exit);
         // A feed that is gone journals nothing any more.
