@@ -6,16 +6,14 @@ use crate::host::{Launching, Tag};
 use crate::localos::local_os;
 use crate::ownersessionssh::Far;
 use crate::pagescreation::{CreationParts, launch_recorded};
-use crate::remoteharness::note_gift_skipped;
 use crate::sessionnumbers::next_name;
 use kapel_core::core::Core;
-use kapel_device::Os;
 use kapel_journal::Recorded;
 use kapel_project::folders::ensure_folder;
 use kapel_project::projectsystem::current_system;
 use kapel_project::registry::registry;
 use kapel_sessions::workerinput::WorkerInput;
-use kapel_sessions::{NewSession, Notes, SessionRecord, StartItem, SystemRef, WorkerRequest};
+use kapel_sessions::{NewSession, SessionRecord, StartItem, SystemRef, WorkerRequest};
 use kapel_sessions::{guard_main, owner_rules, start_owner};
 use kapel_wire::sessionconn::on_connection;
 use kapel_wire::systemgift::started_version;
@@ -99,7 +97,7 @@ fn launch(
 
 /// Builds, without launching it, the owner session of `project`; `resumed` is the closed session and its harness id.
 /// `far` is the ssh device the session runs on, whose folder the caller has checked; without it, this device.
-/// A windows device gets its launcher uploaded here.
+/// A windows device gets its launcher and the files it names uploaded here.
 pub(crate) fn prepare(
     parts: &CreationParts,
     events: &[Recorded],
@@ -150,15 +148,8 @@ pub(crate) fn prepare(
     on_connection(&mut started.record, project, events);
     let os = far.map_or_else(local_os, |far| far.os);
     let rules = owner_rules(started.record.role);
-    // A windows launcher cannot quote the JSON of the gift, so a session there starts without it.
-    let (mut launch, notes) = if os == Os::Windows {
-        let notes = Notes::default();
-        note_gift_skipped(&notes, &started.record.number);
-        (started.launch(os, rules).map_err(|e| e.to_string())?, notes)
-    } else {
-        let here = far.is_none().then(|| Path::new(&started.record.folder));
-        gifted_launch(&started, events, os, rules, plan.to_string(), here)?
-    };
+    let here = far.is_none().then(|| Path::new(&started.record.folder));
+    let (mut launch, notes) = gifted_launch(&started, events, os, rules, plan.to_string(), here)?;
     launch.args.extend(resume_args);
     let record = started.record;
     let (program, args, folder) = match far {
@@ -195,6 +186,7 @@ mod tests {
     use crate::wire_register::register_event;
     use kapel_claude::Incoming;
     use kapel_claude::session::Answer;
+    use kapel_device::Os;
     use kapel_journal::{Event, Who};
     use kapel_model::Role;
     use kapel_project::card::ProjectKind;
