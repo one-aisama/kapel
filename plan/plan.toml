@@ -32614,3 +32614,75 @@ files = ["crates/kapel/src/wire_weakening.rs"]
 size = 50
 check = "cargo test -p kapel weakening"
 what = """R-057, R-099. In crates/kapel/src/wire_weakening.rs next(): when the journal holds weakening_review_started for the commit and no answer is there, it returns Wait even when `asked` is false, which happens only after a core restart (the pending review is new); the lost second reviewer is then never started again and the unit waits for ever. First confirm by reading resume.rs and recover.rs that nothing else starts or continues that reviewer; if something does, change nothing and say so. Otherwise: Wait only when `asked` is true; with asked false and no answer go on to ask again (the newest weakening_review_started names the session, as second_reviewer already reads it). Check that the handler of Signal::WeakeningReview starts a reviewer although an older start is journaled. A stored second answer is still applied without asking. Test: a pending review with a journaled start, no answer and nothing asked gives the WeakeningReview signal once, then waits; it must fail before the change."""
+
+# ---------- units added by a sub-center for item P-087: SC-144: non-blocking review notes
+
+[[unit]]
+id = "U-2946"
+item = "P-087"
+title = "A placeholder center is not the open main center for new sessions"
+deps = []
+files = ["crates/kapel-wire/src/subcenterhandoff.rs", "crates/kapel-wire/src/centerturn.rs", "crates/kapel/src/researchdesk.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-014, R-141. Review note of U-2857: center_number (crates/kapel-wire/src/subcenterhandoff.rs) and main_center (find it, file researchdesk.rs) still count a never started placeholder `main-<project>` as an open main center, so after a real center ends, sub-centers and research sessions hang under the placeholder again. Use the same placeholder rule as crates/kapel-wire/src/centerturn.rs is_placeholder (make it shared, do not copy it): a real center, even an ended one, is preferred over a placeholder; the placeholder is used only when there is no other center. Test: with an ended real center after a placeholder, a new sub-center is not placed under the placeholder; fails before the change."""
+
+[[unit]]
+id = "U-2947"
+item = "P-087"
+title = "The sub-center prompt does not promise a task the tool does not give"
+deps = ["U-2946"]
+files = ["crates/kapel-wire/src/subcenterhandoff.rs"]
+size = 40
+check = "cargo test -p kapel-wire"
+what = """R-016. Review note of U-2885: the task tool of a sub-center session returns an empty text (the harness gives roles other than executor and reviewer an empty task), but the rules in crates/kapel-wire/src/subcenterhandoff.rs advise to call it without a unit. Reword: the task of a sub-center is this prompt; it does not call the task tool for any unit. Also when its scope has only areas and no items, do not say that units are listed below. Update the test of the handover text; it fails before the change."""
+
+[[unit]]
+id = "U-2948"
+item = "P-087"
+title = "The skeleton notice hides secrets before it is cut, and calls only a gate red a red gate"
+deps = []
+files = ["crates/kapel/src/stepkeeper.rs", "crates/kapel/src/gatenotice.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-017, R-058, R-110. Review notes of U-2865: (1) crates/kapel/src/stepkeeper.rs tell_skeleton passes the raw refusal text to gatenotice::tell, which cuts it before the journal replaces secrets, so a secret split at the cut could leave a piece; replace secrets in the whole text before the cut, with the same replacement the journal uses. (2) Only a refusal that carries skeleton check results (red or no result parts) is told as a gate notice; other refusals of the Skeleton step (a failed mirror pull, a failed folder commit, the unsupported system) must not use up the single gate notice of the project. Tests: a known secret near the cut does not appear in the item; a refusal without check results raises no gate notice; both fail before the change."""
+
+[[unit]]
+id = "U-2949"
+item = "P-087"
+title = "A step that ends 127 for an absent stack tool does not stop the later steps"
+deps = []
+files = ["crates/kapel-runs/src/local.rs"]
+size = 60
+check = "cargo test -p kapel-runs"
+what = """R-077, R-058. Review note of U-2860: in crates/kapel-runs/src/local.rs the exit 127 path for an absent python3, python, uv or uvx leaves tool_missing false, so the gate stops after that step, while the TOOL_MISSING_EXIT path lets the later steps run. Make both behave the same. Test: a gate with a `uv sync` step on a host path without uv followed by `true` runs the second step; fails before the change. The test must not depend on whether the machine has a system uv: use a name lookup over a temporary search path."""
+
+[[unit]]
+id = "U-2950"
+item = "P-087"
+title = "Stack tools guard a linked user bin folder and test the cargo home guard"
+deps = []
+files = ["crates/kapel-runs/src/stacktools.rs"]
+size = 60
+check = "cargo test -p kapel-runs"
+what = """R-077, R-053. Review notes of U-2858: in crates/kapel-runs/src/stacktools.rs ~/bin and ~/.local/bin are compared without resolving links, so a ~/bin that is itself a link is not guarded; compare resolved paths. Add tests: a linked ~/bin is never bound whole (fails before the change) and a candidate whose installation folder holds a cargo home is left out."""
+
+[[unit]]
+id = "U-2951"
+item = "P-087"
+title = "Tests for the limits of the skeleton placeholder rule"
+deps = []
+files = ["crates/kapel-code/src/testchange.rs"]
+size = 50
+check = "cargo test -p kapel-code"
+what = """R-054. Review note of U-2882, tests only, in crates/kapel-code/src/testchange.rs: (1) a deleted placeholder whose replacement test existed before the change is still weakening; (2) a placeholder with `skeleton` only in the test name, not the file name, replaced by a new real test is not weakening."""
+
+[[unit]]
+id = "U-2952"
+item = "P-087"
+title = "The center case of an owner item keeps the event that added it"
+deps = []
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerreach_tests.rs"]
+size = 50
+check = "cargo test -p kapel-wire"
+what = """R-014. Review note of U-2884: in crates/kapel-wire/src/centercase.rs an uncomposed case of an owner item gets seq 0, because its seq is looked up only in plan_item_added events while record_owner_item (planintake.rs) writes a plan_change event. Look up that event too, so the case has the right cause. Extend the remark test in crates/kapel-wire/src/centerreach_tests.rs to check the seq; it fails before the change."""
