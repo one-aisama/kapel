@@ -4,6 +4,8 @@ use std::collections::BTreeSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kapel_core::core::Core;
+use kapel_device::card::Os;
+use kapel_gate::required::system_name;
 use kapel_gate::steps::outcome_of;
 use kapel_gate::testoutcome::parse_outcomes;
 use kapel_model::RunOutcome;
@@ -118,7 +120,7 @@ pub(crate) fn busy_since(core: &Core, project: &str, unit: &str, step: &str) -> 
             since = None;
         }
         let failed = data["failed_steps"].as_array();
-        let red = failed.is_some_and(|names| names.iter().any(|name| name == step));
+        let red = failed.is_some_and(|names| names.iter().any(|name| names_step(name.as_str(), step)));
         if event.kind == "gate_result" && (data["outcome"] == "green" || red) {
             since = None;
         }
@@ -130,6 +132,15 @@ pub(crate) fn busy_since(core: &Core, project: &str, unit: &str, step: &str) -> 
         }
     }
     since
+}
+
+/// Whether the failed step `name` is `step`, alone or after the name of a system and `": "`.
+fn names_step(name: Option<&str>, step: &str) -> bool {
+    name.is_some_and(|name| {
+        let mut systems = Os::ALL.into_iter().map(system_name);
+        let bare = systems.find_map(|system| name.strip_prefix(system)?.strip_prefix(": "));
+        name == step || bare == Some(step)
+    })
 }
 
 /// What makes two failures the same one: the names of the failing tests, or else how the step ended
@@ -387,6 +398,29 @@ mod tests {
             assert_eq!(busy_since(&core, "demo", "skeleton", "Skeleton"), None);
             assert_eq!(waiting(&core), told, "{end}");
             std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_red_step_of_one_system_ends_the_wait() -> R {
+        let dir = TestDir::new("kapel-gatenotice", "systems")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let output = format!("{NOT_STARTED}{LIMITER_BUSY}");
+        for (failed, ended) in [
+            ("other: test", false),
+            ("windows: lint", false),
+            ("linux: test", true),
+            ("windows: test", true),
+            ("macos: test", true),
+        ] {
+            let mut busy = crate::recover::program_event("demo", "gate_step_output", Some("U-1"));
+            busy.data = Some(serde_json::json!({"step": "test", "output": output}));
+            core.record(busy)?;
+            let mut result = crate::recover::program_event("demo", "gate_result", Some("U-1"));
+            result.data = Some(serde_json::json!({"outcome": "red", "failed_steps": [failed]}));
+            core.record(result)?;
+            assert_eq!(busy_since(&core, "demo", "U-1", "test").is_none(), ended, "{failed}");
         }
         Ok(())
     }
