@@ -36,7 +36,7 @@ set withdraw_item true to ask to withdraw the item of this unit.
 ";
 
 /// The kinds of events about a unit that the center reads.
-const KINDS: [&str; 21] = [
+const KINDS: [&str; 22] = [
     "executor_question",
     "executor_question_answered",
     "gate_result",
@@ -55,6 +55,7 @@ const KINDS: [&str; 21] = [
     "inbox_item_answered",
     "cut_finer_due",
     "unit_stuck",
+    "stuck_facts",
     "view_redirected",
     "gate_step_output",
     "unit_held",
