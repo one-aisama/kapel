@@ -34838,7 +34838,7 @@ what = """In kapel-runs, new module npmdeps.rs: when package.json declares depen
 id = "U-3152"
 item = "P-099"
 title = "Gate prepare installs the Python dependencies of a project and the steps use them"
-deps = ["U-3147", "U-3150"]
+deps = ["U-3147", "U-3223"]
 files = ["crates/kapel-runs/src/local.rs", "crates/kapel-runs/src/prepare.rs", "crates/kapel-runs/src/sandbox.rs"]
 size = 100
 check = "cargo test -p kapel-runs"
@@ -35609,3 +35609,25 @@ files = ["templates/default-system/checks/static_analysis.sh", "templates/defaul
 size = 90
 check = "cargo test -p kapel-pages"
 what = """Center decision (Planning pass 5, item 2): for the missing-tool item 'nothing-to-analyse' there is nothing to install: offer only switching the check off with a reason. The three scripts static_analysis.sh, dependency_audit.sh and dependency_age.sh all report the same name, so the setting cannot be told: report 'nothing-to-analyse-static' from static_analysis.sh and 'nothing-to-analyse-dependencies' from the two dependency scripts, add both to the table of kapel-env toolneed.rs (static_analysis, dependency_audit), fix the tests that expect the old name. For these names the item title (wire_toolmiss.rs) says no install, notices.rs lists only 'Switch the check off', and answer.rs takes that one answer as the switch with the owner's reason; the window must still ask the reason (see kapel-tui live/notices.rs and pages/notices.rs: they ask it for choice index 1 today, so keep the answer at index 1 or make the window ask for the option named 'Switch the check off'). Tests that fail before."""
+
+# ---------- cut of U-3150 by the center: over size: about 264 added lines. U-3150 dropped; its draft is on unit/U-3150.
+
+[[unit]]
+id = "U-3222"
+item = "P-099"
+title = "The pip requirement list is written from the declared lists"
+deps = ["U-3176"]
+files = ["crates/kapel-runs/src/pyreqs.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """New module pyreqs.rs of kapel-runs: the `list` and `entry` functions of the draft pylist.rs (requirement specifiers with their --hash options from requirements*.txt and pyproject; the project itself and -r of a file already read are skipped; a relative .whl inside the folder is made absolute; every other option, URL or path is an error naming the line), with the refused-lines and pyproject tests. Under 150 added lines."""
+
+[[unit]]
+id = "U-3223"
+item = "P-099"
+title = "venv and pip install route for a project without uv or without pyproject.toml"
+deps = ["U-3222"]
+files = ["crates/kapel-runs/src/pylist.rs", "crates/kapel-runs/src/pyuv.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """New module pylist.rs of kapel-runs: `sync` of the draft, using pyreqs.rs: python3 -I -m venv and pip --isolated install --only-binary=:all: -r when uv is not on the host path; uv venv and uv pip install --only-binary :all: when uv is there but there is no pyproject.toml; same venv folder, done mark, lock and log as pyuv.rs (reuse them). Fake-runner test of both routes; the real local-wheel install test if it fits under 150 added lines, else a short one."""
