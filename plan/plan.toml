@@ -32492,3 +32492,35 @@ files = ["crates/kapel-pages/src/metrics.rs", "crates/kapel-pages/src/backend.rs
 size = 70
 check = "cargo test -p kapel-pages"
 what = """R-153, R-149. For the metrics query the backend builds the requirements-to-tests table the same way the coverage page does (`live.main_texts` and `kapel_wire::reqtrace::table_of`) and the line `untested_requirement_share` shows part = untested requirements, whole = all requirements of the table. Without main branch files or with traceability off it stays not checked and the other metrics are unchanged. Test both cases."""
+
+# ---------- units added by a sub-center for item P-081: SC-115: non-blocking review notes on the hot spots and the safety-net hold (R-111, R-051)
+
+[[unit]]
+id = "U-2935"
+item = "P-081"
+title = "A safety-net hold is journaled even after an earlier refusal of the same condition"
+deps = []
+files = ["crates/kapel-wire/src/refusals.rs", "crates/kapel-wire/src/giveout.rs", "crates/kapel-wire/src/safetynet.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """Part of R-111, review note. record_refusal (crates/kapel-wire/src/refusals.rs) skips a new entry when the conditions equal those of the unit's last refusal, so a unit first refused for an unfinished dependency and later held for a safety net keeps the old reason in the journal. For the safety-net hold only (crates/kapel-wire/src/giveout.rs) skip the new entry only when both conditions and reasons equal the last refusal; other callers keep today's behaviour. Also add to crates/kapel-wire/src/safetynet.rs the missing test case: a unit file that is a folder (ends in '/') holding a file spot. Tests: dependency refusal then safety-net hold gives two entries, the second naming the spot; the same hold repeated adds none."""
+
+[[unit]]
+id = "U-2936"
+item = "P-081"
+title = "A failed read of the commit records no hot spots"
+deps = []
+files = ["crates/kapel/src/hotspotsstart.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """Part of R-111, review note. In crates/kapel/src/hotspotsstart.rs the exit status of 'git rev-parse HEAD' is not checked: return an error when it fails, so no event with a false commit is recorded. In the module test, the second commit must also set core.hooksPath=/dev/null as commit_skeleton does. Test: a repository state where the commit cannot be read gives an error and no event (factor the check so it can be tested)."""
+
+[[unit]]
+id = "U-2937"
+item = "P-081"
+title = "The Information tab reads hot spots from the page it already has"
+deps = []
+files = ["crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/data/card.rs", "crates/kapel-link/src/projects.rs"]
+size = 80
+check = "cargo test -p kapel-link -p kapel-tui"
+what = """Part of R-111, review note. Live::hot_spots in crates/kapel-tui/src/live/card.rs sends a second ProjectInfo query on each Info render although card_info already fetches the same page: take both from one fetch (adjust the CardSource trait in crates/kapel-tui/src/data/card.rs only as needed). Add a test that a ProjectInfo JSON without the hot_spots field still reads (crates/kapel-link/src/projects.rs) and a test that a non-empty list reaches the rows."""
