@@ -66,12 +66,12 @@ mod tests {
         std::fs::write(dir.0.join(".gitignore"), "target/")?;
         let project = dir.0.join(".kapel/project.toml");
         let text = std::fs::read_to_string(&project)?;
-        std::fs::write(&project, format!("languages = [\"Rust\"]\n{text}"))?;
+        std::fs::write(&project, format!("languages = [\"Rust\", \"TypeScript\"]\n{text}"))?;
         std::fs::write(dir.0.join("main.py"), "")?;
         add_ignore_lines(&dir.0)?;
         add_ignore_lines(&dir.0)?;
         let ignored = std::fs::read_to_string(dir.0.join(".gitignore"))?;
-        assert_eq!(ignored, "target/\n__pycache__/\n.venv/\n");
+        assert_eq!(ignored, "target/\n__pycache__/\n.venv/\nnode_modules/\n");
         Ok(())
     }
 }
