@@ -552,6 +552,9 @@ mod tests {
         let script = dir.join("check.sh");
         std::fs::write(&script, CHECKS[2].3).map_err(|x| x.to_string())?;
         std::fs::write(dir.join(file), content).map_err(|x| x.to_string())?;
+        if name.starts_with("beside") {
+            std::fs::write(dir.join("setup.py"), "raise SystemExit(1)\n").map_err(|x| x.to_string())?;
+        }
         let advisories = dir.join(if list == Some("<missing>") {
             "absent.txt"
         } else {
@@ -840,6 +843,29 @@ mod tests {
         let inline = "[options]\ninstall_requires = requests==2\n";
         let want = "note: 0 packages checked: no lock file, unchecked: requests\n";
         assert_eq!(audit("cfg", "setup.cfg", inline, None, "high")?, (0, want.to_string()));
+        for (name, file, text) in [
+            (
+                "beside-build",
+                "pyproject.toml",
+                "[build-system]\nrequires = [\"setuptools\"]\n",
+            ),
+            ("beside-tool", "setup.cfg", "[flake8]\nmax-line-length = 100\n"),
+            ("beside-editable", "requirements.txt", "# x\n-e .\n"),
+        ] {
+            assert_eq!(audit(name, file, text, None, "high")?, only, "{name}");
+            assert_eq!(audit(name, file, text, Some(""), "high")?, only, "{name}");
+        }
+        for (name, file, text) in [
+            ("beside-empty", "pyproject.toml", "[project]\ndependencies = []\n"),
+            ("beside-cfg-empty", "setup.cfg", "[options]\ninstall_requires =\n"),
+            ("beside-range", "requirements.txt", "flask>=2\n"),
+        ] {
+            let (code, out) = audit(name, file, text, None, "high")?;
+            assert!(
+                code == 0 && out.starts_with("note: 0 packages checked"),
+                "{name}: {out}"
+            );
+        }
         let (code, out) = audit("counted", "requirements.txt", "flask==2.0.1\n", Some(""), "high")?;
         assert_eq!((code, out.as_str()), (0, "note: 1 packages checked\n"));
         Ok(())
