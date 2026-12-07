@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use kapel_core::core::Core;
 use kapel_gate::mark::Fingerprint;
 use kapel_wire::buildloop::Signal;
+use kapel_wire::codegate::TESTS_STEP;
 use kapel_wire::gatepath::{GateInput, diff_steps};
 
 /// What the caller does with a handed-in commit.
@@ -62,9 +63,18 @@ impl DiffDesk {
                 for finding in found.filter_map(|f| f.as_str()) {
                     text.push_str(&format!("- {finding}\n"));
                 }
+                // The size step records no findings, so its limit is said here.
+                if name == "unit size" {
+                    let limit = limits.unit_size_limit;
+                    text.push_str(&format!("- the limit is {limit} added code lines\n"));
+                }
             }
             text.push_str("Fix this, commit all work and end the turn.");
             return DiffAnswer::SendBack(text);
+        }
+        // The separate review judges weakened tests (R-054), so its reviewer has to start.
+        if red == [TESTS_STEP] {
+            return DiffAnswer::Pass;
         }
         DiffAnswer::Red(Signal::DiffRed {
             unit: input.unit.to_string(),
@@ -141,11 +151,25 @@ mod tests {
             return Err(format!("{found:?}").into());
         };
         assert!(text.contains("Failed step: weakened tests\n- "), "{text}");
-        assert!(text.contains("Failed step: unit size"), "{text}");
+        let size = "Failed step: unit size\n- the limit is 0 added code lines\n";
+        assert!(text.contains(size), "{text}");
         assert!(text.ends_with("commit all work and end the turn."));
         assert_eq!(unit, "U-1");
         let closed = answers("closed", ("HEAD~1", "fn b() {}\n"), 0, &[false])?;
         assert!(matches!(closed.as_slice(), [DiffAnswer::Red(_)]), "{closed:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn weakened_tests_alone_reach_the_review() -> R {
+        let change = ("HEAD~1", "fn b() {}\n");
+        let found = answers("weak", change, 100, &[true, true])?;
+        assert!(
+            matches!(found.as_slice(), [DiffAnswer::SendBack(_), DiffAnswer::Pass]),
+            "{found:?}"
+        );
+        let closed = answers("weak-closed", change, 100, &[false])?;
+        assert_eq!(closed, [DiffAnswer::Pass]);
         Ok(())
     }
 
