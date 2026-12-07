@@ -241,10 +241,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(
-        not(unix),
-        allow(unused_variables, reason = "only the Unix process check reads the folder")
-    )]
     fn an_ended_subcenter_is_stopped_and_at_the_threshold_all_are() -> R {
         let (dir, mut core, mut driver) = desk("subdesk-stop", STARTED)?;
         turn_until(&mut core, &mut driver, |core| count(core, "session_init") >= 2);
@@ -277,12 +273,13 @@ mod tests {
             assert_eq!(state, Some(SessionState::Finished), "{number}");
         }
         assert!(registry.anomalies().is_empty());
-        // Unix only: whether a process still runs is asked with `kill -0`.
+        let noted = format!("claude{}.pids", std::env::consts::EXE_SUFFIX);
+        let pids = std::fs::read_to_string(dir.0.join(noted))?;
+        // The three sub-centers and the center session that the first report woke.
+        assert_eq!(pids.lines().count(), 4);
+        // Unix only: whether a process still runs is asked with `kill -0`; only the center session may still run.
         #[cfg(unix)]
         {
-            let pids = std::fs::read_to_string(dir.0.join("claude.pids"))?;
-            // The three sub-centers and the center session that the first report woke; only that one may still run.
-            assert_eq!(pids.lines().count(), 4);
             let alive = format!(
                 "n=0; for p in {}; do kill -0 $p 2>/dev/null && n=$((n+1)); done; [ $n -gt 1 ]",
                 pids.replace('\n', " ")
