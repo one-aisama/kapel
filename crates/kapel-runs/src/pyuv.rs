@@ -156,4 +156,64 @@ mod tests {
         assert_eq!(fake(&root, 0), (result, Vec::new()));
         fs::remove_dir_all(root)
     }
+
+    #[test]
+    fn a_link_at_any_written_path_is_refused_before_uv_runs() -> std::io::Result<()> {
+        let root = temp("link")?;
+        let print = fingerprint(&root.join("unit")).ok().flatten().unwrap_or_default();
+        let venv = format!("deps/py-{print}");
+        let lock = format!("{venv}.lock");
+        let aside = root.join("aside");
+        fs::create_dir_all(&aside)?;
+        for name in ["deps", &venv, &lock, "deps/uv-cache"] {
+            let link = root.join(name);
+            fs::create_dir_all(link.parent().unwrap_or(&root))?;
+            std::os::unix::fs::symlink(&aside, &link)?;
+            let (result, seen) = fake(&root, 0);
+            assert_eq!(result, Err(format!("{} is a link", link.display())));
+            assert!(seen.is_empty() && fs::read_dir(&aside)?.next().is_none());
+            fs::remove_file(link)?;
+        }
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn the_real_uv_installs_a_local_wheel() -> std::io::Result<()> {
+        let mut host = Host::from_env();
+        let mut folders: Vec<_> = std::env::split_paths(&host.path).collect();
+        folders.push(host.home.join(".local/bin"));
+        if !folders.iter().any(|folder| folder.join("uv").is_file()) {
+            eprintln!("skipped: no uv on the path or in ~/.local/bin");
+            return Ok(());
+        }
+        host.path = std::env::join_paths(folders).map_err(std::io::Error::other)?;
+        let root = temp("real")?;
+        let wheel = r#"
+import sys, zipfile
+info = "demo-1.0.dist-info/"
+files = {
+    "demo/__init__.py": "",
+    info + "METADATA": "Metadata-Version: 2.1\nName: demo\nVersion: 1.0\n",
+    info + "WHEEL": "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+}
+files[info + "RECORD"] = "".join(name + ",,\n" for name in [*files, info + "RECORD"])
+with zipfile.ZipFile(sys.argv[1], "w") as wheel:
+    for name, text in files.items():
+        wheel.writestr(name, text)
+"#;
+        let made = Command::new("python3")
+            .args(["-I", "-c", wheel])
+            .arg(root.join("unit/demo-1.0-py3-none-any.whl"))
+            .status()?;
+        assert!(made.success());
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let run = |command: &mut Command, _| command.output().ok();
+        let result = sync(&root.join("unit"), &root.join("deps"), &host, deadline, run);
+        let venv = result.map_err(std::io::Error::other)?.unwrap_or_default();
+        let installed = fs::read_dir(venv.join("lib"))?
+            .flatten()
+            .any(|python| python.path().join("site-packages/demo/__init__.py").is_file());
+        assert!(installed && venv.join(DONE).is_file());
+        fs::remove_dir_all(root)
+    }
 }
