@@ -34415,3 +34415,25 @@ files = ["crates/kapel-wire/src/giveout.rs"]
 size = 40
 check = "cargo test -p kapel-wire"
 what = """R-111. The give-out holds a unit of an existing project with 'hot spots not read yet' whatever device the primary folder is on (not only 'local'), while safety_nets is on. Write a test that fails before the change."""
+
+# ---------- units added by a sub-center for item P-095: SC-156: red-gate path at its limit
+
+[[unit]]
+id = "U-3114"
+item = "P-095"
+title = "At the cut limit a unit with a red gate is held with one owner item"
+deps = []
+files = ["crates/kapel-wire/src/counteract.rs"]
+size = 80
+check = "cargo test -p kapel-wire"
+what = """R-048. Where the unit counter finds a unit Stuck because the cuts in a row reached their limit (counteract), also hold it as hold_at_limit does for a unit without a result: event unit_held and one inbox item 'held-...' that waits for the unit with the same three options, never a second one while it waits. The title says the unit is held after failed attempts, not 'runs without a result', on this path. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3115"
+item = "P-095"
+title = "A cut refused for good holds the unit with one owner item"
+deps = ["U-3114"]
+files = ["crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/counteract.rs"]
+size = 95
+check = "cargo test -p kapel-wire"
+what = """R-048. The center decides a due unit as before. When its cut decision is refused and no further try is left (the second refusal, after the nudge), for a unit whose counter is due for a cut or stuck, the unit moves to Stuck if it is not there and is held with one owner item through the same function as the path without a result (reuse it, no second home). A first refusal only nudges. Write a test that fails before the change."""
