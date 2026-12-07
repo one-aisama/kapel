@@ -79,6 +79,13 @@ impl PageImpl for HarnessNew {
         }
     }
 
+    fn clear_field(&self, app: &mut App, _win: &Win) {
+        if let Some(win) = app.win_mut() {
+            let field = if win.dir_field { &mut win.dir } else { &mut win.label };
+            field.clear();
+        }
+    }
+
     fn form_key(&self, app: &mut App, _win: &Win, key: KeyEvent) -> bool {
         let command = key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         let Some(win) = app.win_mut() else {

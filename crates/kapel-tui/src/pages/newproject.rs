@@ -362,6 +362,16 @@ impl PageImpl for Newproject {
         }
     }
 
+    fn clear_field(&self, app: &mut App, win: &Win) {
+        let draft = &mut app.pages.new_project;
+        match win.sel {
+            NAME => draft.name.clear(),
+            IDEA => draft.idea.clear(),
+            FOLDER => draft.folder = Some(String::new()),
+            _ => {}
+        }
+    }
+
     fn form_key(&self, app: &mut App, win: &Win, key: KeyEvent) -> bool {
         let command = key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         match (win.sel, key.code) {

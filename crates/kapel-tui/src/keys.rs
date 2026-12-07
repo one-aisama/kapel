@@ -31,8 +31,12 @@ impl App {
             KeyCode::F(1) => self.help = true,
             KeyCode::Left if alt => self.switch_session(-1),
             KeyCode::Right if alt => self.switch_session(1),
+            KeyCode::Char('u') if ctrl && self.stack.is_empty() => {
+                self.input.clear();
+                self.slash_sel = 0;
+            }
             _ if self.stack.is_empty() => input::key(self, key),
-            _ => self.modal_key(key),
+            _ => self.modal_key(KeyEvent { code, ..key }),
         }
     }
 
@@ -42,6 +46,22 @@ impl App {
             return;
         };
         let page = implementation(&win.page);
+        // A character with Ctrl is never text; Ctrl+U clears what is being typed.
+        if let KeyCode::Char(c) = key.code
+            && key.modifiers.contains(KeyModifiers::CONTROL)
+        {
+            if c == 'u' {
+                if let Some(edit) = self.edit.as_mut() {
+                    edit.text.clear();
+                } else if !win.searching {
+                    page.clear_field(self, &win);
+                } else if let Some(w) = self.win_mut() {
+                    w.query.clear();
+                    w.sel = 0;
+                }
+            }
+            return;
+        }
         if let Some(edit) = self.edit.as_mut() {
             match key.code {
                 KeyCode::Esc => self.edit = None,
@@ -134,6 +154,7 @@ fn search_key(win: &mut Win, code: KeyCode) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::app::{Edit, EditKind};
     use crate::shot::{ctrl, press as press_all, render_text, sample_app, typed};
     use crate::source::Offline;
     use crate::text::t;
@@ -194,6 +215,65 @@ pub(crate) mod tests {
         typed(&mut app, "/");
         typed(&mut app, &text);
         assert_eq!(app.win().map(|w| w.query.clone()), Some(text));
+    }
+
+    #[test]
+    fn ctrl_u_clears_the_entry_and_no_ctrl_character_is_typed() {
+        let mut app = sample_app();
+        let both = |app: &mut App| {
+            typed(app, "ab");
+            ctrl(app, 'x');
+        };
+        both(&mut app);
+        assert_eq!(app.input, "ab");
+        ctrl(&mut app, 'u');
+        assert_eq!(app.input, "");
+
+        app.go(Page::Projects);
+        typed(&mut app, "/");
+        both(&mut app);
+        let query = |app: &App| app.win().map(|w| w.query.clone());
+        assert_eq!(query(&app).as_deref(), Some("ab"));
+        ctrl(&mut app, 'u');
+        assert_eq!(query(&app).as_deref(), Some(""));
+
+        app.edit = Some(Edit {
+            kind: EditKind::NewFolder,
+            label: String::new(),
+            text: String::new(),
+        });
+        both(&mut app);
+        let entry = |app: &App| app.edit.as_ref().map(|e| e.text.clone());
+        assert_eq!(entry(&app).as_deref(), Some("ab"));
+        ctrl(&mut app, 'u');
+        assert_eq!(entry(&app).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn ctrl_u_clears_the_focused_field_of_every_form() {
+        // The page and the keys that put the cursor on a text field.
+        let forms: [(Page, &[KeyCode]); 7] = [
+            (Page::NewProject, &[]),
+            (Page::NewProject, &[KeyCode::Down, KeyCode::Down, KeyCode::Down]),
+            (Page::AddExisting, &[KeyCode::Home]),
+            (Page::DeviceNew, &[]),
+            (Page::HarnessNew, &[]),
+            (Page::HarnessNew, &[KeyCode::Tab]),
+            (Page::NewSession, &[KeyCode::Home, KeyCode::Down]),
+        ];
+        for (page, keys) in forms {
+            let mut app = sample_app();
+            app.go(page.clone());
+            press_all(&mut app, keys);
+            typed(&mut app, "qzj");
+            let before = render_text(&mut app, 160, 48);
+            assert!(before.contains("qzj"), "{page:?}: {before}");
+            ctrl(&mut app, 'x');
+            assert_eq!(render_text(&mut app, 160, 48), before, "{page:?}");
+            ctrl(&mut app, 'u');
+            let after = render_text(&mut app, 160, 48);
+            assert!(!after.contains("qzj"), "{page:?}: {after}");
+        }
     }
 
     fn press(app: &mut App, code: KeyCode) {

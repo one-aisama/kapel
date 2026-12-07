@@ -174,6 +174,14 @@ impl PageImpl for DeviceNew {
         };
     }
 
+    fn clear_field(&self, app: &mut App, win: &Win) {
+        if win.sel < CHECK
+            && let Some(field) = app.pages.device_form.edit(win.sel)
+        {
+            field.clear();
+        }
+    }
+
     fn form_key(&self, app: &mut App, win: &Win, key: KeyEvent) -> bool {
         let at = win.sel;
         if at >= CHECK {
