@@ -31852,3 +31852,45 @@ files = ["crates/kapel/src/recover.rs", "crates/kapel/src/resume.rs", "crates/ka
 size = 80
 check = "cargo test -p kapel -- recover resume"
 what = """R-057, R-099. After a restart recover() records review_waits_batch for every handed-in unit, so a new reviewer is started even when the review had already answered (decision: apply it). Use reviewanswers::read (crates/kapel/src/reviewanswers.rs): in crates/kapel/src/recover.rs a handed-in unit whose commit has a first answer gets no review_waits_batch (it keeps its run as today, it is not orphaned); in crates/kapel/src/resume.rs reopen, after reviews.handed_in, gives the stored first answer (and the second one, marked as asked) back to the pending review through a new method of Reviews in reviews.rs. A unit without a stored answer behaves as today. Test: a journal with a hand-in and its review_answered, restarted: no review_waits_batch, and the pending review no longer waits for a reviewer (waits_for_review is false); without the event both stay as today. The first must fail before the change."""
+
+# ---------- units added by a sub-center for item P-064: SC-137: center decision, the gate prepare installs a missing check tool into the project store; else the owner chooses
+
+[[unit]]
+id = "U-2875"
+item = "P-064"
+title = "Gate tools: install a pinned bandit into the project store"
+deps = []
+files = ["crates/kapel-runs/src/toolinstall.rs", "crates/kapel-runs/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-runs toolinstall"
+what = """New module crates/kapel-runs/src/toolinstall.rs (mod line in lib.rs): `install_bandit(store_tools_dir, host, deadline, run) -> Result<PathBuf, String>` (the bin folder of the copy, Err the reason). A pinned bandit version as a constant (check it exists on the Python package index and name it in a comment), in a venv `bandit-<version>` under the given folder, never in the system: with `uv` if present (uv venv, then uv pip install), else `python3 -m venv` and the venv's pip. Run outside the sandbox with a cleared environment, current dir `/`, a time limit, no project config or project code (pip isolated mode, no project index settings). An existing complete copy is reused without network; a half made one is removed and made again (write a done mark last); a linked target folder is refused. The command runner is injected so tests use a fake one: no network in tests. See how `isolated` and `finish` of prepare.rs run commands."""
+
+[[unit]]
+id = "U-2876"
+item = "P-064"
+title = "Sandbox shows a tools folder read only and on the path"
+deps = []
+files = ["crates/kapel-runs/src/sandbox.rs"]
+size = 60
+check = "cargo test -p kapel-runs sandbox"
+what = """In crates/kapel-runs/src/sandbox.rs add `pub tools: Option<PathBuf>` (None by default): a bin folder of tools the gate installed. command_line binds its parent folder read only (the same refusals as for the build folder: absolute, a real folder, not holding home or a cargo home, not inside the writable folder or build folder) and puts the bin folder at the front of PATH. Steps cannot write to it. Update Sandbox literals if any do not use the default. Tests of the words of the command line."""
+
+[[unit]]
+id = "U-2877"
+item = "P-064"
+title = "Gate prepare installs the missing analyser of a Python project"
+deps = ["U-2875", "U-2876", "U-2866"]
+files = ["crates/kapel-runs/src/local.rs", "crates/kapel-runs/src/prepare.rs"]
+size = 90
+check = "cargo test -p kapel-runs local"
+what = """In crates/kapel-runs/src/local.rs (and prepare.rs if needed): where the lists are prepared (only when the sandbox has Prepare::Lists and a project store), if the folder is a Python project (a regular pyproject.toml or requirements.txt, as templates/default-system/checks/static_analysis.sh tests it) and bandit is not on the host path, call toolinstall::install_bandit into a `tools` folder of the project store and set the sandbox `tools` field to the returned bin folder. On Err the gate goes on: the step stays no result and the reason is kept in the GateRun prepare_output so it can be told. If the store has no folder visible outside the build folder, do nothing. Test with a fake installer (no network): the step finds the tool; a failed install leaves the step no result with the reason."""
+
+[[unit]]
+id = "U-2878"
+item = "P-064"
+title = "Missing tool notification offers install or switching the check off"
+deps = ["U-2867"]
+files = ["crates/kapel/src/wire_toolmiss.rs"]
+size = 90
+check = "cargo test -p kapel wire_toolmiss"
+what = """The one owner notification of crates/kapel/src/wire_toolmiss.rs record_missing_tools says that the gate could not install the tool and offers two answers: install the tool (the device card names it), or switch this check off for the project with the owner's word and a reason through the existing settings-off path (the static_analysis setting; security class, only the owner's word, R-088; find how declared settings are overridden by the owner and reuse it, do not make a new path). Switched off, the gate passes without that step and the journal shows that it was off (the existing override event is enough if it records the reason; test it). Units do not merge while the step is no result and the owner has not answered (no change of the gate rule). Test: the notification names both answers; after the owner's off answer the system check is not among the gate steps and the journal holds the reason."""
