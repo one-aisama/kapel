@@ -21,14 +21,22 @@ use kapel_wire::unitclone::create_unit_folder;
 use kapel_wire::versionanswer::{Answered, answer_version as apply_answer};
 use kapel_wire::versions::{VersionsError, publish_version_noted};
 use kapel_word::Verdict;
+use serde_json::json;
 use std::path::Path;
+use std::time::Instant;
 
+use crate::recover::program_event;
 use crate::stepoutput::run_step;
 
-/// Why the files of a release were not had: a release check did not run as the limiter is busy, or another reason.
+const DEFERRED: &str = "release_files_deferred";
+const FAILED: &str = "release_files_failed";
+
+/// Why the files of a release were not had: a release check did not run as the limiter is busy, a release check is red,
+/// or another reason.
 #[derive(Debug)]
 enum NotKept {
     Busy,
+    Red(String),
     Why(String),
 }
 
@@ -72,7 +80,7 @@ fn kept_release(
     let folder = std::env::temp_dir().join(format!("kapel-release-{}-{nanos}", std::process::id()));
     create_unit_folder(repo, &folder, "release", commit).map_err(|e| e.to_string())?;
     let sandbox = Sandbox::default();
-    let mut busy = false;
+    let (mut busy, mut red) = (false, false);
     let mut run = |check: &SystemCheck| {
         let step = Step {
             name: format!("release check {}", check.id),
@@ -82,6 +90,7 @@ fn kept_release(
         };
         let ended = run_step(&folder, step, limiter, &sandbox);
         busy |= ended.limiter_busy;
+        red |= ended.exit != Some(0);
         let output = ended.output.unwrap_or_default();
         if ended.exit == Some(0) { Ok(output) } else { Err(output) }
     };
@@ -97,7 +106,11 @@ fn kept_release(
     let released = beside.join("released").join(project).join(version.to_string());
     let kept = run_release(events, project, version, channel, &released, &mut run, &read);
     drop(std::fs::remove_dir_all(&folder));
-    kept.map_err(|why| if busy { NotKept::Busy } else { why.into() })
+    kept.map_err(|why| match (busy, red) {
+        (true, _) => NotKept::Busy,
+        (false, true) => NotKept::Red(why),
+        (false, false) => why.into(),
+    })
 }
 
 /// The kinds and the lines of the list of changes of the `plan` units merged into the green snapshot headed at
@@ -132,11 +145,40 @@ fn snapshot_kinds(core: &Core, plan: &PlanFile, commit: &str) -> (Vec<Kind>, Vec
     (kinds, found.filter_map(entry).collect())
 }
 
+/// The least time between two tries to keep the files of one version.
+pub const RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// True when an event of one of `kinds` of `project` names `version`.
+fn journaled(events: &[Recorded], project: &str, kinds: &[&str], version: &str) -> bool {
+    let mut own = events.iter().map(Recorded::event).filter(|e| e.project == project);
+    own.any(|e| {
+        kinds.contains(&e.kind.as_str()) && e.data.as_ref().and_then(|d| d["version"].as_str()) == Some(version)
+    })
+}
+
+/// The versions of `project` whose keeping was put off and has no outcome yet.
+pub fn deferred(events: &[Recorded], project: &str) -> Vec<Version> {
+    let own = events.iter().map(Recorded::event).filter(|e| e.project == project);
+    let put_off = own.filter(|e| e.kind == DEFERRED);
+    let named = put_off.filter_map(|e| e.data.as_ref()?["version"].as_str());
+    let open = named.filter(|v| !journaled(events, project, &["release_files_kept", FAILED], v));
+    open.filter_map(|v| v.parse().ok()).collect()
+}
+
+/// Journals an event of `kind` about the files of `version`; a failed write is only printed.
+fn note(core: &mut Core, project: &str, kind: &str, version: &str) {
+    let mut event = program_event(project, kind, None);
+    event.data = Some(json!({"version": version}));
+    if let Err(error) = core.record(event) {
+        eprintln!("kapel: an event is not recorded: {error}");
+    }
+}
+
 /// Publishes the version of the green snapshot head `commit` of the `plan`; a commit that has one keeps it. A
 /// failure is printed, as the snapshot is already green (a journal fault stays set in the core). True when the
 /// commit now has a version. A new version is a release to the fast channel: when release_files asks for files there,
 /// they are kept from `repo`, with the release checks run through `limiter`; a failure of that is printed and the
-/// version stays published. A version whose checks found the limiter busy is added to `unkept`.
+/// version stays published. A version whose checks found the limiter busy is added to `unkept` with the time of its next try.
 pub fn published(
     core: &mut Core,
     plan: &PlanFile,
@@ -144,13 +186,13 @@ pub fn published(
     repo: &Path,
     commit: &str,
     limiter: &Limiter,
-    unkept: &mut Vec<Version>,
+    unkept: &mut Vec<(Version, Instant)>,
 ) -> bool {
     let (kinds, entries) = snapshot_kinds(core, plan, commit);
     match publish_version_noted(core, project, commit, &kinds, &entries) {
         Ok(version) => {
             if wanted(core.events_after(0), project, "fast") && !keep_fast(core, project, repo, version, limiter) {
-                unkept.push(version);
+                unkept.push((version, Instant::now() + RETRY));
             }
             true
         }
@@ -168,7 +210,17 @@ pub fn keep_fast(core: &mut Core, project: &str, repo: &Path, version: Version, 
     let recorded = match kept_release(core, project, repo, version, "fast", limiter) {
         Ok(Some(kept)) => record(core, project, &version.to_string(), &kept).map_err(|e| format!("{e:?}")),
         Ok(None) => return true,
-        Err(NotKept::Busy) => return false,
+        Err(NotKept::Busy) => {
+            let version = version.to_string();
+            if !journaled(core.events_after(0), project, &[DEFERRED], &version) {
+                note(core, project, DEFERRED, &version);
+            }
+            return false;
+        }
+        Err(NotKept::Red(why)) => {
+            note(core, project, FAILED, &version.to_string());
+            Err(why)
+        }
         Err(NotKept::Why(why)) => Err(why),
     };
     if let Err(why) = recorded {
@@ -208,7 +260,7 @@ pub fn answer_version(
             NotKept::Busy => {
                 format!("The limiter is busy, so version {version} is not released yet; answer again later.")
             }
-            NotKept::Why(why) => why,
+            NotKept::Red(why) | NotKept::Why(why) => why,
         })?
     } else {
         None
@@ -241,7 +293,6 @@ pub(crate) mod tests {
     use super::*;
     use crate::testdir::TestDir;
     use kapel_wire::fullrun::snapshot_green;
-    use serde_json::json;
     #[cfg(target_os = "linux")]
     use {
         kapel_env::change::Actor,
