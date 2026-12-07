@@ -63,15 +63,15 @@ mod tests {
     fn the_lacking_lines_of_the_stack_are_added_once() -> Result<(), Box<dyn std::error::Error>> {
         let dir = Dir::new("skeletonignore")?;
         core_git(&dir.0, &["init", "-q", "-b", "main"])?;
-        std::fs::write(dir.0.join(".gitignore"), "target/")?;
+        std::fs::write(dir.0.join(".gitignore"), ".venv/")?;
         let project = dir.0.join(".kapel/project.toml");
         let text = std::fs::read_to_string(&project)?;
-        std::fs::write(&project, format!("languages = [\"Rust\", \"TypeScript\"]\n{text}"))?;
+        std::fs::write(&project, format!("languages = [\"Rust\"]\n{text}"))?;
         std::fs::write(dir.0.join("main.py"), "")?;
         add_ignore_lines(&dir.0)?;
         add_ignore_lines(&dir.0)?;
         let ignored = std::fs::read_to_string(dir.0.join(".gitignore"))?;
-        assert_eq!(ignored, "target/\n__pycache__/\n.venv/\nnode_modules/\n");
+        assert_eq!(ignored, ".venv/\n__pycache__/\ntarget/\n");
         Ok(())
     }
 }
