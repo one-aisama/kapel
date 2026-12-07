@@ -45,9 +45,9 @@ impl From<MoveRecordError> for GiveOutError {
     }
 }
 
-/// Refuses a unit of an existing project while its hot spots are not read from a local folder, or when it
-/// touches a hot spot without a done safety net (R-111), unless the setting safety_nets is off. The paths are
-/// the open spots, if those hold it.
+/// Refuses a unit of an existing project while the hot spots of its primary folder, on any device, are not
+/// read, or when it touches a hot spot without a done safety net (R-111), unless the setting safety_nets is off.
+/// The paths are the open spots, if those hold it.
 fn safety_net_hold(
     events: &[Recorded],
     project: &str,
@@ -68,12 +68,12 @@ fn safety_net_hold(
         .map(|r| r.event())
         .find(|e| e.project == project && e.kind == HOT_SPOTS_FOUND);
     let Some(latest) = latest else {
-        let local = project_folders(project, events).is_some_and(|f| f.primary.device == "local");
+        let has_folder = project_folders(project, events).is_some();
         let unread = || Refusal {
             kind: RefusalKind::Condition(Condition::OwnBase),
             reason: format!("Unit {unit_id} waits: hot spots not read yet."),
         };
-        return local.then(|| (unread(), Vec::new()));
+        return has_folder.then(|| (unread(), Vec::new()));
     };
     let net_item = plan
         .items
@@ -246,8 +246,8 @@ mod tests {
     }
 
     #[test]
-    fn a_unit_waits_until_the_hot_spots_of_a_local_folder_are_read() -> Result<(), Box<dyn std::error::Error>> {
-        for (device, waits) in [("local", true), ("other", false)] {
+    fn a_unit_waits_until_the_hot_spots_of_a_folder_on_any_device_are_read() -> Result<(), Box<dyn std::error::Error>> {
+        for device in ["local", "other"] {
             let dir = TestDir::new("giveout", device)?;
             let mut core = Core::open(&dir.join("journal.jsonl"))?;
             register_existing(&mut core, Role::Program)?;
@@ -275,14 +275,12 @@ mod tests {
                     &[],
                 )
             };
-            if waits {
-                let reason = "Unit U-1 waits: hot spots not read yet.";
-                assert!(matches!(give(&mut core), Err(GiveOutError::Refused(r)) if r[0].reason == reason));
-                let last = core.events_after(0).last().map(|r| r.event().kind.clone());
-                assert_eq!(last.as_deref(), Some("give_out_refused"));
-                let spots = serde_json::json!({"spots": [], "commit": "abc"});
-                core.record(draft_in("demo", HOT_SPOTS_FOUND, Role::Program, None, spots))?;
-            }
+            let reason = "Unit U-1 waits: hot spots not read yet.";
+            assert!(matches!(give(&mut core), Err(GiveOutError::Refused(r)) if r[0].reason == reason));
+            let last = core.events_after(0).last().map(|r| r.event().kind.clone());
+            assert_eq!(last.as_deref(), Some("give_out_refused"));
+            let spots = serde_json::json!({"spots": [], "commit": "abc"});
+            core.record(draft_in("demo", HOT_SPOTS_FOUND, Role::Program, None, spots))?;
             assert!(give(&mut core).is_ok());
         }
         Ok(())
