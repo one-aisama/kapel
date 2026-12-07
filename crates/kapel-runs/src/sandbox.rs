@@ -176,6 +176,20 @@ impl Sandbox {
                 return None;
             }
             bind(&mut words, "--ro-bind", parent);
+            if let Some((install, named)) = managed_python(&tools) {
+                let overlaps = |other: &Path| install.starts_with(other) || other.starts_with(&install);
+                if overlaps(&real_folder)
+                    || real_build.as_deref().is_some_and(overlaps)
+                    || holds_home(&install)
+                    || meets_cargo(&install)
+                {
+                    return None;
+                }
+                bind(&mut words, "--ro-bind", &install);
+                if named != install {
+                    words.extend(["--ro-bind".into(), install.into(), named.into()]);
+                }
+            }
         }
         setenv(&mut words, "PATH", &self.host.path);
         setenv(&mut words, "HOME", HOME);
@@ -208,6 +222,22 @@ impl Sandbox {
         push(&mut words, &["--"]);
         Some(words)
     }
+}
+
+/// The install folder of the uv-managed python that the venv `bin` links to, and the name the
+/// link gives that folder (uv may name it through a link of its own).
+fn managed_python(bin: &Path) -> Option<(PathBuf, PathBuf)> {
+    let mut named = bin.join("python");
+    let real = fs::canonicalize(&named).ok()?;
+    while named.starts_with(bin) {
+        named = bin.join(fs::read_link(&named).ok()?);
+    }
+    let install = real.parent()?.parent()?;
+    // Only uv's layout, `python/<version>/bin`: another parent could hold the user's files.
+    if real.starts_with("/usr") || install.parent()?.file_name()? != "python" {
+        return None;
+    }
+    Some((install.to_path_buf(), named.parent()?.parent()?.to_path_buf()))
 }
 
 fn push(words: &mut Vec<OsString>, more: &[&str]) {
@@ -430,6 +460,33 @@ mod tests {
         sandbox.host.home = temp.0.join("elsewhere");
         sandbox.host.cargo_home = installed;
         assert_eq!(sandbox.command_line(&folder), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_uv_managed_python_of_the_tools_is_shown_read_only() -> std::io::Result<()> {
+        use std::os::unix::fs::symlink;
+        let temp = Temp::new("managed")?;
+        let root = fs::canonicalize(&temp.0)?;
+        let install = root.join("uv/python/cpython-3.12.1");
+        let named = root.join("uv/python/cpython-3.12");
+        let bin = root.join("installed/bin");
+        fs::create_dir_all(install.join("bin"))?;
+        fs::create_dir_all(&bin)?;
+        fs::write(install.join("bin/python3"), "")?;
+        symlink(&install, &named)?;
+        symlink(named.join("bin/python3"), bin.join("python3"))?;
+        symlink("python3", bin.join("python"))?;
+        let sandbox = Sandbox {
+            tools: Some(bin),
+            ..Sandbox::default()
+        };
+        let words = sandbox.command_line(&root.join("unit")).unwrap_or_default();
+        let line = words.join(" ".as_ref()).to_string_lossy().into_owned();
+        for shown in [&install, &named] {
+            let bound = format!(" --ro-bind {} {} ", install.display(), shown.display());
+            assert!(line.contains(&bound), "{line}");
+        }
         Ok(())
     }
 
