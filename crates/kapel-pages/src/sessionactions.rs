@@ -1,4 +1,4 @@
-//! The owner's new session, continuation of a closed one and message to a session, validated for the live host (R-004, R-125).
+//! The owner's new session, continuation of a closed one and message, interrupt and close of a session, validated for the live host (R-004, R-125).
 
 use crate::backend::{ready, registered};
 use crate::live::{Job, Live, SessionEnd};
@@ -181,6 +181,31 @@ pub fn command(
         &text,
         json!({"chars": text.chars().count(), "command": name}),
     )
+}
+
+/// Refuses a session the journal does not know or holds as closed.
+fn still_open(events: &[Recorded], session: &str) -> Result<(), Refusal> {
+    let registry = Registry::from_events(events);
+    let entry = registry.get(session);
+    let entry = entry.ok_or_else(|| refused(format!("no session {session}")))?;
+    if entry.state.is_some_and(|state| state.is_terminal()) {
+        return Err(refused(format!("session {session} is already closed")));
+    }
+    Ok(())
+}
+
+/// Interrupts the running turn of the session `session`.
+pub fn interrupt(core: &Core, live: &mut impl Live, session: &str) -> Result<Done, Refusal> {
+    still_open(core.events_after(0), session)?;
+    live.interrupt(session)?;
+    Ok(Done { seq: None })
+}
+
+/// Has the live host close the session `session`.
+pub fn close(core: &Core, live: &mut impl Live, session: &str) -> Result<Done, Refusal> {
+    still_open(core.events_after(0), session)?;
+    live.close_sessions(&[session.to_string()]);
+    Ok(Done { seq: None })
 }
 
 /// Hands `text` to the session and journals `data` as the owner's message.
@@ -500,6 +525,55 @@ mod tests {
         assert_eq!(backend.live.2.len(), 3);
         assert_eq!(core.events_after(0).len(), count);
         assert!(!std::fs::read_to_string(dir.join("j.jsonl"))?.contains("topsecret"));
+        drop(std::fs::remove_dir_all(&dir));
+        Ok(())
+    }
+
+    /// Keeps the sessions the hook was told to interrupt and to close.
+    #[derive(Default)]
+    struct Stops(Vec<String>, Vec<String>);
+
+    impl Live for Stops {
+        fn interrupt(&mut self, session: &str) -> Result<(), Refusal> {
+            self.0.push(session.into());
+            Ok(())
+        }
+
+        fn close_sessions(&mut self, numbers: &[String]) {
+            self.1.extend_from_slice(numbers);
+        }
+    }
+
+    #[test]
+    fn only_an_open_session_is_interrupted_or_closed() -> R {
+        let (dir, mut core) = core_with_project("stopsession")?;
+        for number in ["1", "2"] {
+            let record = json!({
+                "number": number, "device": "d", "folder": "f", "role": "executor", "model": "m",
+                "effort": "low", "permissions": "plan", "variant": "executor",
+                "system": {"name": "web", "package_version": "1"}, "resumes": null,
+            });
+            put(&mut core, "session_created", "p", Some(number), record)?;
+            put(&mut core, "session_init", "p", Some(number), json!({}))?;
+        }
+        put(&mut core, "session_dropped", "p", Some("2"), json!({}))?;
+        let interrupt = |session: &str| Action::InterruptSession {
+            session: session.into(),
+        };
+        let close = |session: &str| Action::CloseSession {
+            session: session.into(),
+        };
+        let mut backend = Backend::new(Stops::default());
+        assert_eq!(backend.act(&mut core, &interrupt("1")), Ok(Done { seq: None }));
+        assert_eq!(backend.act(&mut core, &close("1")), Ok(Done { seq: None }));
+        for action in [interrupt("2"), close("2"), interrupt("9"), close("9")] {
+            let refusal = backend.act(&mut core, &action);
+            assert!(matches!(refusal, Err(Refusal::Refused(_))), "{refusal:?}");
+        }
+        assert_eq!(backend.live.0, ["1"]);
+        assert_eq!(backend.live.1, ["1"]);
+        let unserved = Backend::new(NoLive).act(&mut core, &interrupt("1"));
+        assert!(matches!(unserved, Err(Refusal::Unavailable(_))), "{unserved:?}");
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
     }
