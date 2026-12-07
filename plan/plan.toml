@@ -32448,3 +32448,15 @@ files = ["crates/kapel-tui/src/data/card.rs", "crates/kapel-tui/src/live/card/ve
 size = 100
 check = "cargo test -p kapel-tui"
 what = """R-151, R-152. `VersionLine` gets the lines of the list of changes and the folder of its kept files. The live mapping takes the markdown of `VersionRow.changelog`, drops the `## [version]` heading and empty lines, and keeps the group headings (without the `###` marks) and the entries. The Versions section of the Information tab shows them under their version, and a line naming the folder when files are kept (new locale key in both card locale files). Test that the rendered rows hold a group, an entry and the folder."""
+
+# ---------- units added by a sub-center for item P-017: scw-1207-074704: main is red on Windows: an ownersession test uses a Unix-only fixture
+
+[[unit]]
+id = "U-2931"
+item = "P-017"
+title = "The owner session gift test compiles and runs on Windows"
+deps = []
+files = ["crates/kapel/src/ownersession.rs"]
+size = 20
+check = "cargo test -p kapel -- ownersession"
+what = """R-133. main does not compile its tests on Windows: the test an_owner_session_gets_its_system_and_plan_here_and_over_ssh in crates/kapel/src/ownersession.rs takes its ssh device from crate::remoteclone::tests::Fixture, and that module is cfg(unix) while the ownersession tests are now cfg(test). The test only builds the session and never runs ssh, so build the SshDevice value directly in the test (fields as in remote_stand_in of crates/kapel/src/serve.rs; paths inside the test's temp folder, no stand-in program needed) and drop the use of the Fixture. Do not gate the test or the module on unix. Check the rest of the test by reading for assumptions that fail on Windows (the local case runs with the Windows system there; paths with backslashes). Do not edit remoteclone.rs."""
