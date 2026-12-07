@@ -34838,7 +34838,7 @@ what = """In kapel-runs, new module npmdeps.rs: when package.json declares depen
 id = "U-3152"
 item = "P-099"
 title = "Gate prepare installs the Python dependencies of a project and the steps use them"
-deps = ["U-3147", "U-3223"]
+deps = ["U-3147", "U-3231"]
 files = ["crates/kapel-runs/src/local.rs", "crates/kapel-runs/src/prepare.rs", "crates/kapel-runs/src/sandbox.rs"]
 size = 100
 check = "cargo test -p kapel-runs"
@@ -35687,3 +35687,35 @@ files = ["crates/kapel-wire/src/sizegate.rs", "crates/kapel-wire/src/lib.rs", "c
 size = 10
 check = "cargo test -p kapel handindiff"
 what = """Make SIZE_STEP of crates/kapel-wire/src/sizegate.rs public (the module too if needed) and use it in crates/kapel/src/handindiff.rs instead of the literal "unit size". Behaviour does not change; existing tests keep passing."""
+
+# ---------- cut of U-3223 by the center: over size: about 196 added lines. U-3223 dropped; its draft is on unit/U-3223.
+
+[[unit]]
+id = "U-3229"
+item = "P-099"
+title = "pyuv.rs: the venv, lock, log and done-mark code as shared helpers"
+deps = ["U-3222"]
+files = ["crates/kapel-runs/src/pyuv.rs"]
+size = 80
+check = "cargo test -p kapel-runs"
+what = """pyuv.rs only: extract the shared venv, lock, log, done-mark and step code into pub(crate) helpers as in the draft (claim, unmade, is_done, done, fresh, system_python and the step runner). No behaviour change, the lock keeping of uv.lock included; the existing tests stay green."""
+
+[[unit]]
+id = "U-3230"
+item = "P-099"
+title = "venv and pip install route for a project without uv or without pyproject.toml"
+deps = ["U-3229"]
+files = ["crates/kapel-runs/src/pylist.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """New module pylist.rs of kapel-runs as in the draft: `sync`, using pyreqs.rs and the helpers of pyuv.rs: python3 -I -m venv and pip --isolated install --only-binary=:all: -r when uv is not on the host path; uv venv and uv pip install --only-binary :all: when uv is there but there is no pyproject.toml; a project with pyproject.toml and uv goes to pyuv::sync. Fake-runner test of both routes. Under 150 added lines."""
+
+[[unit]]
+id = "U-3231"
+item = "P-099"
+title = "A real install of a local wheel through the pip route"
+deps = ["U-3230"]
+files = ["crates/kapel-runs/src/pylist.rs"]
+size = 70
+check = "cargo test -p kapel-runs"
+what = """A test in pylist.rs that runs the real pip route (and the real uv route when uv is found, also in the home's .local/bin) on a project with only a requirements.txt naming a wheel inside it, which the test writes itself; no network. Skip with a note only when the needed program is absent (python3 without venv or pip included). Fix what the real run shows broken in the command lines."""
