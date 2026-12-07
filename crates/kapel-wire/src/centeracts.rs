@@ -44,6 +44,9 @@ pub struct Violated {
     pub rule: String,
     pub place: String,
     pub who: String,
+    /// The new text of a rule that cannot be checked mechanically; given with `reason` or not at all.
+    pub clarified: Option<String>,
+    pub reason: Option<String>,
 }
 
 /// What the center does besides its decision.
@@ -66,7 +69,13 @@ pub(crate) fn not_helped(body: &str) -> Result<Act, String> {
 
 /// Reads the JSON object of a `VIOLATION:` line.
 pub(crate) fn violation(body: &str) -> Result<Act, String> {
-    object("VIOLATION", body).map(Act::Violation)
+    let found: Violated = object("VIOLATION", body)?;
+    let filled = |text: &String| !text.trim().is_empty();
+    match (&found.clarified, &found.reason) {
+        (None, None) => Ok(Act::Violation(found)),
+        (Some(text), Some(why)) if filled(text) && filled(why) => Ok(Act::Violation(found)),
+        _ => Err("a VIOLATION line takes clarified and reason together, none blank, or neither".to_string()),
+    }
 }
 
 /// Applies the acts of the case `cause` in order; a value already in force and a mark already recorded for the
@@ -112,7 +121,13 @@ fn mark_once(core: &mut Core, project: &str, cause: u64, mark: &NotHelped) -> Re
 }
 
 fn violated_once(core: &mut Core, project: &str, plan: &PlanFile, found: &Violated) -> Result<(), ApplyError> {
-    let Violated { rule, place, who } = found;
+    let Violated {
+        rule,
+        place,
+        who,
+        clarified,
+        reason,
+    } = found;
     let events = core.events_after(0);
     let store = systems_from_journal(events).map_err(|e| ApplyError::Failed(format!("{e:?}")))?;
     let entry = current_system(project, events).and_then(|name| store.get(&name));
@@ -140,9 +155,15 @@ fn violated_once(core: &mut Core, project: &str, plan: &PlanFile, found: &Violat
     if recorded {
         return Ok(());
     }
+    let how = match (clarified, reason) {
+        (Some(text), Some(why)) => Checkability::NotMechanical {
+            clarified_text: text.clone(),
+            reason: why.clone(),
+        },
+        _ => Checkability::Mechanical,
+    };
     core.batch(|core| {
-        record_one(core, project, plan, plan.wave, &violation, &Checkability::Mechanical)
-            .map_err(|e| ApplyError::Failed(e.to_string()))
+        record_one(core, project, plan, plan.wave, &violation, &how).map_err(|e| ApplyError::Failed(e.to_string()))
     })
 }
 
@@ -316,6 +337,25 @@ mod tests {
             "{got:?}"
         );
         assert_eq!(core.events_after(0).len(), before);
+        Ok(())
+    }
+
+    #[test]
+    fn a_clarified_violation_adds_no_item_and_half_a_pair_is_refused() -> R {
+        let (_dir, mut core) = project("clarified")?;
+        let line = ANSWER_FORMAT
+            .lines()
+            .find(|l| l.starts_with("VIOLATION:") && l.contains("clarified"));
+        let acts = split_lines(line.ok_or("no example")?)?.3;
+        apply(&mut core, "p", &plan()?, 1, &acts).map_err(|e| format!("{e:?}"))?;
+        let events = core.events_after(0).iter().map(|r| r.event());
+        assert_eq!(events.filter(|e| e.kind == "rule_clarified").count(), 1);
+        assert!(rule_items(core.events_after(0), "p").is_empty());
+        for half in ["\"clarified\":\"new text\"", "\"reason\":\"judgement\""] {
+            let line = format!("VIOLATION: {{\"rule\":\"no-unwrap\",\"place\":\"a.rs\",\"who\":\"executor\",{half}}}");
+            let got = split_lines(&line).err();
+            assert!(got.as_ref().is_some_and(|e| e.contains("together")), "{got:?}");
+        }
         Ok(())
     }
 }
