@@ -35152,7 +35152,7 @@ what = """New module crates/kapel/src/handindiff.rs. A small desk `DiffDesk` kee
 id = "U-3180"
 item = "P-051"
 title = "R-050: a hand-in passes the diff checks before any review starts"
-deps = ["U-3179"]
+deps = ["U-3195"]
 files = ["crates/kapel/src/feed.rs", "crates/kapel/tests/diff_handin.rs"]
 size = 100
 check = "cargo test -p kapel"
@@ -35299,3 +35299,25 @@ files = ["crates/kapel-wire/src/mergerun.rs"]
 size = 50
 check = "cargo test -p kapel-wire mergerun"
 what = """Two small points of the dirty checkout code in mergerun.rs. (1) With the git setting status.showStash on and a stash present, porcelain v2 status prints a header line starting with '#', which is read as a file path: skip such lines; test it with that setting in the test repository. (2) The check for untracked files lists every untracked and ignored file of the checkout on each ask, which is slow with a large build folder: pass the asked paths to git as literal pathspecs. Also test that the error text names the first 10 files and then how many more."""
+
+# ---------- cut of U-3179 by the center: over size: 156 added lines. U-3179 dropped; its draft is on unit/U-3179.
+
+[[unit]]
+id = "U-3194"
+item = "P-051"
+title = "R-050: after the diff checks a commit passes, goes back once, or is a red attempt"
+deps = ["U-3177", "U-3178"]
+files = ["crates/kapel/src/handindiff.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel handindiff"
+what = """New module crates/kapel/src/handindiff.rs with DiffDesk and DiffAnswer: Pass when all diff steps are green or the checks cannot be read (a line on stderr); SendBack (message naming the failed steps and their findings, asking to fix, commit all work and end the turn) for the first red of an open session; Red(Signal::DiffRed) for a later red or a closed session. The session is the &str session number the feed uses, not a number type. Tests for these answers on a small real repository."""
+
+[[unit]]
+id = "U-3195"
+item = "P-051"
+title = "R-054: weakened tests alone still reach the review, and a size send back names the limit"
+deps = ["U-3194"]
+files = ["crates/kapel/src/handindiff.rs"]
+size = 40
+check = "cargo test -p kapel handindiff"
+what = """In crates/kapel/src/handindiff.rs: after the send back (or for a closed session), a red of only the weakened tests step (codegate TESTS_STEP) answers Pass, because the separate review of R-054 judges it and needs the reviewer to start. The send back message of a red unit size step says the limit of added code lines from the plan settings, as that step records no findings. Tests for both."""
