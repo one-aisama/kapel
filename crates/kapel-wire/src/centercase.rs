@@ -11,10 +11,20 @@ use kapel_model::UnitStatus;
 use kapel_plan::{ItemOutcome, PlanFile};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 /// The event kinds after which a session asks nothing any more.
 const SESSION_ENDS: [&str; 3] = ["session_result", "session_dropped", "session_start_rejected"];
+
+/// The give-out conditions that only a change of the plan lifts.
+const FIXED_CONDITIONS: [&str; 6] = [
+    "size",
+    "own_size_limit",
+    "file_list",
+    "check",
+    "requirement_link",
+    "contract_or_stub",
+];
 
 /// Why a unit waits for the center.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +55,8 @@ pub enum CaseKind {
     DeclinedVersion,
     /// A unit in the list behind a dependency that was dropped or deferred: it would wait for ever (R-031).
     DependencyDropped,
+    /// A unit in the list that the give-out check refuses for a condition that waiting cannot change (R-035).
+    GiveOutRefused,
 }
 
 impl CaseKind {
@@ -66,6 +78,7 @@ impl CaseKind {
             Self::SafetyNet => "safety_net",
             Self::DeclinedVersion => "declined_version",
             Self::DependencyDropped => "dependency_dropped",
+            Self::GiveOutRefused => "give_out_refused",
         }
     }
 }
@@ -113,7 +126,13 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
             });
             cases.find(|case| !handled(case))
         };
-        first.or_else(behind).or_else(|| {
+        let refused = || {
+            let status = state.status_in(project, &u.id);
+            let listed = matches!(status, Some(UnitStatus::InList | UnitStatus::WaitsSlot));
+            let case = listed.then(|| refused_case(events, project, &u.id)).flatten();
+            case.filter(|case| !handled(case))
+        };
+        first.or_else(behind).or_else(refused).or_else(|| {
             let mut own = no_rules.iter().filter(|case| case.unit == u.id);
             own.find(|case| !handled(case)).cloned()
         })
@@ -245,6 +264,32 @@ fn deferral(events: &[Recorded], project: &str, item: &str) -> Option<u64> {
     latest.filter(|(o, _)| *o == ItemOutcome::Defer).map(|(_, seq)| seq)
 }
 
+/// The conditions of a give-out refusal that waiting cannot change, each with its recorded reason.
+pub(crate) fn fixed_conditions(e: &Event) -> BTreeMap<&str, &str> {
+    let list = |key| e.data.as_ref().and_then(|d| d.get(key)).and_then(Value::as_array);
+    let named = list("conditions").into_iter().flatten();
+    let pairs = named.zip(list("reasons").into_iter().flatten());
+    let texts = pairs.filter_map(|(c, why)| Some((c.as_str()?, why.as_str()?)));
+    texts.filter(|(c, _)| FIXED_CONDITIONS.contains(c)).collect()
+}
+
+/// The case of the unit's latest refusal, handled or not; its seq is that of the first refusal
+/// with the same set of fixed conditions, so one set makes one case.
+fn refused_case(events: &[Recorded], project: &str, unit: &str) -> Option<Case> {
+    let ours = events
+        .iter()
+        .map(Recorded::event)
+        .filter(|e| e.kind == "give_out_refused" && e.project == project && e.unit.as_deref() == Some(unit));
+    let set = |e| fixed_conditions(e).into_keys().collect::<Vec<_>>();
+    let now = set(ours.clone().next_back()?);
+    let first = ours.clone().find(|e| !now.is_empty() && set(e) == now)?;
+    Some(Case {
+        unit: unit.to_string(),
+        kind: CaseKind::GiveOutRefused,
+        seq: first.seq,
+    })
+}
+
 /// For each tool, its first request under no rule in a unit of the plan, handled or not (R-006).
 fn no_rules(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case> {
     let mut tools = HashSet::new();
@@ -373,6 +418,8 @@ fn last_seq(events: &[Recorded], wanted: impl Fn(&Event) -> bool) -> Option<u64>
 mod tests {
     use super::*;
     use crate::base::draft_in;
+    use crate::centeranswer::Part;
+    use crate::centercutapply::apply_cut;
     use crate::centerfacts::case_prompt;
     use crate::runevents::{record_run_finished, record_run_queued, record_run_started};
     use crate::status::{record_move_in, status_event_in};
@@ -836,6 +883,56 @@ unit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,deps=['U-2','U-3']},
         moves(&mut core, "U-3", &[InList, Running])?;
         let late = json!({"item": "Q", "outcome": "defer"});
         note(&mut core, "item_outcome", "kapel", "", late)?;
+        assert!(found(&core).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_unit_refused_for_a_fixed_condition_is_one_case_per_set_and_can_be_cut() -> R {
+        let (_dir, mut core) = journal("giveout")?;
+        let text = "wave=1\nunit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,check='cargo test'}]";
+        let plan = parse_plan(text).map_err(|e| format!("{e:?}"))?;
+        let found = |core: &Core| open_cases(core.events_after(0), "kapel", &plan);
+        let refuse = |core: &mut Core, conditions: &[&str]| {
+            let reasons: Vec<String> = conditions.iter().map(|c| format!("why {c}")).collect();
+            let data = json!({"conditions": conditions, "reasons": reasons});
+            note(core, "give_out_refused", "kapel", "U-1", data)
+        };
+        let decide = |core: &mut Core, seq| -> R {
+            let mut event = draft_in("kapel", "center_decision", Role::Center, Some("U-1"), json!({}));
+            event.cause = Some(seq);
+            core.record(event)?;
+            Ok(())
+        };
+        moves(&mut core, "U-1", &[InList])?;
+        refuse(&mut core, &["own_base", "unclear", "env_version"])?;
+        assert!(found(&core).is_empty());
+        let size = refuse(&mut core, &["size", "own_base"])?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::GiveOutRefused,
+            seq: size,
+        };
+        assert_eq!(found(&core), std::slice::from_ref(&case));
+        let facts = case_prompt(core.events_after(0), "kapel", &plan, &case, &[], "/code");
+        assert!(facts.contains("size: why size\n"), "{facts}");
+        assert!(facts.contains("cut, withdraw or ask"), "{facts}");
+        assert!(!facts.contains("why own_base"), "{facts}");
+        decide(&mut core, size)?;
+        refuse(&mut core, &["size", "unclear"])?;
+        assert!(found(&core).is_empty());
+        let more = refuse(&mut core, &["size", "file_list"])?;
+        assert_eq!(
+            found(&core),
+            [Case {
+                seq: more,
+                ..case.clone()
+            }]
+        );
+        let part = json!({"title": "t", "what": "w", "files": ["a.rs"], "size": 1, "check": ""});
+        let parts: Vec<Part> = serde_json::from_value(json!([part, part]))?;
+        let case = Case { seq: more, ..case };
+        apply_cut(&mut core, "kapel", "s", &plan, &case, "too big", &parts).map_err(|e| format!("{e:?}"))?;
         assert!(found(&core).is_empty());
         Ok(())
     }
