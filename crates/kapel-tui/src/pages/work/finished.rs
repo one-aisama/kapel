@@ -1,8 +1,8 @@
-//! The page of a finished work: title, state, finish date, merge commit, attempt and journal (R-127).
+//! The page of a finished work: title, state, finish date, merge commit, full run, attempt and journal (R-050, R-127).
 
 use super::{attempt, journal};
 use crate::app::App;
-use crate::data::card::DoneWork;
+use crate::data::card::{DoneWork, FullRun};
 use crate::draw::rows::kv;
 use crate::draw::view::{View, hints};
 use crate::pages::card::structure::outcome_label;
@@ -14,12 +14,29 @@ pub(super) fn find(app: &App, project: &str, work: &str) -> Option<DoneWork> {
     structure.done.into_iter().find(|d| d.unit == work)
 }
 
+/// The result of the full run with its number, or that none has run.
+fn run_text(full_run: Option<FullRun>) -> String {
+    let Some(taken) = full_run else {
+        return t("card.detail_not_run");
+    };
+    let result = t(if taken.green {
+        "card.detail_run_green"
+    } else {
+        "card.detail_run_red"
+    });
+    match taken.run {
+        Some(run) => format!("{result}, #{run}"),
+        None => format!("{result}, {}", t("card.detail_run_reused")),
+    }
+}
+
 /// The page of the finished work: opening the attempt and going back are offered.
 pub(super) fn view(app: &App, project: &str, done: &DoneWork) -> View {
     let merged = app.source.merge_state(project).map(|m| m.merged);
     let found = merged.into_iter().flatten().find(|m| m.unit == done.unit);
     let commit = found
-        .and_then(|m| m.commit)
+        .as_ref()
+        .and_then(|m| m.commit.clone())
         .unwrap_or_else(|| t("card.detail_no_commit"));
     let mut rows = vec![
         kv(&t("card.detail_title"), &done.name),
@@ -27,6 +44,8 @@ pub(super) fn view(app: &App, project: &str, done: &DoneWork) -> View {
         kv(&t("card.detail_finished"), &done.date),
         kv(&t("card.detail_merge"), commit),
     ];
+    let run = found.map(|m| run_text(m.full_run));
+    rows.extend(run.map(|text| kv(&t("card.detail_full_run"), text)));
     let current = app.source.attempt(project, &done.unit);
     rows.extend(current.iter().flat_map(attempt::lines));
     let events = app.source.unit_journal(project, &done.unit);
@@ -70,6 +89,7 @@ mod tests {
                 unit: "U-1".into(),
                 commit: Some("c0ffee1".into()),
                 at: "01.12".into(),
+                full_run: None,
             };
             Some(MergeState {
                 merged: vec![merged],
@@ -109,6 +129,7 @@ mod tests {
         let shown = values(&view(&app, "shop-bot", &done));
         let expected = ["Message templates", &t("card.work_done"), "12.11", "a1f3c09"];
         assert_eq!(shown[..4], expected);
+        assert_eq!(shown[4], format!("{}, #41", t("card.detail_run_green")));
         assert!(find(&app, "shop-bot", "deals-report").is_none());
     }
 
@@ -129,6 +150,18 @@ mod tests {
         let shown = values(&view(&app, "crm-sync", &done));
         assert_eq!(shown[1], t("card.work_postponed"));
         assert_eq!(shown[3], t("card.detail_no_commit"));
+    }
+
+    #[test]
+    fn a_full_run_shows_its_result_and_number_or_reuse() {
+        let red = FullRun {
+            green: false,
+            run: Some(3),
+        };
+        assert_eq!(run_text(Some(red)), format!("{}, #3", t("card.detail_run_red")));
+        let reused = FullRun { green: true, run: None };
+        let expected = format!("{}, {}", t("card.detail_run_green"), t("card.detail_run_reused"));
+        assert_eq!(run_text(Some(reused)), expected);
     }
 
     macro_rules! stub_areas {
@@ -191,8 +224,9 @@ mod tests {
             .map(|c| c.text.as_str())
             .collect();
         assert_eq!(values(&view(&app, "p", &done))[3], "c0ffee1");
-        assert_eq!(texts[4], t("processes.unit_journal_head"));
-        assert_eq!(texts[5], "09:00");
-        assert_eq!(texts[6], t("processes.unit_journal_older"));
+        assert_eq!(values(&view(&app, "p", &done))[4], t("card.detail_not_run"));
+        assert_eq!(texts[5], t("processes.unit_journal_head"));
+        assert_eq!(texts[6], "09:00");
+        assert_eq!(texts[7], t("processes.unit_journal_older"));
     }
 }
