@@ -3,7 +3,6 @@
 use crate::adoptfolder::adopt_unregistered;
 use crate::devload::MeasuredLoads;
 use crate::host::{Host, Launching};
-use crate::localconfig::local_config_text;
 use crate::ownersession::{OwnerProject, continue_owner, launch_owner};
 use crate::ownersessionssh::{
     Far, continuation_launching_ssh, continue_owner_ssh, launch_owner_ssh, owner_launching_ssh,
@@ -34,7 +33,7 @@ use kapel_plan::PlanFile;
 use kapel_project::archive::archived;
 use kapel_project::projectfolders::project_folders;
 use kapel_runs::list::RunList;
-use kapel_runs::local::parse_limiter;
+use kapel_runs::local::Limiter;
 use kapel_sessions::brief_of;
 use kapel_sessions::{NewSession, OwnerReply, Registry, SessionRecord};
 use kapel_wire::planrebuild::from_journal;
@@ -147,6 +146,8 @@ pub struct HostLive {
     loads: MeasuredLoads,
     /// The command `claude` and the config text the connect checks this device with; without them it is not checked.
     local_check: Option<(String, String)>,
+    /// The run limiter of the local config, read at start; the release checks of a version answer go through it.
+    limiter: Limiter,
 }
 
 impl HostLive {
@@ -162,12 +163,19 @@ impl HostLive {
             outside: None,
             loads: MeasuredLoads::default(),
             local_check: None,
+            limiter: Limiter::default(),
         }
     }
 
     /// Has this device checked again on connect, as at the first start, with `claude` and `config_text` (R-062).
     pub fn with_local_check(mut self, claude: String, config_text: String) -> HostLive {
         self.local_check = Some((claude, config_text));
+        self
+    }
+
+    /// Gives the run limiter the full runner is built with (R-152).
+    pub fn with_limiter(mut self, limiter: Limiter) -> HostLive {
+        self.limiter = limiter;
         self
     }
 
@@ -722,11 +730,7 @@ impl Live for HostLive {
         };
         let files = load_project_or(folder, |name| from_journal(core.events_after(0), name));
         let files = files.map_err(Refusal::Refused)?;
-        // The same key of the local config that the full runner's limiter is built from.
-        let config = local_config_text(&|name| std::env::var(name).ok()).map_err(Refusal::Refused)?;
-        let limiter =
-            parse_limiter(&config).map_err(|e| Refusal::Refused(format!("the limiter of the local config: {e}")))?;
-        answer_version(core, &files.file, &files.repo, version, &limiter).map_err(Refusal::Refused)?;
+        answer_version(core, &files.file, &files.repo, version, &self.limiter).map_err(Refusal::Refused)?;
         Ok(())
     }
 
@@ -795,6 +799,13 @@ mod tests {
     use kapel_wire::planjournal::record_plan_file;
     use kapel_wire::runevents::record_run_queued_with;
     use std::time::{Duration, Instant};
+    #[cfg(target_os = "linux")]
+    use {
+        crate::wire_versions::tests::with_system,
+        kapel_wire::versions::publish_version_noted,
+        kapel_wire::word::record_word,
+        kapel_word::{OwnerWord, Subject, Verdict, WordKind},
+    };
 
     /// A stand-in script that asks a question on a user message and answers each reply with an echo.
     const ASKING: &str = concat!(
@@ -1045,6 +1056,42 @@ mod tests {
         assert!(matches!(&malformed, Err(Refusal::Refused(text)) if text.contains("not a version number")));
         std::fs::remove_file(repo.join("plan.toml"))?;
         assert_eq!(live.plan("demo"), None);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_busy_limiter_releases_nothing_on_a_version_answer() -> Result<(), Box<dyn std::error::Error>> {
+        let (dir, repo) = sample("pagesbusy")?;
+        let git = "git init -q -b main && git -c user.name=t -c user.email=t@localhost \
+            -c commit.gpgsign=false commit -qm work --allow-empty && git rev-parse HEAD";
+        let made = std::process::Command::new("sh")
+            .current_dir(&repo)
+            .args(["-c", git])
+            .output()?;
+        assert!(made.status.success(), "{made:?}");
+        let commit = String::from_utf8(made.stdout)?.trim().to_owned();
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        with_system(&mut core, "demo", "stable", "#kapel step: release\ntrue")?;
+        let version = publish_version_noted(&mut core, "demo", &commit, &[], &[])?;
+        let subject = Subject {
+            project: "demo".into(),
+            target: version.to_string(),
+        };
+        let yes = Some(Verdict::Yes);
+        let word = OwnerWord::new(WordKind::Version, "yes".into(), subject, 1, yes, None, None);
+        record_word(&mut core, &word.map_err(|e| format!("{e:?}"))?)?;
+        let busy = Limiter {
+            prefix: ["sh", "-c", "exit 78"].map(str::to_owned).to_vec(),
+            ..Limiter::default()
+        };
+        let mut live = HostLive::new(Arc::new(Host::new()?))
+            .with_project("demo".into(), repo)
+            .with_limiter(busy);
+        let before = core.events_after(0).len();
+        let answered = live.version_answered(&mut core, "demo", &version.to_string());
+        assert!(matches!(&answered, Err(Refusal::Refused(text)) if text.contains("The limiter is busy")));
+        assert_eq!(core.events_after(0).len(), before);
         Ok(())
     }
 
