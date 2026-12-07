@@ -119,7 +119,7 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
         });
         let behind = || {
             let dead = dead_deps(events, project, &known, &u.id).into_iter();
-            let mut cases = dead.map(|(_, seq)| Case {
+            let mut cases = dead.map(|(_, seq, _)| Case {
                 unit: u.id.clone(),
                 kind: CaseKind::DependencyDropped,
                 seq,
@@ -220,9 +220,15 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
         .collect()
 }
 
-/// The dependencies that keep a unit in the list for ever, each with the seq of the event that dropped it or
-/// deferred its item; `plan` has the cuts applied, so that a cut dependency stands as its last part (R-031).
-pub(crate) fn dead_deps(events: &[Recorded], project: &str, plan: &PlanFile, unit: &str) -> Vec<(String, u64)> {
+/// The dependencies that keep a unit in the list for ever, each with the seq of the event that made it so and
+/// the fact about it; `plan` has the cuts applied, so that a cut dependency stands as its last part (R-031).
+/// An unknown dependency or a cycle has the seq of the last wait on the unit or on it, else 0.
+pub(crate) fn dead_deps(
+    events: &[Recorded],
+    project: &str,
+    plan: &PlanFile,
+    unit: &str,
+) -> Vec<(String, u64, &'static str)> {
     let state = State::from_events(events);
     // As in give-out: a deferral holds back only a unit that still waits.
     let waiting = |id: &str| {
@@ -234,7 +240,39 @@ pub(crate) fn dead_deps(events: &[Recorded], project: &str, plan: &PlanFile, uni
     let Some(own) = plan.units.iter().find(|u| u.id == unit).filter(|_| waiting(unit)) else {
         return Vec::new();
     };
+    // Whether the waiting units lead from the dependency back to itself.
+    let cyclic = |start: &str| {
+        let mut seen = HashSet::new();
+        let mut open = vec![start];
+        while let Some(id) = open.pop() {
+            let found = plan.units.iter().find(|u| u.id == id).filter(|_| waiting(id));
+            for next in found.iter().flat_map(|u| &u.deps) {
+                if next == start {
+                    return true;
+                }
+                if seen.insert(next) {
+                    open.push(next);
+                }
+            }
+        }
+        false
+    };
+    let waited = |dep: &str| {
+        let seq = last_seq(events, |e| {
+            let about = e.unit.as_deref().is_some_and(|u| u == unit || u == dep);
+            let wait = e.data.as_ref().is_some_and(|d| d["outcome"] == "wait");
+            e.kind == "center_decision" && e.project == project && about && wait
+        });
+        seq.unwrap_or(0)
+    };
     let dead = own.deps.iter().filter_map(|dep| {
+        let unknown = state.status_in(project, dep).is_none() && !plan.units.iter().any(|u| u.id == *dep);
+        if unknown {
+            return Some((dep.clone(), waited(dep), "unknown dependency"));
+        }
+        if cyclic(dep) {
+            return Some((dep.clone(), waited(dep), "dependency cycle"));
+        }
         let seq = match state.status_in(project, dep) {
             Some(UnitStatus::Done | UnitStatus::Merged) => None,
             Some(UnitStatus::Dropped) => last_seq(events, |e| {
@@ -247,7 +285,7 @@ pub(crate) fn dead_deps(events: &[Recorded], project: &str, plan: &PlanFile, uni
             }
             _ => None,
         };
-        Some((dep.clone(), seq?))
+        Some((dep.clone(), seq?, "dropped or deferred"))
     });
     dead.collect()
 }
@@ -884,6 +922,39 @@ unit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,deps=['U-2','U-3']},
         let late = json!({"item": "Q", "outcome": "defer"});
         note(&mut core, "item_outcome", "kapel", "", late)?;
         assert!(found(&core).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn an_unknown_dependency_or_a_cycle_is_a_case_but_a_cut_dependency_is_not() -> R {
+        let (_dir, mut core) = journal("dependency-unknown")?;
+        let text = "wave=1
+unit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,deps=['U-9']},\
+{id='U-2',item='P',title='t',what='w',files=[],size=1,deps=['U-3']},\
+{id='U-3',item='P',title='t',what='w',files=[],size=1,deps=['U-2']},\
+{id='U-4',item='P',title='t',what='w',files=[],size=1,deps=['U-5']},\
+{id='U-5',item='P',title='t',what='w',files=[],size=1}]";
+        let plan = parse_plan(text).map_err(|e| format!("{e:?}"))?;
+        let part = json!({"title": "t", "what": "w", "files": [], "size": 1, "check": "c"});
+        let cut = json!({"outcome": "cut", "ids": ["U-5-1"], "parts": [part]});
+        note(&mut core, "center_decision", "kapel", "U-5", cut)?;
+        let found = open_cases(core.events_after(0), "kapel", &plan);
+        let units: Vec<&str> = found.iter().map(|c| c.unit.as_str()).collect();
+        assert_eq!(units, ["U-1", "U-2", "U-3"]);
+        let facts = [
+            "U-9: unknown dependency",
+            "U-3: dependency cycle",
+            "U-2: dependency cycle",
+        ];
+        for (case, fact) in found.iter().zip(facts) {
+            assert_eq!(case.kind, CaseKind::DependencyDropped);
+            let prompt = case_prompt(core.events_after(0), "kapel", &plan, case, &[], "/code");
+            assert!(prompt.contains(fact), "{prompt}");
+        }
+        // A cycle through a unit that already runs will end.
+        moves(&mut core, "U-3", &[InList, Running])?;
+        let left = open_cases(core.events_after(0), "kapel", &plan);
+        assert!(left.iter().all(|c| c.unit == "U-1"), "{left:?}");
         Ok(())
     }
 

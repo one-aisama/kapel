@@ -208,20 +208,32 @@ fn declined_part(events: &[Recorded], case: &Case) -> String {
     )
 }
 
-/// The dependency that was dropped or deferred behind a unit, and what to decide (R-031).
+/// The dead dependency behind a unit, and what to decide (R-031).
 fn dependency_part(events: &[Recorded], project: &str, plan: &PlanFile, case: &Case) -> String {
     if case.kind != CaseKind::DependencyDropped {
         return String::new();
     }
     let view = with_outcomes(&with_cuts(plan, events, project), events, project);
     let dead = dead_deps(events, project, &view, &case.unit).into_iter();
-    let names: Vec<String> = dead.filter(|(_, seq)| *seq == case.seq).map(|(dep, _)| dep).collect();
-    format!(
-        "Unit {} waits for {}, which is dropped or deferred: it would stay blocked for ever.\n\
-         Decide: withdraw, cut or ask.\n",
-        case.unit,
-        names.join(", ")
-    )
+    let (gone, broken): (Vec<_>, Vec<_>) = dead
+        .filter(|(_, seq, _)| *seq == case.seq)
+        .partition(|(_, _, fact)| *fact == "dropped or deferred");
+    let mut text = String::new();
+    if !gone.is_empty() {
+        let names: Vec<String> = gone.into_iter().map(|(dep, _, _)| dep).collect();
+        text += &format!(
+            "Unit {} waits for {}, which is dropped or deferred: it would stay blocked for ever.\n",
+            case.unit,
+            names.join(", ")
+        );
+    }
+    for (dep, _, fact) in broken {
+        text += &format!(
+            "Unit {} waits for {dep}: {fact}; it would stay blocked for ever.\n",
+            case.unit
+        );
+    }
+    text + "Decide: withdraw, cut or ask.\n"
 }
 
 /// The fixed conditions that the give-out check refused a unit for, and what to decide (R-035).
