@@ -1,8 +1,9 @@
 //! The rows of the connect and systems pages, folded from the journal (R-120, R-136, R-137, R-138).
 
+use kapel_core::pages::Refusal;
 use kapel_device::DeviceCard;
 use kapel_journal::Recorded;
-use kapel_link::{ConnectionRecordRow, ConnectionRow, DeviceRow, SystemRow};
+use kapel_link::{ConnectionRecordRow, ConnectionRow, DeviceDraft, DeviceRow, SystemRow};
 use kapel_project::{connections::project_connections, systemuse::users_of};
 use kapel_sessions::Registry;
 use kapel_system::connection::Connections;
@@ -50,6 +51,21 @@ pub fn devices(events: &[Recorded], cards: &[DeviceCard]) -> Vec<DeviceRow> {
         }
     };
     states.into_iter().map(row).collect()
+}
+
+/// Refuses a new device form with a blank field.
+pub(crate) fn filled(draft: &DeviceDraft) -> Result<(), Refusal> {
+    let fields = [
+        ("name", &draft.name),
+        ("address", &draft.address),
+        ("user", &draft.user),
+        ("key file path", &draft.key_path),
+        ("work folder", &draft.work_folder),
+    ];
+    match fields.iter().find(|(_, value)| value.trim().is_empty()) {
+        Some((field, _)) => Err(Refusal::Refused(format!("the {field} is blank"))),
+        None => Ok(()),
+    }
 }
 
 /// Whether `harness` on `device` cannot be used: the latest check of the device `local` found no Claude Code there.
@@ -154,10 +170,10 @@ pub fn systems(events: &[Recorded]) -> Result<Vec<SystemRow>, String> {
 mod tests {
     use super::*;
     use crate::backend::Backend;
-    use crate::live::NoLive;
+    use crate::live::{Job, Live, NoLive};
     use kapel_core::core::Core;
-    use kapel_core::pages::{Pages, Refusal};
-    use kapel_link::{Action, Page, Query};
+    use kapel_core::pages::Pages;
+    use kapel_link::{Action, DeviceCheck, Page, Query};
     use kapel_project::connections::CONNECTIONS_SET;
     use kapel_system::connection::{Connection, added_event};
     use kapel_system::envlink::{LinkKind, link_event};
@@ -403,6 +419,67 @@ mod tests {
             row("a", "claude_code", "login-a", "d1", false),
         ];
         assert_eq!(connection_records(core.events_after(0), "p"), expected);
+        Ok(())
+    }
+
+    /// A stand-in probe that answers the drafted name as the processor.
+    struct Probe;
+
+    fn found(draft: &DeviceDraft) -> DeviceCheck {
+        DeviceCheck {
+            os: "linux".into(),
+            memory_mib: 2048,
+            processor: draft.name.clone(),
+            programs: vec!["git".into()],
+        }
+    }
+
+    impl Live for Probe {
+        fn check_device(&mut self, draft: &DeviceDraft) -> Result<DeviceCheck, Refusal> {
+            Ok(found(draft))
+        }
+
+        fn check_device_job(&mut self, draft: &DeviceDraft) -> Option<Job<Result<DeviceCheck, Refusal>>> {
+            let check = found(draft);
+            Some(Box::new(move || Ok(check)))
+        }
+    }
+
+    #[test]
+    fn a_filled_draft_is_probed_and_a_blank_field_is_refused() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-check-device-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut backend = Backend::new(Probe);
+        let draft = DeviceDraft {
+            name: "n".into(),
+            address: "a".into(),
+            user: "u".into(),
+            key_path: "k".into(),
+            work_folder: "w".into(),
+        };
+        let query = Query::CheckDevice { draft: draft.clone() };
+        let expected = Ok(Page::DeviceCheck(found(&draft)));
+        assert_eq!(backend.page_at(&core, &query, 0), expected);
+        let later = backend.later_at(&core, &query).ok_or("no later page")?;
+        assert_eq!(later(), expected);
+        let none = Backend::new(NoLive).page_at(&core, &query, 0);
+        assert!(matches!(none, Err(Refusal::Unavailable(_))), "{none:?}");
+        let blanks: [fn(&mut DeviceDraft); 5] = [
+            |d| d.name.clear(),
+            |d| d.address = " ".into(),
+            |d| d.user.clear(),
+            |d| d.key_path.clear(),
+            |d| d.work_folder.clear(),
+        ];
+        for blank in blanks {
+            let mut draft = draft.clone();
+            blank(&mut draft);
+            let query = Query::CheckDevice { draft };
+            assert!(backend.later_at(&core, &query).is_none());
+            let refused = backend.page_at(&core, &query, 0);
+            assert!(matches!(refused, Err(Refusal::Refused(_))), "{refused:?}");
+        }
         Ok(())
     }
 }
