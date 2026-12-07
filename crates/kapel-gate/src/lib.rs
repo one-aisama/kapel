@@ -7,6 +7,7 @@ pub mod fixsize;
 pub mod fmtoff;
 pub mod fork;
 pub mod knownred;
+pub mod lintscope;
 pub mod mark;
 pub mod path;
 pub mod place;
