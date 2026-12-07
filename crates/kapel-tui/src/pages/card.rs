@@ -34,7 +34,11 @@ type Hints = &'static [(&'static str, &'static str)];
 const OWN_HINTS: [Hints; 7] = [
     &[("↑↓", "card.hint_scroll")],
     &[("↑↓", "card.hint_select"), ("Enter", "card.hint_session")],
-    &[("↑↓", "card.hint_select"), ("Enter", "card.hint_work")],
+    &[
+        ("↑↓", "card.hint_select"),
+        ("Enter", "card.hint_work"),
+        ("v", "card.hint_view"),
+    ],
     &[("↑↓", "card.hint_select"), ("Enter", "card.hint_job")],
     &[("↑↓", "card.hint_scroll")],
     &[

@@ -41,6 +41,14 @@ impl Live {
         Ok(())
     }
 
+    /// Sends the new view the owner asks for.
+    pub(super) fn change_view(&mut self, project: &str, text: &str) -> Result<(), Refusal> {
+        self.act(&Action::ChangeView {
+            project: project.to_owned(),
+            text: text.to_owned(),
+        })
+    }
+
     /// Sends the owner's remark about the product; the work only places it in the page.
     pub(super) fn add_remark(&mut self, project: &str, _work: &str, text: &str) -> Result<(), Refusal> {
         self.act(&Action::Remark {
@@ -55,8 +63,37 @@ impl Live {
 mod tests {
     use kapel_link::{Done, LinkError};
 
+    use ratatui::crossterm::event::KeyCode;
+
     use super::*;
+    use crate::app::App;
     use crate::live::tests::live;
+    use crate::pages::Page;
+    use crate::shot::press;
+
+    #[test]
+    fn the_keys_of_the_structure_tab_send_the_view_change_and_a_blank_text_does_not() {
+        let (source, sent) = live(
+            Err(LinkError::Transport { reason: String::new() }),
+            Ok(Done { seq: None }),
+        );
+        let mut app = App::new(Box::new(source));
+        app.open(Page::Project("p".to_owned()));
+        if let Some(win) = app.win_mut() {
+            win.tab = 2;
+        }
+        let enter = [KeyCode::Char('v'), KeyCode::Char(' '), KeyCode::Enter];
+        press(&mut app, &enter);
+        assert!(sent.borrow().is_empty() && app.toast.is_none());
+        let typed = [KeyCode::Char('v'), KeyCode::Char('x'), KeyCode::Enter];
+        press(&mut app, &typed);
+        let change = Action::ChangeView {
+            project: "p".to_owned(),
+            text: "x".to_owned(),
+        };
+        assert_eq!(*sent.borrow(), [change]);
+        assert_eq!(app.toast, Some(t("card.view_sent")));
+    }
 
     #[test]
     fn a_removed_work_is_withdrawn_and_a_remark_is_sent() {

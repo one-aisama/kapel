@@ -139,6 +139,10 @@ impl CardSource for Live {
         Live::set_owner_word(self, project, work, text)
     }
 
+    fn change_view(&mut self, project: &str, text: &str) -> Result<(), Refusal> {
+        Live::change_view(self, project, text)
+    }
+
     fn card_info(&self, project: &str) -> Option<CardInfo> {
         let name = || project.to_owned();
         let Page::ProjectInfo(info) = self.page(&Query::ProjectInfo { project: name() })? else {
