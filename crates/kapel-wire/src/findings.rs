@@ -24,8 +24,8 @@ fn parse_line(line: &str) -> Option<Value> {
 }
 
 /// Records one `edit_proposed` per finding line of the review of `commit`, once per commit of the unit, up to the
-/// setting `edit_units_per_unit` over the project's whole journal; the lines beyond it are `project_note` events and raise
-/// one inbox item per unit. The ids
+/// setting `edit_units_per_unit` over the project's whole journal, counted for an original unit together with all units
+/// cut from it; the lines beyond it are `project_note` events and raise one inbox item per original unit. The ids
 /// `<unit>-F<n>` count on over the project's whole journal. For an edit unit that came from a finding (R-051), or a part cut from one, the lines
 /// are `project_note` events with ids `<unit>-<n>` instead, so no edit unit or case comes from them. The caller batches this with the gate step (R-099).
 pub(crate) fn record_findings(
@@ -42,6 +42,12 @@ pub(crate) fn record_findings(
     let events = core.events_after(0).iter().map(|r| r.event());
     let events = events.filter(|e| e.project == project);
     let lineage = cut_lineage(core.events_after(0), project, unit);
+    let root = lineage.last().copied().unwrap_or(unit).to_string();
+    let in_family = |u: &str| cut_lineage(core.events_after(0), project, u).last() == Some(&root.as_str());
+    let mut family = events
+        .clone()
+        .filter(|e| e.kind == PROPOSED_KIND && e.unit.as_deref().is_some_and(in_family))
+        .count();
     let note = events
         .clone()
         .any(|e| e.kind == "edit_unit_added" && e.unit.as_deref().is_some_and(|u| lineage.contains(&u)));
@@ -56,15 +62,16 @@ pub(crate) fn record_findings(
     if proposed.iter().chain(&notes).any(known) {
         return Ok(());
     }
-    let notice = format!("edit-notes-{project}-{unit}");
+    let notice = format!("edit-notes-{project}-{root}");
     let raised = events
         .clone()
         .any(|e| e.kind == "inbox_item_added" && e.data.as_ref().is_some_and(|d| d["id"] == json!(notice)));
     let (mut proposals, mut noted) = (proposed.len(), notes.len());
     let mut overflow = false;
     for mut data in review.lines().filter_map(parse_line) {
-        let propose = !note && proposals < limit;
+        let propose = !note && family < limit;
         let (kind, id) = if propose {
+            family += 1;
             proposals += 1;
             (PROPOSED_KIND, format!("{unit}-F{proposals}"))
         } else {
@@ -82,8 +89,8 @@ pub(crate) fn record_findings(
     }
     if overflow && !raised {
         let title =
-            format!("Review findings of {unit} went to the project's notes: the limit of edit units is reached");
-        let item = InboxItem::new(&notice, project, InboxKind::CenterQuestion, &title, unit)
+            format!("Review findings of {root} went to the project's notes: the limit of edit units is reached");
+        let item = InboxItem::new(&notice, project, InboxKind::CenterQuestion, &title, &root)
             .map_err(|e| CoreError::JournalFault(format!("{e:?}")))?;
         record_item(core, &item)?;
     }
@@ -178,6 +185,20 @@ mod tests {
         assert_eq!(counts(&core), (2, 2, 1));
         record_findings(&mut core, "web", "U-1", "def", "FINDING: a.rs | 9 | fix | test")?;
         assert_eq!(counts(&core), (2, 3, 1));
+        Ok(())
+    }
+
+    #[test]
+    fn parts_of_a_cut_unit_share_its_limit_and_inbox_item() -> R {
+        let dir = TestDir::new("findings", "family-limit")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let cut = json!({"outcome": "cut", "ids": ["U-1-1", "U-1-2"]});
+        core.record(draft_in("web", "center_decision", Role::Program, Some("U-1"), cut))?;
+        for part in ["U-1-1", "U-1-2"] {
+            record_findings(&mut core, "web", part, "abc", REVIEW)?;
+        }
+        let kinds = ["edit_proposed", "project_note", "inbox_item_added"];
+        assert_eq!(kinds.map(|k| count(&core, k)), [3, 1, 1]);
         Ok(())
     }
 
