@@ -32251,3 +32251,92 @@ files = ["crates/kapel-tui/src/live/devices.rs", "crates/kapel-tui/src/data/devi
 size = 80
 check = "cargo test -p kapel-tui"
 what = """Live in kapel-tui live/devices.rs implements check_device (Query::CheckDevice) and connect_device (Action::ConnectDevice); a refusal's words are shown by the form (pages/device_new.rs) instead of only 'refused'. Tests with the stand-in link."""
+
+# Item added by a sub-center for the center: SC-147: sessions the owner starts get the gift; center paths for settings, did-not-help marks, rule violations and counters
+[[item]]
+id = "P-090"
+title = "Owner sessions get the system's gift; the center acts on settings, checks, rules and counters"
+parent = ["R-002", "R-005", "R-087", "R-089", "R-090", "R-144", "R-155"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-090: SC-147: sessions the owner starts get the gift; center paths for settings, did-not-help marks, rule violations and counters
+
+[[unit]]
+id = "U-2913"
+item = "P-090"
+title = "Owner sessions on this device and on a Linux device get the system gift and the plan tools"
+deps = []
+files = ["crates/kapel/src/ownersession.rs", "crates/kapel/src/ownersessionssh.rs", "crates/kapel/src/centerlaunch.rs", "crates/kapel/src/pageslive.rs"]
+size = 100
+check = "cargo test -p kapel -- ownersession centerlaunch pageslive"
+what = """R-002, R-005. Today ownersession::prepare launches with the plain started.launch, so a session the owner starts or continues from the window gets no rules text, no system hooks, no subagent roles and no plan, task and result tools. Use centerlaunch::gifted_launch (system_gift plus PlanTools plus gift_args; code tools and the read guard when the folder is on this device) with owner_rules of the session's role; change gifted_launch to take the gift for started.record.role instead of the fixed center role (its present callers start center sessions, so nothing changes for them). Keep the notes it returns in the Launching and keep guard_main around its rule and the resume arguments of a continuation. The plan text: give OwnerProject a field with the brief of the project's plan (harness brief_of(plan, None)), filled by the callers in pageslive.rs from the project files they already load for the main branch. A Windows device keeps today's plain launch and records the note remoteharness::note_gift_skipped (the next unit closes that). Tests: with a stored system that has a rule and a hook, the launch built for an owner session (local, and Linux over ssh) carries --append-system-prompt with the rule and the plan text, --settings with the hook and --mcp-config; a continuation carries them too."""
+
+[[unit]]
+id = "U-2914"
+item = "P-090"
+title = "Owner sessions on a Windows device get the system gift through files"
+deps = ["U-2913"]
+files = ["crates/kapel/src/ownersession.rs", "crates/kapel/src/ownersessionssh.rs"]
+size = 90
+check = "cargo test -p kapel -- ownersession"
+what = """R-002, R-005. After the previous unit an owner session on a Windows device is still launched without its gift. A Windows executor already gets it: remoteharness.rs puts the long JSON arguments into files with winfiles::file_args and uploads them with windows_upload_all before the launcher. Do the same for owner sessions: build the gifted launch for Windows too, turn the arguments into files under the device root with a tag of the session number, upload them with the launcher in ownersessionssh Far::command (or beside it), and drop the skipped note for owner sessions. A failed upload refuses the start without quoting what ssh printed, as the launcher upload does now. Test with the stand-in ssh: the owner session on a Windows device uploads the files and its launcher names them."""
+
+[[unit]]
+id = "U-2915"
+item = "P-090"
+title = "The creation session on a Windows device gets the system gift through files"
+deps = []
+files = ["crates/kapel/src/pagescreationssh.rs"]
+size = 70
+check = "cargo test -p kapel -- pagescreationssh"
+what = """R-002, R-005. pagescreationssh::creation_launching_ssh starts a Windows creation session without the gift and records note_gift_skipped, because a cmd launcher takes no quoted JSON. A Windows executor already gets it: remoteharness.rs uses winfiles::file_args and windows_upload_all. Use gifted_launch for Windows too, put the long arguments into files under the device root with a tag of the session number, upload them before the launcher, and stop recording the skipped note on this path (leave the function itself where it is). A failed upload refuses the start without quoting what ssh printed. Test with the stand-in ssh: the files are uploaded and the launcher names them."""
+
+[[unit]]
+id = "U-2916"
+item = "P-090"
+title = "The center changes a quality setting with a reason through its answer"
+deps = []
+files = ["crates/kapel-wire/src/centeracts.rs", "crates/kapel-wire/src/centergap.rs", "crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire -- center"
+what = """R-144, R-155. override_setting has no center caller, so the rule that a quality setting is changed by the center with a reason never happens. Add an optional leading line of the center's answer, beside GAP, RESEARCH and END_WAVE: SETTING: {"name":"...","value": a text, a number or a list of words,"reason":"..."}. Put the parsing and the applying of this kind of line in a new module kapel-wire centeracts.rs (an enum of center acts that later units extend), collected by centergap::split_lines, applied in centerreply::handle_answer where gaps are recorded. Apply with declaredvalue::effective_settings of the project and declaredlog::override_setting with Actor::Center. A refusal (unknown name, value outside the list, security setting, blank reason) refuses the answer with that reason, so the session is asked again once. A value already in force is skipped, so a repeated answer records nothing twice. Describe the line in ANSWER_FORMAT of centeranswer.rs with an example that parses. Tests: a quality setting changes and is journaled with who center and the reason; a security setting and a blank reason are refused and record nothing."""
+
+[[unit]]
+id = "U-2917"
+item = "P-090"
+title = "The center marks a check as did not help through its answer"
+deps = ["U-2916"]
+files = ["crates/kapel-wire/src/centeracts.rs", "crates/kapel-wire/src/centeranswer.rs"]
+size = 80
+check = "cargo test -p kapel-wire -- center"
+what = """R-089. helpwire::mark_not_helped is reached only by an owner action nobody sends; the requirement says the center sets the mark with a reason. Add to the center acts of centeracts.rs the leading answer line NOT_HELPED: {"check":"<check id>","reason":"..."}, applied with mark_not_helped with Role::Center and the case's seq as cause (it also judges the limit). A mark error (blank reason, no trigger left to mark) refuses the answer with its text. A mark of the same check already recorded with the same cause is skipped, so a repeated answer counts once. Describe the line in ANSWER_FORMAT with an example that parses. Tests: a mark is journaled and above the limit a quality check is switched off; a check without a trigger is refused and records nothing."""
+
+[[unit]]
+id = "U-2918"
+item = "P-090"
+title = "A rule violation found by the center is recorded and converted or clarified"
+deps = ["U-2917"]
+files = ["crates/kapel-wire/src/centeracts.rs", "crates/kapel-wire/src/rulereport.rs", "crates/kapel-wire/src/centeranswer.rs"]
+size = 100
+check = "cargo test -p kapel-wire -- center rulereport"
+what = """R-087. Violations come only from review lines: rulereport::apply hardcodes FoundBy::Review and Checkability::Mechanical, so the center's analysis has no path and the clarify branch is unreachable. Add to the center acts the leading answer line VIOLATION: {"rule":"<rule id>","place":"...","who":"..."} with the optional pair "clarified":"<new rule text>","reason":"why it cannot be checked mechanically" (both or neither). Move the body of the loop of rulereport::apply into a function taking the Violation and the Checkability, used by both paths. The center path uses FoundBy::CenterAnalysis; mechanical gives the conversion item once per rule as now; with clarified text it records the rule_clarified event of follow_up with the center's reason and adds no item. Known ids are the ids of the rules and of the rule elements of the project's current system (see systemgift.rs); an unknown id refuses the answer naming the known ids. The same rule and place already recorded by the center for this project is skipped. Describe the line in ANSWER_FORMAT with an example that parses. Tests: a mechanical violation gives the record with three fields and the item whose parent is the rule; a clarified one gives rule_clarified and no item."""
+
+[[unit]]
+id = "U-2919"
+item = "P-090"
+title = "The center's case text lists the quality settings it may change and the checks it may mark"
+deps = []
+files = ["crates/kapel-wire/src/centerfacts.rs"]
+size = 70
+check = "cargo test -p kapel-wire -- centerfacts"
+what = """R-144, R-089. The center gets new answer lines for settings and did-not-help marks but its case text names neither. In centerfacts.rs add to the facts a short part: the effective settings of class quality of the project (name, value in force, allowed values), and the ids of the checks that have a recorded trigger in this project. The part is left out when both are empty; keep the existing texts unchanged otherwise. Test: with a stored system declaring a quality and a security setting only the quality one is listed."""
+
+[[unit]]
+id = "U-2920"
+item = "P-090"
+title = "A system counter without a threshold and an action is not created"
+deps = []
+files = ["crates/kapel-system/src/system.rs", "crates/kapel-system/src/edit.rs", "crates/kapel-system/src/store.rs"]
+size = 80
+check = "cargo test -p kapel-system"
+what = """R-090. The counters of a system are plain parts with free text, so a counter without a recorded action can be put into a system by an edit. The body of a counter part is TOML with threshold (a number above 0) and action (not blank), checked with kapel_env::counter::Counter::new. Refuse a part that does not fit in edit::apply (PutPart into Counters) and wherever a new system with counters is created; do not add the check to what replays already stored systems from the journal, an old journal must still open. Update test data that used another body. Tests: an edit adding a counter without an action is refused with the counter's id and reason; one with threshold and action passes; a stored system with an old counter body still replays."""
