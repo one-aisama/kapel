@@ -33045,3 +33045,162 @@ files = ["crates/kapel-wire/src/metricsreport.rs"]
 size = 50
 check = "cargo test -p kapel-wire"
 what = """R-153. Review note. Extend the release metrics test of the report: a stable release gives its time and count under the key stable, and release events of another project change nothing."""
+
+# Item added by a sub-center for the center: SC-150: content of the default system and security check follow-ups
+[[item]]
+id = "P-092"
+title = "Default system content complete: optional settings, templates, security follow-ups"
+parent = ["R-155", "R-158", "R-160", "R-161"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-092: SC-150: content of the default system and security check follow-ups
+
+[[unit]]
+id = "U-2987"
+item = "P-092"
+title = "A new project holds the decision record template and the sample performance requirement (R-161)"
+deps = []
+files = ["crates/kapel-project/src/projectseed.rs", "templates/default-system/project/decision-record.md", "templates/default-system/project/performance-requirement.md"]
+size = 40
+check = "cargo test -p kapel-project"
+what = """seed_files gives two more files: docs/decisions/0000-template.md (headings title, date, context, decision, consequences) and docs/samples/performance-requirement.md (a sample requirement on performance with the test that checks it). Their texts are files under templates/default-system/project/ read with include_str!, consistent with the rules decision-record-template and performance-requirement-sample. The sample must not be put into docs/requirements.md. Extend the existing seed tests."""
+
+[[unit]]
+id = "U-2988"
+item = "P-092"
+title = "A rule of an optional setting reaches review only while that setting is on (R-158, R-160)"
+deps = []
+files = ["crates/kapel-wire/src/rulegate.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/sessionexec.rs", "crates/kapel/src/wire_steps.rs"]
+size = 90
+check = "cargo test -p kapel-wire -p kapel"
+what = """New module kapel-wire rulegate: a rule or question id with the prefix llm- (or question-llm) belongs to setting llm_app, prefix personal- to personal_data, prefix telemetry- to telemetry_skeleton; such an element applies only while the effective value is on. Use it in sessionexec additions_of / review_additions (security rules and added questions; question-llm is switched by llm_app) and in wire_steps security_level_note (gaps list only rules that apply). No such rules exist yet: test with made elements."""
+
+[[unit]]
+id = "U-2989"
+item = "P-092"
+title = "The system prompt of a session leaves out the rules of a setting that is off (R-158, R-160)"
+deps = ["U-2988"]
+files = ["crates/kapel-wire/src/systemgift.rs", "crates/kapel-wire/src/sessionexec.rs", "crates/kapel/src/centerlaunch.rs"]
+size = 80
+check = "cargo test -p kapel-wire -p kapel"
+what = """systemgift::system_gift puts every enabled rule of the system into the prompt. Give it the project and leave out the rules that rulegate says do not apply under the project's effective settings (an unreadable settings history is an error, as elsewhere). Update the callers in sessionexec and centerlaunch."""
+
+[[unit]]
+id = "U-2990"
+item = "P-092"
+title = "The default system has rules on language models and personal data and a reviewer question (R-158)"
+deps = ["U-2989"]
+files = ["crates/kapel/src/defaultdata.rs", "crates/kapel/src/defaultsystem.rs", "crates/kapel/src/lib.rs", "templates/default-system/rules/", "templates/default-system/norms/owasp-llm.toml", "templates/default-system/norms/personal-data.toml"]
+size = 90
+check = "cargo test -p kapel"
+what = """New module defaultdata in the kapel crate, chained into defaultsystem::elements() like defaultrel: security-class rules llm-untrusted-input, llm-output-checked, llm-limited-agency, llm-no-secrets-in-prompt (after the OWASP list for LLM applications), rules personal-minimum, personal-purpose, personal-retention, personal-not-logged (after the GDPR principles), and the quality rule question-llm (a reviewer question after the same list, asking to name file and risk). Texts are files under templates/default-system/rules/. The norms owasp-llm and personal-data name these rules in their clause elements. Test: with llm_app and personal_data off the review additions of the default package hold none of them, with on they do."""
+
+[[unit]]
+id = "U-2991"
+item = "P-092"
+title = "With personal_data on, the requirements must cover personal data (R-158)"
+deps = ["U-2990"]
+files = ["crates/kapel/src/defaultdata.rs", "crates/kapel-wire/src/reqtopics.rs", "templates/default-system/data/topics-personal-data.toml", "templates/default-system/norms/personal-data.toml"]
+size = 80
+check = "cargo test -p kapel-wire -p kapel"
+what = """A topics data element data-topics-personal-data (topic 'personal data', aliases 'privacy') in the default system (module defaultdata), a file under templates/default-system/data/. kapel-wire reqtopics counts the topics of this element only while personal_data is on, and then also when req_characteristics is off; the other topics keep their behaviour. The norm personal-data names the element too."""
+
+[[unit]]
+id = "U-2992"
+item = "P-092"
+title = "The licence check judges the licences of Rust dependencies against an allowed list (R-158)"
+deps = ["U-2991"]
+files = ["crates/kapel/src/defaultlicence.rs", "crates/kapel/src/defaultsystem.rs", "crates/kapel/src/lib.rs", "templates/default-system/checks/licence_check.sh", "templates/default-system/norms/spdx.toml"]
+size = 100
+check = "cargo test -p kapel"
+what = """Script templates/default-system/checks/licence_check.sh, '#kapel setting: licence_check', added in a new module defaultlicence as two quality checks, step gate and step release (like the two-step checks of defaultsystem: '#!/bin/bash', '#kapel step: <step>', body), chained into elements(). Rust: read cargo metadata --offline --format-version 1 (no jq; package objects start with name, version, id, license), skip packages whose id starts with path+. Allowed list: .kapel/allowed-licences.txt (one SPDX identifier per line) if present, else a built-in list of common permissive identifiers. SPDX expressions with OR, AND, parentheses and the old slash form are judged; a package without a licence is a finding. Setting value from KAPEL_SETTING_LICENCE_CHECK: report prints 'note: ...' lines and exits 0, gate prints 'finding: Cargo.lock | ...' and exits 1. A failing cargo metadata gives no result (exit 69 and a 'missing-tool: cargo-metadata' line in $KAPEL_TOOL_REPORT), in report mode a note. The norm spdx names the checks. Tests run the script with a fake cargo on PATH."""
+
+[[unit]]
+id = "U-2993"
+item = "P-092"
+title = "The licence check judges npm dependencies and says when it cannot judge Python ones (R-158)"
+deps = ["U-2992"]
+files = ["crates/kapel/src/defaultlicence.rs", "templates/default-system/checks/licence_check.sh"]
+size = 80
+check = "cargo test -p kapel"
+what = """In templates/default-system/checks/licence_check.sh: for package-lock.json read the license field of each node_modules entry and judge it like the Rust ones (an entry without it is a finding). For a Python project (requirements.txt or pyproject.toml) the licences are not known from the locked files: report mode prints a note, gate mode gives no result (exit 69 with 'missing-tool: python-licence-data' in $KAPEL_TOOL_REPORT) unless another stack already gave a finding."""
+
+[[unit]]
+id = "U-2994"
+item = "P-092"
+title = "With telemetry_skeleton on, a skeleton without telemetry output fails (R-160)"
+deps = ["U-2993"]
+files = ["crates/kapel/src/defaulttelemetry.rs", "crates/kapel/src/defaultsystem.rs", "crates/kapel/src/lib.rs", "templates/default-system/checks/telemetry_skeleton.sh", "templates/default-system/rules/", "templates/default-system/norms/opentelemetry.toml"]
+size = 100
+check = "cargo test -p kapel"
+what = """A new module defaulttelemetry chained into elements(): a quality skeleton check telemetry-skeleton ('#kapel setting: telemetry_skeleton', '#kapel setting-value' form as read by checkscope for value on) from templates/default-system/checks/telemetry_skeleton.sh, and quality rules telemetry-conventions and telemetry-sample-run (OpenTelemetry semantic conventions; the project keeps telemetry/sample-run.sh which runs the built program once with a file or console exporter writing OTLP JSON to standard output). The script runs sh telemetry/sample-run.sh and requires in its output resourceSpans, resourceMetrics, resourceLogs and the resource attribute service.name; a missing script or part is 'finding: telemetry/sample-run.sh | ...'. The norm opentelemetry gets a further clause naming the new elements. Test: the check is among skeleton_checks only with the setting on, and the script is red without output and green with it."""
+
+[[unit]]
+id = "U-2995"
+item = "P-092"
+title = "An unreadable diff leaves the weakened-tests check without a result (R-054)"
+deps = []
+files = ["crates/kapel/src/wire_weakening.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """kapel wire_weakening::weakening_lines returns no lines when the unit's diff cannot be read, and next() then answers Gated: a silent pass. Make weakening_lines return Result and next() return an error naming the reason ('the weakened-tests check has no result: ...') so that the unit does not pass. Check how reviews.rs treats that error (do not edit reviews.rs). Test: a bad base gives the error, not Gated."""
+
+[[unit]]
+id = "U-2996"
+item = "P-092"
+title = "The project store keeps the last fetched advisory and registry lists (R-158)"
+deps = []
+files = ["crates/kapel-runs/src/listkeep.rs", "crates/kapel-runs/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel-runs"
+what = """New module kapel-runs listkeep: keep(list file, store folder, name) saves a fetched list atomically into <store>/lists/<name>; kept(store folder, name, now) gives the saved file when it is a regular file (no link) at most 7 days old by modification time. Tests for fresh, too old, link and absent."""
+
+[[unit]]
+id = "U-2997"
+item = "P-092"
+title = "A failed list fetch uses the last list of the project store if it is at most 7 days old (R-158)"
+deps = ["U-2996"]
+files = ["crates/kapel-runs/src/local.rs", "crates/kapel-runs/src/listfetch.rs"]
+size = 90
+check = "cargo test -p kapel-runs"
+what = """In kapel-runs local.rs with_lists: when the folder has dependencies, each list fetched is kept with listkeep in the project store (make the store for such a project if needed, as for bandit; never inside a folder a step can write); when a list could not be fetched, a kept one of at most 7 days is copied into the gate's list folder and its variable set; for a kept registry list also set KAPEL_REGISTRY_LIST_KEPT=1. When neither exists, add the reason to the gate's prepare_output. Tests use the PAGES fake; no network."""
+
+[[unit]]
+id = "U-2998"
+item = "P-092"
+title = "The installed bandit is pinned by file hashes (R-158)"
+deps = []
+files = ["crates/kapel-runs/src/toolinstall.rs", "templates/default-system/tools/bandit-requirements.txt"]
+size = 60
+check = "cargo test -p kapel-runs"
+what = """kapel-runs toolinstall installs bandit by version only. Add templates/default-system/tools/bandit-requirements.txt: bandit 1.9.4 and all its dependencies, each pinned with --hash=sha256 lines, generated with the real tool (uv pip compile --generate-hashes --universal) and never written by hand; if it cannot be generated, stop and say so. The installer writes that file (include_str!) next to the venv and installs with --require-hashes -r, both by uv and by pip. The done mark must change so that an older unhashed copy is made again."""
+
+[[unit]]
+id = "U-2999"
+item = "P-092"
+title = "A pinned eslint with the default security rules can be installed into the project store (R-158)"
+deps = ["U-2998"]
+files = ["crates/kapel-runs/src/toolinstall.rs", "templates/default-system/tools/eslint/"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """Add templates/default-system/tools/eslint/ with package.json (exact versions of eslint, typescript-eslint, typescript), package-lock.json generated by the real npm (npm install --package-lock-only, never by hand; it holds integrity hashes) and a minimal eslint.config.mjs with security rules for js and ts files (no-eval, no-implied-eval, no-new-func, no-script-url; no type-aware rules). kapel-runs toolinstall gets install_eslint: writes these files into <tools>/eslint-<version>, runs npm ci --ignore-scripts --no-audit --no-fund there with an isolated environment, marks done last; refuses a link, remakes a half made copy. Tests with a fake runner."""
+
+[[unit]]
+id = "U-3000"
+item = "P-092"
+title = "The prepare step gives a TypeScript project the pinned eslint when node is present (R-158)"
+deps = ["U-2997", "U-2999"]
+files = ["crates/kapel-runs/src/local.rs", "crates/kapel-runs/src/sandbox.rs"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """In kapel-runs local.rs prepare of the analysers: for a folder with package.json and no own node_modules/.bin/eslint, when node and npm are on the host path, install_eslint into the project store and give the step the folder read-only like bandit, with KAPEL_ESLINT naming the eslint program and KAPEL_ESLINT_CONFIG the default config. A project that is both Python and TypeScript gets both tools. Failure goes to prepare_output. Tests use the fake installer; no network."""
+
+[[unit]]
+id = "U-3001"
+item = "P-092"
+title = "The prepare step adds clippy to the pinned toolchain of a Rust project that lacks it (R-158)"
+deps = ["U-3000"]
+files = ["crates/kapel-runs/src/local.rs", "crates/kapel-runs/src/toolinstall.rs"]
+size = 90
+check = "cargo test -p kapel-runs"
+what = """In the kapel-runs prepare for a folder with Cargo.toml, when Lists is among the prepares and rustup is on the host path and cargo clippy --version fails for the project's toolchain, run rustup component add clippy for that toolchain (outside the sandbox, isolated environment, in the folder so that its toolchain file is used; read toolchain.rs for how the toolchain is chosen). Failure goes to prepare_output. Tests with a fake runner; no network, nothing installed on the machine."""
