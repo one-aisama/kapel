@@ -1,6 +1,7 @@
 //! A reviewer's non-blocking findings become edit proposals of their own, never part of a unit's task (R-051).
 
 use crate::base::draft_in;
+use crate::centercutapply::cut_lineage;
 use crate::inbox::record_item;
 use crate::settingslog::settings_from_events;
 use kapel_core::core::{Core, CoreError};
@@ -25,7 +26,7 @@ fn parse_line(line: &str) -> Option<Value> {
 /// Records one `edit_proposed` per finding line of the review of `commit`, once per commit of the unit, up to the
 /// setting `edit_units_per_unit` over the project's whole journal; the lines beyond it are `project_note` events and raise
 /// one inbox item per unit. The ids
-/// `<unit>-F<n>` count on over the project's whole journal. For an edit unit that came from a finding (R-051) the lines
+/// `<unit>-F<n>` count on over the project's whole journal. For an edit unit that came from a finding (R-051), or a part cut from one, the lines
 /// are `project_note` events with ids `<unit>-<n>` instead, so no edit unit or case comes from them. The caller batches this with the gate step (R-099).
 pub(crate) fn record_findings(
     core: &mut Core,
@@ -40,9 +41,10 @@ pub(crate) fn record_findings(
         .unwrap_or(3) as usize;
     let events = core.events_after(0).iter().map(|r| r.event());
     let events = events.filter(|e| e.project == project);
+    let lineage = cut_lineage(core.events_after(0), project, unit);
     let note = events
         .clone()
-        .any(|e| e.kind == "edit_unit_added" && e.unit.as_deref() == Some(unit));
+        .any(|e| e.kind == "edit_unit_added" && e.unit.as_deref().is_some_and(|u| lineage.contains(&u)));
     let of_unit = |kind: &str| {
         events
             .clone()
@@ -130,6 +132,26 @@ mod tests {
         let data = last.and_then(|e| e.data).unwrap_or_default();
         assert_eq!(data["id"], "U-1-F1-2");
         assert_eq!(data["origin_commit"], "abc");
+        Ok(())
+    }
+
+    #[test]
+    fn findings_of_parts_cut_from_an_edit_unit_are_notes_only() -> R {
+        let dir = TestDir::new("findings", "cut-parts")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let cut = |ids: [&str; 2]| json!({"outcome": "cut", "ids": ids});
+        for (kind, unit, data) in [
+            ("edit_unit_added", "U-1-F1", json!({})),
+            ("center_decision", "U-1-F1", cut(["U-1-F1-1", "U-1-F1-2"])),
+            ("center_decision", "U-1-F1-1", cut(["U-1-F1-1-1", "U-1-F1-1-2"])),
+        ] {
+            core.record(draft_in("web", kind, Role::Program, Some(unit), data))?;
+        }
+        for part in ["U-1-F1-2", "U-1-F1-1-1"] {
+            record_findings(&mut core, "web", part, "abc", REVIEW)?;
+        }
+        let kinds = ["edit_proposed", "project_note", "inbox_item_added"];
+        assert_eq!(kinds.map(|k| count(&core, k)), [0, 4, 0]);
         Ok(())
     }
 
