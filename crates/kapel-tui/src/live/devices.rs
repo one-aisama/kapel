@@ -134,6 +134,9 @@ fn active(row: kapel_link::Job, now_ms: Option<u64>) -> Job {
         kapel_link::JobState::Waiting => JobState::Queued,
     };
     let mut what = row.unit.unwrap_or_default();
+    if row.under.is_some() {
+        what = format!("└ {what}");
+    }
     if let Some(session) = &row.session {
         what = format!("{what} · {} {session}", t("sessions.col_session"));
     }
@@ -286,6 +289,7 @@ mod tests {
             since_ms: 0,
             waits: None,
             session: Some("2".to_owned()),
+            under: Some("merge/u".to_owned()),
         };
         let waiting = kapel_link::Job {
             id: "2".to_owned(),
@@ -296,6 +300,7 @@ mod tests {
             since_ms: u64::MAX,
             waits: Some("busy".to_owned()),
             session: None,
+            under: None,
             ..running.clone()
         };
         let entry = |id: &str, outcome| FinishedJob {
@@ -317,7 +322,7 @@ mod tests {
             .iter()
             .map(|j| (j.id.as_str(), j.what.as_str(), j.device.as_str(), j.state, j.merge))
             .collect();
-        let named = format!("u · {} 2", crate::text::t("sessions.col_session"));
+        let named = format!("└ u · {} 2", crate::text::t("sessions.col_session"));
         let expected = [
             ("1", named.as_str(), "d", JobState::Active, false),
             ("2", "", "", JobState::Queued, true),
