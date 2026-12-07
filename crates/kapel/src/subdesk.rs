@@ -247,14 +247,15 @@ mod tests {
     )]
     fn an_ended_subcenter_is_stopped_and_at_the_threshold_all_are() -> R {
         let (dir, mut core, mut driver) = desk("subdesk-stop", STARTED)?;
-        turn_until(&mut core, &mut driver, |core| count(core, "session_init") == 2);
+        turn_until(&mut core, &mut driver, |core| count(core, "session_init") >= 2);
         let proof = MoveProof {
             merged: false,
             full_run_green: false,
         };
         let (to, who) = (UnitStatus::Dropped, Role::Center);
         kapel_wire::status::record_move_in(&mut core, "demo", "U-1", to, who, &proof).map_err(|e| format!("{e:?}"))?;
-        turn_until(&mut core, &mut driver, |core| count(core, "session_init") == 3);
+        // Three sub-centers and the center session that the first report wakes: both may start in one turn.
+        turn_until(&mut core, &mut driver, |core| count(core, "session_init") >= 4);
         let first = reports(&core);
         assert!(
             matches!(first.as_slice(), [(_, reason)] if reason == "scope_done"),
@@ -357,7 +358,7 @@ mod tests {
     #[test]
     fn a_stuck_unit_of_a_subcenters_item_is_reworked_by_the_subcenter() -> R {
         let (_dir, mut core, mut driver) = desk("subdesk-case", ANSWERING)?;
-        turn_until(&mut core, &mut driver, |core| count(core, "subcenter_turn") == 2);
+        turn_until(&mut core, &mut driver, |core| count(core, "subcenter_turn") >= 2);
         let proof = MoveProof {
             merged: false,
             full_run_green: false,
@@ -366,7 +367,7 @@ mod tests {
             kapel_wire::status::record_move_in(&mut core, "demo", "U-1", to, Role::Program, &proof)
                 .map_err(|e| format!("{e:?}"))?;
         }
-        turn_until(&mut core, &mut driver, |core| count(core, "center_decision") == 1);
+        turn_until(&mut core, &mut driver, |core| count(core, "center_decision") >= 1);
         let mut events = core.events_after(0).iter().map(Recorded::event);
         let decision = events.find(|e| e.kind == "center_decision").ok_or("no decision")?;
         let by = decision.who.session.clone().ok_or("no session")?;
