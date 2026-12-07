@@ -1,6 +1,7 @@
 //! The Notifications window: every item that waits for the owner, answered in place (R-124).
 
-use crate::app::App;
+use crate::app::{App, Edit, EditKind};
+use crate::data::Refusal;
 use crate::data::notices::{Notice, NoticeKind, Target};
 use crate::draw::rows::{Table, c, cols, cs, item, keys, text};
 use crate::draw::view::{View, hints};
@@ -97,20 +98,55 @@ impl PageImpl for Notices {
         let Some((_, word)) = answers(&notice).into_iter().nth(option) else {
             return app.say(t("notices.no_option"));
         };
-        let done = match notice.kind {
-            NoticeKind::Question | NoticeKind::Usage => "notices.done_question",
-            NoticeKind::Release => "notices.done_release",
-            NoticeKind::Security => "notices.done_security",
-            NoticeKind::Other => "notices.done_other",
+        // Switching the check of a missing tool off is recorded with the owner's reason.
+        if notice.id.starts_with("inbox/tool/") && option == SWITCH_OFF {
+            if let Some(w) = app.win_mut() {
+                w.open = [notice.id].into();
+            }
+            app.edit = Some(Edit {
+                kind: EditKind::Remark,
+                label: "notices.reason_entry".to_owned(),
+                text: String::new(),
+            });
+            return;
+        }
+        let result = app.source.answer_notice(&notice.id, option);
+        report(app, &notice, &word, result);
+    }
+
+    /// Sends the typed reason to the item that asked for it; a blank one sends nothing.
+    fn commit_edit(&self, app: &mut App, win: &Win, _kind: EditKind, text: &str) {
+        let reason = text.trim();
+        let asked = app.source.notices().into_iter().find(|n| win.open.contains(&n.id));
+        let Some(notice) = asked.filter(|_| !reason.is_empty()) else {
+            return;
         };
-        match app.source.answer_notice(&notice.id, option) {
-            Ok(()) => app.say(fill(done, &[("source", &notice.source), ("answer", &word)])),
-            Err(_) => app.say(t("notices.refused")),
-        }
-        let left = app.source.notices().len();
-        if let Some(w) = app.win_mut() {
-            w.sel = w.sel.min(left.saturating_sub(1));
-        }
+        let Some((_, word)) = answers(&notice).into_iter().nth(SWITCH_OFF) else {
+            return;
+        };
+        let result = app.source.answer_with_reason(&notice.id, SWITCH_OFF, reason);
+        report(app, &notice, &word, result);
+    }
+}
+
+/// The option of a missing-tool item that switches the check off.
+const SWITCH_OFF: usize = 1;
+
+/// Says how the answer went and keeps the selection on an item.
+fn report(app: &mut App, notice: &Notice, word: &str, result: Result<(), Refusal>) {
+    let done = match notice.kind {
+        NoticeKind::Question | NoticeKind::Usage => "notices.done_question",
+        NoticeKind::Release => "notices.done_release",
+        NoticeKind::Security => "notices.done_security",
+        NoticeKind::Other => "notices.done_other",
+    };
+    match result {
+        Ok(()) => app.say(fill(done, &[("source", &notice.source), ("answer", word)])),
+        Err(_) => app.say(t("notices.refused")),
+    }
+    let left = app.source.notices().len();
+    if let Some(w) = app.win_mut() {
+        w.sel = w.sel.min(left.saturating_sub(1));
     }
 }
 
