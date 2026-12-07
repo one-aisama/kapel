@@ -900,7 +900,7 @@ mod tests {
         let (code, out) = analyse("no-cargo", "Cargo.toml", "", "", "", 0)?;
         assert_eq!((code, out.contains("missing-tool: cargo-clippy")), (69, true));
         let none = analyse("none", "notes.txt", cargo, "", wrong, 101)?;
-        let want = "note: nothing to analyse: no Cargo.toml, pyproject.toml, requirements.txt or package.json\n";
+        let want = "note: nothing to analyse: no Cargo.toml, pyproject.toml, setup.py, setup.cfg, requirements*.txt or package.json\n";
         assert_eq!(none, (69, format!("{want}missing-tool: nothing-to-analyse\n")));
         let (code, out) = analyse("python", "pyproject.toml", "", "", "", 0)?;
         assert_eq!(code, 69);
@@ -922,6 +922,10 @@ mod tests {
             analyse("bandit-green", "requirements.txt", "bin/bandit", template, "", 0)?.0,
             0
         );
+        for (name, file) in [("setup-py", "setup.py"), ("requirements-dev", "requirements-dev.txt")] {
+            let (code, out) = analyse(name, file, "bin/bandit", "log", "-r .", 1)?;
+            assert!(code == 1 && out.starts_with("run: -q -r . "), "{name}: {out}");
+        }
         let (code, out) = analyse("ts-missing", "package.json", "", "", "", 0)?;
         assert_eq!(code, 69);
         assert!(
