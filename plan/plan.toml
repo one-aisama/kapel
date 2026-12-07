@@ -35655,3 +35655,35 @@ files = ["crates/kapel/src/wire_steps.rs"]
 size = 60
 check = "cargo test -p kapel -- plan_"
 what = """R-034, R-037: a plan with a dependency on an id that is no unit, a dependency cycle or two units of one id passes the Plan step, and those units and all behind them wait for ever. At the Plan step run kapel_plan::validate_plan and refuse for unknown dependencies, cycles and duplicate ids, naming each one with its unit (for example: unit U-003: dependency P-002 is not a unit of the plan). Other issues keep their current handling. Tests that fail before the fix: each of the three refuses; the valid sample plan passes."""
+
+# ---------- units added by a sub-center for item P-051: SC-160: non-blocking review notes of the hand-in diff checks (R-051)
+
+[[unit]]
+id = "U-3226"
+item = "P-051"
+title = "R-050: a diff send back is journalled"
+deps = []
+files = ["crates/kapel/src/handindiff.rs"]
+size = 60
+check = "cargo test -p kapel handindiff"
+what = """In crates/kapel/src/handindiff.rs the SendBack answer also records one program event diff_sent_back of the unit with the commit, the session number and the names of the failed steps, so the journal shows why the session went on. Add a test that fails before the change; also assert that a second session of the same unit gets its own send back, and that the steps inside a Red signal name the failed step."""
+
+[[unit]]
+id = "U-3227"
+item = "P-051"
+title = "R-050: a diff red signal with no failed step is refused"
+deps = []
+files = ["crates/kapel-wire/src/gated.rs", "crates/kapel-wire/src/buildloop.rs"]
+size = 40
+check = "cargo test -p kapel-wire"
+what = """In crates/kapel-wire/src/gated.rs diff_red refuses steps that are all green (no step with an exit other than 0) before it records anything, with a LoopError of buildloop.rs: such a signal would end the run red while the gate_result says green and the unit counter would not count it. Test that fails before the change: refused, no event recorded."""
+
+[[unit]]
+id = "U-3228"
+item = "P-051"
+title = "R-035: the size step name is shared, not written twice"
+deps = ["U-3226"]
+files = ["crates/kapel-wire/src/sizegate.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel/src/handindiff.rs"]
+size = 10
+check = "cargo test -p kapel handindiff"
+what = """Make SIZE_STEP of crates/kapel-wire/src/sizegate.rs public (the module too if needed) and use it in crates/kapel/src/handindiff.rs instead of the literal "unit size". Behaviour does not change; existing tests keep passing."""
