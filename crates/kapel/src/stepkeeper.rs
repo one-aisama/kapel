@@ -14,8 +14,10 @@ use kapel_runs::local::Limiter;
 use kapel_sessions::Registry;
 use sha2::{Digest, Sha256};
 
+use crate::gatejob::SYSTEM_CHECK;
 use crate::gatenotice;
 use crate::host::Host;
+use crate::recover::program_event;
 use crate::remoteclone::RemoteRepo;
 use crate::stepattempt::Attempt;
 use crate::stepmail::{Creation, owner_words};
@@ -278,13 +280,34 @@ impl StepKeeper {
     }
 }
 
-/// Tells the owner once that the Skeleton step was refused; the end of `text` holds the failing output.
+/// Tells the owner once that a gate of the Skeleton step was not green; the end of `text` holds the failing output.
+/// A refusal without check results is no gate end and tells nothing.
 fn tell_skeleton(core: &mut Core, project: &str, text: &str) {
-    // The notes with the outputs start on the second line, so only the first one names the problems.
+    // The notes with the outputs start on the second line, so only the first one names the problems of the parts;
+    // a system check of the skeleton is named by the line that starts its note.
     let head = text.lines().next().unwrap_or_default();
-    let no_result = head.contains("NoOutcome(") && !head.contains("Red(");
-    let exit = (!no_result).then_some(1);
-    gatenotice::tell(core, project, "skeleton", "Skeleton", exit, text);
+    let check = |word: &str| {
+        let mut notes = text.lines().filter(|line| line.starts_with(SYSTEM_CHECK));
+        notes.any(|line| line.contains(word))
+    };
+    let exit = if head.contains("Red(") || check(": red") {
+        Some(1)
+    } else if head.contains("NoOutcome(") || check(": no result") {
+        None
+    } else {
+        return;
+    };
+    // The journal replaces the secrets in the whole text, so the notice cuts a text that holds none (R-102).
+    let mut event = program_event(project, "gate_step_output", None);
+    event.data = Some(serde_json::json!({"step": "Skeleton", "exit": exit, "output": text}));
+    match core.record(event) {
+        Ok(recorded) => {
+            let data = recorded.event().data.clone().unwrap_or_default();
+            let output = data["output"].as_str().unwrap_or_default();
+            gatenotice::tell(core, project, "skeleton", "Skeleton", exit, output);
+        }
+        Err(error) => eprintln!("kapel: an event is not recorded: {error}"),
+    }
 }
 
 #[cfg(test)]
@@ -682,6 +705,44 @@ mod tests {
             assert!(title.starts_with("Gate red: skeleton, step Skeleton\n"), "{title}");
             assert!(title.contains("broken"), "{title}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_secret_at_the_cut_of_the_skeleton_notice_leaves_no_piece() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir::new("keeper-notice-secret")?;
+        let pairs = vec![("api_key".to_owned(), "s3cr3t-value".to_owned())];
+        let mut core = Core::open_with_secrets(&dir.0.join("keeper.jsonl"), pairs)?;
+        // The limit of the notice falls inside the secret.
+        let text = format!("refused: [Red(Build)]\ns3cr3t-value{}", "y".repeat(595));
+        tell_skeleton(&mut core, "demo", &text);
+        let waiting = kapel_wire::inbox::waiting_from_events(core.events_after(0));
+        assert_eq!(waiting.len(), 1);
+        assert!(!waiting[0].title.contains("value"), "{}", waiting[0].title);
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_refusal_with_check_results_raises_the_gate_notice() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = Dir::new("keeper-notice-kind")?;
+        let mut core = Core::open(&dir.0.join("keeper.jsonl"))?;
+        for text in [
+            "the skeleton step needs the sandbox: not on Windows",
+            "cannot pull the folder from dev-a",
+            "step Skeleton refused: skeleton checks not green: signs:python; []",
+        ] {
+            tell_skeleton(&mut core, "demo", text);
+        }
+        assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
+        let text = format!("refused: skeleton checks not green: a; []\n{SYSTEM_CHECK}a: no result; late");
+        tell_skeleton(&mut core, "demo", &text);
+        let waiting = kapel_wire::inbox::waiting_from_events(core.events_after(0));
+        assert_eq!(waiting.len(), 1);
+        assert!(
+            waiting[0].title.starts_with("Gate has no result: "),
+            "{}",
+            waiting[0].title
+        );
         Ok(())
     }
 }
