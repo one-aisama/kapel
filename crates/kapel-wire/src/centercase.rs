@@ -205,11 +205,14 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
 /// deferred its item; `plan` has the cuts applied, so that a cut dependency stands as its last part (R-031).
 pub(crate) fn dead_deps(events: &[Recorded], project: &str, plan: &PlanFile, unit: &str) -> Vec<(String, u64)> {
     let state = State::from_events(events);
-    let waiting = matches!(
-        state.status_in(project, unit),
-        None | Some(UnitStatus::InList | UnitStatus::WaitsSlot)
-    );
-    let Some(own) = plan.units.iter().find(|u| u.id == unit).filter(|_| waiting) else {
+    // As in give-out: a deferral holds back only a unit that still waits.
+    let waiting = |id: &str| {
+        matches!(
+            state.status_in(project, id),
+            None | Some(UnitStatus::InList | UnitStatus::WaitsSlot)
+        )
+    };
+    let Some(own) = plan.units.iter().find(|u| u.id == unit).filter(|_| waiting(unit)) else {
         return Vec::new();
     };
     let dead = own.deps.iter().filter_map(|dep| {
@@ -218,24 +221,25 @@ pub(crate) fn dead_deps(events: &[Recorded], project: &str, plan: &PlanFile, uni
             Some(UnitStatus::Dropped) => last_seq(events, |e| {
                 e.kind == STATUS_KIND && e.project == project && e.unit.as_deref() == Some(dep)
             }),
-            _ => {
+            _ if waiting(dep) => {
                 // A unit of the deferred item itself is held with it, not behind it.
                 let other = plan.units.iter().find(|u| u.id == *dep && u.item != own.item);
                 other.and_then(|u| deferral(events, project, &u.item))
             }
+            _ => None,
         };
         Some((dep.clone(), seq?))
     });
     dead.collect()
 }
 
-/// The seq of the outcome that holds the item deferred; an override neither defers nor lifts.
+/// The seq of the outcome that holds the item deferred; as in give-out, any later outcome lifts it.
 fn deferral(events: &[Recorded], project: &str, item: &str) -> Option<u64> {
     let mut back = events.iter().rev().map(Recorded::event);
     let latest = back.find_map(|e| {
         let data = e.data.as_ref().filter(|d| d["item"] == item)?;
         let outcome = ItemOutcome::deserialize(&data["outcome"]).ok()?;
-        let ours = e.kind == "item_outcome" && e.project == project && outcome != ItemOutcome::Override;
+        let ours = e.kind == "item_outcome" && e.project == project;
         ours.then_some((outcome, e.seq))
     });
     latest.filter(|(o, _)| *o == ItemOutcome::Defer).map(|(_, seq)| seq)
@@ -798,6 +802,12 @@ unit=[{id='U-1',item='P',title='t',what='w',files=[],size=1,deps=['U-2','U-3']},
         let again = note(&mut core, "item_outcome", "kapel", "", again)?;
         assert_eq!(found(&core), [behind(again)]);
         moves(&mut core, "U-1", &[InList, Running])?;
+        assert!(found(&core).is_empty());
+        // A dependency that already runs will finish, though its item is deferred.
+        let (_dir, mut core) = journal("dependency-running")?;
+        moves(&mut core, "U-3", &[InList, Running])?;
+        let late = json!({"item": "Q", "outcome": "defer"});
+        note(&mut core, "item_outcome", "kapel", "", late)?;
         assert!(found(&core).is_empty());
         Ok(())
     }
