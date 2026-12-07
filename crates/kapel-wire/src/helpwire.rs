@@ -128,7 +128,7 @@ mod tests {
     use super::*;
     use crate::projectlife::switch_project_system;
     use crate::settingslog::change_setting;
-    use crate::systemchecks::system_checks;
+    use crate::systemchecks::system_checks_when;
     use crate::systemword::{Asked, create_system};
     use crate::testdir::TestDir;
     use kapel_env::class::{Class, Element, ElementKind, Topic};
@@ -250,7 +250,7 @@ mod tests {
         let (_dir, mut core) = core_with_check("eleven", Class::Quality, 10)?;
         mark_not_helped(&mut core, "kapel", "style", "noise", Role::Center, None).map_err(|e| format!("{e:?}"))?;
         assert_eq!(count(&core, "check_switched_off"), 1);
-        assert!(system_checks("kapel", "U-1", core.events_after(0))?.is_empty());
+        assert!(system_checks_when("kapel", "U-1", core.events_after(0), &|_| false)?.is_empty());
         judge(&mut core, "kapel", "style").map_err(|e| format!("{e:?}"))?;
         assert_eq!(count(&core, "check_switched_off"), 1);
         Ok(())
@@ -264,7 +264,10 @@ mod tests {
         change_setting(&mut core, &mut settings, "kapel", name, 20, "owner", "noisy checks", 1)?;
         mark_not_helped(&mut core, "kapel", "style", "noise", Role::Center, None).map_err(|e| format!("{e:?}"))?;
         assert_eq!(count(&core, "check_switched_off"), 0);
-        assert_eq!(system_checks("kapel", "U-1", core.events_after(0))?.len(), 1);
+        assert_eq!(
+            system_checks_when("kapel", "U-1", core.events_after(0), &|_| false)?.len(),
+            1
+        );
         Ok(())
     }
 
@@ -273,7 +276,10 @@ mod tests {
         let (_dir, mut core) = core_with_check("ten", Class::Quality, 9)?;
         mark_not_helped(&mut core, "kapel", "style", "noise", Role::Center, None).map_err(|e| format!("{e:?}"))?;
         assert_eq!(count(&core, "check_switched_off"), 0);
-        assert_eq!(system_checks("kapel", "U-1", core.events_after(0))?.len(), 1);
+        assert_eq!(
+            system_checks_when("kapel", "U-1", core.events_after(0), &|_| false)?.len(),
+            1
+        );
         Ok(())
     }
 
@@ -283,7 +289,10 @@ mod tests {
         mark_not_helped(&mut core, "kapel", "style", "noise", Role::Center, None).map_err(|e| format!("{e:?}"))?;
         assert_eq!(count(&core, "security_check_needs_fix"), 1);
         assert_eq!(count(&core, "check_switched_off"), 0);
-        assert_eq!(system_checks("kapel", "U-1", core.events_after(0))?.len(), 1);
+        assert_eq!(
+            system_checks_when("kapel", "U-1", core.events_after(0), &|_| false)?.len(),
+            1
+        );
         Ok(())
     }
 }
