@@ -32602,3 +32602,15 @@ files = ["crates/kapel/src/subdesk.rs"]
 size = 10
 check = "cargo test -p kapel subdesk"
 what = """The Windows check of main fails in subdesk::tests::an_ended_subcenter_is_stopped_and_at_the_threshold_all_are (new on Windows since U-2847): a turn_until deadline at the helper's assert. After U-1 is dropped, session_init is journalled by the third sub-center AND by the center session that the first report wakes (the Unix check below expects four processes for this reason). The test waits for count(session_init) == 3: when both inits are taken in one turn the count jumps from 2 to 4 and the wait never ends; and 3 may be reached by the center's init while the third sub-center has not started. Fix in the test only: wait until the state is complete and monotonic (for example count >= 4: three sub-centers and the woken center; use >= in the first wait too), then assert what the test asserted before. Confirm on Linux that the center session really records session_init, and check the other waits of this test module for the same exact-count race (waits on a growing count use >=). Do not switch the test off on Windows. Keep every deadline."""
+
+# ---------- units added by a sub-center for item P-088: SC-145: review note of U-2874, a second reviewer lost in a restart
+
+[[unit]]
+id = "U-2945"
+item = "P-088"
+title = "A second reviewer of weakened tests lost in a restart is asked for again"
+deps = []
+files = ["crates/kapel/src/wire_weakening.rs"]
+size = 50
+check = "cargo test -p kapel weakening"
+what = """R-057, R-099. In crates/kapel/src/wire_weakening.rs next(): when the journal holds weakening_review_started for the commit and no answer is there, it returns Wait even when `asked` is false, which happens only after a core restart (the pending review is new); the lost second reviewer is then never started again and the unit waits for ever. First confirm by reading resume.rs and recover.rs that nothing else starts or continues that reviewer; if something does, change nothing and say so. Otherwise: Wait only when `asked` is true; with asked false and no answer go on to ask again (the newest weakening_review_started names the session, as second_reviewer already reads it). Check that the handler of Signal::WeakeningReview starts a reviewer although an older start is journaled. A stored second answer is still applied without asking. Test: a pending review with a journaled start, no answer and nothing asked gives the WeakeningReview signal once, then waits; it must fail before the change."""
