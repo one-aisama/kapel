@@ -102,7 +102,7 @@ fn busy_since(core: &Core, project: &str, unit: &str, step: &str) -> Option<u64>
 }
 
 /// What makes two failures the same one: the names of the failing tests, or else how the step ended
-/// and its shown lines without the words that hold a digit. FNV-1a, so no Rust version changes it.
+/// and its last lines, before the character cut, without the words that hold a digit. FNV-1a, so no Rust version changes it.
 fn fingerprint(ended: &str, output: &str) -> u64 {
     let mut names: BTreeSet<String> = parse_outcomes(output)
         .into_iter()
@@ -120,8 +120,8 @@ fn fingerprint(ended: &str, output: &str) -> u64 {
         }
     }
     let text = if names.is_empty() {
-        let shown = last(output);
-        let words = shown.split_whitespace();
+        let lines = last_lines(output);
+        let words = lines.split_whitespace();
         let kept = words.filter(|word| !word.contains(|c: char| c.is_ascii_digit()));
         format!("{ended}\n{}", kept.collect::<Vec<_>>().join(" "))
     } else {
@@ -132,10 +132,15 @@ fn fingerprint(ended: &str, output: &str) -> u64 {
     })
 }
 
+/// The last [`LINES`] lines of `output`, of any length.
+fn last_lines(output: &str) -> String {
+    let lines: Vec<&str> = output.trim_end().lines().collect();
+    lines[lines.len().saturating_sub(LINES)..].join("\n")
+}
+
 /// The last lines of `output`, within both limits.
 fn last(output: &str) -> String {
-    let lines: Vec<&str> = output.trim_end().lines().collect();
-    let kept = lines[lines.len().saturating_sub(LINES)..].join("\n");
+    let kept = last_lines(output);
     let skip = kept.chars().count().saturating_sub(CHARS);
     kept.chars().skip(skip).collect()
 }
@@ -206,6 +211,18 @@ mod tests {
             tell(&mut core, "demo", "U-1", "test", Some(1), output);
             assert_eq!(waiting_from_events(core.events_after(0)).len(), told, "{output}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_long_output_is_told_once_though_its_timing_moves_the_cut() -> R {
+        let dir = TestDir::new("kapel-gatenotice", "cut")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for time in ["7s", "1234.567s"] {
+            let output = format!("{}after {time}", "word ".repeat(200));
+            tell(&mut core, "demo", "U-1", "test", Some(1), &output);
+        }
+        assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
         Ok(())
     }
 
