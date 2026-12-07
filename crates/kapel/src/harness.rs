@@ -401,7 +401,6 @@ impl LocalHarness {
 pub(crate) mod tests {
     use super::*;
     use kapel_sessions::Effort;
-    #[cfg(unix)]
     use kapel_wire::unitclone::{HandInRead, read_hand_in};
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
@@ -474,6 +473,7 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
         Ok(())
     }
 
+    // Unix only: the programs of a device are probed with `sh`.
     #[cfg(unix)]
     #[test]
     fn a_run_waits_for_what_this_device_lacks() -> Outcome {
@@ -500,6 +500,7 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
         Ok(())
     }
 
+    // Linux only: the memory facts are read the Linux way.
     #[cfg(target_os = "linux")]
     #[test]
     fn the_probe_of_this_device_gives_its_system_and_memory() {
@@ -621,7 +622,6 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
         Ok(())
     }
 
-    #[cfg(unix)]
     #[test]
     fn an_executor_launch_makes_the_unit_folder_and_a_reviewer_runs_in_it() -> Outcome {
         use kapel_sessions::SessionHook;
@@ -638,16 +638,9 @@ unit = [{ id = "U-1", item = "P-001", title = "One", files = [], size = 10, what
             git.args(["-c", "user.name=t", "-c", "user.email=t@localhost", "-C"]);
             assert!(git.arg(&repo).args(args).status()?.success(), "git {args:?}");
         }
-        let claude = dir.0.join("claude");
-        let script = r#"#!/bin/sh
-{ pwd; printf '%s\n' "$@"; } > "$0.part" && mv "$0.part" "$0.seen"
-cat > prompt.stdin
-"#;
-        // A child writes the script: no handle of this process can keep it busy when it is run.
-        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
-        let mut sh = Command::new("sh");
-        sh.args(["-c", write, "sh", script]).arg(&claude);
-        assert!(sh.status()?.success());
+        // The prompt path is relative: each session saves it in its own working folder.
+        let script = "note-args\nserve\non\t\tsave-line\tprompt.stdin\n";
+        let claude = crate::standin::install(&dir.0, "claude", script)?;
         let mut harness = harness(&dir, &claude.to_string_lossy())?;
         harness.gift(SessionGift {
             prompt: "rule: test first".into(),
@@ -667,7 +660,7 @@ cat > prompt.stdin
         harness.launch(&started)?;
         let again = format!("session {} was not asked for", started.record.number);
         assert_eq!(harness.launch(&started), Err(again));
-        let seen_file = dir.0.join("claude.seen");
+        let seen_file = PathBuf::from(format!("{}.seen", claude.display()));
         let wait_seen = || {
             let deadline = Instant::now() + Duration::from_secs(10);
             while !seen_file.exists() && Instant::now() < deadline {
@@ -746,7 +739,6 @@ cat > prompt.stdin
         Ok(())
     }
 
-    #[cfg(unix)]
     #[test]
     fn the_diff_of_a_committed_unit_is_read_and_an_unknown_base_is_an_error() -> Outcome {
         let dir = temp("diff");
@@ -783,27 +775,21 @@ cat > prompt.stdin
         Ok(())
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_local_session_gets_the_code_tools_and_the_read_limit() -> Outcome {
         let dir = temp("narrow");
         let folder = dir.0.join("units").join("U-1");
         std::fs::create_dir_all(&folder)?;
         std::fs::write(folder.join("long.rs"), "a\nb\nc\nd\n")?;
-        let claude = dir.0.join("claude");
-        let script = r#"#!/bin/sh
-while read -r line; do case "$line" in
-    *'"type":"user"'*)
-        echo '{"type":"control_request","request_id":"h1","request":{"subtype":"hook_callback","callback_id":"read_guard","input":{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"long.rs"}}}}'
-        echo '{"type":"control_request","request_id":"m1","request":{"subtype":"mcp_message","server_name":"kapel","message":{"jsonrpc":"2.0","id":1,"method":"tools/list"}}}' ;;
-    *'"type":"control_response"'*) printf '%s\n' "$line" >> "$0.answers" ;;
-esac; done
-"#;
-        // A child writes the script: no handle of this process can keep it busy when it is run.
-        let write = r#"printf '%s' "$1" > "$2" && chmod +x "$2""#;
-        let mut sh = Command::new("sh");
-        sh.args(["-c", write, "sh", script]).arg(&claude);
-        assert!(sh.status()?.success());
+        let ask = r#"{"type":"control_request","request_id":"h1","request":{"subtype":"hook_callback","callback_id":"read_guard","input":{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"long.rs"}}}}"#;
+        let list = r#"{"type":"control_request","request_id":"m1","request":{"subtype":"mcp_message","server_name":"kapel","message":{"jsonrpc":"2.0","id":1,"method":"tools/list"}}}"#;
+        let saved = dir.0.join("claude.answers");
+        let script = format!(
+            "serve\non\t\"type\":\"user\"\tprint\t{ask}\nthen\tprint\t{list}\n\
+             on\t\"type\":\"control_response\"\tsave-line\t{}\n",
+            saved.display()
+        );
+        let claude = crate::standin::install(&dir.0, "claude", &script)?;
         let mut harness = harness(&dir, &claude.to_string_lossy())?.with_read_limit(Some(3));
         let request = harness.request(Role::Reviewer, "U-1")?;
         let parents = harness.parents("U-1");
@@ -816,7 +802,7 @@ esac; done
         while answers.lines().count() < 2 {
             assert!(std::time::Instant::now() < deadline, "no answers: {answers}");
             std::thread::sleep(Duration::from_millis(10));
-            answers = std::fs::read_to_string(dir.0.join("claude.answers")).unwrap_or_default();
+            answers = std::fs::read_to_string(&saved).unwrap_or_default();
         }
         let answer = |id: &str| answers.lines().find(|line| line.contains(id)).ok_or("no answer");
         let denied = answer("\"h1\"")?;
@@ -843,7 +829,6 @@ esac; done
         Ok(())
     }
 
-    #[cfg(unix)]
     #[test]
     fn an_unasked_number_and_a_reviewer_without_a_unit_folder_are_refused() -> Outcome {
         let dir = temp("refused");
