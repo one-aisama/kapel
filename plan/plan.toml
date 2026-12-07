@@ -36193,3 +36193,105 @@ files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/findingsjournal.rs"]
 size = 60
 check = "cargo test -p kapel"
 what = """In gatejob.rs the gate thread calls findingsjournal::tell_ends after the run. When the cancel flag was set, the cancelled step has no result and no kept output, so the owner is told 'the output of the step could not be read'. For a cancelled gate tell no step end that has no result (a step that did end red may still be told). Test first."""
+
+# ---------- units added by a sub-center for item P-098: SC-162: open notes of SC-158 on judged gates (R-112)
+
+[[unit]]
+id = "U-3276"
+item = "P-098"
+title = "A judged step's output is held only up to its last 1 MB"
+deps = []
+files = ["crates/kapel/src/stepoutput.rs", "crates/kapel/src/gatejob.rs", "crates/kapel/src/skeletonrun.rs"]
+size = 55
+check = "cargo test -p kapel"
+what = """R-112. judge_known (gatejob) and the Skeleton step runs (skeletonrun run_telling) read the whole output of a step into memory (tail with u64::MAX). Read only its last 1 MB through one shared function in stepoutput; when the output was cut, drop the partial first line, so that a cut line is never read as a finding or a test outcome. Write the test first so that it fails without the change."""
+
+[[unit]]
+id = "U-3277"
+item = "P-098"
+title = "A step turned red under exit 0 is reported as such"
+deps = ["U-3276"]
+files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/judgechecks.rs", "crates/kapel/src/findingsjournal.rs", "crates/kapel/src/gatenotice.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-112. judge_known turns a step that exits 0 and names a new failing test red, and the gate then reports it as exit 1. Report it as 'exit 0, red: new failing test <name>' (all new names, comma separated): in the judgment note and in what the journal and the owner notice say about the end of this step (findingsjournal tell_ends, gatenotice). The gate outcome stays red. Write the test first so that it fails without the change."""
+
+[[unit]]
+id = "U-3278"
+item = "P-098"
+title = "The Skeleton step runs the green tests of an existing project once"
+deps = ["U-3276"]
+files = ["crates/kapel/src/wire_skeleton.rs", "crates/kapel/src/skeletonrun.rs", "crates/kapel/src/knownredstart.rs", "crates/kapel/src/wire_steps.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-112, R-110. At the Skeleton step of an existing project the tests part runs in run_skeleton and then excuse_tests (knownredstart) runs the tests again to read all failing names. Hand the output of the tests part (green or red, within the limit of the shared read) from run_skeleton to excuse_tests and run nothing a second time. Write the test first so that it fails without the change."""
+
+[[unit]]
+id = "U-3279"
+item = "P-098"
+title = "The known red judgment of one step is one reusable value"
+deps = ["U-3277"]
+files = ["crates/kapel/src/gatejudge.rs", "crates/kapel/src/gatejob.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-112. New module gatejudge: a Clone + Send value holding the quarantined tests, the known red, the known findings and, for the linter, the tracked and changed files, with one method that takes (step name, exit, output) and gives the judgment (green or red, check name, note) or nothing, exactly as judge_known decides it today. judge_known uses it; behaviour does not change. Test the method directly: known failure green, new failure red, exit 0 with a new failure red, unjudgeable red stays unjudged."""
+
+[[unit]]
+id = "U-3280"
+item = "P-098"
+title = "The merge gate on this device judges by the known red"
+deps = ["U-3279"]
+files = ["crates/kapel/src/mergejob.rs", "crates/kapel/src/gatejob.rs", "crates/kapel/src/feed.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-112. Known red is applied only by the unit gate; the merge gate (mergejob) runs its steps unjudged, so in an existing project with known failures no unit can merge. Give MergeAsk what the unit gate takes from the journal (gatejob quarantined) and judge the local merge gate the same way (output kept, judge_known, remaining steps run), with the files the merge changes as the changed files of the linter. Write the test first so that it fails without the change. The remote placement is a later unit."""
+
+[[unit]]
+id = "U-3281"
+item = "P-098"
+title = "The full run and the rollback gate on this device judge by the known red"
+deps = ["U-3280"]
+files = ["crates/kapel/src/fullrunner.rs", "crates/kapel/src/wire_rollback.rs", "crates/kapel/src/mergejob.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-112. The full run (fullrunner) and the rollback gate (wire_rollback) run unjudged. Judge their local runs like the merge gate. A full run has no unit: its changed files for the linter are an empty list, so a red linter naming only tracked files is excused (the merge gate of each unit has already judged the files it changed). A rollback uses the files it changes. Write the test first so that it fails without the change."""
+
+[[unit]]
+id = "U-3282"
+item = "P-098"
+title = "A gate step on an ssh device gives its output to the judgment"
+deps = ["U-3279"]
+files = ["crates/kapel/src/remoterun.rs", "crates/kapel/src/systemsgate.rs", "crates/kapel/src/retryplace.rs", "crates/kapel/src/othersystems.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-112, R-133. remoterun drops the output of a step run over ssh. Capture both streams (last 1 MB, partial first line dropped) of each step, on Linux and on a marked Windows step, and let remote_gate take an optional judgment (gatejudge): a red step judged green counts as exit 0 and the gate goes on; a step with exit 0 judged red is red. Notes of judgments are printed on standard error. system_gate passes the optional judgment through; callers pass none in this unit. Write the test first so that it fails without the change."""
+
+[[unit]]
+id = "U-3283"
+item = "P-098"
+title = "A unit gate placed on another device judges by the known red"
+deps = ["U-3282"]
+files = ["crates/kapel/src/reviews.rs", "crates/kapel/src/retryplace.rs", "crates/kapel/src/gatejudge.rs", "crates/kapel/src/feed.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """R-112, R-064. reviews launch places a unit gate on a device through spawn_retry_gate with no judgment. Build the judgment (gatejudge) from the journal, the unit base and the commit, as the local unit gate does, and pass it through spawn_retry_gate to remote_gate. Write the test first so that it fails without the change."""
+
+[[unit]]
+id = "U-3284"
+item = "P-098"
+title = "The gates of the other required systems judge by the known red"
+deps = ["U-3283"]
+files = ["crates/kapel/src/othersystems.rs", "crates/kapel/src/systemsgate.rs", "crates/kapel/src/reviews.rs", "crates/kapel/src/feed.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """R-112, R-133. OtherSystems starts spawn_system_gate with no judgment. Pass the judgment of the unit (gatejudge, built like for the unit gate) to it. Write the test first so that it fails without the change."""
+
+[[unit]]
+id = "U-3285"
+item = "P-098"
+title = "Merge gates and full runs placed on a device judge by the known red"
+deps = ["U-3281", "U-3284"]
+files = ["crates/kapel/src/retryplace.rs", "crates/kapel/src/mergejob.rs", "crates/kapel/src/fullrunner.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """R-112. run_split_gate (merge gate and full run placed on another device) passes no judgment. Pass the same judgment as the local run of that gate uses. Write the test first so that it fails without the change."""
