@@ -34097,3 +34097,65 @@ files = ["crates/kapel-pages/src/notices.rs"]
 size = 45
 check = "cargo test -p kapel-pages"
 what = """In kapel-pages notices.rs notifications(): items (inbox items and session rows) whose project is archived (kapel_project::archive::archived) are not listed. Nothing is erased: after the project is returned they are listed again. Test for both."""
+
+# ---------- units added by a sub-center for item P-091: SC-151: non-blocking review notes
+
+[[unit]]
+id = "U-3084"
+item = "P-091"
+title = "The gates of other required systems run the checks for a user interface too (R-157)"
+deps = []
+files = ["crates/kapel/src/reviews.rs", "crates/kapel/src/gatecache.rs"]
+size = 80
+check = "cargo test -p kapel"
+what = """Review note of U-2955. In crates/kapel/src/reviews.rs the place that still calls system_checks (the verdict and other required systems path) and in crates/kapel/src/gatecache.rs (the gate env key), every `when` key is false, so a project with a user interface gets no accessibility check in the gates of other required systems and the env key does not cover it. Use system_checks_at(project, unit, events, repo, base) with the base of the hand-in, as the retry path of reviews.rs does. Test: the env key of a unit differs between a project file with user_interface true and one without it when the system has a `when: user_interface` check (or the equivalent for the other systems' steps)."""
+
+[[unit]]
+id = "U-3085"
+item = "P-091"
+title = "The needs of the plan units are mapped once per turn, not searched per unit"
+deps = ["U-3084"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/src/runneeds.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """Review note of U-2956. crates/kapel/src/feed.rs loops over every plan unit and calls needs_of, which searches the plan again, on every turn of the core. Build the map from each planned unit's own `needs` text directly (move the parsing into a function of crates/kapel/src/runneeds.rs that takes the text, and let needs_of use it). Behaviour is unchanged. Test: the function gives the parsed needs and the default for absent or unreadable text."""
+
+[[unit]]
+id = "U-3086"
+item = "P-091"
+title = "A retried full run keeps this device's system in its needs (R-067)"
+deps = ["U-3085"]
+files = ["crates/kapel/src/runneeds.rs", "crates/kapel/src/fullrunner.rs"]
+size = 40
+check = "cargo test -p kapel"
+what = """Review note of U-2958. needs_of_all in crates/kapel/src/runneeds.rs keeps the first operating system any unit names, while merge gate retries replace it with this device's (on_local_os). Apply on_local_os to the needs of full run, bisection and revert tries too. Test: units naming another system give needs of this device's system and keep the programs."""
+
+[[unit]]
+id = "U-3087"
+item = "P-091"
+title = "The plan item and the quarantine of an unstable test are written together (R-150)"
+deps = []
+files = ["crates/kapel/src/quarantineact.rs"]
+size = 50
+check = "cargo test -p kapel"
+what = """Review note of U-2962. crates/kapel/src/quarantineact.rs records the plan_change draft and then the quarantine as two writes; when the second fails a later call drafts a second item for the same test. Make them one write (core.batch, as crates/kapel/src/gaterun.rs queue does) so that either both are journaled or none. Test: a refused quarantine inside the batch leaves no draft, or the equivalent that the current code would fail."""
+
+[[unit]]
+id = "U-3088"
+item = "P-091"
+title = "The note of quarantined failures is filed under its own check name (R-150)"
+deps = ["U-3087"]
+files = ["crates/kapel/src/gatejob.rs"]
+size = 45
+check = "cargo test -p kapel"
+what = """Review note of U-2963. In crates/kapel/src/gatejob.rs judge_known files every note under the check `known red`, also when the reason is the quarantine. File it under `quarantine` when any of the excused tests is quarantined. KnownRed::step_exit in crates/kapel-gate/src/knownred.rs has no product caller any more: use it again where gatejob sets the exit if that stays correct, otherwise remove it with its asserts (the gate may refuse removed tests: then keep it). Test: a gate green by quarantine names the check quarantine."""
+
+[[unit]]
+id = "U-3089"
+item = "P-091"
+title = "A disabled rule does not count as a named rule of a finding (R-147)"
+deps = ["U-3088"]
+files = ["crates/kapel/src/addedrefusal.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """Review note of U-2959. In crates/kapel/src/addedrefusal.rs the known rule ids include disabled rules. Count only enabled rules that are not questions. Test it against a real system with an enabled rule, a disabled rule and a `question-` element: only the enabled rule is known."""
