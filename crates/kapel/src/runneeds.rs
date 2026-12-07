@@ -1,7 +1,9 @@
 //! The kind of a run, read strictly from the closed list, and the needs of a unit (R-065, R-067, R-069).
 
+use crate::localos::local_os;
+use kapel_device::Os;
 use kapel_plan::PlanFile;
-use kapel_runs::run::{Requirements, RunKind};
+use kapel_runs::run::{Os as RunOs, Requirements, RunKind};
 use serde_json::Value;
 
 /// The run kind of this name, from the closed list; `None` for any other name.
@@ -15,6 +17,16 @@ pub fn needs_of(plan: &PlanFile, unit: &str) -> Requirements {
     let text = planned.and_then(|u| u.needs.as_deref());
     text.and_then(|text| Requirements::from_json(text).ok())
         .unwrap_or_default()
+}
+
+/// What a further try of a merge gate needs: `needs`, on the operating system of this device (R-067).
+pub fn on_local_os(needs: Requirements) -> Requirements {
+    let os = match local_os() {
+        Os::Linux => RunOs::Linux,
+        Os::Windows => RunOs::Windows,
+        Os::Macos => RunOs::Macos,
+    };
+    Requirements { os: Some(os), ..needs }
 }
 
 #[cfg(test)]
@@ -58,6 +70,9 @@ needs = "much"
         for unit in ["U-2", "U-3"] {
             assert_eq!(needs_of(&plan, unit), Requirements::default());
         }
+        let retry = on_local_os(needs_of(&plan, "U-1"));
+        assert!(retry.os.is_some());
+        assert_eq!(retry.programs, ["cc"]);
         Ok(())
     }
 }
