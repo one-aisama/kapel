@@ -29220,7 +29220,7 @@ what = """Part of R-111. New pure module crates/kapel-reqs/src/recovered.rs (add
 id = "U-2630"
 item = "P-081"
 title = "A code change of an existing project waits for a safety-net test at its hot spot"
-deps = ["U-2628"]
+deps = ["U-2922"]
 files = ["crates/kapel-wire/src/safetynet.rs", "crates/kapel-wire/src/lib.rs", "crates/kapel-wire/src/giveout.rs"]
 size = 95
 check = "cargo test -p kapel-wire"
@@ -32340,3 +32340,25 @@ files = ["crates/kapel-system/src/system.rs", "crates/kapel-system/src/edit.rs",
 size = 80
 check = "cargo test -p kapel-system"
 what = """R-090. The counters of a system are plain parts with free text, so a counter without a recorded action can be put into a system by an edit. The body of a counter part is TOML with threshold (a number above 0) and action (not blank), checked with kapel_env::counter::Counter::new. Refuse a part that does not fit in edit::apply (PutPart into Counters) and wherever a new system with counters is created; do not add the check to what replays already stored systems from the journal, an old journal must still open. Update test data that used another body. Tests: an edit adding a counter without an action is refused with the counter's id and reason; one with threshold and action passes; a stored system with an old counter body still replays."""
+
+# ---------- cut of U-2628 by the center: showing on the card needs the link and the window crates; cut into recording and showing. U-2628 dropped; its draft is on unit/U-2628.
+
+[[unit]]
+id = "U-2921"
+item = "P-081"
+title = "The hot spots of an existing project are recorded at registration"
+deps = ["U-2627", "U-2834"]
+files = ["crates/kapel-journal/src/event.rs", "crates/kapel/src/hotspotsstart.rs", "crates/kapel/src/lib.rs", "crates/kapel/src/wire_register.rs"]
+size = 100
+check = "cargo test -p kapel-journal -p kapel"
+what = """Part of R-111. Take from the draft the event kind hot_spots_found (Spot, HotSpotsFound) in crates/kapel-journal/src/event.rs, crates/kapel/src/hotspotsstart.rs (top 20 from read_log and from_log) with its line in lib.rs, and the call in register_at of crates/kapel/src/wire_register.rs for an existing project with a local folder. Tests: a temporary repository with history gives an event with the ranked list; a new project records none."""
+
+[[unit]]
+id = "U-2922"
+item = "P-081"
+title = "The project card shows the hot spots"
+deps = ["U-2921"]
+files = ["crates/kapel-link/src/projects.rs", "crates/kapel-pages/src/card.rs", "crates/kapel-tui/src/pages/card/info.rs", "locales/tui/card.en.toml", "locales/tui/card.ru.toml"]
+size = 100
+check = "cargo test -p kapel-link -p kapel-pages -p kapel-tui"
+what = """Part of R-111. Add a field with the latest hot spots (path and change count) to kapel_link::ProjectInfo (crates/kapel-link/src/projects.rs, default empty so older messages still read), fill it from the latest hot_spots_found event of the project in the card fold of crates/kapel-pages/src/card.rs, and show 'Hot spots' with paths and counts on the Information tab (crates/kapel-tui/src/pages/card/info.rs), with the texts in locales/tui/card.en.toml and the translation in card.ru.toml. Tests: the card lists them; a project without the event shows nothing."""
