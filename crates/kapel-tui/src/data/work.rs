@@ -99,6 +99,16 @@ pub trait WorkSource {
         Err(Refusal::Unavailable)
     }
 
+    /// Interrupts the running turn of a session (R-125).
+    fn interrupt_session(&mut self, _id: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
+    /// Closes a session (R-125).
+    fn close_session(&mut self, _id: &str) -> Result<(), Refusal> {
+        Err(Refusal::Unavailable)
+    }
+
     /// Runs a command of the session itself.
     fn session_command(&mut self, _id: &str, _command: &str, _args: &str) -> Result<(), Refusal> {
         Err(Refusal::Unavailable)
