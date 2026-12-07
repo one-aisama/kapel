@@ -117,9 +117,12 @@ impl Sandbox {
         for tool in &tools.binds {
             bind(&mut words, "--ro-bind", tool);
         }
+        // The host's folders that are shown whole.
+        let system = ["/usr", "/etc", "/bin", "/sbin", "/lib", "/lib64"].map(Path::new);
         for (link, target) in &tools.links {
-            // A link inside a toolchain folder is there already.
-            if !toolchains.iter().any(|shown| link.starts_with(shown)) {
+            // A link inside a shown folder is there already; bwrap cannot make it again.
+            let mut shown = toolchains.iter().map(PathBuf::as_path).chain(system);
+            if !shown.any(|shown| link.starts_with(shown)) {
                 words.extend(["--symlink".into(), target.into(), link.into()]);
             }
         }
@@ -359,6 +362,34 @@ mod tests {
         let bound = format!(" --ro-bind {0} {0} ", uv.display());
         assert!(line.contains(&bound), "{line}");
         assert!(line.contains(" --setenv UV_OFFLINE 1 "), "{line}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_link_under_a_system_folder_is_not_made() -> std::io::Result<()> {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let temp = Temp::new("system-link")?;
+        let root = fs::canonicalize(&temp.0)?;
+        let (bin, real) = (root.join("bin"), root.join("uv-real"));
+        fs::create_dir_all(&bin)?;
+        fs::create_dir_all(root.join("home"))?;
+        fs::write(&real, "")?;
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o755))?;
+        symlink(&real, bin.join("uv"))?;
+        let mut sandbox = Sandbox::default();
+        sandbox.host.home = root.join("home");
+        for system in ["/usr/..", "/etc/.."] {
+            // By its components this PATH entry lies under the system folder.
+            let mut path = OsString::from(system);
+            path.push(&bin);
+            sandbox.host.path = path;
+            let words = sandbox.command_line(&root.join("unit")).unwrap_or_default();
+            let line = words.join(" ".as_ref()).to_string_lossy().into_owned();
+            let bound = format!(" --ro-bind {0} {0} ", real.display());
+            assert!(line.contains(&bound), "{line}");
+            let made = format!(" --symlink {} {system}", real.display());
+            assert!(!line.contains(&made), "{line}");
+        }
         Ok(())
     }
 
