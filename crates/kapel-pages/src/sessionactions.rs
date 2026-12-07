@@ -8,7 +8,7 @@ use kapel_journal::{Event, Recorded};
 use kapel_link::Done;
 use kapel_model::Role;
 use kapel_project::archive::archived;
-use kapel_sessions::{Effort, Permissions, Registry, SessionRecord};
+use kapel_sessions::{Effort, Permissions, Registry, SessionRecord, created_event};
 use serde_json::{Value, json};
 
 fn refused(why: String) -> Refusal {
@@ -201,11 +201,32 @@ pub fn interrupt(core: &Core, live: &mut impl Live, session: &str) -> Result<Don
     Ok(Done { seq: None })
 }
 
-/// Has the live host close the session `session`.
-pub fn close(core: &Core, live: &mut impl Live, session: &str) -> Result<Done, Refusal> {
+/// Journals the end of the session `session` and has the live host close it; a unit's session is not closed so.
+pub fn close(core: &mut Core, live: &mut impl Live, session: &str) -> Result<Done, Refusal> {
     still_open(core.events_after(0), session)?;
+    let events = core.events_after(0);
+    let unit = (events.iter().map(Recorded::event))
+        .filter(|e| e.kind == "session_created" && e.who.session.as_deref() == Some(session))
+        .find_map(|e| e.unit.as_deref());
+    if let Some(unit) = unit {
+        let why = format!("session {session} works on unit {unit}: withdraw the unit instead");
+        return Err(refused(why));
+    }
+    let registry = Registry::from_events(events);
+    let entry = registry.get(session);
+    let entry = entry.ok_or_else(|| refused(format!("no session {session}")))?;
+    let mut end = created_event(&entry.record, &entry.project);
+    end.kind = match entry.state {
+        Some(_) => "session_dropped".into(),
+        None => "session_start_rejected".into(),
+    };
+    end.who.role = Role::Program;
+    end.who.model = None;
+    end.data = json!({"reason": "owner_closed", "session": session, "device": entry.record.device});
+    let recorded = core.record(end.into_event(0));
+    let seq = recorded.map_err(|e| Refusal::Unavailable(e.to_string()))?.event().seq;
     live.close_sessions(&[session.to_string()]);
-    Ok(Done { seq: None })
+    Ok(done(seq))
 }
 
 /// Hands `text` to the session and journals `data` as the owner's message.
@@ -547,14 +568,21 @@ mod tests {
     #[test]
     fn only_an_open_session_is_interrupted_or_closed() -> R {
         let (dir, mut core) = core_with_project("stopsession")?;
-        for number in ["1", "2"] {
+        for number in ["1", "2", "3", "4"] {
             let record = json!({
                 "number": number, "device": "d", "folder": "f", "role": "executor", "model": "m",
                 "effort": "low", "permissions": "plan", "variant": "executor",
                 "system": {"name": "web", "package_version": "1"}, "resumes": null,
             });
-            put(&mut core, "session_created", "p", Some(number), record)?;
-            put(&mut core, "session_init", "p", Some(number), json!({}))?;
+            let who = json!({"role": "executor", "session": number});
+            let mut created = json!({"seq": 0, "kind": "session_created", "project": "p", "who": who, "data": record});
+            if number == "3" {
+                created["unit"] = "U-1".into();
+            }
+            core.record(serde_json::from_value(created)?)?;
+            if number != "4" {
+                put(&mut core, "session_init", "p", Some(number), json!({}))?;
+            }
         }
         put(&mut core, "session_dropped", "p", Some("2"), json!({}))?;
         let interrupt = |session: &str| Action::InterruptSession {
@@ -565,14 +593,28 @@ mod tests {
         };
         let mut backend = Backend::new(Stops::default());
         assert_eq!(backend.act(&mut core, &interrupt("1")), Ok(Done { seq: None }));
-        assert_eq!(backend.act(&mut core, &close("1")), Ok(Done { seq: None }));
-        for action in [interrupt("2"), close("2"), interrupt("9"), close("9")] {
+        for number in ["1", "4"] {
+            let closed = backend.act(&mut core, &close(number));
+            assert!(matches!(closed, Ok(Done { seq: Some(_) })), "{closed:?}");
+            let registry = Registry::from_events(core.events_after(0));
+            let state = registry.get(number).and_then(|entry| entry.state);
+            assert!(state.is_some_and(|state| state.is_terminal()), "{state:?}");
+        }
+        for action in [
+            close("1"),
+            close("3"),
+            close("4"),
+            interrupt("2"),
+            close("2"),
+            interrupt("9"),
+            close("9"),
+        ] {
             let refusal = backend.act(&mut core, &action);
             assert!(matches!(refusal, Err(Refusal::Refused(_))), "{refusal:?}");
         }
         assert_eq!(backend.live.0, ["1"]);
-        assert_eq!(backend.live.1, ["1"]);
-        let unserved = Backend::new(NoLive).act(&mut core, &interrupt("1"));
+        assert_eq!(backend.live.1, ["1", "4"]);
+        let unserved = Backend::new(NoLive).act(&mut core, &interrupt("3"));
         assert!(matches!(unserved, Err(Refusal::Unavailable(_))), "{unserved:?}");
         drop(std::fs::remove_dir_all(&dir));
         Ok(())
