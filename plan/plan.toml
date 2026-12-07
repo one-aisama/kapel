@@ -35979,3 +35979,25 @@ files = ["crates/kapel/src/mergestack.rs"]
 size = 60
 check = "cargo test -p kapel mergestack"
 what = """R-118. At the first step of a project's merge stack, before the dirty-checkout notice is made, finish the latest journaled main_move_started (old, new) with the new mergerun function. When it does not apply, the notice stands as now. Write a test that fails before the change."""
+
+# ---------- units added by a sub-center for item P-097: SC-155: center decision of planning pass 7, the creation of an existing project commits no code
+
+[[unit]]
+id = "U-3256"
+item = "P-097"
+title = "The creation of an existing project commits only the Kapel files (R-111)"
+deps = []
+files = ["crates/kapel/src/existingcommit.rs", "crates/kapel/src/stepattempt.rs", "crates/kapel/src/steprun.rs", "crates/kapel/src/lib.rs"]
+size = 95
+check = "cargo test -p kapel"
+what = """stepattempt.rs commit_folder commits every path (`git add -A -- .`), also at the second call in steprun.rs. For a project of kind Existing whose journal has `project_created`, commit only the folder .kapel/, the project's requirements file, its plan file and .gitignore (secret files left out as now); every other changed path stays uncommitted, nothing of it is deleted or restored, and what the owner had staged is not committed either. The function returns the left-out paths, each with whether it is new or modified. A new project is unchanged. A new module existingcommit.rs may hold the logic. Tests: an existing project with a changed source file and a new file commits neither and returns both; a new project commits all."""
+
+[[unit]]
+id = "U-3257"
+item = "P-097"
+title = "The creation session and the owner are told what an existing project's creation did not commit (R-111)"
+deps = ["U-3256"]
+files = ["crates/kapel/src/stepattempt.rs", "crates/kapel/src/stepkeeper.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """The left-out paths of the restricted commit reach the step keeper with the attempt (for example a wrapping Attempt variant, as Missing wraps). The step itself passes or is refused as before. The keeper sends the session once per set of paths: `an existing project's creation changes no code; not committed: <paths>; write modified files back as they were`. When the session created files, one owner notification per set names them and asks the owner to remove them (it has no shell). Tests: message and notification, once; none when nothing is left out."""
