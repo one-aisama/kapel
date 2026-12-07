@@ -44,7 +44,7 @@ pub use projects::{
     ProjectState, SessionNode, SessionState, StatusCount,
 };
 pub use query::Query;
-pub use sections::{Document, EnvironmentSection, MergeSection, MergedUnit, QueuedUnit};
+pub use sections::{Document, EnvironmentSection, FullRunState, MergeSection, MergedUnit, QueuedUnit, TakenBy};
 pub use system::{SystemItem, SystemPage, SystemRecord, SystemSection, SystemVersion};
 pub use versions::{KeptFile, KeptRow, VersionRow, VersionsPage};
 pub use work::{

@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::projectfiles::load_project_or;
 use crate::reviewevents::review_events;
-use crate::wire_basereview::{recovered_view_word, review_record, review_requirements};
+use crate::wire_basereview::{recovered_view_word, review_record_on, review_requirements};
 use crate::wire_steps::{StepEnv, form_report};
 use kapel_core::core::Core;
 use kapel_gate::mark::Fingerprint;
@@ -103,16 +103,10 @@ pub fn make_rebaseline(
     }
     let role = &files.file.roles.reviewer;
     let reviewer_session = crate::sessionnumbers::next_name("review", events);
-    let (passed, review) = review_requirements(
-        &env.claude,
-        &files.repo,
-        &reviewer_session,
-        &role.model,
-        role.effort,
-        &files.requirements,
-        env.review_timeout,
-    )
-    .map_err(refused)?;
+    let reviewer = (role.model.as_str(), role.effort);
+    let record = review_record_on(&files.repo, &reviewer_session, project, reviewer, events).map_err(refused)?;
+    let (passed, review) =
+        review_requirements(&env.claude, &record, events, &files.requirements, env.review_timeout).map_err(refused)?;
     let kept: Vec<_> = entries
         .iter()
         .map(|entry| (Fingerprint::of(&entry.sha, "1"), entry.what.clone(), entry.why.clone()))
@@ -127,7 +121,6 @@ pub fn make_rebaseline(
         history_items: 0,
     };
     let commit = Fingerprint::of(&sha, "1");
-    let record = review_record(&files.repo, &facts.reviewer_session, &role.model, role.effort).map_err(refused)?;
     let review_events = review_events(project, &record, passed, &review);
     let verdict =
         Verdict::record(&facts, commit.clone(), passed, &review).map_err(|error| refused(format!("{error:?}")))?;

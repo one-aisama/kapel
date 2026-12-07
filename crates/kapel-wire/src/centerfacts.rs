@@ -6,6 +6,7 @@ use crate::centerplan::with_cuts;
 use crate::declaredvalue::effective_settings;
 use crate::fixplan::with_fixes;
 use crate::outlinecheck;
+use crate::safetynet::SAFETY_NET;
 use crate::settingslog::settings_from_events;
 use crate::subcentercase::escalation;
 use kapel_env::class::Class;
@@ -156,6 +157,22 @@ fn refused_part(events: &[Recorded], case: &Case) -> String {
     )
 }
 
+/// The file of a safety-net case, the unit it held and what to answer (R-111).
+fn safety_net_part(events: &[Recorded], case: &Case) -> String {
+    if case.kind != CaseKind::SafetyNet {
+        return String::new();
+    }
+    let held = events.iter().map(Recorded::event).find(|e| e.seq == case.seq);
+    let unit = held.and_then(|e| e.unit.as_deref()).unwrap_or_default();
+    let file = &case.unit;
+    format!(
+        "The file {file} has no safety net: unit {unit} is held.\n\
+         Answer DECISION: compose with the units that add tests at this file; \
+         each test must fail if the file's present behaviour changes.\n\
+         The program adds the plan item '{SAFETY_NET} {file}'. Only compose is accepted.\n"
+    )
+}
+
 /// The counter signals of the project since its last call of a center, one line each (R-090).
 fn counter_part(events: &[Recorded], project: &str) -> String {
     let mine = || events.iter().map(Recorded::event).filter(|e| e.project == project);
@@ -257,6 +274,7 @@ pub fn case_prompt(
     text += &no_rule_part(events, case);
     text += &edit_part(events, project, plan, case);
     text += &refused_part(events, case);
+    text += &safety_net_part(events, case);
     text += &counter_part(events, project);
     text += &quality_part(events, project);
     if let Some(said) = escalation(events, project, case) {
@@ -404,6 +422,34 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
             "No rule covers the tool \"WebFetch\"",
             "DECISION: answer",
             "allow or deny, and why",
+        ] {
+            assert!(text.contains(part), "{part}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_safety_net_case_names_the_file_and_the_held_unit_and_asks_to_compose() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = TestDir::new("centerfacts", "safetynet")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let data = json!({"spot": "src/a.rs"});
+        let held = core.record(draft_in("mine", "safety_net_held", Role::Program, Some("U-1"), data))?;
+        let case = Case {
+            unit: "src/a.rs".to_string(),
+            kind: CaseKind::SafetyNet,
+            seq: held.event().seq,
+        };
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        for part in [
+            "Case: safety_net\n",
+            "The file src/a.rs",
+            "unit U-1 is held",
+            "DECISION: compose with the units that add tests at this file",
+            "each test must fail if the file's present behaviour changes",
+            "The program adds the plan item 'Safety net: src/a.rs'",
+            "Only compose is accepted",
         ] {
             assert!(text.contains(part), "{part}");
         }

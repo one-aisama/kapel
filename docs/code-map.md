@@ -480,7 +480,7 @@
 | `crates/kapel-tui/src/pages/systems.rs` | The systems page: the list of systems with the projects using each, search and a new one (R-120, R-122). |
 | `crates/kapel-tui/src/pages/work.rs` | The page of one work: title, state, section path, owner's word, attempt and journal; removal, postponing, the word and remarks (R-127). |
 | `crates/kapel-tui/src/pages/work/attempt.rs` | The lines under the fields of a work: its current attempt with steps, runs and tests (R-104, R-127). |
-| `crates/kapel-tui/src/pages/work/finished.rs` | The page of a finished work: title, state, finish date, merge commit, attempt and journal (R-127). |
+| `crates/kapel-tui/src/pages/work/finished.rs` | The page of a finished work: title, state, finish date, merge commit, full run, attempt and journal (R-050, R-127). |
 | `crates/kapel-tui/src/pages/work/journal.rs` | The lines under the attempt of a work: the journal of its unit, newest first (R-098, R-104, R-122). |
 | `crates/kapel-tui/src/run.rs` | The terminal run loop: sets the terminal up, feeds its events to the app and restores it (R-129). |
 | `crates/kapel-tui/src/sample/card.rs` | Sample data of the project card. |
@@ -542,6 +542,7 @@
 | `crates/kapel-wire/src/centerreply.rs` | What follows the center's answer: apply the decision, ask again once, or give up (R-043, R-091). |
 | `crates/kapel-wire/src/centerreports.rs` | What a new center session is told: the unread sub-center reports and what each sub-center leads (R-016). |
 | `crates/kapel-wire/src/centerrotation_tests.rs` | Test of the central session hand-over when a connection reaches its limit (R-141). |
+| `crates/kapel-wire/src/centersafety.rs` | The center's composition of a safety net: the plan item of a held hot spot and its units (R-111, R-014). |
 | `crates/kapel-wire/src/centerturn.rs` | Whose turn the central session is: keep it, start the next one on a free connection, or wait (R-141). |
 | `crates/kapel-wire/src/centerwithdraw.rs` | The center withdraws a unit; an item with the owner's view needs the owner's word (R-045, R-047, R-044). |
 | `crates/kapel-wire/src/checkcmd.rs` | Decides whether a unit's check is a command the core can start (R-058, R-051). |
@@ -696,6 +697,7 @@
 | `crates/kapel-word/src/reason.rs` | The four reasons to call the owner, the triggers that raise them and a call counter (R-018). |
 | `crates/kapel-word/src/route.rs` | Routing of a session question to the center or to the owner's inbox (R-006). |
 | `crates/kapel-word/src/word.rs` | The owner's word: ten kinds and the verbatim word record (R-020). |
+| `crates/kapel/src/addedrefusal.rs` | Refuses findings of added reviewer questions that name no rule or requirement (R-147). |
 | `crates/kapel/src/asvsgaps.rs` | Application security level and the security rules not yet linked to it. |
 | `crates/kapel/src/basereviewrounds.rs` | Counts the failed Base version reviews of a project since its baseline step last passed (R-109, R-028). |
 | `crates/kapel/src/batchanswer.rs` | A batch reviewer's answer split into one answer for each of its units (R-057). |
@@ -709,6 +711,7 @@
 | `crates/kapel/src/coreremove.rs` | Removal of the folders of a unit on the core, review clones included (R-015, R-057, R-077). |
 | `crates/kapel/src/deadruns.rs` | Closes the queued line runs of units that left the status running, since the driver never starts them (R-068). |
 | `crates/kapel/src/defaultcheck.rs` | Test of the default system as a new project gets it: five groups, a mark on every clause (R-155). |
+| `crates/kapel/src/defaultdata.rs` | Default system rules on language models and personal data, with the reviewer question on models, and the personal data topic (R-158). |
 | `crates/kapel/src/defaultrel.rs` | Default system content of the release group that is not a setting or a norm (R-159). |
 | `crates/kapel/src/defaultreq.rs` | Default system content of the requirements group: the nine characteristics as topics (R-156). |
 | `crates/kapel/src/defaultsystem.rs` | The content of the default system (R-155): its settings, norms and rules, read from templates/default-system. |
@@ -741,7 +744,7 @@
 | `crates/kapel/src/gatecache.rs` | A unit gate result journaled and reused for the same commit, environment and commands (R-055). |
 | `crates/kapel/src/gatejob.rs` | The gate of a handed-in commit, run in its own thread on a fresh clone (R-053, R-058). |
 | `crates/kapel/src/gatekeep.rs` | Removes the gate folders kept for red runs once a day has passed since their last change. |
-| `crates/kapel/src/gatenotice.rs` | Tells the owner once about a gate step of a unit, or the Skeleton step, that ended red or with no result (R-017, R-058). |
+| `crates/kapel/src/gatenotice.rs` | Tells the owner once about each failure of a gate step of a unit, or the Skeleton step, red or no result (R-017, R-058). |
 | `crates/kapel/src/gaterun.rs` | The unit gate of a handed-in commit and the merge gates of units, rollbacks and reverts as entries of the common run list (R-065). |
 | `crates/kapel/src/gatetests.rs` | The journal entries on the tests of a unit gate: which are planned, start and how they ended (R-104). |
 | `crates/kapel/src/guardseen.rs` | A denial by a session's rule is journaled as a guard trigger of that session (R-105, R-098). |

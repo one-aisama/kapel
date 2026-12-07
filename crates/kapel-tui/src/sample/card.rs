@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 use super::Sample;
 use crate::data::Refusal;
 use crate::data::card::{
-    CardInfo, CardSource, Coverage, Document, DoneWork, Environment, Limit, LimitChange, MergeState, MergedWork,
-    Metric, MetricValue, Section, Structure, VersionLine, VersionState, Versions, WaitingUnit, Work, WorkState,
+    CardInfo, CardSource, Coverage, Document, DoneWork, Environment, FullRun, Limit, LimitChange, MergeState,
+    MergedWork, Metric, MetricValue, Section, Structure, VersionLine, VersionState, Versions, WaitingUnit, Work,
+    WorkState,
 };
 use crate::data::journal::{ProjectEvent, ProjectJournal};
 use crate::text;
@@ -197,6 +198,10 @@ impl CardSource for Sample {
             unit: unit.to_owned(),
             commit: Some(commit.to_owned()),
             at: at.to_owned(),
+            full_run: Some(FullRun {
+                green: true,
+                run: Some(41),
+            }),
         };
         (project == "shop-bot").then(|| MergeState {
             red_head: None,

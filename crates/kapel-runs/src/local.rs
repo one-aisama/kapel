@@ -12,6 +12,7 @@ use std::thread;
 use std::time::Duration;
 #[cfg(not(test))]
 use std::time::Instant;
+use std::time::SystemTime;
 
 use kapel_gate::steps::Gate;
 use serde::Deserialize;
@@ -22,7 +23,8 @@ use crate::host::Host;
 use crate::listfetch::Request;
 #[cfg(not(test))]
 use crate::listfetch::curl_fetch;
-use crate::listfetch::{Lists, fetch_lists};
+use crate::listfetch::{Lists, fetch_lists, has_deps, put};
+use crate::listkeep::{keep, kept};
 use crate::prepare::Prepare;
 #[cfg(not(test))]
 use crate::prepare::finish;
@@ -131,7 +133,10 @@ pub fn run_gate(folder: &Path, steps: &[Step], limiter: &Limiter) -> Gate {
 ///
 /// With [`Prepare::Lists`], the advisory and registry lists of the folder's dependencies are
 /// then fetched outside the sandbox, and `KAPEL_ADVISORY_LIST` and `KAPEL_REGISTRY_LIST` name
-/// those that could be made. A list that could not be made changes no result by itself.
+/// those that could be made. Each fetched list is kept in the project store, made for it if need
+/// be; one that could not be fetched is taken from there if at most 7 days old, and a kept
+/// registry list sets `KAPEL_REGISTRY_LIST_KEPT` (R-158). A list that cannot be had changes no
+/// result by itself.
 ///
 /// With [`Prepare::Lists`], a Python project without `bandit` on the host path gets one
 /// installed into the project store (R-158), made for it if need be; not on Windows.
@@ -146,8 +151,8 @@ pub fn run_gate_in(folder: &Path, steps: &[Step], limiter: &Limiter, sandbox: &S
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GateRun {
     pub gate: Gate,
-    /// The end of the output of a prepare that failed with an exit code, or why an analyser
-    /// could not be installed.
+    /// The end of the output of a prepare that failed with an exit code, or why a list could
+    /// not be had or an analyser could not be installed.
     pub prepare_output: Option<String>,
     /// Steps that were killed by a signal or could not be executed or found.
     pub crashed: Vec<Crashed>,
@@ -238,8 +243,9 @@ pub fn run_gate_telling(
         run.prepare_output = failed.output;
         return run;
     }
-    let (mut listed, lists) = with_lists(folder, sandbox, cancel);
-    run.prepare_output = with_analyser(folder, &mut listed, store, cancel);
+    let (mut listed, lists, mut reasons) = with_lists(folder, sandbox, store, cancel);
+    reasons.extend(with_analyser(folder, &mut listed, store, cancel));
+    run.prepare_output = (!reasons.is_empty()).then(|| reasons.join("\n"));
     for (step, result) in steps.iter().zip(&mut run.gate.steps) {
         let (crashed, busy, unstarted) = (&mut run.crashed, &mut run.limiter_busy, &mut run.unstarted);
         if let Some(started) = started.filter(|_| step.timeout_secs != 0 && !is_set(cancel)) {
@@ -266,16 +272,45 @@ pub fn run_gate_telling(
     run
 }
 
-/// `sandbox` with the variables of the lists fetched for `folder`, and the folder made for them.
-/// It is made in the build folder only: a step is not shown the store.
-fn with_lists(folder: &Path, sandbox: &Sandbox, cancel: Option<&AtomicBool>) -> (Sandbox, Option<PathBuf>) {
+/// `sandbox` with the variables of the lists had for `folder`, the folder made for them, and why
+/// a list is lacking. The folder is made in the build folder only: a step is not shown the store.
+fn with_lists(
+    folder: &Path,
+    sandbox: &Sandbox,
+    store: Option<&ProjectStore>,
+    cancel: Option<&AtomicBool>,
+) -> (Sandbox, Option<PathBuf>, Vec<String>) {
     let mut listed = sandbox.clone();
     let root = sandbox.build.as_ref().map(|build| &build.path);
     let wanted = sandbox.prepare.contains(&Prepare::Lists) && !is_set(cancel);
     let Some(dest) = root.filter(|_| wanted).and_then(|root| lists_folder(root)) else {
-        return (listed, None);
+        return (listed, None, Vec::new());
     };
-    let lists = lists_of(folder, &dest, &sandbox.host, cancel);
+    let mut lists = lists_of(folder, &dest, &sandbox.host, cancel);
+    let mut reasons = Vec::new();
+    if has_deps(folder) {
+        let store = store.filter(|store| out_of_reach(store.root(), folder, sandbox));
+        let each = [("advisory", &mut lists.advisory), ("registry", &mut lists.registry)];
+        for (kind, list) in each {
+            let name = format!("{kind}.txt");
+            if let Some(path) = list {
+                // A list that cannot be kept still serves this gate.
+                drop(store.map(|store| keep(path, store.root(), &name)));
+                continue;
+            }
+            let old = store.and_then(|store| kept(store.root(), &name, SystemTime::now()));
+            let bytes = old.and_then(|old| fs::read(old).ok());
+            *list = bytes.and_then(|bytes| put(dest.join(&name), &bytes));
+            if list.is_none() {
+                let reason = format!("the {kind} list could not be fetched and none of at most 7 days is kept");
+                reasons.push(reason);
+            } else if kind == "registry" {
+                listed
+                    .vars
+                    .insert("KAPEL_REGISTRY_LIST_KEPT".to_owned(), "1".to_owned());
+            }
+        }
+    }
     // No list, no folder: the build folder stays as it was.
     if lists.advisory.is_none() && lists.registry.is_none() {
         remove_lists(&dest);
@@ -289,7 +324,21 @@ fn with_lists(folder: &Path, sandbox: &Sandbox, cancel: Option<&AtomicBool>) -> 
             listed.vars.insert(name.to_owned(), path.to_owned());
         }
     }
-    (listed, Some(dest))
+    (listed, Some(dest), reasons)
+}
+
+/// Whether the store at `root` lies outside every folder that a step can write.
+fn out_of_reach(root: &Path, folder: &Path, sandbox: &Sandbox) -> bool {
+    let Ok(root) = fs::canonicalize(root) else {
+        return false;
+    };
+    let build = sandbox.build.as_ref().map(|build| build.path.as_path());
+    let written = [Some(folder), build, sandbox.cargo_home.as_deref()];
+    let mut written = written
+        .into_iter()
+        .flatten()
+        .filter_map(|path| fs::canonicalize(path).ok());
+    !written.any(|path| root.starts_with(path))
 }
 
 /// Whether `folder` is a Python project, as the static analysis check sees it.
@@ -448,8 +497,8 @@ fn of_project(folder: &Path, sandbox: &Sandbox) -> Option<(Sandbox, Option<InUse
             path: store.build(),
         });
         made = Some((store, lock));
-    } else if own.prepare.contains(&Prepare::Lists) && is_python(folder) {
-        // Only the analyser needs this store, so without it the gate still runs.
+    } else if own.prepare.contains(&Prepare::Lists) && (is_python(folder) || has_deps(folder)) {
+        // Only the analyser and the kept lists need this store, so without it the gate still runs.
         made = made_store(folder, sandbox);
     }
     Some((own, made))
@@ -1694,6 +1743,63 @@ mod tests {
         sandbox.prepare.clear();
         let none = r#"test -z "${KAPEL_REGISTRY_LIST+set}${KAPEL_ADVISORY_LIST+set}""#;
         assert_eq!(exit(&sandbox, none), Some(0));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_fetch_uses_the_kept_list_for_7_days() -> std::io::Result<()> {
+        let (folder, out) = (Folder::new("kept")?, Folder::new("kept-out")?);
+        let data = Folder::new("kept-data")?;
+        let lock = "[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\n\
+            source = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+        std::fs::write(folder.0.join("Cargo.lock"), lock)?;
+        let mut sandbox = Sandbox {
+            build: Some(BuildDir {
+                var: "SAMPLE_BUILD".to_owned(),
+                path: out.0.clone(),
+            }),
+            prepare: vec![Prepare::Lists],
+            project: Some("sample".to_owned()),
+            ..Sandbox::default()
+        };
+        sandbox.host.data_home.clone_from(&data.0);
+        let report = |run: &str| run_gate_report(&folder.0, &[step(run, false)], &Limiter::default(), &sandbox);
+        let pages: fn(Request) -> Option<String> = |request| match request {
+            Request::Post(..) => Some(r#"{"results":[{}]}"#.to_owned()),
+            Request::Get(_) => Some("{}".to_owned()),
+        };
+        let both = r#"test -f "$KAPEL_ADVISORY_LIST" && test -f "$KAPEL_REGISTRY_LIST""#;
+        PAGES.set(pages);
+        let fresh = format!(r#"{both} && test -z "${{KAPEL_REGISTRY_LIST_KEPT+set}}""#);
+        let got = report(&fresh);
+        assert_eq!((got.gate.steps[0].exit, got.prepare_output), (Some(0), None));
+        PAGES.set(|_| None);
+        let old = format!(r#"{both} && test "$KAPEL_REGISTRY_LIST_KEPT" = 1"#);
+        let got = report(&old);
+        assert_eq!((got.gate.steps[0].exit, got.prepare_output), (Some(0), None));
+        let store = ProjectStore::new(&data.0, OsStr::new("sample")).ok_or_else(|| io::Error::other("no store"))?;
+        let past = SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
+        for name in ["advisory.txt", "registry.txt"] {
+            let file = File::options()
+                .write(true)
+                .open(store.root().join("lists").join(name))?;
+            file.set_modified(past)?;
+        }
+        let none = r#"test -z "${KAPEL_ADVISORY_LIST+set}${KAPEL_REGISTRY_LIST+set}${KAPEL_REGISTRY_LIST_KEPT+set}""#;
+        let got = report(none);
+        let told = got.prepare_output.unwrap_or_default();
+        assert_eq!(got.gate.steps[0].exit, Some(0));
+        assert!(
+            told.contains("advisory list") && told.contains("registry list"),
+            "{told}"
+        );
+        // A store that a step can write keeps no list.
+        sandbox.host.data_home.clone_from(&out.0);
+        PAGES.set(pages);
+        run_gate_in(&folder.0, &[step("true", false)], &Limiter::default(), &sandbox);
+        let store = ProjectStore::new(&out.0, OsStr::new("sample")).ok_or_else(|| io::Error::other("no store"))?;
+        assert!(store.root().is_dir() && !store.root().join("lists").exists());
         Ok(())
     }
 

@@ -1,7 +1,10 @@
-//! Tells the owner once about a gate step of a unit, or the Skeleton step, that ended red or with no result (R-017, R-058).
+//! Tells the owner once about each failure of a gate step of a unit, or the Skeleton step, red or no result (R-017, R-058).
+
+use std::collections::BTreeSet;
 
 use kapel_core::core::Core;
 use kapel_gate::steps::outcome_of;
+use kapel_gate::testoutcome::parse_outcomes;
 use kapel_model::RunOutcome;
 use kapel_wire::inbox::record_item;
 use kapel_word::{InboxItem, InboxKind};
@@ -9,10 +12,14 @@ use kapel_word::{InboxItem, InboxKind};
 const LINES: usize = 8;
 const CHARS: usize = 600;
 
-/// Raises the notification of `step` of `subject`, unless the journal ever held one, answered or
-/// withdrawn since or not. `tail` must already be free of secrets.
+/// Raises the notification of this failure of `step` of `subject`, unless the journal ever held it,
+/// answered or withdrawn since or not. `tail` must already be free of secrets.
 pub(crate) fn tell(core: &mut Core, project: &str, subject: &str, step: &str, exit: Option<i32>, tail: &str) {
-    let id = format!("gate/{project}/{subject}/{step}");
+    let ended = match outcome_of(exit) {
+        RunOutcome::Red => "Gate red",
+        _ => "Gate has no result",
+    };
+    let id = format!("gate/{project}/{subject}/{step}/{:016x}", fingerprint(ended, tail));
     let raised = core
         .events_after(0)
         .iter()
@@ -23,10 +30,6 @@ pub(crate) fn tell(core: &mut Core, project: &str, subject: &str, step: &str, ex
     if raised {
         return;
     }
-    let ended = match outcome_of(exit) {
-        RunOutcome::Red => "Gate red",
-        _ => "Gate has no result",
-    };
     let title = format!("{ended}: {subject}, step {step}\n{}", last(tail));
     let item = InboxItem::new(&id, project, InboxKind::CenterQuestion, &title, subject);
     if let Err(error) = item
@@ -35,6 +38,37 @@ pub(crate) fn tell(core: &mut Core, project: &str, subject: &str, step: &str, ex
     {
         eprintln!("kapel: cannot tell the owner about the gate of {subject}: {error}");
     }
+}
+
+/// What makes two failures the same one: the names of the failing tests, or else how the step ended
+/// and its shown lines without the words that hold a digit. FNV-1a, so no Rust version changes it.
+fn fingerprint(ended: &str, output: &str) -> u64 {
+    let mut names: BTreeSet<String> = parse_outcomes(output)
+        .into_iter()
+        .filter_map(|(name, pass)| (!pass).then_some(name))
+        .collect();
+    let mut listed = false;
+    for line in output.lines() {
+        let cargo = line.strip_prefix("test ");
+        if let Some(name) = cargo.and_then(|rest| rest.strip_suffix(" ... FAILED")) {
+            names.insert(name.to_owned());
+        }
+        listed = line == "failures:" || (listed && line.starts_with("    "));
+        if listed && line.starts_with("    ") {
+            names.insert(line.trim().to_owned());
+        }
+    }
+    let text = if names.is_empty() {
+        let shown = last(output);
+        let words = shown.split_whitespace();
+        let kept = words.filter(|word| !word.contains(|c: char| c.is_ascii_digit()));
+        format!("{ended}\n{}", kept.collect::<Vec<_>>().join(" "))
+    } else {
+        names.into_iter().collect::<Vec<_>>().join("\n")
+    };
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 /// The last lines of `output`, within both limits.
@@ -85,11 +119,32 @@ mod tests {
         }
         let waiting = waiting_from_events(core.events_after(0));
         assert_eq!(waiting.len(), 1);
-        assert_eq!(waiting[0].id, "gate/demo/U-1/test");
+        assert!(waiting[0].id.starts_with("gate/demo/U-1/test/"));
         let title = &waiting[0].title;
         assert!(title.starts_with("Gate red: U-1, step test\n3\n"), "{title}");
         assert!(title.contains("secret:api_key") && title.ends_with("\nlast"));
         assert!(!title.contains("s3cr3t-value"));
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_different_failure_is_told_again() -> R {
+        let dir = TestDir::new("kapel-gatenotice", "again")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        for (output, told) in [
+            ("test a::one ... FAILED\nfinished in 0.1s", 1),
+            ("failures:\n    a::one\n\nfinished in 9.9s", 1),
+            ("test-outcome: a::one | fail\ntook 3s", 1),
+            ("test a::two ... FAILED\nfinished in 0.1s", 2),
+            ("test a::one ... FAILED", 2),
+            ("error in abc123 after 0.5s", 3),
+            ("error in def456 after 7s", 3),
+            ("another error after 7s", 4),
+            ("error in abc123 after 0.5s", 4),
+        ] {
+            tell(&mut core, "demo", "U-1", "test", Some(1), output);
+            assert_eq!(waiting_from_events(core.events_after(0)).len(), told, "{output}");
+        }
         Ok(())
     }
 
@@ -108,6 +163,28 @@ mod tests {
         let expected = format!("Gate has no result: U-1, step test\n{}", "x".repeat(CHARS));
         assert_eq!(waiting.len(), 1);
         assert_eq!(waiting[0].title, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn a_red_step_with_unreadable_output_is_still_told() -> R {
+        let dir = TestDir::new("kapel-gatenotice", "unreadable")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let journal = FindingsJournal::default();
+        // First no output file at all, then a folder in its place.
+        let mut stopped = gate(Some(1));
+        stopped.steps.extend(Gate::planned(["later"]).steps);
+        tell_ends(&journal.sender(), ("U-1", "abc"), &dir, (&stopped, &[]));
+        std::fs::create_dir_all(dir.join(".git").join("kapel-step-output-0"))?;
+        tell_ends(&journal.sender(), ("U-2", "abc"), &dir, (&gate(Some(1)), &[]));
+        journal.record(&mut core, "demo");
+        let waiting = waiting_from_events(core.events_after(0));
+        let mut titles: Vec<&str> = waiting.iter().map(|item| item.title.as_str()).collect();
+        titles.sort_unstable();
+        let told = |unit| format!("Gate red: {unit}, step test\nthe output of the step could not be read");
+        assert_eq!(titles, [told("U-1"), told("U-2")]);
+        let events = core.events_after(0).iter().map(|recorded| recorded.event());
+        assert_eq!(events.filter(|event| event.kind == "gate_step_output").count(), 2);
         Ok(())
     }
 }

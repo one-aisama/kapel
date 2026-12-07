@@ -71,7 +71,7 @@ Placeholder tests only check that the program starts, never behaviour the requir
 is named with `skeleton` (for example tests/test_skeleton.py).";
 
 const PLAN_EVIDENCE: &str = r#"
-Write its evidence to the file plan/plan.toml with items and units; every item has a parent requirement. A check is a command the core runs, never a sentence. Each unit has kind (fix, feature or breaking) and, when users see the change, change (its line in the list of changes) and change_group (added, changed, deprecated, removed, fixed or security). An example of the format, not of the content:
+Write its evidence to the file plan/plan.toml with items and units; every item has a parent requirement. A check is a command the core runs, never a sentence. Units without a dependency between them are built at the same time, each in its own branch that does not hold the others' code; a unit that imports, calls, runs or tests what another unit writes, a check of the whole test suite included, names that unit in deps. Each unit has kind (fix, feature or breaking) and, when users see the change, change (its line in the list of changes) and change_group (added, changed, deprecated, removed, fixed or security). An example of the format, not of the content:
 ```toml
 wave = 1
 [[item]]
@@ -89,6 +89,18 @@ size = 60
 check = "cargo test"
 kind = "feature"
 change = "Tasks can be added"
+change_group = "added"
+[[unit]]
+id = "U-002"
+item = "P-001"
+title = "List the tasks"
+what = "the added tasks are listed"
+deps = ["U-001"]
+files = ["src/list.rs"]
+size = 40
+check = "cargo test"
+kind = "feature"
+change = "Tasks can be listed"
 change_group = "added"
 ```"#;
 
@@ -169,7 +181,7 @@ mod tests {
         let stack: StackRecord = toml::from_str(example(Step::Stack)?)?;
         assert_eq!(stack.problems(), []);
         let plan = kapel_plan::parse_plan(example(Step::Plan)?).map_err(|error| format!("{error:?}"))?;
-        assert_eq!((plan.items.len(), plan.units.len()), (1, 1));
+        assert_eq!((plan.items.len(), plan.units.len()), (1, 2));
         for unit in &plan.units {
             kapel_wire::checkcmd::startable(&unit.check)?;
             assert_eq!(unit.kind, Some(kapel_plan::ChangeKind::Feature));

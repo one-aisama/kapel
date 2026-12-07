@@ -2,6 +2,8 @@
 
 use crate::centerplan::with_cuts;
 use crate::linestart::{open_run, queued_runs};
+use crate::safetyheld::SAFETY_NET_HELD;
+use crate::safetynet::SAFETY_NET;
 use kapel_journal::{Event, Recorded, State, state::STATUS_KIND};
 use kapel_metrics::kind::{PLAN_CHANGE, RUN_FINISHED, RUN_QUEUED};
 use kapel_model::UnitStatus;
@@ -33,6 +35,8 @@ pub enum CaseKind {
     Edit,
     /// A counter signal whose action was refused: the case's unit field holds the counter id (R-090).
     CounterRefused,
+    /// A hot spot that held a unit for want of a safety net: the case's unit field holds the spot path (R-111).
+    SafetyNet,
 }
 
 impl CaseKind {
@@ -50,6 +54,7 @@ impl CaseKind {
             Self::Redirected => "redirected",
             Self::Edit => "edit",
             Self::CounterRefused => "counter_refused",
+            Self::SafetyNet => "safety_net",
         }
     }
 }
@@ -64,7 +69,8 @@ pub struct Case {
 
 /// The open cases of the project: at most one per plan unit, in plan order,
 /// then one per item of the current wave that has no unit, in item order,
-/// then one per proposed edit and one per refused counter signal, in journal order.
+/// then one per proposed edit and one per refused counter signal, in journal order,
+/// then one per held spot that the plan has no safety-net item for.
 pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case> {
     let state = State::from_events(events);
     let handled = |case: &Case| {
@@ -131,8 +137,29 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
             seq: e.seq,
         })
     });
+    let mut spots = HashSet::new();
+    let holds = events.iter().map(Recorded::event);
+    let holds = holds.filter(|e| e.kind == SAFETY_NET_HELD && e.project == project);
+    let held = holds.filter_map(|e| {
+        let spot = e.data.as_ref()?.get("spot")?.as_str()?;
+        let covered = view.items.iter().any(|item| {
+            let named = item.title.strip_prefix(SAFETY_NET);
+            named.is_some_and(|path| path.trim() == spot)
+        });
+        (spots.insert(spot) && !covered).then(|| Case {
+            unit: spot.to_string(),
+            kind: CaseKind::SafetyNet,
+            seq: e.seq,
+        })
+    });
     cases
-        .chain(uncomposed.chain(edits).chain(refused).filter(|case| !handled(case)))
+        .chain(
+            uncomposed
+                .chain(edits)
+                .chain(refused)
+                .chain(held)
+                .filter(|case| !handled(case)),
+        )
         .collect()
 }
 
@@ -579,6 +606,26 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
         let mut event = draft_in("kapel", "center_decision", Role::Program, Some("c1"), json!({}));
         event.cause = Some(seq);
         core.record(event)?;
+        assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_held_spot_is_one_case_until_its_item_is_in_the_view_or_the_center_gave_up() -> R {
+        let (_dir, mut core) = journal("safetynet")?;
+        let spot = json!({"spot": "a.rs"});
+        let first = note(&mut core, SAFETY_NET_HELD, "kapel", "U-1", spot.clone())?;
+        note(&mut core, SAFETY_NET_HELD, "kapel", "U-2", spot)?;
+        let other = note(&mut core, SAFETY_NET_HELD, "kapel", "U-2", json!({"spot": "b.rs"}))?;
+        let both = [format!("a.rs safety_net {first}"), format!("b.rs safety_net {other}")];
+        assert_eq!(cases(&core, "kapel")?, both);
+        assert!(cases(&core, "other")?.is_empty());
+        let item = json!({"id": "S", "title": "Safety net: a.rs"});
+        note(&mut core, "plan_item_added", "kapel", "", item)?;
+        assert_eq!(cases(&core, "kapel")?, both[1..]);
+        let mut gave_up = draft_in("kapel", "center_gave_up", Role::Program, Some("b.rs"), json!({}));
+        gave_up.cause = Some(other);
+        core.record(gave_up)?;
         assert!(cases(&core, "kapel")?.is_empty());
         Ok(())
     }
