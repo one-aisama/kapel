@@ -32929,3 +32929,55 @@ files = ["crates/kapel-wire/src/centeracts.rs", "crates/kapel-wire/src/declaredl
 size = 50
 check = "cargo test -p kapel-wire -- center declaredlog"
 what = """R-144, review note. The declared_setting_changed event of the center's SETTING line carries no session id, while other records of the center's answer do. Pass the session of the answer to centeracts apply and record it on the event (declaredlog::override_setting may need an optional session; the owner path keeps none). Test: the event of a center change names the session."""
+
+# ---------- units added by a sub-center for item P-017: R-133: review notes and the test left over by the Windows stand-in units
+
+[[unit]]
+id = "U-2976"
+item = "P-017"
+title = "The folder browsing test of newcomer runs on Windows"
+deps = ["U-2843"]
+files = ["crates/kapel/src/newcomer.rs"]
+size = 40
+check = "cargo test -p kapel newcomer"
+what = """R-133. In crates/kapel/src/newcomer.rs the test whose name starts with browses is Unix-only only because its claude stand-in is a shell script: move it onto the cross-platform stand-in (crate::standin::install, script drain) and drop its unix gate. Assertions stay. Verify on Windows with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; run in the unit worktree; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel newcomer`; never connect to the Windows machine yourself."""
+
+[[unit]]
+id = "U-2977"
+item = "P-017"
+title = "subdesk checks the noted process count on every system"
+deps = []
+files = ["crates/kapel/src/subdesk.rs"]
+size = 30
+check = "cargo test -p kapel subdesk"
+what = """R-133. In the tests of crates/kapel/src/subdesk.rs the check that four process ids were noted sits inside the Unix-only block. Read the pids file of the installed stand-in (its program path plus .pids, with the .exe suffix on Windows) and check the count on every system; only the kill -0 loop stays Unix-only; drop the allow(unused_variables) that then is not needed. Verify on Windows with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; run in the unit worktree; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel subdesk`; never connect to the Windows machine yourself."""
+
+[[unit]]
+id = "U-2978"
+item = "P-017"
+title = "The centerlaunch write denial test names the session's own folder"
+deps = []
+files = ["crates/kapel/src/centerlaunch.rs"]
+size = 30
+check = "cargo test -p kapel centerlaunch"
+what = """R-133. In the tests of crates/kapel/src/centerlaunch.rs one stand-in asks to write under units/center-4, but the session number can be center-4-N, so the path may point into another session's folder. Make the path lie inside the folder of the session actually launched (a relative file path, or build the script from the number), keeping the denial assertion. Verify on Windows with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; run in the unit worktree; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel centerlaunch`; never connect to the Windows machine yourself."""
+
+[[unit]]
+id = "U-2979"
+item = "P-017"
+title = "harness tests of device needs without sh run on every system"
+deps = []
+files = ["crates/kapel/src/harness.rs"]
+size = 50
+check = "cargo test -p kapel harness"
+what = """R-133. In crates/kapel/src/harness.rs the test a_run_waits_for_what_this_device_lacks is Unix-only as a whole, but its os, device and memory cases need no sh. Split it: the cases that need no program probe run on every system; the program probe cases stay #[cfg(unix)] with the reason. No assertion is lost. Verify on Windows with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; run in the unit worktree; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel harness`; never connect to the Windows machine yourself."""
+
+[[unit]]
+id = "U-2980"
+item = "P-017"
+title = "The viewdesk test checks the folder the session really starts in"
+deps = []
+files = ["crates/kapel/src/viewdesk.rs"]
+size = 30
+check = "cargo test -p kapel viewdesk"
+what = """R-133. In the tests of crates/kapel/src/viewdesk.rs the test named for starting the session in its own folder only compares the recorded folder. Add note-args to the stand-in script and check that the working folder it noted is that folder (compare canonical forms of both sides). Verify on Windows with the Windows check script (wincheck.sh in the folder of kcargo.sh; full path; run in the unit worktree; Bash timeout 600000; exit 78 = busy: run again) `test -p kapel viewdesk`; never connect to the Windows machine yourself."""
