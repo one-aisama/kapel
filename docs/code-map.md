@@ -164,6 +164,7 @@
 | `crates/kapel-metrics/src/load.rs` | Device load: the share of a time window each device spent running agents (R-105). |
 | `crates/kapel-metrics/src/plan.rs` | Plan change reading, plan volatility, plan growth, items without a parent, owner appeals and guard triggers (R-105). |
 | `crates/kapel-metrics/src/projshare.rs` | Project share: the share of all finished runs that belongs to each project (R-105). |
+| `crates/kapel-metrics/src/release.rs` | Time from the first commit of a unit to its release per channel, and releases per period (R-153). |
 | `crates/kapel-metrics/src/rules.rs` | Rule violations per rule, loaded rules per session: from rule_violated, rules_loaded and session_started (R-105). |
 | `crates/kapel-metrics/src/settings.rs` | Settings with built-in defaults and a history of changes (R-106). |
 | `crates/kapel-metrics/src/shortrun.rs` | Waiting of short runs before they start: the mean time between queued and started (R-105). |
