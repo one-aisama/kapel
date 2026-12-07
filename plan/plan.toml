@@ -34543,3 +34543,45 @@ files = ["crates/kapel/tests/existing_template.rs"]
 size = 90
 check = "cargo test -p kapel --test existing_template"
 what = """Extend crates/kapel/tests/existing_template.rs: after View confirmation, with a recorded base version event, Stack (with the owner's word), Structure, Skeleton (a test command that names one failing test: the step passes and the known red is recorded) and Plan pass for the added repository. Fix in crates/kapel/src only what the test shows is broken, without changing the texts of stepnotes.rs."""
+
+# ---------- units added by a sub-center for item P-092: SC-150: dependency checks read the other lock files; nothing to analyse is not green (planner's finding, decision item 9)
+
+[[unit]]
+id = "U-3126"
+item = "P-092"
+title = "Packages of uv.lock are read for the advisory and registry lists and by the audit and age checks (R-158)"
+deps = []
+files = ["crates/kapel-runs/src/listdeps.rs", "crates/kapel-runs/src/listcollect.rs", "templates/default-system/checks/dependency_audit.sh", "templates/default-system/checks/dependency_age.sh", "crates/kapel/src/defaultsystem.rs"]
+size = 90
+check = "cargo test -p kapel-runs -p kapel"
+what = """Only Cargo.lock and requirements*.txt are read today. In kapel-runs listdeps and listcollect, [[package]] entries of uv.lock whose source is a registry become PyPI dependencies; dependency_audit.sh and dependency_age.sh find and parse uv.lock the same way. Test the scripts and the list reading."""
+
+[[unit]]
+id = "U-3127"
+item = "P-092"
+title = "Packages of package-lock.json are read for the advisory list and by the audit (R-158)"
+deps = ["U-3126"]
+files = ["crates/kapel-runs/src/listdeps.rs", "crates/kapel-runs/src/listcollect.rs", "crates/kapel-runs/src/listosv.rs", "crates/kapel-runs/src/listfetch.rs", "templates/default-system/checks/dependency_audit.sh", "crates/kapel/src/defaultsystem.rs"]
+size = 90
+check = "cargo test -p kapel-runs -p kapel"
+what = """Add the npm ecosystem to kapel-runs listdeps (OSV ecosystem name npm), collect package-lock.json (the node_modules entries with a version; not the root or link entries) and let dependency_audit.sh read it. Until the registry time of npm is read, the age check must not call such packages missing."""
+
+[[unit]]
+id = "U-3128"
+item = "P-092"
+title = "The age check reads the publish time of an npm package (R-158)"
+deps = ["U-3127"]
+files = ["crates/kapel-runs/src/listreg.rs", "templates/default-system/checks/dependency_age.sh", "crates/kapel/src/defaultsystem.rs"]
+size = 80
+check = "cargo test -p kapel-runs -p kapel"
+what = """kapel-runs listreg: the publish time of an npm package version from the npm registry over https, under the same limits as crates.io and PyPI; dependency_age.sh reads package-lock.json."""
+
+[[unit]]
+id = "U-3129"
+item = "P-092"
+title = "A check with nothing to analyse gives no result and says what it looked for (R-158)"
+deps = ["U-3128", "U-3003"]
+files = ["templates/default-system/checks/static_analysis.sh", "templates/default-system/checks/dependency_audit.sh", "templates/default-system/checks/dependency_age.sh", "crates/kapel/src/defaultsystem.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """static_analysis.sh, dependency_audit.sh and dependency_age.sh exit 0 with no word when they find nothing to read; the decision says such a check gives no result with the reason, never a silent green. With no file to judge at all they print 'note: nothing to analyse: no <files looked for>', write 'missing-tool: nothing-to-analyse' to $KAPEL_TOOL_REPORT when set (so the owner is told), and exit 69. A dependency file that was read and lists no third-party package stays green with a note of how many packages were checked; for the dependency checks a manifest that declares no third-party dependency (Cargo.toml, pyproject.toml, package.json) without a lock file also stays green with a note. Tests that fail before the change."""
