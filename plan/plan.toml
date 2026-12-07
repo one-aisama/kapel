@@ -34818,7 +34818,7 @@ what = """In kapel-runs, new module pyuv.rs: given the folder, a deps folder in 
 id = "U-3150"
 item = "P-099"
 title = "Gate dependencies: venv and pip for a project without uv or without pyproject.toml"
-deps = ["U-3149"]
+deps = ["U-3176"]
 files = ["crates/kapel-runs/src/pylist.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
 size = 100
 check = "cargo test -p kapel-runs"
@@ -35093,3 +35093,25 @@ files = ["crates/kapel/src/wire_skeleton.rs", "crates/kapel/src/wire_steps.rs"]
 size = 55
 check = "cargo test -p kapel wire_skeleton"
 what = """R-111: the creation session of an added existing project changes no code, so the Skeleton step must not ask it for a new manifest. For a project whose registry card is of kind Existing (the lookup wire_basereview.rs uses: registry(events), card.kind == ProjectKind::Existing), a requirements*.txt or setup.py at the root of the checked tip satisfies the python manifest check. A New project still needs pyproject.toml. Tests: an Existing project with requirements.txt only has no manifest failure; a New one with only requirements.txt still has it."""
+
+# ---------- cut of U-3149 by the center: over size: 178 added lines. U-3149 dropped; its draft is on unit/U-3149.
+
+[[unit]]
+id = "U-3175"
+item = "P-099"
+title = "uv sync into the project store: the module"
+deps = ["U-3148"]
+files = ["crates/kapel-runs/src/pyuv.rs", "crates/kapel-runs/src/lib.rs", "docs/code-map.md"]
+size = 100
+check = "cargo test -p kapel-runs"
+what = """New module pyuv.rs of kapel-runs: sync(folder, deps, host, deadline, run) -> Result<Option<PathBuf>, String> as in the draft, with the fake-runner test of command, failure, done mark and remake. Leave the symlink-refusal test and the real uv test to the next part. Under 150 added lines."""
+
+[[unit]]
+id = "U-3176"
+item = "P-099"
+title = "uv sync: symlink refusal and real uv tests"
+deps = ["U-3175"]
+files = ["crates/kapel-runs/src/pyuv.rs"]
+size = 50
+check = "cargo test -p kapel-runs"
+what = """Add to pyuv.rs the draft's symlink-refusal test and the real uv test with a local wheel (skipped with a note only if uv is absent from the path; look for uv also in the home's .local/bin so the gate runs it)."""
