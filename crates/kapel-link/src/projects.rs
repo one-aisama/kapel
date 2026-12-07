@@ -149,7 +149,7 @@ pub struct ProjectInfo {
 
 #[cfg(test)]
 mod tests {
-    use super::{ModelTokens, ProjectState, SessionDetails, SessionNode, SessionState, StatusCount};
+    use super::{ModelTokens, ProjectInfo, ProjectState, SessionDetails, SessionNode, SessionState, StatusCount};
 
     #[test]
     fn a_project_state_with_a_session_tree_round_trips_through_one_json_line() -> Result<(), serde_json::Error> {
@@ -187,6 +187,13 @@ mod tests {
         let back = serde_json::from_str::<ProjectState>(&line)?;
         assert_eq!(back, state);
         assert!(back.sessions[0].children[0].context.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_project_info_without_hot_spots_still_reads() -> Result<(), serde_json::Error> {
+        let line = r#"{"folders":[],"repository":null,"center_models":[],"tokens":[],"limit":null}"#;
+        assert!(serde_json::from_str::<ProjectInfo>(line)?.hot_spots.is_empty());
         Ok(())
     }
 }

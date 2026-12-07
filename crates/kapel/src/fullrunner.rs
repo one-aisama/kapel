@@ -97,7 +97,7 @@ impl FullRunner {
             && let Some(commit) = unversioned_green(core.events_after(0), &parts.project.name)
             && self.unpublished.as_ref() != Some(&commit)
         {
-            publish(core, &parts.plan, &parts.project.name, &commit, &mut self.unpublished);
+            publish(core, parts, &commit, &mut self.unpublished);
         }
         if let Some(mut going) = self.going.take() {
             // Asked before the flag is read: a finished thread has set it, if it ever does.
@@ -592,7 +592,7 @@ fn green(
         eprintln!("kapel: an event is not recorded: {error}");
         return Vec::new();
     }
-    publish(core, &parts.plan, &parts.project.name, head, unpublished);
+    publish(core, parts, head, unpublished);
     units
         .into_iter()
         .map(|unit| Signal::FullRun { unit, green: true })
@@ -600,14 +600,8 @@ fn green(
 }
 
 /// Publishes the version of `commit`; a refusal that leaves no journal fault is kept in `unpublished`.
-fn publish(
-    core: &mut Core,
-    plan: &kapel_plan::PlanFile,
-    project: &str,
-    commit: &str,
-    unpublished: &mut Option<String>,
-) {
-    if !published(core, plan, project, commit) && core.journal_fault().is_none() {
+fn publish(core: &mut Core, parts: &FeedParts, commit: &str, unpublished: &mut Option<String>) {
+    if !published(core, &parts.plan, &parts.project.name, &parts.repo, commit) && core.journal_fault().is_none() {
         *unpublished = Some(commit.to_owned());
     }
 }

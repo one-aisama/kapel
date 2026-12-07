@@ -32524,3 +32524,81 @@ files = ["crates/kapel-tui/src/live/card.rs", "crates/kapel-tui/src/data/card.rs
 size = 80
 check = "cargo test -p kapel-link -p kapel-tui"
 what = """Part of R-111, review note. Live::hot_spots in crates/kapel-tui/src/live/card.rs sends a second ProjectInfo query on each Info render although card_info already fetches the same page: take both from one fetch (adjust the CardSource trait in crates/kapel-tui/src/data/card.rs only as needed). Add a test that a ProjectInfo JSON without the hot_spots field still reads (crates/kapel-link/src/projects.rs) and a test that a non-empty list reaches the rows."""
+
+# ---------- cut of U-2918 by the center: over size. U-2918 dropped; its draft is on unit/U-2918.
+
+[[unit]]
+id = "U-2938"
+item = "P-090"
+title = "One function records a violation and its follow-up"
+deps = ["U-2917"]
+files = ["crates/kapel-wire/src/rulereport.rs"]
+size = 50
+check = "cargo test -p kapel-wire -- rulereport"
+what = """R-087. Move the body of the loop of rulereport::apply into a function that takes the Violation and the Checkability (the draft calls it record_one), including the branch that records rule_clarified and adds no item; apply calls it with FoundBy::Review and Mechanical, so its behaviour does not change. Test the clarified branch of the new function."""
+
+[[unit]]
+id = "U-2939"
+item = "P-090"
+title = "The center's answer records a mechanical rule violation"
+deps = ["U-2938"]
+files = ["crates/kapel-wire/src/centeracts.rs", "crates/kapel-wire/src/centergap.rs", "crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/centeranswer.rs"]
+size = 100
+check = "cargo test -p kapel-wire -- center"
+what = """R-087. Add to the center acts the leading answer line VIOLATION: {"rule":"<rule id>","place":"...","who":"..."}, recorded through record_one with FoundBy::CenterAnalysis and Mechanical. Known ids are the ids of the rules and of the rule elements of the project's current system; an unknown id refuses the answer naming the known ids. The same rule and place already recorded by the center for this project is skipped. centergap.rs dispatches the tag and centerreply.rs passes the plan to centeracts::apply. Describe the line in ANSWER_FORMAT with an example that parses. The clarified pair of fields is a later unit: leave it out. Test: the record with its fields and the item whose parent is the rule, once only; an unknown id is refused."""
+
+[[unit]]
+id = "U-2940"
+item = "P-090"
+title = "The center clarifies a rule that cannot be checked mechanically"
+deps = ["U-2939"]
+files = ["crates/kapel-wire/src/centeracts.rs", "crates/kapel-wire/src/centeranswer.rs"]
+size = 55
+check = "cargo test -p kapel-wire -- center"
+what = """R-087. The VIOLATION line takes the optional pair "clarified":"<new rule text>","reason":"why it cannot be checked mechanically" (both or neither, else the answer is refused). With the pair the violation is recorded with Checkability::NotMechanical, which records rule_clarified and adds no item. Name the pair in ANSWER_FORMAT. Test: a clarified violation gives rule_clarified and no item; one field without the other is refused."""
+
+# ---------- cut of U-2920 by the center: the example system shown to system-writing sessions has a counter body the new check refuses. U-2920 dropped; its draft is on unit/U-2920.
+
+[[unit]]
+id = "U-2941"
+item = "P-090"
+title = "The example system shows a counter with a threshold and an action"
+deps = []
+files = ["crates/kapel/src/systemprompt.rs"]
+size = 20
+check = "cargo test -p kapel -- system"
+what = """R-090. crates/kapel/src/systemprompt.rs, fn example(), gives the example counter the body "its text". Give it a TOML body with threshold (a number above 0) and action (a text), so a session that copies the example stays valid once the check exists. Test: the example's counter body parses to a threshold above 0 and a non-blank action. Do not add the check itself."""
+
+[[unit]]
+id = "U-2942"
+item = "P-090"
+title = "A system counter without a threshold and an action is refused"
+deps = ["U-2941"]
+files = ["crates/kapel-system/src/system.rs", "crates/kapel-system/src/edit.rs", "crates/kapel-system/src/store.rs", "crates/kapel-system/src/copy.rs", "crates/kapel-system/src/replay.rs", "crates/kapel-system/src/authored.rs", "crates/kapel-system/Cargo.toml", "Cargo.lock"]
+size = 98
+check = "cargo test -p kapel-system"
+what = """R-090. The body of a counter part is TOML with threshold and action, checked with kapel_env::counter::Counter::new, in edit::apply, in the creation of a system and in a copy of a system; replay of stored systems does not run the check, an old journal still opens. Tests: an edit adding a counter without an action is refused with the counter's id and reason; one with threshold and action passes; a stored system with an old counter body still replays."""
+
+# ---------- units added by a sub-center for item P-088: SC-145: review note of U-2868, static analysis still demands a lock file
+
+[[unit]]
+id = "U-2943"
+item = "P-088"
+title = "Static analysis of a Rust project without a lock file runs unlocked"
+deps = []
+files = ["templates/default-system/checks/static_analysis.sh", "crates/kapel/src/defaultsystem.rs"]
+size = 50
+check = "cargo test -p kapel static_analysis"
+what = """R-110, R-058. Decision (docs/requirements-decisions.md, live check from the window, item 6): a project without a committed lock file is built unlocked. templates/default-system/checks/static_analysis.sh still runs `cargo clippy --locked`, which refuses a Rust folder without Cargo.lock, so such a unit is red. Pass --locked only when a Cargo.lock file is in the folder (a committed one that was removed is already red in locked-build.sh). Update the existing test of the static analysis in crates/kapel/src/defaultsystem.rs or add one next to it: with a stand-in cargo, a Rust folder without Cargo.lock runs clippy without --locked, with Cargo.lock it runs with it. The first case must fail before the change."""
+
+# ---------- units added by a sub-center for item P-017: duty: main red on Windows, exact-count wait in a subdesk test
+
+[[unit]]
+id = "U-2944"
+item = "P-017"
+title = "subdesk stop test waits for all four session starts"
+deps = []
+files = ["crates/kapel/src/subdesk.rs"]
+size = 10
+check = "cargo test -p kapel subdesk"
+what = """The Windows check of main fails in subdesk::tests::an_ended_subcenter_is_stopped_and_at_the_threshold_all_are (new on Windows since U-2847): a turn_until deadline at the helper's assert. After U-1 is dropped, session_init is journalled by the third sub-center AND by the center session that the first report wakes (the Unix check below expects four processes for this reason). The test waits for count(session_init) == 3: when both inits are taken in one turn the count jumps from 2 to 4 and the wait never ends; and 3 may be reached by the center's init while the third sub-center has not started. Fix in the test only: wait until the state is complete and monotonic (for example count >= 4: three sub-centers and the woken center; use >= in the first wait too), then assert what the test asserted before. Confirm on Linux that the center session really records session_init, and check the other waits of this test module for the same exact-count race (waits on a growing count use >=). Do not switch the test off on Windows. Keep every deadline."""

@@ -1,7 +1,7 @@
 //! The sessions page: live sessions by project, system and outside ones, the journal, a peek (R-124, R-126).
 
 use crate::app::App;
-use crate::data::sessions::{Place, SessionInfo, SessionState};
+use crate::data::sessions::{Place, SessionInfo, SessionState, known};
 use crate::draw::rows::{Align, Cell, Row, Table, blank, c, cols, cs, head, item, keys, matches, text, text_cells};
 use crate::draw::view::{View, hints};
 use crate::draw::widgets::trunc;
@@ -154,7 +154,16 @@ fn selected(app: &App, win: &Win) -> Option<SessionInfo> {
 /// The panel of a peek: who and where, the last answer, the question with its answer keys.
 fn panel(app: &App, session: &SessionInfo) -> Vec<Row> {
     let peek = app.source.peek(&session.id);
-    let place = format!("  ·  {}  ·  {}", session.connection, session.dir);
+    let model = session.model_label();
+    let given = known(&[
+        &session.connection,
+        &session.device,
+        &session.dir,
+        &model,
+        &session.role,
+        &session.permissions,
+    ]);
+    let place = format!("  ·  {given}");
     let last = peek.last_answer.unwrap_or_else(|| "—".to_owned());
     let mut rows = vec![
         text_cells(vec![cs(&session.name, theme::bright()), cs(place, theme::dim())]),
@@ -533,6 +542,8 @@ mod tests {
         typed(&mut app, " ");
         let peeked = view(&app);
         assert_eq!(peeked.panel.len(), 4);
+        let given = "desk-linux  ·  ~/work/shop-bot  ·  opus (high)  ·  center  ·  default";
+        assert!(peeked.panel[0].cells[1].text.ends_with(given));
         assert_eq!(peeked.hints, page_hints(true));
         assert_ne!(peeked.hints, page_hints(false));
         typed(&mut app, "9");

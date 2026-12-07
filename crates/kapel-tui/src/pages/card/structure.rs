@@ -1,6 +1,6 @@
 //! The Structure tab of the project card: the tree of parts and works, then the journal of finished works (R-127).
 
-use crate::app::App;
+use crate::app::{App, Edit, EditKind};
 use crate::data::card::{DoneWork, PartState, Section, WorkState};
 use crate::draw::rows::{Cell, Row, Table, blank, c, cs, head, item, text};
 use crate::draw::view::View;
@@ -156,6 +156,31 @@ impl PageImpl for Structure {
             project: name.clone(),
             work,
         });
+    }
+
+    fn action(&self, app: &mut App, _win: &Win, key: char) {
+        if key == 'v' {
+            // The tab has one text entry, so the kind only has to exist.
+            app.edit = Some(Edit {
+                kind: EditKind::Override,
+                label: "card.view_entry".to_owned(),
+                text: String::new(),
+            });
+        }
+    }
+
+    fn commit_edit(&self, app: &mut App, win: &Win, _kind: EditKind, text: &str) {
+        let Page::Project(name) = &win.page else {
+            return;
+        };
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        match app.source.change_view(name, text) {
+            Ok(()) => app.say(t("card.view_sent")),
+            Err(_) => app.say(t("card.view_refused")),
+        }
     }
 }
 

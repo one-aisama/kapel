@@ -54,6 +54,7 @@ impl Default for State {
             types_not_checked: Vec::new(),
             sessions_total: Some(12),
             jobs_total: Some(40),
+            hot_spots: Vec::new(),
         };
         let crm = CardInfo {
             folders: vec![folder("console-linux", "/work/crm-sync", true)],

@@ -122,6 +122,7 @@ impl NewProjectSource for Sample {
             types_not_checked: Vec::new(),
             sessions_total: Some(1),
             jobs_total: Some(0),
+            hot_spots: Vec::new(),
         };
         // A typed folder that is not there yet is created with the project.
         for folder in &info.folders {

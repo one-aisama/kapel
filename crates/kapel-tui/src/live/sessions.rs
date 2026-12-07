@@ -33,6 +33,8 @@ fn row(id: String, name: String, project: &str, state: SessionState, details: Se
         state,
         model: details.model,
         effort: details.effort,
+        role: details.role,
+        permissions: details.permissions,
         connection: String::new(),
         context: None,
         ended: None,
@@ -235,6 +237,7 @@ mod tests {
         assert_eq!(rows[0].state, SessionState::Approval);
         let record = [&rows[0].device, &rows[0].dir, &rows[0].model, &rows[0].effort];
         assert_eq!(record, ["d", "f", "m", "e"]);
+        assert_eq!([&rows[0].role, &rows[0].permissions], ["r", "p"]);
         assert_eq!(rows[0].age, age(5));
     }
 

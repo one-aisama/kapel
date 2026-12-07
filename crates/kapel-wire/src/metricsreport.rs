@@ -6,8 +6,8 @@ use kapel_metrics::{
     EventView, LoadedRules, MetricId, MetricValue, Window, attempts_per_unit, check_counts, code_map_staleness,
     codemap_times, context_size, context_sizes, device_load, did_not_help_share, failed_release_share, finished_runs,
     green_share, guard_triggers, items_without_parent, loaded_rules, mean_recovery, overall_did_not_help,
-    owner_appeals, plan_growth, plan_volatility, project_share, rework_share, rule_violations, rules_loaded, run_spans,
-    run_times, short_run_waiting, tests_out_of_gate, violated_rules, waiting_per_unit,
+    owner_appeals, plan_growth, plan_volatility, project_share, release_metrics, rework_share, rule_violations,
+    rules_loaded, run_spans, run_times, short_run_waiting, tests_out_of_gate, violated_rules, waiting_per_unit,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -168,7 +168,33 @@ fn cost_rows(events: &[Recorded]) -> Vec<MetricRow> {
     vec![row(MetricId::UnitCost, values)]
 }
 
-/// All twenty-one metrics of R-105, one row per `MetricId` in the order of `MetricId::ALL`.
+/// The three rows of R-153; the untested share needs the main branch files, so the journal cannot check it.
+fn release_rows(events: &[Recorded], project: &str, now_ms: u64) -> Vec<MetricRow> {
+    let own: Vec<Recorded> = events
+        .iter()
+        .filter(|r| r.event().project == project)
+        .cloned()
+        .collect();
+    let metrics = release_metrics(&own, now_ms);
+    let channels = |id, map: BTreeMap<&str, MetricValue>| {
+        if map.is_empty() {
+            return single(id, MetricValue::NoData);
+        }
+        row(id, map.into_iter().map(|(k, v)| (k.to_string(), v)))
+    };
+    let untested = if events.is_empty() {
+        MetricValue::NoData
+    } else {
+        MetricValue::NotChecked
+    };
+    vec![
+        channels(MetricId::CommitToRelease, metrics.time_to_release),
+        channels(MetricId::ReleasesPerPeriod, metrics.releases),
+        single(MetricId::UntestedRequirementShare, untested),
+    ]
+}
+
+/// All twenty-four metrics of R-105 and R-153, one row per `MetricId` in the order of `MetricId::ALL`.
 pub fn report(
     events: &[Recorded],
     project: &str,
@@ -180,6 +206,7 @@ pub fn report(
     let mut rows = report_core(events, now_ms, short_limit_secs, window);
     rows.extend(report_rest(events, project, now_ms, all_rules));
     rows.extend(cost_rows(events));
+    rows.extend(release_rows(events, project, now_ms));
     let out = if events.is_empty() {
         MetricValue::NoData
     } else {
@@ -511,6 +538,30 @@ mod tests {
         assert_eq!(value(&rows, MetricId::UnitCost, "center"), num(15.0));
         assert_eq!(value(&rows, MetricId::UnitCost, "sub_center"), num(4.0));
         assert_eq!(value(&rows, MetricId::UnitCost, "executor"), num(0.0));
+        Ok(())
+    }
+
+    #[test]
+    fn release_rows_are_per_channel_and_the_untested_share_is_not_checked() -> Result<(), Box<dyn Error>> {
+        let publish = ev(
+            "version_published",
+            json!({"data": {"version": "0.1.0", "commit": "m"}}),
+        );
+        let recs = written(
+            "releases",
+            vec![
+                ev("work", json!({"unit": "U-1", "commit": "a"})),
+                ev("snapshot_green", json!({"commit": "m", "data": {"units": ["U-1"]}})),
+                publish,
+            ],
+        )?;
+        let at = |i: usize| recs.get(i).map_or(0, Recorded::at_ms);
+        let rows = report(&recs, "p", at(2) + 1, 3600, ALL, &[]);
+        let num = |n: u64| Some(MetricValue::Number(n as f64));
+        assert_eq!(value(&rows, MetricId::CommitToRelease, "fast"), num(at(2) - at(0)));
+        assert_eq!(value(&rows, MetricId::ReleasesPerPeriod, "fast"), num(1));
+        let untested = value(&rows, MetricId::UntestedRequirementShare, "");
+        assert_eq!(untested, Some(MetricValue::NotChecked));
         Ok(())
     }
 

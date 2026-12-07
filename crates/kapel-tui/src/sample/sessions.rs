@@ -78,6 +78,8 @@ impl State {
             state: SessionState::Active,
             model: "opus".to_owned(),
             effort: "high".to_owned(),
+            role: "executor".to_owned(),
+            permissions: "default".to_owned(),
             connection: "Claude Code · account 3".to_owned(),
             context: Some((2, 200)),
             ended: None,
@@ -101,6 +103,8 @@ impl State {
             state: SessionState::Active,
             model: link.model.clone(),
             effort: link.effort.clone(),
+            role: "center".to_owned(),
+            permissions: "default".to_owned(),
             connection: link.label.clone(),
             context: Some((2, 200)),
             ended: None,
@@ -142,6 +146,11 @@ fn session((id, parent_id, place, name, age, used): Row, parent: Option<&Session
         Central => "connection limit reached",
         _ => "done",
     };
+    let role = match place {
+        Central | Sub => "center",
+        Review => "reviewer",
+        _ => "executor",
+    };
     SessionInfo {
         id: id.to_owned(),
         name: name.to_owned(),
@@ -154,6 +163,8 @@ fn session((id, parent_id, place, name, age, used): Row, parent: Option<&Session
         state,
         model: if crm { "gpt-5" } else { "opus" }.to_owned(),
         effort: "high".to_owned(),
+        role: role.to_owned(),
+        permissions: "default".to_owned(),
         connection: connection.to_owned(),
         context: (used > 0).then_some((used, 200)),
         ended: (used == 0).then(|| ended.to_owned()),

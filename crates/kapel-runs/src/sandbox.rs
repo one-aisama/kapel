@@ -40,6 +40,9 @@ pub struct Sandbox {
     pub project: Option<String>,
     /// What a step runs through on Windows; without it a Windows gate has no result.
     pub windows: Option<Windows>,
+    /// A bin folder of tools the gate installed: its parent is shown read-only and it leads
+    /// a step's `PATH`.
+    pub tools: Option<PathBuf>,
 }
 
 impl Default for Sandbox {
@@ -53,6 +56,7 @@ impl Default for Sandbox {
             cargo_home: None,
             project: None,
             windows: None,
+            tools: None,
         }
     }
 }
@@ -127,6 +131,7 @@ impl Sandbox {
             }
         }
         bind(&mut words, "--bind", folder);
+        let mut real_build = None;
         // No extra bind under the folder: a link inside it that leads outside is then
         // never made writable.
         if let Some(build) = &self.build {
@@ -145,7 +150,32 @@ impl Sandbox {
                     return None;
                 }
                 bind(&mut words, "--bind", &build.path);
+                real_build = Some(real);
             }
+        }
+        // After the writable binds, so that nothing can make the tools writable again.
+        if let Some(tools) = &self.tools {
+            if !tools.is_absolute() {
+                return None;
+            }
+            // A trailing slash would make symlink_metadata follow a link.
+            let tools: PathBuf = tools.components().collect();
+            let parent = tools.parent()?;
+            for path in [tools.as_path(), parent] {
+                if !fs::symlink_metadata(path).ok()?.is_dir() {
+                    return None;
+                }
+            }
+            let real = fs::canonicalize(parent).ok()?;
+            let overlaps = |other: &Path| real.starts_with(other) || other.starts_with(&real);
+            if overlaps(&real_folder)
+                || real_build.as_deref().is_some_and(overlaps)
+                || holds_home(&real)
+                || meets_cargo(&real)
+            {
+                return None;
+            }
+            bind(&mut words, "--ro-bind", parent);
         }
         setenv(&mut words, "PATH", &self.host.path);
         setenv(&mut words, "HOME", HOME);
@@ -163,6 +193,15 @@ impl Sandbox {
         }
         if let Some(build) = &self.build {
             setenv(&mut words, &build.var, &build.path);
+        }
+        // Last, so that a declared `PATH` keeps the tools in front.
+        if let Some(tools) = &self.tools {
+            // Refuses a folder that `PATH` cannot name, such as one with a separator.
+            let mut path = std::env::join_paths([tools]).ok()?;
+            path.push(":");
+            let declared = self.vars.get("PATH").map(OsStr::new);
+            path.push(declared.unwrap_or(self.host.path.as_ref()));
+            setenv(&mut words, "PATH", path);
         }
         push(&mut words, &["--remount-ro", "/", "--chdir"]);
         words.push(folder.into());
@@ -341,6 +380,56 @@ mod tests {
             sandbox.cargo_home = Some(refused.to_path_buf());
             assert_eq!(sandbox.command_line(&unit), None, "{}", refused.display());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn tools_are_read_only_and_lead_the_path() -> std::io::Result<()> {
+        let temp = Temp::new("tools")?;
+        let folder = temp.0.join("unit");
+        let (installed, build) = (temp.0.join("installed"), temp.0.join("build"));
+        let bin = installed.join("bin");
+        fs::create_dir_all(&bin)?;
+        let mut sandbox = Sandbox {
+            tools: Some(bin.clone()),
+            ..Sandbox::default()
+        };
+        let words = sandbox.command_line(&folder).unwrap_or_default();
+        let line = words.join(" ".as_ref()).to_string_lossy().into_owned();
+        assert!(line.contains(&format!(" --ro-bind {0} {0} ", installed.display())));
+        assert_eq!(line.matches(" --bind ").count(), 1);
+        let path = sandbox.host.path.to_string_lossy();
+        let set = format!(" --setenv PATH {}:{path} --remount-ro ", bin.display());
+        assert!(line.contains(&set), "{line}");
+        sandbox.build = Some(BuildDir {
+            var: "OUT_DIR".to_string(),
+            path: build.clone(),
+        });
+        let link = temp.0.join("link");
+        std::os::unix::fs::symlink(&installed, &link)?;
+        for inside in [&folder, &build] {
+            fs::create_dir_all(inside.join("tools/bin"))?;
+        }
+        let refused = [
+            PathBuf::from("installed/bin"),
+            installed.join("missing"),
+            link.join("bin"),
+            folder.join("tools/bin"),
+            build.join("tools/bin"),
+            // Its parent holds the step folder.
+            build.clone(),
+        ];
+        for tools in refused {
+            sandbox.tools = Some(tools.clone());
+            assert_eq!(sandbox.command_line(&folder), None, "{}", tools.display());
+        }
+        sandbox.tools = Some(bin);
+        sandbox.host.home = installed.join("home");
+        fs::create_dir(&sandbox.host.home)?;
+        assert_eq!(sandbox.command_line(&folder), None);
+        sandbox.host.home = temp.0.join("elsewhere");
+        sandbox.host.cargo_home = installed;
+        assert_eq!(sandbox.command_line(&folder), None);
         Ok(())
     }
 

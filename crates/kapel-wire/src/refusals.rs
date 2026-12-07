@@ -18,6 +18,21 @@ pub(crate) fn record_refusal(
     unit: &str,
     refusals: &[Refusal],
 ) -> Result<(), CoreError> {
+    record(core, project, unit, refusals, false)
+}
+
+/// Like [`record_refusal`], but a repeat must also give the same reasons (the safety-net hold, R-111).
+pub(crate) fn record_hold(core: &mut Core, project: &str, unit: &str, hold: &Refusal) -> Result<(), CoreError> {
+    record(core, project, unit, std::slice::from_ref(hold), true)
+}
+
+fn record(
+    core: &mut Core,
+    project: &str,
+    unit: &str,
+    refusals: &[Refusal],
+    same_reasons: bool,
+) -> Result<(), CoreError> {
     let (conditions, reasons): (Vec<&str>, Vec<&str>) = refusals
         .iter()
         .filter_map(|r| match r.kind {
@@ -35,11 +50,14 @@ pub(crate) fn record_refusal(
         .map(|r| r.event())
         .filter(|e| e.project == project && e.unit.as_deref() == Some(unit))
         .find(|e| e.kind == STATUS_KIND || e.kind == REFUSED_KIND);
-    let known: Option<BTreeSet<&str>> = latest
-        .filter(|e| e.kind == REFUSED_KIND)
-        .and_then(|e| e.data.as_ref()?.get("conditions")?.as_array())
-        .map(|a| a.iter().filter_map(Value::as_str).collect());
-    if known.is_some_and(|k| k == conditions.iter().copied().collect()) {
+    let last = latest.filter(|e| e.kind == REFUSED_KIND).and_then(|e| e.data.as_ref());
+    let repeats = |key: &str, now: &[&str]| {
+        let known: Option<BTreeSet<&str>> = last
+            .and_then(|d| d.get(key)?.as_array())
+            .map(|a| a.iter().filter_map(Value::as_str).collect());
+        known.is_some_and(|k| k == now.iter().copied().collect())
+    };
+    if repeats("conditions", &conditions) && (!same_reasons || repeats("reasons", &reasons)) {
         return Ok(());
     }
     let data = json!({"conditions": conditions, "reasons": reasons});
