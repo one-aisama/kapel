@@ -27,6 +27,7 @@ use kapel_wire::settingslog::settings_from_events;
 use kapel_wire::systemchecks::{SystemCheck, system_checks, system_checks_at};
 use kapel_wire::systemgate::required_systems;
 
+use crate::addedrefusal;
 use crate::gatecache::{self, GateInput};
 use crate::gaterun;
 use crate::gatetests;
@@ -216,6 +217,11 @@ impl Reviews {
             return Some(self.give_up(core, ctx, unit, "the reviewer gave no readable verdict"));
         };
         let (project, commit) = (ctx.project, review.commit.as_str());
+        let had_reasons = !reasons.is_empty();
+        let reasons = addedrefusal::filtered(core, ctx, unit, commit, reasons);
+        if !accepted && had_reasons && reasons.is_empty() {
+            return Some(self.give_up(core, ctx, unit, addedrefusal::ONLY_UNNAMED));
+        }
         reviewanswers::record(core, project, unit, commit, reviewer, is_second, accepted, &reasons);
         if is_second {
             review.second = Some((accepted, reasons));

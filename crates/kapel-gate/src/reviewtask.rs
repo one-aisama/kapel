@@ -46,6 +46,7 @@ pub fn build_review_task_with(
             task.push_str(&format!("{}: {}\n", q.id, q.text));
         }
         task.push_str("Each finding of an additional question must name a rule id or a requirement id.\n");
+        task.push_str("Write each such finding on its own line as `Q <question id>: <finding>`.\n");
     }
     if !security_rules.is_empty() {
         task.push_str("Security rules:\n");
@@ -223,6 +224,7 @@ mod tests {
         assert!(pos("q-a: first asked") < pos("Security rules"));
         assert!(pos("sec-2: rule two") < pos("sec-1: rule one"));
         assert!(t.contains("must name a rule id or a requirement id"));
+        assert!(t.contains("`Q <question id>: <finding>`"));
     }
 
     #[test]
