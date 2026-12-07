@@ -76,6 +76,10 @@ while read -r line; do
 done
 "#;
 
+/// A stack with nothing to find, so the analysis of the default system has something to read.
+const STACK: &str = r#"mkdir -p node_modules/.bin && echo '{}' > package.json &&
+    echo '#!/bin/sh' > node_modules/.bin/eslint && chmod +x node_modules/.bin/eslint"#;
+
 /// A temp folder that is removed when dropped, also when an assert fails.
 struct Dir(PathBuf);
 
@@ -97,7 +101,10 @@ fn an_added_repository_with_one_failing_test_passes_the_template_through_the_pla
     let repo = dir.0.join("ordinary");
     write(&repo, "src/main.rs", "fn main() {}\n")?;
     let start = "git init -q -b main && git add -A && git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm start";
-    let made = Command::new("sh").args(["-c", start]).current_dir(&repo).output()?;
+    let made = Command::new("sh")
+        .args(["-c", &format!("{STACK} && {start}")])
+        .current_dir(&repo)
+        .output()?;
     assert!(made.status.success(), "{made:?}");
 
     let mut core = Core::open(&dir.0.join("journal.jsonl"))?;

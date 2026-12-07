@@ -49,6 +49,10 @@ while read -r line; do
 done
 "#;
 
+/// A stack with nothing to find, so the analysis of the default system has something to read.
+const STACK: &str = r#"mkdir -p node_modules/.bin && echo '{}' > package.json &&
+    echo '#!/bin/sh' > node_modules/.bin/eslint && chmod +x node_modules/.bin/eslint"#;
+
 /// The served program and its temp folder; both go away also after a failed assert.
 struct Served(Option<Child>, PathBuf);
 
@@ -99,6 +103,8 @@ fn the_journal_page_lists_the_path_of_a_unit_to_the_merge_in_order() -> R {
         std::fs::write(repo.join(file), text)?;
     }
     std::fs::write(dir.join("kapel/config.toml"), "usage_assumed_percent = 10")?;
+    let stack = Command::new("sh").args(["-c", STACK]).current_dir(&repo).status()?;
+    assert!(stack.success());
     git(&repo, &["init", "-q", "-b", "main"])?;
     git(&repo, &["add", "-A"])?;
     git(&repo, &["commit", "-q", "-m", "start"])?;
