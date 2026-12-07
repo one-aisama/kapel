@@ -98,6 +98,9 @@ pub struct Job {
     /// The session that started the run; absent when not known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// The id of the row this one belongs to; a merge gate run names its merge queue row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub under: Option<String>,
 }
 
 /// An entry of the journal of finished jobs.
@@ -191,6 +194,7 @@ mod tests {
                 since_ms: 5,
                 waits: None,
                 session: None,
+                under: None,
             }],
             journal: vec![FinishedJob {
                 project: "p".to_string(),
