@@ -135,6 +135,7 @@ mod tests {
     const DEMO: OwnerProject = OwnerProject {
         name: "demo",
         main_branch: "main",
+        plan: "",
     };
 
     fn parameters(folder: &str) -> NewSession {
