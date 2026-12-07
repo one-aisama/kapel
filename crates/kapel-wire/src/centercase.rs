@@ -37,6 +37,8 @@ pub enum CaseKind {
     CounterRefused,
     /// A hot spot that held a unit for want of a safety net: the case's unit field holds the spot path (R-111).
     SafetyNet,
+    /// A version the owner said no to: the case's unit field holds `version:<number>` (R-081).
+    DeclinedVersion,
 }
 
 impl CaseKind {
@@ -55,6 +57,7 @@ impl CaseKind {
             Self::Edit => "edit",
             Self::CounterRefused => "counter_refused",
             Self::SafetyNet => "safety_net",
+            Self::DeclinedVersion => "declined_version",
         }
     }
 }
@@ -70,7 +73,8 @@ pub struct Case {
 /// The open cases of the project: at most one per plan unit, in plan order,
 /// then one per item of the current wave that has no unit, in item order,
 /// then one per proposed edit and one per refused counter signal, in journal order,
-/// then one per held spot that the plan has no safety-net item for.
+/// then one per held spot that the plan has no safety-net item for,
+/// then one per declined version, in journal order.
 pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Case> {
     let state = State::from_events(events);
     let handled = |case: &Case| {
@@ -152,12 +156,23 @@ pub fn open_cases(events: &[Recorded], project: &str, plan: &PlanFile) -> Vec<Ca
             seq: e.seq,
         })
     });
+    let noes = events.iter().map(Recorded::event);
+    let noes = noes.filter(|e| e.kind == "version_declined" && e.project == project);
+    let declined = noes.filter_map(|e| {
+        let version = e.data.as_ref()?.get("version")?.as_str()?;
+        Some(Case {
+            unit: format!("version:{version}"),
+            kind: CaseKind::DeclinedVersion,
+            seq: e.seq,
+        })
+    });
     cases
         .chain(
             uncomposed
                 .chain(edits)
                 .chain(refused)
                 .chain(held)
+                .chain(declined)
                 .filter(|case| !handled(case)),
         )
         .collect()
@@ -590,6 +605,24 @@ unit=[{id='U-1',item='D',title='t',what='w',files=[],size=1}]";
         note(&mut core, "inbox_item_answered", "kapel", "U-1", release("U-1"))?;
         moves(&mut core, "U-1", &[InList, Running, AtGate, InMergeQueue, Merged])?;
         assert!(cases(&core, "kapel")?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn each_declined_version_is_a_case_until_decided_or_given_up() -> R {
+        let (_dir, mut core) = journal("declined")?;
+        let data = json!({"version": "1.2.0", "reason": "slow"});
+        let first = note(&mut core, "version_declined", "kapel", "", data.clone())?;
+        let second = note(&mut core, "version_declined", "kapel", "", data)?;
+        let both = [first, second].map(|seq| format!("version:1.2.0 declined_version {seq}"));
+        assert_eq!(cases(&core, "kapel")?, both);
+        assert!(cases(&core, "other")?.is_empty());
+        for (kind, cause, left) in [("center_decision", first, &both[1..]), ("center_gave_up", second, &[])] {
+            let mut event = draft_in("kapel", kind, Role::Program, Some("version:1.2.0"), json!({}));
+            event.cause = Some(cause);
+            core.record(event)?;
+            assert_eq!(cases(&core, "kapel")?, left);
+        }
         Ok(())
     }
 

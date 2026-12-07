@@ -173,6 +173,22 @@ fn safety_net_part(events: &[Recorded], case: &Case) -> String {
     )
 }
 
+/// The version of a declined-version case, the owner's reason and what to answer (R-081).
+fn declined_part(events: &[Recorded], case: &Case) -> String {
+    if case.kind != CaseKind::DeclinedVersion {
+        return String::new();
+    }
+    let declined = events.iter().map(Recorded::event).find(|e| e.seq == case.seq);
+    let data = declined.and_then(|e| e.data.as_ref()).unwrap_or(&Value::Null);
+    format!(
+        "Version {}\nThe owner's reason: {}\n\
+         The owner said no to this version; decide whether something is to be corrected.\n\
+         This case accepts only DECISION: answer, then {{\"text\":\"why nothing is changed\"}}.\n",
+        data["version"].as_str().unwrap_or_default(),
+        data["reason"].as_str().unwrap_or_default()
+    )
+}
+
 /// The counter signals of the project since its last call of a center, one line each (R-090).
 fn counter_part(events: &[Recorded], project: &str) -> String {
     let mine = || events.iter().map(Recorded::event).filter(|e| e.project == project);
@@ -275,6 +291,7 @@ pub fn case_prompt(
     text += &edit_part(events, project, plan, case);
     text += &refused_part(events, case);
     text += &safety_net_part(events, case);
+    text += &declined_part(events, case);
     text += &counter_part(events, project);
     text += &quality_part(events, project);
     if let Some(said) = escalation(events, project, case) {
