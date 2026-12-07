@@ -35184,7 +35184,7 @@ what = """add_unit in centerplan.rs adds the unit of a small edit with no depend
 id = "U-3183"
 item = "P-100"
 title = "End to end: edit units come only from queued commits and start after the origin"
-deps = ["U-3181", "U-3182", "U-3165"]
+deps = ["U-3224", "U-3182", "U-3165"]
 files = ["crates/kapel/tests/edit_converge.rs"]
 size = 90
 check = "cargo test -p kapel --test edit_converge"
@@ -35631,3 +35631,15 @@ files = ["crates/kapel-runs/src/pylist.rs", "crates/kapel-runs/src/pyuv.rs", "cr
 size = 100
 check = "cargo test -p kapel-runs"
 what = """New module pylist.rs of kapel-runs: `sync` of the draft, using pyreqs.rs: python3 -I -m venv and pip --isolated install --only-binary=:all: -r when uv is not on the host path; uv venv and uv pip install --only-binary :all: when uv is there but there is no pyproject.toml; same venv folder, done mark, lock and log as pyuv.rs (reuse them). Fake-runner test of both routes; the real local-wheel install test if it fits under 150 added lines, else a short one."""
+
+# ---------- cut of U-3181 by the center: an old test of the batch review outside the unit files expects the old behaviour. U-3181 dropped; its draft is on unit/U-3181.
+
+[[unit]]
+id = "U-3224"
+item = "P-100"
+title = "Only a commit that enters the merge queue makes edit proposals"
+deps = ["U-3164"]
+files = ["crates/kapel-wire/src/gated.rs", "crates/kapel/src/batchanswer.rs"]
+size = 40
+check = "cargo test -p kapel-wire gated"
+what = """gated() records the review findings only when the unit settled into the merge queue (CommitSettled::Settled(UnitStatus::InMergeQueue)). A commit with a red gate, a rejected review or one still waiting for a further system makes no edit_proposed, no project_note and no inbox item. The test a_batch_reviewer_gives_each_unit_its_own_verdict_and_a_dropped_one_none in crates/kapel/src/batchanswer.rs expects an edit proposal for the unit whose verdict is fail: change that expectation to no proposal, keeping the rest of the test. The draft already holds the change in gated.rs with its test."""
