@@ -241,6 +241,8 @@ pub struct Newcomers {
     config: Option<String>,
     /// The first test runs of newly registered existing projects that are not recorded yet (R-112).
     known_red: Vec<crate::knownredstart::Started>,
+    /// The history reads for the hot spots of existing projects (R-111).
+    hot_spots: crate::hotspotsstart::Reader,
 }
 
 impl Newcomers {
@@ -253,6 +255,7 @@ impl Newcomers {
             projects: registered(events),
             config: None,
             known_red: Vec::new(),
+            hot_spots: Default::default(),
         }
     }
 
@@ -261,6 +264,7 @@ impl Newcomers {
     pub fn tick(&mut self, core: &mut Core, served: &[Driver]) -> Vec<Driver> {
         let config = self.config.as_deref();
         crate::wire_register::apply_requests(core, &mut self.handled, config, &mut self.known_red);
+        self.hot_spots.tick(core);
         let count = registered(core.events_after(0));
         if count == std::mem::replace(&mut self.projects, count) {
             return Vec::new();

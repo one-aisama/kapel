@@ -18,7 +18,7 @@ use kapel_wire::buildloop::Signal;
 use kapel_wire::guardcrash::guard_crashed_without_package;
 use kapel_wire::session::record_permission_answered;
 use kapel_wire::settingslog::settings_from_events;
-use kapel_wire::systemchecks::system_checks;
+use kapel_wire::systemchecks::system_checks_when;
 use serde_json::{Value, json};
 
 use crate::batchanswer;
@@ -697,7 +697,9 @@ pub(crate) fn steps_of_change(
     changed: Option<&[String]>,
 ) -> Vec<Step> {
     let check = check_of(parts, unit);
-    let system = system_checks(&parts.project.name, unit, events).map(|checks| touched::applying(checks, changed));
+    let flag = |key: &str| key == "user_interface" && parts.project.user_interface;
+    let system =
+        system_checks_when(&parts.project.name, unit, events, &flag).map(|checks| touched::applying(checks, changed));
     let limit = check_timeout(parts, events);
     let mut all = rules_steps(&parts.project.name, events);
     let project_steps = gate_steps(&parts.project, check, limit);
@@ -1493,6 +1495,76 @@ mod tests {
         }
         let retried = json!({"system": "windows", "try": 1, "device": "dev-a"});
         assert_eq!(found(&core), Some(("system_gate_retried".to_owned(), Some(retried))));
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_project_with_a_user_interface_has_its_checks_in_the_steps() -> Result<(), Box<dyn std::error::Error>> {
+        use kapel_env::{
+            change::Actor, class::Class, class::ElementKind, class::Topic, package::Package, package::Version,
+        };
+        use kapel_system::{record::Author, system::System};
+        use kapel_wire::systemword::{Asked, create_system};
+
+        let dir = Dir(std::env::temp_dir().join(format!("kapel-feed-ui-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("journal.jsonl"))?;
+        let element = json!({"id": "ui", "kind": ElementKind::Check, "class": Class::Quality, "topic": Topic::Other,
+            "enabled": true, "text": "#kapel when: user_interface\ntrue"});
+        let who = json!({"role": "center", "session": "s7"});
+        let author = Author::new(serde_json::from_value(who)?).map_err(|error| format!("{error:?}"))?;
+        let asked = Asked {
+            project: "demo",
+            actor: &Actor::Center,
+            author: &author,
+        };
+        let web = System {
+            name: "web".into(),
+            logic: "build in steps".into(),
+            steps: vec![],
+            rules: vec![],
+            utilities: vec![],
+            hooks: vec![],
+            watchers: vec![],
+            counters: vec![],
+            plan_template: "template".into(),
+            package: Package {
+                version: Version(1),
+                elements: vec![serde_json::from_value(element)?],
+                docs: vec![],
+            },
+        };
+        create_system(&mut core, asked, web).map_err(|error| format!("{error:?}"))?;
+        let given = json!({"seq": 0, "kind": "unit_given_out", "project": "demo", "unit": "U-1",
+            "who": {"role": "program"}, "data": {"system": "web"}});
+        core.record(serde_json::from_value(given)?)?;
+        for (has, want) in [(false, false), (true, true)] {
+            let project = format!(
+                r#"
+                name = "demo"
+                plan = "plan.toml"
+                requirements = "requirements.md"
+                main_branch = "main"
+                units_folder = "units"
+                required_systems = ["linux"]
+                env_version = "1"
+                user_interface = {has}
+                roles.executor = {{ model = "model-a", effort = "medium" }}
+                roles.reviewer = {{ model = "model-b", effort = "high" }}
+            "#
+            );
+            let parts = FeedParts {
+                repo: dir.0.clone(),
+                units: dir.0.join("units"),
+                project: kapel_project::localproject::parse_project(&project)?,
+                plan: kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?,
+                host: Arc::new(Host::new()?),
+                limiter: toml::from_str("")?,
+                assumed: None,
+            };
+            let got = steps(&parts, "U-1", core.events_after(0));
+            assert_eq!(got.iter().any(|step| step.name == "system check ui"), want);
+        }
         Ok(())
     }
 }

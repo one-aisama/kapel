@@ -4,7 +4,7 @@ use kapel_core::core::Core;
 use kapel_project::systemuse::system_of_unit;
 use kapel_runs::local::Crashed;
 use kapel_wire::guardcrash::{check_crashed, guard_crashed_without_package};
-use kapel_wire::systemchecks::system_checks;
+use kapel_wire::systemchecks::system_checks_when;
 use kapel_wire::systemword::systems_from_journal;
 
 /// The package version of the unit's system as the journal has it now.
@@ -36,7 +36,8 @@ pub fn record_full_crashes(core: &mut Core, project: &str, units: &[String], see
         let events = &core.events_after(0)[..seen];
         let owner = step.step.strip_prefix("system check ").and_then(|id| {
             units.iter().find(|unit| {
-                system_checks(project, unit, events).is_ok_and(|checks| checks.iter().any(|check| check.id == id))
+                system_checks_when(project, unit, events, &|_| true)
+                    .is_ok_and(|checks| checks.iter().any(|check| check.id == id))
             })
         });
         // No unit has no system: the crash is then one of a guard without a package.

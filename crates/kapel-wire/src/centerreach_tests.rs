@@ -152,5 +152,9 @@ fn a_plan_item_of_an_owner_remark_reaches_the_center() -> R {
     };
     record_owner_item(&mut core, &plan, "p", new, Role::Program).map_err(|e| format!("{e:?}"))?;
     reaches(&core, &plan, "remark-1", CaseKind::Uncomposed);
+    let events = core.events_after(0);
+    let added = events.last().map(|r| r.event().seq);
+    let found = open_cases(events, "p", &plan).first().map(|c| c.seq);
+    assert_eq!(found, added);
     Ok(())
 }

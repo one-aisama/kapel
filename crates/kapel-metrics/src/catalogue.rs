@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 macro_rules! metrics {
     ($($variant:ident, $name:literal, $def:literal, [$($src:expr),+];)+) => {
-        /// The metrics of R-105, in the order of the requirement.
+        /// The metrics of R-105 and R-153, in the order of the requirements.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
         pub enum MetricId {
             $(#[serde(rename = $name)] $variant,)+
@@ -60,9 +60,9 @@ metrics! {
     PermanentContextSize, "permanent_context_size", "Size of the permanent context of the agents.", [SESSION_STARTED];
     UnitCost, "unit_cost", "Tokens spent per merged unit by role (center, sub-center, executor, reviewer, other) and the share of runs that ended without a merge.", ["tokens_used", STATUS];
     TestsOutOfGate, "tests_out_of_gate", "The number of tests that left the gate by quarantine and are not released.", [TEST_QUARANTINED];
-    CommitToRelease, "commit_to_release", "Per channel (fast: version_published, stable: version_released), the mean milliseconds, over the units released there, from the first journal event naming a commit of the unit to the first release in the channel that holds it.", [SNAPSHOT_GREEN, VERSION_PUBLISHED, VERSION_RELEASED];
+    CommitToRelease, "commit_to_release", "Per channel (fast: version_published, stable: version_released), the mean milliseconds, over the units released there, from the first journal event naming a commit of the unit to the first release in the channel that holds it.", ["result_handed_in", "unit_gate_ran", SNAPSHOT_GREEN, VERSION_PUBLISHED, VERSION_RELEASED];
     ReleasesPerPeriod, "releases_per_period", "Number of releases per channel (fast: version_published, stable: version_released) in the last 30 days.", [VERSION_PUBLISHED, VERSION_RELEASED];
-    UntestedRequirementShare, "untested_requirement_share", "Share of the requirements of the main branch that no test names (R-149); not checked from the journal alone.", [MAIN_MOVE_STARTED];
+    UntestedRequirementShare, "untested_requirement_share", "Share of the requirements of the main branch that no test names (R-149); not checked from the journal alone.", ["project_system_switched", "declared_setting_changed"];
 }
 
 /// A computed metric value; the third state of R-105 is `NotChecked`.
