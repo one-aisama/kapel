@@ -365,6 +365,7 @@
 | `crates/kapel-system/src/connection.rs` | Connections: one harness with one login on one device, and the list of them (R-140). |
 | `crates/kapel-system/src/content.rs` | Harness-neutral content of a system: parts, hooks and the moments they run at. |
 | `crates/kapel-system/src/copy.rs` | Copying a system into a new one that names its origin (R-136, R-088). |
+| `crates/kapel-system/src/counterbody.rs` | The TOML body of a system counter part: what it counts, over which window, and what follows (R-090). |
 | `crates/kapel-system/src/edit.rs` | Edits of one system's parts: a pure change that returns a validated copy (R-012, R-084). |
 | `crates/kapel-system/src/envlink.rs` | Connected environments and their history, folded from the journal (R-138). |
 | `crates/kapel-system/src/envuse.rs` | What refuses the disconnect of an environment: open sessions and roles that use it (R-138). |
