@@ -1,5 +1,6 @@
 //! The checks before a next central session of a project starts (R-141).
 
+use crate::centerturn::is_placeholder;
 use crate::session::{record_created, registry_of};
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Recorded, Who};
@@ -28,7 +29,7 @@ fn is_center(rec: &SessionRecord) -> bool {
     rec.role == Role::Center && rec.started_by.is_none()
 }
 
-/// The refusals only: nothing is written. `previous` may be open; no other central session of the project may be.
+/// The refusals only: nothing is written. `previous` may be open; no other central session of the project may be, a placeholder aside.
 fn check_next(
     events: &[Recorded],
     project: &str,
@@ -51,7 +52,7 @@ fn check_next(
     }
     let other = centers.iter().find(|e| {
         let open = e.state.is_none_or(|s: SessionState| !s.is_terminal());
-        open && Some(e.record.number.as_str()) != previous
+        open && Some(e.record.number.as_str()) != previous && !is_placeholder(e, project)
     });
     match other {
         Some(other) => Err(HandoverError::AnotherOpen(other.record.number.clone())),

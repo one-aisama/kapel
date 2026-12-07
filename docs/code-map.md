@@ -300,6 +300,7 @@
 | `crates/kapel-runs/src/run.rs` | Run kinds and strict requirements (R-065, R-069). |
 | `crates/kapel-runs/src/sandbox.rs` | Gate sandbox: the bubblewrap command with only the step's folders writable (R-077, R-053). |
 | `crates/kapel-runs/src/slotwait.rs` | A wait for a run slot is a list entry with a threshold (R-072). |
+| `crates/kapel-runs/src/stacktools.rs` | Stack tools: what of the device's Python tools a sandbox shows (R-077, R-053). |
 | `crates/kapel-runs/src/store.rs` | Per-project store: the folders of one project on this device (R-077). |
 | `crates/kapel-runs/src/storeuse.rs` | Project store in use: the lock against removal and the last-use marks of its builds (R-077). |
 | `crates/kapel-runs/src/toolchain.rs` | The project's toolchain pin, read as data: rustup never sees the file (R-077). |

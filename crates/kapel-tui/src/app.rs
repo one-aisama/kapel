@@ -37,6 +37,7 @@ pub struct Edit {
 #[derive(Default)]
 pub struct PageStates {
     pub new_project: NewProjectDraft,
+    pub add_existing: NewProjectDraft,
     pub new_session: NewSessionForm,
     pub device_form: DeviceForm,
     pub folders: Browse,

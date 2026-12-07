@@ -26,12 +26,12 @@ const NOT_STARTED: &str = "did not start: ";
 const NAME: usize = 0;
 const FOLDER: usize = 3;
 /// The positions of the steps changed with the left and right arrows; the system is the last step.
-const PRIMARY: usize = 1;
-const DEVICE: usize = 2;
+pub(super) const PRIMARY: usize = 1;
+pub(super) const DEVICE: usize = 2;
 /// The positions of the extras, picked with the right arrow and removed with Backspace.
 const CONNECTIONS: usize = 4;
 const DEVICES: usize = 5;
-const SYSTEM: usize = 6;
+pub(super) const SYSTEM: usize = 6;
 
 /// The draft of a new project while its steps are filled in; `None` stands for the default.
 #[derive(Default)]
@@ -73,6 +73,11 @@ impl NewProjectDraft {
         self.folder.clone().unwrap_or_else(proposed)
     }
 
+    /// The folder of an existing project: the one entered, by default the work folder.
+    pub(super) fn existing_folder(&self) -> String {
+        self.folder.clone().unwrap_or_else(|| WORK_FOLDER.to_owned())
+    }
+
     /// Drops the extras that became the primary connection or the main device.
     fn tidy(&mut self, source: &dyn Source) {
         let primary = self.primary_link(source).map(|link| link.id);
@@ -96,7 +101,7 @@ fn only_device(source: &dyn Source) -> Option<String> {
 }
 
 /// A value that is changed with the left and right arrows.
-fn choice(value: String) -> Cell {
+pub(super) fn choice(value: String) -> Cell {
     cs(format!("‹ {value} ›"), theme::bright())
 }
 
@@ -180,8 +185,7 @@ fn neighbour(mut all: Vec<String>, current: &str, forward: bool) -> Option<Strin
 }
 
 /// Changes the choice of the primary connection, the device or the system step.
-fn change(app: &mut App, step: usize, forward: bool) {
-    let (draft, source) = (&mut app.pages.new_project, app.source.as_ref());
+pub(super) fn change(draft: &mut NewProjectDraft, source: &dyn Source, step: usize, forward: bool) {
     let (all, current, chosen): (Vec<String>, String, _) = match step {
         PRIMARY => {
             let links = source.links().into_iter();
@@ -224,7 +228,7 @@ fn make_folder(source: &mut dyn Source, device: &str, folder: &str) -> Result<()
 }
 
 /// The message of a refusal: `because` with the reason when one was given, otherwise `plain`.
-fn why(refusal: &Refusal, plain: &str, because: &str) -> String {
+pub(super) fn why(refusal: &Refusal, plain: &str, because: &str) -> String {
     match refusal {
         Refusal::Said(reason) => fill(because, &[("reason", reason)]),
         _ => t(plain),
@@ -376,8 +380,12 @@ impl PageImpl for Newproject {
             (DEVICES, KeyCode::Backspace) => {
                 app.pages.new_project.extra.pop();
             }
-            (PRIMARY | DEVICE | SYSTEM, KeyCode::Left) => change(app, win.sel, false),
-            (PRIMARY | DEVICE | SYSTEM, KeyCode::Right) => change(app, win.sel, true),
+            (PRIMARY | DEVICE | SYSTEM, KeyCode::Left) => {
+                change(&mut app.pages.new_project, app.source.as_ref(), win.sel, false);
+            }
+            (PRIMARY | DEVICE | SYSTEM, KeyCode::Right) => {
+                change(&mut app.pages.new_project, app.source.as_ref(), win.sel, true);
+            }
             (NAME..=SYSTEM, KeyCode::Enter) => {
                 if let Some(w) = app.win_mut() {
                     w.sel = win.sel + 1;
@@ -390,7 +398,7 @@ impl PageImpl for Newproject {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::data::devices::{DeviceInfo, DeviceSource};
     use crate::data::harness::HarnessSource;
@@ -542,20 +550,20 @@ mod tests {
 
     /// A source with the sample connections and devices, as the link carries them: no
     /// connection says its devices. It creates projects without a session.
-    struct Bare {
+    pub(in crate::pages) struct Bare {
         links: Vec<HarnessLink>,
         devices: Vec<DeviceInfo>,
         /// The one folder that is there; not even the home folder is listed.
         there: &'static str,
         refuses: Option<Refusal>,
         /// The answer to a new project instead of its creation.
-        answer: Option<Refusal>,
+        pub(in crate::pages) answer: Option<Refusal>,
         /// Whether a new project is listed afterwards, whatever the answer.
         records: bool,
         /// The names of the listed projects.
         listed: Vec<String>,
         /// The folders and projects asked for, in their order.
-        asked: Rc<RefCell<Vec<String>>>,
+        pub(in crate::pages) asked: Rc<RefCell<Vec<String>>>,
     }
 
     impl NewProjectSource for Bare {
@@ -604,14 +612,24 @@ mod tests {
             };
             self.listed.iter().map(row).collect()
         }
+
+        fn add_existing(&mut self, folder: &str, device: &str, connection: &str, system: &str) -> Result<(), Refusal> {
+            let sent = [folder, device, connection, system].join("|");
+            self.asked.borrow_mut().push(sent);
+            self.answer.clone().map_or(Ok(()), Err)
+        }
     }
-    impl crate::data::card::CardSource for Bare {}
+    impl crate::data::card::CardSource for Bare {
+        fn systems_to_choose(&self) -> Vec<(String, String)> {
+            Sample::default().systems_to_choose()
+        }
+    }
     impl crate::data::processes::ProcessSource for Bare {}
     impl crate::data::systems::SystemsSource for Bare {}
     impl crate::data::norms::NormsSource for Bare {}
     impl crate::data::settings::SettingsSource for Bare {}
 
-    fn bare() -> Bare {
+    pub(in crate::pages) fn bare() -> Bare {
         let sample = Sample::default();
         let mut links = sample.links();
         links.iter_mut().for_each(|link| link.devices.clear());

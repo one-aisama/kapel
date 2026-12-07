@@ -28,6 +28,10 @@ fn choice(app: &App, target: &FolderTarget) -> (String, String) {
     let draft = &app.pages.new_project;
     match target {
         FolderTarget::Main => (draft.device_name(app.source.as_ref()), draft.folder_path()),
+        FolderTarget::Existing => {
+            let draft = &app.pages.add_existing;
+            (draft.device_name(app.source.as_ref()), draft.existing_folder())
+        }
         // A device is browsed before it is added, so its choice is still the work folder.
         FolderTarget::Extra(device) => (device.clone(), NewProjectDraft::default().folder_path()),
     }
@@ -109,6 +113,7 @@ fn pick(app: &mut App, target: &FolderTarget, device: &str, dir: String) {
     app.back();
     match target {
         FolderTarget::Main => app.pages.new_project.folder = Some(dir),
+        FolderTarget::Existing => app.pages.add_existing.folder = Some(dir),
         FolderTarget::Extra(device) => {
             app.pages.new_project.extra.push((device.clone(), dir));
             app.back();
