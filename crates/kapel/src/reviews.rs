@@ -45,8 +45,8 @@ use crate::wire_weakening::{Next, next, second_reviewer};
 
 /// The ssh devices, by id.
 type Fleet = BTreeMap<String, Arc<RemoteRepo>>;
-/// The fleet and the capacity a try is placed by.
-type Placing<'a> = (&'a Fleet, Option<&'a Placer>);
+/// The fleet, the capacity and the needs of each unit a try is placed by.
+type Placing<'a> = (&'a Fleet, Option<&'a Placer>, &'a BTreeMap<String, Requirements>);
 
 /// What every pending review of one project shares.
 pub struct ReviewCtx<'a> {
@@ -113,6 +113,8 @@ pub struct Reviews {
     fleet: Fleet,
     /// The device pool capacity a further try is placed by (R-067).
     capacity: Option<Placer>,
+    /// What a run of each unit needs by the plan (R-067).
+    needs: BTreeMap<String, Requirements>,
     /// The mutants of a gate retried on another device, with the units folder as `folder`; none
     /// when the project has no `[mutants]`.
     mutants: Option<MutantAsk>,
@@ -132,6 +134,11 @@ impl Reviews {
     /// Sets the capacity a further try of a gate is placed by, so a busy device is skipped (R-067).
     pub fn set_capacity(&mut self, capacity: Option<Placer>) {
         self.capacity = capacity;
+    }
+
+    /// Sets what each unit needs, so a further try skips a device that lacks it (R-067).
+    pub fn set_needs(&mut self, needs: BTreeMap<String, Requirements>) {
+        self.needs = needs;
     }
 
     /// Whether a capacity is set.
@@ -302,7 +309,7 @@ impl Reviews {
                 commands,
                 (
                     &mut self.others,
-                    ((&self.fleet, self.capacity.as_ref()), &self.mutants),
+                    ((&self.fleet, self.capacity.as_ref(), &self.needs), &self.mutants),
                     steps,
                 ),
                 spawn,
@@ -367,7 +374,7 @@ impl Pending {
                 && e.commit.as_deref() == Some(self.commit.as_str())
         });
         let attempt = tries.count() as u64;
-        let remote = place_fit(fleet.0, ctx.system, attempt, fleet.1, &Requirements::default());
+        let remote = place_unit(fleet, ctx.system, unit, attempt);
         self.device = device_name(remote.as_deref()).to_owned();
         let Some(remote) = remote else {
             let (sender, started) = channel();
@@ -549,10 +556,7 @@ impl Pending {
         let data = serde_json::json!({"try": number});
         let mut event = program_event(ctx, gatecache::RETRIED, unit, data);
         event.commit = Some(self.commit.clone());
-        event.device = Some(
-            device_name(place_fit(fleet.0, ctx.system, number, fleet.1, &Requirements::default()).as_deref())
-                .to_owned(),
-        );
+        event.device = Some(device_name(place_unit(fleet, ctx.system, unit, number).as_deref()).to_owned());
         record(core, event)
     }
 
@@ -576,6 +580,12 @@ impl Pending {
         desk.free(run);
         desk.busy(run, now_secs());
     }
+}
+
+/// The device of this try of the unit's gate, by what the unit needs.
+fn place_unit((fleet, capacity, needs): Placing<'_>, system: Os, unit: &str, number: u64) -> Option<Arc<RemoteRepo>> {
+    let needs = needs.get(unit).cloned().unwrap_or_default();
+    place_fit(fleet, system, number, capacity, &needs)
 }
 
 fn now_secs() -> u64 {
@@ -1129,6 +1139,7 @@ mod tests {
             ("moved", 1, false, 1, "dev-a"),
             ("stays", 0, false, 2, "local"),
             ("busy", 1, true, 2, "local"),
+            ("lacks", 1, false, 2, "local"),
         ];
         for (label, devices, busy, starts, device) in cases {
             let (mut temp, fixture) = (Temp::new(label)?, Fixture::new(&format!("reviews-{label}"), LOCAL_SH));
@@ -1144,7 +1155,12 @@ mod tests {
             let mut reviews = Reviews::default();
             let fleet = std::iter::repeat_with(|| ("dev-a".to_owned(), Arc::new(fixture.remote())));
             reviews.set_fleet(fleet.take(devices).collect());
-            if busy {
+            let lacks = label == "lacks";
+            if lacks {
+                let needs = Requirements::from_json(r#"{"programs":["cc"]}"#).map_err(|e| format!("{e:?}"))?;
+                reviews.set_needs([("U-1".to_owned(), needs)].into());
+            }
+            if busy || lacks {
                 let placer = Placer::default();
                 let view = DeviceView {
                     name: "dev-a".to_owned(),
@@ -1152,7 +1168,7 @@ mod tests {
                     programs: Default::default(),
                     total_memory_mb: 1024,
                     free_memory_mb: 1024,
-                    free_cpu_percent: 5,
+                    free_cpu_percent: if busy { 5 } else { 80 },
                 };
                 placer.publish(Offer {
                     views: vec![view],
