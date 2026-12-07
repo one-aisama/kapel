@@ -33,7 +33,7 @@ use crate::stacktools::absent_tool;
 use crate::store::ProjectStore;
 use crate::storeuse::StoreLock;
 #[cfg(not(test))]
-use crate::toolinstall::install_bandit;
+use crate::toolinstall::{install_bandit, install_eslint};
 use crate::toolmiss::{REPORT_VAR, TOOL_MISSING_EXIT, read_report};
 use crate::winstep;
 
@@ -139,7 +139,9 @@ pub fn run_gate(folder: &Path, steps: &[Step], limiter: &Limiter) -> Gate {
 /// result by itself.
 ///
 /// With [`Prepare::Lists`], a Python project without `bandit` on the host path gets one
-/// installed into the project store (R-158), made for it if need be; not on Windows.
+/// installed into the project store (R-158), made for it if need be; not on Windows. Likewise a
+/// folder with `package.json` and no eslint of its own, if the host path has `node` and `npm`:
+/// `KAPEL_ESLINT` names the program and `KAPEL_ESLINT_CONFIG` the default config.
 ///
 /// With a build folder, `KAPEL_TOOL_REPORT` names the report file of each step. A
 /// step that exits with [`TOOL_MISSING_EXIT`] has no result, and the later steps still run.
@@ -244,7 +246,7 @@ pub fn run_gate_telling(
         return run;
     }
     let (mut listed, lists, mut reasons) = with_lists(folder, sandbox, store, cancel);
-    reasons.extend(with_analyser(folder, &mut listed, store, cancel));
+    reasons.extend(with_analysers(folder, &mut listed, store, cancel));
     run.prepare_output = (!reasons.is_empty()).then(|| reasons.join("\n"));
     for (step, result) in steps.iter().zip(&mut run.gate.steps) {
         let (crashed, busy, unstarted) = (&mut run.crashed, &mut run.limiter_busy, &mut run.unstarted);
@@ -347,53 +349,83 @@ fn is_python(folder: &Path) -> bool {
     ["pyproject.toml", "requirements.txt"].into_iter().any(regular)
 }
 
-/// Gives `sandbox` the `bandit` that a Python project lacks; the reason if it cannot be had.
-fn with_analyser(
+/// Whether `folder` holds a `package.json`.
+fn is_node(folder: &Path) -> bool {
+    fs::symlink_metadata(folder.join("package.json")).is_ok_and(|found| found.is_file())
+}
+
+/// Gives `sandbox` the `bandit` and the eslint that the project lacks; why one cannot be had.
+fn with_analysers(
     folder: &Path,
     sandbox: &mut Sandbox,
     store: Option<&ProjectStore>,
     cancel: Option<&AtomicBool>,
-) -> Option<String> {
+) -> Vec<String> {
     // A Windows step is not given the tools folder.
     let wanted = !cfg!(windows) && sandbox.prepare.contains(&Prepare::Lists) && !is_set(cancel);
-    let tools = store.filter(|_| wanted && is_python(folder))?.root().join("tools");
-    let found = std::env::split_paths(&sandbox.host.path).any(|path| path.join("bandit").is_file());
+    let Some(tools) = store.filter(|_| wanted).map(|store| store.root().join("tools")) else {
+        return Vec::new();
+    };
     // What lies in a writable folder could be changed by a step.
     let build = sandbox.build.as_ref();
-    let writable = tools.starts_with(folder) || build.is_some_and(|build| tools.starts_with(&build.path));
-    if found || writable {
-        return None;
+    if tools.starts_with(folder) || build.is_some_and(|build| tools.starts_with(&build.path)) {
+        return Vec::new();
     }
-    match install(&tools, &sandbox.host, cancel) {
-        Ok(bin) => {
-            sandbox.tools = Some(bin);
-            None
+    let host = sandbox.host.clone();
+    let on_path = |name| std::env::split_paths(&host.path).any(|path| path.join(name).is_file());
+    let mut reasons = Vec::new();
+    if is_python(folder) && !on_path("bandit") {
+        match install("bandit", &tools, &host, cancel) {
+            Ok(bin) => sandbox.tools = Some(bin),
+            Err(reason) => reasons.push(format!("bandit could not be installed: {reason}")),
         }
-        Err(reason) => Some(format!("bandit could not be installed: {reason}")),
     }
+    let own = folder.join("node_modules/.bin/eslint").is_file();
+    if is_node(folder) && !own && on_path("node") && on_path("npm") {
+        match install("eslint", &tools, &host, cancel) {
+            Ok(copy) => {
+                let named = [
+                    ("KAPEL_ESLINT", "node_modules/.bin/eslint"),
+                    ("KAPEL_ESLINT_CONFIG", "eslint.config.mjs"),
+                ];
+                for (name, file) in named {
+                    if let Some(path) = copy.join(file).to_str() {
+                        sandbox.vars.insert(name.to_owned(), path.to_owned());
+                    }
+                }
+                sandbox.shown = Some(copy);
+            }
+            Err(reason) => reasons.push(format!("eslint could not be installed: {reason}")),
+        }
+    }
+    reasons
 }
 
-/// [`install_bandit`] over the network, until the time limit of a prepare or a cancel.
+/// [`install_bandit`] or [`install_eslint`], as `tool` names, over the network, until the time
+/// limit of a prepare or a cancel.
 #[cfg(not(test))]
-fn install(tools: &Path, host: &Host, cancel: Option<&AtomicBool>) -> Result<PathBuf, String> {
+fn install(tool: &str, tools: &Path, host: &Host, cancel: Option<&AtomicBool>) -> Result<PathBuf, String> {
     let deadline = Instant::now() + Duration::from_secs(PREPARE_TIMEOUT_SECS);
-    install_bandit(tools, host, deadline, |command, deadline| {
-        (!is_set(cancel)).then(|| finish(command, deadline)).flatten()
-    })
+    let run = |command: &mut Command, deadline: Instant| (!is_set(cancel)).then(|| finish(command, deadline)).flatten();
+    if tool == "eslint" {
+        install_eslint(tools, host, deadline, run)
+    } else {
+        install_bandit(tools, host, deadline, run)
+    }
 }
 
 #[cfg(test)]
-type Installer = fn(&Path) -> Result<PathBuf, String>;
+type Installer = fn(&str, &Path) -> Result<PathBuf, String>;
 
 #[cfg(test)]
 thread_local! {
     /// The installer of a test: no test reaches the network.
-    static INSTALL: std::cell::Cell<Installer> = const { std::cell::Cell::new(|_| Err(String::new())) };
+    static INSTALL: std::cell::Cell<Installer> = const { std::cell::Cell::new(|_, _| Err(String::new())) };
 }
 
 #[cfg(test)]
-fn install(tools: &Path, _: &Host, _: Option<&AtomicBool>) -> Result<PathBuf, String> {
-    INSTALL.get()(tools)
+fn install(tool: &str, tools: &Path, _: &Host, _: Option<&AtomicBool>) -> Result<PathBuf, String> {
+    INSTALL.get()(tool, tools)
 }
 
 /// `sandbox` for one step, with the path of its report file in the build folder, and that path.
@@ -497,7 +529,7 @@ fn of_project(folder: &Path, sandbox: &Sandbox) -> Option<(Sandbox, Option<InUse
             path: store.build(),
         });
         made = Some((store, lock));
-    } else if own.prepare.contains(&Prepare::Lists) && (is_python(folder) || has_deps(folder)) {
+    } else if own.prepare.contains(&Prepare::Lists) && (is_python(folder) || is_node(folder) || has_deps(folder)) {
         // Only the analyser and the kept lists need this store, so without it the gate still runs.
         made = made_store(folder, sandbox);
     }
@@ -1889,11 +1921,11 @@ mod tests {
         sandbox.host.data_home.clone_from(&data.0);
         let run = format!("command -v bandit || exit {TOOL_MISSING_EXIT}");
         let report = || run_gate_report(&folder.0, &[step(&run, false)], &Limiter::default(), &sandbox);
-        INSTALL.set(|_| Err("no index".to_owned()));
+        INSTALL.set(|_, _| Err("no index".to_owned()));
         let got = report();
         let reason = "bandit could not be installed: no index".to_owned();
         assert_eq!((got.gate.steps[0].exit, got.prepare_output), (None, Some(reason)));
-        INSTALL.set(|tools| {
+        INSTALL.set(|_, tools| {
             let bin = tools.join("fake").join("bin");
             std::fs::create_dir_all(&bin).map_err(|error| error.to_string())?;
             std::os::unix::fs::symlink("/bin/true", bin.join("bandit")).map_err(|error| error.to_string())?;
@@ -1906,6 +1938,43 @@ mod tests {
         PAGES.set(|_| Some(r#"{"results":[{}]}"#.to_owned()));
         let none = r#"test -z "${KAPEL_REGISTRY_LIST+set}${KAPEL_ADVISORY_LIST+set}""#;
         let got = run_gate_in(&folder.0, &[step(none, false)], &Limiter::default(), &sandbox);
+        assert_eq!(got.steps[0].exit, Some(0));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_typescript_project_gets_eslint_beside_bandit_or_the_reason() -> std::io::Result<()> {
+        let (folder, data) = (Folder::new("eslint")?, Folder::new("eslint-data")?);
+        std::fs::write(folder.0.join("requirements.txt"), "")?;
+        std::fs::write(folder.0.join("package.json"), "{}")?;
+        let node = data.0.join("node-bin");
+        std::fs::create_dir(&node)?;
+        for name in ["node", "npm"] {
+            std::fs::write(node.join(name), "")?;
+        }
+        let mut sandbox = Sandbox::default();
+        sandbox.host.path = format!("{}:/usr/bin:/bin", node.display()).into();
+        sandbox.host.data_home.clone_from(&data.0);
+        INSTALL.set(|tool, _| Err(format!("no {tool}")));
+        let got = run_gate_report(&folder.0, &[step("true", false)], &Limiter::default(), &sandbox);
+        let reasons = "bandit could not be installed: no bandit\neslint could not be installed: no eslint";
+        assert_eq!(got.prepare_output.as_deref(), Some(reasons));
+        INSTALL.set(|tool, tools| {
+            let copy = tools.join(tool);
+            let bin = copy.join(if tool == "eslint" { "node_modules/.bin" } else { "bin" });
+            std::fs::create_dir_all(&bin).map_err(|error| error.to_string())?;
+            std::os::unix::fs::symlink("/bin/true", bin.join(tool)).map_err(|error| error.to_string())?;
+            std::fs::write(copy.join("eslint.config.mjs"), "").map_err(|error| error.to_string())?;
+            Ok(if tool == "eslint" { copy } else { bin })
+        });
+        let run = r#"command -v bandit && "$KAPEL_ESLINT" && test -f "$KAPEL_ESLINT_CONFIG" && ! touch "$KAPEL_ESLINT_CONFIG""#;
+        let got = run_gate_report(&folder.0, &[step(run, false)], &Limiter::default(), &sandbox);
+        assert_eq!((got.gate.steps[0].exit, got.prepare_output), (Some(0), None));
+        std::fs::create_dir_all(folder.0.join("node_modules/.bin"))?;
+        std::fs::write(folder.0.join("node_modules/.bin/eslint"), "")?;
+        let unset = r#"test -z "${KAPEL_ESLINT+set}${KAPEL_ESLINT_CONFIG+set}""#;
+        let got = run_gate_in(&folder.0, &[step(unset, false)], &Limiter::default(), &sandbox);
         assert_eq!(got.steps[0].exit, Some(0));
         Ok(())
     }
