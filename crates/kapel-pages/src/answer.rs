@@ -198,6 +198,13 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
     if (confirms && picked.is_none()) || kind == InboxKind::PlanItemChange {
         reply = verdict_reply(reply)?;
     }
+    // The second answer on a missing tool switches the check off; a refused change leaves the item waiting.
+    if let Reply::Choice { index: 1, text } = &reply
+        && crate::notices::missing_tool(id, kind.machine_name())
+    {
+        crate::declared::set(core, &item.project, "static_analysis", "off", text, now_ms)?;
+        reply = Reply::Text { text: text.clone() };
+    }
     let seen = item.options.is_empty() && crate::notices::acknowledged(kind.machine_name());
     let (choice, words, verdict, reason) = match &reply {
         Reply::Yes { text } => (None, text.clone(), Some(Verdict::Yes), None),
@@ -805,6 +812,59 @@ mod tests {
             return Err("the failing hook must refuse".into());
         };
         assert!(text.contains("recorded") && text.ends_with("no channel"));
+        assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_tool_is_answered_by_install_or_by_switching_the_check_off() -> R {
+        let dir = TestDir(std::env::temp_dir().join(format!("kapel-pages-tool-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0)?;
+        let mut core = Core::open(&dir.0.join("j.jsonl"))?;
+        let mut host = Host::default();
+        let text = "name = 'static_analysis'\ngroup = 'g'\ndomain = { values = ['off', 'on'] }\n\
+                    default = 'on'\nreason = 'r'\nnorm = 'n'\nclause = '1'";
+        let element = json!({"id": "static_analysis", "kind": "setting", "class": "quality", "topic": "other",
+            "enabled": true, "text": text});
+        let card = json!({"number": 1, "name": "p", "kind": "new", "package": 1});
+        let package = json!({"version": 1, "elements": [element], "docs": []});
+        let system = json!({"name": "web", "logic": "l", "plan_template": "t", "steps": [], "rules": [],
+            "utilities": [], "hooks": [], "watchers": [], "counters": [], "package": package});
+        kapel_wire::systemauthored::apply_authored(&mut core, "system-1", None, &system.to_string())
+            .map_err(|e| e.reason)?;
+        let registered = json!({"card": card, "package": package});
+        put(&mut core, None, "project_registered", registered)?;
+        let switched = json!({"seq": 0, "kind": "project_system_switched", "project": "p",
+            "who": {"role": "owner"}, "data": {"system": "web"}});
+        core.record(serde_json::from_value(switched)?)?;
+        for tool in ["zip", "bandit"] {
+            let id = format!("tool/p/{tool}");
+            let item = InboxItem::new(&id, "p", InboxKind::DeviceNeeded, "t", tool);
+            kapel_wire::inbox::record_item(&mut core, &item.map_err(|e| format!("{e:?}"))?)?;
+        }
+        let listed = crate::notices::notifications(core.events_after(0), 0);
+        assert_eq!(listed[0].kind, kapel_link::NotificationKind::Question);
+        assert_eq!(listed[0].options, ["Install the tool", "Switch the check off"]);
+        let choice = |index, text: &str| Reply::Choice {
+            index,
+            text: text.into(),
+        };
+        let install = choice(0, "Install the tool");
+        answer(&mut core, &mut host, "inbox/tool/p/zip", &install, 1).map_err(|e| format!("{e:?}"))?;
+        let words = kapel_wire::word::words_from_events(core.events_after(0));
+        assert_eq!(words.last().ok_or("no owner word")?.text, "Install the tool");
+        let before = core.events_after(0).len();
+        assert!(answer(&mut core, &mut host, "inbox/tool/p/bandit", &choice(1, " "), 2).is_err());
+        assert_eq!(core.events_after(0).len(), before);
+        let off = choice(1, "no analyser here");
+        answer(&mut core, &mut host, "inbox/tool/p/bandit", &off, 3).map_err(|e| format!("{e:?}"))?;
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        let changed = events.rfind(|e| e.kind == "declared_setting_changed");
+        let data = changed.and_then(|e| e.data.clone()).ok_or("no change")?;
+        assert_eq!(
+            (&data["name"], &data["became"], &data["why"]),
+            (&json!("static_analysis"), &json!("off"), &json!("no analyser here"))
+        );
         assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
         Ok(())
     }
