@@ -14,6 +14,7 @@ pub mod centerdesk;
 pub mod centerlaunch;
 mod claudeargs;
 pub mod cleaning;
+mod commandcreation;
 mod connectionstart;
 pub mod coreremove;
 pub mod deadruns;

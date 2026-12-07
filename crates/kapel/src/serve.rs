@@ -2,6 +2,7 @@
 
 use crate::centerdesk::CenterDesk;
 use crate::centerlaunch::CenterParts;
+use crate::commandcreation::start_command_creation;
 use crate::devbeat::{Alive, SshAlive};
 use crate::devcheck::check_local_device;
 use crate::devdesk::DeviceDesk;
@@ -537,6 +538,10 @@ fn build_hosted(
     let (executor, feed, placer) = wire(harness, feed, places, (name.clone(), plan.clone(), rules));
     let stops = feed.stops();
     let building = awaits_template(core, &name);
+    // A repository added by a command has no window that started its creation session (R-111).
+    if building && again.is_some() {
+        start_command_creation(&creation, core, &name);
+    }
     let mut driver = Driver::new(plan, name, inputs, settings, Vec::new(), executor, Box::new(feed)).with_host(host);
     driver = driver.with_plan_watch(watch);
     if let Some(placer) = placer {
