@@ -45,6 +45,12 @@ pub struct Sandbox {
     pub tools: Option<PathBuf>,
     /// One more folder of tools the gate installed, shown read-only.
     pub shown: Option<PathBuf>,
+    /// The project's Python venv, shown read-only: its `bin` leads `PATH`, before `tools`,
+    /// and `uv run` uses it without a sync.
+    pub venv: Option<PathBuf>,
+    /// The project's `node_modules`, bound read-only into the step folder unless a non-empty
+    /// folder is there already; the step folder's `node_modules/.bin` is on `PATH`.
+    pub node_modules: Option<PathBuf>,
 }
 
 impl Default for Sandbox {
@@ -60,6 +66,8 @@ impl Default for Sandbox {
             windows: None,
             tools: None,
             shown: None,
+            venv: None,
+            node_modules: None,
         }
     }
 }
@@ -164,15 +172,53 @@ impl Sandbox {
                 || holds_home(real)
                 || meets_cargo(real)
         };
+        // A folder to show, by its plain name: a real folder that is not refused.
+        let showable = |path: &Path| {
+            // A trailing slash would make symlink_metadata follow a link.
+            let path: PathBuf = path.components().collect();
+            let real = fs::canonicalize(&path).ok()?;
+            let real_dir = fs::symlink_metadata(&path).ok()?.is_dir();
+            (path.is_absolute() && real_dir && !refused(&real)).then_some(path)
+        };
+        let show_python = |words: &mut Vec<OsString>, bin: &Path| {
+            if let Some((install, named)) = managed_python(bin) {
+                if refused(&install) {
+                    return None;
+                }
+                bind(words, "--ro-bind", &install);
+                if named != install {
+                    words.extend(["--ro-bind".into(), install.into(), named.into()]);
+                }
+            }
+            Some(())
+        };
+        // What leads `PATH`, in this order.
+        let mut front = Vec::new();
         // After the writable binds, so that nothing can make the tools writable again.
         if let Some(shown) = &self.shown {
-            // A trailing slash would make symlink_metadata follow a link.
-            let shown: PathBuf = shown.components().collect();
-            let real = fs::canonicalize(&shown).ok()?;
-            if !shown.is_absolute() || !fs::symlink_metadata(&shown).ok()?.is_dir() || refused(&real) {
-                return None;
+            bind(&mut words, "--ro-bind", &showable(shown)?);
+        }
+        let venv = match &self.venv {
+            Some(venv) => Some(showable(venv)?),
+            None => None,
+        };
+        if let Some(venv) = &venv {
+            bind(&mut words, "--ro-bind", venv);
+            show_python(&mut words, &venv.join("bin"))?;
+            front.push(venv.join("bin"));
+        }
+        if let Some(modules) = &self.node_modules {
+            let modules = showable(modules)?;
+            let place = folder.join("node_modules");
+            let free = match fs::symlink_metadata(&place) {
+                Ok(found) if found.is_dir() => fs::read_dir(&place).ok()?.next().is_none(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+                _ => return None,
+            };
+            if free {
+                words.extend(["--ro-bind".into(), modules.into(), (&place).into()]);
             }
-            bind(&mut words, "--ro-bind", &shown);
+            front.push(place.join(".bin"));
         }
         if let Some(tools) = &self.tools {
             if !tools.is_absolute() {
@@ -190,15 +236,7 @@ impl Sandbox {
                 return None;
             }
             bind(&mut words, "--ro-bind", parent);
-            if let Some((install, named)) = managed_python(&tools) {
-                if refused(&install) {
-                    return None;
-                }
-                bind(&mut words, "--ro-bind", &install);
-                if named != install {
-                    words.extend(["--ro-bind".into(), install.into(), named.into()]);
-                }
-            }
+            show_python(&mut words, &tools)?;
         }
         setenv(&mut words, "PATH", &self.host.path);
         setenv(&mut words, "HOME", HOME);
@@ -211,6 +249,11 @@ impl Sandbox {
         setenv(&mut words, "RUSTUP_HOME", &self.host.rustup_home);
         setenv(&mut words, "CARGO_NET_OFFLINE", "true");
         setenv(&mut words, "UV_OFFLINE", "1");
+        if let Some(venv) = &venv {
+            setenv(&mut words, "VIRTUAL_ENV", venv);
+            setenv(&mut words, "UV_PROJECT_ENVIRONMENT", venv);
+            setenv(&mut words, "UV_NO_SYNC", "1");
+        }
         for (name, value) in &self.vars {
             setenv(&mut words, name, value);
         }
@@ -218,9 +261,10 @@ impl Sandbox {
             setenv(&mut words, &build.var, &build.path);
         }
         // Last, so that a declared `PATH` keeps the tools in front.
-        if let Some(tools) = &self.tools {
+        front.extend(self.tools.clone());
+        if !front.is_empty() {
             // Refuses a folder that `PATH` cannot name, such as one with a separator.
-            let mut path = std::env::join_paths([tools]).ok()?;
+            let mut path = std::env::join_paths(front).ok()?;
             path.push(":");
             let declared = self.vars.get("PATH").map(OsStr::new);
             path.push(declared.unwrap_or(self.host.path.as_ref()));
@@ -474,6 +518,74 @@ mod tests {
             sandbox.shown = Some(shown.clone());
             assert_eq!(sandbox.command_line(&folder), None, "{}", shown.display());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_venv_is_read_only_and_leads_the_path_before_the_tools() -> std::io::Result<()> {
+        let temp = Temp::new("venv")?;
+        let folder = temp.0.join("unit");
+        let (venv, bin) = (temp.0.join("venv"), temp.0.join("installed/bin"));
+        fs::create_dir_all(venv.join("bin"))?;
+        fs::create_dir_all(&bin)?;
+        let mut sandbox = Sandbox {
+            tools: Some(bin.clone()),
+            venv: Some(venv.clone()),
+            ..Sandbox::default()
+        };
+        let words = sandbox.command_line(&folder).unwrap_or_default();
+        let line = words.join(" ".as_ref()).to_string_lossy().into_owned();
+        assert!(line.contains(&format!(" --ro-bind {0} {0} ", venv.display())));
+        let path = sandbox.host.path.to_string_lossy();
+        let lead = venv.join("bin");
+        let set = format!(" PATH {}:{}:{path} --remount", lead.display(), bin.display());
+        assert!(line.contains(&set), "{line}");
+        for name in ["VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT"] {
+            let set = format!(" --setenv {name} {} ", venv.display());
+            assert!(line.contains(&set), "{line}");
+        }
+        assert!(line.contains(" --setenv UV_NO_SYNC 1 "), "{line}");
+        sandbox.host.cargo_home = temp.0.join("cargo");
+        fs::create_dir(&sandbox.host.cargo_home)?;
+        for refused in [folder.clone(), sandbox.host.cargo_home.clone()] {
+            sandbox.venv = Some(refused.clone());
+            assert_eq!(sandbox.command_line(&folder), None, "{}", refused.display());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn node_modules_are_bound_into_the_folder_unless_it_has_its_own() -> std::io::Result<()> {
+        let temp = Temp::new("node")?;
+        let folder = temp.0.join("unit");
+        let modules = temp.0.join("store/node_modules");
+        fs::create_dir_all(&modules)?;
+        let mut sandbox = Sandbox {
+            node_modules: Some(modules.clone()),
+            ..Sandbox::default()
+        };
+        let line = |sandbox: &Sandbox| {
+            let words = sandbox.command_line(&folder).unwrap_or_default();
+            words.join(" ".as_ref()).to_string_lossy().into_owned()
+        };
+        let place = folder.join("node_modules");
+        let bound = format!(" --ro-bind {} {} ", modules.display(), place.display());
+        let path = sandbox.host.path.to_string_lossy();
+        let set = format!(" PATH {}:{path} --remount", place.join(".bin").display());
+        let shown = line(&sandbox);
+        assert!(shown.contains(&bound) && shown.contains(&set), "{shown}");
+        fs::create_dir(&place)?;
+        assert!(line(&sandbox).contains(&bound));
+        fs::create_dir(place.join("own"))?;
+        let shown = line(&sandbox);
+        assert!(!shown.contains(&bound) && shown.contains(&set), "{shown}");
+        fs::remove_dir_all(&place)?;
+        std::os::unix::fs::symlink(&modules, &place)?;
+        assert_eq!(sandbox.command_line(&folder), None);
+        fs::remove_file(&place)?;
+        sandbox.host.home = modules.join("home");
+        fs::create_dir(&sandbox.host.home)?;
+        assert_eq!(sandbox.command_line(&folder), None);
         Ok(())
     }
 
