@@ -4,4 +4,4 @@ version = "list for model applications"
 [[clauses]]
 id = "model-products"
 title = "products that call models"
-elements = []
+elements = ["llm-untrusted-input", "llm-output-checked", "llm-limited-agency", "llm-no-secrets-in-prompt", "question-llm"]
