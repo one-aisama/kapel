@@ -1,6 +1,7 @@
 //! The project review of the requirements by a reviewer with no tools (R-028, R-109, R-057).
 
 use crate::claudeargs::claude_flags;
+use crate::connectionstart::apply_choice;
 use kapel_claude::incoming::Incoming;
 use kapel_claude::session::{Answer, Session};
 use kapel_gate::reviewtask::parse_verdict;
@@ -10,6 +11,8 @@ use kapel_project::card::ProjectKind;
 use kapel_project::registry::registry;
 use kapel_reqs::recovered::{check, parse};
 use kapel_sessions::{Effort, NewEvent, NewSession, Permissions, SessionRecord, SystemRef, created_event};
+use kapel_wire::connectionlife::connection_dirs;
+use kapel_wire::sessionconn::connection_for;
 use kapel_wire::word::words_from_events;
 use kapel_word::{Verdict, WordKind};
 use serde_json::json;
@@ -69,7 +72,18 @@ async fn result_text(session: &mut Session) -> Result<String, String> {
 
 /// The record of a review session `session`: a reviewer with default permissions in `folder`.
 pub fn review_record(folder: &Path, session: &str, model: &str, effort: Effort) -> Result<SessionRecord, String> {
-    let new = NewSession {
+    review_record_on(folder, session, "", (model, effort), &[])
+}
+
+/// Like `review_record`, on the connection of `project` for this device, with its chosen model and effort (R-140).
+pub fn review_record_on(
+    folder: &Path,
+    session: &str,
+    project: &str,
+    (model, effort): (&str, Effort),
+    events: &[Recorded],
+) -> Result<SessionRecord, String> {
+    let mut new = NewSession {
         device: "local".into(),
         folder: folder.to_string_lossy().into_owned(),
         role: Role::Reviewer,
@@ -82,7 +96,11 @@ pub fn review_record(folder: &Path, session: &str, model: &str, effort: Effort) 
         name: "local".into(),
         package_version: "1".into(),
     };
-    SessionRecord::new(new, system, session.into()).map_err(|e| e.to_string())
+    let connection = connection_for(events, project, &new.device);
+    apply_choice(events, connection.as_deref(), &mut new);
+    let mut record = SessionRecord::new(new, system, session.into()).map_err(|e| e.to_string())?;
+    record.connection = connection;
+    Ok(record)
 }
 
 /// Like `review_requirements`, and pushes the journal events of the review session onto `journal`:
@@ -94,11 +112,12 @@ pub fn review_journaled(
     session: &str,
     project: &str,
     (model, effort): (&str, Effort),
+    events: &[Recorded],
     requirements: &str,
     timeout: Duration,
     journal: &mut Vec<NewEvent>,
 ) -> Result<(bool, String), String> {
-    let record = review_record(folder, session, model, effort)?;
+    let record = review_record_on(folder, session, project, (model, effort), events)?;
     let created = created_event(&record, project);
     let later = |kind: &str, data| NewEvent {
         kind: kind.into(),
@@ -107,7 +126,7 @@ pub fn review_journaled(
     };
     let ended = |data| later("session_result", data);
     journal.push(created.clone());
-    let done = review_requirements(claude, folder, session, model, effort, requirements, timeout);
+    let done = review_requirements(claude, &record, events, requirements, timeout);
     journal.push(later("session_init", json!({"session": session, "is_error": false})));
     journal.push(match &done {
         Ok((passed, text)) => ended(json!({"session": session, "is_error": false, "passed": passed, "result": text})),
@@ -117,18 +136,23 @@ pub fn review_journaled(
 }
 
 /// Asks a fresh reviewer with no tool to judge `requirements`; gives (passed, reasons).
+/// It runs in the folder of `record`, under the login folder of its connection if `events` hold one.
 /// No readable verdict, a permission request, an exit or a timeout is an error, never a pass.
 pub fn review_requirements(
     claude: &str,
-    folder: &Path,
-    session: &str,
-    model: &str,
-    effort: Effort,
+    record: &SessionRecord,
+    events: &[Recorded],
     requirements: &str,
     timeout: Duration,
 ) -> Result<(bool, String), String> {
-    let record = review_record(folder, session, model, effort)?;
-    let args = claude_flags(&record, vec!["--tools".into(), String::new()]);
+    let mut args = claude_flags(record, vec!["--tools".into(), String::new()]);
+    let mut program = claude;
+    let login = record.connection.as_ref();
+    if let Some(dir) = login.and_then(|name| connection_dirs(events).remove(name)) {
+        args.splice(0..0, [format!("CLAUDE_CONFIG_DIR={dir}"), claude.to_string()]);
+        program = "env";
+    }
+    let folder = Path::new(&record.folder);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -143,7 +167,7 @@ pub fn review_requirements(
         _ => None,
     });
     let text = runtime.block_on(async {
-        let mut session = Session::start_in(claude, &args, &[], &[], rule, Some(folder))
+        let mut session = Session::start_in(program, &args, &[], &[], rule, Some(folder))
             .await
             .map_err(|e| format!("{REVIEWER_FAILED}{e}"))?;
         let ask = format!(
@@ -177,6 +201,14 @@ pub fn review_requirements(
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    use crate::testdir::TestDir;
+    use crate::wire_register::register_event;
+    use kapel_core::core::Core;
+    use kapel_journal::Who;
+    use kapel_project::connections::set_connections;
+    use kapel_system::connection::{Connection, added_event};
+    use kapel_wire::connectionchoice::set_connection_choice;
+    use kapel_wire::connectionlife::set_connection_dir;
 
     /// A stand-in claude: answers each user message with `$ANSWER` and tells whether it saw `--tools ""`.
     fn script(answer: &str) -> String {
@@ -198,7 +230,55 @@ done
     fn review(dir: &Path, name: &str, body: &str, text: &str, timeout: Duration) -> Result<(bool, String), String> {
         let path = dir.join(name);
         crate::testdir::write_exec(&path, body).map_err(|e| e.to_string())?;
-        review_requirements(&path.to_string_lossy(), dir, "review", "m", Effort::Low, text, timeout)
+        let record = review_record(dir, "review", "m", Effort::Low)?;
+        review_requirements(&path.to_string_lossy(), &record, &[], text, timeout)
+    }
+
+    #[test]
+    fn the_reviewer_runs_on_the_connection_of_the_project() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("basereview", "connection")?;
+        let mut core = Core::open(&dir.join("journal.jsonl"))?;
+        let owner = Who {
+            role: Role::Owner,
+            session: None,
+            env: None,
+            model: None,
+        };
+        let registered = register_event(&[], "demo", ProjectKind::New, owner.clone())?;
+        core.record(registered.ok_or("registered")?.1)?;
+        core.record(added_event(&Connection {
+            name: "a".into(),
+            harness: "claude_code".into(),
+            login: "a".into(),
+            device: "local".into(),
+        }))?;
+        let listed = set_connections("demo", core.events_after(0), owner, &["a".to_string()], "a")?;
+        core.record(listed)?;
+        set_connection_dir(&mut core, "a", "/logins/a")?;
+        set_connection_choice(&mut core, "a", Some("chosen"), None)?;
+        let path = dir.join("claude.sh");
+        let body =
+            script(r"VERDICT: pass\nTOOLS=").replace("prev=x;", "echo \"$CLAUDE_CONFIG_DIR\" > \"$0.login\"; prev=x;");
+        crate::testdir::write_exec(&path, &body)?;
+        let mut journal = Vec::new();
+        let done = review_journaled(
+            &path.to_string_lossy(),
+            &dir,
+            "review",
+            "demo",
+            ("m", Effort::Low),
+            core.events_after(0),
+            "R-001 a",
+            Duration::from_secs(10),
+            &mut journal,
+        );
+        assert_eq!(done, Ok((true, "TOOLS=yes".to_string())));
+        assert_eq!(std::fs::read_to_string(dir.join("claude.sh.login"))?, "/logins/a\n");
+        let created = journal.first().ok_or("no event")?;
+        assert_eq!(created.kind, "session_created");
+        assert_eq!(created.data["connection"], "a");
+        assert_eq!(created.data["model"], "chosen");
+        Ok(())
     }
 
     #[test]
