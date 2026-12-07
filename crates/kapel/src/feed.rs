@@ -38,6 +38,7 @@ use crate::mutantlist::ListAsk;
 use crate::mutantpick::MutantPick;
 use crate::mutantrun::MutantAsk;
 use crate::ownerstops::OwnerStops;
+use crate::pagescreation::continue_lost;
 use crate::placer::Placer;
 use crate::planguard::refusal;
 use crate::remoteclone::RemoteRepo;
@@ -535,6 +536,15 @@ impl Feed for LocalFeed {
         {
             eprintln!("kapel: the template steps are not kept: {error}");
         }
+        // A creation session lost by a restart is continued, so its messages reach a session (R-004).
+        if let (Some(keeper), Some(desk)) = (&mut self.steps, &self.center)
+            && let Some((number, message)) = keeper.lost_mail()
+        {
+            match continue_lost(desk.parts(), core, &number, &message) {
+                Ok(record) => keeper.followed(&number, record.number),
+                Err(why) => eprintln!("kapel: the session {number} is not continued: {why}"),
+            }
+        }
         crate::sessionnotes::withdraw_requests(core, &self.parts.host, &self.parts.project.name);
         self.remote_ends(core, &mut signals);
         let (reviews, finished) = (&mut self.reviews, &mut self.finished);
@@ -739,8 +749,10 @@ pub(crate) fn write(core: &mut Core, event: Event) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::centerlaunch::CenterParts;
     #[cfg(target_os = "linux")]
     use kapel_journal::state::STATUS_KIND;
+    use kapel_sessions::{Effort, NewSession, Permissions, SessionRecord, SystemRef};
     use std::process::Command;
 
     /// A stand-in that starts and ends its turn at the first user line.
@@ -1315,6 +1327,92 @@ mod tests {
         assert!(feed.signals(&mut core).is_empty());
         assert_eq!(feed.base_tip(), Some(tip));
         assert_eq!(feed.reading(&mut core), Some(UsageReading { percent: 42 }));
+        Ok(())
+    }
+
+    #[test]
+    fn a_creation_lost_by_a_restart_is_continued_once_with_the_step_note() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = crate::wire_steps::tests::Dir::new("feed-lost")?;
+        crate::remoteclone::core_git(&dir.0, &["init", "-q", "-b", "main"])?;
+        std::fs::remove_file(dir.0.join(".kapel/template/description.toml"))?;
+        let mut core = Core::open(&dir.0.join("feed.jsonl"))?;
+        let mut seeded = kapel_journal::read_all(&dir.0.join("journal.jsonl"))?.events;
+        core.record(seeded.remove(0).event().clone())?;
+        let new = NewSession {
+            device: "local".into(),
+            folder: dir.0.display().to_string(),
+            role: Role::Center,
+            model: "m".into(),
+            effort: Effort::Low,
+            permissions: Permissions::Default,
+            started_by: None,
+        };
+        let system = SystemRef {
+            name: "web".into(),
+            package_version: "1".into(),
+        };
+        let record = SessionRecord::new(new, system, "creation-1".into())?;
+        for (kind, data) in [
+            ("session_created", serde_json::to_value(record)?),
+            ("session_init", json!({"harness_session": "h1"})),
+        ] {
+            let who = json!({"role": "program", "session": "creation-1"});
+            let event = json!({"seq": 0, "kind": kind, "project": "demo", "who": who, "data": data});
+            core.record(serde_json::from_value(event)?)?;
+        }
+        let line = dir.0.join("claude.line");
+        let script = format!("read-note\t\"type\":\"user\"\t{}\ndrain\n", line.display());
+        let claude = crate::standin::install(&dir.0, "claude", &script)?;
+        let claude = claude.to_string_lossy().into_owned();
+        let project = r#"
+            name = "demo"
+            plan = "plan.toml"
+            requirements = "requirements.md"
+            main_branch = "main"
+            units_folder = "units"
+            required_systems = ["linux"]
+            env_version = "1"
+            roles.executor = { model = "model-a", effort = "medium" }
+            roles.reviewer = { model = "model-b", effort = "high" }
+        "#;
+        let project = kapel_project::localproject::parse_project(project)?;
+        let plan = kapel_plan::parse_plan("wave = 1").map_err(|error| format!("{error:?}"))?;
+        let host = Arc::new(Host::new()?);
+        let desk = CenterDesk::new(
+            CenterParts {
+                repo: dir.0.clone(),
+                units: dir.0.join("units"),
+                project: project.clone(),
+                plan: plan.clone(),
+                requirements: String::new(),
+                claude: claude.clone(),
+                host: host.clone(),
+                pin: None,
+            },
+            99,
+        );
+        let keeper = StepKeeper::new(dir.0.clone(), claude, Limiter::default());
+        let feed = LocalFeed::new(FeedParts {
+            repo: dir.0.clone(),
+            units: dir.0.join("units"),
+            project,
+            plan,
+            host,
+            limiter: toml::from_str("")?,
+            assumed: None,
+        });
+        let mut feed = feed.with_center(desk).with_steps(keeper);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut sent = String::new();
+        while !sent.ends_with('\n') && std::time::Instant::now() < end {
+            feed.signals(&mut core);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            sent = std::fs::read_to_string(&line).unwrap_or_default();
+        }
+        assert!(sent.contains(".kapel/template/description.toml"), "{sent}");
+        feed.signals(&mut core);
+        let created = |r: &&Recorded| r.event().kind == "session_created";
+        assert_eq!(core.events_after(0).iter().filter(created).count(), 2);
         Ok(())
     }
 

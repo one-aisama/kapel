@@ -1,5 +1,6 @@
 //! The creation session of a new project: its start, what is refused, and its launch (R-142).
 
+use crate::centerlaunch::CenterParts;
 use crate::centerlaunch::gifted_launch;
 use crate::claudeargs::claude_flags;
 use crate::connectionstart::apply_choice;
@@ -26,7 +27,7 @@ use kapel_project::registry::registry;
 use kapel_sessions::rolemodel::ModelRole;
 use kapel_sessions::start::Started;
 use kapel_sessions::workerinput::WorkerInput;
-use kapel_sessions::{Effort, NewSession, Permissions, SessionRecord, StartItem, SystemRef, WorkerRequest};
+use kapel_sessions::{Effort, NewSession, Permissions, Registry, SessionRecord, StartItem, SystemRef, WorkerRequest};
 use kapel_sessions::{author_rules, start_center};
 use kapel_wire::connectionlife::set_project_connections;
 use kapel_wire::projectlife::switch_project_system;
@@ -178,6 +179,29 @@ pub(crate) fn continue_creation(
     let resume = vec!["--resume".to_string(), harness];
     let launching = built(parts, events, started, resume)?;
     launch_recorded(parts, core, project, launching)
+}
+
+/// Continues the creation session `number` that a restart of the core lost, with the messages held for it.
+pub(crate) fn continue_lost(
+    desk: &CenterParts,
+    core: &mut Core,
+    number: &str,
+    message: &str,
+) -> Result<SessionRecord, String> {
+    let registry = Registry::from_events(core.events_after(0));
+    let entry = registry.get(number).ok_or("it has no session record")?;
+    let closed = entry.record.clone();
+    if !continues_creation(&closed) {
+        return Err(format!("it ran on {}, not on this device", closed.device));
+    }
+    let parts = CreationParts {
+        host: desk.host.clone(),
+        claude: desk.claude.clone(),
+        model: closed.model.clone(),
+        effort: closed.effort,
+        pin: desk.pin.clone(),
+    };
+    continue_creation(&parts, core, &desk.project.name, closed, message)
 }
 
 /// The launch of the creation session `started` on this device; `extra` ends the arguments of the harness.
