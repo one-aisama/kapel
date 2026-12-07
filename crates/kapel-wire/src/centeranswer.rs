@@ -7,7 +7,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// Tells the center how to write the final text that [`parse_decision`] reads.
-pub const ANSWER_FORMAT: &str = r#"Your final text is your decision: the first line is `DECISION: <variant>` (only GAP, RESEARCH, END_WAVE, SETTING and NOT_HELPED lines may come before it), then one JSON object and nothing after it.
+pub const ANSWER_FORMAT: &str = r#"Your final text is your decision: the first line is `DECISION: <variant>` (only GAP, RESEARCH, END_WAVE, SETTING, NOT_HELPED and VIOLATION lines may come before it), then one JSON object and nothing after it.
 
 The check of a unit, of a cut part and of an edit is one command that the program starts as it is (for example `cargo test -p parser`), never a sentence; prose belongs in what. A cut part may leave its check out to inherit the check of the cut unit.
 
@@ -60,6 +60,9 @@ SETTING: {"name":"mutants","value":"off","reason":"the runs are too slow on this
 
 A check that did not help is marked before the DECISION line, one line each, with the id of the check and a reason that is not blank; each mark belongs to one time the check found something:
 NOT_HELPED: {"check":"style","reason":"it reported a line that is correct"}
+
+A violation of a text rule that you found is recorded before the DECISION line, one line each, with the id of a rule of the project's system, the place and who broke it, none blank:
+VIOLATION: {"rule":"no-unwrap","place":"src/parse.rs","who":"executor"}
 "#;
 
 /// What an ask of the center is about (R-017).
