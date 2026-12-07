@@ -733,6 +733,7 @@
 | `crates/kapel/src/drive.rs` | Build loop driver: one scheduled turn answers the pending signals and asks for the next unit (R-010, R-091). |
 | `crates/kapel/src/dropped.rs` | The git branch and the sessions of a withdrawn unit are closed (R-047). |
 | `crates/kapel/src/envcheck.rs` | The environment package held on this device and the version check before work is given out. |
+| `crates/kapel/src/existingprompt.rs` | What the creation session of an added existing project is told first (R-111). |
 | `crates/kapel/src/fastdesk.rs` | The desk of pending fast checks by session: start, forget, and what follows an ended job (R-050). |
 | `crates/kapel/src/fastjob.rs` | The fast checks of a commit: the ask, the listed steps, their run on a fresh clone (R-050, R-052, R-053). |
 | `crates/kapel/src/fastselect.rs` | Runs the project's test selection on a change and names the test step to run (R-053). |

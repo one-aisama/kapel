@@ -38,6 +38,7 @@ pub mod devreturn;
 pub mod drive;
 mod dropped;
 pub mod envcheck;
+mod existingprompt;
 pub mod fastdesk;
 pub mod fastjob;
 pub mod fastselect;
