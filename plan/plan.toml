@@ -35321,3 +35321,15 @@ files = ["crates/kapel/src/handindiff.rs"]
 size = 40
 check = "cargo test -p kapel handindiff"
 what = """In crates/kapel/src/handindiff.rs: after the send back (or for a closed session), a red of only the weakened tests step (codegate TESTS_STEP) answers Pass, because the separate review of R-054 judges it and needs the reviewer to start. The send back message of a red unit size step says the limit of added code lines from the plan settings, as that step records no findings. Tests for both."""
+
+# ---------- units added by a sub-center for item P-097: SC-155: a filtered test command in an added repository could hide the runner's failures
+
+[[unit]]
+id = "U-3196"
+item = "P-097"
+title = "The existing-project prompt shows a test command that keeps the runner's exit status (R-112, R-111)"
+deps = []
+files = ["crates/kapel/src/existingprompt.rs"]
+size = 55
+check = "cargo test -p kapel existingprompt"
+what = """Gate steps run as `bash -c <command>` without pipefail, so a session that filters a runner's output to print test-outcome lines hides the runner's failing exit. In existingprompt.rs say: when the command filters the runner's output it starts with `set -o pipefail;` so the exit status stays. Give one example for pytest: `python3 -m pytest -rA` with the PASSED, FAILED and ERROR lines of the short summary turned into test-outcome lines and the other output kept. Test (unix): run the example command in bash against a stub `python3` on PATH that prints such a summary and exits 1; check the lines, that kapel_gate::testoutcome::parse_outcomes reads them, and exit status 1."""
