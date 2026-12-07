@@ -43,6 +43,9 @@ const UNREADABLE: &str = "the output of the step could not be read";
 /// How much of the end of the output of a step is read for test outcomes.
 const OUTCOME_BYTES: u64 = 256 * 1024;
 
+/// How the journaled output of a step that did not start begins.
+pub(crate) const NOT_STARTED: &str = "step did not start: ";
+
 /// `steps` where each step sends both its streams to its own file of [`output_of`]; its exit code stays.
 pub(crate) fn keeping_output(steps: Vec<Step>) -> Vec<Step> {
     keeping_output_on(cfg!(windows), steps)
@@ -204,7 +207,7 @@ pub(crate) fn tell_ends(
             .iter()
             .find(|missed| step.exit.is_none() && missed.step == step.name);
         let tail = match missed {
-            Some(missed) => format!("step did not start: {}", missed.text),
+            Some(missed) => format!("{NOT_STARTED}{}", missed.text),
             None => match tail(&folder.join(output_of(cfg!(windows), index)), ENDED_BYTES) {
                 Ok(tail) => tail,
                 // The gate stopped before this step: it is planned only.
