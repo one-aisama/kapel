@@ -13,15 +13,15 @@ use crate::placer::Placer;
 use crate::remoteclone::RemoteRepo;
 use crate::retryfit::place_fit;
 use crate::retryplace::{SplitRun, device_name, run_split_gate};
+use crate::runneeds::on_local_os;
 use crate::suite::{Suites, unrun};
 use kapel_core::core::Core;
-use kapel_device::Os;
 use kapel_gate::steps::Gate;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_merge::queue::{Check, Entry, Queue};
 use kapel_model::{Role, RunOutcome};
 use kapel_runs::local::{Crashed, GateRun, Limiter, Step};
-use kapel_runs::run::{Os as RunOs, Requirements};
+use kapel_runs::run::Requirements;
 use kapel_runs::sandbox::{BuildDir, Sandbox};
 use kapel_runs::store::ProjectStore;
 use kapel_wire::buildloop::Signal;
@@ -251,21 +251,22 @@ pub(crate) fn merge_sandbox(base: Sandbox, project: &str, folder: &Path) -> Opti
 /// Settles what the merge thread found, on the thread of the loop: a green merge moves the main
 /// branch, a conflict or a red gate fails the unit (R-041, R-049, R-076, R-077).
 pub fn settle(core: &mut Core, ran: Ran) -> Settled {
-    settle_on(core, ran, &BTreeMap::new(), None)
+    settle_on(core, ran, &BTreeMap::new(), None, &on_local_os(Requirements::default()))
 }
 
-/// [`settle`] with the devices a further try of the merge gate may run on.
+/// [`settle`] with the devices a further try of the merge gate may run on and what it needs there.
 pub(crate) fn settle_on(
     core: &mut Core,
     ran: Ran,
     fleet: &BTreeMap<String, Arc<RemoteRepo>>,
     capacity: Option<&Placer>,
+    needs: &Requirements,
 ) -> Settled {
     // A faulted journal cannot record the end of the merge: it runs again after recovery, and is never held.
     if let Some(fault) = core.journal_fault() {
         return Settled::Retry(fault.to_owned());
     }
-    settled(core, ran, fleet, capacity).unwrap_or_else(Settled::Held)
+    settled(core, ran, fleet, capacity, needs).unwrap_or_else(Settled::Held)
 }
 
 /// [`settle`], where the error is why the unit is held.
@@ -274,6 +275,7 @@ fn settled(
     ran: Ran,
     fleet: &BTreeMap<String, Arc<RemoteRepo>>,
     capacity: Option<&Placer>,
+    needs: &Requirements,
 ) -> Result<Settled, String> {
     let Ran { ask, result } = ran;
     let checked = result?;
@@ -325,7 +327,7 @@ fn settled(
         Some((new, tree, gate, steps)) => match gate.outcome() {
             RunOutcome::Green => Some((new, tree, steps)),
             RunOutcome::Red => None,
-            RunOutcome::NoResult => return no_result(core, &ask, fleet, capacity),
+            RunOutcome::NoResult => return no_result(core, &ask, fleet, capacity, needs),
         },
         None => None,
     };
@@ -365,6 +367,7 @@ fn no_result(
     ask: &MergeAsk,
     fleet: &BTreeMap<String, Arc<RemoteRepo>>,
     capacity: Option<&Placer>,
+    needs: &Requirements,
 ) -> Result<Settled, String> {
     let why = "the merge gate gave no result";
     let limit = device_loss_retries(core.events_after(0), &ask.project);
@@ -374,16 +377,7 @@ fn no_result(
     }
     let data = serde_json::json!({"try": done + 1});
     // A faulted journal is never a hold: the merge runs again after recovery.
-    let os = match local_os() {
-        Os::Linux => RunOs::Linux,
-        Os::Windows => RunOs::Windows,
-        Os::Macos => RunOs::Macos,
-    };
-    let needs = Requirements {
-        os: Some(os),
-        ..Requirements::default()
-    };
-    let next = place_fit(fleet, local_os(), done + 1, capacity, &needs);
+    let next = place_fit(fleet, local_os(), done + 1, capacity, needs);
     let device = device_name(next.as_deref());
     let written = record(core, ask, "merge_retried", data, Some(device.to_owned()));
     Ok(Settled::Retry(written.err().unwrap_or_else(|| why.to_owned())))
@@ -452,6 +446,7 @@ pub(crate) mod tests {
     use kapel_journal::Recorded;
     use kapel_project::localproject::parse_project;
     use kapel_runs::device::DeviceView;
+    use kapel_runs::run::Os as RunOs;
     use std::error::Error;
     use std::fs;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -961,7 +956,13 @@ pub(crate) mod tests {
             ..Offer::default()
         });
         let mut core = Core::open(&temp.0.join("journal.jsonl"))?;
-        let settled = settle_on(&mut core, temp.merge(0)?, &fleet, Some(&placer));
+        let settled = settle_on(
+            &mut core,
+            temp.merge(0)?,
+            &fleet,
+            Some(&placer),
+            &Requirements::default(),
+        );
         assert!(matches!(settled, Settled::Retry(_)));
         let events = core.events_after(0).iter().map(Recorded::event);
         let device = events

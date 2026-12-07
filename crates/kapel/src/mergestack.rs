@@ -8,14 +8,13 @@ use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 
 use kapel_core::core::{Core, CoreError};
-use kapel_device::Os;
 use kapel_env::declared::Value as Setting;
 use kapel_journal::Recorded;
 use kapel_merge::growth::Kind;
 use kapel_merge::trailers::lines;
 use kapel_model::RunOutcome;
 use kapel_plan::ChangeKind;
-use kapel_runs::run::{Os as RunOs, Requirements, RunId};
+use kapel_runs::run::RunId;
 use kapel_wire::buildloop::Signal;
 use kapel_wire::declaredvalue::effective_settings;
 use kapel_wire::fullrun::fold;
@@ -33,6 +32,7 @@ use crate::queued::next_queued;
 use crate::remoteclone::{RemoteRepo, core_git};
 use crate::retryfit::place_fit;
 use crate::retryplace::device_name;
+use crate::runneeds::{needs_of, on_local_os};
 use crate::suite::Suites;
 use crate::touched;
 
@@ -101,7 +101,8 @@ impl MergeStack {
         };
         end_run(core, parts, first.run, outcome);
         let settled = ran.map_or_else(Settled::Held, |ran| {
-            settle_on(core, ran, &self.fleet, self.capacity.as_ref())
+            let needs = on_local_os(needs_of(&parts.plan, &first.unit));
+            settle_on(core, ran, &self.fleet, self.capacity.as_ref(), &needs)
         });
         let moved = matches!(&settled, Settled::Signals(signals)
             if signals.iter().any(|signal| matches!(signal, Signal::Merged { .. })));
@@ -149,15 +150,7 @@ impl MergeStack {
             };
             taken.insert(unit.clone());
             let tries = retries(events, name, &unit);
-            let os = match local_os() {
-                Os::Linux => RunOs::Linux,
-                Os::Windows => RunOs::Windows,
-                Os::Macos => RunOs::Macos,
-            };
-            let needs = Requirements {
-                os: Some(os),
-                ..Requirements::default()
-            };
+            let needs = on_local_os(needs_of(&parts.plan, &unit));
             let place = place_fit(&self.fleet, local_os(), tries, self.capacity.as_ref(), &needs);
             let device = device_name(place.as_deref()).to_owned();
             let mut running = start(parts, events, (unit, change), below.flatten(), place);
@@ -272,6 +265,7 @@ mod tests {
     use kapel_journal::Who;
     use kapel_journal::state::STATUS_KIND;
     use kapel_model::{Role, UnitStatus};
+    use kapel_runs::run::Os as RunOs;
     use kapel_system::{record::Author, system::System};
     use kapel_wire::mergeapply::{apply_merge, apply_merge_failure};
     use kapel_wire::systemword::{Asked, create_system};
