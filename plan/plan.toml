@@ -33575,7 +33575,7 @@ what = """Give Display with plain words (naming the system, part or rule concern
 id = "U-3036"
 item = "P-094"
 title = "Refused system actions are told in plain words"
-deps = ["U-3035", "U-3034"]
+deps = ["U-3100", "U-3034"]
 files = ["crates/kapel-pages/src/systemactions.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/create.rs", "crates/kapel-pages/src/norms.rs", "crates/kapel-pages/src/connect.rs", "crates/kapel-pages/src/systempage.rs", "crates/kapel-pages/src/envpage.rs", "crates/kapel/src/pagescreation.rs"]
 size = 80
 check = "cargo test -p kapel-pages -p kapel"
@@ -34235,3 +34235,45 @@ files = ["crates/kapel-wire/src/itemoutcome.rs", "crates/kapel-pages/src/answer.
 size = 80
 check = "cargo test -p kapel-wire -p kapel-pages"
 what = """Give Display to the item outcome error and use the plain word texts in the answer, ownerword, planoutcome, stepword and declared pages instead of the Debug format (the step refusal uses the step label). Tests assert the words."""
+
+# ---------- cut of U-3035 by the center: over size. U-3035 dropped; its draft is on unit/U-3035.
+
+[[unit]]
+id = "U-3097"
+item = "P-094"
+title = "System validation errors have plain word texts"
+deps = ["U-3027"]
+files = ["crates/kapel-system/src/system.rs"]
+size = 100
+check = "cargo test -p kapel-system"
+what = """Give Display with plain words (naming the system, part or rule concerned, never Debug names) to SystemError of kapel-system, nested package, creation, declaration and norm errors told in words too. Tests assert the texts."""
+
+[[unit]]
+id = "U-3098"
+item = "P-094"
+title = "System store and author errors have plain word texts"
+deps = ["U-3097"]
+files = ["crates/kapel-system/src/store.rs", "crates/kapel-system/src/record.rs"]
+size = 60
+check = "cargo test -p kapel-system"
+what = """Give Display with plain words to StoreError and AuthorError of kapel-system, using the SystemError words. Tests assert the texts."""
+
+[[unit]]
+id = "U-3099"
+item = "P-094"
+title = "System replay errors have plain word texts"
+deps = ["U-3098"]
+files = ["crates/kapel-system/src/replay.rs", "crates/kapel-system/src/replayguard.rs", "crates/kapel-env/src/change.rs"]
+size = 100
+check = "cargo test -p kapel-system -p kapel-env"
+what = """Give Display with plain words to ReplayError and its Fault, and to the nested breach and rule values of the replay guard, never Debug names. Where a nested error of another crate has no words, add a small Display where it is defined. Tests assert the texts."""
+
+[[unit]]
+id = "U-3100"
+item = "P-094"
+title = "Live system action errors have plain word texts"
+deps = ["U-3099"]
+files = ["crates/kapel-wire/src/systemword.rs", "crates/kapel-wire/src/systemauthored.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """Give Display with plain words to LiveError of the kapel-wire systemword module and to the nested errors it holds that have no words yet. Tests assert the texts."""
