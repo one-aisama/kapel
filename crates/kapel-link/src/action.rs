@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::DeviceFolder;
+use crate::{DeviceDraft, DeviceFolder};
 
 /// The owner's reply to one notification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +70,10 @@ pub enum Action {
         role: String,
         model: String,
         why: String,
+    },
+    /// The owner connects the drafted device (R-061).
+    ConnectDevice {
+        draft: DeviceDraft,
     },
     WithdrawDevice {
         device: String,
@@ -290,6 +294,15 @@ mod tests {
                 role: s(),
                 model: s(),
                 why: s(),
+            },
+            Action::ConnectDevice {
+                draft: DeviceDraft {
+                    name: s(),
+                    address: s(),
+                    user: s(),
+                    key_path: s(),
+                    work_folder: s(),
+                },
             },
             Action::WithdrawDevice { device: s() },
             Action::ReconnectDevice { device: s() },
