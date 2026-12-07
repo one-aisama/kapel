@@ -10,7 +10,9 @@ use kapel_env::helpcount::{CheckStats, DEFAULT_LIMIT_PERCENT, MarkError, Verdict
 use kapel_journal::{Recorded, Who};
 use kapel_metrics::kind::{CHECK_MARKED, CHECK_TRIGGERED};
 use kapel_model::Role;
+use kapel_system::change::ChangeError;
 use kapel_system::record::Author;
+use kapel_system::switch::SwitchError;
 use serde_json::json;
 use std::fmt;
 
@@ -28,9 +30,23 @@ impl fmt::Display for HelpError {
         match self {
             HelpError::Mark(why) => why.fmt(f),
             HelpError::Journal(why) => why.fmt(f),
-            // The detail holds internal names; it stays in the Debug form only.
-            HelpError::Switch(_) => f.write_str("the check could not be judged or switched off"),
+            HelpError::Switch(cause) => write!(f, "the check could not be judged or switched off: {cause}"),
         }
+    }
+}
+
+/// A refused switch in words.
+fn switch_words(error: SwitchError) -> String {
+    match error {
+        SwitchError::UnknownName(name) => format!("there is no system named {name}"),
+        SwitchError::Archived => "the system is archived".into(),
+        SwitchError::BlankWhy => "the reason of the change is blank".into(),
+        SwitchError::UnknownElement(id) => format!("the system has no element {id}"),
+        SwitchError::NoChange => "the element is already in the requested state".into(),
+        SwitchError::Refused(why) => why.to_string(),
+        SwitchError::Save(ChangeError::Hook(breach)) => format!("a hook change breaks the class rules: {breach}"),
+        SwitchError::Save(ChangeError::VersionOverflow) => "the system has no next version number".into(),
+        SwitchError::Save(_) => "the new version of the system could not be saved".into(),
     }
 }
 
@@ -90,7 +106,7 @@ pub fn judge(core: &mut Core, project: &str, check: &str) -> Result<(), HelpErro
         .and_then(|v| u32::try_from(v).ok())
         .unwrap_or(DEFAULT_LIMIT_PERCENT);
     let stats = stats_of(core, project, check);
-    let mut store = systems_from_journal(core.events_after(0)).map_err(|e| HelpError::Switch(format!("{e:?}")))?;
+    let mut store = systems_from_journal(core.events_after(0)).map_err(|e| HelpError::Switch(e.to_string()))?;
     let found = store.names().into_iter().find_map(|name| {
         let entry = store.get(name)?;
         let mut elements = entry.system().package.elements.iter();
@@ -110,9 +126,9 @@ pub fn judge(core: &mut Core, project: &str, check: &str) -> Result<(), HelpErro
                 env: None,
                 model: None,
             };
-            let author = Author::new(who.clone()).map_err(|e| HelpError::Switch(format!("{e:?}")))?;
+            let author = Author::new(who.clone()).map_err(|e| HelpError::Switch(e.to_string()))?;
             let changed = store.switch_element(&system, check, false, &Actor::Center, "check did not help", &author);
-            let draft = changed.map_err(|e| HelpError::Switch(format!("{e:?}")))?;
+            let draft = changed.map_err(|e| HelpError::Switch(switch_words(e)))?;
             let seq = core.next_seq().map_err(HelpError::Journal)?;
             core.append(draft.into_event(seq, project))
                 .map_err(HelpError::Journal)?;
@@ -171,8 +187,23 @@ mod tests {
         assert_eq!(core.events_after(0).len(), before);
         let told = HelpError::Mark(MarkError::EmptyReason).to_string();
         assert_eq!(told, "a mark needs a reason");
-        let told = HelpError::Switch("UnknownName".into()).to_string();
-        assert_eq!(told, "the check could not be judged or switched off");
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_switch_tells_its_cause_in_words() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("helpwire", "cause")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        core.record(draft_in("kapel", "system_changed", Role::Center, None, json!({})))?;
+        let told = judge(&mut core, "kapel", "style").err().ok_or("judged")?.to_string();
+        assert_eq!(
+            told,
+            "the check could not be judged or switched off: event 2: the author has no session number"
+        );
+        let refused = SwitchError::Refused(kapel_env::change::ChangeError::OwnerWordRequired);
+        assert_eq!(switch_words(refused), "the owner's word is required");
+        let unknown = SwitchError::UnknownElement("style".into());
+        assert_eq!(switch_words(unknown), "the system has no element style");
         Ok(())
     }
 
