@@ -419,11 +419,12 @@ impl Feed for LocalFeed {
             signals = lostfeed::signals(core, name, host, &mut self.finished);
             signals.extend(self.resume.signals(core, name, &parts.plan));
             self.resume.reopen(&parts.units, &mut self.reviews);
-            // Recorded before the recovery, the session would be dropped by it.
-            if self.resume.recovered
-                && let Some(creation) = self.creation.take()
-            {
-                start_command_creation(&creation, core, name);
+            if self.resume.recovered {
+                crate::toolregate::queue_answered(core, name, &parts.plan, &parts.units, &mut self.reviews);
+                // Recorded before the recovery, the session would be dropped by it.
+                if let Some(creation) = self.creation.take() {
+                    start_command_creation(&creation, core, name);
+                }
             }
         }
         self.stops.apply(&self.parts.host, &mut self.stopped, &mut self.held);
