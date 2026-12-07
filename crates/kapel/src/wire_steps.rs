@@ -17,8 +17,10 @@ use kapel_env::declared::Value;
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::outcome::RunOutcome;
 use kapel_plan::Unit;
+use kapel_project::card::ProjectKind;
 use kapel_project::description::Description;
 use kapel_project::projectsystem::current_system;
+use kapel_project::registry::registry;
 use kapel_project::retelling::Retelling;
 use kapel_project::skeletongate::derive_gate;
 use kapel_project::stack::StackRecord;
@@ -398,8 +400,11 @@ pub(crate) fn record_step_journaled(
             let refused = |error: String| format!("step {} refused: {error}", step.label());
             let checks = skeleton_checks(project, events).map_err(|error| refused(error.to_string()))?;
             let signed = signed_languages(project, events);
+            let existing = registry(events)
+                .iter()
+                .any(|found| found.card.name == project && found.card.kind == ProjectKind::Existing);
             let (mut skeleton, mut failed, notes, outputs) =
-                run_skeleton(&files, &env.limiter, &checks, &signed, missing)?;
+                run_skeleton(&files, &env.limiter, &checks, &signed, existing, missing)?;
             let known = excuse(&files, events, &mut skeleton, &mut failed, &outputs);
             let notes: String = notes.iter().map(|note| format!("\n{note}")).collect();
             if !failed.is_empty() {
@@ -1231,6 +1236,21 @@ decision = { owner = { option = 0 } }"#,
             let error = error.unwrap_or_default();
             assert_eq!(error.contains("signs:go"), !passes, "{error}");
             assert!(!error.contains("signs:python"), "{error}");
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_an_existing_project_passes_the_skeleton_step_with_requirements_txt_alone() -> Outcome {
+        for (index, kind) in [ProjectKind::New, ProjectKind::Existing].into_iter().enumerate() {
+            let (dir, events) = skeleton_dir(&format!("step-manifest-{index}"), kind, vec![])?;
+            std::fs::write(dir.0.join("requirements.txt"), "")?;
+            std::fs::write(dir.0.join("tool.py"), "")?;
+            crate::wire_skeleton::tests::commit_skeleton(&dir.0, ["true", "true", "true"])?;
+            let error = record_step(&dir.0, &events, who(), Step::Skeleton, &env("claude")).err();
+            let error = error.unwrap_or_default();
+            assert_eq!(error.contains("manifest:python"), kind == ProjectKind::New, "{error}");
         }
         Ok(())
     }
