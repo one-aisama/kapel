@@ -24,6 +24,10 @@ Only for a case of kind uncomposed, which accepts only compose or ask, and for a
 DECISION: compose
 {"units":[{"title":"parser","what":"read the line","files":["src/parse.rs"],"size":60,"check":"cargo test"}]}
 
+Make the unit wait for other units of the plan, where a rework of the unit is accepted: after lists 1 or more unit ids; the reason is not blank:
+DECISION: wait
+{"after":["U-2"],"reason":"it calls the parser that U-2 adds"}
+
 Withdraw the unit; the reason is not blank:
 DECISION: withdraw
 {"reason":"another unit already does this"}
@@ -107,6 +111,11 @@ pub enum Decision {
         reason: String,
         parts: Vec<Part>,
     },
+    /// The unit waits for the units of `after` (R-031).
+    Wait {
+        after: Vec<String>,
+        reason: String,
+    },
     Withdraw {
         reason: String,
     },
@@ -157,6 +166,13 @@ struct Compose {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Wait {
+    after: Vec<String>,
+    reason: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Withdraw {
     reason: String,
 }
@@ -199,6 +215,13 @@ pub fn parse_decision(text: &str) -> Result<Decision, String> {
             })
         }
         "DECISION: cut" => cut(object(rest)?),
+        "DECISION: wait" => {
+            let Wait { after, reason } = object(rest)?;
+            Ok(Decision::Wait {
+                after,
+                reason: filled("reason", reason)?,
+            })
+        }
         "DECISION: withdraw" => {
             let Withdraw { reason } = object(rest)?;
             Ok(Decision::Withdraw {
@@ -237,7 +260,7 @@ pub fn parse_decision(text: &str) -> Result<Decision, String> {
             Ok(Decision::Edit(mark))
         }
         other => Err(format!(
-            "the first line must be `DECISION: rework`, `DECISION: cut`, `DECISION: withdraw`, `DECISION: duplicate`, `DECISION: compose`, `DECISION: ask`, `DECISION: answer` or `DECISION: edit`, got `{other}`"
+            "the first line must be `DECISION: rework`, `DECISION: cut`, `DECISION: wait`, `DECISION: withdraw`, `DECISION: duplicate`, `DECISION: compose`, `DECISION: ask`, `DECISION: answer` or `DECISION: edit`, got `{other}`"
         )),
     }
 }
@@ -458,6 +481,7 @@ mod tests {
             "rework",
             "cut",
             "compose",
+            "wait",
             "withdraw",
             "duplicate",
             "ask",
@@ -466,6 +490,15 @@ mod tests {
         ];
         let want = variants.map(|v| format!("DECISION: {v}"));
         assert_eq!(read, want);
+    }
+
+    #[test]
+    fn a_wait_is_read_and_a_bad_one_refused() {
+        let (after, reason) = (vec!["U-2".to_string()], "later".to_string());
+        let text = "DECISION: wait\n{\"after\":[\"U-2\"],\"reason\":\"later\"}";
+        assert_eq!(parse_decision(text), Ok(Decision::Wait { after, reason }));
+        refused(&[&text.replace("later", " ")], "reason is blank");
+        refused(&[&text.replace("}", ",\"note\":\"x\"}")], "bad decision JSON");
     }
 
     #[test]
