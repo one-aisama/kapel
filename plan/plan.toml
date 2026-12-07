@@ -33590,3 +33590,15 @@ files = ["crates/kapel/src/ownersessionssh.rs", "crates/kapel/src/pagescreations
 size = 70
 check = "cargo test -p kapel"
 what = """When the upload of the files of a Windows session fails, the owner reads 'the upload of the launcher failed' even when a gift file failed. The failure text must name the file that failed (its file name only, no ssh output where it is hidden today): the gift file for a gift, the launcher for the launcher. Apply to owner sessions and creation sessions. Tests against the stand-in ssh."""
+
+# ---------- units added by a sub-center for item P-066: SC-148 review note of U-2983 (R-051)
+
+[[unit]]
+id = "U-3038"
+item = "P-066"
+title = "A fast-channel release check that finds the limiter busy is run again later"
+deps = []
+files = ["crates/kapel/src/wire_versions.rs", "crates/kapel/src/fullrunner.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """R-152, R-072. Review note. When publishing with release_files all and a release check does not run because the limiter is busy (`StepOutput.limiter_busy`), it is not reported as a red check: the full runner remembers the version whose files are still to be kept and tries again on a later pass, without blocking, until the check runs (green: the files are kept and recorded once; red: the reason is printed and nothing more is tried). The stable answer gives the owner a sentence saying the limiter is busy instead of a red check. Test with a limiter that is busy once and then free."""
