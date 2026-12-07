@@ -20,8 +20,9 @@ const TIMEOUT_SECS: u64 = 600;
 /// its own gate on a fresh clone of the tip of the main branch, so a red part does not hide the next ones. A blank
 /// command stays a missing part. The outcomes are read from exit codes only (R-058). After the parts the `checks` of
 /// the system run the same way (R-145); the ids of those not green are given with the skeleton, and so is
-/// `signs:<language>` for each declared language that has no test signs among `signed` (R-146). Last comes a note for
-/// each part or check that is not green, with the end of its output.
+/// `signs:<language>` for each declared language that has no test signs among `signed` (R-146), and so is
+/// `manifest:python` for a Python tip without pyproject.toml (R-158). Last comes a note for each part or check that is
+/// not green, with the end of its output.
 pub fn run_skeleton(
     files: &ProjectFiles,
     limiter: &Limiter,
@@ -62,7 +63,28 @@ pub fn run_skeleton(
             .into_iter()
             .map(|l| format!("signs:{l}")),
     );
+    if lacks_python_manifest(files, &tip)? {
+        failed.push("manifest:python (pyproject.toml is missing)".to_owned());
+    }
     Ok((skeleton, failed, notes))
+}
+
+/// Whether the project is a Python one, by its languages or a tracked .py file, and `tip` has no root pyproject.toml:
+/// static analysis and dependency checks would pass with nothing to analyse.
+fn lacks_python_manifest(files: &ProjectFiles, tip: &str) -> Result<bool, String> {
+    let mut git = std::process::Command::new("git");
+    git.arg("-C")
+        .arg(&files.repo)
+        .args(["ls-tree", "-r", "-z", "--name-only", tip]);
+    let output = git.output().map_err(|error| format!("cannot run git: {error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("git ls-tree {tip} failed: {}", stderr.trim()));
+    }
+    let names = || output.stdout.split(|byte| *byte == 0);
+    let declared = files.file.languages.iter().any(|l| l.eq_ignore_ascii_case("python"));
+    let python = declared || names().any(|name| name.ends_with(b".py"));
+    Ok(python && !names().any(|name| name == b"pyproject.toml"))
 }
 
 /// The languages of the enabled signs elements of the project's current system.
@@ -157,6 +179,7 @@ pub(crate) mod tests {
     #[test]
     fn a_declared_language_without_signs_is_named_in_the_failed_ids() -> Outcome {
         let dir = Dir::new("skeleton-signs")?;
+        std::fs::write(dir.0.join("pyproject.toml"), "")?;
         commit_skeleton(&dir.0, ["true", "true", "true"])?;
         let mut files = load_project(&dir.0)?;
         files.file.languages = vec!["python".into(), "Rust".into()];
@@ -166,6 +189,34 @@ pub(crate) mod tests {
         ] {
             let (_, failed, _) = run_skeleton(&files, &Limiter::default(), &[], &signed, &mut Vec::new())?;
             assert_eq!(failed, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_python_tip_without_pyproject_toml_is_named_in_the_failed_ids() -> Outcome {
+        let refused = vec!["manifest:python (pyproject.toml is missing)"];
+        // The declared language, the files of the tip, and the failed ids.
+        let cases: [(&str, &[&str], Vec<&str>); 5] = [
+            ("PyThon", &[], refused.clone()),
+            ("PyThon", &["pyproject.toml"], vec![]),
+            ("rust", &["tool.py"], refused.clone()),
+            ("rust", &["tool.py", "pyproject.toml"], vec![]),
+            // Only the manifest at the root counts.
+            ("python", &["sub/pyproject.toml"], refused),
+        ];
+        for (index, (language, tracked, expected)) in cases.into_iter().enumerate() {
+            let dir = Dir::new(&format!("skeleton-manifest-{index}"))?;
+            std::fs::create_dir_all(dir.0.join("sub"))?;
+            for name in tracked {
+                std::fs::write(dir.0.join(name), "")?;
+            }
+            commit_skeleton(&dir.0, ["true", "true", "true"])?;
+            let mut files = load_project(&dir.0)?;
+            files.file.languages = vec![language.to_owned()];
+            let signed = [language.to_owned()];
+            let (_, failed, _) = run_skeleton(&files, &Limiter::default(), &[], &signed, &mut Vec::new())?;
+            assert_eq!(failed, expected, "{language} {tracked:?}");
         }
         Ok(())
     }
