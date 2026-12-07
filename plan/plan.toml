@@ -34437,3 +34437,65 @@ files = ["crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/countera
 size = 95
 check = "cargo test -p kapel-wire"
 what = """R-048. The center decides a due unit as before. When its cut decision is refused and no further try is left (the second refusal, after the nudge), for a unit whose counter is due for a cut or stuck, the unit moves to Stuck if it is not there and is held with one owner item through the same function as the path without a result (reuse it, no second home). A first refusal only nudges. Write a test that fails before the change."""
+
+# ---------- units added by a sub-center for item P-091: SC-156: traceability and small gate notes
+
+[[unit]]
+id = "U-3116"
+item = "P-091"
+title = "Traceability is not applicable to a unit that changes no source or test file"
+deps = []
+files = ["crates/kapel-wire/src/codegate.rs", "crates/kapel-wire/src/gatepath.rs"]
+size = 70
+check = "cargo test -p kapel-wire"
+what = """R-149. When the changed paths of a unit (old and new) hold no file whose extension is a source extension of the unit's system languages (Rust when it has none) or an extension of a test mark, the traceability step passes with exit 0 and its code_check findings say 'not applicable: the unit changes no source or test file', in gate and report mode alike. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3117"
+item = "P-091"
+title = "Local gate steps read the interface mark from the project file at the base"
+deps = []
+files = ["crates/kapel/src/feed.rs"]
+size = 70
+check = "cargo test -p kapel feed"
+what = """R-157. The gate steps of the local feed decide 'when: user_interface' from the project file at the unit's base commit (projectflag, as system_checks_at does for the gate env key), not from the loaded project, so the commands run and the gate env key come from one file. Without a recorded base keep the loaded project. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3118"
+item = "P-091"
+title = "The result of a when check is kept per base commit"
+deps = []
+files = ["crates/kapel-wire/src/projectflag.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-055. project_flag keeps its answer in memory per repository, base commit and key when the base is a full commit id, so a waiting unit does not run one git show per tick. A base that is not a full commit id is read each time; a failed git run is not kept. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3119"
+item = "P-091"
+title = "A new-failures note without a known red list is filed under quarantine"
+deps = []
+files = ["crates/kapel/src/gatejob.rs"]
+size = 45
+check = "cargo test -p kapel gatejob"
+what = """R-150. In judge_known, when quarantine is on and the project has no known red list, the note (new failures included) is filed under the check name 'quarantine', not 'known red'. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3120"
+item = "P-091"
+title = "Remove system_checks and KnownRed::step_exit"
+deps = []
+files = ["crates/kapel-wire/src/systemchecks.rs", "crates/kapel-wire/src/helpwire.rs", "crates/kapel/src/wire_toolmiss.rs", "crates/kapel/src/systemsgate.rs", "crates/kapel-gate/src/knownred.rs"]
+size = 80
+check = "cargo test -p kapel -p kapel-wire -p kapel-gate"
+what = """No product code calls system_checks (kapel-wire systemchecks) or KnownRed::step_exit (kapel-gate knownred; WeakenGate::step_exit stays). Check that with grep, then remove both; tests that used them call system_checks_when with a flag that is false, or are dropped when they test only the removed function. If a product caller exists, keep that function and say so."""
+
+[[unit]]
+id = "U-3121"
+item = "P-091"
+title = "The jobs page shows the merge gate run under its merge queue row"
+deps = []
+files = ["crates/kapel-link/src/work.rs", "crates/kapel-pages/src/jobs.rs", "crates/kapel-tui/src/live/devices.rs"]
+size = 95
+check = "cargo test -p kapel-pages -p kapel-link -p kapel-tui"
+what = """R-120, R-127. The link Job gets an optional field 'under' (the id of the row it belongs to; serde default, skipped when none). jobs() sets it on an active run queued with data merge_gate true whose unit has an open merge row, lists that run right after the merge row, and gives the merge row the run's state while the run is active so the window's sort by state keeps them together. The window shows such a row with a leading mark before its unit. Write a test that fails before the change."""
