@@ -22,9 +22,10 @@ use kapel_project::stack::StackRecord;
 use kapel_project::steplog::progress;
 use kapel_project::template::Step;
 use kapel_runs::local::parse_limiter;
-use kapel_wire::inbox::{record_item, waiting_from_events};
+use kapel_wire::inbox::{record_item, record_withdrawal, waiting_from_events};
 use kapel_wire::planrebuild::from_journal;
 use kapel_word::{InboxItem, InboxKind};
+use sha2::{Digest, Sha256};
 
 fn who(role: Role) -> Who {
     Who {
@@ -128,8 +129,43 @@ pub fn rebaseline(journal: &Path, socket: &Path, project: &Path, what: &str, why
     })
 }
 
+/// Withdraws the open acceptance questions of `step` that ask about another text than the current one.
+fn withdraw_stale(core: &mut Core, project_dir: &Path, step: Step) -> Result<(), String> {
+    let events = core.events_after(0);
+    let Ok(files) = load_project_or(project_dir, |name| from_journal(events, name)) else {
+        return Ok(());
+    };
+    let (prefix, digest) = match step {
+        Step::BaseVersion => ("base-version/", Sha256::digest(&files.requirements)),
+        Step::Structure => match std::fs::read(files.repo.join(".kapel/template/structure.toml")) {
+            Ok(text) => ("structure/", Sha256::digest(text)),
+            Err(_) => return Ok(()),
+        },
+        _ => return Ok(()),
+    };
+    let current = format!("{prefix}{digest:x}");
+    let project = files.file.name;
+    let waiting = waiting_from_events(events);
+    let stale: Vec<String> = events
+        .iter()
+        .map(|r| r.event())
+        .filter(|event| event.kind == "inbox_item_added")
+        .filter_map(|event| {
+            let data = |key: &str| event.data.as_ref()?.get(key)?.as_str();
+            let (id, subject) = (data("id")?, data("subject")?);
+            let open = waiting.iter().any(|w| w.project == project && w.id == id);
+            (open && subject.starts_with(prefix) && subject != current).then(|| id.to_string())
+        })
+        .collect();
+    for id in stale {
+        record_withdrawal(core, &project, &id, "the text changed").map_err(|e| format!("{e:?}"))?;
+    }
+    Ok(())
+}
+
 /// Records an inbox item for a refused step that waits for the owner's word, unless one is open on its subject.
 pub(crate) fn raise_item(core: &mut Core, project_dir: &Path, step: Step) -> Result<(), String> {
+    withdraw_stale(core, project_dir, step)?;
     let events = core.events_after(0);
     if step == Step::BaseVersion
         && let Ok(files) = load_project_or(project_dir, |name| from_journal(events, name))
@@ -346,6 +382,36 @@ mod tests {
         let refused = step(&journal, &socket, &dir.0, "view_confirmation", &env());
         assert!(refused.is_err_and(|e| e.contains("refused")));
         assert!(!kinds(&journal)?.iter().any(|kind| kind == "inbox_item_added"));
+        Ok(())
+    }
+
+    #[test]
+    fn after_a_change_only_the_item_of_the_current_text_stays_open() -> Outcome {
+        let dir = Dir::new("cli-stale")?;
+        let (journal, socket) = (dir.0.join("w.jsonl"), dir.0.join("s.sock"));
+        let digest = |name: &str| std::fs::read(dir.0.join(name)).map(|text| format!("{:x}", Sha256::digest(text)));
+        let base = format!("base-version/{}", digest("requirements.md")?);
+        let structure = format!("structure/{}", digest(".kapel/template/structure.toml")?);
+        let items = [
+            ("a", "demo", "base-version/old"),
+            ("b", "demo", base.as_str()),
+            ("c", "demo", "structure/old"),
+            ("d", "demo", structure.as_str()),
+            ("e", "other", "base-version/old"),
+        ];
+        on_stopped_core(&journal, &socket, |core| {
+            for (id, project, subject) in items {
+                let options = vec!["Yes".into(), "No".into()];
+                let item = InboxItem::question(id, project, "accept it as it is?", subject, options, 0, None)
+                    .map_err(|e| format!("{e:?}"))?;
+                record_item(core, &item).map_err(|e| format!("{e:?}"))?;
+            }
+            raise_item(core, &dir.0, Step::BaseVersion)?;
+            raise_item(core, &dir.0, Step::Structure)?;
+            let open = waiting_from_events(core.events_after(0));
+            Ok(open.into_iter().map(|item| item.id).collect())
+        })
+        .map(|open| assert_eq!(open, "bde"))?;
         Ok(())
     }
 
