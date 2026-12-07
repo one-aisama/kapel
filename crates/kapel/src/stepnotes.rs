@@ -123,6 +123,15 @@ change = "Tasks can be listed"
 change_group = "added"
 ```"#;
 
+/// The Plan sentences of a new project that an added existing project is not told.
+const NEW_PLAN_SENTENCES: &str = "Every requirement whose Check is a test has a plan item. \
+When the scenarios name commands the product is run with, one unit wires them into the project's entry point \
+(replacing the skeleton's placeholder entry point) and lists in deps every unit whose code it calls.";
+
+/// What an added existing project is told in their place (R-111, R-113).
+const EXISTING_PLAN_SENTENCES: &str = "Requirements listed in .kapel/recovered.toml need no plan item. \
+There is no placeholder entry point to replace. The first plan item touches at most one part of the project.";
+
 /// The common text: how the session works without a shell.
 const NO_SHELL: &str = "
 This session has no shell (no Bash) by design and that is not a blocker: it only writes files in the project folder. \
@@ -186,10 +195,12 @@ pub(crate) fn step_note(project: &str, events: &[Recorded]) -> String {
     } else {
         String::new()
     };
-    let text = if step == Step::Skeleton && added_existing(project, events) {
-        EXISTING_SKELETON_EVIDENCE
-    } else {
-        evidence(step)
+    let text = match step {
+        Step::Skeleton if added_existing(project, events) => EXISTING_SKELETON_EVIDENCE.into(),
+        Step::Plan if added_existing(project, events) => {
+            evidence(step).replace(NEW_PLAN_SENTENCES, EXISTING_PLAN_SENTENCES)
+        }
+        _ => evidence(step).to_string(),
     };
     format!(
         "\nThe current template step is \"{}\". Its check: {}{}{programs}{security}{topics}{NO_SHELL}\n\
@@ -423,11 +434,7 @@ mod tests {
         for (name, kind) in [("new", ProjectKind::New), ("existing", ProjectKind::Existing)] {
             let (_dir, mut core) = demo(name)?;
             if kind == ProjectKind::Existing {
-                let created = serde_json::json!({"seq": 0, "kind": "project_created", "project": "old", "who": {"role": "owner"}});
-                core.record(serde_json::from_value(created)?)?;
-                let (_, event) = crate::wire_register::register_event(core.events_after(0), "old", kind, owner())?
-                    .ok_or("registered twice")?;
-                core.record(event)?;
+                add_existing(&mut core)?;
             }
             let project = if kind == ProjectKind::New { "demo" } else { "old" };
             for step in Step::all().into_iter().take_while(|step| *step != Step::Skeleton) {
@@ -442,6 +449,45 @@ mod tests {
             );
             assert_eq!(note.contains("placeholder"), new, "{note}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_plan_note_of_an_existing_project_leaves_out_tested_requirements_and_the_entry_point()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for (project, kind) in [("demo", ProjectKind::New), ("old", ProjectKind::Existing)] {
+            let (_dir, mut core) = demo(&format!("plan-{project}"))?;
+            if kind == ProjectKind::Existing {
+                add_existing(&mut core)?;
+            }
+            for step in Step::all().into_iter().take_while(|step| *step != Step::Plan) {
+                core.record(steplog::step_event(project, step, owner()))?;
+            }
+            let note = step_note(project, core.events_after(0));
+            let new = kind == ProjectKind::New;
+            assert_eq!(note.contains(evidence(Step::Plan)), new, "{note}");
+            assert_eq!(note.contains("whose Check is a test"), new, "{note}");
+            assert_eq!(note.contains("replacing the skeleton's placeholder"), new, "{note}");
+            for words in [
+                "listed in .kapel/recovered.toml need no plan item",
+                "no placeholder entry point to replace",
+                "first plan item touches at most one part of the project",
+            ] {
+                assert_eq!(note.contains(words), !new, "{words}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds the existing project "old" the way the program does.
+    fn add_existing(core: &mut kapel_core::core::Core) -> Result<(), Box<dyn std::error::Error>> {
+        let created =
+            serde_json::json!({"seq": 0, "kind": "project_created", "project": "old", "who": {"role": "owner"}});
+        core.record(serde_json::from_value(created)?)?;
+        let kind = ProjectKind::Existing;
+        let (_, event) = crate::wire_register::register_event(core.events_after(0), "old", kind, owner())?
+            .ok_or("registered twice")?;
+        core.record(event)?;
         Ok(())
     }
 
