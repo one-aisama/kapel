@@ -7,7 +7,7 @@ use std::time::Duration;
 use crate::asvsgaps::{gaps, level_of, links};
 use crate::basereviewrounds::{STRUCTURE_FAILED, at_limit, failed_rounds, structure_failed_rounds};
 use crate::knownredstart::{STEP_RED, excuse_tests};
-use crate::projectfiles::{load_project_or, read_local};
+use crate::projectfiles::{known_requirements, load_project_or, read_local};
 use crate::skeletonknown::excuse;
 use crate::wire_basereview::{requirements_ask, review_journaled, structure_ask};
 use crate::wire_rebaseline::view_waiting;
@@ -15,8 +15,9 @@ use crate::wire_skeleton::{run_skeleton, signed_languages};
 use kapel_env::class::{Class, ElementKind};
 use kapel_env::declared::Value;
 use kapel_journal::{Event, Recorded, Who};
+use kapel_model::UnitStatus;
 use kapel_model::outcome::RunOutcome;
-use kapel_plan::Unit;
+use kapel_plan::{Condition, GiveOutFacts, PlanFile, RefusalKind, Unit, give_out_check};
 use kapel_project::card::ProjectKind;
 use kapel_project::description::Description;
 use kapel_project::projectsystem::current_system;
@@ -227,6 +228,31 @@ fn unplanned(requirements: &str, items: &[kapel_plan::Item]) -> Vec<String> {
     tested
         .iter()
         .map(|number| format!("R-{number:03} has no plan item"))
+        .collect()
+}
+
+/// A line for each give-out condition that refuses a unit now and would for ever (R-023, R-035).
+fn never_given_out(plan: &PlanFile, events: &[Recorded], project: &str, requirements: &str) -> Vec<String> {
+    let view = kapel_wire::planview::view(plan, events, project, &known_requirements(requirements));
+    // What changes with time is taken as met: dependencies done, a base to start from, the environment checked.
+    let facts = GiveOutFacts {
+        statuses: plan
+            .units
+            .iter()
+            .flat_map(|unit| &unit.deps)
+            .map(|dep| (dep.clone(), UnitStatus::Done))
+            .collect(),
+        base_tip: Some(String::new()),
+        env_version_checked: true,
+        known_requirements: view.linked,
+    };
+    plan.units
+        .iter()
+        .filter_map(|unit| give_out_check(plan, &unit.id, &facts).err())
+        .flatten()
+        // An unclear item is cleared later.
+        .filter(|refusal| refusal.kind != RefusalKind::Condition(Condition::Unclear))
+        .map(|refusal| refusal.reason.trim_end_matches('.').to_owned())
         .collect()
 }
 
@@ -470,9 +496,10 @@ pub(crate) fn record_step_journaled(
             let event = record(Evidence::Plan {
                 items: files.plan.items.len(),
             })?;
-            let unplanned = unplanned(&files.requirements, &files.plan.items);
-            if !unplanned.is_empty() {
-                return Err(format!("step {} refused: {}", step.label(), unplanned.join("; ")));
+            let mut refused = unplanned(&files.requirements, &files.plan.items);
+            refused.extend(never_given_out(&files.plan, events, project, &files.requirements));
+            if !refused.is_empty() {
+                return Err(format!("step {} refused: {}", step.label(), refused.join("; ")));
             }
             Ok(event)
         }
@@ -906,7 +933,7 @@ decision = { owner = { option = 0 } }"#,
         let unit = |id: &str, file: &str, deps: &str| {
             format!(
                 "\n[[unit]]\nid = \"{id}\"\nitem = \"P-001\"\ntitle = \"add\"\nwhat = \"add\"\nsize = 10\n\
-                 files = [\"{file}\"]\ndeps = [{deps}]"
+                 files = [\"{file}\"]\ndeps = [{deps}]\ncheck = \"cargo test\""
             )
         };
         let step =
@@ -928,6 +955,47 @@ decision = { owner = { option = 0 } }"#,
         );
         step(&dir, "\"U-001\"", "")??;
         step(&dir, "\"U-002\"", "\"U-001\"")??;
+        Ok(())
+    }
+
+    #[test]
+    fn plan_step_refuses_a_unit_that_could_never_be_given_out() -> Outcome {
+        let mut dir = Dir::new("never-given-out")?;
+        walk(&mut dir, Step::Plan)?;
+        let unit = |id: &str, item: &str, rest: &str| {
+            format!("\n[[unit]]\nid = \"{id}\"\nitem = \"{item}\"\ntitle = \"add\"\nwhat = \"add\"\n{rest}")
+        };
+        let good = "size = 10\nfiles = [\"a\"]\ncheck = \"cargo test\"";
+        let bad = [
+            unit("U-001", "P-001", &good.replace("10", "5000")),
+            unit("U-002", "P-001", "size = 10\nfiles = []"),
+            unit("U-003", "P-009", &good.replace("\"a\"", "\"c\"")),
+            unit(
+                "U-004",
+                "P-001",
+                &format!("{}\ncut = \"horizontal\"", good.replace("\"a\"", "\"d\"")),
+            ),
+        ];
+        std::fs::write(dir.0.join("plan.toml"), format!("{}{}", FILES[1].1, bad.concat()))?;
+        let error = record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude")).err();
+        let error = error.unwrap_or_default();
+        for expected in [
+            "Unit U-001 size 5000 is above the limit",
+            "Unit U-002 has no list of files",
+            "Unit U-002 has no way of checking",
+            "Unit U-003 has no link to a known requirement",
+            "Horizontal unit U-004 names no contract or stub",
+        ] {
+            assert!(error.contains(expected), "{expected}: {error}");
+        }
+        // A dependency not yet done and an unclear item pass with time.
+        let plan = format!("{}\nunclear = true", FILES[1].1);
+        let later = [
+            unit("U-001", "P-001", good),
+            unit("U-002", "P-001", &format!("{good}\ndeps = [\"U-001\"]")),
+        ];
+        std::fs::write(dir.0.join("plan.toml"), format!("{plan}{}", later.concat()))?;
+        record_step(&dir.0, &dir.events()?, who(), Step::Plan, &env("claude"))?;
         Ok(())
     }
 
