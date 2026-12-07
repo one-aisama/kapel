@@ -23,6 +23,16 @@ pub fn install_note(tools: &[String]) -> Option<String> {
     }
 }
 
+/// The project setting that switches off the shipped check reporting `tool`, None for an unknown tool.
+pub fn tool_setting(tool: &str) -> Option<&'static str> {
+    match tool {
+        "bandit" | "eslint" | "cargo-clippy" => Some("static_analysis"),
+        "advisory-list" | "registry-list" => Some("dependency_audit"),
+        "cargo-metadata" | "npm-licence-data" | "python-licence-data" => Some("licence_check"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -56,5 +66,36 @@ mod tests {
     #[test]
     fn note_is_none_for_empty() {
         assert_eq!(install_note(&[]), None);
+    }
+
+    #[test]
+    fn every_missing_tool_of_the_shipped_checks_has_the_setting_of_its_check() -> std::io::Result<()> {
+        let checks = concat!(env!("CARGO_MANIFEST_DIR"), "/../../templates/default-system/checks");
+        let mut found = 0;
+        for entry in std::fs::read_dir(checks)? {
+            let script = std::fs::read_to_string(entry?.path())?;
+            let setting = script.lines().find_map(|line| line.strip_prefix("#kapel setting: "));
+            for line in script.lines().map(str::trim) {
+                // A name is written in the report line itself or given to a helper that writes it.
+                let name = if let Some((_, rest)) = line.split_once("missing-tool: ") {
+                    rest.split('"').next()
+                } else if line.starts_with("no_analyser ") || line.starts_with("blind ") {
+                    line.split_whitespace().last()
+                } else {
+                    None
+                };
+                if let Some(name) = name.filter(|name| !name.starts_with('$')) {
+                    assert_eq!(tool_setting(name), setting, "{name}");
+                    found += 1;
+                }
+            }
+        }
+        assert_eq!(found, 8);
+        Ok(())
+    }
+
+    #[test]
+    fn an_unknown_tool_has_no_setting() {
+        assert_eq!(tool_setting("zip"), None);
     }
 }

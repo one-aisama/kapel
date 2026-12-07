@@ -1,7 +1,7 @@
 //! A tool a gate run reported as missing is journaled and told to the owner once per project.
 
 use kapel_core::core::{Core, CoreError};
-use kapel_env::toolneed::install_note;
+use kapel_env::toolneed::{install_note, tool_setting};
 use kapel_journal::{Event, Recorded, Who};
 use kapel_model::Role;
 use kapel_wire::inbox::record_item;
@@ -30,10 +30,15 @@ pub fn record_missing_tools(core: &mut Core, project: &str, tools: &[String]) {
 fn tell(core: &mut Core, project: &str, tool: &String) -> Result<(), CoreError> {
     let note = install_note(std::slice::from_ref(tool)).unwrap_or_default();
     let id = format!("tool/{project}/{tool}");
-    let title = format!(
-        "The gate could not install {tool}. Either {note} (the device card names the tool), \
-         or switch this check off for the project: set static_analysis to off with your reason"
-    );
+    let setting = tool_setting(tool);
+    let answer = match setting {
+        Some(setting) => format!(
+            "Either {note} (the device card names the tool), \
+             or switch this check off for the project: set {setting} to off with your reason"
+        ),
+        None => format!("To go on, {note} (the device card names the tool)"),
+    };
+    let title = format!("The gate could not install {tool}. {answer}");
     // The closed list of kinds (R-017) has the device as the nearest one for a missing tool.
     let item = InboxItem::new(&id, project, InboxKind::DeviceNeeded, &title, tool)
         .map_err(|e| CoreError::JournalFault(format!("{e:?}")))?;
@@ -55,7 +60,7 @@ fn tell(core: &mut Core, project: &str, tool: &String) -> Result<(), CoreError> 
         package_version: None,
         outcome: None,
         cause: None,
-        data: Some(json!({"tool": tool, "note": note})),
+        data: Some(json!({"tool": tool, "note": note, "setting": setting})),
     };
     core.batch(|core| {
         core.record(event)?;
@@ -97,8 +102,11 @@ mod tests {
         let events = core.events_after(0).iter().map(Recorded::event);
         let told: Vec<_> = events.filter(|e| e.kind == TOOL_MISSING).collect();
         assert_eq!(told.len(), 1);
-        assert_eq!(told[0].data, Some(json!({"tool": "zip", "note": "install: zip"})));
-        assert_eq!(waiting_from_events(core.events_after(0)).len(), 1);
+        let data = json!({"tool": "zip", "note": "install: zip", "setting": null});
+        assert_eq!(told[0].data, Some(data));
+        let waiting = waiting_from_events(core.events_after(0));
+        assert_eq!(waiting.len(), 1);
+        assert!(!waiting[0].title.contains("switch"), "{}", waiting[0].title);
         Ok(())
     }
 
@@ -135,6 +143,26 @@ mod tests {
             (&data["became"], &data["why"], &data["who"]),
             (&json!("off"), &json!(why), &json!("owner"))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_event_and_the_title_name_the_setting_of_the_tool() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("kapel-toolmiss", "setting")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let cases = [
+            ("registry-list", "dependency_audit"),
+            ("npm-licence-data", "licence_check"),
+        ];
+        for (tool, setting) in cases {
+            record_missing_tools(&mut core, tool, &[tool.to_owned()]);
+            let last = core.events_after(0).iter().map(Recorded::event);
+            let told = last.filter(|e| e.kind == TOOL_MISSING).last().ok_or("no event")?;
+            assert_eq!(told.data.as_ref().ok_or("no data")?["setting"], setting);
+            let waiting = waiting_from_events(core.events_after(0));
+            let answer = format!("set {setting} to off");
+            assert!(waiting.iter().any(|item| item.title.contains(&answer)), "{answer}");
+        }
         Ok(())
     }
 
