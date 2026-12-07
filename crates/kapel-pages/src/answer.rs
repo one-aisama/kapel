@@ -218,7 +218,10 @@ fn answer_inbox(core: &mut Core, live: &mut impl Live, id: &str, reply: &Reply, 
         if !stands || text.trim().is_empty() {
             crate::declared::set(core, &item.project, setting, "off", text, now_ms)?;
         }
-        reply = Reply::Text { text: text.clone() };
+        // An item with recorded options keeps its choice: the inbox refuses a bare text for it.
+        if item.options.is_empty() {
+            reply = Reply::Text { text: text.clone() };
+        }
     }
     let seen = item.options.is_empty() && crate::notices::acknowledged(kind.machine_name());
     let (choice, words, verdict, reason) = match &reply {
@@ -892,12 +895,18 @@ mod tests {
         assert!(kapel_wire::inbox::waiting_from_events(core.events_after(0)).is_empty());
         for id in ["hot-spots-p-1", "hot-spots-p-2"] {
             let item = InboxItem::new(id, "p", InboxKind::CenterQuestion, "t", "p");
-            kapel_wire::inbox::record_item(&mut core, &item.map_err(|e| format!("{e:?}"))?)?;
+            let mut item = item.map_err(|e| format!("{e:?}"))?;
+            item.options = vec!["read the history again".into(), "build without safety nets".into()];
+            kapel_wire::inbox::record_item(&mut core, &item)?;
         }
         let before = core.events_after(0).len();
         let again = choice(0, "read the history again");
         answer(&mut core, &mut host, "inbox/hot-spots-p-1", &again, 5).map_err(|e| format!("{e:?}"))?;
         assert_eq!(core.events_after(0).len(), before + 2);
+        let mut events = core.events_after(0).iter().map(Recorded::event);
+        let answered = events.rfind(|e| e.kind == "inbox_item_answered");
+        let data = answered.and_then(|e| e.data.clone()).ok_or("no answer")?;
+        assert_eq!(data["choice"], json!(0));
         assert!(answer(&mut core, &mut host, "inbox/hot-spots-p-2", &choice(1, " "), 6).is_err());
         assert_eq!(core.events_after(0).len(), before + 2);
         let without = choice(1, "no history to read");
