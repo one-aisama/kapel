@@ -6,7 +6,7 @@ use kapel_core::core::{Core, CoreError};
 use kapel_gate::fixsize::SizeVerdict;
 use kapel_gate::steps::StepResult;
 
-pub(crate) const SIZE_STEP: &str = "unit size";
+pub const SIZE_STEP: &str = "unit size";
 pub(crate) const FORMAT_STEP: &str = "formatting";
 const FIX_REASON: &str = "fix round after a failed review";
 
