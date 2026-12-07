@@ -1,4 +1,4 @@
-//! The loop of review findings ends: edit units from them make no further edit units (R-051, R-058).
+//! The loop of review findings ends: edit units from them, also cut ones, make no further edit units (R-051, R-058).
 #![cfg(target_os = "linux")]
 
 use kapel::serve::{ServeOptions, build_driver};
@@ -29,7 +29,8 @@ unit = [{ id = "U-1", item = "P-1", title = "t", files = ["U-1.txt"], size = 10,
 "#;
 
 /// Every review, of one unit or of a batch, passes with four findings; the center makes an edit unit of each
-/// proposal it is asked about; the executor commits the file named after its folder.
+/// proposal it is asked about and cuts the stuck unit into two parts; the executor commits the file named after its
+/// folder, but hands nothing in for the first edit unit, which so gets stuck.
 const CLAUDE: &str = r#"#!/bin/sh
 model="$*"
 f='\nFINDING: a.txt | 3 | name it | test -f a.txt'
@@ -38,9 +39,17 @@ while read -r line; do
     case "$line" in *'"type":"user"'*) ;; *) continue ;; esac
     printf '%s\n' '{"type":"system","subtype":"init","session_id":"s","model":"m1","capabilities":[]}'
     case "$model" in
-        *c1*)
+        *c1*) case "$line" in
+            *'The finding:'*)
             id=$(printf '%s' "$line" | sed 's/.*The finding: {[^}]*\(U-1-F[0-9]*\).*/\1/')
             answer='DECISION: edit\n{\"small\":true,\"title\":\"t\",\"what\":\"w\",\"files\":[\"'"$id"'.txt\"],\"size\":3,\"check\":\"test -f '"$id"'.txt\"}' ;;
+            *)
+                parts=
+                for p in U-1-F1-1 U-1-F1-2; do
+                    parts="$parts"',{\"title\":\"t\",\"what\":\"w\",\"files\":[\"'"$p"'.txt\"],\"size\":1,\"check\":\"test -f '"$p"'.txt\"}'
+                done
+                answer='DECISION: cut\n{\"reason\":\"r\",\"parts\":['"${parts#,}"']}' ;;
+        esac ;;
         *) case "$line" in
             *'## UNIT'*)
                 answer=
@@ -48,9 +57,9 @@ while read -r line; do
                     answer="$answer"'UNIT '"$unit"'\n'"$pass"'\n'
                 done ;;
             *VERDICT*) answer=$pass ;;
-            *)
-                echo x > "${PWD##*/}.txt" && git add -A &&
-                    git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm work || exit 1
+            *) [ "${PWD##*/}" = U-1-F1 ] ||
+                { echo x > "${PWD##*/}.txt" && git add -A &&
+                    git -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -qm work; } || exit 1
                 answer=done ;;
         esac ;;
     esac
@@ -76,7 +85,7 @@ impl Drop for Dir {
 }
 
 #[test]
-fn findings_on_findings_end_after_the_limit_of_edit_units() -> Result<(), Box<dyn std::error::Error>> {
+fn findings_of_edit_units_and_of_parts_of_a_cut_one_end_in_the_notes() -> Result<(), Box<dyn std::error::Error>> {
     // Declared first: it is removed after the driver has killed its sessions.
     let dir = Dir(std::env::temp_dir().join(format!("kapel-edit-converge-{}", std::process::id())));
     let mut sh = Command::new("sh");
@@ -97,8 +106,8 @@ fn findings_on_findings_end_after_the_limit_of_edit_units() -> Result<(), Box<dy
         let units = core.units();
         units.iter().filter(|u| u.status == Some(UnitStatus::Done)).count()
     };
-    // One note of the original and four of each of its three edit units.
-    let reached = |core: &Core| done(core) == 4 && count(core, "project_note") >= 13;
+    // One note of the original, four of each uncut edit unit and four of each part of the cut one.
+    let reached = |core: &Core| done(core) == 5 && count(core, "project_note") >= 17;
     let deadline = Instant::now() + Duration::from_secs(120);
     while !reached(&core) && Instant::now() < deadline {
         driver.turn(&mut core);
@@ -113,9 +122,15 @@ fn findings_on_findings_end_after_the_limit_of_edit_units() -> Result<(), Box<dy
 
     let events: Vec<_> = core.events_after(0).iter().map(|r| r.event()).collect();
     let made = core.units().into_iter().filter(|u| u.id.starts_with("U-1-")).count();
-    assert_eq!(made, 3, "{events:#?}");
+    assert_eq!(made, 5, "{events:#?}");
     assert_eq!(count(&core, "edit_unit_added"), 3, "{events:#?}");
-    assert_eq!(count(&core, "project_note"), 13, "{events:#?}");
+    assert_eq!(count(&core, "project_note"), 17, "{events:#?}");
+    for part in ["U-1-F1-1", "U-1-F1-2"] {
+        let notes = events
+            .iter()
+            .filter(|e| e.kind == "project_note" && e.unit.as_deref() == Some(part));
+        assert_eq!(notes.count(), 4, "{part}: {events:#?}");
+    }
     let proposed = events.iter().filter(|e| e.kind == "edit_proposed");
     let origins: Vec<_> = proposed
         .filter_map(|e| e.data.as_ref()?["origin_unit"].as_str())
