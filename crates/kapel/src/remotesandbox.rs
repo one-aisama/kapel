@@ -3,8 +3,17 @@
 /// The words up to and including `--`, as the local gate sandbox builds them. The paths are
 /// those of the remote device and only their text is read: nothing is resolved or run, and
 /// no word is quoted for a shell.
+/// `venv` and `node_modules` are the project's dependency folders. Of `uv` and `python3` only
+/// those under the system folders are shown, so a venv's own python must be one of them.
 /// `None` means that a path is refused.
-pub fn sandbox_words(home: &str, folder: &str, cargo_home: &str, build: &str) -> Option<Vec<String>> {
+pub fn sandbox_words(
+    home: &str,
+    folder: &str,
+    cargo_home: &str,
+    build: &str,
+    venv: Option<&str>,
+    node_modules: Option<&str>,
+) -> Option<Vec<String>> {
     let home_parts = parts(home)?;
     let folder_parts = parts(folder)?;
     let cargo_parts = parts(cargo_home)?;
@@ -20,7 +29,36 @@ pub fn sandbox_words(home: &str, folder: &str, cargo_home: &str, build: &str) ->
     if meet(&folder_parts, &cargo_parts) || meet(&build_parts, &cargo_parts) {
         return None;
     }
+    // A dependency folder, by its plain name: no step may write it, and it holds no secrets.
+    let shown = |path: &str| {
+        let names = parts(path)?;
+        let mut user = home_parts.clone();
+        user.push(".cargo");
+        let others = [&folder_parts, &build_parts, &cargo_parts, &user];
+        let refused = home_parts.starts_with(&names) || others.iter().any(|other| meet(&names, other));
+        (!refused).then(|| format!("/{}", names.join("/")))
+    };
+    let venv = match venv {
+        Some(venv) => Some(shown(venv)?),
+        None => None,
+    };
+    let modules = match node_modules {
+        Some(modules) => Some((shown(modules)?, format!("{folder}/node_modules"))),
+        None => None,
+    };
+    // What leads the step's `PATH`, in this order.
+    let venv_bin = venv.as_ref().map(|venv| format!("{venv}/bin"));
+    let modules_bin = modules.as_ref().map(|(_, place)| format!("{place}/.bin"));
+    let front: Vec<String> = venv_bin.into_iter().chain(modules_bin).collect();
+    // `PATH` cannot name a folder with a separator.
+    if front.iter().any(|folder| folder.contains(':')) {
+        return None;
+    }
     let path = format!("{home}/.cargo/bin:/usr/local/bin:/usr/bin:/bin");
+    let inner = front
+        .iter()
+        .rev()
+        .fold(path.clone(), |rest, lead| format!("{lead}:{rest}"));
     let mut words = Vec::new();
     let mut push = |more: &[&str]| words.extend(more.iter().map(|word| (*word).to_string()));
     push(&["env", "-i", &format!("PATH={path}"), "bwrap"]);
@@ -50,8 +88,15 @@ pub fn sandbox_words(home: &str, folder: &str, cargo_home: &str, build: &str) ->
         push(&["--ro-bind-try", &toolchain, &toolchain]);
     }
     push(&["--bind", folder, folder, "--bind", build, build]);
+    // After the writable binds, so that nothing can make them writable again.
+    if let Some(venv) = &venv {
+        push(&["--ro-bind", venv, venv]);
+    }
+    if let Some((modules, place)) = &modules {
+        push(&["--ro-bind", modules, place]);
+    }
     for (name, value) in [
-        ("PATH", path.as_str()),
+        ("PATH", inner.as_str()),
         ("HOME", "/tmp/home"),
         ("TMPDIR", "/tmp"),
         ("CARGO_HOME", cargo_home),
@@ -60,6 +105,11 @@ pub fn sandbox_words(home: &str, folder: &str, cargo_home: &str, build: &str) ->
         ("CARGO_TARGET_DIR", build),
     ] {
         push(&["--setenv", name, value]);
+    }
+    if let Some(venv) = &venv {
+        push(&["--setenv", "VIRTUAL_ENV", venv]);
+        push(&["--setenv", "UV_PROJECT_ENVIRONMENT", venv]);
+        push(&["--setenv", "UV_NO_SYNC", "1"]);
     }
     push(&["--remount-ro", "/", "--chdir", folder, "--"]);
     Some(words)
@@ -105,7 +155,7 @@ mod tests {
             --setenv CARGO_NET_OFFLINE true --setenv CARGO_TARGET_DIR /work/build \
             --remount-ro / --chdir /work/unit --";
         let expected: Vec<&str> = expected.split_whitespace().collect();
-        let words = sandbox_words(HOME, FOLDER, CARGO, BUILD).unwrap_or_default();
+        let words = sandbox_words(HOME, FOLDER, CARGO, BUILD, None, None).unwrap_or_default();
         assert_eq!(words, expected);
     }
 
@@ -116,14 +166,18 @@ mod tests {
                 let mut paths = [HOME, FOLDER, CARGO, BUILD];
                 paths[place] = bad;
                 let [home, folder, cargo, build] = paths;
-                assert_eq!(sandbox_words(home, folder, cargo, build), None, "{place} {bad}");
+                assert_eq!(
+                    sandbox_words(home, folder, cargo, build, None, None),
+                    None,
+                    "{place} {bad}"
+                );
             }
         }
     }
 
     #[test]
     fn the_home_and_the_cargo_homes_are_guarded() {
-        let refused = |folder, cargo, build| sandbox_words(HOME, folder, cargo, build).is_none();
+        let refused = |folder, cargo, build| sandbox_words(HOME, folder, cargo, build, None, None).is_none();
         // The home, its parent, and the user's cargo home with its inside.
         for bad in [HOME, "/home/user/", "/home", "/home/user/.cargo", "/home/user/.cargo/x"] {
             assert!(refused(bad, CARGO, BUILD), "folder {bad}");
@@ -139,5 +193,45 @@ mod tests {
         // A name that only begins alike, and folders in the home, are accepted.
         assert!(!refused("/work/cargo-unit", CARGO, BUILD));
         assert!(!refused("/home/user/unit", "/home/user/.cargo-own", "/home/user/build"));
+    }
+
+    #[test]
+    fn the_dependency_folders_are_read_only_and_lead_the_path() {
+        let (venv, modules) = (Some("/deps/venv/"), Some("/deps/node_modules"));
+        let words = sandbox_words(HOME, FOLDER, CARGO, BUILD, venv, modules).unwrap_or_default();
+        let line = words.join(" ");
+        let binds = " --bind /work/build /work/build --ro-bind /deps/venv /deps/venv \
+            --ro-bind /deps/node_modules /work/unit/node_modules --setenv ";
+        assert!(line.contains(binds), "{line}");
+        let path = " --setenv PATH /deps/venv/bin:/work/unit/node_modules/.bin:\
+            /home/user/.cargo/bin:/usr/local/bin:/usr/bin:/bin --setenv ";
+        assert!(line.contains(path), "{line}");
+        let set = " --setenv VIRTUAL_ENV /deps/venv --setenv UV_PROJECT_ENVIRONMENT /deps/venv \
+            --setenv UV_NO_SYNC 1 --remount-ro ";
+        assert!(line.contains(set), "{line}");
+    }
+
+    #[test]
+    fn a_dependency_folder_that_is_not_safe_is_refused() {
+        let refused = |venv, modules| sandbox_words(HOME, FOLDER, CARGO, BUILD, venv, modules).is_none();
+        for bad in [
+            "deps",
+            "/",
+            "/deps/../x",
+            HOME,
+            "/home",
+            "/home/user/.cargo/x",
+            "/work",
+            "/work/unit/x",
+            "/work/build",
+            "/work/cargo/x",
+        ] {
+            assert!(refused(Some(bad), None), "venv {bad}");
+            assert!(refused(None, Some(bad)), "node_modules {bad}");
+        }
+        // Only a folder that `PATH` names must be free of its separator.
+        assert!(refused(Some("/deps/a:b"), None));
+        assert!(!refused(None, Some("/deps/a:b")));
+        assert!(sandbox_words(HOME, "/work/a:b", CARGO, BUILD, None, Some("/deps/node_modules")).is_none());
     }
 }

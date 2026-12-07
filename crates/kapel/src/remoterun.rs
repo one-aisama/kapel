@@ -27,7 +27,7 @@ pub fn sandbox_prefix(remote: &RemoteRepo, folder: &str) -> Option<String> {
     let home = String::from_utf8(home.stdout).ok().filter(|home| !home.is_empty())?;
     let (root, project) = (&remote.device.root, &remote.project);
     let (cargo, build) = (format!("{root}/{project}.cargo"), format!("{root}/{project}.build"));
-    let wrap = sandbox_words(&home, folder, &cargo, &build)?;
+    let wrap = sandbox_words(&home, folder, &cargo, &build, None, None)?;
     let wrap = wrap.iter().map(|word| quote_sh(word)).collect::<Vec<_>>().join(" ");
     let make = format!("mkdir -p {} {}", quote_sh(&cargo), quote_sh(&build));
     let probe = ask(&format!(
