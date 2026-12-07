@@ -44,6 +44,9 @@ pub enum StackProblem {
     MissingConsequences,
 }
 
+/// The text of the owner's word that leaves the pick to the agent.
+const PICK_IT_YOURSELF: &str = "Pick it yourself";
+
 fn blank(text: &str) -> bool {
     text.trim().is_empty()
 }
@@ -54,19 +57,39 @@ impl StackRecord {
         "stack"
     }
 
-    /// The chosen option: the record is complete and the latest stack word is not a no; `words` are in journal order.
+    /// The chosen option: the record is complete, the latest stack word is not a no and the decision agrees with its
+    /// text; `words` are in journal order.
     pub fn chosen(&self, project: &str, words: &[OwnerWord]) -> Option<&StackOption> {
         if !self.problems().is_empty() {
             return None;
         }
+        if self.disagreement(project, words).is_some() {
+            return None;
+        }
+        self.accepting_word(project, words)?;
+        let (Decision::Owner { option } | Decision::PickItYourself { option }) = self.decision?;
+        self.options.get(option)
+    }
+
+    /// What the record must say when its decision disagrees with the latest stack word, in one sentence.
+    pub fn disagreement(&self, project: &str, words: &[OwnerWord]) -> Option<String> {
+        let text = self.accepting_word(project, words)?.text.as_str();
+        if let Some(option) = self.options.iter().position(|offered| offered.name == text) {
+            return (self.decision != Some(Decision::Owner { option }))
+                .then(|| format!("the owner chose {text}: write decision = {{ owner = {{ option = {option} }} }}"));
+        }
+        let picked = matches!(self.decision, Some(Decision::PickItYourself { .. }));
+        (text == PICK_IT_YOURSELF && !picked).then(|| {
+            "the owner said pick it yourself: write decision = { pick_it_yourself = { option = <your pick> } }".into()
+        })
+    }
+
+    /// The latest stack word of the project, unless it is a no.
+    fn accepting_word<'a>(&self, project: &str, words: &'a [OwnerWord]) -> Option<&'a OwnerWord> {
         let word = words.iter().rev().find(|word| {
             word.kind == WordKind::Stack && word.subject.project == project && word.subject.target == Self::target()
         })?;
-        if word.verdict == Some(Verdict::No) {
-            return None;
-        }
-        let (Decision::Owner { option } | Decision::PickItYourself { option }) = self.decision?;
-        self.options.get(option)
+        (word.verdict != Some(Verdict::No)).then_some(word)
     }
 
     /// All findings about the record.
@@ -123,6 +146,13 @@ mod tests {
 
     fn stack_word(verdict: Option<Verdict>) -> OwnerWord {
         word(WordKind::Stack, "p", "stack", verdict)
+    }
+
+    fn said(text: &str) -> OwnerWord {
+        OwnerWord {
+            text: text.into(),
+            ..stack_word(None)
+        }
     }
 
     fn option(name: &str, comparison: &str) -> StackOption {
@@ -247,5 +277,53 @@ mod tests {
             ..record()
         };
         assert_eq!(told.chosen("p", &[stack_word(Some(Verdict::Yes))]), None);
+    }
+
+    #[test]
+    fn a_word_naming_an_option_needs_the_owners_decision_on_it() {
+        let words = [said("Go")];
+        assert_eq!(record().chosen("p", &words).map(|o| o.name.as_str()), Some("Go"));
+        assert_eq!(record().disagreement("p", &words), None);
+        for decision in [
+            Some(Decision::Owner { option: 0 }),
+            Some(Decision::PickItYourself { option: 1 }),
+            None,
+        ] {
+            let told = StackRecord { decision, ..record() };
+            assert_eq!(told.chosen("p", &words), None);
+            assert_eq!(
+                told.disagreement("p", &words).as_deref(),
+                Some("the owner chose Go: write decision = { owner = { option = 1 } }")
+            );
+        }
+    }
+
+    #[test]
+    fn pick_it_yourself_needs_a_pick_it_yourself_decision() {
+        let words = [said("Pick it yourself")];
+        let told = StackRecord {
+            decision: Some(Decision::PickItYourself { option: 0 }),
+            ..record()
+        };
+        assert_eq!(told.chosen("p", &words).map(|o| o.name.as_str()), Some("Rust"));
+        assert_eq!(told.disagreement("p", &words), None);
+        assert_eq!(record().chosen("p", &words), None);
+        assert_eq!(
+            record().disagreement("p", &words).as_deref(),
+            Some("the owner said pick it yourself: write decision = { pick_it_yourself = { option = <your pick> } }")
+        );
+    }
+
+    #[test]
+    fn only_the_latest_word_that_is_not_a_no_can_disagree() {
+        let plain = [said("Rust"), said("yes")];
+        assert!(record().chosen("p", &plain).is_some());
+        assert_eq!(record().disagreement("p", &plain), None);
+        let refused = OwnerWord {
+            verdict: Some(Verdict::No),
+            ..said("Rust")
+        };
+        assert_eq!(record().disagreement("p", &[refused]), None);
+        assert_eq!(record().disagreement("p", &[]), None);
     }
 }
