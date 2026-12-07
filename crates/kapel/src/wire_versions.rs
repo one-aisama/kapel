@@ -165,10 +165,10 @@ pub fn deferred(events: &[Recorded], project: &str) -> Vec<Version> {
     open.filter_map(|v| v.parse().ok()).collect()
 }
 
-/// Journals an event of `kind` about the files of `version`; a failed write is only printed.
-fn note(core: &mut Core, project: &str, kind: &str, version: &str) {
+/// Journals an event of `kind` about the files of a version; a failed write is only printed.
+fn note(core: &mut Core, project: &str, kind: &str, data: serde_json::Value) {
     let mut event = program_event(project, kind, None);
-    event.data = Some(json!({"version": version}));
+    event.data = Some(data);
     if let Err(error) = core.record(event) {
         eprintln!("kapel: an event is not recorded: {error}");
     }
@@ -213,15 +213,16 @@ pub fn keep_fast(core: &mut Core, project: &str, repo: &Path, version: Version, 
         Err(NotKept::Busy) => {
             let version = version.to_string();
             if !journaled(core.events_after(0), project, &[DEFERRED], &version) {
-                note(core, project, DEFERRED, &version);
+                note(core, project, DEFERRED, json!({"version": version}));
             }
             return false;
         }
-        Err(NotKept::Red(why)) => {
-            note(core, project, FAILED, &version.to_string());
+        // Recorded, so that a restart does not run the release checks of this version again.
+        Err(NotKept::Red(why) | NotKept::Why(why)) => {
+            let data = json!({"version": version.to_string(), "reason": why});
+            note(core, project, FAILED, data);
             Err(why)
         }
-        Err(NotKept::Why(why)) => Err(why),
     };
     if let Err(why) = recorded {
         eprintln!("kapel: files of version {version} not kept: {why}");
