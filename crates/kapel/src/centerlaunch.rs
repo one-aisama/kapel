@@ -168,7 +168,15 @@ fn host_center(
         start_center(request, &project.name, unit, prompt).map_err(|refused| refused.error.to_string())?;
     started.record.connection = connection;
     let plan = brief_of(&parts.plan, None);
-    let (launch, notes) = gifted_launch(&started, events, local_os(), center_rules(), plan, Some(&folder))?;
+    let (launch, notes) = gifted_launch(
+        &started,
+        &project.name,
+        events,
+        local_os(),
+        center_rules(),
+        plan,
+        Some(&folder),
+    )?;
     let record = started.record;
     parts.host.launch(Launching {
         folder: Some(folder),
@@ -189,15 +197,17 @@ fn host_center(
 
 /// The launch of a center, creation or owner session on a device of `os` under `rules`: it gets the gift of its system for its role and the
 /// plan tool over `plan`, and with a `folder` of this device the code tools and the read guard (R-005, R-093).
+#[allow(clippy::too_many_arguments, reason = "the facts of one launch")]
 pub(crate) fn gifted_launch(
     started: &Started,
+    project: &str,
     events: &[Recorded],
     os: Os,
     rules: Vec<PermRule>,
     plan: String,
     folder: Option<&Path>,
 ) -> Result<(Launch, Notes), String> {
-    let gift = system_gift(events, &started.record.system.name, started.record.role)?;
+    let gift = system_gift(events, project, &started.record.system.name, started.record.role)?;
     let notes = Notes::default();
     let brief = SessionBrief {
         unit: None,

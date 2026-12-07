@@ -6,6 +6,7 @@ use crate::centerplan::with_cuts;
 use crate::declaredvalue::effective_settings;
 use crate::fixplan::with_fixes;
 use crate::outlinecheck;
+use crate::safetynet::SAFETY_NET;
 use crate::settingslog::settings_from_events;
 use crate::subcentercase::escalation;
 use kapel_env::class::Class;
@@ -29,7 +30,7 @@ set withdraw_item true to ask to withdraw the item of this unit.
 ";
 
 /// The kinds of events about a unit that the center reads.
-const KINDS: [&str; 20] = [
+const KINDS: [&str; 21] = [
     "executor_question",
     "executor_question_answered",
     "gate_result",
@@ -50,6 +51,7 @@ const KINDS: [&str; 20] = [
     "unit_stuck",
     "view_redirected",
     "gate_step_output",
+    "unit_held",
 ];
 /// The kinds journaled under a fixed project name: the project of such an event is not compared.
 const FIXED_PROJECT: [&str; 4] = [
@@ -156,6 +158,38 @@ fn refused_part(events: &[Recorded], case: &Case) -> String {
     )
 }
 
+/// The file of a safety-net case, the unit it held and what to answer (R-111).
+fn safety_net_part(events: &[Recorded], case: &Case) -> String {
+    if case.kind != CaseKind::SafetyNet {
+        return String::new();
+    }
+    let held = events.iter().map(Recorded::event).find(|e| e.seq == case.seq);
+    let unit = held.and_then(|e| e.unit.as_deref()).unwrap_or_default();
+    let file = &case.unit;
+    format!(
+        "The file {file} has no safety net: unit {unit} is held.\n\
+         Answer DECISION: compose with the units that add tests at this file; \
+         each test must fail if the file's present behaviour changes.\n\
+         The program adds the plan item '{SAFETY_NET} {file}'. Only compose is accepted.\n"
+    )
+}
+
+/// The version of a declined-version case, the owner's reason and what to answer (R-081).
+fn declined_part(events: &[Recorded], case: &Case) -> String {
+    if case.kind != CaseKind::DeclinedVersion {
+        return String::new();
+    }
+    let declined = events.iter().map(Recorded::event).find(|e| e.seq == case.seq);
+    let data = declined.and_then(|e| e.data.as_ref()).unwrap_or(&Value::Null);
+    format!(
+        "Version {}\nThe owner's reason: {}\n\
+         The owner said no to this version; decide whether something is to be corrected.\n\
+         This case accepts only DECISION: answer, then {{\"text\":\"why nothing is changed\"}}.\n",
+        data["version"].as_str().unwrap_or_default(),
+        data["reason"].as_str().unwrap_or_default()
+    )
+}
+
 /// The counter signals of the project since its last call of a center, one line each (R-090).
 fn counter_part(events: &[Recorded], project: &str) -> String {
     let mine = || events.iter().map(Recorded::event).filter(|e| e.project == project);
@@ -257,6 +291,8 @@ pub fn case_prompt(
     text += &no_rule_part(events, case);
     text += &edit_part(events, project, plan, case);
     text += &refused_part(events, case);
+    text += &safety_net_part(events, case);
+    text += &declined_part(events, case);
     text += &counter_part(events, project);
     text += &quality_part(events, project);
     if let Some(said) = escalation(events, project, case) {
@@ -411,6 +447,34 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
     }
 
     #[test]
+    fn a_safety_net_case_names_the_file_and_the_held_unit_and_asks_to_compose() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = TestDir::new("centerfacts", "safetynet")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let data = json!({"spot": "src/a.rs"});
+        let held = core.record(draft_in("mine", "safety_net_held", Role::Program, Some("U-1"), data))?;
+        let case = Case {
+            unit: "src/a.rs".to_string(),
+            kind: CaseKind::SafetyNet,
+            seq: held.event().seq,
+        };
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        for part in [
+            "Case: safety_net\n",
+            "The file src/a.rs",
+            "unit U-1 is held",
+            "DECISION: compose with the units that add tests at this file",
+            "each test must fail if the file's present behaviour changes",
+            "The program adds the plan item 'Safety net: src/a.rs'",
+            "Only compose is accepted",
+        ] {
+            assert!(text.contains(part), "{part}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn the_journal_part_has_the_last_events_of_this_unit_and_project() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("centerfacts", "journal")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
@@ -486,6 +550,17 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
             .ok_or("no line")?;
         assert!(line.ends_with(r#"the last words","step":"clippy"}"#), "{line}");
         assert!((1900..=LINE_CHARS).contains(&line.chars().count()), "{line}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_hold_of_a_unit_is_among_the_facts() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "held")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let data = json!({"failures": 3});
+        core.record(draft_in("mine", "unit_held", Role::Program, Some("U-1"), data))?;
+        let got = journal_lines(core.events_after(0), "mine", "U-1");
+        assert_eq!(got, "unit_held {\"failures\":3}\n");
         Ok(())
     }
 

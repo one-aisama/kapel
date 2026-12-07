@@ -20,8 +20,12 @@ pub enum ReqTopicsError {
     Declaration { id: String, error: DataError },
 }
 
+/// The topics element that follows the setting personal_data instead of req_characteristics (R-158).
+const PERSONAL: &str = "data-topics-personal-data";
+
 /// The topics of the enabled topics elements of the project's system that the requirements neither
-/// name nor mark not relevant; none while the setting req_characteristics is off or without a system.
+/// name nor mark not relevant; none without a system. The personal data topics count while the setting
+/// personal_data is on, the others while req_characteristics is on.
 /// For an existing project a gap line covers its topic too (R-111).
 pub fn uncovered_topics(events: &[Recorded], project: &str, requirements: &str) -> Result<Vec<String>, ReqTopicsError> {
     let topics = system_topics(events, project)?;
@@ -44,20 +48,26 @@ pub fn gap_topics(
     Ok(gaps(requirements, &system_topics(events, project)?))
 }
 
-/// The topics of the project's system; none while req_characteristics is off or without a system.
+/// The topics of the project's system whose setting is on; none without a system.
 fn system_topics(events: &[Recorded], project: &str) -> Result<Vec<Topic>, ReqTopicsError> {
     let settings = effective_settings(events, project)?;
-    let found = settings
-        .iter()
-        .find(|e| e.setting.declaration.name == "req_characteristics");
-    let on = found.is_some_and(|e| e.setting.current == Value::Text("on".into()));
+    let on = |name: &str| {
+        let found = settings.iter().find(|e| e.setting.declaration.name == name);
+        found.is_some_and(|e| e.setting.current == Value::Text("on".into()))
+    };
+    let (characteristics, personal) = (on("req_characteristics"), on("personal_data"));
     let entry = current_system(project, events).and_then(|name| systems_from_journal(events).ok()?.get(&name).cloned());
-    let Some(entry) = entry.filter(|_| on) else {
+    let Some(entry) = entry else {
         return Ok(Vec::new());
     };
     let mut topics = Vec::new();
     for element in &entry.system().package.elements {
-        if element.kind != ElementKind::Data || !element.enabled {
+        let counted = if element.id == PERSONAL {
+            personal
+        } else {
+            characteristics
+        };
+        if element.kind != ElementKind::Data || !element.enabled || !counted {
             continue;
         }
         match parse_topics(&element.text) {
@@ -104,6 +114,7 @@ mod tests {
     fn journal(
         name: &str,
         default: &str,
+        personal: &str,
         with_system: bool,
         kind: ProjectKind,
     ) -> Result<Core, Box<dyn std::error::Error>> {
@@ -135,6 +146,15 @@ mod tests {
             .elements
             .push(element("req_characteristics", ElementKind::Setting, setting));
         web.package.elements.push(element("topics", ElementKind::Data, topics));
+        let setting = format!(
+            "name = 'personal_data'\ngroup = 'security'\ndomain = {{ values = ['none', 'on'] }}\n\
+             default = '{personal}'\nreason = 'test'"
+        );
+        let topics = "kind = 'topics'\n[[topic]]\nname = 'personal data'\naliases = ['privacy']".to_string();
+        web.package
+            .elements
+            .push(element("personal_data", ElementKind::Setting, setting));
+        web.package.elements.push(element(PERSONAL, ElementKind::Data, topics));
         create_system(&mut core, asked, web).map_err(|e| format!("{e:?}"))?;
         let card = register(1, "p", kind, &package()).map_err(|e| format!("{e:?}"))?;
         core.record(registration_event(&card, who.clone())?)?;
@@ -147,17 +167,17 @@ mod tests {
     #[test]
     fn a_missing_topic_is_given_only_while_the_setting_is_on() -> Result<(), Box<dyn std::error::Error>> {
         let covered = "### R-001 Fast\n- What: the speed of a page stays low.\n";
-        let on = journal("on", "on", true, ProjectKind::New)?;
+        let on = journal("on", "on", "none", true, ProjectKind::New)?;
         assert_eq!(uncovered_topics(on.events_after(0), "p", "")?, ["performance"]);
         assert!(uncovered_topics(on.events_after(0), "p", covered)?.is_empty());
-        let off = journal("off", "off", true, ProjectKind::New)?;
+        let off = journal("off", "off", "none", true, ProjectKind::New)?;
         assert!(uncovered_topics(off.events_after(0), "p", "")?.is_empty());
         Ok(())
     }
 
     #[test]
     fn a_project_without_a_system_has_no_topics() -> Result<(), Box<dyn std::error::Error>> {
-        let core = journal("none", "on", false, ProjectKind::New)?;
+        let core = journal("none", "on", "on", false, ProjectKind::New)?;
         assert!(uncovered_topics(core.events_after(0), "p", "")?.is_empty());
         Ok(())
     }
@@ -165,12 +185,26 @@ mod tests {
     #[test]
     fn a_gap_line_covers_a_topic_only_for_an_existing_project() -> Result<(), Box<dyn std::error::Error>> {
         let text = "Gap: performance: ask the owner\n";
-        let existing = journal("existing", "on", true, ProjectKind::Existing)?;
+        let existing = journal("existing", "on", "none", true, ProjectKind::Existing)?;
         assert!(uncovered_topics(existing.events_after(0), "p", text)?.is_empty());
         let found = gap_topics(existing.events_after(0), "p", text)?;
         assert_eq!(found, [("performance".to_string(), "ask the owner".to_string())]);
-        let new = journal("new", "on", true, ProjectKind::New)?;
+        let new = journal("new", "on", "none", true, ProjectKind::New)?;
         assert_eq!(uncovered_topics(new.events_after(0), "p", text)?, ["performance"]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_personal_data_topic_follows_only_its_own_setting() -> Result<(), Box<dyn std::error::Error>> {
+        let both = journal("both", "on", "on", true, ProjectKind::New)?;
+        assert_eq!(
+            uncovered_topics(both.events_after(0), "p", "")?,
+            ["performance", "personal data"]
+        );
+        let alone = journal("alone", "off", "on", true, ProjectKind::New)?;
+        assert_eq!(uncovered_topics(alone.events_after(0), "p", "")?, ["personal data"]);
+        let covered = "### R-001 Privacy\n- What: privacy of the visitors is kept.\n";
+        assert!(uncovered_topics(alone.events_after(0), "p", covered)?.is_empty());
         Ok(())
     }
 }

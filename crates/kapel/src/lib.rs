@@ -3,6 +3,9 @@
 #[macro_use]
 mod logline;
 
+mod addedrefusal;
+pub mod adoptfolder;
+mod archivequiet;
 pub mod asvsgaps;
 pub mod basereviewrounds;
 mod batchanswer;
@@ -16,6 +19,8 @@ pub mod coreremove;
 pub mod deadruns;
 #[cfg(test)]
 mod defaultcheck;
+mod defaultdata;
+mod defaultlicence;
 mod defaultrel;
 mod defaultreq;
 pub mod defaultsystem;
@@ -33,6 +38,7 @@ pub mod devreturn;
 pub mod drive;
 mod dropped;
 pub mod envcheck;
+mod existingprompt;
 pub mod fastdesk;
 pub mod fastjob;
 pub mod fastselect;
@@ -96,6 +102,7 @@ pub mod pagessshfolders;
 pub mod pagessshfolderswin;
 pub mod placer;
 pub mod planguard;
+pub mod planwatch;
 pub mod poolcheck;
 pub mod poolcores;
 pub mod projectfiles;

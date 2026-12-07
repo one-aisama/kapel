@@ -257,7 +257,9 @@ impl StepKeeper {
                     self.start(core.events_after(0), project, number);
                 }
             }
-            Some(Attempt::Done(_) | Attempt::Reviewed(..) | Attempt::Missing(..)) | None => {}
+            Some(Attempt::Done(_) | Attempt::Reviewed(..) | Attempt::Missing(..)) => {}
+            // Nothing changed since the refusal and the turn has ended: the session is told it again.
+            None => session.again(project, core.events_after(0)),
             Some(Attempt::NotWritten) => session.not_written(project, core.events_after(0), step),
             Some(Attempt::WaitsWord) => {
                 raise_item(core, &self.folder, step)?;
@@ -378,6 +380,28 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_ne!(progress("demo", core.events_after(0)).next(), Some(Step::Principles));
+        Ok(())
+    }
+
+    #[test]
+    fn a_turn_without_a_change_is_told_the_refusal_again_at_most_three_times() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = Dir::new("keeper-again")?;
+        crate::remoteclone::core_git(&dir.0, &["init", "-q", "-b", "main"])?;
+        let mut core = Core::open(&dir.0.join("keeper.jsonl"))?;
+        let mut seeded = kapel_journal::read_all(&dir.0.join("journal.jsonl"))?.events;
+        core.record(seeded.remove(0).event().clone())?;
+        std::fs::write(dir.0.join(".kapel/template/description.toml"), "not = [valid")?;
+        // The journal is outside the commits, so that the main tip stays the same.
+        std::fs::write(dir.0.join(".gitignore"), "*.jsonl\n")?;
+        let host = Host::new()?;
+        let mut keeper = StepKeeper::new(dir.0.clone(), "claude".into(), Limiter::default());
+        for queued in [1, 2, 3, 3] {
+            assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::Description));
+            let outbox = &keeper.sessions["creation-1"].outbox;
+            assert_eq!(outbox.len(), queued);
+            assert!(outbox.iter().all(|text| text == &outbox[0]));
+        }
         Ok(())
     }
 
@@ -700,7 +724,7 @@ mod tests {
             assert_eq!(turn(&mut keeper, &mut core, &host)?, Some(Step::Skeleton));
             let waiting = kapel_wire::inbox::waiting_from_events(core.events_after(0));
             assert_eq!(waiting.len(), 1);
-            assert_eq!(waiting[0].id, "gate/demo/skeleton/Skeleton");
+            assert!(waiting[0].id.starts_with("gate/demo/skeleton/Skeleton/"));
             let title = &waiting[0].title;
             assert!(title.starts_with("Gate red: skeleton, step Skeleton\n"), "{title}");
             assert!(title.contains("broken"), "{title}");

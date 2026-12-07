@@ -1,0 +1,5 @@
+kind = 'topics'
+
+[[topic]]
+name = 'personal data'
+aliases = ['privacy']

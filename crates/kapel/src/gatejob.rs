@@ -189,13 +189,15 @@ fn judge_known(
         } else {
             ("new failures", &new)
         };
+        let excused = new.is_empty() && failing.iter().any(|name| quarantined.contains(name));
+        let check = if excused { "quarantine" } else { "known red" };
         let note = format!("step {}: {what}: {}", step.name, names.join(", "));
         if let Some((to, unit, commit)) = told {
             // A feed that is gone journals nothing any more.
             drop(to.send(Told::Findings(CheckFindings {
                 unit: unit.to_owned(),
                 commit: commit.to_owned(),
-                check: "known red".to_owned(),
+                check: check.to_owned(),
                 findings: vec![Finding {
                     place: Place::Unknown,
                     text: note,
@@ -1125,18 +1127,34 @@ mod tests {
         let green = [Some(0), Some(0)];
         let red = [Some(1), None];
         let only = "step test: only quarantined or known failures:";
-        for (quarantined, known, failing, exits, note) in [
-            (None, known.clone(), "a b c d e", green, format!("{only} a, b, c, d, e")),
+        let (listed, out) = ("known red", "quarantine");
+        for (quarantined, known, failing, exits, check, note) in [
+            (
+                None,
+                known.clone(),
+                "a b c d e",
+                green,
+                listed,
+                format!("{only} a, b, c, d, e"),
+            ),
             (
                 None,
                 known.clone(),
                 "a b c d e f",
                 red,
+                listed,
                 "step test: new failures: f".to_owned(),
             ),
-            (one.clone(), None, "q", green, format!("{only} q")),
-            (one.clone(), None, "q f", red, "step test: new failures: f".to_owned()),
-            (one, known, "q a", green, format!("{only} q, a")),
+            (one.clone(), None, "q", green, out, format!("{only} q")),
+            (
+                one.clone(),
+                None,
+                "q f",
+                red,
+                listed,
+                "step test: new failures: f".to_owned(),
+            ),
+            (one, known, "q a", green, out, format!("{only} q, a")),
         ] {
             let script = format!("for n in {failing}; do echo \"test-outcome: $n | fail\"; done; exit 1");
             let (to, from) = std::sync::mpsc::channel();
@@ -1162,11 +1180,14 @@ mod tests {
             let notes: Vec<_> = from
                 .try_iter()
                 .filter_map(|told| match told {
-                    Told::Findings(found) => found.findings.into_iter().next().map(|one| one.text),
+                    Told::Findings(found) => {
+                        let first = found.findings.into_iter().next();
+                        first.map(|one| (found.check, one.text))
+                    }
                     _ => None,
                 })
                 .collect();
-            assert_eq!(notes, [note]);
+            assert_eq!(notes, [(check.to_owned(), note)]);
         }
         Ok(())
     }

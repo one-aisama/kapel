@@ -61,8 +61,8 @@ pub fn creation_launching_ssh(
         pagessshfolders::list(device, &new.folder)?;
     }
     let started = center_start(parts, events, new).map_err(Refusal::Refused)?;
-    let (launch, notes) =
-        gifted_launch(&started, events, os, author_rules(), String::new(), None).map_err(Refusal::Refused)?;
+    let (launch, notes) = gifted_launch(&started, &new.name, events, os, author_rules(), String::new(), None)
+        .map_err(Refusal::Refused)?;
     let record = started.record;
     // A windows launcher takes no quoted JSON: the long arguments go to files under the device root.
     let (args, files) = if os == Os::Windows {

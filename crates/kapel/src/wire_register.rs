@@ -1,5 +1,6 @@
 //! Registration of a project in the common journal, with the default environment package (R-108).
 
+use crate::adoptfolder::adopt;
 use crate::defaultsystem::elements;
 use crate::knownredstart::{Started, record_ended, start};
 use crate::localconfig::local_config_text;
@@ -79,8 +80,11 @@ pub fn record_default_system(core: &mut Core, name: &str, who: Who) -> Result<()
 }
 
 /// Registers the project of `folder` on `core` as a new card with the default system and its local folder; a repeat
-/// is an error.
+/// is an error. An existing project that is an ordinary repository gets its project files first (R-111).
 pub fn register_in(core: &mut Core, folder: &Path, kind: ProjectKind) -> Result<String, String> {
+    if kind == ProjectKind::Existing {
+        adopt(folder)?;
+    }
     let name = load_project(folder)?.file.name;
     let folder = std::fs::canonicalize(folder).map_err(|e| e.to_string())?;
     register_at(core, &name, kind, "local", folder.display().to_string())
@@ -201,6 +205,8 @@ pub(crate) fn apply_requests(core: &mut Core, handled: &mut u64, config: Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::remoteclone::core_git;
+    use crate::seedfolder::AS_KAPEL;
     use crate::testdir::TestDir;
     use kapel_env::change::Actor;
     use kapel_model::Role;
@@ -346,6 +352,21 @@ mod tests {
             register_in(&mut core, &project.0, ProjectKind::New),
             Err("demo is already registered".into())
         );
+        Ok(())
+    }
+
+    #[test]
+    fn register_in_adopts_an_ordinary_repository() -> Result<(), Box<dyn std::error::Error>> {
+        let project = TestDir::new("kapel-wire-register", "ordinary")?;
+        core_git(&project, &["init", "-q", "-b", "main"])?;
+        let commit = ["commit", "-q", "--allow-empty", "-m", "x"];
+        core_git(&project, &[&AS_KAPEL[..], &commit].concat())?;
+        let dir = TestDir::new("kapel-wire-register", "adopt")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        crate::firststart::prepare(&mut core)?;
+        register_in(&mut core, &project, ProjectKind::Existing)?;
+        assert_eq!(kinds(&core, "project_registered"), 1);
+        assert!(project.join(".kapel/project.toml").is_file());
         Ok(())
     }
 

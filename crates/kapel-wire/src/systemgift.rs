@@ -2,7 +2,11 @@
 
 use std::collections::BTreeMap;
 
+use crate::declaredvalue::effective_settings;
+use crate::rulegate::applies;
+
 use kapel_env::class::{Element, ElementKind};
+use kapel_env::declared::Value;
 use kapel_journal::Recorded;
 use kapel_model::Role;
 use kapel_sessions::{SessionGift, SessionHook, SubRole};
@@ -14,14 +18,22 @@ use kapel_system::system::System;
 /// Utilities stored under this prefix are subagent roles.
 const AGENTS: &str = "agents/";
 
-/// The gift of the named system for a session of this role, rebuilt from the journal events.
-/// An unknown name gives an empty gift; a broken system event or two roles of one name is an error.
-pub fn system_gift(events: &[Recorded], system: &str, role: Role) -> Result<SessionGift, String> {
+/// The gift of the named system for a session of this role in `project`, rebuilt from the journal events;
+/// the rules of an optional setting that is off in the project are left out of the prompt (R-158, R-160).
+/// An unknown name gives an empty gift; a broken system or settings event or two roles of one name is an error.
+pub fn system_gift(events: &[Recorded], project: &str, system: &str, role: Role) -> Result<SessionGift, String> {
     let store = stored(events)?;
     let Some(entry) = store.get(system) else {
         return Ok(SessionGift::default());
     };
-    let variant = entry.system().for_role(role);
+    let settings = effective_settings(events, project).map_err(|e| e.to_string())?;
+    let on = |name: &str| {
+        let found = settings.iter().find(|s| s.setting.declaration.name == name);
+        found.is_some_and(|s| s.setting.current == Value::Text("on".into()))
+    };
+    let mut variant = entry.system().for_role(role);
+    variant.rules.retain(|part| applies(&part.id, on));
+    variant.package.elements.retain(|element| applies(&element.id, on));
     let agents = if matches!(role, Role::Executor | Role::Center) {
         agents(&variant)?
     } else {
@@ -122,13 +134,20 @@ fn agents(system: &System) -> Result<Vec<SubRole>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::draft_in;
+    use crate::declaredlog::override_setting;
+    use crate::projectlife::switch_project_system;
     use crate::testdir::TestDir;
     use kapel_core::core::Core;
+    use kapel_env::change::Actor;
     use kapel_env::class::{Class, Topic};
     use kapel_env::package::{Package, Version};
     use kapel_journal::Who;
+    use kapel_project::card::{ProjectKind, register};
+    use kapel_project::registry::registration_event;
     use kapel_system::content::Part;
     use kapel_system::record::Author;
+    use serde_json::json;
 
     fn part(id: &str, location: &str, body: &str) -> Part {
         Part {
@@ -205,6 +224,10 @@ mod tests {
     }
 
     fn journal(core: &mut Core) -> Result<(), Box<dyn std::error::Error>> {
+        journal_of(core, system())
+    }
+
+    fn journal_of(core: &mut Core, system: System) -> Result<(), Box<dyn std::error::Error>> {
         let who = Who {
             role: Role::Center,
             session: Some("s7".into()),
@@ -212,7 +235,7 @@ mod tests {
             model: None,
         };
         let author = Author::new(who).map_err(|e| format!("{e:?}"))?;
-        let made = SystemStore::default().create(system(), &author);
+        let made = SystemStore::default().create(system, &author);
         let event = made.map_err(|e| format!("{e:?}"))?;
         let seq = core.next_seq()?;
         core.append(event.into_event(seq, "kapel"))?;
@@ -224,7 +247,7 @@ mod tests {
         let dir = TestDir::new("systemgift", "gift")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         journal(&mut core)?;
-        let gift = |role| system_gift(core.events_after(0), "web", role);
+        let gift = |role| system_gift(core.events_after(0), "p", "web", role);
 
         let executor = gift(Role::Executor)?;
         assert_eq!(
@@ -259,15 +282,72 @@ mod tests {
     }
 
     #[test]
+    fn rules_of_a_setting_that_is_off_are_left_out_of_the_prompt() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("systemgift", "optional")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let mut web = system();
+        web.rules.push(part("telemetry-traces", "rules", "write traces"));
+        web.package
+            .elements
+            .push(element("llm-output", ElementKind::Rule, true));
+        let declaration = "name = 'llm_app'\ngroup = 'net'\ndomain = { values = ['off', 'on'] }\n\
+                           default = 'off'\nreason = 'none'";
+        web.package.elements.push(Element {
+            text: declaration.into(),
+            ..element("llm_app", ElementKind::Setting, true)
+        });
+        journal_of(&mut core, web.clone())?;
+        let owner = Who {
+            role: Role::Owner,
+            session: Some("s1".into()),
+            env: None,
+            model: None,
+        };
+        let card = register(1, "p", ProjectKind::New, &web.package).map_err(|e| format!("{e:?}"))?;
+        core.record(registration_event(&card, owner.clone())?)?;
+        switch_project_system(&mut core, "p", owner, "web")?;
+        let prompt = |core: &Core| system_gift(core.events_after(0), "p", "web", Role::Executor).map(|g| g.prompt);
+        let off = prompt(&core)?;
+        assert!(
+            !off.contains("llm-output") && !off.contains("telemetry-traces"),
+            "{off}"
+        );
+
+        let all = effective_settings(core.events_after(0), "p")?;
+        let settings: Vec<_> = all.into_iter().map(|e| e.setting).collect();
+        let on = Value::Text("on".into());
+        override_setting(
+            &mut core,
+            "p",
+            &settings,
+            "llm_app",
+            on,
+            &Actor::Center,
+            "calls a model",
+        )?;
+        let with = prompt(&core)?;
+        assert!(
+            with.contains("text of llm-output") && !with.contains("telemetry-traces"),
+            "{with}"
+        );
+
+        let broken = json!({"level": "project", "name": "llm_app", "was": "off", "became": "on",
+            "who": "center", "why": "again"});
+        core.record(draft_in("p", "declared_setting_changed", Role::Center, None, broken))?;
+        assert!(prompt(&core).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn an_unknown_system_gives_nothing_and_a_broken_event_is_an_error() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("systemgift", "faults")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         journal(&mut core)?;
-        let unknown = system_gift(core.events_after(0), "docs", Role::Executor);
+        let unknown = system_gift(core.events_after(0), "p", "docs", Role::Executor);
         assert_eq!(unknown, Ok(SessionGift::default()));
         // The same creation once more is a duplicate the replay refuses.
         journal(&mut core)?;
-        assert!(system_gift(core.events_after(0), "web", Role::Executor).is_err());
+        assert!(system_gift(core.events_after(0), "p", "web", Role::Executor).is_err());
         Ok(())
     }
 
