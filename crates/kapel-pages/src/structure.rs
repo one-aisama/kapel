@@ -364,14 +364,21 @@ mod tests {
         let plan = kapel_plan::parse_plan(&text).map_err(|e| format!("{e:?}"))?;
         let shown = |core: &Core| {
             let page = structure(&plan, "p", core.events_after(0));
-            page.parts[0].works[0].word.clone()
+            let work = &page.parts[0].works[0];
+            (work.id.clone(), work.word.clone())
         };
-        assert_eq!(shown(&core), None);
-        for (outcome, reason) in [("override", "first"), ("override", "second"), ("defer", "later")] {
-            give(&mut core, &plan, "p", "U-1", outcome, reason, Some("n"), 1).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(shown(&core), ("U-1".to_string(), None));
+        for reason in ["first", "second"] {
+            give(&mut core, &plan, "p", "U-1", "override", reason, Some("n"), 1).map_err(|e| format!("{e:?}"))?;
         }
         drop(core);
-        assert_eq!(shown(&Core::open(&journal)?), Some("second".to_string()));
+        let mut core = Core::open(&journal)?;
+        assert_eq!(shown(&core), ("U-1".to_string(), Some("second".to_string())));
+        give(&mut core, &plan, "p", "U-1", "defer", "later", Some("n"), 1).map_err(|e| format!("{e:?}"))?;
+        drop(core);
+        // The held item keeps the latest override, not the later defer.
+        let held = ("P-1".to_string(), Some("second".to_string()));
+        assert_eq!(shown(&Core::open(&journal)?), held);
         Ok(())
     }
 
