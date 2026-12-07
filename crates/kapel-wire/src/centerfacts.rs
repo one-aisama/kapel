@@ -25,7 +25,7 @@ set withdraw_item true to ask to withdraw the item of this unit.
 ";
 
 /// The kinds of events about a unit that the center reads.
-const KINDS: [&str; 19] = [
+const KINDS: [&str; 20] = [
     "executor_question",
     "executor_question_answered",
     "gate_result",
@@ -45,6 +45,7 @@ const KINDS: [&str; 19] = [
     "cut_finer_due",
     "unit_stuck",
     "view_redirected",
+    "gate_step_output",
 ];
 /// The kinds journaled under a fixed project name: the project of such an event is not compared.
 const FIXED_PROJECT: [&str; 4] = [
@@ -55,6 +56,22 @@ const FIXED_PROJECT: [&str; 4] = [
 ];
 const LAST_EVENTS: usize = 20;
 const LINE_CHARS: usize = 2000;
+
+/// The line of one event, at most LINE_CHARS long; a step output loses its front, so that its end stays.
+fn event_line(e: &Event) -> String {
+    let mut data = e.data.clone().unwrap_or_default();
+    loop {
+        let line = format!("{} {data}", e.kind);
+        let over = line.chars().count().saturating_sub(LINE_CHARS);
+        let output = data["output"].as_str().unwrap_or_default();
+        if over == 0 || e.kind != "gate_step_output" || output.is_empty() {
+            return line.chars().take(LINE_CHARS).chain(['\n']).collect();
+        }
+        // JSON writes a character as at most 6, so this drops at most a few characters more than needed.
+        let kept: String = output.chars().skip(over.div_ceil(6)).collect();
+        data["output"] = Value::String(kept);
+    }
+}
 
 /// One line for each of the last events about the unit, in journal order.
 fn journal_lines(events: &[Recorded], project: &str, unit: &str) -> String {
@@ -72,15 +89,7 @@ fn journal_lines(events: &[Recorded], project: &str, unit: &str) -> String {
         named && KINDS.contains(&kind) && (e.project == project || FIXED_PROJECT.contains(&kind))
     };
     let back = events.iter().rev().map(Recorded::event);
-    let mut lines: Vec<String> = back
-        .filter(about)
-        .take(LAST_EVENTS)
-        .map(|e| {
-            let data = e.data.as_ref().unwrap_or(&Value::Null);
-            let line = format!("{} {data}", e.kind);
-            line.chars().take(LINE_CHARS).chain(['\n']).collect()
-        })
-        .collect();
+    let mut lines: Vec<String> = back.filter(about).take(LAST_EVENTS).map(event_line).collect();
     lines.reverse();
     lines.concat()
 }
@@ -405,6 +414,29 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
         let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
         let section = format!("Code: /code\n\n## What the journal says\n{got}\n## Answer\n");
         assert!(text.contains(&section));
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_gate_step_shows_its_step_and_the_end_of_its_output() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = TestDir::new("centerfacts", "stepoutput")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        let output = format!("{}the last words", "noise\n".repeat(1000));
+        let data = json!({"step": "clippy", "exit": 101, "output": output});
+        core.record(draft_in("mine", "gate_step_output", Role::Program, Some("U-1"), data))?;
+        let plan = kapel_plan::parse_plan(PLAN).map_err(|e| format!("{e:?}"))?;
+        let case = Case {
+            unit: "U-1".to_string(),
+            kind: CaseKind::Stuck,
+            seq: 1,
+        };
+        let text = case_prompt(core.events_after(0), "mine", &plan, &case, &[], "/code");
+        let line = text
+            .lines()
+            .find(|l| l.starts_with("gate_step_output "))
+            .ok_or("no line")?;
+        assert!(line.ends_with(r#"the last words","step":"clippy"}"#), "{line}");
+        assert!((1900..=LINE_CHARS).contains(&line.chars().count()), "{line}");
         Ok(())
     }
 
