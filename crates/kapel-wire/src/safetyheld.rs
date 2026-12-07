@@ -16,7 +16,7 @@ pub const SAFETY_NET_HELD: &str = "safety_net_held";
 
 /// True unless the effective setting safety_nets of the project is off; settings that cannot be read
 /// keep the holds.
-pub(crate) fn safety_nets_on(events: &[Recorded], project: &str) -> bool {
+pub fn safety_nets_on(events: &[Recorded], project: &str) -> bool {
     let off = Declared::Text("off".into());
     effective_settings(events, project).map_or(true, |all| {
         !all.iter()
