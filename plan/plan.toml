@@ -35604,7 +35604,7 @@ what = """setup.py is never run to learn dependencies. The dependency checks rea
 id = "U-3221"
 item = "P-089"
 title = "The nothing-to-analyse item offers only switching the check off"
-deps = ["U-3138"]
+deps = ["U-3251"]
 files = ["templates/default-system/checks/static_analysis.sh", "templates/default-system/checks/dependency_audit.sh", "templates/default-system/checks/dependency_age.sh", "crates/kapel/src/defaultsystem.rs", "crates/kapel-env/src/toolneed.rs", "crates/kapel/src/wire_toolmiss.rs", "crates/kapel-pages/src/notices.rs", "crates/kapel-pages/src/answer.rs", "crates/kapel-tui/src/pages/notices.rs"]
 size = 90
 check = "cargo test -p kapel-pages"
@@ -35915,3 +35915,25 @@ files = ["crates/kapel/src/wire_register.rs"]
 size = 30
 check = "cargo test -p kapel"
 what = """The wire_register module still formats the registration, folders, project life and journal systems errors with the Debug format, so the owner can read internal names. All of these have Display texts now: use them. A test asserts one refusal in words."""
+
+# ---------- cut of U-3138 by the center: over size: 164 added lines against 150. U-3138 dropped; its draft is on unit/U-3138.
+
+[[unit]]
+id = "U-3250"
+item = "P-089"
+title = "Find the units at the gate whose missing tool the owner answered"
+deps = ["U-3137"]
+files = ["crates/kapel/src/toolregate.rs", "crates/kapel/src/lib.rs"]
+size = 80
+check = "cargo test -p kapel toolregate"
+what = """New module crates/kapel/src/toolregate.rs (declared pub in lib.rs): only the function that tells whether the owner answered a tool of the unit's latest gate_tool_missing events and no gate was queued again since that answer (event kind gate_queued_again), with tests over journal events: unanswered, answered, already queued again, another project or unit. Draft: the dropped unit's code is on branch unit/U-3138 (`git show unit/U-3138:crates/kapel/src/toolregate.rs`); take only this part."""
+
+[[unit]]
+id = "U-3251"
+item = "P-089"
+title = "The owner's answer on a missing tool runs the waiting gates again"
+deps = ["U-3250"]
+files = ["crates/kapel/src/toolregate.rs", "crates/kapel/src/feed.rs"]
+size = 100
+check = "cargo test -p kapel toolregate"
+what = """In crates/kapel/src/toolregate.rs add queue_answered: for each unit at the gate that the function of the previous part names, note gate_queued_again, make it running under a new line run and hand the same handed-in commit with its recorded review answer to the reviews, so the usual gate path settles it; call it from feed.rs once recovery is done. Test: after the answer the unit gets a new gate run. Draft: the dropped unit's code is on branch unit/U-3138 (`git show unit/U-3138:crates/kapel/src/toolregate.rs`); take only this part."""
