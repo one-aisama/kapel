@@ -33431,3 +33431,162 @@ files = ["crates/kapel/src/viewrebase.rs"]
 size = 90
 check = "cargo test -p kapel viewrebase"
 what = """R-028: a requirement change that is not a confirmed view change makes no baseline unless the command line is run. The re-baseline desk also starts when a baseline exists, the requirements text differs from the last baseline's and the requirements file has no uncommitted change in git (so a file being edited is not reviewed): what = `requirements changed`, why = the subject of the last commit that touched the file. A pending confirmed view keeps its own what and why. The same text is tried once, as now. Test: a committed edit gives baseline two with that why; an uncommitted edit gives none."""
+
+# Item added by a sub-center for the center: SC-153: follow-ups of SC-144 and SC-147
+[[item]]
+id = "P-094"
+title = "Follow-ups of the new project path and center paths"
+parent = ["R-087", "R-090"]
+wave = 3
+
+# ---------- units added by a sub-center for item P-094: SC-153: follow-ups of SC-144 and SC-147
+
+[[unit]]
+id = "U-3023"
+item = "P-094"
+title = "A red gate step with unreadable output is still told"
+deps = []
+files = ["crates/kapel/src/findingsjournal.rs", "crates/kapel/src/gatenotice.rs"]
+size = 45
+check = "cargo test -p kapel"
+what = """In tell_ends (findingsjournal) a step that ended red or with no result is skipped when its kept output cannot be read, so no event and no notification follow. Send it all the same, with a text in place of the output saying that the output of the step could not be read, so gate_step_output is journaled and the owner notification is raised. Test: a red step with no output file (and one whose output is not a regular file) raises the notification with that text."""
+
+[[unit]]
+id = "U-3024"
+item = "P-094"
+title = "A different failure of the same gate step is told again"
+deps = ["U-3023"]
+files = ["crates/kapel/src/gatenotice.rs"]
+size = 90
+check = "cargo test -p kapel"
+what = """gatenotice::tell raises one notification per project, unit and step, ever. Keep that for the same failure, and tell a different failure of the same step again. The notification id gets a stable fingerprint of the failure (the fingerprint must not depend on the Rust version; no new dependency is needed): the sorted names of the failing tests when the output names them (cargo lines 'test NAME ... FAILED', the indented names of a 'failures:' block, lines 'test-outcome: NAME | fail'); otherwise whether it was red or no result plus the shown last lines with every word that holds a digit dropped, so timings, commit ids and folder numbers do not make a repeat look new. Tests: the same failure with another timing is told once; other failing tests are told again; a failure seen earlier is not told a third time. Applies to the Skeleton step notification too."""
+
+[[unit]]
+id = "U-3025"
+item = "P-094"
+title = "The sub-center prompt names AskUserQuestion as not callable"
+deps = []
+files = ["crates/kapel-wire/src/subcenterhandoff.rs"]
+size = 10
+check = "cargo test -p kapel-wire"
+what = """The common rules in the sub-center hand-over text must say that the sub-center may not call AskUserQuestion (it goes to the center instead). Extend the existing prompt test."""
+
+[[unit]]
+id = "U-3026"
+item = "P-094"
+title = "A system counter declares what it counts and over which window"
+deps = []
+files = ["crates/kapel-system/src/counterbody.rs", "crates/kapel-system/src/lib.rs", "crates/kapel-system/src/system.rs", "crates/kapel-system/src/edit.rs", "crates/kapel-system/src/authored.rs", "crates/kapel/src/systemprompt.rs"]
+size = 100
+check = "cargo test -p kapel-system -p kapel"
+what = """R-090. The TOML body of a system counter part must declare, besides threshold and action: event (the journal event kind it counts, not blank), an optional filter (a table of event data keys to the string values they must have) and window_days (0 means the whole journal). Put the parsed body in a new public module counterbody of kapel-system with a parse function that returns the refusal reason; check_counter uses it. Replay of stored systems stays unchecked. Update the example counter of the system prompt, its text and every test body to the new form. Tests: a body without event or window_days is refused; a full one with a filter is read."""
+
+[[unit]]
+id = "U-3027"
+item = "P-094"
+title = "The shipped system and restore run the counter check"
+deps = ["U-3026"]
+files = ["crates/kapel-system/src/shipped.rs", "crates/kapel-system/src/restore.rs", "crates/kapel-system/src/store.rs"]
+size = 70
+check = "cargo test -p kapel-system"
+what = """R-090. shipped::created and SystemStore::restore_previous do not run check_counter. Both must refuse a counter that is not complete (the shipped record through the same store error as creation; restore with a refusal that names the counter, leaving the store unchanged). Replay of stored journals must still not check counters. Tests for both refusals."""
+
+[[unit]]
+id = "U-3028"
+item = "P-094"
+title = "The program counts system counters and records a reached threshold"
+deps = ["U-3026"]
+files = ["crates/kapel-wire/src/systemcounters.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-090. New module systemcounters in kapel-wire: for each counter of the project's current system whose body parses (kapel-system counterbody; others are skipped), count the project's journal events of the declared kind whose data matches the filter, that are inside the window (window_days back from a given now in milliseconds, 0 = all) and later than the last counter_reached of this counter. At the threshold record one counter_reached event with data counter (the id prefixed 'system:'), threshold, count, action, to = center, result = due. Use kapel-env Counter/countersignal where it fits; nothing goes to the owner's inbox. Tests: below threshold nothing; at threshold one record; repeated call records nothing; old events outside the window and non-matching data are not counted."""
+
+[[unit]]
+id = "U-3029"
+item = "P-094"
+title = "A reached system counter is a center case with its action"
+deps = ["U-3028"]
+files = ["crates/kapel-wire/src/centercase.rs", "crates/kapel-wire/src/centerfacts.rs", "crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/centerapply.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """R-090. A counter_reached event with result = due becomes an open center case (a new case kind, for example counter_due) until handled, like the refused counter case. Its case text names the counter, the count, the threshold and the recorded action, and asks the center to carry the action out. The center's answer closes the case the same way it closes a refused counter case. No inbox item for the owner. Tests: the case appears with the action in its text and is closed by an answer."""
+
+[[unit]]
+id = "U-3030"
+item = "P-094"
+title = "The core counts system counters before it picks a center case"
+deps = ["U-3029"]
+files = ["crates/kapel/src/centerdesk.rs"]
+size = 60
+check = "cargo test -p kapel"
+what = """R-090. Call the kapel-wire systemcounters count for the project in the center desk before it reads the open cases, so a reached threshold is recorded and becomes a case by itself. A failure of the count is written to stderr and does not stop the desk. Test through the desk: events at the threshold of a counter of the current system produce the counter_reached record."""
+
+[[unit]]
+id = "U-3031"
+item = "P-094"
+title = "The center may name the project's own code rules in a violation"
+deps = []
+files = ["crates/kapel/src/wire_rules.rs", "crates/kapel-wire/src/centeracts.rs"]
+size = 90
+check = "cargo test -p kapel -p kapel-wire"
+what = """R-087. The center path accepts only rule ids of the project's system. When the code rules are checked at start (check_rules in wire_rules), journal the ids of the rules that come from the project's code_rules files (not the built-in ones) in an event project_code_rules, only when the list differs from the last recorded one (an empty list is recorded only after a non-empty one). violated_once in centeracts adds the ids of the last such event of the project to the known ids. Tests: the event is written once; a violation of an own rule is accepted; an unknown id is still refused and the list of known ids names the own ones."""
+
+[[unit]]
+id = "U-3032"
+item = "P-094"
+title = "Refused check marks and violations are told in plain words"
+deps = ["U-3031"]
+files = ["crates/kapel-env/src/helpcount.rs", "crates/kapel-env/src/violation.rs", "crates/kapel-env/src/change.rs", "crates/kapel-env/src/declaredchange.rs", "crates/kapel-wire/src/helpwire.rs", "crates/kapel-wire/src/declaredlog.rs", "crates/kapel-wire/src/centeracts.rs", "crates/kapel-pages/src/helpaction.rs"]
+size = 100
+check = "cargo test -p kapel-env -p kapel-wire -p kapel-pages"
+what = """Refusal texts that the owner or the center reads must use plain words, never Debug names such as MoreMarksThanTriggers or OwnerWordRequired. Give Display to MarkError, ViolationError and HelpError (and fix any Display of the declared setting refusal or the guard change error that prints Debug names), and use it in helpaction and in centeracts instead of the Debug format. Tests assert the texts in words and that no variant name appears."""
+
+[[unit]]
+id = "U-3033"
+item = "P-094"
+title = "Refused owner words and answers are told in plain words"
+deps = ["U-3032"]
+files = ["crates/kapel-word/src/word.rs", "crates/kapel-word/src/inbox.rs", "crates/kapel-wire/src/itemoutcome.rs", "crates/kapel-pages/src/answer.rs", "crates/kapel-pages/src/ownerword.rs", "crates/kapel-pages/src/planoutcome.rs", "crates/kapel-pages/src/stepword.rs", "crates/kapel-pages/src/declared.rs"]
+size = 100
+check = "cargo test -p kapel-word -p kapel-wire -p kapel-pages"
+what = """Refusals shown to the owner must use plain words, never Debug names such as OwnerWordRequired. Give Display to the errors of kapel-word (word and inbox errors) that reach a refusal, and use it in the answer, ownerword, planoutcome, stepword and declared pages instead of the Debug format (also the step name in 'waits for no word', and the item outcome error). A test per refusal family asserts the words."""
+
+[[unit]]
+id = "U-3034"
+item = "P-094"
+title = "Refused remarks, withdrawals and view changes are told in plain words"
+deps = ["U-3033", "U-3029"]
+files = ["crates/kapel-wire/src/owneritems.rs", "crates/kapel-wire/src/withdraw.rs", "crates/kapel-wire/src/status.rs", "crates/kapel-wire/src/centerapply.rs", "crates/kapel-pages/src/remarkaction.rs", "crates/kapel-pages/src/withdrawunit.rs", "crates/kapel-pages/src/viewaction.rs"]
+size = 100
+check = "cargo test -p kapel-wire -p kapel-pages"
+what = """Refusals shown to the owner must use plain words, never Debug names. Give Display to the errors behind the remark, unit withdrawal and view change pages (owner item, withdrawal, move record, center apply errors as far as they reach a refusal) and use it in remarkaction, withdrawunit and viewaction instead of the Debug format. Tests assert the words."""
+
+[[unit]]
+id = "U-3035"
+item = "P-094"
+title = "System errors have plain word texts"
+deps = ["U-3027"]
+files = ["crates/kapel-system/src/system.rs", "crates/kapel-system/src/store.rs", "crates/kapel-system/src/replay.rs", "crates/kapel-system/src/record.rs", "crates/kapel-wire/src/systemword.rs"]
+size = 100
+check = "cargo test -p kapel-system -p kapel-wire"
+what = """Give Display with plain words (naming the system, part or rule concerned, never Debug names) to SystemError, StoreError, ReplayError and AuthorError of kapel-system and to LiveError of the kapel-wire systemword module; nested errors are told in words too. Tests assert the texts."""
+
+[[unit]]
+id = "U-3036"
+item = "P-094"
+title = "Refused system actions are told in plain words"
+deps = ["U-3035", "U-3034"]
+files = ["crates/kapel-pages/src/systemactions.rs", "crates/kapel-pages/src/backend.rs", "crates/kapel-pages/src/create.rs", "crates/kapel-pages/src/norms.rs", "crates/kapel-pages/src/connect.rs", "crates/kapel-pages/src/systempage.rs", "crates/kapel-pages/src/envpage.rs", "crates/kapel/src/pagescreation.rs"]
+size = 80
+check = "cargo test -p kapel-pages -p kapel"
+what = """Use the plain word texts of the system errors in every refusal or notice the owner sees: systemactions, backend, create, norms, connect, systempage and envpage pages and the connection and system messages of pagescreation, instead of the Debug format. A test asserts one refusal in words."""
+
+[[unit]]
+id = "U-3037"
+item = "P-094"
+title = "A failed gift upload to a Windows device names the gift file"
+deps = []
+files = ["crates/kapel/src/ownersessionssh.rs", "crates/kapel/src/pagescreationssh.rs", "crates/kapel/src/remotelaunch.rs"]
+size = 70
+check = "cargo test -p kapel"
+what = """When the upload of the files of a Windows session fails, the owner reads 'the upload of the launcher failed' even when a gift file failed. The failure text must name the file that failed (its file name only, no ssh output where it is hidden today): the gift file for a gift, the launcher for the launcher. Apply to owner sessions and creation sessions. Tests against the stand-in ssh."""
