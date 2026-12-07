@@ -124,6 +124,50 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn the_sbom_script_reads_uv_lock_without_the_project_itself() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("kapel-sbom-uv-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;
+        let lock = r#"version = 1
+
+[[package]]
+name = "app"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "anyio" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "anyio" }]
+
+[[package]]
+name = "workspace-root"
+version = "0.2.0"
+source = { virtual = "." }
+
+[[package]]
+name = "anyio"
+version = "4.4.0"
+source = { registry = "https://pypi.org/simple" }
+"#;
+        std::fs::write(dir.join("uv.lock"), lock).map_err(|x| x.to_string())?;
+        std::fs::write(dir.join("requirements.txt"), "other==1.0\n").map_err(|x| x.to_string())?;
+        let out = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(CHECKS[0].1)
+            .current_dir(&dir)
+            .output()
+            .map_err(|x| x.to_string())?;
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "file: sbom.json");
+        let bom = std::fs::read_to_string(dir.join("sbom.json")).map_err(|x| x.to_string())?;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(bom.contains("\"name\": \"anyio\", \"version\": \"4.4.0\""), "{bom}");
+        assert_eq!(bom.matches("\"type\": \"library\"").count(), 1, "{bom}");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn only_a_committed_lock_file_is_checked() -> Result<(), String> {
         let dir = std::env::temp_dir().join(format!("kapel-locked-{}", std::process::id()));
         std::fs::create_dir_all(&dir).map_err(|x| x.to_string())?;

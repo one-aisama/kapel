@@ -691,13 +691,17 @@ decision = { owner = { option = 0 } }"#,
 
     impl Dir {
         pub(crate) fn new(tag: &str) -> Result<Self, Box<dyn std::error::Error>> {
+            Self::of(tag, ProjectKind::New)
+        }
+
+        fn of(tag: &str, kind: ProjectKind) -> Result<Self, Box<dyn std::error::Error>> {
             let root = std::env::temp_dir().join(format!("kapel-wire-steps-{tag}-{}", std::process::id()));
             std::fs::create_dir_all(root.join(".kapel/template"))?;
             for (name, text) in FILES {
                 std::fs::write(root.join(name), text)?;
             }
             let mut journal = Journal::open(&root.join("journal.jsonl"))?;
-            let (_, event) = register_event(&[], "demo", ProjectKind::New, who())?.ok_or("registered")?;
+            let (_, event) = register_event(&[], "demo", kind, who())?.ok_or("registered")?;
             journal.append(event)?;
             Ok(Self(root, journal))
         }
@@ -1106,7 +1110,11 @@ decision = { owner = { option = 0 } }"#,
 
     /// A folder at the skeleton step with the committed skeleton and the project switched to a system of `elements`.
     #[cfg(target_os = "linux")]
-    fn skeleton_dir(tag: &str, elements: Vec<kapel_env::class::Element>) -> Result<(Dir, Vec<Recorded>), String> {
+    pub(crate) fn skeleton_dir(
+        tag: &str,
+        kind: ProjectKind,
+        elements: Vec<kapel_env::class::Element>,
+    ) -> Result<(Dir, Vec<Recorded>), String> {
         use crate::wire_skeleton::tests::commit_skeleton;
         use kapel_core::core::Core;
         use kapel_env::change::Actor;
@@ -1116,8 +1124,13 @@ decision = { owner = { option = 0 } }"#,
         use kapel_wire::projectlife::switch_project_system;
         use kapel_wire::systemword::{Asked, create_system};
         let e = |error: Box<dyn std::error::Error>| error.to_string();
-        let mut dir = Dir::new(tag).map_err(e)?;
-        walk(&mut dir, Step::Skeleton).map_err(e)?;
+        let mut dir = Dir::of(tag, kind).map_err(e)?;
+        let created = serde_json::json!({"seq": 0, "kind": "project_created", "project": "demo", "who": who()});
+        let created = serde_json::from_value(created).map_err(|e| e.to_string())?;
+        let before = Step::all().into_iter().take_while(|step| *step != Step::Skeleton);
+        for event in std::iter::once(created).chain(before.map(|step| step_event("demo", step, who()))) {
+            dir.1.append(event).map_err(|e| e.to_string())?;
+        }
         commit_skeleton(&dir.0, ["true", "true", "true"]).map_err(e)?;
         let mut core = Core::open(&dir.0.join("core.jsonl")).map_err(|e| format!("{e:?}"))?;
         for recorded in dir.events().map_err(e)? {
@@ -1175,7 +1188,7 @@ decision = { owner = { option = 0 } }"#,
                 text: format!("#kapel step: skeleton\n{command}"),
             };
             let elements = [("first", "test -f plan.toml"), ("second", command)].map(check).into();
-            let (dir, events) = skeleton_dir(&format!("step-check-{index}"), elements)?;
+            let (dir, events) = skeleton_dir(&format!("step-check-{index}"), ProjectKind::New, elements)?;
             let error = record_step(&dir.0, &events, who(), Step::Skeleton, &env("claude")).err();
             assert_eq!(error.is_none(), expected.is_empty(), "{error:?}");
             assert!(error.is_none_or(|error| error.contains(expected)));
@@ -1202,7 +1215,7 @@ decision = { owner = { option = 0 } }"#,
             (vec![signs("python", true), signs("go", true)], true),
         ];
         for (index, (elements, passes)) in cases.into_iter().enumerate() {
-            let (dir, events) = skeleton_dir(&format!("step-signs-{index}"), elements)?;
+            let (dir, events) = skeleton_dir(&format!("step-signs-{index}"), ProjectKind::New, elements)?;
             let file = dir.0.join(".kapel/project.toml");
             let text = std::fs::read_to_string(&file)?;
             std::fs::write(&file, format!("languages = [\"python\", \"go\"]\n{text}"))?;

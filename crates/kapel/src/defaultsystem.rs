@@ -589,11 +589,9 @@ mod tests {
         let (code, out) = audit("unset", "Cargo.lock", lock, None, "high")?;
         let note = "note: dependency audit not run: no advisory list prepared";
         assert_eq!((code, out), (69, format!("{note}\nmissing-tool: advisory-list\n")));
-        let bare_folder = audit("no-deps", "notes.txt", "x\n", None, "high")?;
-        assert_eq!(bare_folder, (0, String::new()));
         let own = "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n";
         let local_only = audit("local-only", "Cargo.lock", own, None, "high")?;
-        assert_eq!(local_only, (0, String::new()));
+        assert_eq!(local_only, (0, "note: 0 packages checked\n".to_string()));
         let (code, out) = audit("unreadable", "Cargo.lock", lock, Some("<missing>"), "high")?;
         assert_eq!((code, out.trim()), (1, "finding: - | advisory list unreadable"));
         let (code, out) = audit(
@@ -659,6 +657,9 @@ mod tests {
         if list == Some("<none>") {
             std::fs::write(dir.join("Cargo.lock"), "[[package]]\nname = \"mine\"\n").map_err(|x| x.to_string())?;
         }
+        if list == Some("<bare>") {
+            std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
+        }
         if list == Some("<uv>") {
             std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
             std::fs::write(dir.join("uv.lock"), UV_LOCK).map_err(|x| x.to_string())?;
@@ -713,7 +714,8 @@ mod tests {
         let (code, out) = age("nolist", None, None)?;
         let note = "note: dependency age not checked: no registry list prepared";
         assert_eq!((code, out), (69, format!("{note}\nmissing-tool: registry-list\n")));
-        assert_eq!(age("no-deps", Some("<none>"), None)?, (0, String::new()));
+        let no_deps = age("no-deps", Some("<none>"), None)?;
+        assert_eq!(no_deps, (0, "note: 0 packages checked\n".to_string()));
         let (code, out) = age("kept", Some("<kept>"), Some("2"))?;
         assert_eq!(code, 69);
         assert!(
@@ -737,6 +739,42 @@ mod tests {
         let want = "finding: ./package-lock.json:6 | fresh 2.0.0 is newer than 7 days\n";
         assert_eq!((code, out.as_str()), (1, want));
         assert_eq!(age("npm-unset", Some("<npm-unset>"), None)?.0, 69);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dependency_check_with_nothing_to_read_gives_no_result_and_says_why() -> Result<(), String> {
+        let note = "note: nothing to analyse: no Cargo.lock, uv.lock, package-lock.json or requirements*.txt";
+        let nothing = (69, format!("{note}\nmissing-tool: nothing-to-analyse\n"));
+        assert_eq!(audit("empty", "notes.txt", "x\n", None, "high")?, nothing);
+        assert_eq!(audit("empty-list", "notes.txt", "x\n", Some(""), "high")?, nothing);
+        assert_eq!(age("bare", Some("<bare>"), None)?, nothing);
+        for (name, file, text) in [
+            ("cargo", "Cargo.toml", "[dependencies]\nown = { path = \"../own\" }\n"),
+            ("py", "pyproject.toml", "[project]\ndependencies = []\n"),
+            ("npm-bare", "package.json", "{\"name\": \"x\", \"dependencies\": {}}\n"),
+        ] {
+            let (code, out) = audit(name, file, text, None, "high")?;
+            assert!(
+                code == 0 && out.starts_with("note: 0 packages checked"),
+                "{name}: {out}"
+            );
+        }
+        for (name, file, text) in [
+            ("cargo-dep", "Cargo.toml", "[dependencies]\nserde = \"1\"\n"),
+            ("cargo-table", "Cargo.toml", "[dependencies.serde]\nversion = \"1\"\n"),
+            (
+                "py-dep",
+                "pyproject.toml",
+                "[project]\ndependencies = [\n  \"flask\",\n]\n",
+            ),
+            ("npm-dep", "package.json", "{\"devDependencies\": {\"a\": \"^1\"}}\n"),
+        ] {
+            assert_eq!(audit(name, file, text, None, "high")?, nothing, "{name}");
+        }
+        let (code, out) = audit("counted", "requirements.txt", "flask==2.0.1\n", Some(""), "high")?;
+        assert_eq!((code, out.as_str()), (0, "note: 1 packages checked\n"));
         Ok(())
     }
 
@@ -832,7 +870,9 @@ mod tests {
         assert_eq!(analyse("locked", "Cargo.toml,Cargo.lock", cargo, &locked, "", 0)?.0, 0);
         let (code, out) = analyse("no-cargo", "Cargo.toml", "", "", "", 0)?;
         assert_eq!((code, out.contains("missing-tool: cargo-clippy")), (69, true));
-        assert_eq!(analyse("none", "notes.txt", cargo, "", wrong, 101)?, (0, String::new()));
+        let none = analyse("none", "notes.txt", cargo, "", wrong, 101)?;
+        let want = "note: nothing to analyse: no Cargo.toml, pyproject.toml, requirements.txt or package.json\n";
+        assert_eq!(none, (69, format!("{want}missing-tool: nothing-to-analyse\n")));
         let (code, out) = analyse("python", "pyproject.toml", "", "", "", 0)?;
         assert_eq!(code, 69);
         assert!(

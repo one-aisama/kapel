@@ -38,7 +38,8 @@ while read -r line; do
             'decision = { owner = { option = 0 } }' ;;
         *'step is \"Structure\"'*) put $t/structure.toml '[system_in_environment]' 'text = "user"' 'baseline = 1' \
             '[major_parts]' 'text = "core"' 'baseline = 1' ;;
-        *'step is \"Skeleton\"'*) put $t/skeleton.toml 'build = "true"' 'linter = "true"' 'tests = "true"' 'timeout = 60' ;;
+        *'step is \"Skeleton\"'*) put $t/skeleton.toml 'build = "true"' 'linter = "true"' 'tests = "true"' 'timeout = 60'
+            echo '{}' > package.json && put node_modules/.bin/eslint '#!/bin/sh' && chmod +x node_modules/.bin/eslint ;;
         *'step is \"Plan\"'*) put plan/plan.toml 'wave = 1' 'item = [{ id = "P-001", title = "t", parent = ["R-001"], wave = 1 }]' \
             'unit = [{ id = "U-001", item = "P-001", title = "t", what = "w", files = ["a.txt"], size = 10, check = "true" }]' ;;
         *'waits for the owner in Notifications'*) ;;

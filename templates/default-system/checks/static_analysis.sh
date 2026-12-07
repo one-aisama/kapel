@@ -53,6 +53,11 @@ rust_stack() {
   printf '%s\n' "$out" | sed -nE 's/^([^:[:space:]]+):([0-9]+):[0-9]+: (.*)$/finding: \1:\2 | \3/p'
   [ "$code" -eq 0 ] || found=1
 }
+if [ ! -f Cargo.toml ] && [ ! -f pyproject.toml ] && [ ! -f requirements.txt ] && [ ! -f package.json ]; then
+  echo 'note: nothing to analyse: no Cargo.toml, pyproject.toml, requirements.txt or package.json'
+  [ -z "$KAPEL_TOOL_REPORT" ] || echo "missing-tool: nothing-to-analyse" >>"$KAPEL_TOOL_REPORT"
+  exit 69
+fi
 [ -f Cargo.toml ] && rust_stack
 if [ -f pyproject.toml ] || [ -f requirements.txt ]; then python_stack; fi
 [ -f package.json ] && typescript_stack
