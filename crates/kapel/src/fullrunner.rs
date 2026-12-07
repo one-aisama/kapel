@@ -12,7 +12,7 @@ use kapel_merge::bisect::{BisectError, Guilty};
 use kapel_metrics::settings::Settings;
 use kapel_model::RunOutcome;
 use kapel_runs::local::{GateRun, Limiter, Step};
-use kapel_runs::run::{Requirements, RunId, RunKind};
+use kapel_runs::run::{RunId, RunKind};
 use kapel_wire::buildloop::Signal;
 use kapel_wire::fullrun::{
     FullRuns, fold, full_run_no_result, snapshot_green, snapshot_red, snapshot_taken, snapshot_unreproduced,
@@ -33,6 +33,7 @@ use crate::remoteclone::RemoteRepo;
 use crate::retryfit::place_fit;
 use crate::retryplace::{SplitRun, device_name, run_split_gate};
 use crate::rollbackjob::{gave_no_result, settle_rollback, spawn_rollback};
+use crate::runneeds::needs_of_all;
 use crate::suite::{Suites, unrun};
 use crate::wire_guard::record_full_crashes;
 use crate::wire_toolmiss::record_missing_tools;
@@ -226,13 +227,9 @@ impl FullRunner {
             let folder = parts.units.join(format!("bisect-{number}-{}", std::process::id()));
             let waited = Arc::new(AtomicBool::new(false));
             let tries = bisect_tries(core, &parts.project.name, number);
-            let place = place_fit(
-                &self.fleet,
-                local_os(),
-                tries,
-                self.capacity.as_ref(),
-                &Requirements::default(),
-            );
+            let merged = runs.since_green.iter().map(|(merge, _)| &merge.0);
+            let needs = needs_of_all(&parts.plan, merged);
+            let place = place_fit(&self.fleet, local_os(), tries, self.capacity.as_ref(), &needs);
             let device = device_name(place.as_deref());
             let run = noted(gaterun::begin_bisect(core, &parts.project.name, device));
             let thread = spawn_bisect(
@@ -279,13 +276,8 @@ impl FullRunner {
         if done >= device_loss_retries(core.events_after(0), &parts.project.name) {
             return false;
         }
-        let next = place_fit(
-            &self.fleet,
-            local_os(),
-            done + 1,
-            self.capacity.as_ref(),
-            &Requirements::default(),
-        );
+        let needs = needs_of_all(&parts.plan, &others_than(runs, unit));
+        let next = place_fit(&self.fleet, local_os(), done + 1, self.capacity.as_ref(), &needs);
         let data = json!({"snapshot": number, "try": done + 1});
         let mut event = program_event(parts, "rollback_retried", unit, data);
         event.device = Some(device_name(next.as_deref()).to_owned());
@@ -309,15 +301,9 @@ impl FullRunner {
         change: String,
     ) {
         let tries = rollback_tries(core, &parts.project.name, number);
-        let place = place_fit(
-            &self.fleet,
-            local_os(),
-            tries,
-            self.capacity.as_ref(),
-            &Requirements::default(),
-        );
-        let merged = runs.since_green.iter().map(|(merge, _)| merge.0.clone());
-        let others: Vec<String> = merged.filter(|other| *other != unit).collect();
+        let others = others_than(runs, &unit);
+        let needs = needs_of_all(&parts.plan, &others);
+        let place = place_fit(&self.fleet, local_os(), tries, self.capacity.as_ref(), &needs);
         // The plan check of the guilty unit must not judge its own revert, even when the unit is done.
         let mut plan = parts.plan.clone();
         plan.units.retain(|other| other.id != unit);
@@ -392,6 +378,12 @@ impl FullRunner {
     }
 }
 
+/// The units merged since the last green snapshot, less `unit`: what the gate of its revert covers.
+fn others_than(runs: &FullRuns, unit: &str) -> Vec<String> {
+    let merged = runs.since_green.iter().map(|(merge, _)| merge.0.clone());
+    merged.filter(|other| other != unit).collect()
+}
+
 /// The outcome of the gate of a checked revert; no result when no gate gave one.
 fn revert_outcome(ran: &Ran) -> RunOutcome {
     match &ran.result {
@@ -419,7 +411,8 @@ fn start(
     let (repo, folder, limiter) = (parts.repo.clone(), parts.units.join(name), parts.limiter.clone());
     let project = parts.project.name.clone();
     let run = next_run_id(core.events_after(0));
-    let remote = place_fit(fleet, local_os(), tries, capacity, &Requirements::default());
+    let needs = needs_of_all(&parts.plan, &units);
+    let remote = place_fit(fleet, local_os(), tries, capacity, &needs);
     let device = device_name(remote.as_deref());
     let kind = full_kind(core, &project);
     if let Err(error) = record_full_run_started_on(core, &project, run, number, kind, device) {
