@@ -665,6 +665,14 @@ mod tests {
             let manifest = "[dependency-groups]\ndev = [\"pytest\"]\n";
             std::fs::write(dir.join("pyproject.toml"), manifest).map_err(|x| x.to_string())?;
         }
+        if list.is_some_and(|l| l.starts_with("<setup")) {
+            std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
+            std::fs::write(dir.join("setup.py"), "raise SystemExit(1)\n").map_err(|x| x.to_string())?;
+        }
+        if list == Some("<setup-cfg>") {
+            let cfg = "[options]\ninstall_requires =\n    flask>=2\n    # x\n\n    uvicorn[standard]\npython_requires = >=3\n";
+            std::fs::write(dir.join("setup.cfg"), cfg).map_err(|x| x.to_string())?;
+        }
         if list == Some("<uv>") {
             std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
             std::fs::write(dir.join("uv.lock"), UV_LOCK).map_err(|x| x.to_string())?;
@@ -798,6 +806,15 @@ mod tests {
         }
         let want = "note: 0 packages checked: no lock file, unchecked: pytest\n";
         assert_eq!(age("manifest", Some("<manifest>"), None)?, (0, want.to_string()));
+        let only = "note: dependencies declared only in setup.py\nmissing-tool: nothing-to-analyse\n";
+        let only = (69, only.to_string());
+        assert_eq!(audit("setup-py", "setup.py", "x\n", None, "high")?, only);
+        assert_eq!(age("setup-py", Some("<setup>"), None)?, only);
+        let want = "note: 0 packages checked: no lock file, unchecked: flask uvicorn\n";
+        assert_eq!(age("setup-cfg", Some("<setup-cfg>"), None)?, (0, want.to_string()));
+        let inline = "[options]\ninstall_requires = requests==2\n";
+        let want = "note: 0 packages checked: no lock file, unchecked: requests\n";
+        assert_eq!(audit("cfg", "setup.cfg", inline, None, "high")?, (0, want.to_string()));
         let (code, out) = audit("counted", "requirements.txt", "flask==2.0.1\n", Some(""), "high")?;
         assert_eq!((code, out.as_str()), (0, "note: 1 packages checked\n"));
         Ok(())
