@@ -218,10 +218,14 @@ impl CardSource for Sample {
             outcome: outcome.map(str::to_owned),
             check: None,
         };
+        let trigger = ProjectEvent {
+            check: Some("style".to_owned()),
+            ..event("09:42", "finished", "U-12", Some("green"))
+        };
         self.card.projects.contains_key(project).then(|| ProjectJournal {
             lines: vec![
                 event("09:10", "started", "U-12", None),
-                event("09:42", "finished", "U-12", Some("green")),
+                trigger,
                 event("10:05", "started", "U-13", None),
             ],
             older: true,
