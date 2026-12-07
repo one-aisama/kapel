@@ -33555,7 +33555,7 @@ what = """Refusals shown to the owner must use plain words, never Debug names su
 id = "U-3034"
 item = "P-094"
 title = "Refused remarks, withdrawals and view changes are told in plain words"
-deps = ["U-3033", "U-3029"]
+deps = ["U-3096", "U-3029"]
 files = ["crates/kapel-wire/src/owneritems.rs", "crates/kapel-wire/src/withdraw.rs", "crates/kapel-wire/src/status.rs", "crates/kapel-wire/src/centerapply.rs", "crates/kapel-pages/src/remarkaction.rs", "crates/kapel-pages/src/withdrawunit.rs", "crates/kapel-pages/src/viewaction.rs"]
 size = 100
 check = "cargo test -p kapel-wire -p kapel-pages"
@@ -34213,3 +34213,25 @@ files = ["crates/kapel/src/drive.rs"]
 size = 50
 check = "cargo test -p kapel"
 what = """R-098, R-051. In crates/kapel/src/drive.rs: when record_plan_file fails for a changed plan file, the driver keeps the change and tries the record again on a later turn instead of waiting for the next core start. Test the retry, and check in the existing driver test of the plan watch that plan_change events are recorded."""
+
+# ---------- cut of U-3033 by the center: over size. U-3033 dropped; its draft is on unit/U-3033.
+
+[[unit]]
+id = "U-3095"
+item = "P-094"
+title = "Owner word and inbox errors have plain word texts"
+deps = ["U-3032"]
+files = ["crates/kapel-word/src/word.rs", "crates/kapel-word/src/inbox.rs"]
+size = 100
+check = "cargo test -p kapel-word"
+what = """Give Display with plain words (never Debug names) to the word and record errors in kapel-word word.rs and to the inbox and answer errors in inbox.rs, with a word test per error family."""
+
+[[unit]]
+id = "U-3096"
+item = "P-094"
+title = "Refused owner words and answers are told in plain words"
+deps = ["U-3095"]
+files = ["crates/kapel-wire/src/itemoutcome.rs", "crates/kapel-pages/src/answer.rs", "crates/kapel-pages/src/ownerword.rs", "crates/kapel-pages/src/planoutcome.rs", "crates/kapel-pages/src/stepword.rs", "crates/kapel-pages/src/declared.rs"]
+size = 80
+check = "cargo test -p kapel-wire -p kapel-pages"
+what = """Give Display to the item outcome error and use the plain word texts in the answer, ownerword, planoutcome, stepword and declared pages instead of the Debug format (the step refusal uses the step label). Tests assert the words."""
