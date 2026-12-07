@@ -1,12 +1,13 @@
 //! What a sub-center starts with: the main center session it hangs under and its hand-over text (R-014, R-016).
 
 use crate::buildloop::SubcenterAsk;
+use crate::centerturn::main_center;
 use crate::session::registry_of;
 use kapel_core::core::{Core, CoreError};
 use kapel_journal::{Recorded, State};
 use kapel_model::Role;
 use kapel_plan::PlanFile;
-use kapel_sessions::{Registry, SessionRecord, SessionState, created_event};
+use kapel_sessions::{Registry, SessionRecord, created_event};
 
 const RULES: &str = "## Common rules
 - You only read and decide; the program carries your decisions out.
@@ -22,20 +23,12 @@ The units of your scope are listed below.
 - You were given no unit, so mcp__kapel__result is refused.
 ";
 
-/// The number of the project's main center: its latest unended center with no starter, else the free number of a new one.
+/// The number of the project's main center, else the free number of a new one.
 pub(crate) fn center_number(events: &[Recorded], project: &str) -> String {
-    let registry = Registry::from_events(events);
-    let created = events.iter().rev().map(Recorded::event);
-    let open = created
-        .filter(|e| e.kind == "session_created" && e.project == project)
-        .filter_map(|e| registry.get(e.who.session.as_deref()?))
-        .find(|entry| {
-            let main = entry.record.role == Role::Center && entry.record.started_by.is_none();
-            main && entry.project == project && !entry.state.is_some_and(SessionState::is_terminal)
-        });
-    if let Some(entry) = open {
-        return entry.record.number.clone();
+    if let Some(number) = main_center(events, project) {
+        return number;
     }
+    let registry = Registry::from_events(events);
     let base = format!("main-{project}");
     let mut number = base.clone();
     let mut suffix = 1_u64;

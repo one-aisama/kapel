@@ -186,7 +186,7 @@ mod tests {
         assert_eq!(kinds, ["session_start_rejected"]);
 
         let first = registry_of(&core).get("S-1").ok_or("no session S-1")?.record.clone();
-        // A later center without a starter becomes the main one until it ends; its number is then taken.
+        // A later center without a starter becomes the main one and stays it when ended: the placeholder is not used again.
         let later = SessionRecord {
             number: "main-q".into(),
             started_by: None,
@@ -202,7 +202,7 @@ mod tests {
             record_incoming(&mut core, &first, "p", &incoming)?;
             record_incoming(&mut core, &later, "p", &incoming)?;
         }
-        assert_eq!(center_number(core.events_after(0), "p"), "main-p");
+        assert_eq!(center_number(core.events_after(0), "p"), "main-q");
         assert_eq!(center_number(core.events_after(0), "q"), "main-q-2");
         let state = registry_of(&core).get("S-1").and_then(|entry| entry.state);
         assert_eq!(state, Some(SessionState::Finished));
@@ -210,6 +210,7 @@ mod tests {
         let started = StepOutcome::SubcenterStarted { session: "S-3".into() };
         assert_eq!(outcomes, [started]);
         assert_eq!(kinds, ["session_created", "session_started", "subcenter_scope"]);
+        assert_eq!(registry_of(&core).started_by("S-3"), Some("main-q"));
         Ok(())
     }
 }
