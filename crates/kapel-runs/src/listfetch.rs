@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use crate::host::Host;
 use crate::listcollect::collect;
-use crate::listdeps::{Dep, all_deps};
+use crate::listdeps::{Dep, Eco, all_deps};
 use crate::listosv::{advisory_lines, osv_ids, osv_query_body, osv_severity};
 use crate::listreg::{published_secs, registry_line, registry_url};
 use crate::prepare::{finish, isolated};
@@ -90,7 +90,8 @@ fn advisory_text(deps: &[Dep], fetch: &dyn Fn(Request) -> Option<String>) -> Opt
 
 fn registry_text(deps: &[Dep], fetch: &dyn Fn(Request) -> Option<String>) -> Option<String> {
     let mut text = String::new();
-    for dep in deps {
+    // The publish time of npm is not read yet: no page of its registry is asked for.
+    for dep in deps.iter().filter(|dep| dep.eco != Eco::Npm) {
         let page = fetch(Request::Get(registry_url(dep)))?;
         // A version missing from its page is left out: the age check then finds it missing.
         text.extend(published_secs(dep, &page).map(|secs| registry_line(dep, secs) + "\n"));
@@ -204,6 +205,19 @@ mod tests {
         let empty = folder("empty", &[("notes.txt", LOCK)]);
         let lists = fetch_lists(&empty, &empty, &fake);
         assert_eq!((lists.advisory, lists.registry), (None, None));
+    }
+
+    #[test]
+    fn an_npm_package_is_asked_of_the_advisories_only() {
+        let lock = r#"{"packages":{"node_modules/left-pad":{"version":"1.3.0"}}}"#;
+        let dir = folder("npm", &[("package-lock.json", lock)]);
+        let lists = fetch_lists(&dir, &dir, &|request| match request {
+            Request::Get(url) if !url.contains("vulns") => None,
+            other => fake(other),
+        });
+        let read = |path: Option<PathBuf>| path.and_then(|path| fs::read_to_string(path).ok());
+        assert_eq!(read(lists.advisory).as_deref(), Some("left-pad|1.3.0|low|RUSTSEC-1\n"));
+        assert_eq!(read(lists.registry).as_deref(), Some(""));
     }
 
     #[test]
