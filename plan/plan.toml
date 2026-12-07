@@ -36045,3 +36045,15 @@ files = ["crates/kapel/src/wire_register.rs"]
 size = 50
 check = "cargo test -p kapel wire_register"
 what = """In wire_register.rs apply_requests a failed register_project only goes to stderr. Raise one owner notification `cannot add <folder name>: <reason>` per command (the way gatenotice raises an item; the id holds the sequence number of the command; the folder's last name as the project, no full path in the text). Keep the print. Test that fails before: the refused command leaves one open item, also after a second apply."""
+
+# ---------- units added by a sub-center for item P-051: SC-156: review note of U-2514 (R-119 needs a real clock)
+
+[[unit]]
+id = "U-3262"
+item = "P-051"
+title = "A unit ages while the journal is quiet"
+deps = []
+files = ["crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/pick.rs", "crates/kapel/src/drive.rs"]
+size = 100
+check = "cargo test -p kapel-wire buildloop"
+what = """R-119. stick_idle takes the time of the journal's latest event as now, and drive sends Next only when the journal changes, so in a quiet journal no unit ever ages and a silent unit is never stuck. Give the loop the real time through the loop context or the core (never a constant; tests set it) and make the serving loop run the idle check also when nothing was journaled, at most once a minute. Write a test that fails before the change."""
