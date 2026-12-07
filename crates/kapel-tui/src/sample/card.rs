@@ -160,6 +160,10 @@ impl CardSource for Sample {
         Ok(())
     }
 
+    fn change_view(&mut self, project: &str, _text: &str) -> Result<(), Refusal> {
+        self.card.projects.get(project).map(|_| ()).ok_or(Refusal::NotFound)
+    }
+
     fn add_remark(&mut self, project: &str, work: &str, text: &str) -> Result<(), Refusal> {
         let parts = &mut self.card.projects.get_mut(project).ok_or(Refusal::NotFound)?.parts;
         let id = (1..)
