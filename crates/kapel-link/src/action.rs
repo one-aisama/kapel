@@ -221,6 +221,13 @@ pub enum Action {
         version: Option<String>,
         text: String,
     },
+    /// The owner reports that the text rule `rule` was broken at `place`; `text` says what happened (R-087).
+    ReportViolation {
+        project: String,
+        rule: String,
+        place: String,
+        text: String,
+    },
     /// The owner's changed view of a project, in their own words (R-046).
     ChangeView {
         project: String,
@@ -413,6 +420,12 @@ mod tests {
             Action::Remark {
                 project: s(),
                 version: Some(s()),
+                text: s(),
+            },
+            Action::ReportViolation {
+                project: s(),
+                rule: s(),
+                place: s(),
                 text: s(),
             },
             Action::ChangeView {
