@@ -41,6 +41,15 @@ impl Live {
         Ok(())
     }
 
+    /// Sends the owner's "did not help" mark on a check.
+    pub(super) fn mark_not_helped(&mut self, project: &str, check: &str, reason: &str) -> Result<(), Refusal> {
+        self.act(&Action::MarkNotHelped {
+            project: project.to_owned(),
+            check: check.to_owned(),
+            reason: reason.to_owned(),
+        })
+    }
+
     /// Sends the new view the owner asks for.
     pub(super) fn change_view(&mut self, project: &str, text: &str) -> Result<(), Refusal> {
         self.act(&Action::ChangeView {
@@ -142,6 +151,21 @@ mod tests {
         let down = LinkError::Transport { reason: String::new() };
         let (mut source, _) = live(Err(down.clone()), Err(down));
         assert_eq!(source.add_remark("p", "w", "x"), Err(Refusal::Unavailable));
+    }
+
+    #[test]
+    fn a_did_not_help_mark_is_sent_with_its_check_and_reason() {
+        let (mut source, sent) = live(
+            Err(LinkError::Transport { reason: String::new() }),
+            Ok(Done { seq: None }),
+        );
+        assert_eq!(source.mark_not_helped("p", "fmt", "noise"), Ok(()));
+        let mark = Action::MarkNotHelped {
+            project: "p".to_owned(),
+            check: "fmt".to_owned(),
+            reason: "noise".to_owned(),
+        };
+        assert_eq!(*sent.borrow(), [mark]);
     }
 
     #[test]

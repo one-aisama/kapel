@@ -164,6 +164,10 @@ impl CardSource for Sample {
         self.card.projects.get(project).map(|_| ()).ok_or(Refusal::NotFound)
     }
 
+    fn mark_not_helped(&mut self, project: &str, _check: &str, _reason: &str) -> Result<(), Refusal> {
+        self.card.projects.get(project).map(|_| ()).ok_or(Refusal::NotFound)
+    }
+
     fn add_remark(&mut self, project: &str, work: &str, text: &str) -> Result<(), Refusal> {
         let parts = &mut self.card.projects.get_mut(project).ok_or(Refusal::NotFound)?.parts;
         let id = (1..)
@@ -212,6 +216,7 @@ impl CardSource for Sample {
             unit: Some(unit.to_owned()),
             role: "executor".to_owned(),
             outcome: outcome.map(str::to_owned),
+            check: None,
         };
         self.card.projects.contains_key(project).then(|| ProjectJournal {
             lines: vec![
@@ -368,6 +373,12 @@ mod tests {
         let journal = sample.project_journal("shop-bot").map(|j| j.lines.len());
         assert_eq!(journal, Some(3));
         assert_eq!(sample.project_journal("nothing"), None);
+    }
+
+    #[test]
+    fn the_sample_accepts_a_did_not_help_mark() {
+        let mut sample = Sample::default();
+        assert_eq!(sample.mark_not_helped("shop-bot", "fmt", "noise"), Ok(()));
     }
 
     #[test]

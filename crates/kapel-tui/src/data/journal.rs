@@ -10,6 +10,8 @@ pub struct ProjectEvent {
     pub unit: Option<String>,
     pub role: String,
     pub outcome: Option<String>,
+    /// The check whose trigger the event is, when it is one (R-089).
+    pub check: Option<String>,
 }
 
 /// One note of a project.

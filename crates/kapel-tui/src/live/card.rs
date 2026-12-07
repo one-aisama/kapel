@@ -139,6 +139,10 @@ impl CardSource for Live {
         Live::set_owner_word(self, project, work, text)
     }
 
+    fn mark_not_helped(&mut self, project: &str, check: &str, reason: &str) -> Result<(), Refusal> {
+        Live::mark_not_helped(self, project, check, reason)
+    }
+
     fn change_view(&mut self, project: &str, text: &str) -> Result<(), Refusal> {
         Live::change_view(self, project, text)
     }
