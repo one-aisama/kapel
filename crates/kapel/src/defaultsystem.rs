@@ -660,6 +660,11 @@ mod tests {
         if list == Some("<bare>") {
             std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
         }
+        if list == Some("<manifest>") {
+            std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
+            let manifest = "[dependency-groups]\ndev = [\"pytest\"]\n";
+            std::fs::write(dir.join("pyproject.toml"), manifest).map_err(|x| x.to_string())?;
+        }
         if list == Some("<uv>") {
             std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
             std::fs::write(dir.join("uv.lock"), UV_LOCK).map_err(|x| x.to_string())?;
@@ -761,18 +766,38 @@ mod tests {
                 "{name}: {out}"
             );
         }
-        for (name, file, text) in [
-            ("cargo-dep", "Cargo.toml", "[dependencies]\nserde = \"1\"\n"),
-            ("cargo-table", "Cargo.toml", "[dependencies.serde]\nversion = \"1\"\n"),
+        for (name, file, text, names) in [
+            ("cargo-dep", "Cargo.toml", "[dependencies]\nserde = \"1\"\n", "serde"),
+            (
+                "cargo-table",
+                "Cargo.toml",
+                "[dependencies.serde]\nversion = \"1\"\n",
+                "serde",
+            ),
             (
                 "py-dep",
                 "pyproject.toml",
-                "[project]\ndependencies = [\n  \"flask\",\n]\n",
+                "[project]\ndependencies = [\n  \"uvicorn[standard]>=1\",\n  \"flask\",\n]\n",
+                "flask uvicorn",
             ),
-            ("npm-dep", "package.json", "{\"devDependencies\": {\"a\": \"^1\"}}\n"),
+            (
+                "py-group",
+                "pyproject.toml",
+                "[dependency-groups]\ndev = [\"pytest>=8\"]\n",
+                "pytest",
+            ),
+            (
+                "npm-dep",
+                "package.json",
+                "{\"devDependencies\": {\"a\": \"^1\", \"own\": \"file:../own\"}}\n",
+                "a",
+            ),
         ] {
-            assert_eq!(audit(name, file, text, None, "high")?, nothing, "{name}");
+            let want = format!("note: 0 packages checked: no lock file, unchecked: {names}\n");
+            assert_eq!(audit(name, file, text, None, "high")?, (0, want), "{name}");
         }
+        let want = "note: 0 packages checked: no lock file, unchecked: pytest\n";
+        assert_eq!(age("manifest", Some("<manifest>"), None)?, (0, want.to_string()));
         let (code, out) = audit("counted", "requirements.txt", "flask==2.0.1\n", Some(""), "high")?;
         assert_eq!((code, out.as_str()), (0, "note: 1 packages checked\n"));
         Ok(())
