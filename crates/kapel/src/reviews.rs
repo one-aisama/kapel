@@ -24,7 +24,7 @@ use kapel_wire::gatefp::gate_env_key;
 use kapel_wire::linestart::open_run;
 use kapel_wire::reviewfacts::unit_verdict;
 use kapel_wire::settingslog::settings_from_events;
-use kapel_wire::systemchecks::{SystemCheck, system_checks};
+use kapel_wire::systemchecks::{SystemCheck, system_checks, system_checks_at};
 use kapel_wire::systemgate::required_systems;
 
 use crate::gatecache::{self, GateInput};
@@ -375,7 +375,8 @@ impl Pending {
             self.started = Some(started);
             return Ok(());
         };
-        let checks = system_checks(ctx.project, unit, events).map_err(|error| error.to_string())?;
+        let checks =
+            system_checks_at(ctx.project, unit, events, ctx.repo, &self.base).map_err(|error| error.to_string())?;
         let steps = steps(ctx.system, unit, touched::applying(checks, self.paths(ctx.repo)));
         let steps = steps.into_iter().map(|(step, _)| step).collect();
         let (repo, commit) = (ctx.repo.to_path_buf(), self.commit.clone());
