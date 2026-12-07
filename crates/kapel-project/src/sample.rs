@@ -109,6 +109,7 @@ impl Sample {
                 recommended: 0,
                 consequences: "longer builds".into(),
                 decision: Some(Decision::Owner { option: 0 }),
+                existing: false,
             },
             structure: Structure {
                 system_in_environment: diagram("user -> system"),

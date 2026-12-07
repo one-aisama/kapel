@@ -59,6 +59,17 @@ pub(crate) fn evidence_file<T>(
     parse(&text).map_err(|error| named(error.to_string()))
 }
 
+/// The stack record of the file, told whether the project is an existing one the program added (R-111).
+fn stack_record(repo: &Path, events: &[Recorded], project: &str) -> Result<StackRecord, String> {
+    let mut record = evidence_file(repo, "stack.toml", toml::from_str::<StackRecord>)?;
+    let mut added = events.iter().map(Recorded::event);
+    record.existing = added.any(|e| e.kind == "project_created" && e.project == project)
+        && registry(events)
+            .iter()
+            .any(|found| found.card.name == project && found.card.kind == ProjectKind::Existing);
+    Ok(record)
+}
+
 /// The form check of the requirements with the lists of the project's system for the chosen stack and the project's languages; the
 /// built-in check when the system gives no list (R-146).
 pub(crate) fn form_report(
@@ -67,7 +78,7 @@ pub(crate) fn form_report(
     repo: &Path,
     requirements: &str,
 ) -> Result<form::Report, String> {
-    let record = evidence_file(repo, "stack.toml", toml::from_str::<StackRecord>).ok();
+    let record = stack_record(repo, events, project).ok();
     let words = words_from_events(events);
     let chosen = record.as_ref().and_then(|record| record.chosen(project, &words));
     let mut stacks = read_local(repo)?.1.languages;
@@ -346,7 +357,7 @@ pub(crate) fn record_step_journaled(
             })
         }
         Step::Stack => {
-            let stack = evidence_file(&files.repo, "stack.toml", toml::from_str::<StackRecord>)?;
+            let stack = stack_record(&files.repo, events, project)?;
             let words = words_from_events(events);
             // The record contradicts the owner's word: the session is told what to write (R-029).
             if let Some(sentence) = stack.disagreement(project, &words) {
@@ -571,7 +582,7 @@ pub fn waits_for_word(project_dir: &Path, events: &[Recorded], step: Step) -> Op
             waits.then(|| (target, retelling.text.clone()))
         }
         Step::Stack => {
-            let stack = evidence_file(&files.repo, "stack.toml", toml::from_str::<StackRecord>).ok()?;
+            let stack = stack_record(&files.repo, events, project).ok()?;
             let target = StackRecord::target();
             let would = with_yes(WordKind::Stack, target)?;
             let evidence = |words| Evidence::Stack {
@@ -583,6 +594,11 @@ pub fn waits_for_word(project_dir: &Path, events: &[Recorded], step: Step) -> Op
             let answered = stack.disagreement(project, &said).is_some();
             if answered || passes(evidence(&said)) || !passes(evidence(&would)) {
                 return None;
+            }
+            if let [own] = stack.options.as_slice() {
+                let (context, name, comparison) = (&stack.context, &own.name, &own.comparison);
+                let title = format!("{context}\nIs {name} the stack of this repository? {comparison}");
+                return Some((target.into(), title));
             }
             let mut title = stack.context.clone();
             for (index, option) in stack.options.iter().enumerate() {
@@ -1177,6 +1193,41 @@ decision = { owner = { option = 0 } }"#,
         assert!(waits_for_word(&dir.0, core.events_after(0), Step::Stack).is_none());
         crate::wire_projectcli::raise_item(&mut core, &dir.0, Step::Stack)?;
         assert_eq!(core.events_after(0).len(), before);
+        Ok(())
+    }
+
+    #[test]
+    fn one_stack_option_is_a_yes_or_no_for_an_existing_project_and_refused_for_a_new_one() -> Outcome {
+        for kind in [ProjectKind::Existing, ProjectKind::New] {
+            let existing = kind == ProjectKind::Existing;
+            let mut dir = Dir::of(&format!("one-stack-{existing}"), kind)?;
+            let one = FILES[6].1.replace(", { name = \"Go\", comparison = \"simple\" }", "");
+            std::fs::write(dir.0.join(FILES[6].0), one)?;
+            let created = serde_json::json!({"seq": 0, "kind": "project_created", "project": "demo", "who": who()});
+            dir.1.append(serde_json::from_value(created)?)?;
+            for step in Step::all().into_iter().take_while(|step| *step != Step::Stack) {
+                dir.1.append(step_event("demo", step, who()))?;
+            }
+            let mut core = Core::open(&dir.0.join("core.jsonl"))?;
+            for recorded in dir.events()? {
+                core.record(recorded.event().clone())
+                    .map_err(|error| format!("{error:?}"))?;
+            }
+            crate::wire_projectcli::raise_item(&mut core, &dir.0, Step::Stack)?;
+            let mut events = core.events_after(0).iter().map(Recorded::event);
+            let item = events.find(|e| e.kind == "inbox_item_added");
+            let item = item.and_then(|e| e.data.clone());
+            assert_eq!(item.is_some(), existing);
+            if let Some(data) = item {
+                assert_eq!(data["kind"], "stack_choice");
+                assert_eq!(data["options"], serde_json::json!(["Yes", "No"]));
+                assert_eq!(data["title"], "a tool\nIs Rust the stack of this repository? fast");
+            }
+            say(&mut dir, WordKind::Stack, StackRecord::target().into(), Verdict::Yes)?;
+            let error = record_step(&dir.0, &dir.events()?, who(), Step::Stack, &env("claude")).err();
+            let told = (!existing).then(|| "step Stack refused: Step(CheckFailed(Stack))".to_owned());
+            assert_eq!(error, told);
+        }
         Ok(())
     }
 
