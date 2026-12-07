@@ -1,6 +1,6 @@
 //! The notifications window: items that wait for the owner, folded from the journal (R-124, R-139).
 
-use kapel_env::toolneed::tool_setting;
+use kapel_env::toolneed::{nothing_to_install, tool_setting};
 use kapel_journal::Recorded;
 use kapel_link::{Notification, NotificationKind};
 use kapel_project::archive::archived;
@@ -50,8 +50,11 @@ pub fn notifications(events: &[Recorded], now_ms: u64) -> Vec<Notification> {
             });
             let tool = missing_tool(&item.id, &item.kind);
             if tool {
-                listed = vec!["Install the tool".into()];
                 let subject = data.and_then(|d| d.get("subject")).and_then(Value::as_str);
+                listed = Vec::new();
+                if !subject.is_some_and(nothing_to_install) {
+                    listed.push("Install the tool".into());
+                }
                 if subject.and_then(tool_setting).is_some() {
                     listed.push("Switch the check off".into());
                 }
