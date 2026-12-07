@@ -1,4 +1,4 @@
-//! The release checks of a project's system run in the commit of a released version, and the files they name are kept (R-152).
+//! The release checks of a project's system run in the commit of a released version, and the files they name are kept (R-145, R-152).
 
 use crate::releasekeepwire::wanted;
 use crate::skeletonchecks::step_checks;
@@ -8,50 +8,61 @@ use crate::versions::commit_of;
 use kapel_env::checkscope::Step;
 use kapel_gate::releasefiles::files;
 use kapel_journal::Recorded;
-use kapel_merge::releasekeep::{BuildRecord, Kept, keep};
+use kapel_merge::releasekeep::{BuildRecord, Kept, keep, store};
 use kapel_merge::version::Version;
 use kapel_project::projectsystem::current_system;
+use std::path::Path;
 
-/// What the release of `version` of `project` to the stable channel keeps, when the setting release_files asks for it:
-/// `run` runs a check of the release step in the commit of the version and gives its output, or why it is not green;
-/// `read` gives the content of a file the output names. `None` when the setting is off; no check runs then. A check
-/// that is not green refuses the release with its output.
+/// Runs the checks of the release step on a release of `version` of `project` to the stable channel: `run` runs one in
+/// the commit of the version and gives its output, or why it is not green; a check that is not green refuses the
+/// release with its output. Only when the setting release_files asks for files, `read` gives the content of each file
+/// an output names, the files are stored in `folder` and what is kept is returned; otherwise `None`.
 pub fn run_release(
     events: &[Recorded],
     project: &str,
     version: Version,
+    folder: &Path,
     run: &mut dyn FnMut(&SystemCheck) -> Result<String, String>,
     read: &dyn Fn(&str) -> Option<Vec<u8>>,
 ) -> Result<Option<Kept>, String> {
-    if !wanted(events, project, "stable") {
+    let wanted = wanted(events, project, "stable");
+    let checks = step_checks(project, events, Step::Release).map_err(|e| e.to_string())?;
+    let mut kept = Vec::new();
+    for check in &checks {
+        let output = run(check).map_err(|why| format!("release check {} is not green: {why}", check.id))?;
+        if !wanted {
+            continue;
+        }
+        for path in files(&output).map_err(|e| format!("release check {}: {e}", check.id))? {
+            let bytes = read(&path).ok_or_else(|| format!("release file {path} cannot be read"))?;
+            kept.push((path, bytes));
+        }
+    }
+    if !wanted {
         return Ok(None);
     }
     let commit = commit_of(events, project, version).ok_or_else(|| format!("version {version} has no commit"))?;
-    let checks = step_checks(project, events, Step::Release).map_err(|e| e.to_string())?;
     let name = current_system(project, events).ok_or("the project has no system")?;
-    let store = systems_from_journal(events).map_err(|e| format!("{e:?}"))?;
-    let env_version = store
+    let systems = systems_from_journal(events).map_err(|e| format!("{e:?}"))?;
+    let env_version = systems
         .get(&name)
         .ok_or("the system is not known")?
         .system()
         .package
         .version
         .0;
-    let mut kept = Vec::new();
-    for check in &checks {
-        let output = run(check).map_err(|why| format!("release check {} is not green: {why}", check.id))?;
-        for path in files(&output).map_err(|e| format!("release check {}: {e}", check.id))? {
-            let bytes = read(&path).ok_or_else(|| format!("release file {path} cannot be read"))?;
-            kept.push((path, bytes));
-        }
-    }
+    store(folder, &kept)?;
     let commands = checks.into_iter().map(|check| check.script).collect();
     let build = BuildRecord {
         commit: commit.to_owned(),
         env_version,
         commands,
     };
-    Ok(Some(keep(&kept, build)))
+    let folder = Some(folder.display().to_string());
+    Ok(Some(Kept {
+        folder,
+        ..keep(&kept, build)
+    }))
 }
 
 #[cfg(test)]
@@ -96,8 +107,7 @@ mod tests {
     }
 
     #[test]
-    fn a_release_check_that_names_a_file_keeps_it_and_the_setting_off_keeps_nothing()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn a_release_check_runs_always_and_its_file_is_stored_only_when_asked() -> Result<(), Box<dyn std::error::Error>> {
         let dir = TestDir::new("releaserun", "keep")?;
         let mut core = Core::open(&dir.join("j.jsonl"))?;
         let author = Author::new(who(Role::Center)).map_err(|e| format!("{e:?}"))?;
@@ -127,12 +137,16 @@ mod tests {
             Ok(format!("built {}\nfile: dist/app.tar\n", check.id))
         };
         let events = core.events_after(0);
-        let kept = run_release(events, "p", version, &mut pack, &read)?.ok_or("nothing kept")?;
+        let folder = dir.join("released");
+        let kept = run_release(events, "p", version, &folder, &mut pack, &read)?.ok_or("nothing kept")?;
         let hash = format!("{:x}", Sha256::digest(b"app"));
-        assert_eq!(kept.files, [("dist/app.tar".to_owned(), hash)]);
+        assert_eq!(kept.files, [("dist/app.tar".to_owned(), hash.clone())]);
+        let stored = std::fs::read(folder.join("dist/app.tar"))?;
+        assert_eq!(format!("{:x}", Sha256::digest(stored)), hash);
+        assert_eq!(kept.folder, Some(folder.display().to_string()));
         assert_eq!((kept.build.commit.as_str(), kept.build.commands.len()), ("abc", 1));
         let mut red = |_: &SystemCheck| Err("tar failed".to_owned());
-        let refused = run_release(events, "p", version, &mut red, &read);
+        let refused = run_release(events, "p", version, &folder, &mut red, &read);
         assert!(
             matches!(&refused, Err(why) if why.contains("pack") && why.contains("tar failed")),
             "{refused:?}"
@@ -143,8 +157,12 @@ mod tests {
         let off = Value::Text("off".into());
         override_setting(&mut core, "p", &settings, "release_files", off, &Actor::Center, "test")?;
         ran.set(0);
-        assert_eq!(run_release(core.events_after(0), "p", version, &mut pack, &read)?, None);
-        assert_eq!(ran.get(), 0);
+        let events = core.events_after(0);
+        let unused = dir.join("unused");
+        assert_eq!(run_release(events, "p", version, &unused, &mut pack, &read)?, None);
+        assert_eq!((ran.get(), unused.exists()), (1, false));
+        let refused = run_release(events, "p", version, &unused, &mut red, &read);
+        assert!(refused.is_err(), "{refused:?}");
         Ok(())
     }
 }
