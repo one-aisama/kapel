@@ -4,6 +4,7 @@ use crate::wire_steps::security_level_note;
 use kapel_journal::Recorded;
 use kapel_project::steplog;
 use kapel_project::template::Step;
+use kapel_wire::reqtopics::uncovered_topics;
 
 /// How the evidence of the Description step is written, with an example of its fields.
 const DESCRIPTION_EVIDENCE: &str = r#"
@@ -60,10 +61,12 @@ each with text (the diagram) and baseline (the baseline number of the requiremen
 const SKELETON_EVIDENCE: &str = "
 Write the project skeleton and its evidence, the file .kapel/template/skeleton.toml with the keys build, linter, \
 tests (a command each) and timeout (seconds). The commands run in a sandbox on a fresh clone of the main branch. \
-Put the same commands as [[gate]] steps (name, run, heavy, timeout) in .kapel/project.toml.";
+Put the same commands as [[gate]] steps (name, run, heavy, timeout) in .kapel/project.toml. \
+Placeholder tests only check that the program starts, never behaviour the requirements define, and their file \
+is named with `skeleton` (for example tests/test_skeleton.py).";
 
 const PLAN_EVIDENCE: &str = r#"
-Write its evidence to the file plan/plan.toml with items and units; every item has a parent requirement. An example of the format, not of the content:
+Write its evidence to the file plan/plan.toml with items and units; every item has a parent requirement. A check is a command the core runs, never a sentence. An example of the format, not of the content:
 ```toml
 wave = 1
 [[item]]
@@ -78,7 +81,7 @@ title = "Add a task"
 what = "a task is added to the list"
 files = ["src/tasks.rs"]
 size = 60
-check = "the tests pass"
+check = "cargo test"
 ```"#;
 
 /// The common text: how the session works without a shell.
@@ -102,6 +105,19 @@ fn evidence(step: Step) -> &'static str {
     }
 }
 
+/// The quality topics the requirements check demands and how to skip one; empty with none or on an error.
+fn topics_note(project: &str, events: &[Recorded]) -> String {
+    match uncovered_topics(events, project, "") {
+        Ok(topics) if !topics.is_empty() => format!(
+            "\nThe check demands these quality topics: {}. To skip one, write a line outside the requirement \
+             blocks: `Not relevant: <topic>: <reason>`. Do not invent a requirement for a topic that does not \
+             matter to the project.",
+            topics.join(", ")
+        ),
+        _ => String::new(),
+    }
+}
+
 /// The current template step of the project and how its evidence is written; empty with no step left.
 pub(crate) fn step_note(project: &str, events: &[Recorded]) -> String {
     let Some(step) = steplog::progress(project, events).next() else {
@@ -112,8 +128,13 @@ pub(crate) fn step_note(project: &str, events: &[Recorded]) -> String {
     } else {
         String::new()
     };
+    let topics = if step == Step::Requirements {
+        topics_note(project, events)
+    } else {
+        String::new()
+    };
     format!(
-        "\nThe current template step is \"{}\". Its check: {}{}{security}{NO_SHELL}\n\
+        "\nThe current template step is \"{}\". Its check: {}{}{security}{topics}{NO_SHELL}\n\
          Mark unclear points and ask the owner about them, never guess. The program checks the files, \
          and only the owner's word confirms the retelling: you record neither.",
         step.label(),
@@ -141,6 +162,9 @@ mod tests {
         assert_eq!(stack.problems(), []);
         let plan = kapel_plan::parse_plan(example(Step::Plan)?).map_err(|error| format!("{error:?}"))?;
         assert_eq!((plan.items.len(), plan.units.len()), (1, 1));
+        for unit in &plan.units {
+            kapel_wire::checkcmd::startable(&unit.check)?;
+        }
         Ok(())
     }
 
@@ -163,33 +187,40 @@ mod tests {
         }
     }
 
-    /// The security section for a project on the default system, with the networked fact and the override as given.
-    fn section(networked: bool, level: Option<&str>) -> Result<String, Box<dyn std::error::Error>> {
+    /// A new project "demo" on the default system, in a journal of its own.
+    fn demo(name: &str) -> Result<(crate::testdir::TestDir, kapel_core::core::Core), Box<dyn std::error::Error>> {
         use crate::testdir::TestDir;
         use kapel_core::core::Core;
-        use kapel_env::change::Actor;
-        use kapel_env::declared::Value;
-        use kapel_journal::Who;
-        use kapel_model::Role;
         use kapel_project::card::ProjectKind;
-        use kapel_wire::declaredfacts::record_networked;
-        use kapel_wire::declaredlog::override_setting;
-        use kapel_wire::declaredvalue::effective_settings;
         use kapel_wire::projectlife::switch_project_system;
-        let owner = Who {
-            role: Role::Owner,
+        let dir = TestDir::new("stepnotes", name)?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        crate::firststart::prepare(&mut core)?;
+        let (_, event) = crate::wire_register::register_event(core.events_after(0), "demo", ProjectKind::New, owner())?
+            .ok_or("registered twice")?;
+        core.record(event)?;
+        switch_project_system(&mut core, "demo", owner(), "default").map_err(|e| format!("{e:?}"))?;
+        Ok((dir, core))
+    }
+
+    fn owner() -> kapel_journal::Who {
+        kapel_journal::Who {
+            role: kapel_model::Role::Owner,
             session: None,
             env: None,
             model: None,
-        };
-        let dir = TestDir::new("stepnotes", "security")?;
-        let mut core = Core::open(&dir.join("j.jsonl"))?;
-        crate::firststart::prepare(&mut core)?;
-        let (_, event) =
-            crate::wire_register::register_event(core.events_after(0), "demo", ProjectKind::New, owner.clone())?
-                .ok_or("registered twice")?;
-        core.record(event)?;
-        switch_project_system(&mut core, "demo", owner, "default").map_err(|e| format!("{e:?}"))?;
+        }
+    }
+
+    /// The security section for a project on the default system, with the networked fact and the override as given.
+    fn section(networked: bool, level: Option<&str>) -> Result<String, Box<dyn std::error::Error>> {
+        use kapel_env::change::Actor;
+        use kapel_env::declared::Value;
+        use kapel_model::Role;
+        use kapel_wire::declaredfacts::record_networked;
+        use kapel_wire::declaredlog::override_setting;
+        use kapel_wire::declaredvalue::effective_settings;
+        let (_dir, mut core) = demo("security")?;
         record_networked(&mut core, "demo", Role::Owner, networked)?;
         if let Some(level) = level {
             let all = effective_settings(core.events_after(0), "demo")?;
@@ -199,6 +230,19 @@ mod tests {
             override_setting(&mut core, "demo", &settings, "asvs_level", value, &owner_word, "test")?;
         }
         Ok(security_level_note("demo", core.events_after(0)))
+    }
+
+    #[test]
+    fn the_requirements_note_names_the_topics_and_how_to_skip_one() -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, mut core) = demo("topics")?;
+        for step in [Step::Description, Step::Principles] {
+            core.record(steplog::step_event("demo", step, owner()))?;
+        }
+        let topics = uncovered_topics(core.events_after(0), "demo", "")?;
+        let first = topics.first().ok_or("the default system has no topics")?;
+        let note = step_note("demo", core.events_after(0));
+        assert!(note.contains(first.as_str()) && note.contains("Not relevant: <topic>: <reason>"));
+        Ok(())
     }
 
     #[test]
