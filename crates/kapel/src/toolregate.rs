@@ -17,7 +17,7 @@ use crate::reviewanswers;
 use crate::reviews::Reviews;
 use crate::unitdirs::base_of;
 
-/// Gives the reviews each unit at the gate whose missing tool the owner has answered since, once per answer.
+/// Gives the reviews each unit at the gate whose missing tool item was answered or withdrawn since, once for each.
 /// The unit runs again under a new line, so its gate result settles it as any other.
 pub(crate) fn queue_answered(core: &mut Core, project: &str, plan: &PlanFile, units: &Path, reviews: &mut Reviews) {
     let state = State::from_events(core.events_after(0));
@@ -66,15 +66,15 @@ fn open_line(core: &mut Core, project: &str, unit: &str) -> Result<(), LoopError
     })
 }
 
-/// Whether the owner answered a tool the unit's gate missed, and no gate was queued again since that answer.
+/// Whether the item of a tool the unit's gate missed was answered or withdrawn, with no gate queued again since.
 /// Only the latest miss of each tool counts: a tool missed again after its answer waits for the next one.
 pub fn answered(events: &[Recorded], project: &str, unit: &str) -> bool {
     let (mut answers, mut seen) = (Vec::new(), Vec::new());
     for event in events.iter().rev().map(Recorded::event) {
         let Some(data) = &event.data else { continue };
         let own = event.project == project && event.unit.as_deref() == Some(unit);
-        // The answer is journaled Kapel-wide; its item id names the project.
-        if event.kind == "inbox_item_answered" {
+        // An answer or withdrawal is found by its item id, which names the project.
+        if matches!(event.kind.as_str(), "inbox_item_answered" | "inbox_item_withdrawn") {
             answers.extend(data["item_id"].as_str());
         } else if own && event.kind == "gate_queued_again" {
             break;
@@ -155,6 +155,18 @@ mod tests {
         // Their queueing again leaves the answer of this unit in place.
         core.record(program_event("p", "gate_queued_again", Some("U-2")))?;
         core.record(program_event("q", "gate_queued_again", Some("U-1")))?;
+        assert!(answered(core.events_after(0), "p", "U-1"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_withdrawn_item_counts_like_an_answer() -> Outcome {
+        let dir = TestDir::new("kapel-toolregate", "withdrawn")?;
+        let mut core = Core::open(&dir.join("j.jsonl"))?;
+        missed(&mut core, "p", "U-1", "zip")?;
+        let mut event = program_event("p", "inbox_item_withdrawn", None);
+        event.data = Some(json!({"item_id": "tool/p/zip"}));
+        core.record(event)?;
         assert!(answered(core.events_after(0), "p", "U-1"));
         Ok(())
     }

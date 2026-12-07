@@ -39,7 +39,7 @@ use crate::rollbackjob::{gave_no_result, settle_rollback, spawn_rollback};
 use crate::runneeds::needs_of_all;
 use crate::suite::{Suites, unrun};
 use crate::wire_guard::record_full_crashes;
-use crate::wire_toolmiss::record_missing_tools;
+use crate::wire_toolmiss::{note_missed_steps, record_missing_tools, withdraw_found_tools};
 use crate::wire_versions::{deferred, keep_fast, published, unversioned_green};
 
 /// A snapshot whose full run is going.
@@ -367,6 +367,8 @@ impl FullRunner {
         let outcome = thread.join().map_or(RunOutcome::NoResult, |run| {
             record_full_crashes(core, project, &units, seen, &run.crashed);
             record_missing_tools(core, project, &run.missing_tools);
+            note_missed_steps(core, project, &run.missing_tools, &run.gate);
+            withdraw_found_tools(core, project, &run.gate);
             run.gate.outcome()
         });
         if let Err(error) = record_full_run_finished(core, project, run, outcome) {
@@ -1132,6 +1134,22 @@ mod tests {
             assert!(runner.bisecting.is_none());
             assert_eq!(of_kind(&core, "full_run_retried").len(), 4);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_full_run_notes_the_steps_of_a_missed_tool_and_its_green_repeat_withdraws_the_item() -> Outcome {
+        let heavy = PROJECT.replace("timeout = 60 }", "timeout = 60, heavy = true }");
+        let script = r#"echo >> "$0"; [ "$(wc -l < "$0")" -gt 1 ] || { echo 'missing-tool: bandit' > "$KAPEL_TOOL_REPORT"; exit 69; }; exec "$@""#;
+        let (_temp, parts, mut core) = merged("fullrun-tool", &heavy, script)?;
+        let mut runner = FullRunner::default();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while runner.advance(&mut core, &parts).is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let noted = json!({"tool": "bandit", "steps": ["shared"]});
+        assert_eq!(of_kind(&core, "tool_missing_steps"), [noted]);
+        assert_eq!(of_kind(&core, "inbox_item_withdrawn").len(), 1);
         Ok(())
     }
 
