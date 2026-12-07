@@ -107,7 +107,7 @@ npm_stack() {
     { sub(/\r$/, ""); match($0, /^[ \t]*/); depth = RLENGTH }
     name != "" && !inner { inner = depth }
     name != "" && depth < inner { flush() }
-    /"node_modules\/[^"]*": *\{/ {
+    /^[ \t]*"([^"]*\/)?node_modules\/[^"]*": *\{/ {
       split($0, q, "\""); name = q[2]; sub(/.*node_modules\//, "", name)
       version = licence = ""; link = inner = 0
       if ($0 ~ /\{\},?$/) flush()

@@ -164,13 +164,18 @@ mod tests {
     "node_modules/good/node_modules/@a/copyleft": {
       "version": "3.0.0",
       "license": "GPL-3.0"
+    },
+    "packages/a/node_modules/nested": {
+      "version": "4.0.0",
+      "license": "GPL-3.0"
     }
   }
 }
 "#;
         let (code, out) = run("npm", "gate", &[], &[("package-lock.json", lock)], 0)?;
         let findings = "finding: package-lock.json | bare 2.0.0 has no licence\n\
-             finding: package-lock.json | @a/copyleft 3.0.0 has the licence GPL-3.0, which is not allowed\n";
+             finding: package-lock.json | @a/copyleft 3.0.0 has the licence GPL-3.0, which is not allowed\n\
+             finding: package-lock.json | nested 4.0.0 has the licence GPL-3.0, which is not allowed\n";
         assert_eq!((code, out.as_str()), (1, findings));
         let old = ("package-lock.json", "{\n  \"lockfileVersion\": 1\n}\n");
         let (code, out) = run("npm-old", "gate", &[], &[old], 0)?;
