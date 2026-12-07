@@ -33751,3 +33751,55 @@ files = ["crates/kapel-wire/src/centerfacts.rs", "crates/kapel-wire/src/waverevi
 size = 40
 check = "cargo test -p kapel-wire -p kapel"
 what = """Live check: center sessions still call Bash (44 requests under no rule). Every prompt of a center session (unit case, wave review, report case, view retelling) says that it has no shell: do not call Bash or PowerShell. Say it in one shared constant. Do not forbid AskUserQuestion for the center. Tests assert the sentence in the prompts."""
+
+# ---------- units added by a sub-center for item P-093: SC-149: creation-step findings of the second live check
+
+[[unit]]
+id = "U-3052"
+item = "P-093"
+title = "The skeleton note asks for the manifest and a placeholder that checks only the start"
+deps = ["U-3019"]
+files = ["crates/kapel/src/stepnotes.rs"]
+size = 30
+check = "cargo test -p kapel stepnotes"
+what = """In the Skeleton step note: a Python project writes its manifest pyproject.toml (the step refuses without it); the placeholder test checks only that the program's package can be imported or its version or help printed, never the exit code or output of a run without arguments or any other behaviour; the unit that builds the real behaviour deletes the placeholder test file and adds real tests (R-146, R-054). Test the text."""
+
+[[unit]]
+id = "U-3053"
+item = "P-093"
+title = "A Python skeleton without its manifest is refused"
+deps = []
+files = ["crates/kapel/src/wire_skeleton.rs"]
+size = 60
+check = "cargo test -p kapel wire_skeleton"
+what = """R-146, R-158: a Python skeleton with no pyproject.toml passes static analysis and dependency checks with nothing to analyse. When the project's languages name python (any letter case) or the main tip holds a tracked .py file, and the tip has no pyproject.toml at its root, the Skeleton step names the failed id `manifest:python (pyproject.toml is missing)` among the not green checks. Test with and without the file."""
+
+[[unit]]
+id = "U-3054"
+item = "P-093"
+title = "The Skeleton step adds the stack's ignore lines"
+deps = ["U-3043"]
+files = ["crates/kapel/src/skeletonignore.rs", "crates/kapel/src/stepattempt.rs", "crates/kapel/src/lib.rs", "docs/code-map.md"]
+size = 80
+check = "cargo test -p kapel skeletonignore"
+what = """The generated .gitignore lacks the stack's build leftovers, so executors are told `tree not clean` over __pycache__. Before the Skeleton step commits the folder, the program appends the lines .gitignore lacks, by the project's languages and the files present: python: __pycache__/ and .venv/ ; rust: target/ ; typescript: node_modules/ . Existing lines are kept, nothing is added twice. A new module with the lines, called from the step attempt. Test."""
+
+[[unit]]
+id = "U-3055"
+item = "P-093"
+title = "A changed text withdraws the older acceptance question"
+deps = ["U-3017"]
+files = ["crates/kapel/src/wire_projectcli.rs"]
+size = 70
+check = "cargo test -p kapel wire_projectcli"
+what = """When the requirements or the structure file changes, the older `accept it as it is?` item (subject base-version/<hash> or the structure review's equivalent) stays open next to the new one and accepting it moves nothing. When the step keeper raises items for these steps (also when there is nothing new to raise), withdraw every open item of the project whose subject has the same prefix and another hash (kapel_wire::inbox::withdrawn_event, reason: the text changed). Test: after a change only the item of the current text, if any, stays open."""
+
+[[unit]]
+id = "U-3056"
+item = "P-093"
+title = "The executor is told to replace the skeleton placeholder test"
+deps = []
+files = ["crates/kapel-sessions/src/start.rs"]
+size = 25
+check = "cargo test -p kapel-sessions start"
+what = """R-054: a deleted test whose file or name holds `skeleton` is not weakening when the same change adds a new test with a check, but the executor does not know it and leaves the placeholder, which then contradicts the new behaviour. Add one sentence to the executor's task: a test with skeleton in its file or test name is a placeholder; when your unit builds real behaviour it checked, delete it and add a real test in the same change. Test the task text."""
