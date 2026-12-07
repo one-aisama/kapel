@@ -730,6 +730,7 @@
 | `crates/kapel/src/gatecache.rs` | A unit gate result journaled and reused for the same commit, environment and commands (R-055). |
 | `crates/kapel/src/gatejob.rs` | The gate of a handed-in commit, run in its own thread on a fresh clone (R-053, R-058). |
 | `crates/kapel/src/gatekeep.rs` | Removes the gate folders kept for red runs once a day has passed since their last change. |
+| `crates/kapel/src/gatenotice.rs` | Tells the owner once about a gate step of a unit that ended red or with no result (R-017, R-058). |
 | `crates/kapel/src/gaterun.rs` | The unit gate of a handed-in commit and the merge gates of units, rollbacks and reverts as entries of the common run list (R-065). |
 | `crates/kapel/src/gatetests.rs` | The journal entries on the tests of a unit gate: which are planned, start and how they ended (R-104). |
 | `crates/kapel/src/guardseen.rs` | A denial by a session's rule is journaled as a guard trigger of that session (R-105, R-098). |

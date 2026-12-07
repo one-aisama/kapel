@@ -48,6 +48,7 @@ pub mod fullrunner;
 pub mod gatecache;
 pub mod gatejob;
 pub mod gatekeep;
+mod gatenotice;
 pub mod gaterun;
 mod gatetests;
 mod guardseen;
