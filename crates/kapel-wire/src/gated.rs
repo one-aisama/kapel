@@ -1,4 +1,4 @@
-//! Build loop: how a run ends: a gate result with the review verdict, no hand-in or an unclear view (R-050, R-133, R-058, R-015, R-019).
+//! Build loop: how a run ends: a gate result with the review verdict, red diff checks, no hand-in or an unclear view (R-050, R-133, R-058, R-015, R-019).
 
 use crate::active::{ActiveKind, record_active_ended};
 use crate::base::draft_in;
@@ -6,6 +6,7 @@ use crate::buildloop::{LoopError, StepOutcome, is_running};
 use crate::counteract::{counteract, hold_at_limit};
 use crate::findings::record_findings;
 use crate::gatepath::{GateInput, settle_unit_gate};
+use crate::gateresult::record_gate_result;
 use crate::linestart::open_run;
 use crate::pick::LoopContext;
 use crate::runevents::record_run_finished;
@@ -17,7 +18,7 @@ use kapel_device::card::Os;
 use kapel_gate::counter::CounterAction;
 use kapel_gate::mark::{Fingerprint, GateMark};
 use kapel_gate::review::Verdict;
-use kapel_gate::steps::Gate;
+use kapel_gate::steps::{Gate, StepResult};
 use kapel_model::{Role, RunOutcome, UnitStatus};
 use kapel_plan::MoveProof;
 use serde_json::json;
@@ -94,6 +95,27 @@ pub(crate) fn gated(
     Ok(StepOutcome::NeedsCenter { unit })
 }
 
+/// Ends the run of a unit red on its diff checks: records the gate result of `steps` for `tip` and makes the unit
+/// running again. No review ran, so no verdict is recorded. The caller batches the step (R-050, R-099).
+pub(crate) fn diff_red(
+    core: &mut Core,
+    project: &str,
+    unit: String,
+    steps: Vec<StepResult>,
+    tip: Fingerprint,
+) -> Result<StepOutcome, LoopError> {
+    let mark = GateMark::from_gate(&Gate { steps }, tip.clone());
+    end_run(core, project, &unit, RunOutcome::Red, UnitStatus::AtGate)?;
+    record_gate_result(core, project, &unit, &mark, &tip)?;
+    let proof = MoveProof {
+        merged: false,
+        full_run_green: false,
+    };
+    record_move_in(core, project, &unit, UnitStatus::Running, Role::Program, &proof)?;
+    counteract(core, project, &unit)?;
+    Ok(StepOutcome::NeedsCenter { unit })
+}
+
 #[cfg(test)]
 mod tests {
     use crate::active::active_now;
@@ -114,6 +136,7 @@ mod tests {
     use crate::status::record_move_in;
     use crate::systemgate::RequiredSettingError;
     use crate::testdir::TestDir;
+    use crate::unitcounter::unit_counter;
     use crate::unitdiff::tests::{commit, repository};
     use kapel_core::core::Core;
     use kapel_device::card::Os;
@@ -336,6 +359,46 @@ mod tests {
         }
         assert!(open_run(run.core.events_after(0), "demo", "U-1").is_some());
         assert_eq!(run.cases(), []);
+        Ok(())
+    }
+
+    #[test]
+    fn red_diff_checks_end_the_run_with_no_review_and_count_one_failure() -> Result<(), Box<dyn Error>> {
+        let mut run = GatedLoop::new("diff-red", Settings::default())?;
+        run.send(Signal::Next).map_err(|e| format!("{e:?}"))?;
+        let failed = StepResult {
+            name: "size".into(),
+            exit: Some(1),
+        };
+        let signal = Signal::DiffRed {
+            unit: "U-1".into(),
+            steps: vec![failed],
+            commit: "abc".into(),
+            env_version: "1".into(),
+        };
+        let done = run.send(signal.clone()).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(done, [StepOutcome::NeedsCenter { unit: "U-1".into() }]);
+        let events = run.core.events_after(0);
+        let status = State::from_events(events).status_in("demo", "U-1");
+        assert_eq!(status, Some(UnitStatus::Running));
+        assert!(open_run(events, "demo", "U-1").is_none());
+        let finished = events.iter().map(|r| r.event()).filter(|e| e.kind == "run_finished");
+        let finished: Vec<_> = finished.map(|e| e.outcome).collect();
+        assert_eq!(finished, [Some(RunOutcome::Red)]);
+        let results = data_of(&run, "gate_result");
+        let [result] = results.as_slice() else {
+            return Err(format!("not one gate result: {results:?}").into());
+        };
+        assert_eq!(result["outcome"], json!("red"));
+        assert_eq!(result["failed_steps"], json!(["size"]));
+        assert_eq!(result["fingerprint"], json!(Fingerprint::of("abc", "1").as_str()));
+        assert!(data_of(&run, "review_verdict").is_empty());
+        let counter = unit_counter(events, "demo", "U-1").map_err(|e| format!("{e:?}"))?;
+        assert_eq!(counter.counter.failures, 1);
+        let recorded = events.len();
+        let again = run.send(signal);
+        assert!(matches!(again, Err(LoopError::NotRunning(u)) if u == "U-1"));
+        assert_eq!(run.core.events_after(0).len(), recorded);
         Ok(())
     }
 

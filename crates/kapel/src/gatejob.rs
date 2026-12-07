@@ -165,7 +165,7 @@ pub(crate) fn quarantined(events: &[Recorded], project: &str) -> FromJournal {
 /// judgment is told as a note.
 fn judge_known(
     run: &mut GateRun,
-    (quarantined, known): (&[String], &KnownRed),
+    (quarantined, known): (&[String], Option<&KnownRed>),
     (folder, steps, limiter, sandbox): (&Path, &[Step], &Limiter, &Sandbox),
     (stop, started): (Option<&AtomicBool>, Option<&Sender<String>>),
     told: Option<(&Sender<Told>, &str, &str)>,
@@ -182,7 +182,7 @@ fn judge_known(
         if outcome_of(step.exit) != RunOutcome::Red || failing.is_empty() {
             return;
         }
-        let mut new = known.new_failures(&failing);
+        let mut new = known.map_or_else(|| failing.clone(), |list| list.new_failures(&failing));
         new.retain(|name| !quarantined.contains(name));
         let (what, names) = if new.is_empty() {
             ("only quarantined or known failures", &failing)
@@ -190,7 +190,12 @@ fn judge_known(
             ("new failures", &new)
         };
         let excused = new.is_empty() && failing.iter().any(|name| quarantined.contains(name));
-        let check = if excused { "quarantine" } else { "known red" };
+        // Without a known red list the judgment is the quarantine's alone.
+        let check = if excused || known.is_none() {
+            "quarantine"
+        } else {
+            "known red"
+        };
         let note = format!("step {}: {what}: {}", step.name, names.join(", "));
         if let Some((to, unit, commit)) = told {
             // A feed that is gone journals nothing any more.
@@ -297,7 +302,7 @@ pub(crate) fn spawn_gate_telling(
         let (stop, started) = (Some(&*cancel), started.as_ref());
         let mut run = run_gate_telling(&folder, &steps, &limiter, &sandbox, stop, started);
         if judged {
-            let by = (out.as_slice(), &from_journal.known.unwrap_or_default());
+            let by = (out.as_slice(), from_journal.known.as_ref());
             let at = (folder.as_path(), steps.as_slice(), &limiter, &sandbox);
             let told = findings.as_ref().map(|to| (to, unit.as_str(), commit.as_str()));
             judge_known(&mut run, by, at, (stop, started), told);
@@ -1151,7 +1156,7 @@ mod tests {
                 None,
                 "q f",
                 red,
-                listed,
+                out,
                 "step test: new failures: f".to_owned(),
             ),
             (one, known, "q a", green, out, format!("{only} q, a")),

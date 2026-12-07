@@ -1,11 +1,12 @@
 //! The task text of a center session: the preamble, the case, its unit, what the journal says and the answer format (R-091).
 
 use crate::centeranswer::ANSWER_FORMAT;
-use crate::centercase::{Case, CaseKind};
+use crate::centercase::{Case, CaseKind, dead_deps};
 use crate::centerplan::with_cuts;
 use crate::checkcmd::device_programs;
 use crate::declaredvalue::effective_settings;
 use crate::fixplan::with_fixes;
+use crate::outcomeview::with_outcomes;
 use crate::outlinecheck;
 use crate::safetynet::SAFETY_NET;
 use crate::settingslog::settings_from_events;
@@ -18,6 +19,9 @@ use kapel_journal::{Event, Recorded};
 use kapel_plan::PlanFile;
 use serde_json::Value;
 use std::collections::BTreeSet;
+
+/// Said by every prompt of a center session.
+pub const NO_SHELL: &str = "You have no shell: do not call Bash or PowerShell.";
 
 const PREAMBLE: &str = "You are the center of this project's build; one unit waits for you. \
 You only read and decide, the program carries the decision out.
@@ -203,6 +207,22 @@ fn declined_part(events: &[Recorded], case: &Case) -> String {
     )
 }
 
+/// The dependency that was dropped or deferred behind a unit, and what to decide (R-031).
+fn dependency_part(events: &[Recorded], project: &str, plan: &PlanFile, case: &Case) -> String {
+    if case.kind != CaseKind::DependencyDropped {
+        return String::new();
+    }
+    let view = with_outcomes(&with_cuts(plan, events, project), events, project);
+    let dead = dead_deps(events, project, &view, &case.unit).into_iter();
+    let names: Vec<String> = dead.filter(|(_, seq)| *seq == case.seq).map(|(dep, _)| dep).collect();
+    format!(
+        "Unit {} waits for {}, which is dropped or deferred: it would stay blocked for ever.\n\
+         Decide: withdraw, cut or ask.\n",
+        case.unit,
+        names.join(", ")
+    )
+}
+
 /// The counter signals of the project since its last call of a center, one line each (R-090).
 fn counter_part(events: &[Recorded], project: &str) -> String {
     let mine = || events.iter().map(Recorded::event).filter(|e| e.project == project);
@@ -281,7 +301,7 @@ pub fn case_prompt(
     folder: &str,
 ) -> String {
     let programs = programs_note(&device_programs());
-    let mut text = format!("{PREAMBLE}{programs}\nCase: {}\n", case.kind.name());
+    let mut text = format!("{PREAMBLE}{NO_SHELL}\n{programs}\nCase: {}\n", case.kind.name());
     if let Some(unit) = plan.units.iter().find(|u| u.id == case.unit) {
         text += &format!("Unit {}: {}\nWhat: {}\n", unit.id, unit.title, unit.what);
         text += &format!("Files: {}\nSize: {}\n", unit.files.join(", "), unit.size);
@@ -315,6 +335,7 @@ pub fn case_prompt(
     text += &signal_part(events, case);
     text += &safety_net_part(events, case);
     text += &declined_part(events, case);
+    text += &dependency_part(events, project, plan, case);
     text += &counter_part(events, project);
     text += &quality_part(events, project);
     if let Some(said) = escalation(events, project, case) {
@@ -362,6 +383,7 @@ unit=[{id='U-1',item='P-1',title='the title',what='the what',files=['a.rs','b.rs
             device_programs()
         );
         assert!(text.contains(&want), "{text}");
+        assert!(text.contains(NO_SHELL), "{text}");
         assert_eq!(programs_note(""), "");
         Ok(())
     }

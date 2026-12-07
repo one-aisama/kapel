@@ -191,7 +191,7 @@ impl FullRunner {
                 }
                 // A failed settle records `rollback_failed` itself.
                 Ok(ran) => match settle_rollback(core, ran, &unit) {
-                    Settled::Held(why) | Settled::Retry(why) => why,
+                    Settled::Held(why) | Settled::Retry(why) | Settled::Dirty(why, _) => why,
                     Settled::Signals(_) | Settled::Left => return,
                 },
                 Err(_) => {

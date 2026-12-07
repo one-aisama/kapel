@@ -64,7 +64,7 @@ impl Rollbacks {
             let failed = match ran.map_or_else(Settled::Held, |ran| settle(core, ran)) {
                 Settled::Signals(signals) if signals.iter().any(|s| matches!(s, Signal::Merged { .. })) => None,
                 Settled::Signals(_) => Some("the merge gate is red or the merge conflicts".to_owned()),
-                Settled::Held(why) => Some(why),
+                Settled::Held(why) | Settled::Dirty(why, _) => Some(why),
                 Settled::Retry(_) | Settled::Left => return,
             };
             // Stable changes only now, after the revert is in main.

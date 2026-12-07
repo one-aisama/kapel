@@ -1,5 +1,6 @@
 //! Which ended wave waits for the center's review, which of its open items need an analysis, and the task text (R-043).
 
+use crate::centerfacts::NO_SHELL;
 use kapel_journal::{Event, Recorded, State};
 use kapel_model::UnitStatus;
 use kapel_plan::PlanFile;
@@ -65,7 +66,7 @@ pub fn stalled(events: &[Recorded], project: &str, plan: &PlanFile, review: &Rev
 pub fn prompt(events: &[Recorded], project: &str, plan: &PlanFile, review: &Review) -> String {
     let state = State::from_events(events);
     let need = stalled(events, project, plan, review);
-    let mut text = format!("{PREAMBLE}\n\nEnded wave: {}\n", review.wave);
+    let mut text = format!("{PREAMBLE}\n{NO_SHELL}\n\nEnded wave: {}\n", review.wave);
     for id in &review.items {
         text += &format!("\nPlan item {id}");
         if let Some(item) = plan.items.iter().find(|i| i.id == *id) {
@@ -179,7 +180,7 @@ unit=[{id='U-1',item='P-1',title='one',what='w',files=[],size=1},
             Unit U-1 (stuck): one\nUnit U-2 (in list): two\n\
             \nPlan item P-2: second item\nOwner's view: no\nStalled: no\n\n## Answer\n";
         let text = prompt(events, "p", &plan, &review);
-        assert_eq!(text, format!("{PREAMBLE}\n\n{items}{ANSWER_FORMAT}"));
+        assert_eq!(text, format!("{PREAMBLE}\n{NO_SHELL}\n\n{items}{ANSWER_FORMAT}"));
         let parts = [
             "DECISION: wave\n{\"items\":[{\"item\"",
             "continue, cut_finer, override, withdraw or defer",

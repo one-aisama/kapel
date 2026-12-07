@@ -34646,7 +34646,7 @@ what = """R-031. New module centerwait with apply_wait(core, project, session, p
 id = "U-3135"
 item = "P-095"
 title = "The center answers DECISION: wait"
-deps = ["U-3134", "U-3136", "U-3115"]
+deps = ["U-3199", "U-3136", "U-3115"]
 files = ["crates/kapel-wire/src/centeranswer.rs", "crates/kapel-wire/src/centerreply.rs", "crates/kapel-wire/src/centerfacts.rs"]
 size = 80
 check = "cargo test -p kapel-wire"
@@ -35115,3 +35115,253 @@ files = ["crates/kapel-runs/src/pyuv.rs"]
 size = 50
 check = "cargo test -p kapel-runs"
 what = """Add to pyuv.rs the draft's symlink-refusal test and the real uv test with a local wheel (skipped with a note only if uv is absent from the path; look for uv also in the home's .local/bin so the gate runs it)."""
+
+# ---------- units added by a sub-center for item P-051: SC-160: planning pass 3 item 1, the program's diff checks run at hand-in, before the review
+
+[[unit]]
+id = "U-3177"
+item = "P-051"
+title = "R-050: one function judges the diff checks of a commit, for the gate and for hand-in"
+deps = []
+files = ["crates/kapel-wire/src/gatepath.rs", "crates/kapel-wire/src/codegate.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """In gatepath.rs move the part of settle_unit_gate that computes the diff steps (weakened tests, weakened types, traceability, unit size, formatting) and records the code_check events (also the switched-off ones) into one public function `diff_steps(core, input, tip, limits) -> Result<Vec<StepResult>, GatePathError>`; settle_unit_gate calls it and behaves as before. No duplicated logic. Make the step names the weakened-tests step uses public (codegate TESTS_STEP) so a caller can tell it apart. Test: diff_steps on a commit over the size limit gives a red 'unit size' step with no gate result and no verdict, and a settle of the same commit afterwards keeps that size step."""
+
+[[unit]]
+id = "U-3178"
+item = "P-051"
+title = "R-050: a signal ends an attempt red on its diff checks with no review"
+deps = []
+files = ["crates/kapel-wire/src/buildloop.rs", "crates/kapel-wire/src/gated.rs", "crates/kapel-wire/src/gateresult.rs"]
+size = 90
+check = "cargo test -p kapel-wire"
+what = """Add Signal::DiffRed { unit, steps: Vec<StepResult>, commit, env_version } to the build loop. In its step (batched, like Gated): end the unit's open run Red through end_run (AtGate), record the gate_result of a mark made of these steps for Fingerprint::of(commit, env_version) (record_gate_result), move the unit back to Running as a red gate does, run counteract, answer NeedsCenter. No review_verdict is recorded (it would count as a failed review and open the size tolerance of a fix round). Put the function in gated.rs next to gated(). Tests: the unit is Running with no open run, a red gate_result names the failed step, no review_verdict, the unit counter counts one failure; a unit that is not running is refused."""
+
+[[unit]]
+id = "U-3179"
+item = "P-051"
+title = "R-050: what follows the diff checks of a handed-in commit"
+deps = ["U-3177", "U-3178"]
+files = ["crates/kapel/src/handindiff.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """New module crates/kapel/src/handindiff.rs. A small desk `DiffDesk` keeps the sessions that already got a diff red back. Its method takes core, the project name, a GateInput (kapel_wire::gatepath), the plan limits, the session number and whether the session is still open; it calls gatepath::diff_steps and answers: Pass (all green); SendBack(message naming the failed steps and their findings from the code_check events, asking to fix, commit all work and end the turn) for the first red of an open session; for a later red or a closed session: Red(Signal::DiffRed ..) when a step other than weakened tests is red, and Pass when only the weakened tests step is red (the separate review of R-054 judges those, so the reviewer must start). Checks that cannot be read give Pass with a line on stderr (the gate judges them). Unit tests on a small real repository for each answer."""
+
+[[unit]]
+id = "U-3180"
+item = "P-051"
+title = "R-050: a hand-in passes the diff checks before any review starts"
+deps = ["U-3195"]
+files = ["crates/kapel/src/feed.rs", "crates/kapel/tests/diff_handin.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """Wire DiffDesk into feed.rs turn_ended, in the TurnEnd::HandIn branch after the refusal check and before the fast checks and the hand-in, for every project with or without a [fast] table. SendBack: send the message to the session and keep it open (like the fast checks). Red: push the DiffRed signal instead of HandedIn, so no reviewer and no gate start; the session is closed as usual. Pass: go on as before. Parents come from the plan item of the unit, limits from the plan settings. End-to-end test crates/kapel/tests/diff_handin.rs in the style of tests/fast_checks.rs but compact (at most 100 added lines): the PLAN sets a very small unit size limit, no [fast] table, the stand-in executor first commits a code file over the limit, then on the message naming 'unit size' amends to a small one; the journal shows no reviewer session before the second commit, and result_handed_in only for the second one."""
+
+# ---------- units added by a sub-center for item P-100: SC-159: edit units only from queued commits and after their origin (planning pass 3 items 2 and 3, R-051)
+
+[[unit]]
+id = "U-3181"
+item = "P-100"
+title = "Only a commit that enters the merge queue makes edit proposals"
+deps = ["U-3164"]
+files = ["crates/kapel-wire/src/gated.rs"]
+size = 70
+check = "cargo test -p kapel-wire gated"
+what = """gated() calls record_findings for every gated commit, whatever settle_unit_gate gave. Record the review findings only when the unit settled into the merge queue (CommitSettled::Settled(UnitStatus::InMergeQueue)). A commit with a red gate, a rejected review or one still waiting for a further system makes no edit_proposed, no project_note and no inbox item: the next commit is reviewed again. Test first (it must fail before the change): a red gate and a rejected review with FINDING lines record nothing; a queued commit still proposes."""
+
+[[unit]]
+id = "U-3182"
+item = "P-100"
+title = "An edit unit depends on its origin unit"
+deps = []
+files = ["crates/kapel-wire/src/centerplan.rs", "crates/kapel/tests/edit_fork.rs"]
+size = 60
+check = "cargo test -p kapel-wire centerplan"
+what = """add_unit in centerplan.rs adds the unit of a small edit with no dependencies, so it starts from a main without the origin unit's code. Give it exactly one dependency, its origin unit: the id before the last '-F<number>' of the edit unit id; an id without that form keeps no dependency. 'At once' of R-051 means at once after the origin merges. Check that the end-to-end test of edit units (crates/kapel/tests/edit_fork.rs, edit_converge.rs) still holds and adjust edit_fork.rs only if it expected an edit unit before its origin merged. Test first."""
+
+[[unit]]
+id = "U-3183"
+item = "P-100"
+title = "End to end: edit units come only from queued commits and start after the origin"
+deps = ["U-3181", "U-3182", "U-3165"]
+files = ["crates/kapel/tests/edit_converge.rs"]
+size = 90
+check = "cargo test -p kapel --test edit_converge"
+what = """Extend the end-to-end test of edit unit convergence: a red gate whose review has findings adds no edit unit; a green one adds an edit unit that is given out only after the origin unit has merged (R-051)."""
+
+# ---------- units added by a sub-center for item P-094: SC-153: non-blocking review notes (R-051)
+
+[[unit]]
+id = "U-3184"
+item = "P-094"
+title = "Refused project switch and archive are told in plain words"
+deps = []
+files = ["crates/kapel-wire/src/projectlife.rs", "crates/kapel-project/src/projectsystem.rs"]
+size = 90
+check = "cargo test -p kapel-project -p kapel-wire"
+what = """ProjectLifeError still prints its nested switch, journal systems, archive and move errors with the Debug format, so the owner can read names like ArchivedSystem. Give plain words to each (Display where the type is defined, or small word helpers in the module). Tests assert the words."""
+
+[[unit]]
+id = "U-3185"
+item = "P-094"
+title = "Project creation, view confirmation and mark commands refuse in plain words"
+deps = []
+files = ["crates/kapel-pages/src/create.rs", "crates/kapel-project/src/projectfolders.rs", "crates/kapel-project/src/register.rs", "crates/kapel-wire/src/viewimpact.rs", "crates/kapel/src/wire_help.rs"]
+size = 100
+check = "cargo test -p kapel-project -p kapel-wire -p kapel-pages -p kapel"
+what = """Three places still show Debug names to the owner: the folders and registration errors in the create page, the errors wrapped in viewimpact that reach the owner when a changed view is confirmed, and the reason of check_mark_refused in wire_help (use the Display of HelpError). Replace each with plain words and assert them in tests."""
+
+[[unit]]
+id = "U-3186"
+item = "P-094"
+title = "The center's answer format names the counter_due case"
+deps = []
+files = ["crates/kapel-wire/src/centeranswer.rs"]
+size = 10
+check = "cargo test -p kapel-wire"
+what = """The general answer instructions of the center list the case kinds that accept answer but leave out counter_due. Add it and assert it in a test."""
+
+[[unit]]
+id = "U-3187"
+item = "P-094"
+title = "The gate failure fingerprint ignores where the shown text was cut"
+deps = []
+files = ["crates/kapel/src/gatenotice.rs"]
+size = 30
+check = "cargo test -p kapel"
+what = """The fingerprint of a gate failure without test names is taken after the shown last lines are cut to their character limit, so a changing digit word can move the cut and a repeat is told again. Take the fingerprint from the last lines before the character cut. Test with a long output whose timing differs in length."""
+
+[[unit]]
+id = "U-3188"
+item = "P-094"
+title = "A failed check switch keeps its cause in the text"
+deps = []
+files = ["crates/kapel-wire/src/helpwire.rs"]
+size = 30
+check = "cargo test -p kapel-wire"
+what = """The Display of HelpError for a failed switch drops its detail, so the center's give-up reason loses the cause. Put the cause into the words, without Debug names. Test the text."""
+
+# ---------- units added by a sub-center for item P-094: SC-153: center added, a lasting release failure reaches the owner
+
+[[unit]]
+id = "U-3189"
+item = "P-094"
+title = "A release failure that lasts 30 minutes reaches the owner once"
+deps = ["U-3187"]
+files = ["crates/kapel/src/wire_versions.rs", "crates/kapel/src/fullrunner.rs", "crates/kapel/src/gatenotice.rs"]
+size = 100
+check = "cargo test -p kapel"
+what = """A passing failure of keeping release files (busy limiter, failed temporary clone, device write failure) is retried every 30 s without limit and its reason is told only the first time. When the same failure of a version has lasted 30 minutes, raise one owner item with the reason, and from then on retry every 5 minutes. Record the reason with release_files_deferred and record it again only when the failure changes (compare with the digit-free fingerprint of the gate notification rule, reused from gatenotice); the 30 minutes count from the journal time of that record, so a restart keeps them. A busy limiter has its own plain reason. keep_fast tells the runner how long to wait for the next try. Tests: no item before 30 minutes, one item with the reason after, 5 minute retries then, a changed failure counts anew."""
+
+# ---------- units added by a sub-center for item P-092: SC-150: the release check refuses a Python project with uv.lock (planner's finding)
+
+[[unit]]
+id = "U-3190"
+item = "P-092"
+title = "The release SBOM lists the packages of uv.lock (R-159)"
+deps = []
+files = ["templates/default-system/checks/release-sbom.sh", "crates/kapel/src/defaultrel.rs"]
+size = 50
+check = "cargo test -p kapel defaultrel"
+what = """templates/default-system/checks/release-sbom.sh reads only Cargo.lock, package-lock.json or requirements.txt, so a Python project with uv.lock fails the release check. Read the [[package]] tables of uv.lock (name, version), leaving out the project's own package whose source is editable or virtual. Order of lock files: Cargo.lock, package-lock.json, uv.lock, requirements.txt; name uv.lock in the no-lock finding and the header comment. Do not change what happens with no lock file at all. Test next to the_sbom_script_lists_the_locked_packages_and_refuses_a_folder_without_lock in defaultrel.rs."""
+
+# ---------- units added by a sub-center for item P-098: SC-158: failing tests printed under a green exit (planner finding, R-112)
+
+[[unit]]
+id = "U-3191"
+item = "P-098"
+title = "The Skeleton step of an existing project records failing tests printed under a green exit as known red (R-112)"
+deps = ["U-3125"]
+files = ["crates/kapel/src/knownredstart.rs"]
+size = 60
+check = "cargo test -p kapel knownredstart"
+what = """R-112. A test command piped through a filter can exit 0 while it prints lines `test-outcome: <name> | fail` (gate steps run as bash -c without pipefail). excuse_tests in knownredstart.rs looks only at a red tests part, so nothing is recorded. For an existing project, a tests part that is green but prints such lines is judged like a red one: the names are recorded as known red with their R-112 items; a green run that names no failure records nothing, and the other conditions of the step are unchanged. A new project is unchanged. Write a test that fails before the change."""
+
+[[unit]]
+id = "U-3192"
+item = "P-098"
+title = "A gate step that exits 0 but names a new failing test is red (R-112)"
+deps = ["U-3191", "U-3143"]
+files = ["crates/kapel/src/gatejob.rs", "crates/kapel/src/judgechecks.rs"]
+size = 70
+check = "cargo test -p kapel gate"
+what = """R-112. judge_known in gatejob.rs looks only at steps that do not exit 0. When the gate is judged (existing project with known red, or quarantine on), a step that exits 0 whose output has `test-outcome: <name> | fail` for a test that is neither known red nor quarantined becomes red, with those names in the note, and the steps after it do not count. Only known or quarantined failures stay green with the note judge_known already gives. Put the logic in judgechecks.rs if it keeps gatejob.rs small. Write a test that fails before the change."""
+
+# ---------- units added by a sub-center for item P-101: SC-159: review note of U-3167 (R-051)
+
+[[unit]]
+id = "U-3193"
+item = "P-101"
+title = "The dirty checkout check reads only paths and only the named files"
+deps = ["U-3167"]
+files = ["crates/kapel-wire/src/mergerun.rs"]
+size = 50
+check = "cargo test -p kapel-wire mergerun"
+what = """Two small points of the dirty checkout code in mergerun.rs. (1) With the git setting status.showStash on and a stash present, porcelain v2 status prints a header line starting with '#', which is read as a file path: skip such lines; test it with that setting in the test repository. (2) The check for untracked files lists every untracked and ignored file of the checkout on each ask, which is slow with a large build folder: pass the asked paths to git as literal pathspecs. Also test that the error text names the first 10 files and then how many more."""
+
+# ---------- cut of U-3179 by the center: over size: 156 added lines. U-3179 dropped; its draft is on unit/U-3179.
+
+[[unit]]
+id = "U-3194"
+item = "P-051"
+title = "R-050: after the diff checks a commit passes, goes back once, or is a red attempt"
+deps = ["U-3177", "U-3178"]
+files = ["crates/kapel/src/handindiff.rs", "crates/kapel/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel handindiff"
+what = """New module crates/kapel/src/handindiff.rs with DiffDesk and DiffAnswer: Pass when all diff steps are green or the checks cannot be read (a line on stderr); SendBack (message naming the failed steps and their findings, asking to fix, commit all work and end the turn) for the first red of an open session; Red(Signal::DiffRed) for a later red or a closed session. The session is the &str session number the feed uses, not a number type. Tests for these answers on a small real repository."""
+
+[[unit]]
+id = "U-3195"
+item = "P-051"
+title = "R-054: weakened tests alone still reach the review, and a size send back names the limit"
+deps = ["U-3194"]
+files = ["crates/kapel/src/handindiff.rs"]
+size = 40
+check = "cargo test -p kapel handindiff"
+what = """In crates/kapel/src/handindiff.rs: after the send back (or for a closed session), a red of only the weakened tests step (codegate TESTS_STEP) answers Pass, because the separate review of R-054 judges it and needs the reviewer to start. The send back message of a red unit size step says the limit of added code lines from the plan settings, as that step records no findings. Tests for both."""
+
+# ---------- units added by a sub-center for item P-097: SC-155: a filtered test command in an added repository could hide the runner's failures
+
+[[unit]]
+id = "U-3196"
+item = "P-097"
+title = "The existing-project prompt shows a test command that keeps the runner's exit status (R-112, R-111)"
+deps = []
+files = ["crates/kapel/src/existingprompt.rs"]
+size = 55
+check = "cargo test -p kapel existingprompt"
+what = """Gate steps run as `bash -c <command>` without pipefail, so a session that filters a runner's output to print test-outcome lines hides the runner's failing exit. In existingprompt.rs say: when the command filters the runner's output it starts with `set -o pipefail;` so the exit status stays. Give one example for pytest: `python3 -m pytest -rA` with the PASSED, FAILED and ERROR lines of the short summary turned into test-outcome lines and the other output kept. Test (unix): run the example command in bash against a stub `python3` on PATH that prints such a summary and exits 1; check the lines, that kapel_gate::testoutcome::parse_outcomes reads them, and exit status 1."""
+
+# ---------- cut of U-3134 by the center: over the size limit (about 168 lines). U-3134 dropped; its draft is on unit/U-3134.
+
+[[unit]]
+id = "U-3197"
+item = "P-095"
+title = "The plan view adds the dependencies of a recorded wait"
+deps = []
+files = ["crates/kapel-wire/src/centerplan.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-031. centerplan: a center decision {outcome: wait, after: [..]} adds those dependencies to the unit in the plan view built from the journal, so the give-out holds it until they are done. The waits are applied so that a dependency on a unit that is later rolled back follows to its fix unit like other dependencies (apply them before the fixes redirect). Test that fails before the change."""
+
+[[unit]]
+id = "U-3198"
+item = "P-095"
+title = "apply_wait records the center's wait and refuses a bad one"
+deps = ["U-3197"]
+files = ["crates/kapel-wire/src/centerwait.rs", "crates/kapel-wire/src/lib.rs"]
+size = 100
+check = "cargo test -p kapel-wire"
+what = """R-031. New module centerwait with apply_wait(core, project, session, plan, case, after, reason): records the center's decision {outcome: wait, after, reason} for the case's unit and its plan change in one batch, for a unit already in the list. Refused: an empty list, the unit itself, a unit not in the plan view, a dropped unit, a cycle. Tests for the refusals and the hold."""
+
+[[unit]]
+id = "U-3199"
+item = "P-095"
+title = "A wait puts a halted unit back in the list"
+deps = ["U-3198"]
+files = ["crates/kapel-wire/src/centerwait.rs"]
+size = 60
+check = "cargo test -p kapel-wire"
+what = """R-031. apply_wait puts the unit back in the list when it is stuck, at gate, waiting for an answer, or running with no open run (the move rules have no direct move from the last three: go through Stuck, a waiting unit through Running then Stuck, as Program moves). A running unit with an open run stays running. Tests for the four statuses and for the open run."""

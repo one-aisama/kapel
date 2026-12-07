@@ -13,6 +13,7 @@ pub mod listkeep;
 pub mod listosv;
 pub mod listreg;
 pub mod local;
+pub mod npmdeps;
 pub mod order;
 pub mod outcome;
 pub mod parts;

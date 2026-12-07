@@ -619,6 +619,15 @@ mod tests {
         let own = Some("app|*|critical|TEST-5\n");
         assert_eq!(audit("uv-own", "uv.lock", UV_LOCK, own, "high")?.0, 0);
         assert_eq!(audit("uv-unset", "uv.lock", UV_LOCK, None, "high")?.0, 69);
+        let npm = "{\n  \"packages\": {\n    \"\": {\n      \"version\": \"1.0.0\"\n    },\n    \"node_modules/own\": {\n      \"version\": \"1.0.0\",\n      \"link\": true\n    },\n    \"node_modules/a/node_modules/@s/b\": {\n      \"version\": \"2.0.0\",\n      \"dependencies\": {\n        \"version\": \"^9\"\n      }\n    }\n  }\n}\n";
+        let list = Some("own|*|critical|TEST-6\n@s/b|2.0.0|high|TEST-7\n");
+        let (code, out) = audit("npm", "package-lock.json", npm, list, "high")?;
+        let want = "finding: ./package-lock.json:10 | @s/b 2.0.0 is in advisory TEST-7\n";
+        assert_eq!((code, out.as_str()), (1, want));
+        assert_eq!(audit("npm-unset", "package-lock.json", npm, None, "high")?.0, 69);
+        let tabbed = npm.replace("  ", "\t");
+        let (code, out) = audit("npm-tabs", "package-lock.json", &tabbed, list, "high")?;
+        assert_eq!((code, out.as_str()), (1, want));
         Ok(())
     }
 
@@ -654,9 +663,14 @@ mod tests {
             std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
             std::fs::write(dir.join("uv.lock"), UV_LOCK).map_err(|x| x.to_string())?;
         }
+        if list.is_some_and(|l| l.starts_with("<npm")) {
+            std::fs::remove_file(dir.join("Cargo.lock")).map_err(|x| x.to_string())?;
+            let npm = "{\n  \"packages\": {\n    \"node_modules/old\": {\n      \"version\": \"1.0.0\"\n    },\n    \"node_modules/fresh\": {\n      \"version\": \"2.0.0\"\n    },\n    \"node_modules/forked\": {\n      \"version\": \"1.0.0\",\n      \"resolved\": \"git+ssh://example.org/x\"\n    }\n  }\n}\n";
+            std::fs::write(dir.join("package-lock.json"), npm).map_err(|x| x.to_string())?;
+        }
         match list {
             Some("<missing>") => command.env("KAPEL_REGISTRY_LIST", dir.join("none")),
-            Some("<none>") => command.env_remove("KAPEL_REGISTRY_LIST"),
+            Some("<none>" | "<npm-unset>") => command.env_remove("KAPEL_REGISTRY_LIST"),
             Some(_) => command.env("KAPEL_REGISTRY_LIST", &registry),
             None => command.env_remove("KAPEL_REGISTRY_LIST"),
         };
@@ -719,6 +733,10 @@ mod tests {
         let (code, out) = age("uv", Some("<uv>"), None)?;
         let want = "finding: ./uv.lock:7 | flask 2.0.1 is not in the registry list\n";
         assert_eq!((code, out.as_str()), (1, want));
+        let (code, out) = age("npm", Some("<npm>"), None)?;
+        let want = "finding: ./package-lock.json:6 | fresh 2.0.0 is newer than 7 days\n";
+        assert_eq!((code, out.as_str()), (1, want));
+        assert_eq!(age("npm-unset", Some("<npm-unset>"), None)?.0, 69);
         Ok(())
     }
 
@@ -966,10 +984,37 @@ mod tests {
                 assert_eq!(levels, [Some(1), Some(2), Some(3)]);
             }
             if let Some(rule) = held {
-                assert!(norm.clauses.iter().any(|c| c.elements == [rule]));
+                assert!(norm.clauses.iter().any(|c| c.elements.iter().any(|e| e == rule)));
                 let holder = package.elements.iter().find(|e| e.id == rule);
                 assert_eq!(holder.map(|e| e.kind), Some(ElementKind::Rule));
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_norm_clauses_name_existing_checks_and_the_security_group_counts_them() -> Result<(), String> {
+        let package = crate::wire_register::default_package()?;
+        let mut values = std::collections::BTreeMap::new();
+        for e in package.elements.iter().filter(|e| e.kind == ElementKind::Setting) {
+            let d = parse_declaration(&e.text).map_err(|x| format!("{}: {x:?}", e.id))?;
+            values.insert(d.name, d.default);
+        }
+        let marks = kapel_env::normmark::mark_norms(&package, &values);
+        for (norm, _) in &marks.norms {
+            for id in norm.clauses.iter().flat_map(|c| &c.elements) {
+                assert!(package.elements.iter().any(|e| &e.id == id), "{}: {id}", norm.name);
+            }
+        }
+        let security = marks.groups.get(&Some("security".to_string()));
+        assert_eq!(security.map(|c| c.held_by_checks), Some(4));
+        for name in ["reproducible-build", "wcag"] {
+            let found = marks.norms.iter().find(|(n, _)| n.name == name);
+            let (_, clauses) = found.ok_or(format!("{name} is missing"))?;
+            let checked = clauses.iter().any(|mark| {
+                matches!(mark, kapel_env::normmark::Mark::Held(h) if h.iter().any(|e| e.kind == ElementKind::Check))
+            });
+            assert!(checked, "{name}");
         }
         Ok(())
     }
